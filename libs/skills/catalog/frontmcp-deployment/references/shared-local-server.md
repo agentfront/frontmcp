@@ -156,7 +156,8 @@ With the Unix socket, a socket path longer than a socket address holds (103 byte
    auth for a fresh token, and a listener of its own that no other session finds (it writes no record): a socket
    `s-<random>.sock` in the key's folder, or a loopback port with transport `'http'`. The session opens its notification
    stream there, as on the shared server, so its client gets `list_changed`, log lines and channel events. Only when
-   that socket path would be longer than a socket address holds is the server served per request, with no stream. Its
+   that socket path would be longer than a socket address holds (a key folder of 88 to 91 bytes, where `server.sock`
+   still fits) is the server served per request, with no stream: use a shorter `FRONTMCP_HOME` or key, or `'http'`. Its
    duties take the same leases as the shared server's, so one that still runs doesn't run them twice. It says so once
    on stderr: `[frontmcp shared] warn running the shared server "<key>" in this process: <reason>`, and stays that way
    for the rest of the session.
