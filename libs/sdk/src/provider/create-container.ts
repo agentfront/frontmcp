@@ -157,6 +157,7 @@ export async function createContainer(options: CreateContainerOptions): Promise<
   const owned = new WeakSet<object>(registries.flatMap((registry) => registry.heldLifecycles()));
   const handle: ContainerHandle = {
     server: serverProviders.getAllSingletons(),
+    serverDeclared: providers,
     apps: new Map([...appRegistries].map(([app, registry]) => [app, registry.getAllSingletons()])),
     lifecycles,
     owned,

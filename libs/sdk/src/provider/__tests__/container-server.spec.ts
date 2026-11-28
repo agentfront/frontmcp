@@ -16,6 +16,7 @@ import {
   frontMcpMetadataSchema,
   LogLevel,
   Provider,
+  ProviderScope,
   Tool,
   ToolContext,
   type FlowCtxOf,
@@ -125,6 +126,26 @@ class InstancesTool extends ToolContext {
 @App({ name: 'Billing', providers: [Ledger], tools: [InstancesTool] })
 class BillingApp {}
 
+let requestStates = 0;
+
+/** A server-level provider built for each request, declared only on the container. */
+@Provider({ name: 'request-state', scope: ProviderScope.CONTEXT })
+class RequestState {
+  readonly number = ++requestStates;
+  constructor(readonly settings: Settings) {}
+}
+
+@Tool({ name: 'request-state', inputSchema: {} })
+class RequestStateTool extends ToolContext {
+  async execute() {
+    const state = this.get(RequestState);
+    return { number: state.number, settings: state.settings.id };
+  }
+}
+
+@App({ name: 'Requests', tools: [RequestStateTool] })
+class RequestsApp {}
+
 let dutyReady = 0;
 
 @Duty({ name: 'sweep', every: '1h', scope: 'machine' })
@@ -169,6 +190,7 @@ describe('a server started on an existing container', () => {
     finishSlowReady = undefined;
     built = { settings: 0, ledger: 0, only: 0 };
     dutyReady = 0;
+    requestStates = 0;
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-container-'));
     previousHome = process.env['FRONTMCP_HOME'];
     process.env['FRONTMCP_HOME'] = home;
@@ -259,6 +281,16 @@ describe('a server started on an existing container', () => {
     const readyAtStart = await Promise.all([serve(config).then(() => readied), serve(config).then(() => readied)]);
 
     expect(readyAtStart).toEqual([1, 1]);
+  });
+
+  it('gives the server a CONTEXT-scoped provider that only the container declares, built for the request', async () => {
+    const made = await container({ providers: [Settings, RequestState] });
+    const server = await serve(serverConfig(made, { apps: [RequestsApp], providers: [] }));
+    expect(requestStates).toBe(0);
+
+    const answer = await server.callTool('request-state', {});
+
+    expect(answer.structuredContent).toEqual({ number: 1, settings: made.get(Settings).id });
   });
 
   it("readies the server's own providers after the container's providers they depend on", async () => {
