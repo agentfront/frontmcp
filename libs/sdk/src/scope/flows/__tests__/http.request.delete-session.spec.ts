@@ -130,7 +130,11 @@ describe('http:request handleDeleteSession', () => {
         body: {
           jsonrpc: '2.0',
           id: null,
-          error: { code: -32000, message: expect.stringContaining('Retry the DELETE') },
+          error: {
+            code: -32000,
+            message: expect.stringContaining('Retry the DELETE'),
+            data: { code: 'SESSION_END_UNCONFIRMED' },
+          },
         },
       });
       // The session is ended everywhere else: a retried DELETE asks the holder again
