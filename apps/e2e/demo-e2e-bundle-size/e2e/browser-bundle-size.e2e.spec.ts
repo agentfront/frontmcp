@@ -36,9 +36,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // (#1351). Then +1,549 and +1,544: starting a server on an existing container (#1356). Then +120 and +120: its review
   // fixes, one onReady() per instance and the disposal check at acquisition. Then +9 and +9: one ready pass in build
   // order, and the disposal check after it. Then +152 and +152: the decorator skips its auto-start in a browser, and
-  // bootstrap() refuses there
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_359_529 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_366_770 },
+  // bootstrap() refuses there. Then +159 and +160: a session end's deadline before its publish, route handler runs,
+  // shared onReady() runs and the container's CONTEXT providers (review follow-ups)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_359_688 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_366_930 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
