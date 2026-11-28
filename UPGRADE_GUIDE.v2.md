@@ -50,7 +50,7 @@ What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 
 - [BC2-002](BREAKING_CHANGES.v2.md#bc2-002-express-cors-raw-body-and-content-type-are-not-peers-of-frontmcpsdk): express, cors, raw-body and content-type are not peers of @frontmcp/sdk
 - [BC2-051](BREAKING_CHANGES.v2.md#bc2-051-optional-parts-of-frontmcpsdk-are-optional-peer-dependencies): Optional parts of @frontmcp/sdk are optional peer dependencies (planned)
-- [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2 (planned)
+- [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2
 - [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
@@ -75,7 +75,7 @@ Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
 - [BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8): Form bodies and Express 4 query strings are flat fields, and JSON must be UTF-8
 - [BC2-013](BREAKING_CHANGES.v2.md#bc2-013-a-streamed-2026-07-28-request-closes-once-its-stream-ends): A streamed 2026-07-28 request closes once its stream ends
-- [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2 (planned)
+- [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -106,9 +106,9 @@ One port precedence, and the environment before `.env` files.
 
 The MCP SDK v2 underneath, and the type changes it brings.
 
-- [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2 (planned)
-- [BC2-018](BREAKING_CHANGES.v2.md#bc2-018-capability-values-are-typed-as-json-objects): Capability values are typed as JSON objects (planned)
-- [BC2-019](BREAKING_CHANGES.v2.md#bc2-019-a-tools-input-schema-properties-are-typed-as-json-values): A tool's input-schema properties are typed as JSON values (planned)
+- [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2
+- [BC2-018](BREAKING_CHANGES.v2.md#bc2-018-capability-values-are-typed-as-json-objects): Capability values are typed as JSON objects
+- [BC2-019](BREAKING_CHANGES.v2.md#bc2-019-a-tools-input-schema-properties-are-typed-as-json-values): A tool's input-schema properties are typed as JSON values
 - [BC2-013](BREAKING_CHANGES.v2.md#bc2-013-a-streamed-2026-07-28-request-closes-once-its-stream-ends): A streamed 2026-07-28 request closes once its stream ends
 
 <!-- TODO: what to check, what to change, how to verify -->
