@@ -13,6 +13,7 @@ import {
   computeReservedPaths,
   registerCustomHttpRoutes,
   ReservedRouteCollisionError,
+  routeHandlerSettled,
   wrapWithAuth,
   wrapWithIpFilter,
   type CheckClientIpFn,
@@ -235,6 +236,32 @@ describe('custom-routes.helper', () => {
       await wrapped(req, res, async () => {});
 
       expect(inner).toHaveBeenCalledWith(req, res, expect.any(Function));
+    });
+
+    it('tells the ip filter flow when the handler settles, a failed one included', async () => {
+      const req = {} as ServerRequest;
+      let fail: (error: Error) => void = () => undefined;
+      let handled: Promise<void> | undefined;
+      const wrapped = wrapWithIpFilter(
+        () => new Promise((_resolve, reject) => (fail = reject)),
+        async (request) => {
+          handled = routeHandlerSettled(request);
+          return undefined;
+        },
+      );
+      let settled = false;
+
+      const run = wrapped(req, makeRes(), async () => {});
+      await new Promise((resolve) => setImmediate(resolve));
+      void handled?.then(() => (settled = true));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect({ tracked: handled !== undefined, settled }).toEqual({ tracked: true, settled: false });
+      fail(new Error('handler failed'));
+
+      await expect(run).rejects.toThrow('handler failed');
+      await handled;
+      expect(settled).toBe(true);
+      expect(routeHandlerSettled({})).toBeUndefined();
     });
   });
 

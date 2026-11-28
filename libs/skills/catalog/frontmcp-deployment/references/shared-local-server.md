@@ -232,7 +232,8 @@ FrontMcpInstance.runShared(serverConfig, { key: 'my-server', transport: 'http' }
   `http://localhost:<port>`) is taken, so its pages post back to it, as the people sign-in page does. MCP still needs
   the token.
 - A request to a route is activity, as a session's is: the server does not exit idle while a route answers one, an
-  event stream included, and an exiting server refuses new ones as `exiting` and waits for those in flight (up to 5 s).
+  event stream included, and an exiting server refuses new ones as `exiting` and waits for those in flight (up to 5 s),
+  until the route's handler settled even when its client went away.
 - A session that runs the server in its own process serves the same routes on its own listener (see Fallback), which
   people don't find: hand them a link from a tool there too.
 

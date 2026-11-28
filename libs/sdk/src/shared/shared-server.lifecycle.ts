@@ -1,4 +1,5 @@
 import { FlowHooksOf, httpRespond } from '../common';
+import { routeHandlerSettled } from '../server/custom-routes.helper';
 import { SHARED_EXITING, SHARED_STATE_HEADER } from './shared-endpoint';
 
 const { Will } = FlowHooksOf('http:request');
@@ -35,11 +36,13 @@ interface HttpRequestRun extends HttpRouteRun {
  * request 503 with `x-frontmcp-shared-server: exiting`, so its sessions send it to the next server instead. Only a
  * request that carries the token, a request to one of its routes, or an identity challenge, counts as activity. A
  * notification stream a session holds open (its `GET`) keeps the server from being idle, and is cut off, not waited
- * for, when the server exits; a route's request, its event streams included, is waited for.
+ * for, when the server exits; a route's request is waited for until its handler settled and its response closed, its
+ * event streams included.
  */
 export class SharedServerLifecycle {
   #inFlight = 0;
   readonly #streams = new Set<TrackedResponse>();
+  readonly #routeHandlers = new WeakSet<object>();
   #lastActivity = Date.now();
   #exitReason: string | undefined;
   readonly #settledWaiters = new Set<() => void>();
@@ -101,12 +104,24 @@ export class SharedServerLifecycle {
   @RouteHook.Will('handle')
   trackRouteRequest(run: HttpRouteRun): void {
     this.trackRoute(run);
+    this.#inFlight++;
+    this.#routeHandlers.add(run);
+  }
+
+  /** The `@HttpRoute`'s handler settled, whatever its outcome. */
+  @RouteHook.Finally('handle')
+  finishRouteHandler(run: HttpRouteRun): void {
+    if (this.#routeHandlers.delete(run)) this.finishRequest();
   }
 
   /** A request to a route the host mounts (`http.routes`, channel webhooks). */
   @HostRouteHook.Will('checkIpFilter')
   trackHostRouteRequest(run: HttpRouteRun): void {
     this.trackRoute(run);
+    const handled = run.rawInput.request && routeHandlerSettled(run.rawInput.request);
+    if (!handled) return;
+    this.#inFlight++;
+    void handled.then(() => this.finishRequest());
   }
 
   private trackRoute(run: HttpRouteRun): void {
