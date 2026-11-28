@@ -243,6 +243,24 @@ describe('a server started on an existing container', () => {
     expect(phases.filter((phase) => phase === 'ready:settings')).toHaveLength(1);
   });
 
+  it('starts two servers on one container at once, each once a value only they share is ready', async () => {
+    const made = await container();
+    let readied = 0;
+    const serverOnly = {
+      async onReady() {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        readied++;
+      },
+    };
+    const config = serverConfig(made, {
+      providers: [Settings, { name: 'server-only', provide: Symbol('server-only'), useValue: serverOnly }],
+    });
+
+    const readyAtStart = await Promise.all([serve(config).then(() => readied), serve(config).then(() => readied)]);
+
+    expect(readyAtStart).toEqual([1, 1]);
+  });
+
   it("readies the server's own providers after the container's providers they depend on", async () => {
     const made = await container();
     await serve(serverConfig(made, { providers: [Settings, SettingsReader] }));

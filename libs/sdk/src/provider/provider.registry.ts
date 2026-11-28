@@ -152,7 +152,7 @@ export default class ProviderRegistry
   private readonly heldEntries: LifecycleEntry[] = [];
   /** The `@Duty` and `@Worker` lifecycles whose ready hooks run here, with the token each was built for. */
   private readonly backgroundEntries: Array<{ token: Token; lifecycle: BackgroundLifecycle }> = [];
-  /** What `onReady()` runs on here, in build order: the instances built here, and the container's ones it borrows. */
+  /** What `onReady()` runs on here, in build order: the instances built here, and on a container those it shares. */
   private readonly readyEntries: Array<{ entry: LifecycleEntry; borrowed: boolean; background: boolean }> = [];
   /** The container a server of this tree starts on. */
   readonly container?: ContainerHandle;
@@ -383,7 +383,8 @@ export default class ProviderRegistry
     lifecycle.holders++;
     await lifecycle.bootstrapped;
     if (!shared && background) this.backgroundEntries.push({ token, lifecycle: background });
-    if (!shared || borrowed) this.readyEntries.push({ entry, borrowed, background: !!background });
+    // On a container every holder readies through its one `onReady()` run, whoever built the instance
+    if (!shared || this.container) this.readyEntries.push({ entry, borrowed, background: !!background });
     this.heldEntries.push(entry);
   }
 
@@ -436,8 +437,8 @@ export default class ProviderRegistry
   }
 
   /**
-   * Run `onReady()` on the providers held here in build order, so each after those it depends on. A container's
-   * instance is readied by the first server on it that serves, and the others wait for that run; the `@Duty` and
+   * Run `onReady()` on the providers held here in build order, so each after those it depends on. On a container, an
+   * instance is readied by the first server holding it that serves, and the others wait for that run; the `@Duty` and
    * `@Worker` providers of a container that runs its background work itself are left as they are. Resolves to what
    * this server's runs threw.
    */
@@ -445,11 +446,11 @@ export default class ProviderRegistry
     const container = this.container;
     const failures: unknown[] = [];
     for (const { entry, borrowed, background } of this.readyEntries) {
-      if (!borrowed || !container) {
+      if (!container) {
         failures.push(...(await readyProviders([entry], logger)));
         continue;
       }
-      if (background && container.backgroundStarted) continue;
+      if (borrowed && background && container.backgroundStarted) continue;
       const running = container.readied.get(entry.instance);
       if (running) {
         await running;

@@ -432,7 +432,9 @@ const direct = await FrontMcpInstance.createDirect({ ...serverConfig, container 
   built by the server as usual, and CONTEXT-scoped providers are built per request.
 - The first server that serves runs their `onReady()` once, however many start on the container, and starts their
   `@Duty` and `@Worker` work, unless the container started it (`runBackground: true`). A server that starts meanwhile
-  waits for those `onReady()` runs before it serves too. They run in build order with the server's own providers, so
+  waits for those `onReady()` runs before it serves too. So does an instance that servers on the container share
+  without the container having built it, such as one `useValue` object in each config: the first of them that serves
+  runs its `onReady()`, and the others wait for that run. They run in build order with the server's own providers, so
   a provider of the server's that injects one of the container's is readied after it.
 - A server's shutdown leaves them running. `dispose()` runs their `onShutdown()` once no server on the container still
   holds them; when the container is disposed first, the last server to shut down runs it.
