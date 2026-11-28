@@ -102,14 +102,27 @@ describe('http:request handleDeleteSession', () => {
     expect(logged).not.toContain(sessionId);
   });
 
-  it('asks the other instances sharing the session store to close the session before it answers (#1446)', async () => {
+  it('answers 204 only once its transports closed and the other instances confirmed (#1446)', async () => {
     const transportService = transportServiceStub();
+    let closed: () => void = () => undefined;
+    let confirmed: () => void = () => undefined;
+    transportService.destroyTransporter.mockReturnValue(new Promise<void>((resolve) => (closed = resolve)));
+    transportService.endSessionOnOtherInstances.mockReturnValue(new Promise<void>((resolve) => (confirmed = resolve)));
     const { stage } = createStage({ token: '' }, transportService);
+    let answered = false;
+    const deleting = runStage(stage, 'handleDeleteSession').finally(() => (answered = true));
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-    const control = await runStage(stage, 'handleDeleteSession');
-
+    await settle();
+    expect(answered).toBe(false);
+    expect(transportService.endSessionOnOtherInstances).not.toHaveBeenCalled();
+    closed();
+    await settle();
     expect(transportService.endSessionOnOtherInstances).toHaveBeenCalledWith('sess-1');
-    expect(control?.output).toMatchObject({ status: 204 });
+    expect(answered).toBe(false);
+    confirmed();
+
+    expect((await deleting)?.output).toMatchObject({ status: 204 });
   });
 
   it.each([
