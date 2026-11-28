@@ -206,6 +206,39 @@ describe('SessionEndChannel', () => {
     });
   });
 
+  it('answers a retryable 503 at the deadline when the publish hangs, and ignores its late result', async () => {
+    jest.useFakeTimers();
+    const redis = new FakeRedis();
+    const log = logger();
+    let published: (listeners: number) => void = () => undefined;
+    const channel = new SessionEndChannel({
+      pubsub: { ...redis.pubsub(), publish: jest.fn(() => new Promise<number>((resolve) => (published = resolve))) },
+      endLocal: jest.fn(),
+      logger: log,
+    });
+    await channel.start();
+
+    let settled = false;
+    const ended = channel.endElsewhere('sess-1').catch((error: unknown) => {
+      settled = true;
+      return error;
+    });
+    await jest.advanceTimersByTimeAsync(4_900);
+    expect(settled).toBe(false);
+    await jest.advanceTimersByTimeAsync(100);
+    const error = (await ended) as SessionEndUnconfirmedError;
+
+    expect(error).toBeInstanceOf(SessionEndUnconfirmedError);
+    expect(error.kind).toBe('uncounted');
+    expect(error.retryAfterSeconds).toBe(5);
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('close the session in time'), {
+      sessionId: 'sess-1',
+    });
+    published(3);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+  });
+
   it('logs an answer it could not publish', async () => {
     const redis = new FakeRedis();
     const log = logger();

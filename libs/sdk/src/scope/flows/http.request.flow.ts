@@ -1060,7 +1060,11 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
         );
         this.respond(
           httpRespond.json(
-            { jsonrpc: '2.0', id: null, error: { code: -32000, message: unconfirmed.getPublicMessage() } },
+            {
+              jsonrpc: '2.0',
+              id: null,
+              error: { code: -32000, message: unconfirmed.getPublicMessage(), data: { code: unconfirmed.code } },
+            },
             { status: unconfirmed.statusCode, headers: { 'Retry-After': String(unconfirmed.retryAfterSeconds) } },
           ),
         );

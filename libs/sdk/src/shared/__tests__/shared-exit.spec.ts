@@ -45,11 +45,15 @@ const config: FrontMcpConfigInput = {
   logging: { level: LogLevel.Off, enableConsole: false },
 };
 
+/** The paths whose slow route handlers ran to their end. */
+const finishedRoutes: string[] = [];
+
 /** A page that takes longer to answer than the server's idle time. */
 @HttpRoute({ method: 'GET', path: '/slow-page', auth: 'public' })
 class SlowPageRoute extends HttpRouteContext {
   async handle(): Promise<HttpOutput> {
     await new Promise((resolve) => setTimeout(resolve, 1_000));
+    finishedRoutes.push('/slow-page');
     return { kind: 'text', status: 200, body: 'the page', contentType: 'text/plain; charset=utf-8' };
   }
 }
@@ -68,6 +72,7 @@ const routesConfig: FrontMcpConfigInput = {
         path: '/slow-plain',
         handler: async (_request, response) => {
           await new Promise((resolve) => setTimeout(resolve, 1_000));
+          finishedRoutes.push('/slow-plain');
           response.status(200).json({ plain: true });
         },
       },
@@ -321,6 +326,20 @@ posixOnly('a shared local server exiting on its own', () => {
         status: 200,
         answered: true,
       });
+    });
+
+    it('waits when stopped for the handler of a request whose client went away', async () => {
+      const record = await serve('http', {}, { config: routesConfig });
+      const request = http.get({ host: '127.0.0.1', port: record.port, path: routePath, agent: false });
+      request.on('error', () => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      request.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      finishedRoutes.length = 0;
+
+      await (servers.pop() as SharedServerHandle).close();
+
+      expect(finishedRoutes).toEqual([routePath]);
     });
   });
 

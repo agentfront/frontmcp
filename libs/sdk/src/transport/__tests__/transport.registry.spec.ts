@@ -10,7 +10,7 @@ import type { TransportPersistenceConfigInput } from '../../common';
 import { askPersistentQuestion } from '../../elicitation/questions/ask-question';
 import { createQuestionStore } from '../../elicitation/questions/question-store.factory';
 import { QuestionPendingError } from '../../elicitation/questions/question.errors';
-import { InvalidTransportSessionError } from '../../errors/transport.errors';
+import { InvalidTransportSessionError, SessionEndUnconfirmedError } from '../../errors/transport.errors';
 import { loadSseTransport } from '../adapters/transport.sse.adapter';
 import { loadStreamableHttpTransport } from '../adapters/transport.streamable-http.adapter';
 import { LocalTransporter } from '../transport.local';
@@ -1122,9 +1122,9 @@ describe('TransportService', () => {
         await service.ready;
         await jest.advanceTimersByTimeAsync(0);
 
-        await expect(service.endSessionOnOtherInstances('gone')).rejects.toEqual(
-          expect.objectContaining({ kind: 'not-listening', statusCode: 503 }),
-        );
+        const unconfirmed = await service.endSessionOnOtherInstances('gone').catch((error: unknown) => error);
+        expect(unconfirmed).toBeInstanceOf(SessionEndUnconfirmedError);
+        expect(unconfirmed).toMatchObject({ kind: 'not-listening', statusCode: 503 });
         expect(publish).not.toHaveBeenCalled();
         expect(mockScope.logger.warn).toHaveBeenCalledWith(
           expect.stringContaining('Could not listen for sessions deleted through other instances — retrying in 1000ms'),
@@ -1223,7 +1223,10 @@ describe('TransportService', () => {
       ['asked by another instance or node', (sessionId: string) => service.destroyLocalSession(sessionId)],
       [
         'received here',
-        (sessionId: string) => service.destroyTransporter('streamable-http', 'test-token', sessionId).catch(() => true),
+        (sessionId: string) =>
+          service
+            .destroyTransporter('streamable-http', 'test-token', sessionId)
+            .catch((error: unknown) => error instanceof InvalidTransportSessionError),
       ],
     ] as const)('does not let a recreation in flight restore a session ended by a DELETE %s', async (_where, end) => {
       const { recreation, destroy, ready } = recreateUntilReady();

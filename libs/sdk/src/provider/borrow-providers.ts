@@ -1,6 +1,7 @@
 import { ProviderScope, tokenName, type Token } from '@frontmcp/di';
 
 import type { ProviderType } from '../common';
+import type { ContainerHandle } from './container-handle';
 import { normalizeProvider } from './provider.utils';
 
 /**
@@ -28,6 +29,23 @@ export function borrowProviders(
   if (!addOthers) return providers;
   for (const token of built.keys()) {
     if (!listed.has(token)) providers.push(borrowed(token, tokenName(token)));
+  }
+  return providers;
+}
+
+/**
+ * A server's `providers` on `container`: `list` with the container's instances borrowed, then its other server-level
+ * ones, the instances it built and, as declared, those it did not (CONTEXT-scoped), which each request builds.
+ */
+export function serverProvidersOn(
+  list: readonly ProviderType[],
+  container: ContainerHandle | undefined,
+): ProviderType[] {
+  const providers = borrowProviders(list, container?.server, true);
+  if (!container) return providers;
+  const listed = new Set(providers.map((item) => normalizeProvider(item).provide));
+  for (const item of container.serverDeclared) {
+    if (!listed.has(normalizeProvider(item).provide)) providers.push(item);
   }
   return providers;
 }

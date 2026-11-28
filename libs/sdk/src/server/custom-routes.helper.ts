@@ -210,12 +210,26 @@ export function wrapWithAuth(
   };
 }
 
+/** The run of each request a host-mounted route admitted, settled once its handler settled. */
+const routeRuns = new WeakMap<object, Promise<void>>();
+
+/** Settles once the handler of the host-mounted route that admitted `request` settled; `undefined` for none. */
+export function routeHandlerSettled(request: object): Promise<void> | undefined {
+  return routeRuns.get(request);
+}
+
 /** Answer a route with the `throttle.ipFilter` rejection before its handler, or its auth, runs. */
 export function wrapWithIpFilter(handler: ServerRequestHandler, checkClientIp: CheckClientIpFn): ServerRequestHandler {
   return async (req: ServerRequest, res: ServerResponse, next) => {
-    const rejection = await checkClientIp(req, res);
-    if (rejection) return writeHttpResponse(res, rejection);
-    return handler(req, res, next);
+    let settle: () => void = () => undefined;
+    routeRuns.set(req, new Promise<void>((resolve) => (settle = resolve)));
+    try {
+      const rejection = await checkClientIp(req, res);
+      if (rejection) return writeHttpResponse(res, rejection);
+      return await handler(req, res, next);
+    } finally {
+      settle();
+    }
   };
 }
 

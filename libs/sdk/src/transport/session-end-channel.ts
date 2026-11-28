@@ -33,7 +33,7 @@ export function isSessionEndPubSub(store: unknown): store is SessionEndPubSub {
 /** The channel, named under the session store's key prefix. */
 export const SESSION_END_CHANNEL = 'session-end';
 
-/** How long a DELETE waits for the other instances to answer. */
+/** How long a DELETE waits to ask the other instances and hear them answer. */
 export const SESSION_END_CONFIRM_TIMEOUT_MS = 5_000;
 /** `Retry-After` of a DELETE whose end is unconfirmed outside distributed mode. */
 export const SESSION_END_RETRY_AFTER_SECONDS = 5;
@@ -52,7 +52,7 @@ export interface SessionEndChannelOptions {
   /** Close this instance's transports for a session, which stops its calls in flight; resolves whether it held one. */
   endLocal(sessionId: string): Promise<boolean>;
   logger: SessionEndLogger;
-  /** How long a DELETE waits for the other instances to answer. @default 5000 */
+  /** How long a DELETE waits to ask the other instances and hear them answer. @default 5000 */
   confirmTimeoutMs?: number;
   /** `Retry-After` of a DELETE they did not all answer in time. @default 5 */
   retryAfterSeconds?: number;
@@ -130,7 +130,7 @@ export class SessionEndChannel {
    * Ask every other instance listening on the channel to close the session, and resolve once each one
    * answered that it did (or held none). Does nothing while this instance does not listen.
    *
-   * @throws SessionEndUnconfirmedError when some did not answer within the bounded wait.
+   * @throws SessionEndUnconfirmedError when the request was not published, or some did not answer, within the bounded wait.
    */
   async endElsewhere(sessionId: string): Promise<void> {
     if (!this.listening) return;
@@ -138,22 +138,39 @@ export class SessionEndChannel {
     const answered = new Set<string>();
     let onAnswer = (): void => undefined;
     this.pending.set(requestId, { answered, onAnswer: () => onAnswer() });
+    // One deadline for publishing, counting the listeners and their answers; a late publish result is ignored
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<'timed-out'>((resolve) => {
+      timer = setTimeout(() => resolve('timed-out'), this.confirmTimeoutMs);
+    });
     try {
       const message: SessionEndMessage = { kind: 'end-session', requestId, sessionId, instanceId: this.instanceId };
-      const listeners = await this.publishRequest(sessionId, JSON.stringify(message));
+      const listeners = await Promise.race([this.publishRequest(sessionId, JSON.stringify(message)), deadline]);
+      if (listeners === 'timed-out') {
+        this.options.logger.warn('[TransportService] Could not ask the other instances to close the session in time', {
+          sessionId: sessionId.slice(0, 20),
+        });
+        throw new SessionEndUnconfirmedError(
+          'the instances sharing the session store',
+          this.retryAfterSeconds,
+          `the request to close the session was not published, or its listeners not all counted, within ${this.confirmTimeoutMs}ms`,
+          'uncounted',
+        );
+      }
       // This instance listens too, and does not answer itself
       const others = listeners - 1;
       if (others <= 0) return;
 
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const allAnswered = await new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), this.confirmTimeoutMs);
-        onAnswer = () => {
-          if (answered.size >= others) resolve(true);
-        };
-        // Answers that came while the publish was counting the listeners
-        onAnswer();
-      }).finally(() => clearTimeout(timer));
+      const allAnswered = await Promise.race([
+        new Promise<boolean>((resolve) => {
+          onAnswer = () => {
+            if (answered.size >= others) resolve(true);
+          };
+          // Answers that came while the publish was counting the listeners
+          onAnswer();
+        }),
+        deadline.then(() => false),
+      ]);
       if (allAnswered) return;
 
       this.options.logger.warn(
@@ -171,6 +188,7 @@ export class SessionEndChannel {
         'timed-out',
       );
     } finally {
+      clearTimeout(timer);
       this.pending.delete(requestId);
     }
   }
