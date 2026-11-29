@@ -48,11 +48,16 @@ export {
 } from './answer';
 export {
   fileSignal,
+  isEntryEnabled,
   SURFACE_META_KEY,
   surfaceHash,
+  switchesOf,
+  type EntrySwitches,
   type FileSignalOptions,
   type ListChangeBatch,
   type LiveSurface,
+  type SwitchedEntry,
+  type SwitchesScope,
 } from './surface';
 // Work spans: what a stall names besides MCP calls (#1357)
 export { registerWorkTracker, trackWork, type WorkKind, type WorkSpan, type WorkTracker } from './work';

@@ -41,7 +41,12 @@ function scopeWith(catalog: { skills: SkillStub[] }, scopeId: string) {
 /** Run one stage of a flow on a stub, and return the body it responded with. */
 async function bodyOf(flow: { prototype: { generateContent(): Promise<void> } }, scope: unknown): Promise<string> {
   const respond = jest.fn();
-  await flow.prototype.generateContent.call({ scope, state: { required: { authInfo: {} } }, respond });
+  await flow.prototype.generateContent.call({
+    scope,
+    state: { required: { authInfo: {} } },
+    respond,
+    tryGetContext: () => undefined,
+  });
   return respond.mock.calls[0][0].body;
 }
 

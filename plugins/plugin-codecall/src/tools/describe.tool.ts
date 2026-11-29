@@ -4,7 +4,7 @@ import { getCallSurface, InvalidInputError, Tool, ToolContext, type ToolEntry } 
 
 import CodeCallConfig from '../providers/code-call.config';
 import { checkCodeCallToolAccess, isBlockedSelfReference } from '../security';
-import { toolsWithheldByAuthorities } from '../security/codecall-discovery-authorities';
+import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import { generateSmartExample } from '../utils';
 import {
@@ -50,7 +50,7 @@ export default class DescribeTool extends ToolContext {
     const notFound: string[] = [];
     // Describe what the caller of this tool could reach, for that call's surface and its authorities.
     const surface = getCallSurface();
-    const withheld = await toolsWithheldByAuthorities(this.scope, this.authInfo);
+    const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
 
     for (const toolName of toolNames) {
       // Security: Don't allow describing CodeCall tools themselves
@@ -70,7 +70,7 @@ export default class DescribeTool extends ToolContext {
       }
       const tool = access.entry;
       if (withheld.has(tool.fullName)) {
-        audit?.logSecurityAccessDenied(executionId, toolName, "withheld by the tool's authorities");
+        audit?.logSecurityAccessDenied(executionId, toolName, "withheld by the tool's authorities or enabled");
         notFound.push(toolName);
         continue;
       }

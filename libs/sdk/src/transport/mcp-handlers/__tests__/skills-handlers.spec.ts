@@ -362,6 +362,7 @@ describe('Skills MCP Handlers', () => {
       mockToolRegistry.getTools.mockReturnValue([
         {
           name: 'tool1',
+          metadata: { name: 'tool1' },
           getInputJsonSchema: () => ({ type: 'object', properties: { foo: { type: 'string' } } }),
         },
       ]);

@@ -127,6 +127,8 @@ class ReviewListTool extends ToolContext {
 
 - `@Resource`, `@ResourceTemplate` and `@Prompt` take the same `enabled`. Any other value fails at the decorator: `` `enabled` must be a boolean or an EnabledSource ``.
 - An entry that is off is left out of its list (`tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`), and its completers complete nothing. `tools/call` (including `this.callTool()` and a call by an alias), `resources/read`, `resources/subscribe` and `prompts/get` refuse it with `FeatureOffError`: `FEATURE_OFF`, JSON-RPC -32003, `data.status` 403, and the source's remedy (without one, `Ask the server's operator to turn on tool "review_list".`).
+- The same holds for an `@Agent`'s model: an agent's own tools, resources and prompts are refused while they are off, also with `execution.useToolFlow: false`, and its `list_resources` and `list_prompts` leave them out.
+- What describes a tool follows `tools/list`: a tool that is off is left out of `codecall:search`, reported in `notFound` by `codecall:describe` and not returned by a script's `getTool()`; `skills/load`, a skill's HTTP page and `/llm_full.txt` report it as missing, without its schema; its widget page (`ui://widget/<tool>.html`) is answered as an unknown resource. `/llm_full.txt` is not cached while a tool's `enabled` has a source.
 - A source whose `get` throws counts as off (fail closed), and the failure is logged. Set `onError: 'on'` on the source to keep its entries listed and callable while it fails (fail open); `'off'` is the default.
 - The lists are filtered in each list flow's `filterByEnabled` stage and the refusal is the `checkEnabled` stage, so hooks can wrap both.
 - When a source's listener fires, every connected session gets `notifications/tools/list_changed` (or the resources or prompts one): one per list per 100 ms, however many entries or changes.
@@ -171,6 +173,7 @@ class Server {}
 - The entry it is given (`EnabledEntryRef`): `kind` (`'tool'`, `'resource'`, `'resourceTemplate'` or `'prompt'`), `name`, `fullName` (its app's id first), `uri` (a resource), `uriTemplate` (a template), `owner` (`{ kind, id }` of its app, plugin, adapter or agent) and its `metadata` (`tags`, `annotations`, ...).
 - It is asked once per entry, when the server starts or the entry is added, so it should only pick a switch: what the switch answers can change, the mapping cannot.
 - An entry is on only when its own `enabled` and the server's answer are both on. A refusal carries the remedy of the first switch that is off, the entry's own first. Each source it returns is followed like an entry's own: a change sends `list_changed`.
+- The entries an `@Agent` declares are mapped too, with `owner.kind: 'agent'`, so one answer turns a tool off for clients and for the agents that declare it.
 - An answer that throws, or that is neither a boolean, an `EnabledSource` nor `undefined`, turns the entry off and is logged with the entry's kind and name. A value that is not a function fails at `@FrontMcp`: ``The server's `enabled` must be a function``.
 - With `splitByApp`, each app's server uses it. A lazy app's entries are mapped by name from the manifest, so the server keeps the app unimported while their switch is off, as with the lazy app's own `enabled`.
 - Under 2026-07-28, a list or read that holds an entry the server maps to a source is shaped per caller, so it is answered with `cacheScope: 'private'`, as for an entry's own source.
@@ -193,7 +196,8 @@ A `tools/call` to a tool that is not in the caller's current list, unknown or of
 
 ### New in 1.14
 
-- `@FrontMcp({ enabled })` maps the server's entries to their switch in one place (see above). An entry's own `enabled` works as before.
+- `@FrontMcp({ enabled })` maps the server's entries to their switch in one place (see above), the entries of agents included. An entry's own `enabled` works as before.
+- An agent with `execution.useToolFlow: false` refuses its tool that is off, and CodeCall's discovery, skill loads and widget pages leave out a tool that is off (BC-066). Up to 1.13 they ran or described it.
 - `onError: 'on'` on an `EnabledSource` keeps its entries on while its `get` throws. Without it a failing source counts as off, as before.
 - A `tools/call` that sends back `_meta['frontmcp/surface']` is checked for a stale list on any process. A call without it is checked as before.
 

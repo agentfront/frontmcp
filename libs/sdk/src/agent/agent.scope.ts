@@ -32,6 +32,7 @@ import ResourceTemplatesListFlow from '../resource/flows/resource-templates-list
 import ResourcesListFlow from '../resource/flows/resources-list.flow';
 import ResourceRegistry from '../resource/resource.registry';
 import { Scope } from '../scope';
+import type { SwitchesScope } from '../surface/entry-enabled';
 import CallToolFlow from '../tool/flows/call-tool.flow';
 import { ToolInstance } from '../tool/tool.instance';
 import ToolRegistry from '../tool/tool.registry';
@@ -358,6 +359,12 @@ export class AgentScope {
     return this.parentScope.publicAccessGuard;
   }
 
+  /** The server's `enabled` map: it answers for the agent's own entries as for every other entry. */
+  get surface(): SwitchesScope['surface'] {
+    const server = (this.parentScope as SwitchesScope).surface;
+    return server && { enabledOf: (kind, entry) => server.enabledOf(kind, entry) };
+  }
+
   // ============================================================================
   // Flow Execution
   // ============================================================================
@@ -467,6 +474,11 @@ class AgentScopeEntry {
   /** See {@link ScopeEntry.publicAccessGuard}. */
   get publicAccessGuard(): GuardManager | undefined {
     return this.agentScope.publicAccessGuard;
+  }
+
+  /** See {@link AgentScope.surface}. */
+  get surface(): SwitchesScope['surface'] {
+    return this.agentScope.surface;
   }
 
   get elicitationStore(): undefined {

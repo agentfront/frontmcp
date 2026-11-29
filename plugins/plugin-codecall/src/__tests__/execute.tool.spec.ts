@@ -11,6 +11,10 @@ import ExecuteTool from '../tools/execute.tool';
 jest.mock('@frontmcp/sdk', () => ({
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
   getCallSurface: () => undefined,
+  // Every tool is on: these specs set no `enabled`.
+  FrontMcpContextStorage: class MockFrontMcpContextStorage {},
+  isEntryEnabled: async () => true,
+  switchesOf: () => undefined,
   Tool:
     (_config: unknown) =>
     <T>(target: T) =>
@@ -932,9 +936,13 @@ describe('ExecuteTool', () => {
     it('should return undefined when getTools throws', async () => {
       const { tool, mockEnclave } = createExecuteTool();
 
-      tool.scope.tools.getTools = jest.fn(() => {
-        throw new Error('Registry unavailable');
-      });
+      // The run starts from the tools listed when it begins; the registry fails while the script runs
+      tool.scope.tools.getTools = jest
+        .fn()
+        .mockReturnValueOnce([])
+        .mockImplementation(() => {
+          throw new Error('Registry unavailable');
+        });
 
       let capturedEnv: any;
       mockEnclave.execute.mockImplementation(async (_script: string, env: unknown) => {

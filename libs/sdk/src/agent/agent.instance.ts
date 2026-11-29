@@ -36,6 +36,8 @@ import {
 import { isOfferedOnSurface, type CallSurface } from '../common/availability';
 import { tool as toolDecorator } from '../common/decorators/tool.decorator';
 import { runOnSurface } from '../context/call-surface';
+import type { FrontMcpContext } from '../context/frontmcp-context';
+import { FrontMcpContextStorage } from '../context/frontmcp-context-storage';
 import { runAsTool } from '../context/running-tool';
 import {
   AgentConfigKeyNotFoundError,
@@ -55,6 +57,7 @@ import { normalizePrompt } from '../prompt/prompt.utils';
 import type ProviderRegistry from '../provider/provider.registry';
 import { normalizeProvider } from '../provider/provider.utils';
 import { isResourceTemplate, normalizeResource, normalizeResourceTemplate } from '../resource/resource.utils';
+import { assertEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { resolveStructuredContentValidation } from '../tool/tool-output-policy';
 import { ToolInstance } from '../tool/tool.instance';
 import { buildAgentToolDefinition, buildParsedToolResult, normalizeTool } from '../tool/tool.utils';
@@ -926,7 +929,8 @@ export class AgentInstance<
         return this.callToolThrough(this.agentScope, tool, args, ctx);
       }
 
-      // Direct execution - faster but bypasses plugins/hooks, never the tool's `authorities`
+      // Direct execution - faster but bypasses plugins/hooks, never the tool's `enabled` or `authorities`
+      await this.assertToolEnabled(tool);
       await this.assertToolAuthorized(tool, ctx.authInfo, args);
       const runningTool = { name: tool.name, fullName: tool.fullName };
       // The tool's code sees the agent's surface as `getCallSurface()`, as it would through the flow.
@@ -1012,6 +1016,21 @@ export class AgentInstance<
       }
       throw new AgentNotFoundError(agentId);
     };
+  }
+
+  /** The `checkEnabled` stage of tools:call-tool, for a tool this agent runs directly (`execution.useToolFlow: false`). */
+  private async assertToolEnabled(tool: ToolEntry): Promise<void> {
+    const scope = this.agentScope ?? this.scope;
+    await assertEntryEnabled('Tool', tool.name, switchesOf(scope, 'tools', tool), this.requestContext(), scope.logger);
+  }
+
+  /** The context of the request this agent runs for, when there is one. */
+  private requestContext(): FrontMcpContext | undefined {
+    try {
+      return this.scope.providers.get(FrontMcpContextStorage).getStore();
+    } catch {
+      return undefined;
+    }
   }
 
   /**

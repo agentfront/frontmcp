@@ -11,6 +11,7 @@ import { availabilityForCall, callSurfaceOf, entryUnavailableError } from '../..
 import { InvalidInputError, InvalidMethodError, ResourceNotFoundError } from '../../errors';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
+import { isWidgetToolEnabled } from '../../tool/ui/widget-enabled';
 import { mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
 
 const inputSchema = z.object({
@@ -98,7 +99,8 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     const toolUI = this.scope.toolUI;
     // As resources/read answers: a tool's widget has no `availableWhen` of its own, and nothing else is in its namespace
     if (isUIResourceUri(uri) && toolUI?.holdsWidgetUri(uri)) {
-      if (toolUI.hasWidget(uri)) return;
+      const enabled = await isWidgetToolEnabled(this.scope, toolUI, uri, this.tryGetContext(), this.logger);
+      if (toolUI.hasWidget(uri) && enabled) return;
       throw new ResourceNotFoundError(uri);
     }
 
