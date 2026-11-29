@@ -148,6 +148,55 @@ describe('ResultHandleStore', () => {
       jest.advanceTimersByTime(1000);
       expect(await store.read(handle, alice)).toBeUndefined();
     });
+
+    it('keeps an answer read in each TTL no longer than maxLifetimeSeconds after it was folded', async () => {
+      jest.useFakeTimers({ now: new Date('2026-11-02T10:00:00Z') });
+      const root = createMemoryStorage({ enableSweeper: false });
+      await root.connect();
+      const store = new ResultHandleStore(root.namespace('result-handles'), 2, {
+        slidingTtl: true,
+        maxLifetimeSeconds: 5,
+      });
+      const handle = await saved(store, alice);
+
+      for (let read = 0; read < 3; read++) {
+        jest.advanceTimersByTime(1500);
+        expect(await store.read(handle, alice)).toEqual({ value: answer });
+      }
+      jest.advanceTimersByTime(1000);
+      expect(await store.read(handle, alice)).toBeUndefined();
+      expect(await root.keys('*')).toEqual([]);
+    });
+  });
+
+  describe('with several callers', () => {
+    const bob = { session: 'session-2', caller: 'bob' };
+
+    it('drops the oldest answers of the caller that holds the most, not those of another caller', async () => {
+      const root = createMemoryStorage();
+      await root.connect();
+      const store = new ResultHandleStore(root.namespace('result-handles'), 60, { maxStoredAnswers: 3 });
+      const alicesAnswer = await saved(store, alice);
+      const bobsAnswers: string[] = [];
+      for (let index = 0; index < 5; index++) bobsAnswers.push(await saved(store, bob));
+
+      expect(await store.read(alicesAnswer, alice)).toEqual({ value: answer });
+      expect(await store.read(bobsAnswers[2], bob)).toBeUndefined();
+      expect(await store.read(bobsAnswers[3], bob)).toEqual({ value: answer });
+      expect(await store.read(bobsAnswers[4], bob)).toEqual({ value: answer });
+    });
+
+    it('on a memory store keeps no more answers than the storage holds, choosing which go itself', async () => {
+      const store = await createResultHandleStore({
+        storage: { type: 'memory', memory: { maxEntries: 4 } },
+        namespace: 'result-handles',
+        ttlSeconds: 60,
+      });
+      const alicesAnswer = await saved(store, alice);
+      for (let index = 0; index < 8; index++) await saved(store, bob);
+
+      expect(await store.read(alicesAnswer, alice)).toEqual({ value: answer });
+    });
   });
 
   describe('with maxStoredBytes', () => {
@@ -176,6 +225,22 @@ describe('ResultHandleStore', () => {
       await store.save(handle, big(tag), alice);
       return handle;
     }
+
+    it("drops the answers of the caller that holds the most bytes, keeping another caller's", async () => {
+      const { store } = await budgetStore(3);
+      const bob = { session: 'session-2', caller: 'bob' };
+      const alicesAnswer = await keep(store, 'alice');
+      const bobsAnswers: string[] = [];
+      for (let index = 0; index < 4; index++) {
+        const handle = store.newHandle();
+        await store.save(handle, big(`bob-${index}`), bob);
+        bobsAnswers.push(handle);
+      }
+
+      expect(await store.read(alicesAnswer, alice)).toEqual({ value: big('alice') });
+      expect(await store.read(bobsAnswers[0], bob)).toBeUndefined();
+      expect(await store.read(bobsAnswers[3], bob)).toEqual({ value: big('bob-3') });
+    });
 
     it('drops the least recently saved or read answers past the budget', async () => {
       const { root, store } = await budgetStore(2);

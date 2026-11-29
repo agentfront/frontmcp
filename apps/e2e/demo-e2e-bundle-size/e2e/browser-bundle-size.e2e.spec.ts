@@ -44,9 +44,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // routes refuse anonymous callers unless they opt in. Then +17 and +17: people sessions under the server's key
   // prefix. Then +361 and +361: the default user-content sandbox, listen streams that end with their token, and per-
   // request providers of a container. Then +54 and +54: a session ended on every instance. Then +142 and +142: detached
-  // run limits and event hook state without signing secrets
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_361_622 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_368_863 },
+  // run limits and event hook state without signing secrets. Then +2,662 and +2,654: limits on resource subscriptions
+  // and materialized template keys
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_364_284 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_371_517 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -56,8 +57,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // existing container (#1356) and the runtime review fixes. Then +498: one caller identity on every transport, with the
 // resolved principal. Then +54: remote mode asks before it gives an unlisted client a code. Then +259: the default
 // user-content sandbox, listen streams that end with their token, and per-request providers of a container. Then +383:
-// detached run limits and event hook state without signing secrets
-const VITE_INITIAL_CHUNK_MAX_BYTES = 795_019;
+// detached run limits and event hook state without signing secrets. Then +198: limits on resource subscriptions and
+// materialized template keys
+const VITE_INITIAL_CHUNK_MAX_BYTES = 795_217;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

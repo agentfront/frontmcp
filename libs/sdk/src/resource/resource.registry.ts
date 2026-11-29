@@ -67,10 +67,10 @@ export default class ResourceRegistry extends RegistryAbstract<
 
   // version + emitter
   private version = 0;
-  private emitter = new ResourceEmitter();
+  private emitter = new ResourceEmitter((error) => this.reportListenerError('resource change', error));
   /** Subscribers by URI: a session's `resources/subscribe`, or a `subscriptions/listen` stream's URI prefix. */
   private readonly watchers = new Map<string, number>();
-  private readonly watchListeners = new Set<() => void>();
+  private readonly watchListeners = new Set<(uri: string, watched: boolean) => void>();
 
   /**
    * When false, the registry holds only the entries registered into it and adopts nothing: it
@@ -567,7 +567,7 @@ export default class ResourceRegistry extends RegistryAbstract<
   watchUri(uri: string): void {
     const count = this.watchers.get(uri) ?? 0;
     this.watchers.set(uri, count + 1);
-    if (count === 0) this.emitWatchChange();
+    if (count === 0) this.emitWatchChange(uri, true);
   }
 
   unwatchUri(uri: string): void {
@@ -578,7 +578,7 @@ export default class ResourceRegistry extends RegistryAbstract<
       return;
     }
     this.watchers.delete(uri);
-    this.emitWatchChange();
+    this.emitWatchChange(uri, false);
   }
 
   /** The URIs (or listen-stream prefixes) that have a subscriber now. */
@@ -586,14 +586,25 @@ export default class ResourceRegistry extends RegistryAbstract<
     return [...this.watchers.keys()];
   }
 
-  /** Call `listener` when a URI gets its first subscriber or loses its last one. */
-  onWatchChange(listener: () => void): () => void {
+  /** Call `listener` with the URI when it gets its first subscriber (`watched` true) or loses its last one. */
+  onWatchChange(listener: (uri: string, watched: boolean) => void): () => void {
     this.watchListeners.add(listener);
     return () => this.watchListeners.delete(listener);
   }
 
-  private emitWatchChange(): void {
-    for (const listener of [...this.watchListeners]) listener();
+  private emitWatchChange(uri: string, watched: boolean): void {
+    for (const listener of [...this.watchListeners]) {
+      try {
+        listener(uri, watched);
+      } catch (error) {
+        this.reportListenerError('subscription', error);
+      }
+    }
+  }
+
+  private reportListenerError(kind: string, error: unknown): void {
+    const reason = error instanceof Error ? error.message : String(error);
+    this.providers.getActiveScope().logger.warn(`A ${kind} listener of the resource registry failed: ${reason}`);
   }
 
   /**

@@ -67,7 +67,7 @@ class OrdersApp {}
 On an app, the plugin folds that app's tools; on `@FrontMcp({ plugins })`, every app's. It adds the `result_query`
 tool; on several apps the server lists one, and it reads the handles of every app's copy. `storage` goes to
 `createStorage()` from `@frontmcp/utils`; `{ type: 'sqlite', sqlite: { path } }` needs `@frontmcp/storage-sqlite`. A
-memory store holds 1000 answers at most and drops the oldest (`storage.memory.maxEntries`, `0` for no limit). In a
+memory store holds 1000 answers at most (`storage.memory.maxEntries`, `0` for no limit). In a
 browser build, `{ type: 'redis' }` or `{ type: 'sqlite' }` fails startup with `BrowserStoreUnavailableError`, in the
 one error that names the server's own stores too, naming `storage: { type: 'memory' }` (up to 1.10 it threw from
 `init()`); `{ type: 'auto' }` picks memory in a page. A build (`frontmcp build`) reads the server without opening the
@@ -131,12 +131,18 @@ threshold and the read has a session or a signed-in caller. The folded read has 
 ResultHandlesPlugin.init({
   ttlSeconds: 300,
   slidingTtl: true, // each read starts the TTL again (default false)
-  maxStoredBytes: 64 * 1024 * 1024, // past it the least recently saved or read answers go first (no limit by default)
+  maxLifetimeSeconds: 3600, // a sliding handle ends this long after it was folded (a day by default)
+  maxStoredBytes: 16 * 1024 * 1024, // past it the caller holding the most loses its oldest answer (64 MiB by default)
 });
 ```
 
 `maxStoredBytes` counts the stored (encrypted) bytes of the answers one copy of the plugin folded in this process, and
-must be at least `thresholdBytes`. An answer larger than the whole budget is sent whole, with a warning.
+must be at least `thresholdBytes`. An answer larger than the whole budget is sent whole, with a warning. The limits
+(this budget and the memory store's 1000 answers) are shared fairly: past one, the caller (a session and its signed-in
+user) that holds the most answers or bytes loses its least recently saved or read answer, never another caller's.
+`maxLifetimeSeconds` must be at least `ttlSeconds`. Up to 1.13 there was no byte limit by default, a sliding handle
+could be renewed for ever, and past a limit the oldest answers went first whoever folded them; answers folded before
+the upgrade are not readable after it.
 
 ## What the Model Sees
 
@@ -185,7 +191,7 @@ substring, or a list member), `startsWith`, `endsWith` and `exists`; `field` is 
 when left out. No code runs. A `grep` on a string answers its matching lines as `{ line, text }` items, which `where`
 then reads; `grep.field` is for a list only. A malformed `field` in `where`, `grep` or `sort` is `INVALID_INPUT`. A
 `regex: true` pattern runs on a matcher with no backtracking (ReDoS-safe: time grows with the text, and one query
-stops after 20,000,000 steps); it takes literals, `.`, classes, `\d \w \s \b`, `^ $`, groups, `|` and quantifiers up to
+stops after 10,000,000 steps); it takes literals, `.`, classes, `\d \w \s \b`, `^ $`, groups, `|` and quantifiers up to
 `{100}` (a larger count of any length is refused), and refuses backreferences and lookarounds with `INVALID_INPUT`.
 `ignoreCase` folds case as a JavaScript RegExp's `i` flag does, a literal pattern's too (`σ` finds `ς` and `Σ`).
 
@@ -217,7 +223,7 @@ stops after 20,000,000 steps); it takes literals, `.`, classes, `\d \w \s \b`, `
 - [ ] `thresholdBytes` is at least 1024 and `ttlSeconds` at least 1 (otherwise `init()` throws `ResultHandlesConfigurationError`)
 - [ ] Tools with an output schema have `foldedAnswerSchema` in a union
 - [ ] A shared `storage` when the server runs on several instances
-- [ ] `maxStoredBytes`, when set, is at least `thresholdBytes`; `resources` is `true`, `false` or a function
+- [ ] `maxStoredBytes`, when set, is at least `thresholdBytes`, and `maxLifetimeSeconds` at least `ttlSeconds`; `resources` is `true`, `false` or a function
 
 ### Runtime
 

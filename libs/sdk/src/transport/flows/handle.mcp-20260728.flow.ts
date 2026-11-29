@@ -41,7 +41,7 @@ import {
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
 import { FrontMcpContextStorage } from '../../context';
 import { resolvePlatformType, supportsChannels, type ClientCapabilities, type ClientInfo } from '../../notification';
-import { hasExpiredCaller, sessionCallerOf } from '../../notification/notification.service';
+import { hasExpiredCaller, MAX_RESOURCE_SUBSCRIPTIONS, sessionCallerOf } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
 import { composeCallerInstructions } from '../../skill/skill-instructions.helper';
 import {
@@ -77,7 +77,7 @@ export const plan = {
  * truncated stream instead of a JSON-RPC error.
  */
 /** The most resource URIs one `subscriptions/listen` may ask for: each one runs the `resources:subscribe` checks. */
-export const MAX_RESOURCE_SUBSCRIPTIONS = 1000;
+export { MAX_RESOURCE_SUBSCRIPTIONS };
 
 const subscriptionParamsSchema = z.object({
   notifications: z

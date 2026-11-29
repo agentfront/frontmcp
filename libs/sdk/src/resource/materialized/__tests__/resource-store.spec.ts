@@ -3,8 +3,8 @@ import * as os from 'node:os';
 import { createStorage, mkdtemp, pathJoin, rm } from '@frontmcp/utils';
 
 import { isResourceKey } from '../../../common/metadata/materialized.metadata';
-import { InvalidResourceStoreError } from '../../../errors';
-import { resourceStore, type ResourceStore } from '../resource-store';
+import { InvalidInputError, InvalidResourceStoreError } from '../../../errors';
+import { MAX_RESOURCE_KEY_PARAMS_LENGTH, resourceStore, type ResourceStore } from '../resource-store';
 
 // Counts the storages the stores open, so a test can tell that a closed store opened none.
 jest.mock('@frontmcp/utils', () => {
@@ -611,6 +611,50 @@ describe('resourceStore()', () => {
       }
 
       expect(seen).toEqual(['late v0', 'late v1']);
+    });
+
+    it('refuses parameters too long to name a key, or that are not well-formed text', () => {
+      const family = open().family<number>('notes', { initial: 0 });
+
+      expect(() => family.key({ id: 'a'.repeat(MAX_RESOURCE_KEY_PARAMS_LENGTH) })).toThrow(InvalidInputError);
+      expect(() => family.key({ id: ' '.repeat(MAX_RESOURCE_KEY_PARAMS_LENGTH / 2) })).toThrow('percent-encoded');
+      expect(() => family.key({ id: '\ud800' })).toThrow('well-formed text');
+      expect(family.key({ id: 'a'.repeat(MAX_RESOURCE_KEY_PARAMS_LENGTH - 'id='.length) })).toBeDefined();
+    });
+
+    describe('computed', () => {
+      /** The storage a store opened on the memory config `memory`. */
+      const storageOf = (memory: object) => {
+        const opened = jest.mocked(createStorage).mock;
+        return opened.results[opened.calls.findIndex(([config]) => config?.memory === memory)].value;
+      };
+      const recordsOf = async (memory: object): Promise<string[]> =>
+        (await storageOf(memory)).keys('frontmcp-resources:value:*');
+
+      it('keeps the stored output of no more parameter sets than it keeps keys for', async () => {
+        const memory = {};
+        const family = open({ storage: { type: 'memory', memory } }).family('stats', { produce: ({ id }) => id });
+
+        for (let id = 0; id < 1_100; id++) await family.key({ id: String(id) }).get();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+
+        expect((await recordsOf(memory)).length).toBeLessThanOrEqual(1_000);
+      });
+
+      it('stores its output with an expiry, and produces it again once the stored output is gone', async () => {
+        const memory = {};
+        let runs = 0;
+        const family = open({ storage: { type: 'memory', memory } }).family('stats', {
+          produce: ({ id }) => `${id} run ${++runs}`,
+        });
+        await expect(family.key({ id: 'users' }).get()).resolves.toMatchObject({ value: 'users run 1' });
+        const storage = await storageOf(memory);
+        const [record] = await recordsOf(memory);
+
+        expect(await storage.ttl(record)).toBeGreaterThan(0);
+        await storage.delete(record);
+        await expect(family.key({ id: 'users' }).get()).resolves.toMatchObject({ value: 'users run 2' });
+      });
     });
 
     it('refuses a family without a name, and a producer that is not a function', () => {

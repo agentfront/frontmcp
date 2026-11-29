@@ -150,6 +150,20 @@ describe('tools/call input.undeclaredKeys', () => {
     expect(warnings[0]).toContain('timeoutMs');
   });
 
+  it("logs a long undeclared key once under 'warn', cut to 64 characters as the answer names it", async () => {
+    const server = await startServer({ undeclaredKeys: 'warn' });
+    const longKey = 'k'.repeat(10_000);
+
+    const first = await callWait(server, 'agent_wait', { [`${longKey}-first`]: 1 });
+    await callWait(server, 'agent_wait', { [`${longKey}-second`]: 1 });
+
+    expect(first.texts[1]).toBe(`These arguments are not declared and were ignored: '${'k'.repeat(64)}…'.`);
+    const warnings = inputWarnings.filter((line) => line.includes('agent_wait'));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(`${'k'.repeat(64)}…`);
+    expect(warnings[0]).not.toContain('k'.repeat(65));
+  });
+
   it('adds the line to a copy of a CallToolResult the tool returns, which may be cached and frozen', async () => {
     const server = await startServer({ undeclaredKeys: 'warn' });
 

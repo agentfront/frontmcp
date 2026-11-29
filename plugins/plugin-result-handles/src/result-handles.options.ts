@@ -13,6 +13,12 @@ export const MIN_THRESHOLD_BYTES = 1024;
 /** How many answers a memory store holds at once, dropping the oldest, unless `storage.memory.maxEntries` is set. */
 export const DEFAULT_MEMORY_MAX_ENTRIES = 1000;
 
+/** How many bytes of folded answers a store keeps unless `maxStoredBytes` is set (at least `thresholdBytes`): 64 MiB. */
+export const DEFAULT_MAX_STORED_BYTES = 64 * 1024 * 1024;
+
+/** How long a handle that reads renew stays readable unless `maxLifetimeSeconds` is set (at least `ttlSeconds`): a day. */
+export const DEFAULT_MAX_LIFETIME_SECONDS = 24 * 60 * 60;
+
 /** What a fold policy knows about an answer over the threshold. */
 export interface FoldContext {
   /** The answer's size: UTF-8 bytes of its JSON. */
@@ -44,9 +50,11 @@ export interface ResultHandlesPluginOptionsInput {
   namespace?: string;
   /** Fold `resources/read` answers too: `true`, or which ones (off by default). */
   resources?: boolean | ResourceFoldPolicy;
-  /** Each read of a handle starts its TTL again (off by default). */
+  /** Each read of a handle starts its TTL again, up to `maxLifetimeSeconds` after it was folded (off by default). */
   slidingTtl?: boolean;
-  /** The most bytes of folded answers a store keeps; past it the least recently read go first (no limit by default). */
+  /** With `slidingTtl`, the most seconds a handle stays readable after it was folded (a day, at least `ttlSeconds`). */
+  maxLifetimeSeconds?: number;
+  /** The most bytes of folded answers a store keeps (64 MiB, at least `thresholdBytes`); the largest caller loses first. */
   maxStoredBytes?: number;
 }
 
@@ -59,7 +67,8 @@ export interface ResultHandlesPluginOptions {
   namespace: string;
   resources?: boolean | ResourceFoldPolicy;
   slidingTtl?: boolean;
-  maxStoredBytes?: number;
+  maxLifetimeSeconds: number;
+  maxStoredBytes: number;
 }
 
 const foldEverything: FoldPolicy = () => true;
@@ -103,13 +112,26 @@ const resultHandlesOptionsSchema = z
       })
       .optional(),
     slidingTtl: z.boolean({ message: 'must be true or false' }).optional(),
+    maxLifetimeSeconds: z
+      .number()
+      .int({ message: 'must be a whole number of seconds, at least ttlSeconds' })
+      .optional(),
     maxStoredBytes: z.number().int({ message: 'must be a whole number of bytes, at least thresholdBytes' }).optional(),
   })
   .strict()
   .refine((options) => options.maxStoredBytes === undefined || options.maxStoredBytes >= options.thresholdBytes, {
     path: ['maxStoredBytes'],
     message: 'must be a whole number of bytes, at least thresholdBytes',
-  });
+  })
+  .refine((options) => options.maxLifetimeSeconds === undefined || options.maxLifetimeSeconds >= options.ttlSeconds, {
+    path: ['maxLifetimeSeconds'],
+    message: 'must be a whole number of seconds, at least ttlSeconds',
+  })
+  .transform((options) => ({
+    ...options,
+    maxLifetimeSeconds: options.maxLifetimeSeconds ?? Math.max(DEFAULT_MAX_LIFETIME_SECONDS, options.ttlSeconds),
+    maxStoredBytes: options.maxStoredBytes ?? Math.max(DEFAULT_MAX_STORED_BYTES, options.thresholdBytes),
+  }));
 
 /** The plugin's options with their defaults, or a {@link ResultHandlesConfigurationError} naming each problem. */
 export function parseResultHandlesOptions(input: ResultHandlesPluginOptionsInput): ResultHandlesPluginOptions {

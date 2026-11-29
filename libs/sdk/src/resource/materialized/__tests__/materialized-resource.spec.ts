@@ -12,9 +12,10 @@ import {
 } from '../../../common';
 import { connect } from '../../../direct/connect';
 import { InvalidResourceStoreError } from '../../../errors';
+import { MAX_RESOURCE_SUBSCRIPTIONS } from '../../../notification/notification.service';
 import { MATERIALIZED_META_KEY, MaterializedResourceContext } from '../materialized-resource.context';
 import { MaterializedResources } from '../materialized-resources';
-import { resourceStore } from '../resource-store';
+import { MAX_RESOURCE_KEY_PARAMS_LENGTH, resourceStore } from '../resource-store';
 
 interface Board {
   open: number;
@@ -179,6 +180,38 @@ describe('a materialized resource template', () => {
     }
   });
 
+  it('refuses a URI whose parameters are too long to name a key, and a subscribe to one that is not well-formed text', async () => {
+    const client = await connect(tablesConfig());
+    try {
+      const long = `tables://${'a'.repeat(MAX_RESOURCE_KEY_PARAMS_LENGTH)}/stats`;
+
+      await expect(client.readResource(long)).rejects.toThrow('percent-encoded');
+      await expect(client.subscribeResource(long)).rejects.toThrow('percent-encoded');
+      await expect(client.subscribeResource('tables://\ud800/stats')).rejects.toThrow('well-formed text');
+      await expect(client.subscribeResource('tables://users/stats')).resolves.toBeUndefined();
+    } finally {
+      await client.close();
+    }
+  });
+
+  it(`holds at most ${MAX_RESOURCE_SUBSCRIPTIONS} resource subscriptions for one session`, async () => {
+    const client = await connect(tablesConfig());
+    try {
+      for (let index = 0; index < MAX_RESOURCE_SUBSCRIPTIONS; index++) {
+        await client.subscribeResource(`tables://t${index}/stats`);
+      }
+
+      await expect(client.subscribeResource('tables://one-more/stats')).rejects.toThrow(
+        `at most ${MAX_RESOURCE_SUBSCRIPTIONS} resource subscriptions`,
+      );
+      await expect(client.subscribeResource('tables://t0/stats')).resolves.toBeUndefined();
+      await client.unsubscribeResource('tables://t0/stats');
+      await expect(client.subscribeResource('tables://one-more/stats')).resolves.toBeUndefined();
+    } finally {
+      await client.close();
+    }
+  });
+
   it('refuses a `from` that is not a key family', () => {
     const key = resourceStore().key('one');
     expect(() =>
@@ -256,13 +289,22 @@ describe('MaterializedResources', () => {
 
   function scopeOf(entries: FakeEntry[]) {
     const listeners: Array<(event: { kind: string }) => void> = [];
-    const watchListeners = new Set<() => void>();
+    const watchListeners = new Set<(uri: string, watched: boolean) => void>();
     const watched = new Set<string>();
     const notifyContentChanged = jest.fn();
     const setWatched = (uri: string, on: boolean) => {
       if (on) watched.add(uri);
       else watched.delete(uri);
-      for (const listener of watchListeners) listener();
+      for (const listener of watchListeners) listener(uri, on);
+    };
+    const findResourceForUri = (uri: string) => {
+      const exact = entries.find((entry) => !entry.isTemplate && entry.uri === uri);
+      if (exact) return { instance: exact, params: {} };
+      for (const entry of entries) {
+        const match = entry.isTemplate ? entry.matchUri?.(uri) : undefined;
+        if (match?.matches) return { instance: entry, params: match.params };
+      }
+      return undefined;
     };
     return {
       notifyContentChanged,
@@ -276,13 +318,14 @@ describe('MaterializedResources', () => {
         logger: { warn: jest.fn() },
         resources: {
           listAllInstances: () => entries,
+          findResourceForUri,
           subscribe: (_options: object, listener: (event: { kind: string }) => void) => {
             listeners.push(listener);
             return () => listeners.splice(listeners.indexOf(listener), 1);
           },
           notifyContentChanged,
           watchedUris: () => [...watched],
-          onWatchChange: (listener: () => void) => {
+          onWatchChange: (listener: (uri: string, watched: boolean) => void) => {
             watchListeners.add(listener);
             return () => watchListeners.delete(listener);
           },

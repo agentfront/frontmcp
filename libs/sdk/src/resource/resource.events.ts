@@ -28,12 +28,21 @@ type Listener = (e: ResourceChangeEvent) => void;
 export class ResourceEmitter {
   private listeners = new Set<Listener>();
 
+  /** `onListenerError` is told of a listener that threw; the other listeners are still called. */
+  constructor(private readonly onListenerError?: (error: unknown) => void) {}
+
   on(l: Listener): () => void {
     this.listeners.add(l);
     return () => this.listeners.delete(l);
   }
 
   emit(e: ResourceChangeEvent) {
-    for (const l of [...this.listeners]) l(e);
+    for (const l of [...this.listeners]) {
+      try {
+        l(e);
+      } catch (error) {
+        this.onListenerError?.(error);
+      }
+    }
   }
 }

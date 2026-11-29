@@ -103,7 +103,7 @@ import { asElicitationFallback, isReturnedCallToolResult } from '../tool.utils';
 import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from '../ui/app-only-tools';
 import { toolServingMode } from '../ui/serving-mode-default';
 import { hasUIConfig, WIDGET_CALL_META_KEY } from '../ui/ui-shared';
-import { findUndeclaredArguments, formatKeyPath } from '../undeclared-arguments';
+import { findUndeclaredArguments, formatKeyPath, shortenedKeyPath } from '../undeclared-arguments';
 import { askToOpenConnectPages, credentialsRequiredErrorOf, evaluateToolCredentialGate } from './tool-credentials.gate';
 
 /**
@@ -2068,7 +2068,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   }
 }
 
-/** The key paths not reported for `tool` yet, now recorded as reported, up to the most a tool reports. */
+/** The key paths not reported for `tool` yet, cut as a message shows them and recorded so, up to the most it reports. */
 function unreportedKeyPaths(
   reported: WeakMap<CallToolEntry, Set<string>>,
   tool: CallToolEntry,
@@ -2077,7 +2077,9 @@ function unreportedKeyPaths(
   const reportedKeyPaths = reported.get(tool) ?? new Set<string>();
   reported.set(tool, reportedKeyPaths);
   const roomLeft = MAX_REPORTED_UNDECLARED_KEY_PATHS - reportedKeyPaths.size;
-  const newKeyPaths = keyPaths.filter((keyPath) => !reportedKeyPaths.has(keyPath)).slice(0, roomLeft);
+  if (roomLeft <= 0) return [];
+  const shown = [...new Set(keyPaths.map(shortenedKeyPath))];
+  const newKeyPaths = shown.filter((keyPath) => !reportedKeyPaths.has(keyPath)).slice(0, roomLeft);
   newKeyPaths.forEach((keyPath) => reportedKeyPaths.add(keyPath));
   return newKeyPaths;
 }

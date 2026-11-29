@@ -4,6 +4,7 @@ import {
   createStorage,
   type ChangeFeed,
   type NamespacedStorage,
+  type PublishOptions,
   type RootStorage,
   type StorageConfig,
 } from '@frontmcp/utils';
@@ -15,7 +16,7 @@ import type {
   ResourceSnapshot,
   ResourceStoreHandle,
 } from '../../common/metadata/materialized.metadata';
-import { InvalidResourceStoreError, ResourceStoreClosedError } from '../../errors/mcp.error';
+import { InvalidInputError, InvalidResourceStoreError, ResourceStoreClosedError } from '../../errors/mcp.error';
 import { refuseServerStoresInBrowser } from '../../scope/browser-stores';
 
 /** The backends with an atomic `setIfEquals`, which every write uses. */
@@ -71,6 +72,12 @@ const DEFAULT_MIN_INTERVAL_MS = 50;
 const DEFAULT_COST_FACTOR = 1;
 /** A family keeps the keys of this many parameter sets; past it, it forgets keys no one subscribes to. */
 const FAMILY_KEYS_KEPT = 1_000;
+/** How many of its keys a family looks at to forget idle ones, each time it is asked for a key. */
+const FAMILY_KEYS_CHECKED_PER_LOOKUP = 32;
+/** How long the stored output of a producer-backed family key outlives its last write, in seconds: a day. */
+const PRODUCED_FAMILY_RECORD_TTL_SECONDS = 24 * 60 * 60;
+/** The most characters the parameters of one family key take, percent-encoded; longer ones are refused. */
+export const MAX_RESOURCE_KEY_PARAMS_LENGTH = 2048;
 
 const producerOptionsSchema = z
   .object({
@@ -95,11 +102,32 @@ function isProducerOptions(options: object): options is ProducedKeyThrottle & { 
 
 /** The key name of one parameter set: the parameters in name order, as a query string. */
 function memberName(family: string, params: Record<string, string>): string {
-  const query = Object.keys(params)
-    .sort()
-    .map((name) => `${encodeURIComponent(name)}=${encodeURIComponent(params[name])}`)
-    .join('&');
-  return `${family}?${query}`;
+  return `${family}?${encodedParams(params)}`;
+}
+
+/** The parameters in name order as a query string, or an `InvalidInputError` when they are too long or ill-formed. */
+function encodedParams(params: Record<string, string>): string {
+  const names = Object.keys(params).sort();
+  const length = names.reduce((total, name) => total + name.length + params[name].length, 0);
+  let query = '';
+  if (length <= MAX_RESOURCE_KEY_PARAMS_LENGTH) {
+    try {
+      query = names.map((name) => `${encodeURIComponent(name)}=${encodeURIComponent(params[name])}`).join('&');
+    } catch {
+      throw new InvalidInputError('The parameters of a resource key must be well-formed text');
+    }
+  }
+  if (length > MAX_RESOURCE_KEY_PARAMS_LENGTH || query.length > MAX_RESOURCE_KEY_PARAMS_LENGTH) {
+    throw new InvalidInputError(
+      `The parameters of a resource key take at most ${MAX_RESOURCE_KEY_PARAMS_LENGTH} characters, percent-encoded`,
+    );
+  }
+  return query;
+}
+
+/** Throws the `InvalidInputError` a family's `key(params)` would throw for `params`, without making the key. */
+export function assertResourceKeyParams(params: Record<string, string>): void {
+  encodedParams(params);
 }
 
 const resourceStoreOptionsSchema = z
@@ -134,7 +162,7 @@ interface KeyBackend {
    */
   storage(epoch?: number): Promise<NamespacedStorage>;
   /** Tell the listeners of `topic`; nothing once the store closed after `epoch`. */
-  publish(topic: string, epoch?: number): Promise<void>;
+  publish(topic: string, epoch?: number, options?: PublishOptions): Promise<void>;
   /** Moves on each close: storage opened after it is a new one, which may hold none of the values. */
   epoch(): number;
   reportError(error: unknown): void;
@@ -156,8 +184,8 @@ export class ResourceStore implements ResourceStoreHandle {
       if (epoch !== undefined && epoch !== this.closes) throw new ResourceStoreClosedError();
       return (await this.open()).storage;
     },
-    publish: async (topic, epoch) => {
-      if (epoch === undefined || epoch === this.closes) await this.publish(topic);
+    publish: async (topic, epoch, options) => {
+      if (epoch === undefined || epoch === this.closes) await this.publish(topic, options);
     },
     epoch: () => this.closes,
     reportError: (error) => this.options.onError?.(error),
@@ -199,7 +227,10 @@ export class ResourceStore implements ResourceStoreHandle {
       const family: KeyFamily<T, ProducedResourceKey<T>> = new KeyFamily<T, ProducedResourceKey<T>>(
         this,
         name,
-        (memberKey, params) => new ProducedKey<T>(this, this.backend, memberKey, () => produce(params), throttle),
+        (memberKey, params) =>
+          new ProducedKey<T>(this, this.backend, memberKey, () => produce(params), throttle, {
+            ttlSeconds: PRODUCED_FAMILY_RECORD_TTL_SECONDS,
+          }),
         (memberKey, params) => new FamilyKeyHandle<T>(family, memberKey, params),
       );
       return family;
@@ -227,9 +258,9 @@ export class ResourceStore implements ResourceStoreHandle {
   }
 
   /** Tell the listeners of `topic`, here and in the other processes, that it changed. */
-  async publish(topic: string): Promise<void> {
+  async publish(topic: string, options?: PublishOptions): Promise<void> {
     const { feed } = await this.open();
-    await feed.publish(topic);
+    await feed.publish(topic, options);
   }
 
   /** Open the storage and the change feed; the store stays open until each `connect()` has had its `close()`. */
@@ -303,7 +334,7 @@ function initialRecordOf<T>(name: string, initial: T | undefined): string {
 }
 
 class StoredResourceKey<T> implements ResourceKey<T> {
-  private readonly recordKey: string;
+  protected readonly recordKey: string;
 
   constructor(
     readonly store: ResourceStore,
@@ -311,13 +342,21 @@ class StoredResourceKey<T> implements ResourceKey<T> {
     readonly name: string,
     /** The revision-0 record, as JSON: what a read serves until the first write, and what that write starts from. */
     private readonly initialRecord: string,
+    /** With `ttlSeconds`, the record and its change counter expire that long after the last write. */
+    private readonly retention: { ttlSeconds?: number } = {},
   ) {
     this.recordKey = `value:${name}`;
   }
 
   async get(): Promise<ResourceSnapshot<T>> {
+    return (await this.stored()) ?? this.parse(null);
+  }
+
+  /** The stored record, or undefined before the first write and once it expired or was deleted. */
+  protected async stored(): Promise<ResourceSnapshot<T> | undefined> {
     const storage = await this.backend.storage();
-    return this.parse(await storage.get(this.recordKey));
+    const raw = await storage.get(this.recordKey);
+    return raw === null ? undefined : this.parse(raw);
   }
 
   /** What a subscription reads to learn of a new revision. */
@@ -343,11 +382,12 @@ class StoredResourceKey<T> implements ResourceKey<T> {
     epoch?: number,
   ): Promise<ResourceSnapshot<T>> {
     const storage = await this.backend.storage(epoch);
+    const { ttlSeconds } = this.retention;
     for (;;) {
       const raw = await storage.get(this.recordKey);
       if (raw === null) {
         // Every first writer stores the same revision-0 record, so the race to create it is harmless.
-        await storage.set(this.recordKey, this.initialRecord, { ifNotExists: true });
+        await storage.set(this.recordKey, this.initialRecord, { ifNotExists: true, ttlSeconds });
         continue;
       }
       const current = this.parse(raw);
@@ -361,7 +401,10 @@ class StoredResourceKey<T> implements ResourceKey<T> {
         updatedAt: new Date().toISOString(),
       } satisfies StoredRecord<T>);
       if (await storage.setIfEquals(this.recordKey, raw, next)) {
-        await this.backend.publish(this.name, epoch).catch((error) => this.backend.reportError(error));
+        if (ttlSeconds !== undefined) await storage.expire(this.recordKey, ttlSeconds);
+        await this.backend
+          .publish(this.name, epoch, ttlSeconds === undefined ? undefined : { ttlSeconds })
+          .catch((error) => this.backend.reportError(error));
         return this.parse(next);
       }
     }
@@ -435,8 +478,9 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
     name: string,
     private readonly produce: () => T | Promise<T>,
     throttle: ProducedKeyThrottle,
+    retention?: { ttlSeconds?: number },
   ) {
-    super(store, backend, name, initialRecordOf(name, undefined));
+    super(store, backend, name, initialRecordOf(name, undefined), retention);
     this.minIntervalMs = throttle.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS;
     this.costFactor = throttle.costFactor ?? DEFAULT_COST_FACTOR;
   }
@@ -453,10 +497,25 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
 
   override async get(): Promise<ResourceSnapshot<T>> {
     for (;;) {
-      if (!this.run) return this.dirty ? this.start() : super.get();
+      if (!this.run) {
+        if (this.dirty) return this.start();
+        const stored = await this.stored();
+        if (stored) return stored;
+        // The stored output expired or was deleted, so it is produced again.
+        if (!this.run) this.generation++;
+        continue;
+      }
       if (this.runGeneration === this.generation && this.runEpoch === this.backend.epoch()) return this.run;
       await this.run.catch(() => undefined);
     }
+  }
+
+  /** Deletes the stored output, for a family that forgets this key; a later read produces it again. */
+  forgetStored(): void {
+    this.backend
+      .storage()
+      .then((storage) => storage.delete(this.recordKey))
+      .catch((error: unknown) => this.backend.reportError(error));
   }
 
   /** Marked dirty since the last stored run, or the store closed since then, so its storage may not hold the output. */
@@ -619,12 +678,17 @@ class KeyFamily<T, Key extends ResourceKey<T>> implements ResourceKeyFamily<T, K
     return member;
   }
 
-  /** Forgets the oldest idle keys past the limit, never `returning`: its caller is about to use it, idle as it is. */
+  /** Forgets the oldest idle keys past the limit, a few per call and never `returning`; a busy key moves last. */
   private forgetIdleKeys(returning: string): void {
-    for (const [memberKey, { key }] of this.members) {
-      if (this.members.size <= FAMILY_KEYS_KEPT) return;
+    let checked = 0;
+    for (const [memberKey, member] of this.members) {
+      if (this.members.size <= FAMILY_KEYS_KEPT || checked++ >= FAMILY_KEYS_CHECKED_PER_LOOKUP) return;
       if (memberKey === returning) continue;
-      if (!(key instanceof ProducedKey) || key.idle) this.members.delete(memberKey);
+      this.members.delete(memberKey);
+      const { key } = member;
+      if (!(key instanceof ProducedKey)) continue;
+      if (key.idle) key.forgetStored();
+      else this.members.set(memberKey, member);
     }
   }
 }

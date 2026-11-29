@@ -1685,3 +1685,25 @@ const run = await callTool('execute_job', { name: 'export', input }); // past jo
 ```
 
 **Codemod available:** no
+
+## BC-078: 1.14: limits on resource subscriptions, materialized template keys, result handles and grep work
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/plugin-result-handles` | **Category:** change | **Severity:** low
+
+New default limits bound what a client can make a server keep. `@frontmcp/sdk`: one session holds at most 1000 resource subscriptions, the limit one `subscriptions/listen` already had, and a further `resources/subscribe` answers `INVALID_INPUT` until it unsubscribes from one; a `resources/subscribe` of a URI that is not well-formed text (a lone UTF-16 surrogate) answers `INVALID_INPUT`, on a listen request too, where it is left out of the acknowledgement. The parameters of one key of a `resourceStore().family()` take at most 2048 characters percent-encoded and must be well-formed text: `family.key(params)` throws `InvalidInputError`, so a read or subscribe of such a materialized template URI answers `INVALID_INPUT` (up to 1.13 it was served, and an ill-formed one answered an internal error). A computed family deletes the stored output of a key it forgets and stores each output with a one-day expiry that each write renews, so on Redis and SQLite a key's record can be gone; it is produced again on the next read. A materialized template URI follows the key of the template that serves it, as a read finds it, and a template's URI parameters are now the `input` its `authorities` see on read and subscribe (up to 1.13 the input was empty, so a `fromInput` rule always denied). Under `input.undeclaredKeys` or `output.undeclaredKeys: 'warn'`, the warning names each undeclared key path cut to 64 characters, and a tool reports two keys that cut to the same text once. `@frontmcp/plugin-result-handles`: `maxStoredBytes` defaults to 64 MiB (at least `thresholdBytes`) instead of no limit; the new `maxLifetimeSeconds` (a day by default, at least `ttlSeconds`) ends a `slidingTtl` handle that long after it was folded; past a limit the caller that holds the most answers or bytes loses its least recently used answer, instead of the oldest answer of any caller; and answers folded by an earlier version are not readable after the upgrade. A `result_query` grep regex stops after 10,000,000 steps instead of 20,000,000, and a character class now costs one step whatever its size. Set `maxStoredBytes` and `maxLifetimeSeconds` to keep the old behaviour of result handles; a client that holds more than 1000 subscriptions on one session unsubscribes from those it no longer needs.
+
+**Before:**
+
+```typescript
+await client.subscribeResource(`tables://t${i}/stats`); // any number per session; a template parameter of any length names a key
+ResultHandlesPlugin.init({ slidingTtl: true }); // no byte limit; a sliding handle is renewed for ever
+```
+
+**After:**
+
+```typescript
+await client.subscribeResource(`tables://t${i}/stats`); // INVALID_INPUT past 1000 per session, or past 2048 characters of key parameters
+ResultHandlesPlugin.init({ slidingTtl: true }); // maxStoredBytes 64 MiB and maxLifetimeSeconds a day by default
+```
+
+**Codemod available:** no

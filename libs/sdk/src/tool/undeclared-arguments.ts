@@ -71,6 +71,15 @@ function definitionsOf(schema: unknown, seen = new Set<object>()): SchemaDefinit
   return [definition];
 }
 
+/** How long a key path a message shows whole; a longer one is cut to this many characters. */
+export const MAX_SHOWN_KEY_LENGTH = 64;
+
+/** `text` cut to {@link MAX_SHOWN_KEY_LENGTH} characters, copied so it keeps none of a longer key in memory. */
+export function shortenedKeyPath(text: string): string {
+  if (text.length <= MAX_SHOWN_KEY_LENGTH) return text;
+  return `${text.slice(0, MAX_SHOWN_KEY_LENGTH).split('').join('')}…`;
+}
+
 /** A key path as people read it: `filter.owner`, `lines[].margin`. */
 export function formatKeyPath(keyPath: ArgumentKeyPath): string {
   return keyPath.reduce(

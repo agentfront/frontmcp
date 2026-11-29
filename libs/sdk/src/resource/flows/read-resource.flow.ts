@@ -395,7 +395,8 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     }
 
     const authInfo = (this.state.authInfo ?? {}) as Record<string, unknown>;
-    const evalCtx = ctxBuilder.build(authInfo);
+    // A template's URI parameters are the input its authorities see, so a rule can compare one with the caller
+    const evalCtx = ctxBuilder.build(authInfo, this.state.params ?? {});
     const result = await engine.evaluate(authorities as import('@frontmcp/auth').AuthoritiesMetadata, evalCtx);
 
     if (!result.granted) {

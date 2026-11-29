@@ -120,13 +120,29 @@ describe('GrepRegex', () => {
     expect(Date.now() - started).toBeLessThan(5000);
   });
 
+  it('tests a character against a class of many members as fast as against one, with or without ignoreCase', () => {
+    const members = Array.from({ length: 185 }, (_, index) => String.fromCharCode(0x4e00 + index)).join('');
+    const ranges = Array.from({ length: 60 }, (_, index) => {
+      const low = String.fromCharCode(0x4e00 + 2 * index);
+      return `${low}-${String.fromCharCode(low.charCodeAt(0) + 1)}`;
+    }).join('');
+    const text = 'x'.repeat(20_000);
+    for (const pattern of [`(?:[${members}]?){100}~`, `(?:[${ranges}]?){100}~`, `(?:[${'\\s'.repeat(90)}]?){100}~`]) {
+      for (const ignoreCase of [false, true]) {
+        const started = Date.now();
+        expect(new GrepRegex(pattern, ignoreCase).test(text)).toBe(false);
+        expect(Date.now() - started).toBeLessThan(2000);
+      }
+    }
+  });
+
   it(`stops past ${MAX_GREP_STEPS} steps, saying how to narrow the search`, () => {
     const regex = new GrepRegex('.{0,100}z');
     const text = 'y'.repeat(10_000);
 
     expect(() => {
       for (let round = 0; round < 100; round++) regex.test(text);
-    }).toThrow(/grep stopped after 20000000 steps: search a deeper path or a field, or use a literal pattern/);
+    }).toThrow(/grep stopped after 10000000 steps: search a deeper path or a field, or use a literal pattern/);
   });
 });
 
