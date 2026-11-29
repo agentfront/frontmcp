@@ -1,4 +1,24 @@
+import * as net from 'node:net';
+
 import { generateOAuthHelperSource } from '../cli-runtime/oauth-helper';
+
+interface CallbackHelper {
+  startCallbackServer(port: number, timeoutMs: number, expectedState?: string): Promise<{ code: string }>;
+}
+
+function loadHelper(): CallbackHelper {
+  const module = { exports: {} as CallbackHelper };
+  new Function('module', 'exports', 'require', generateOAuthHelperSource('test-app'))(module, module.exports, require);
+  return module.exports;
+}
+
+async function freePort(): Promise<number> {
+  const probe = net.createServer();
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const { port } = probe.address() as net.AddressInfo;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return port;
+}
 
 describe('generateOAuthHelperSource', () => {
   it('should return valid JavaScript source', () => {
@@ -85,5 +105,36 @@ describe('generateOAuthHelperSource', () => {
     const source = generateOAuthHelperSource('test-app');
     expect(source).toContain('error_description');
     expect(source).toContain('Token exchange failed');
+  });
+
+  describe('the callback page', () => {
+    const page = (port: number, query: string) =>
+      fetch(`http://127.0.0.1:${port}/callback?${query}`, { headers: { connection: 'close' } });
+
+    it('answers a fixed failure page for an error, and reports the error in the terminal', async () => {
+      const port = await freePort();
+      const login = loadHelper().startCallbackServer(port, 5_000);
+      const failed = expect(login).rejects.toThrow('OAuth error: access_denied');
+
+      const response = await page(port, 'error=access_denied');
+      const html = await response.text();
+
+      expect(html).toContain('Authentication Failed');
+      expect(html).not.toContain('access_denied');
+      await failed;
+    });
+
+    it('answers a callback for another sign-in and keeps waiting for its own', async () => {
+      const port = await freePort();
+      const login = loadHelper().startCallbackServer(port, 5_000, 'expected-state');
+
+      const stray = await page(port, 'code=other&state=other-state');
+      expect(stray.status).toBe(400);
+      await stray.text();
+      const own = await page(port, 'code=mine&state=expected-state');
+      await own.text();
+
+      await expect(login).resolves.toEqual({ code: 'mine', state: 'expected-state' });
+    });
   });
 });

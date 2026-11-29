@@ -3,6 +3,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { AuthInfo, EventDeliveryMode } from '@frontmcp/protocol';
 import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 
+import { argumentsAsParsed } from '../builtin/authorities/authorities-input';
 import {
   type EventContext,
   type EventEntry,
@@ -72,7 +73,7 @@ export function eventReaderOf(
   return { principalKey: undefined, ...(quotaKey && { quotaKey }), subscriber: ANONYMOUS_SUBSCRIBER };
 }
 
-/** Refuse a caller the event's `authorities` do not allow, with the arguments as the rule's input. */
+/** Refuse a caller the event's `authorities` do not allow, with the parsed arguments as the rule's input. */
 export async function assertEventAuthorities(
   scope: ScopeEntry,
   event: EventEntry,
@@ -84,7 +85,8 @@ export async function assertEventAuthorities(
   const contextBuilder = scope.authoritiesContextBuilder;
   const authorities = event.getAuthorities();
   if (!engine || !contextBuilder || !authorities) return;
-  const result = await engine.evaluate(authorities, contextBuilder.build(authInfo as never, args));
+  const input = argumentsAsParsed(() => event.parseArguments(args), args);
+  const result = await engine.evaluate(authorities, contextBuilder.build(authInfo as never, input));
   if (!result.granted) throw new EventForbiddenError(codes, event.name, result.deniedBy ?? 'policy denied');
 }
 

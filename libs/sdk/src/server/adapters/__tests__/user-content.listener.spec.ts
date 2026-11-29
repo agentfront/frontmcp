@@ -86,8 +86,9 @@ describe('UserContentListener', () => {
     options: Partial<UserContentOptions> = {},
     mainListener: number | string = 65_000,
     bindAddress?: string,
+    refuseClient?: ConstructorParameters<typeof UserContentListener>[1],
   ): Promise<{ port: number }> {
-    listener = new UserContentListener({ port: 0, root, ...options });
+    listener = new UserContentListener({ port: 0, root, ...options }, refuseClient);
     await listener.start(mainListener, bindAddress);
     const address = listener.address();
     return { port: typeof address === 'object' && address ? address.port : 0 };
@@ -343,6 +344,27 @@ describe('UserContentListener', () => {
       await start({ allowedHosts: ['content.example.com'] }, 65_000, '0.0.0.0');
 
       expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the server's ipFilter", () => {
+    it('answers a client the filter refuses with its rejection, and serves nothing', async () => {
+      const refuseClient = jest.fn(async (_req: http.IncomingMessage, res: http.ServerResponse) => {
+        res.writeHead(403, { 'content-type': 'application/json' }).end('{"error":"forbidden"}');
+        return true;
+      });
+      const target = await start({}, 65_000, undefined, refuseClient);
+
+      const res = await request(target, { path: '/frame.html' });
+
+      expect({ status: res.status, body: res.body }).toEqual({ status: 403, body: '{"error":"forbidden"}' });
+      expect(refuseClient).toHaveBeenCalledTimes(1);
+    });
+
+    it('serves a client the filter allows', async () => {
+      const target = await start({}, 65_000, undefined, async () => false);
+
+      expect((await request(target, { path: '/frame.html' })).body).toBe('<p>frame</p>');
     });
   });
 

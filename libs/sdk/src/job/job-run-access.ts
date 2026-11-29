@@ -55,6 +55,43 @@ export async function mayAccessRun(
   return JobPermissionGuard.check(permissions, action, authInfo, builder);
 }
 
+/** Who registered a runtime job or workflow: their subject and issuer, or their session for an anonymous caller. */
+export function registrantOf(
+  authInfo: Partial<Record<string, unknown>> | undefined,
+  builder: AuthoritiesContextBuilder | undefined,
+): RuntimeEntryOwner {
+  const owner = runOwnerOf(authInfo, builder);
+  if (owner.ownerSub) return owner;
+  const sessionId = authInfo?.['sessionId'];
+  return typeof sessionId === 'string' && sessionId ? { ownerSessionId: sessionId } : {};
+}
+
+/** The owner fields a job or workflow registered at runtime carries. */
+export interface RuntimeEntryOwner {
+  ownerSub?: string;
+  ownerIss?: string;
+  ownerSessionId?: string;
+}
+
+/** Whether the caller may update or remove a runtime entry: its registrant, or a caller its declared rules admit. */
+export async function mayChangeRuntimeEntry(
+  scope: ScopeEntry,
+  entry: { owner: RuntimeEntryOwner; permissions: JobPermission[] | undefined },
+  action: 'update' | 'delete',
+  authInfo: Partial<Record<string, unknown>>,
+): Promise<boolean> {
+  const builder = scope.authoritiesContextBuilder;
+  const { owner } = entry;
+  if (owner.ownerSub) {
+    const caller = runOwnerOf(authInfo, builder);
+    if (owner.ownerSub === caller.ownerSub && owner.ownerIss === caller.ownerIss) return true;
+  } else if (owner.ownerSessionId && owner.ownerSessionId === authInfo['sessionId']) {
+    return true;
+  }
+  if (!entry.permissions?.some((rule) => rule.action === action)) return false;
+  return JobPermissionGuard.check(entry.permissions, action, authInfo, builder);
+}
+
 function permissionsOfRun(scope: ScopeEntry, record: JobRunRecord | WorkflowRunRecord): JobPermission[] | undefined {
   if ('workflowName' in record) return scope.workflows?.findByName(record.workflowName)?.metadata.permissions;
   return scope.jobs?.findByName(record.jobName)?.metadata.permissions;

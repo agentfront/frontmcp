@@ -110,6 +110,23 @@ describe('OAuth Callback Flow — federated JWT gating', () => {
     expect(String(output?.body)).toContain('At least 2 providers');
   });
 
+  it('counts a provider named twice once toward minProviders', async () => {
+    const scope = createMockScopeEntry({
+      auth: {
+        mode: 'local',
+        providers: [{ id: 'github' }, { id: 'slack' }],
+        federatedAuth: { stateValidation: 'strict', minProviders: 2 },
+      } as any,
+    });
+    const pendingAuthId = await seedFederatedPendingAuth(scope, ['github', 'slack']);
+
+    const { output } = await runCallback(scope, pendingAuthId, ['github', 'github']);
+
+    expect(output?.kind).toBe('html');
+    expect(output?.status).toBe(400);
+    expect(String(output?.body)).toContain('At least 2 providers');
+  });
+
   it('refuses to mint a JWT when a required provider is missing', async () => {
     const scope = createMockScopeEntry({
       auth: {

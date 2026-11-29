@@ -122,13 +122,14 @@ every HTTP-facing flow, before the rate-limit check and before authentication:
 
 - the MCP endpoint (`<entryPath>`, `/sse`, `/message`) -- rejected with HTTP 403 and JSON-RPC
   error `-32001`;
-- `/oauth/*`, `/.well-known/*`, `llm.txt` / `llm_full.txt`, the skills HTTP API, and custom
-  `http.routes` (before `auth: true` verification) -- rejected with HTTP 403 and
+- `/oauth/*`, `/.well-known/*`, `llm.txt` / `llm_full.txt`, the skills HTTP API, custom
+  `http.routes` (before `auth: true` verification), `/metrics` (before its bearer token is
+  checked) and the files of the `http.userContent` listener -- rejected with HTTP 403 and
   `{ "error": "forbidden", "message": "Client IP rejected by ipFilter" }`.
 
-Health and readiness probes (`/healthz`, `/readyz`, `/health`) and `/metrics` (bearer-token
-protected) are exempt. `IpBlockedError` / `IpNotAllowedError` are not thrown by the built-in
-filter.
+Health and readiness probes (`/healthz`, `/readyz`, `/health`) are exempt. Up to 1.13 `/metrics`
+and the `http.userContent` listener were exempt too. `IpBlockedError` / `IpNotAllowedError` are
+not thrown by the built-in filter.
 
 A request whose client IP cannot be established matches neither list and gets
 `defaultAction` -- with `'deny'` it is rejected. An IPv4-mapped peer (`::ffff:203.0.113.7`,

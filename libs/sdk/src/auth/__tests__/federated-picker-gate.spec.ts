@@ -183,6 +183,21 @@ describe('the picker of apps with their own auth', () => {
     expect(await refused.text()).toContain('Required provider(s) not linked: tasks');
   });
 
+  it("counts the server's own sign-in named twice as one provider toward minProviders", async () => {
+    const server = await serverWith({ federatedAuth: { minProviders: 2 } }, [NotesApp, TasksApp]);
+    const { pendingAuthId } = await startSignIn(server);
+
+    const refused = await submit(server, {
+      pending_auth_id: pendingAuthId,
+      federated: 'true',
+      providers: ['__parent__', '__parent__'],
+      email: 'nour@example.com',
+    });
+
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain('At least 2 providers');
+  });
+
   it('issues the code for the picker form', async () => {
     const server = await serverWith({ incrementalAuth: { enabled: true, allowSkip: false } }, [NotesApp, TasksApp]);
     const { pendingAuthId } = await startSignIn(server);

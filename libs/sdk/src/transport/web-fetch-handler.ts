@@ -432,6 +432,8 @@ function buildWebFetchHandler(
 
     // After the health probes, which the Express host also registers first.
     if (metrics && metricsEndpoint === normalizePath(url.pathname) && request.method === 'GET') {
+      const refused = await ipFilterRejectionWeb(scope, request, ctx);
+      if (refused) return withCors(refused, request);
       const scrape = renderMetricsScrape(
         metrics.service,
         metrics.config,
@@ -654,6 +656,24 @@ export async function runMatchingHttpFlowWeb(
         request: serverRequest,
         response: {},
       } as never),
+    )) as HttpOutput | undefined;
+  } catch (error) {
+    output = flowErrorToHttpOutput(error);
+  }
+  return output ? renderHttpOutputToWebResponse(output) : undefined;
+}
+
+/** The `throttle.ipFilter` answer for a request the handler serves itself (`/metrics`), or undefined to serve it. */
+async function ipFilterRejectionWeb(
+  scope: Scope,
+  request: Request,
+  ctx: FetchHandlerCtx | undefined,
+): Promise<Response | undefined> {
+  const serverRequest = await toServerRequest(request, new URL(request.url), ctx);
+  let output: HttpOutput | undefined;
+  try {
+    output = (await runRequestExclusive(() =>
+      scope.runFlow('http:ip-filter', { request: serverRequest, response: {} } as never),
     )) as HttpOutput | undefined;
   } catch (error) {
     output = flowErrorToHttpOutput(error);

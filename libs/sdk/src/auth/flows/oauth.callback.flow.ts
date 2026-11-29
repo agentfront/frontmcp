@@ -244,7 +244,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const providersParam = request.query['providers'] ?? this.readBodyParam(request, 'providers');
     let selectedProviders: string[] | undefined;
     if (providersParam) {
-      selectedProviders = Array.isArray(providersParam) ? providersParam : [providersParam];
+      // A provider named twice is linked once
+      selectedProviders = [...new Set(Array.isArray(providersParam) ? providersParam : [providersParam])];
     }
 
     // Consent Parameters (from POST body or query)
@@ -548,7 +549,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
       // The login page shown again after a refused authenticate() completes the selection kept then.
       selectedProviders ??= pendingAuth.federatedLogin.selectedProviderIds;
-      const selected = selectedProviders ?? [];
+      const selected = [...new Set(selectedProviders ?? [])];
 
       // Refuse to mint a token until the minimum number of providers is linked.
       if (selected.length < minProviders) {

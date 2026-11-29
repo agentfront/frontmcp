@@ -1775,3 +1775,23 @@ auth: { mode: 'transparent', provider: 'https://idp.example.com' } // 401 for a 
 ```
 
 **Codemod available:** no
+
+## BC-082: 1.14: runtime-registered jobs have an owner, input rules see validated arguments, and ipFilter covers /metrics and user content
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+A job or workflow that `register_job` / `register_workflow` registers belongs to the caller who registered it: its subject and token issuer, or its session when it is anonymous. `update_job`, `remove_job`, `update_workflow` and `remove_workflow` change or remove it only for that caller, or for a caller who passes the entry's own `update` / `delete` permission rules; anyone else is answered as for an unknown job (`JobNotAuthorizedError`). Up to 1.13 any caller who could reach those tools changed or removed any runtime entry. An entry an earlier version stored has no owner, so only its rules or code change it. An `authorities` rule on `input.*`, and a `{ fromInput }` value, read the arguments as the input schema parses them, with its defaults, coercions and transforms, on tools, agents and event subscriptions and polls; up to 1.13 they read the arguments as sent. A `null` taken from the input or the claims counts as missing, so the condition denies as unresolved, as an absent value does. `throttle.ipFilter` also refuses `/metrics`, on the Node and the fetch handler, and the files of the `http.userContent` listener, with 403. A task-augmented `tools/call` on the session transports that asks for a `ttl` below 1 second, or one that is not a finite number, gets 1 second (or the default), is stored and counts against `tasks.maxConcurrentPerSession`; up to 1.13 a `ttl` of 0 or less ran without being stored or counted. A provider named twice on the sign-in picker counts once toward `federatedAuth.minProviders`. A server that relied on the old behaviour lets the operator remove runtime entries in code, writes rules against the parsed value, and puts `/metrics` scrapers on the allow list.
+
+**Before:**
+
+```typescript
+await callTool('update_job', { name: 'nightly', script }, { authContext: otherUser }); // replaces the script its owner registered
+```
+
+**After:**
+
+```typescript
+await callTool('update_job', { name: 'nightly', script }, { authContext: otherUser }); // JobNotAuthorizedError, as for an unknown job
+```
+
+**Codemod available:** no

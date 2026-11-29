@@ -734,6 +734,7 @@ export interface FrontMcpBaseMetadata {
     redis?: RedisOptionsInput;
     keyPrefix?: string;
     defaultTtlMs?: number;
+    /** The longest ttl a task gets, whatever the client asks; a shorter request than 1 second gets 1 second. */
     maxTtlMs?: number;
     defaultPollIntervalMs?: number;
     /** Unfinished tasks a caller may have at once (per session, or per subject under 2026-07-28); default 16, at most 1000. */

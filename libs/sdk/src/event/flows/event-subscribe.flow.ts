@@ -16,6 +16,7 @@ import {
   type EventErrorCodes,
 } from '../../errors';
 import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
+import { assertEventAuthorities } from '../event-gates';
 import { eventSubscriberOf, type EventSubscriberIdentity } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
 import { type EventSubscriptionRecord, type EventSubscriptionStatus } from '../subscription/event-subscription.store';
@@ -181,17 +182,8 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
   /** Evaluate the event's `authorities` with the subscription arguments as input. */
   @Stage('checkEntryAuthorities')
   async checkEntryAuthorities() {
-    const engine = this.scope.authoritiesEngine;
-    const contextBuilder = this.scope.authoritiesContextBuilder;
     const { event, authInfo } = this.state.required;
-    const authorities = event.getAuthorities();
-    if (!engine || !contextBuilder || !authorities) return;
-
-    const evaluationContext = contextBuilder.build(authInfo as never, this.input.request.params.arguments ?? {});
-    const result = await engine.evaluate(authorities, evaluationContext);
-    if (!result.granted) {
-      throw new EventForbiddenError(this.codes, event.name, result.deniedBy ?? 'policy denied');
-    }
+    await assertEventAuthorities(this.scope, event, authInfo, this.input.request.params.arguments ?? {}, this.codes);
   }
 
   /** Parse the arguments with the event's input schema. */

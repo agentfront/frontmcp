@@ -5,7 +5,9 @@ import {
   type CorsOptions,
   type HttpMethod,
   type HttpOptions,
+  type ServerRequest,
   type ServerRequestHandler,
+  type ServerResponse,
 } from '../common';
 import { type HealthOptionsInterface } from '../common/types/options/health';
 import { type MetricsOptionsInterface } from '../common/types/options/metrics';
@@ -15,6 +17,7 @@ import { serverCardPath } from '../mcp-registry/mcp-registry.utils';
 import { registerMetricsRoutes, type MetricsService } from '../metrics';
 import { type HostServerAdapter } from './adapters/base.host.adapter';
 import { type UserContentListener } from './adapters/user-content.listener';
+import { wrapWithIpFilter, type CheckClientIpFn } from './custom-routes.helper';
 import { resolveHttpCors } from './middleware/cors-env';
 import {
   allowedHostsFromEnv,
@@ -23,6 +26,7 @@ import {
   sharedHostnames,
 } from './security/resolve-allowed-hosts';
 import { auditSecurityDefaults, logSecurityFindings, resolveBindAddress } from './security/security-audit';
+import { writeHttpResponse } from './server.validation';
 
 /**
  * No CORS headers unless the server asks for them — same-origin only.
@@ -46,6 +50,7 @@ export class FrontMcpServerInstance extends FrontMcpServer {
   private _metricsService?: MetricsService;
   private _metricsConfig?: MetricsOptionsInterface;
   private userContent?: UserContentListener;
+  private checkClientIp?: CheckClientIpFn;
 
   constructor(httpConfig: HttpServerOptions) {
     super();
@@ -129,6 +134,11 @@ export class FrontMcpServerInstance extends FrontMcpServer {
     this._metricsConfig = metricsConfig;
   }
 
+  /** The `throttle.ipFilter` check the metrics route and the user-content listener run before they answer. */
+  setClientIpCheck(checkClientIp: CheckClientIpFn): void {
+    this.checkClientIp = checkClientIp;
+  }
+
   prepare() {
     if (!this.healthRouteRegistered) {
       this.healthRouteRegistered = true;
@@ -147,7 +157,14 @@ export class FrontMcpServerInstance extends FrontMcpServer {
     if (!this.metricsRouteRegistered) {
       this.metricsRouteRegistered = true;
       if (this._metricsService && this._metricsConfig?.enabled === true) {
-        registerMetricsRoutes(this, this._metricsService, this._metricsConfig);
+        const check = this.checkClientIp;
+        const routes: Pick<FrontMcpServerInstance, 'registerRoute'> = check
+          ? {
+              registerRoute: (method: HttpMethod, path: string, handler: ServerRequestHandler) =>
+                this.registerRoute(method, path, wrapWithIpFilter(handler, check)),
+            }
+          : this;
+        registerMetricsRoutes(routes, this._metricsService, this._metricsConfig);
       }
       // Any other state (no service, disabled, or no config) → no route. The
       // endpoint is OFF by default per issue #397.
@@ -182,7 +199,7 @@ export class FrontMcpServerInstance extends FrontMcpServer {
     await this.host.start(mainListener, bindAddress);
     if (this.config.userContent) {
       const { UserContentListener } = require('#express-host') as typeof import('#express-host');
-      this.userContent = new UserContentListener(this.config.userContent);
+      this.userContent = new UserContentListener(this.config.userContent, this.refuseClient());
       await this.userContent.start(mainListener, bindAddress);
       this.warnOfSharedContentHosts(bindAddress);
     }
@@ -213,6 +230,16 @@ export class FrontMcpServerInstance extends FrontMcpServer {
     const explicit = protection?.allowedHosts ?? allowedHostsFromEnv();
     if (explicit?.length) return explicit;
     return isLoopbackAddress(bindAddress) ? deriveAllowedHosts({ bindAddress, port: this.config.port }) : [];
+  }
+
+  private refuseClient() {
+    const check = this.checkClientIp;
+    if (!check) return undefined;
+    return async (req: unknown, res: unknown): Promise<boolean> => {
+      const rejection = await check(req as ServerRequest, res as ServerResponse);
+      if (rejection) await writeHttpResponse(res as ServerResponse, rejection);
+      return rejection !== undefined;
+    };
   }
 
   override async stop(): Promise<void> {

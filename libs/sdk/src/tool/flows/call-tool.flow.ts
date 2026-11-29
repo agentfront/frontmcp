@@ -28,6 +28,7 @@ import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { getAuthorizedAppIds, incrementalTicketAudience } from '../../auth/authorized-apps.utils';
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
+import { argumentsAsParsed } from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
   acquireConcurrencySlots,
@@ -659,12 +660,14 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       rawTtlValue === null ? null : typeof rawTtlValue === 'number' ? rawTtlValue : undefined;
     const maxTtl = config.maxTtlMs ?? TASK_DEFAULTS.maxTtlMs;
     const defaultTtl = config.defaultTtlMs ?? TASK_DEFAULTS.defaultTtlMs;
-    const ttlMs =
+    const requestedTtl =
       rawTtl === null
         ? maxTtl // client requested unlimited — server caps at maxTtl
-        : rawTtl === undefined
+        : rawTtl === undefined || !Number.isFinite(rawTtl)
           ? defaultTtl
-          : Math.min(rawTtl, maxTtl);
+          : rawTtl;
+    // A task is stored, and counted against the limit, for at least `minTtlMs`
+    const ttlMs = Math.min(Math.max(requestedTtl, TASK_DEFAULTS.minTtlMs), maxTtl);
     const pollIntervalMs = config.defaultPollIntervalMs ?? TASK_DEFAULTS.defaultPollIntervalMs;
 
     const now = Date.now();
@@ -1042,10 +1045,12 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
     const authInfo = this.state.authInfo ?? {};
     const stateInput = this.state.input;
-    const input = ((stateInput as Record<string, unknown>)?.['arguments'] ?? stateInput ?? {}) as Record<
+    const sent = ((stateInput as Record<string, unknown>)?.['arguments'] ?? stateInput ?? {}) as Record<
       string,
       unknown
     >;
+    // Rules on `input.*` decide on the arguments the tool receives; sent ones that do not parse fail validateInput
+    const input = argumentsAsParsed(() => tool.parseInput(stateInput as never), sent);
 
     const evalCtx = ctxBuilder.build(authInfo as Record<string, unknown>, input);
     const result = await engine.evaluate(authorities as import('@frontmcp/auth').AuthoritiesMetadata, evalCtx);
