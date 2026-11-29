@@ -123,9 +123,13 @@ export class PeopleLoginRoute extends HttpRouteContext {
   }
 }
 
+/** Where sign-out is served: under the cookie's `Path`, so the browser sends it the session cookie. */
+export function peopleLogoutPath(cookiePath: string): string {
+  return `${cookiePath.replace(/\/+$/, '')}${PEOPLE_LOGOUT_PATH}`;
+}
+
 /** Ends the session of the request's cookie, on every server that shares its store, and clears the cookie. */
-@HttpRoute({ method: 'POST', path: PEOPLE_LOGOUT_PATH, auth: 'public' })
-export class PeopleLogoutRoute extends HttpRouteContext {
+class PeopleLogoutHandler extends HttpRouteContext {
   async handle(): Promise<HttpOutput> {
     const auth = this.get(LoopbackTokenAuth);
     auth.endSession(getCookie(this.request.headers['cookie'], PEOPLE_SESSION_COOKIE));
@@ -141,4 +145,11 @@ export class PeopleLogoutRoute extends HttpRouteContext {
   }
 }
 
-export const PEOPLE_SIGN_IN_ROUTES = [PeopleCodeRoute, PeopleLoginPageRoute, PeopleLoginRoute, PeopleLogoutRoute];
+/** The sign-out route of people auth whose cookie has the `Path` `cookiePath` (see {@link peopleLogoutPath}). */
+export function peopleLogoutRoute(cookiePath: string): typeof PeopleLogoutHandler {
+  @HttpRoute({ method: 'POST', path: peopleLogoutPath(cookiePath), auth: 'public' })
+  class PeopleLogoutRoute extends PeopleLogoutHandler {}
+  return PeopleLogoutRoute;
+}
+
+export const PEOPLE_SIGN_IN_ROUTES = [PeopleCodeRoute, PeopleLoginPageRoute, PeopleLoginRoute];

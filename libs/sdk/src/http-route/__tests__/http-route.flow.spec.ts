@@ -780,6 +780,23 @@ describe('signing out', () => {
     await harness.instance.shutdown();
   });
 
+  it("is served under the cookie's path, where the browser sends the cookie, with a cookiePath", async () => {
+    const before = printed.length;
+    const people = { mode: 'loopback-token' as const, startupToken: 'stderr' as const, cookiePath: '/board' };
+    const harness = await startWebFetch({ ...CONFIG, http: { ...CONFIG.http, auth: { people } } });
+    const cookie = await signIn(harness, tokenPrintedAfter(before));
+    const logout = (path: string) =>
+      harness.send(path, { method: 'POST', headers: { Cookie: cookie, Origin: harness.origin } });
+
+    expect((await logout('/_frontmcp/people/logout')).status).toBe(404);
+    const signedOut = await logout('/board/_frontmcp/people/logout');
+
+    expect(signedOut.status).toBe(200);
+    expect(signedOut.headers.get('set-cookie')).toMatch(/^frontmcp_people=; Path=\/board; Max-Age=0/);
+    expect((await harness.send('/count', { headers: { Cookie: cookie } })).status).toBe(401);
+    await harness.instance.shutdown();
+  });
+
   it('answers a request without a session too, and clears the cookie', async () => {
     const harness = await startWebFetch(CONFIG);
 

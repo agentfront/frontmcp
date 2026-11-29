@@ -256,7 +256,8 @@ app) serve one path, the first scope's serves it on every adapter.
 5. **Signing out.** `POST /_frontmcp/people/logout` (from 1.14) ends the session of the request's cookie, on every
    process that shares the store, and clears the cookie; a request without a session gets the same answer. It goes
    through the same-origin check, so a page of another site cannot sign a person out. A form field `next` names where
-   its link goes. Give your pages a sign-out button:
+   its link goes. With a `cookiePath`, it is served under that path, where the browser sends the cookie:
+   `/board/_frontmcp/people/logout` for `cookiePath: '/board'`. Give your pages a sign-out button:
    `<form method="post" action="/_frontmcp/people/logout"><button>Sign out</button></form>`.
 
 | `http.auth.people` field | Default            | Notes                                                                     |
