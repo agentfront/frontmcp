@@ -154,7 +154,9 @@ export async function signInNative(options: NativeSignInOptions): Promise<Native
  * The kept tokens, refreshed first when the access token has expired or expires within a minute. Without a refresh
  * token, the access token is returned until it expires. `undefined` when there are none, when they expired and cannot
  * be refreshed, or when the server refused the refresh token, which is then dropped: the app has to sign in again.
- * Callers at the same time share one read and refresh, which waits for a sign-in or sign-out queued before it.
+ * Kept tokens of another issuer or client than `options` names count as none, and a refresh goes only to a token
+ * endpoint on the issuer's origin or the one its metadata names. Callers at the same time share one read and refresh,
+ * which waits for a sign-in or sign-out queued before it.
  */
 export function getNativeTokens(options: NativeTokenOptions): Promise<NativeTokenSet | undefined> {
   const store = storeOf(options);
@@ -176,19 +178,24 @@ export function signOutNative(options: NativeTokenOptions): Promise<void> {
 }
 
 /**
- * Opens a URL in the system's default browser with `open`, `xdg-open` or `rundll32`. Resolves once the launcher exits
- * with status 0, or is still running 2 seconds after it started, as a launcher that runs the browser itself is: so it
- * can take up to 2 seconds to resolve, while the browser opens, and keeps the process running until then. Rejects when
- * the launcher cannot start, or exits with another status first (`browser_launch_failed`), such as `xdg-open` with no
- * browser to hand the URL to.
+ * Opens an http or https URL in the system's default browser with `open`, `xdg-open` or `rundll32`. Resolves once the
+ * launcher exits with status 0, or is still running 2 seconds after it started, as a launcher that runs the browser
+ * itself is: so it can take up to 2 seconds to resolve, while the browser opens, and keeps the process running until
+ * then. Rejects when the value is not an http or https URL (`invalid_url`), before any launcher starts, when the
+ * launcher cannot start, or when it exits with another status first (`browser_launch_failed`), such as `xdg-open` with
+ * no browser to hand the URL to.
  */
 export function openSystemBrowser(url: string): Promise<void> {
+  const href = webUrlOf(url);
+  if (href === undefined) {
+    return Promise.reject(new NativeSignInError('invalid_url', 'Only an http or https URL is opened in the browser'));
+  }
   const [command, args] =
     process.platform === 'darwin'
-      ? ['open', [url]]
+      ? ['open', [href]]
       : process.platform === 'win32'
-        ? ['rundll32', ['url.dll,FileProtocolHandler', url]]
-        : ['xdg-open', [url]];
+        ? ['rundll32', ['url.dll,FileProtocolHandler', href]]
+        : ['xdg-open', [href]];
   return new Promise((resolve, reject) => {
     const child = getSpawnFn()(command, args, { detached: true, stdio: 'ignore' });
     let settled: ReturnType<typeof setTimeout> | undefined;
@@ -213,6 +220,30 @@ export function openSystemBrowser(url: string): Promise<void> {
   });
 }
 
+/** The URL as a launcher is given it, when it is an http or https URL. */
+function webUrlOf(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether kept tokens are the caller's: made at the issuer and for the client it names. */
+function belongsTo(tokens: NativeTokenSet, options: NativeTokenOptions): boolean {
+  return normalizeIssuer(tokens.issuer) === normalizeIssuer(options.issuer) && tokens.clientId === options.clientId;
+}
+
+/** The token endpoint a refresh may use: the kept one, on the issuer's origin or named by the issuer's metadata. */
+async function refreshEndpointOf(tokens: NativeTokenSet, options: NativeTokenOptions): Promise<string | undefined> {
+  assertSecureEndpoint(tokens.tokenEndpoint, options.issuer);
+  if (new URL(tokens.tokenEndpoint).origin === new URL(options.issuer).origin) return tokens.tokenEndpoint;
+  const metadata = await discoverAuthorizationServer(options.issuer);
+  return metadata.token_endpoint === tokens.tokenEndpoint ? tokens.tokenEndpoint : undefined;
+}
+
 /** The kept tokens, refreshed when due; tokens a refresh could not save are saved before anything else. */
 async function currentTokens(
   options: NativeTokenOptions,
@@ -228,7 +259,8 @@ async function currentTokens(
   } else {
     tokens = await store.get(key);
   }
-  if (!tokens || !isExpiring(tokens)) return tokens;
+  if (!tokens || !belongsTo(tokens, options)) return undefined;
+  if (!isExpiring(tokens)) return tokens;
   // The margin is for a refresh: an access token nothing can refresh serves until it expires.
   if (!tokens.refreshToken) return (tokens.expiresAt as number) > Date.now() ? tokens : undefined;
   return refreshTokens(options, store, key, tokens, lane);
@@ -241,9 +273,11 @@ async function refreshTokens(
   tokens: NativeTokenSet,
   lane: TokenLane,
 ): Promise<NativeTokenSet | undefined> {
+  const tokenEndpoint = await refreshEndpointOf(tokens, options);
+  if (tokenEndpoint === undefined) return undefined;
   let body: Record<string, unknown>;
   try {
-    body = await requestTokens(options, tokens.issuer, tokens.tokenEndpoint, {
+    body = await requestTokens(options, options.issuer, tokenEndpoint, {
       grant_type: 'refresh_token',
       refresh_token: tokens.refreshToken as string,
     });

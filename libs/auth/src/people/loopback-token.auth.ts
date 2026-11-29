@@ -67,7 +67,11 @@ function unexpired(secrets: StoredSecret[]): StoredSecret[] {
 }
 
 function toSession({ expiresAt, subject }: Omit<StoredSecret, 'digest'>): PeopleSession {
-  return subject ? { expiresAt, subject } : { expiresAt };
+  return subject === undefined ? { expiresAt } : { expiresAt, subject };
+}
+
+function isSubject(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
 }
 
 /** A session is kept under the digest of its cookie value, never the value itself. */
@@ -79,7 +83,7 @@ function keptSession(raw: string | null): PeopleSession | undefined {
   if (raw === null) return undefined;
   try {
     const { expiresAt, subject } = JSON.parse(raw) as { expiresAt?: unknown; subject?: unknown };
-    if (typeof expiresAt !== 'number' || (subject !== undefined && typeof subject !== 'string')) return undefined;
+    if (typeof expiresAt !== 'number' || (subject !== undefined && !isSubject(subject))) return undefined;
     return toSession({ expiresAt, subject });
   } catch {
     return undefined;
@@ -120,27 +124,33 @@ export class LoopbackTokenAuth {
 
   /**
    * A one-time sign-in code, for a caller this process already trusts, such as a tool. A code made for a `subject`
-   * signs the person in for that subject only; a code without one, such as the token's, for none.
+   * signs the person in for that subject only; a code without one, such as the token's, for none. Naming a `subject`
+   * that is not a non-empty string throws, so a caller whose subject is missing never gets the second kind.
    */
   createCode(options: { subject?: string } = {}): { code: string; expiresAt: number } {
+    const named = 'subject' in options;
+    const { subject } = options;
+    if (named && !isSubject(subject)) {
+      throw new TypeError('createCode({ subject }) needs a non-empty string subject; leave subject out for none');
+    }
     const code = newSecret();
     const expiresAt = Date.now() + this.options.codeTtlMs;
-    const { subject } = options;
-    this.codes = [...unexpired(this.codes), { digest: sha256(code), expiresAt, ...(subject ? { subject } : {}) }];
+    this.codes = [...unexpired(this.codes), { digest: sha256(code), expiresAt, ...(named ? { subject } : {}) }];
     return { code, expiresAt };
   }
 
-  /** A one-time sign-in code for the holder of the token. */
+  /**
+   * A one-time sign-in code for the holder of the token. The right token is taken whatever this client sent before; a
+   * locked-out client is answered `locked` for a wrong one.
+   */
   exchangeToken(presented: string | undefined, client: string): PeopleCodeIssue {
-    if (this.isLocked(client)) return LOCKED;
     if (presented === undefined || !matches(presented, this.tokenDigest)) return this.refuse(client);
     this.failures.delete(client);
     return { ok: true, ...this.createCode() };
   }
 
-  /** A session for the holder of a code; the code is spent. */
+  /** A session for the holder of a code, taken as the token is; the code is spent. */
   exchangeCode(presented: string | undefined, client: string): PeopleSessionIssue {
-    if (this.isLocked(client)) return LOCKED;
     this.codes = unexpired(this.codes);
     const index = presented === undefined ? -1 : this.codes.findIndex((code) => matches(presented, code.digest));
     if (index === -1) return this.refuse(client);
@@ -148,7 +158,11 @@ export class LoopbackTokenAuth {
     this.failures.delete(client);
     const cookieValue = newSecret();
     const expiresAt = Date.now() + this.options.sessionTtlMs;
-    const session: StoredSecret = { digest: sha256(cookieValue), expiresAt, ...(subject ? { subject } : {}) };
+    const session: StoredSecret = {
+      digest: sha256(cookieValue),
+      expiresAt,
+      ...(subject !== undefined ? { subject } : {}),
+    };
     this.sessions = [...unexpired(this.sessions), session];
     this.keep(session);
     return { ok: true, cookieValue, expiresAt };
@@ -302,6 +316,7 @@ export class LoopbackTokenAuth {
   }
 
   private refuse(client: string): PeopleSignInRefusal {
+    if (this.isLocked(client)) return LOCKED;
     const now = Date.now();
     const { maxFailedAttempts, lockoutMs } = this.options;
     const previous = this.failures.get(client);

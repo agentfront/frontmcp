@@ -3,6 +3,8 @@ import { createServer, type Server } from 'node:http';
 import { NativeSignInError } from './native-sign-in.error';
 
 const LOOPBACK_HOST = '127.0.0.1';
+const NOT_THIS_SIGN_IN =
+  '<!doctype html><title>Sign-in failed</title><p>This is not the sign-in the application is waiting for.</p>';
 
 export interface LoopbackRedirectOptions {
   /** A port, or an inclusive range to take the first free one from; `0` (the default) is any free port. */
@@ -22,7 +24,11 @@ export interface LoopbackRedirect {
   close(): void;
 }
 
-/** A one-shot HTTP listener on 127.0.0.1 for the authorization response (RFC 8252 §7.3). */
+/**
+ * A one-shot HTTP listener on 127.0.0.1 for the authorization response (RFC 8252 §7.3). Only a response that carries
+ * the sign-in's `state` settles it, with its code or its error; any other request is answered 400 and the listener
+ * keeps waiting, until the timeout.
+ */
 export async function listenForRedirect(options: LoopbackRedirectOptions): Promise<LoopbackRedirect> {
   const candidates = candidatePorts(options.port ?? 0);
   const server = createServer();
@@ -53,6 +59,10 @@ export async function listenForRedirect(options: LoopbackRedirectOptions): Promi
         res.writeHead(404).end();
         return;
       }
+      if (url.searchParams.get('state') !== options.state) {
+        res.writeHead(400, { 'content-type': 'text/html; charset=utf-8', connection: 'close' }).end(NOT_THIS_SIGN_IN);
+        return;
+      }
       const outcome = readAuthorizationResponse(url.searchParams, options);
       res.writeHead(outcome.ok ? 200 : 400, { 'content-type': 'text/html; charset=utf-8', connection: 'close' });
       res.end(
@@ -75,9 +85,6 @@ function readAuthorizationResponse(
   options: LoopbackRedirectOptions,
 ): { ok: true; code: string } | { ok: false; error: NativeSignInError } {
   const fail = (code: string, message: string) => ({ ok: false as const, error: new NativeSignInError(code, message) });
-  if (params.get('state') !== options.state) {
-    return fail('state_mismatch', 'The authorization response does not carry the state this sign-in sent');
-  }
   const iss = params.get('iss');
   if (iss !== null ? iss !== options.issuer : options.issRequired) {
     return fail('issuer_mismatch', `The authorization response is not from ${options.issuer}`);

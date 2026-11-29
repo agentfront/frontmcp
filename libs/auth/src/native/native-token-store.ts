@@ -1,6 +1,7 @@
 import {
   base64urlEncode,
   dirname,
+  lstat,
   mkdir,
   pathResolve,
   randomBytes,
@@ -9,6 +10,10 @@ import {
   unlink,
   writeFile,
 } from '@frontmcp/utils';
+
+import { NativeSignInError } from './native-sign-in.error';
+
+const GROUP_OR_OTHER_ACCESS = 0o077;
 
 /** What a native sign-in keeps: the tokens, and what it needs to refresh them. */
 export interface NativeTokenSet {
@@ -42,13 +47,24 @@ export function memoryTokenStore(): NativeTokenStore {
   };
 }
 
+/** Why the token file must not be read as the user's tokens: another user could have written or read it. */
+async function unsafeTokenFileReason(filePath: string): Promise<string | undefined> {
+  if (process.platform === 'win32') return undefined;
+  const stats = await lstat(filePath);
+  if (!stats.isFile()) return 'it is not a regular file';
+  if (stats.uid !== process.getuid?.()) return `it belongs to another user (uid ${stats.uid})`;
+  if (stats.mode & GROUP_OR_OTHER_ACCESS) return 'the group or others can read or write it';
+  return undefined;
+}
+
 /** Per file, the updates in flight of every file store on it in this process, which run one at a time. */
 const fileUpdates = new Map<string, Promise<unknown>>();
 
 /**
  * Tokens kept in one JSON file, readable by the current user only (mode 0600, in a 0700 directory when it creates
  * one). Each write replaces the file whole, so a crash never leaves half of it, and the stores on one file in a
- * process update it one at a time.
+ * process update it one at a time. A file that is a link, belongs to another user, or is open to the group or others
+ * is refused with `unsafe_token_file`, outside Windows.
  *
  * It is for one process at a time, such as one run of a CLI: two processes that update the file at once can each
  * replace the other's update, and two that refresh the same tokens at once make the provider refuse the second
@@ -61,6 +77,8 @@ export function fileTokenStore(filePath: string): NativeTokenStore {
   const read = async (): Promise<Record<string, NativeTokenSet>> => {
     const entries: Record<string, NativeTokenSet> = Object.create(null);
     try {
+      const unsafe = await unsafeTokenFileReason(filePath);
+      if (unsafe) throw new NativeSignInError('unsafe_token_file', `${filePath} is not read as tokens: ${unsafe}`);
       const parsed: unknown = JSON.parse(await readFile(filePath));
       if (parsed && typeof parsed === 'object') Object.assign(entries, parsed);
     } catch (error) {

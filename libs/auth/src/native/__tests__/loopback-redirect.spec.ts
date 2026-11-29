@@ -142,6 +142,33 @@ describe('listenForRedirect', () => {
     await expect(redirect.code).resolves.toBe('the-code');
   });
 
+  it('answers 400 to a request with another state or none, and keeps waiting for its own', async () => {
+    mockServer = new StandInServer(() => false);
+    const redirect = await listening(OPTIONS);
+    const respond = (url: string) => {
+      const res = { status: 0, writeHead: jest.fn(), end: jest.fn((_body?: string, done?: () => void) => done?.()) };
+      res.writeHead.mockImplementation((status: number) => ((res.status = status), res));
+      mockServer.emit('request', { url }, res);
+      return res.status;
+    };
+
+    expect(respond('/callback?state=other&code=their-code')).toBe(400);
+    expect(respond('/callback?error=access_denied')).toBe(400);
+    expect(respond('/callback?state=state-1&code=the-code')).toBe(200);
+    await expect(redirect.code).resolves.toBe('the-code');
+  });
+
+  it('ends the sign-in with the error a response with its own state carries', async () => {
+    mockServer = new StandInServer(() => false);
+    const redirect = await listening(OPTIONS);
+    const res = { writeHead: jest.fn(), end: jest.fn() };
+    res.writeHead.mockReturnValue(res);
+
+    mockServer.emit('request', { url: '/callback?state=state-1&error=access_denied' }, res);
+
+    await expect(redirect.code).rejects.toMatchObject({ code: 'access_denied' });
+  });
+
   it('takes any free port by default', async () => {
     mockServer = new StandInServer(() => false);
 

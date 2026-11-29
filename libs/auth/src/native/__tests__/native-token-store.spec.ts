@@ -2,7 +2,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import * as utils from '@frontmcp/utils';
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from '@frontmcp/utils';
+import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from '@frontmcp/utils';
 
 import { fileTokenStore, memoryTokenStore, type NativeTokenSet } from '../native-token-store';
 
@@ -112,9 +112,28 @@ describe('fileTokenStore', () => {
     expect(JSON.parse(await readFile(filePath))).toEqual({ a: tokens('one') });
   });
 
+  const onPosix = process.platform === 'win32' ? it.skip : it;
+
+  onPosix('refuses a token file the group or others can read or write', async () => {
+    const filePath = join(dir, 'tokens.json');
+    await fileTokenStore(filePath).set('a', tokens('one'));
+    await chmod(filePath, 0o644);
+
+    await expect(fileTokenStore(filePath).get('a')).rejects.toMatchObject({ code: 'unsafe_token_file' });
+  });
+
+  onPosix('refuses a link at the token file path', async () => {
+    const target = join(dir, 'elsewhere.json');
+    await writeFile(target, JSON.stringify({ a: tokens('one') }), { mode: 0o600 });
+    const filePath = join(dir, 'tokens.json');
+    await utils.symlink(target, filePath);
+
+    await expect(fileTokenStore(filePath).get('a')).rejects.toMatchObject({ code: 'unsafe_token_file' });
+  });
+
   it('reports a file that is not JSON', async () => {
     const filePath = join(dir, 'tokens.json');
-    await writeFile(filePath, 'not json');
+    await writeFile(filePath, 'not json', { mode: 0o600 });
     await expect(fileTokenStore(filePath).get('a')).rejects.toThrow(SyntaxError);
   });
 });

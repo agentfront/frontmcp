@@ -35,6 +35,13 @@ describe('peopleAuthOptionsSchema', () => {
     expect(peopleAuthOptionsSchema().parse('loopback-token')).toEqual(DEFAULTS);
   });
 
+  it('keeps cookieSecure only when it is true', () => {
+    const parse = (cookieSecure: boolean) => peopleAuthOptionsSchema().parse({ mode: 'loopback-token', cookieSecure });
+
+    expect(parse(true)).toEqual({ ...DEFAULTS, cookieSecure: true });
+    expect(parse(false)).toEqual(DEFAULTS);
+  });
+
   it('keeps the settings an object gives and fills in the rest', () => {
     expect(peopleAuthOptionsSchema().parse({ mode: 'loopback-token', codeTtlMs: 30_000, cookiePath: '/app' })).toEqual({
       ...DEFAULTS,
@@ -146,20 +153,35 @@ describe('LoopbackTokenAuth', () => {
   });
 
   describe('bad codes', () => {
-    it('lock a client out after maxFailedAttempts, even from a good code', () => {
+    it('answer a client locked after maxFailedAttempts with locked for every wrong code', () => {
       for (let attempt = 1; attempt < 5; attempt++) {
         expect(auth.exchangeCode(`wrong-${attempt}`, 'client-a')).toEqual({ ok: false, reason: 'invalid' });
       }
       expect(auth.exchangeCode('wrong-5', 'client-a')).toEqual({ ok: false, reason: 'locked' });
 
+      expect(auth.exchangeCode('wrong-6', 'client-a')).toEqual({ ok: false, reason: 'locked' });
+    });
+
+    it('never keep a good code or the token out, from a locked client too', () => {
+      for (let attempt = 0; attempt < 5; attempt++) auth.exchangeCode('wrong', 'client-a');
+
       const { code } = auth.createCode();
-      expect(auth.exchangeCode(code, 'client-a')).toEqual({ ok: false, reason: 'locked' });
+      expect(auth.exchangeCode(code, 'client-a').ok).toBe(true);
+      for (let attempt = 0; attempt < 5; attempt++) auth.exchangeToken('wrong', 'client-a');
+      expect(auth.exchangeToken(auth.takeToken(), 'client-a').ok).toBe(true);
     });
 
     it('lock out the bad tokens of a client too', () => {
       for (let attempt = 0; attempt < 5; attempt++) auth.exchangeToken('wrong', 'client-a');
 
-      expect(auth.exchangeToken(auth.takeToken(), 'client-a')).toEqual({ ok: false, reason: 'locked' });
+      expect(auth.exchangeToken('wrong', 'client-a')).toEqual({ ok: false, reason: 'locked' });
+    });
+
+    it('clear the failures of a client that then signs in', () => {
+      for (let attempt = 0; attempt < 4; attempt++) auth.exchangeCode('wrong', 'client-a');
+      auth.exchangeCode(auth.createCode().code, 'client-a');
+
+      expect(auth.exchangeCode('wrong', 'client-a')).toEqual({ ok: false, reason: 'invalid' });
     });
 
     it('lock out only the client that sent them', () => {
@@ -185,8 +207,7 @@ describe('LoopbackTokenAuth', () => {
 
       auth.exchangeCode('wrong', 'new-client');
 
-      const { code } = auth.createCode();
-      expect(auth.exchangeCode(code, 'locked-client')).toEqual({ ok: false, reason: 'locked' });
+      expect(auth.exchangeCode('wrong', 'locked-client')).toEqual({ ok: false, reason: 'locked' });
     });
 
     it('track at most 1024 clients, however many fail within lockoutMs', () => {
@@ -194,8 +215,7 @@ describe('LoopbackTokenAuth', () => {
 
       expect((auth as unknown as { failures: Map<string, unknown> }).failures.size).toBeLessThanOrEqual(1024);
       for (let attempt = 0; attempt < 4; attempt++) auth.exchangeCode('wrong', 'client-2999');
-      const { code } = auth.createCode();
-      expect(auth.exchangeCode(code, 'client-2999')).toEqual({ ok: false, reason: 'locked' });
+      expect(auth.exchangeCode('wrong', 'client-2999')).toEqual({ ok: false, reason: 'locked' });
     });
 
     it('are forgotten once lockoutMs passes without another', () => {
@@ -278,6 +298,14 @@ describe('LoopbackTokenAuth', () => {
         'principal:alice',
         'principal:bob',
       ]);
+    });
+
+    it.each([
+      ['an empty subject', ''],
+      ['an undefined subject', undefined],
+      ['a subject that is not a string', 7],
+    ])('is refused for %s, so no session for every route comes of it', (_case, subject) => {
+      expect(() => auth.createCode({ subject } as { subject?: string })).toThrow(TypeError);
     });
 
     it('gives a session signed in with the token no subject', () => {
@@ -546,6 +574,7 @@ describe('LoopbackTokenAuth with a session store (#1355)', () => {
     ['that is not JSON', 'not json'],
     ['whose expiry is not a number', JSON.stringify({ expiresAt: 'later' })],
     ['whose subject is not a string', JSON.stringify({ expiresAt: 2_000_000_000_000, subject: 7 })],
+    ['whose subject is empty', JSON.stringify({ expiresAt: 2_000_000_000_000, subject: '' })],
   ])('finds no session from a kept record %s', async (_case, value) => {
     const cookieValue = await keptSignIn();
     for (const entry of store.entries.values()) entry.value = value;
