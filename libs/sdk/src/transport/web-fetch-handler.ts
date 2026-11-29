@@ -271,7 +271,7 @@ function buildWebFetchHandler(
           allowedOrigins: rebinding.allowedOrigins,
         });
   const loopbackDefaultApplies = !rebindingOff && !rebinding?.allowedHosts?.length;
-  const corsOriginsForLoopback = corsAllowedOrigins(resolveHttpCors(httpConfig?.cors));
+  const corsOriginsForLoopback = corsAllowedOrigins(cors && { origin: cors.origin });
   const loopbackValidationByPort = new Map<string, CompiledHostValidation>();
   /** The loopback allow-list for the port a request was served on. */
   const loopbackHostValidation = (url: URL): CompiledHostValidation => {
