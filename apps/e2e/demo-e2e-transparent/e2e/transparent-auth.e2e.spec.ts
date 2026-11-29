@@ -247,17 +247,17 @@ describe('Transparent Auth Mode E2E', () => {
       const answer = await whoami('user-person', {
         azp: 'demo-e2e-transparent-cli',
         client_id: 'demo-e2e-transparent-cli',
-        auth_time: 1_800_000_000,
+        auth_time: 1_700_000_000,
       });
 
       expect(answer.principal).toEqual({
         kind: 'person',
         sub: 'user-person',
         clientId: 'demo-e2e-transparent-cli',
-        authTime: 1_800_000_000,
+        authTime: 1_700_000_000,
       });
       expect(answer.claims).toEqual({
-        auth_time: 1_800_000_000,
+        auth_time: 1_700_000_000,
         azp: 'demo-e2e-transparent-cli',
         client_id: 'demo-e2e-transparent-cli',
       });

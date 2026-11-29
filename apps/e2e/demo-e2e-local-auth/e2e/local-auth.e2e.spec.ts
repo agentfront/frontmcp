@@ -201,7 +201,7 @@ describe('LOCAL-mode auth E2E (single-operator, non-federated)', () => {
       }
     });
 
-    it('serves the signed-in caller as a person, authenticated when the token was issued (#1363)', async () => {
+    it('serves the signed-in caller as a person, with no sign-in time, as its token has no auth_time (#1363)', async () => {
       const { verifier, challenge } = makePkce();
       const { pendingAuthId } = await startAuthorization(baseUrl, challenge, { scope: 'read' });
       const { code } = await completeLogin(baseUrl, pendingAuthId);
@@ -210,7 +210,7 @@ describe('LOCAL-mode auth E2E (single-operator, non-federated)', () => {
       };
       const claims = JSON.parse(Buffer.from(access_token.split('.')[1], 'base64url').toString()) as {
         sub: string;
-        iat: number;
+        auth_time?: number;
       };
 
       const client = await McpTestClient.create({
@@ -221,11 +221,8 @@ describe('LOCAL-mode auth E2E (single-operator, non-federated)', () => {
       try {
         const result = await client.tools.call('whoami', {});
         expect(result).toBeSuccessful();
-        expect(result.json<{ principal: unknown }>().principal).toEqual({
-          kind: 'person',
-          sub: claims.sub,
-          authTime: claims.iat,
-        });
+        expect(claims.auth_time).toBeUndefined();
+        expect(result.json<{ principal: unknown }>().principal).toEqual({ kind: 'person', sub: claims.sub });
       } finally {
         await client.disconnect();
       }
