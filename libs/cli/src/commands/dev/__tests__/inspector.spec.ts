@@ -105,14 +105,7 @@ describe('buildInspectorArgs (issue #400)', () => {
       const config = baseConfig({
         transport: { default: 'stdio', stdio: { command: 'mcp-server' } },
       } as Partial<FrontMcpConfigParsed>);
-      expect(buildInspectorArgs(config)).toEqual([
-        '-y',
-        INSPECTOR_PACKAGE,
-        '--transport',
-        'stdio',
-        '--',
-        'mcp-server',
-      ]);
+      expect(buildInspectorArgs(config)).toEqual(['-y', INSPECTOR_PACKAGE, '--transport', 'stdio', '--', 'mcp-server']);
     });
 
     it('never emits the legacy --server-command or --server-args flags', () => {
