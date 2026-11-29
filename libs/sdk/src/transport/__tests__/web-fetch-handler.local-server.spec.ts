@@ -109,6 +109,20 @@ describe('web-fetch handler: a loopback peer', () => {
     expect(response.status).toBe(200);
   });
 
+  it('is served when its Host header names a loopback name at another port, as miniflare sends it', async () => {
+    const response = await handler(call('http://localhost/', { host: '127.0.0.1:57016' }), LOOPBACK_PEER);
+
+    expect(response.status).toBe(200);
+    expect(calls).toEqual(['list_notes']);
+  });
+
+  it('is answered 403 when its Host header names another host', async () => {
+    const response = await handler(call('http://localhost:8787/', { host: 'notes.example.com:8787' }), LOOPBACK_PEER);
+
+    expect(response.status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+
   it('is served under any name when no peer address is known', async () => {
     const response = await handler(call('http://notes.example.com/'));
 

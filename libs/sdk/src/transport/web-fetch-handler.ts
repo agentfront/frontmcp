@@ -87,6 +87,15 @@ function resolvePeerAddress(request: Request, ctx: FetchHandlerCtx | undefined):
   return undefined;
 }
 
+/** The URL of a `Host` header's name and port, or undefined when it names none. */
+function urlOfHost(host: string): URL | undefined {
+  try {
+    return new URL(`http://${host}`);
+  } catch {
+    return undefined;
+  }
+}
+
 /** A Web-standard fetch handler: `(request, ctx?, env?) => Promise<Response>`. */
 export type WebFetchHandler = (request: Request, ctx?: FetchHandlerCtx, env?: unknown) => Promise<Response>;
 
@@ -371,7 +380,13 @@ function buildWebFetchHandler(
           },
           hostValidation,
         ) ??
-        (hostHeader && hostHeader !== url.host ? validateHostHeaders({ host: hostHeader }, hostValidation) : undefined);
+        (hostHeader && hostHeader !== url.host
+          ? // A loopback peer's Host header is checked against the loopback names at its own port, as miniflare sends one
+            validateHostHeaders(
+              { host: hostHeader },
+              hostValidationFor(request, urlOfHost(hostHeader) ?? url, ctx) ?? hostValidation,
+            )
+          : undefined);
       if (rejection) {
         return Response.json({ error: rejection.error, message: rejection.message }, { status: rejection.status });
       }
