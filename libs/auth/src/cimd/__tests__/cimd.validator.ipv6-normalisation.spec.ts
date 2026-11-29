@@ -96,7 +96,9 @@ describe('checkSsrfProtection — embedded IPv4 forms and special ranges (GHSA-x
     ['[fd00:ec2::254]', 'AWS IMDS IPv6'],
     ['198.18.0.1', 'benchmarking (198.18.0.0/15)'],
     ['240.0.0.1', 'reserved (240.0.0.0/4)'],
-    ['192.0.0.192', 'IETF protocol assignments (192.0.0.0/24)'],
+    ['192.0.0.8', 'IETF protocol assignments (192.0.0.0/24)'],
+    ['168.63.129.16', 'the Azure platform address'],
+    ['100.100.100.200', 'Alibaba Cloud metadata'],
     ['255.255.255.255', 'broadcast'],
   ] as const;
 

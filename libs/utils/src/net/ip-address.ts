@@ -42,8 +42,13 @@ interface AddressBlock<Value> {
 const IPV4_OCTET_PATTERN = /^(0|[1-9]\d{0,2})$/;
 const IPV6_GROUP_PATTERN = /^[0-9a-f]{1,4}$/;
 
+// The first block that matches wins, so a single address listed here is read before its wider range.
 const IPV4_BLOCKS = compileBlocks<SpecialPurposeIpRange>(
   [
+    // Instance metadata of Alibaba Cloud and Oracle Cloud, and the Azure platform address (WireServer).
+    ['100.100.100.200/32', 'cloud-metadata'],
+    ['192.0.0.192/32', 'cloud-metadata'],
+    ['168.63.129.16/32', 'cloud-metadata'],
     ['0.0.0.0/8', 'this-network'],
     ['10.0.0.0/8', 'private'],
     ['100.64.0.0/10', 'carrier-grade-nat'],

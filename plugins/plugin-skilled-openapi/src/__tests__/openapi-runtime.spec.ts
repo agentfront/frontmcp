@@ -737,7 +737,7 @@ describe('executeOperation outbound.egressProxy (#767)', () => {
           : {
               ok: false,
               error: expect.stringMatching(
-                /no address of "localhost" was approved to ask the egress proxy for; set outbound\.egressProxyConnectTo: 'hostname'/,
+                /DNS resolution failed for "localhost": .*; set outbound\.egressProxyConnectTo: 'hostname'/,
               ),
             },
       );

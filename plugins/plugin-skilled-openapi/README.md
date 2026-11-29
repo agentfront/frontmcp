@@ -708,8 +708,12 @@ the server to be ready, and a request applies a bundle that failed to apply agai
   internal details.
 - **Outbound requests.** URLs must be `https:` (unless `allowHttp`) and on the operation's service host. The host's
   addresses are checked before sending: private and loopback addresses are refused unless `allowPrivateNetworks`, and
-  link-local and cloud metadata addresses always. On Node.js the request connects only to the checked addresses.
-  Through `egressProxy` the proxy is asked for a checked address (`CONNECT <address>:<port>`), IPv4 first and the next
+  link-local and cloud metadata addresses always (the AWS, GCP and Azure metadata address 169.254.169.254 and
+  fd00:ec2::254, Alibaba Cloud's 100.100.100.200, Oracle Cloud's 192.0.0.192 and the Azure platform address
+  168.63.129.16, in any spelling, and metadata host names with or without a trailing dot). A host name that doesn't
+  resolve, or resolves to no address, is refused with `allowPrivateNetworks` too (up to 1.13 that option let it
+  through), except with `egressProxyConnectTo: 'hostname'`, where the proxy resolves it. On Node.js the request
+  connects only to the checked addresses. Through `egressProxy` the proxy is asked for a checked address (`CONNECT <address>:<port>`), IPv4 first and the next
   one when it refuses the tunnel, with the hostname kept for `Host` and TLS; `egressProxyConnectTo: 'hostname'` asks it
   for the hostname instead, which it resolves itself (up to 1.12.x that was the default). In a browser, which can't resolve a name, only an IP-literal host's address is checked
   (see [Browser](#browser)). Responses are size- and time-limited.

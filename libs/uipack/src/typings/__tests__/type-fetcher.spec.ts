@@ -826,6 +826,56 @@ describe('TypeFetcher', () => {
       expect(result.results[0].files.map((file) => file.content)).toEqual([declaration]);
     });
 
+    const redirectTo = (location: string, status = 302) =>
+      ({ ok: false, status, statusText: 'Found', url: '', headers: new Headers({ location }) }) as Response;
+
+    it('follows a redirect on the CDN origin itself, asking fetch not to follow it', async () => {
+      const declaration = 'export declare const z: unknown;';
+      const mockFetch = jest.fn(async (url: string, _init?: RequestInit) => {
+        if (url === 'https://esm.sh/zod@3.23.8/index.d.ts') return redirectTo('/zod@3.23.9/index.d.ts');
+        return respond(declaration);
+      });
+      const fetcher = new TypeFetcher({ fetch: mockFetch as typeof fetch }, new MemoryTypeCache());
+
+      const result = await fetcher.fetchBatch({ imports: ['import { z } from "zod"'] });
+
+      expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([
+        'https://esm.sh/zod',
+        'https://esm.sh/zod@3.23.8/index.d.ts',
+        'https://esm.sh/zod@3.23.9/index.d.ts',
+      ]);
+      expect(mockFetch.mock.calls.every(([, init]) => init?.redirect === 'manual')).toBe(true);
+      expect(result.results[0].files.map((file) => file.content)).toEqual([declaration]);
+    });
+
+    it.each([
+      ['the package lookup', 'https://esm.sh/zod'],
+      ['a declaration file', 'https://esm.sh/zod@3.23.8/index.d.ts'],
+    ])('does not request the target of a redirect of %s to another host', async (_label, redirectedUrl) => {
+      const mockFetch = jest.fn(async (url: string) =>
+        url === redirectedUrl ? redirectTo('https://internal.example/x.d.ts', 307) : respond(''),
+      );
+      const fetcher = new TypeFetcher({ fetch: mockFetch as typeof fetch }, new MemoryTypeCache());
+
+      const result = await fetcher.fetchBatch({ imports: ['import { z } from "zod"'] });
+
+      expect(mockFetch.mock.calls.map(([url]) => url)).not.toContain('https://internal.example/x.d.ts');
+      expect(result.results).toHaveLength(0);
+    });
+
+    it('stops after five redirects', async () => {
+      let hop = 0;
+      const mockFetch = jest.fn(async (url: string) =>
+        url === 'https://esm.sh/zod' ? respond('') : redirectTo(`/zod@3.23.8/hop-${++hop}.d.ts`),
+      );
+      const fetcher = new TypeFetcher({ fetch: mockFetch as typeof fetch }, new MemoryTypeCache());
+
+      const result = await fetcher.fetchBatch({ imports: ['import { z } from "zod"'] });
+
+      expect(mockFetch).toHaveBeenCalledTimes(7);
+      expect(result.errors[0].message).toContain('redirected more than 5 times');
+    });
+
     it('does not read a response that a redirect took to another host', async () => {
       const mockFetch = jest.fn(async (url: string) =>
         url === 'https://esm.sh/zod' ? respond('') : respond('internal data', 'https://internal.example/x.d.ts'),

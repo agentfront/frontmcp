@@ -38,6 +38,26 @@ describe('path parameters in buildRequest', () => {
     expect((error as PublicMcpError).code).toBe('INVALID_PATH_PARAMETER');
   });
 
+  it.each([
+    ['/tickets/{id}/replies', { id: '' }],
+    ['/users/{id}', { id: '' }],
+    ['/repos/{owner}/{repo}', { owner: '', repo: 'api' }],
+  ])('refuses an empty path parameter in %s', (path, input) => {
+    const error = buildError(path, input);
+
+    expect(error).toBeInstanceOf(PublicMcpError);
+    expect((error as PublicMcpError).code).toBe('INVALID_PATH_PARAMETER');
+    expect((error as PublicMcpError).getPublicMessage()).toBe(
+      `Path parameter '${Object.keys(input)[0]}' of operation 'replyToTicket' cannot be empty`,
+    );
+  });
+
+  it('sends a path parameter of one space, encoded, as before', () => {
+    const { url } = buildRequest(toolFor('/tickets/{id}/replies', ['id']), { id: ' ' }, noSecurity, BASE_URL);
+
+    expect(new URL(url).pathname).toBe('/v1/tickets/%20/replies');
+  });
+
   it('refuses adjacent path parameters that together form a dot segment', () => {
     const error = buildError('/tickets/{a}{b}/replies', { a: '.', b: '.' });
 
@@ -142,6 +162,13 @@ describe('an OpenAPI tool with a dot-segment path parameter', () => {
 
     expect(requestedUrls).toEqual([]);
     expect(outcome).toBeInstanceOf(PublicMcpError);
+    expect((outcome as PublicMcpError).code).toBe('INVALID_PATH_PARAMETER');
+  });
+
+  it('sends nothing for an empty id', async () => {
+    const outcome = await server.callTool('replyToTicket', { id: '' }).catch((error: unknown) => error);
+
+    expect(requestedUrls).toEqual([]);
     expect((outcome as PublicMcpError).code).toBe('INVALID_PATH_PARAMETER');
   });
 

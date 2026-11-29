@@ -294,12 +294,12 @@ describe('checkOutboundUrl — every IPv6 spelling of an internal address (GHSA-
     }
   });
 
-  it('allows a name it cannot resolve only when allowPrivateNetworks=true (IP literals stay checked)', async () => {
+  it('refuses a name it cannot resolve, with or without allowPrivateNetworks', async () => {
     const lookup = jest.spyOn(dns.promises, 'lookup').mockRejectedValue(new Error('ENOTFOUND'));
     try {
       expect(
         (await checkBaseUrl('https://api.internal.example', baseOutbound({ allowPrivateNetworks: true }))).ok,
-      ).toBe(true);
+      ).toBe(false);
       expect((await checkBaseUrl('https://api.internal.example', baseOutbound())).ok).toBe(false);
     } finally {
       lookup.mockRestore();
@@ -319,5 +319,89 @@ describe('checkOutboundUrl — every IPv6 spelling of an internal address (GHSA-
 
   it('still allows a public IPv6 literal', async () => {
     expect((await checkBaseUrl('https://[2606:4700::1111]', baseOutbound())).ok).toBe(true);
+  });
+});
+
+describe('checkOutboundUrl: cloud metadata addresses', () => {
+  const allowPrivate = baseOutbound({ allowPrivateNetworks: true });
+  const checkHost = (host: string) =>
+    checkOutboundUrl(`https://${host}/latest/meta-data/`, new Set([new URL(`https://${host}`).hostname]), allowPrivate);
+
+  it.each([
+    ['100.100.100.200', 'Alibaba Cloud metadata'],
+    ['192.0.0.192', 'Oracle Cloud metadata'],
+    ['168.63.129.16', 'the Azure platform address'],
+    ['[::ffff:100.100.100.200]', 'Alibaba Cloud metadata, IPv4-mapped'],
+    ['[64:ff9b::c000:c0]', 'Oracle Cloud metadata, NAT64'],
+    ['[2002:a83f:8110::]', 'the Azure platform address, 6to4'],
+    ['2822734096', 'the Azure platform address as one number'],
+  ])('refuses %s (%s) with allowPrivateNetworks', async (host) => {
+    const result = await checkHost(host);
+    expect(result.ok).toBe(false);
+    expect(result.reason).toMatch(/metadata\/link-local .* is always blocked/);
+  });
+
+  it('still allows the neighbours of those addresses with allowPrivateNetworks', async () => {
+    for (const host of ['100.100.100.201', '192.0.0.8', '168.63.129.17']) {
+      expect([host, (await checkHost(host)).ok]).toEqual([host, true]);
+    }
+  });
+
+  it.each(['metadata.google.internal.', 'METADATA.GOOG.'])(
+    'refuses the metadata host name %s with its trailing dot',
+    async (host) => {
+      const result = await checkHost(host);
+      expect(result.ok).toBe(false);
+      expect(result.reason).toMatch(/cloud metadata hostname/);
+    },
+  );
+});
+
+describe('checkOutboundUrl: names without an address', () => {
+  const allowedHosts = new Set(['api.internal.example']);
+  const target = 'https://api.internal.example/v1';
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('refuses a name whose lookup answers no address, in every mode', async () => {
+    jest.spyOn(dns.promises, 'lookup').mockResolvedValue([] as never);
+
+    for (const outbound of [baseOutbound(), baseOutbound({ allowPrivateNetworks: true })]) {
+      expect(await checkOutboundUrl(target, allowedHosts, outbound)).toEqual({
+        ok: false,
+        reason: 'DNS resolution failed for "api.internal.example": no address',
+      });
+    }
+  });
+
+  it('returns the addresses of a name that resolves, which the request connects to', async () => {
+    jest.spyOn(dns.promises, 'lookup').mockResolvedValue([{ address: '10.0.0.7', family: 4 }] as never);
+
+    expect(await checkOutboundUrl(target, allowedHosts, baseOutbound({ allowPrivateNetworks: true }))).toEqual({
+      ok: true,
+      addresses: [{ address: '10.0.0.7', family: 4 }],
+    });
+  });
+
+  it('leaves the name to an egress proxy asked for the hostname', async () => {
+    jest.spyOn(dns.promises, 'lookup').mockRejectedValue(new Error('ENOTFOUND'));
+    const proxied = baseOutbound({
+      allowPrivateNetworks: true,
+      egressProxy: 'http://proxy.internal:3128',
+      egressProxyConnectTo: 'hostname',
+    });
+
+    expect(await checkOutboundUrl(target, allowedHosts, proxied)).toEqual({ ok: true });
+  });
+
+  it('names the proxy setting when an egress proxy is asked for an address', async () => {
+    jest.spyOn(dns.promises, 'lookup').mockRejectedValue(new Error('ENOTFOUND'));
+    const proxied = baseOutbound({ allowPrivateNetworks: true, egressProxy: 'http://proxy.internal:3128' });
+
+    const result = await checkOutboundUrl(target, allowedHosts, proxied);
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain("set outbound.egressProxyConnectTo: 'hostname'");
   });
 });
