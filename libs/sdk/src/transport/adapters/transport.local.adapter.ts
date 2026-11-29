@@ -452,6 +452,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
   /**
    * Handle an incoming elicitation result from the client.
    * Returns true if the request was an elicit result and was handled.
+   * A response answers the pending elicitation only under its JSON-RPC id: one under another id, or none, is not handled.
    *
    * Uses ElicitationResultFlow for processing (with hook support).
    * In distributed mode, this publishes the result via the elicitation store,
@@ -463,6 +464,9 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
       bodyKeys: req.body ? Object.keys(req.body) : [],
       hasResult: !!req.body?.result,
     });
+    const requestId: unknown = req.body?.id;
+    if (typeof requestId !== 'string' && typeof requestId !== 'number') return false;
+    if (this.pendingElicit && this.pendingElicit.requestId !== requestId) return false;
     // First, check for error response (client doesn't support elicitation)
     // This still needs the local pendingElicit for backwards compatibility
     if (this.pendingElicit && req.body.error) {
@@ -485,7 +489,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     // Flow handles: lookup pending, publish via pub/sub
     // Note: Using void to explicitly mark as fire-and-forget; errors are caught inside the method
     const sessionId = this.key.sessionId;
-    void this.handleElicitResultAsync(sessionId, parsed.data);
+    void this.handleElicitResultAsync(sessionId, requestId, parsed.data);
 
     // Map MCP action to our result type for local handling
     const action = parsed.data.action;
@@ -508,11 +512,16 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
    * Async handler for elicit result - uses ElicitationResultFlow for processing.
    * Called from handleIfElicitResult without awaiting to avoid blocking the response.
    */
-  private async handleElicitResultAsync(sessionId: string, mcpResult: McpElicitResult): Promise<void> {
+  private async handleElicitResultAsync(
+    sessionId: string,
+    requestId: string | number,
+    mcpResult: McpElicitResult,
+  ): Promise<void> {
     try {
       // Run the flow for hook support and distributed routing
       const output = await this.scope.runFlow('elicitation:result', {
         sessionId,
+        requestId,
         result: mcpResult,
       });
 

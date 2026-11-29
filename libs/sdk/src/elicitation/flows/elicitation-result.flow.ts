@@ -19,6 +19,8 @@ import type { PendingElicitRecord } from '../store';
 const inputSchema = z.object({
   /** Session ID for the elicitation */
   sessionId: z.string(),
+  /** The JSON-RPC id of the client's response: when given, it answers only the pending request of that id */
+  requestId: z.union([z.string(), z.number()]).optional(),
   /** The result from the client */
   result: z.object({
     action: z.enum(['accept', 'cancel', 'decline']),
@@ -37,6 +39,7 @@ const outputSchema = z.object({
 
 const stateSchema = z.object({
   sessionId: z.string(),
+  requestId: z.union([z.string(), z.number()]).optional(),
   action: z.enum(['accept', 'cancel', 'decline']),
   content: z.unknown().optional(),
   pendingRecord: z.any().optional() as z.ZodType<PendingElicitRecord | undefined>,
@@ -71,7 +74,7 @@ const { Stage } = FlowHooksOf<'elicitation:result'>(name);
  *
  * This flow handles the processing of elicitation results:
  * 1. Parse and validate input
- * 2. Lookup pending record by session ID
+ * 2. Lookup pending record by session ID (and the response's JSON-RPC id, when given)
  * 3. Build the result object
  * 4. Publish result via store (for distributed routing)
  *
@@ -96,6 +99,7 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
 
     this.state.set({
       sessionId: input.sessionId,
+      ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
       action: input.result.action,
       content: input.result.content,
     });
@@ -116,8 +120,11 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
       throw new ElicitationStoreNotInitializedError();
     }
 
-    const pendingRecord = await store.getPending(sessionId);
-    this.state.set('pendingRecord', pendingRecord ?? undefined);
+    const { requestId } = this.state;
+    const found = await store.getPending(sessionId);
+    // A response under another id answers another request, not the pending one
+    const pendingRecord = found && (requestId === undefined || found.requestId === requestId) ? found : undefined;
+    this.state.set('pendingRecord', pendingRecord);
 
     if (!pendingRecord) {
       this.logger.verbose('lookupPending:notFound', { sessionIdHash: sessionIdHash(sessionId) });

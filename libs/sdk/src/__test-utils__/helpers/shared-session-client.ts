@@ -5,7 +5,7 @@ import type { SharedServerRecord } from '../../shared/shared-files';
 
 export interface Frame {
   jsonrpc: '2.0';
-  id?: number;
+  id?: number | string;
   method?: string;
   params?: Record<string, unknown>;
   result?: Record<string, unknown>;

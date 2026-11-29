@@ -1,0 +1,36 @@
+import ElicitationResultFlow from '../elicitation-result.flow';
+
+const PENDING = { elicitId: 'elicit-1', sessionId: 'session-1', mode: 'form', requestId: 7 };
+
+/** The pending record `lookupPending` keeps for an answer sent under `requestId`, with `PENDING` in the store. */
+async function pendingFoundFor(requestId?: string | number, stored: object = PENDING): Promise<unknown> {
+  const set = jest.fn();
+  const flow = {
+    logger: { verbose: jest.fn() },
+    scope: { elicitationStore: { getPending: jest.fn(async () => stored) } },
+    state: { required: { sessionId: 'session-1' }, requestId, set },
+  };
+  await ElicitationResultFlow.prototype.lookupPending.call(flow);
+  return set.mock.calls.find(([key]) => key === 'pendingRecord')?.[1];
+}
+
+describe('ElicitationResultFlow lookupPending', () => {
+  it('finds the pending question for an answer under the id it was asked with', async () => {
+    expect(await pendingFoundFor(7)).toEqual(PENDING);
+  });
+
+  it.each([
+    ['another id', 8],
+    ['the same number as a string', '7'],
+  ])('finds none for an answer under %s', async (_, requestId) => {
+    expect(await pendingFoundFor(requestId)).toBeUndefined();
+  });
+
+  it('finds none for an answer under an id when the pending question was stored without one', async () => {
+    expect(await pendingFoundFor(7, { ...PENDING, requestId: undefined })).toBeUndefined();
+  });
+
+  it('finds the pending question by session alone when the caller matched the answer to its request itself', async () => {
+    expect(await pendingFoundFor(undefined)).toEqual(PENDING);
+  });
+});

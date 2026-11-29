@@ -136,6 +136,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
 
     // Generate elicit ID if not provided or empty
     const elicitId = elicitationId || `elicit-${this.newRequestId}`;
+    const requestId = this.newRequestId;
     const sessionId = this.key.sessionId;
     const expiresAt = Date.now() + ttl;
 
@@ -148,6 +149,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
       expiresAt,
       message,
       mode,
+      requestId,
     });
 
     // Build request params based on mode
@@ -166,7 +168,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
     this.logger.info('sendElicitRequest', { relatedRequestId, elicitId, mode, ttl });
 
     // Send the elicitation/create request
-    await this.transport.send(rpcRequest(this.newRequestId, 'elicitation/create', params));
+    await this.transport.send(rpcRequest(requestId, 'elicitation/create', params));
 
     // Create promise with timeout and store subscription
     // Uses settlement guard to prevent double resolution from concurrent paths
@@ -231,6 +233,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
       // Also store local pending elicit (for single-node mode and error handling)
       this.pendingElicit = {
         elicitId,
+        requestId,
         timeoutHandle,
         resolve: safeResolve,
         reject: safeReject,
