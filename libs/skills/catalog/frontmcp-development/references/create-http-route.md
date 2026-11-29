@@ -258,7 +258,9 @@ app) serve one path, the first scope's serves it on every adapter.
    through the same-origin check, so a page of another site cannot sign a person out. A form field `next` names where
    its link goes. With a `cookiePath`, it is served under that path, where the browser sends the cookie:
    `/board/_frontmcp/people/logout` for `cookiePath: '/board'`. Give your pages a sign-out button:
-   `<form method="post" action="/_frontmcp/people/logout"><button>Sign out</button></form>`.
+   `<form method="post" action="/_frontmcp/people/logout"><button>Sign out</button></form>` with the default
+   `cookiePath`, and `<form method="post" action="/board/_frontmcp/people/logout"><button>Sign out</button></form>`
+   with `cookiePath: '/board'`.
 
 | `http.auth.people` field | Default            | Notes                                                                     |
 | ------------------------ | ------------------ | ------------------------------------------------------------------------- |
