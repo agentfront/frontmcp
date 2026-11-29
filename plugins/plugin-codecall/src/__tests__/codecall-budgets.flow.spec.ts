@@ -23,6 +23,7 @@ import { BUDGET_EXCEEDED_RULE } from '../budgets/budget-meter';
 import { CodeCallBudgetStore } from '../budgets/budget-store';
 import CodeCallPlugin from '../codecall.plugin';
 import type { CodeCallPluginOptionsInput, CodeCallVmRuntime } from '../codecall.types';
+import { TOOL_CALL_ERROR_CODES } from '../errors';
 import { CodeCallRunStoreToken, type CodeCallRunRecord } from '../runs/run-record.types';
 
 jest.setTimeout(30000);
@@ -133,6 +134,7 @@ interface ExecuteOutcome {
   reason?: string;
   approval?: { id: string; toolName?: string; argumentsHash?: string; anyArgumentsId?: string };
   findings?: Array<{ rule: string; message: string; toolName?: string }>;
+  error?: { toolName?: string; code?: string };
 }
 
 function serverConfig(options: CodeCallPluginOptionsInput, { approvalPlugin = true, elicitation = false } = {}) {
@@ -622,7 +624,7 @@ describe('approving a call over a budget', () => {
   });
 
   it.each(RUNTIMES)(
-    'asks nobody about a name that is no tool of the server on %s, which fails as unknown',
+    'asks nobody about a name that is no tool of the server on %s, and refuses the call by that name',
     async (runtime) => {
       const onElicitation = jest.fn(async () => ({ action: 'accept' as const, content: { approve: true } }));
       const config = serverConfig(
@@ -630,12 +632,15 @@ describe('approving a call over a budget', () => {
         { approvalPlugin: false, elicitation: true },
       );
       const ada = await open(config, 'ada', { onElicitation });
-      await execute(ada, THREE_GETS);
+      expect(await execute(ada, THREE_GETS)).toMatchObject({ status: 'ok' });
+      expect(executed).toEqual(['tickets.get:1', 'tickets.get:2', 'tickets.get:3']);
 
       const outcome = await execute(ada, "return await callTool('tickets.missing', {});");
 
-      expect(outcome.status).not.toBe('ok');
-      expect(outcome.status).not.toBe('needs_approval');
+      expect(outcome).toMatchObject({
+        status: 'tool_error',
+        error: { toolName: 'tickets.missing', code: TOOL_CALL_ERROR_CODES.ACCESS_DENIED },
+      });
       expect(onElicitation).not.toHaveBeenCalled();
     },
   );
