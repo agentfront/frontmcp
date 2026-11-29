@@ -127,6 +127,13 @@ interface LoadedSkillTools {
   skill?: { name?: string };
 }
 
+/** Each name's first tool, the one a call by that name reaches. */
+function firstToolsByName<T extends { name: string }>(tools: readonly T[]): Map<string, T> {
+  const byName = new Map<string, T>();
+  for (const tool of tools) if (!byName.has(tool.name)) byName.set(tool.name, tool);
+  return byName;
+}
+
 /**
  * A loaded skill's tools as the current caller sees them (the caller's surface is resolved as in
  * {@link filterServableSkills}). A tool `availableWhen.surface` doesn't offer the caller is one
@@ -141,10 +148,10 @@ export function skillToolsForCaller<T extends LoadedSkillTools>(
 ): T {
   const caller = callerSurface(ctx, surface);
   if (!tools || caller === undefined || loaded.availableTools.length === 0) return loaded;
-  const availability = new Map(tools.getTools(true).map((tool) => [tool.name, tool.metadata?.availableWhen]));
+  const toolsByName = firstToolsByName(tools.getTools(true));
   return withToolsMissing(
     loaded,
-    loaded.availableTools.filter((name) => !isOfferedOnSurface(availability.get(name), caller)),
+    loaded.availableTools.filter((name) => !isOfferedOnSurface(toolsByName.get(name)?.metadata?.availableWhen, caller)),
   );
 }
 
@@ -160,7 +167,7 @@ export async function skillToolsListedFor<T extends LoadedSkillTools>(
   const { tools, authoritiesEngine: engine, authoritiesContextBuilder: contextBuilder } = scope;
   const publicAccess = publicAccessFor(scope.auth?.options, authInfo);
   if (!tools || loaded.availableTools.length === 0 || (!publicAccess && (!engine || !contextBuilder))) return loaded;
-  const toolsByName = new Map(tools.getTools(true).map((tool) => [tool.name, tool]));
+  const toolsByName = firstToolsByName(tools.getTools(true));
   const caller = normalizeAuthInfoForAuthorities(authInfo);
   const listed = await Promise.all(
     loaded.availableTools.map(async (name) => {
@@ -190,7 +197,7 @@ export async function skillToolsEnabledFor<T extends LoadedSkillTools>(
 ): Promise<T> {
   const { tools } = scope;
   if (!tools || loaded.availableTools.length === 0) return loaded;
-  const toolsByName = new Map(tools.getTools(true).map((tool) => [tool.name, tool]));
+  const toolsByName = firstToolsByName(tools.getTools(true));
   const enabled = await Promise.all(
     loaded.availableTools.map((name) => {
       const tool = toolsByName.get(name);
@@ -201,6 +208,15 @@ export async function skillToolsEnabledFor<T extends LoadedSkillTools>(
     loaded,
     loaded.availableTools.filter((_, index) => !enabled[index]),
   );
+}
+
+/** The names of the tools whose `enabled` is off by a static switch, sorted: what a cached document must still match. */
+export function toolsSwitchedOff(scope: SkillToolSwitchesScope): string[] {
+  const off = (scope.tools?.getTools(true) ?? []).filter((tool) => {
+    const switches = switchesOf(scope, 'tools', tool);
+    return (Array.isArray(switches) ? switches : [switches]).some((one) => one === false);
+  });
+  return off.map((tool) => tool.name).sort();
 }
 
 /** Whether a tool's `enabled` has a source, whose answer can change per request or over time. */

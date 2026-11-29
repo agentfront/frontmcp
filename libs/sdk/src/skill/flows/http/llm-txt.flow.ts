@@ -153,6 +153,8 @@ export default class LlmTxtFlow extends FlowBase<typeof name> {
       return;
     }
 
+    // `enabled` sources read the caller from the context, as they do for an MCP request
+    this.tryGetContext()?.updateAuthInfo(access.authInfo);
     this.state.set({ prefix: options.prefix ?? '', authInfo: access.authInfo });
   }
 

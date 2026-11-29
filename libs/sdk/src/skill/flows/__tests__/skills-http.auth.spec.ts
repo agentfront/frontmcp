@@ -1,12 +1,15 @@
 import 'reflect-metadata';
 
+import { z } from '@frontmcp/lazy-zod';
+
 import {
   createTestFetchServer,
   createTestJwtIssuer,
   type TestFetchServer,
   type TestJwtIssuer,
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
-import { App, Skill, SkillContext, type FrontMcpConfigInput } from '../../../common';
+import { App, Skill, SkillContext, Tool, ToolContext, type FrontMcpConfigInput } from '../../../common';
+import type { FrontMcpContext } from '../../../context/frontmcp-context';
 
 /**
  * The skills HTTP endpoints (#268):
@@ -28,6 +31,32 @@ class RefundPlaybookSkill extends SkillContext {}
 
 @App({ id: 'desk', name: 'Desk', skills: [OnboardingSkill, RefundPlaybookSkill] })
 class DeskApp {}
+
+@Tool({
+  name: 'issue_refund',
+  description: 'Issue a refund',
+  inputSchema: { orderId: z.string() },
+  enabled: {
+    get: (context?: FrontMcpContext) => context?.authInfo?.user?.sub === 'ada',
+    subscribe: () => () => undefined,
+  },
+})
+class IssueRefundTool extends ToolContext {
+  async execute(_input: { orderId: string }) {
+    return { ok: true };
+  }
+}
+
+@Skill({
+  name: 'refunds',
+  description: 'Refund an order',
+  instructions: 'Issue the refund.',
+  tools: [{ name: 'issue_refund', purpose: 'Refund the order' }],
+})
+class RefundsSkill extends SkillContext {}
+
+@App({ id: 'refunds', name: 'Refunds', tools: [IssueRefundTool], skills: [RefundsSkill] })
+class RefundsApp {}
 
 const STATIC_KEY = 'sk-desk-static-key-0001';
 const authorities = { claimsMapping: { roles: 'roles' }, profiles: { admin: { roles: { any: ['admin'] } } } };
@@ -197,7 +226,7 @@ describe('skills HTTP endpoints on a transparent-auth server (default auth "inhe
     issuer = await createTestJwtIssuer();
     server = await createTestFetchServer({
       info: { name: 'skills-http-auth-transparent', version: '1.0.0' },
-      apps: [DeskApp],
+      apps: [DeskApp, RefundsApp],
       auth: {
         mode: 'transparent',
         provider: issuer.issuer,
@@ -226,5 +255,16 @@ describe('skills HTTP endpoints on a transparent-auth server (default auth "inhe
       admin: forAdmin.body.includes('Refund secret steps.'),
       member: forMember.body.includes('Refund secret steps.'),
     }).toEqual({ admin: true, member: false });
+  });
+
+  it("evaluates a tool's enabled source against the verified token", async () => {
+    const ada = { authorization: `Bearer ${await issuer.sign({}, 'ada')}` };
+    const max = { authorization: `Bearer ${await issuer.sign({}, 'max')}` };
+
+    const forAda = JSON.parse((await get(server, '/skills/refunds', ada)).body);
+    const forMax = JSON.parse((await get(server, '/skills/refunds', max)).body);
+
+    expect({ ada: forAda.availableTools, max: forMax.availableTools }).toEqual({ ada: ['issue_refund'], max: [] });
+    expect(forMax.missingTools).toEqual(['issue_refund']);
   });
 });

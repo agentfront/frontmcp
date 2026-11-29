@@ -165,6 +165,8 @@ export default class SkillsApiFlow extends FlowBase<typeof name> {
       return;
     }
     this.callerAuthInfo = access.authInfo;
+    // `enabled` sources read the caller from the context, as they do for an MCP request
+    this.tryGetContext()?.updateAuthInfo(access.authInfo);
   }
 
   @Stage('parseRequest')

@@ -9,7 +9,7 @@ import { connect } from '../../direct';
 import type { DirectClient } from '../../direct/client.types';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import type { Scope } from '../../scope/scope.instance';
-import { skillToolsForCaller } from '../skill-filter.helper';
+import { skillToolsEnabledFor, skillToolsForCaller } from '../skill-filter.helper';
 
 /**
  * A skill names its tools, and loading it reports which of them the caller can use, with their
@@ -243,5 +243,32 @@ describe('skillToolsForCaller warning', () => {
 
     expect(result.warning).toBeUndefined();
     expect(result.missingTools).toEqual([]);
+  });
+});
+
+describe('a tool name two apps register', () => {
+  const loaded = () => ({ skill: { name: 'reports' }, availableTools: ['report'], missingTools: [], isComplete: true });
+
+  it('is judged by its first tool, the one a call by that name reaches', async () => {
+    const tools = {
+      getTools: () => [
+        { name: 'report', metadata: {} },
+        { name: 'report', metadata: { enabled: false, availableWhen: { surface: ['agent' as const] } } },
+      ],
+    };
+
+    expect(skillToolsForCaller(loaded(), tools, undefined, 'mcp').availableTools).toEqual(['report']);
+    expect((await skillToolsEnabledFor({ tools }, loaded(), undefined)).availableTools).toEqual(['report']);
+  });
+
+  it('is missing when its first tool is switched off, whatever a later one says', async () => {
+    const tools = {
+      getTools: () => [
+        { name: 'report', metadata: { enabled: false } },
+        { name: 'report', metadata: {} },
+      ],
+    };
+
+    expect((await skillToolsEnabledFor({ tools }, loaded(), undefined)).missingTools).toEqual(['report']);
   });
 });
