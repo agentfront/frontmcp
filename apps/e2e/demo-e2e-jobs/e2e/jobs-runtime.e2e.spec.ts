@@ -164,19 +164,27 @@ describe('Job runtime E2E', () => {
   it('runs the detached jobs of two servers on one store one at a time on the machine', async () => {
     const [left, right] = [await startServer(), await startServer()];
     const tags = ['l1', 'r1', 'l2', 'r2'];
+    const serverOf = (tag: string) => (tag.startsWith('l') ? left.mcp : right.mcp);
+    // With a machine concurrency of 1 a server holds one detached run at a time: a refused start is tried again
+    const start = async (tag: string) => {
+      const started = await until(
+        () =>
+          serverOf(tag).tools.call('execute_job', {
+            name: 'hold-slot',
+            input: { tag, holdMs: 1_000 },
+            background: true,
+          }),
+        (result) => !result.isError,
+        `${tag} to start`,
+      );
+      return started.json<RunHandle>();
+    };
 
-    const handles = await Promise.all(
-      tags.map((tag) =>
-        call<RunHandle>(tag.startsWith('l') ? left.mcp : right.mcp, 'execute_job', {
-          name: 'hold-slot',
-          input: { tag, holdMs: 1_000 },
-          background: true,
-        }),
-      ),
-    );
-    for (const [index, handle] of handles.entries()) {
-      const mcp = tags[index].startsWith('l') ? left.mcp : right.mcp;
-      expect((await settled(mcp, 'get_job_status', handle.runId)).state).toBe('completed');
+    for (const round of [tags.slice(0, 2), tags.slice(2)]) {
+      const handles = await Promise.all(round.map(start));
+      for (const [index, handle] of handles.entries()) {
+        expect((await settled(serverOf(round[index]), 'get_job_status', handle.runId)).state).toBe('completed');
+      }
     }
 
     const spans = tags
