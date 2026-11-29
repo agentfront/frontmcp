@@ -1037,6 +1037,19 @@ describe('ExpressHostAdapter request timeouts', () => {
     });
     await adapter.stop(0);
   });
+
+  it.each([
+    [{ requestTimeout: 30_000 }, 30_000],
+    [{ headersTimeout: 45_000, requestTimeout: 30_000 }, 30_000],
+    [{ headersTimeout: 400_000 }, 300_000],
+    [{ headersTimeout: 20_000, requestTimeout: 30_000 }, 20_000],
+  ])('waits for the headers no longer than for the whole request with %o', async (options, headersTimeout) => {
+    const { adapter, server } = await startAdapter(options);
+
+    expect(server.headersTimeout).toBe(headersTimeout);
+    expect(server.requestTimeout).toBe(options.requestTimeout ?? 300_000);
+    await adapter.stop(0);
+  });
 });
 
 describe('ExpressHostAdapter — both loopback addresses of the port', () => {

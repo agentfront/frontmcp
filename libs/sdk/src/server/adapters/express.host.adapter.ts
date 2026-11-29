@@ -129,7 +129,8 @@ export interface ExpressHostAdapterOptions {
 
   /**
    * Milliseconds the listener `start()` opens waits for a request's headers before it answers 408
-   * and closes the connection; `0` waits for ever. Defaults to 60 seconds.
+   * and closes the connection; `0` waits for ever. Defaults to 60 seconds, and never exceeds a
+   * nonzero `requestTimeout`.
    */
   headersTimeout?: number;
 
@@ -174,8 +175,10 @@ export class ExpressHostAdapter extends HostServerAdapter {
 
   constructor(options?: ExpressHostAdapterOptions) {
     super();
-    this.headersTimeout = options?.headersTimeout ?? DEFAULT_HEADERS_TIMEOUT_MS;
     this.requestTimeout = options?.requestTimeout ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    // Node swaps a headers timeout above the request timeout, which would stretch the request timeout.
+    const headersTimeout = options?.headersTimeout ?? DEFAULT_HEADERS_TIMEOUT_MS;
+    this.headersTimeout = this.requestTimeout > 0 ? Math.min(headersTimeout, this.requestTimeout) : headersTimeout;
 
     // Never advertise the framework, and send the security headers on every
     // response — including 4xx/5xx from the middleware below (host validation,

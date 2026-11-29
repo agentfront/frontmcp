@@ -181,7 +181,8 @@ export interface HttpOptionsInterface {
 
   /**
    * Milliseconds the Express host waits for the headers of a request before it answers
-   * `408 Request Timeout` and closes the connection. `0` waits for ever.
+   * `408 Request Timeout` and closes the connection. `0` waits for ever. A value above a nonzero
+   * `requestTimeout` is lowered to it, so the request timeout always holds.
    *
    * @default 60000
    */
