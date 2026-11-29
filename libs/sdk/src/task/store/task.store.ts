@@ -32,7 +32,7 @@ export interface TaskStore {
    */
   create(record: TaskRecord): Promise<void>;
 
-  /** Atomically persist the record unless its owner already has `maxActive` unfinished tasks; `false` writes nothing. */
+  /** Persist the record unless its owner has `maxActive` unfinished tasks or it expired; `false` writes nothing. */
   createWithinLimit(record: TaskRecord, maxActive: number): Promise<boolean>;
 
   /**

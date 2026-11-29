@@ -93,10 +93,7 @@ export class StorageTaskStore implements TaskStore {
   /** A task holds one of its owner's `maxActive` slot keys, claimed by a write-if-absent, until it finishes. */
   async createWithinLimit(record: TaskRecord, maxActive: number): Promise<boolean> {
     const ttlSeconds = expiresAtToTTL(record.expiresAt);
-    if (ttlSeconds <= 0) {
-      await this.create(record);
-      return true;
-    }
+    if (ttlSeconds <= 0) return false;
     const slot = await this.acquireSlot(record, maxActive, ttlSeconds);
     if (slot === undefined) return false;
     const slotted: TaskRecord = { ...record, concurrencySlot: slot };

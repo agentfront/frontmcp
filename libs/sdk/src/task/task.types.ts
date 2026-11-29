@@ -23,6 +23,7 @@ import type { CallSurface } from '../common/availability';
 export const TASK_DEFAULTS = {
   defaultTtlMs: 3_600_000, // 1 hour
   maxTtlMs: 86_400_000, // 24 hours
+  minTtlMs: 1_000, // a shorter requested ttl is raised to this
   defaultPollIntervalMs: 2_000,
   maxConcurrentPerSession: 16,
 } as const;

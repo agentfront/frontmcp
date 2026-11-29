@@ -203,6 +203,13 @@ describe.each(backends)('StorageTaskStore.createWithinLimit (%s)', (_name, openB
     expect(await store.get(refused.taskId, 'owner-A')).toBeNull();
   });
 
+  it('refuses a task that has already expired, and writes nothing', async () => {
+    const expired = newTask({ ttlMs: 0, expiresAt: Date.now() });
+
+    expect(await store.createWithinLimit(expired, 16)).toBe(false);
+    expect((await store.list('owner-A')).tasks).toEqual([]);
+  });
+
   it('counts each owner separately', async () => {
     await store.createWithinLimit(newTask(), 1);
 

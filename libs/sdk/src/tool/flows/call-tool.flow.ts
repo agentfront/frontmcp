@@ -659,12 +659,14 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       rawTtlValue === null ? null : typeof rawTtlValue === 'number' ? rawTtlValue : undefined;
     const maxTtl = config.maxTtlMs ?? TASK_DEFAULTS.maxTtlMs;
     const defaultTtl = config.defaultTtlMs ?? TASK_DEFAULTS.defaultTtlMs;
-    const ttlMs =
+    const requestedTtl =
       rawTtl === null
         ? maxTtl // client requested unlimited — server caps at maxTtl
-        : rawTtl === undefined
+        : rawTtl === undefined || !Number.isFinite(rawTtl)
           ? defaultTtl
-          : Math.min(rawTtl, maxTtl);
+          : rawTtl;
+    // A task is stored, and counted against the limit, for at least `minTtlMs`
+    const ttlMs = Math.min(Math.max(requestedTtl, TASK_DEFAULTS.minTtlMs), maxTtl);
     const pollIntervalMs = config.defaultPollIntervalMs ?? TASK_DEFAULTS.defaultPollIntervalMs;
 
     const now = Date.now();

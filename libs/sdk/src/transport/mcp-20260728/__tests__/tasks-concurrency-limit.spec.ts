@@ -115,13 +115,25 @@ describe('tasks.maxConcurrentPerSession', () => {
   });
 
   describe('under protocol 2025-11-25, per session', () => {
-    function callAsTask(sessionId: string | undefined) {
+    function callAsTask(sessionId: string | undefined, task: Record<string, unknown> = {}) {
       const scope = server.instance.getScopes()[0] as Scope;
       return scope.runFlowForOutput('tools:call-tool', {
-        request: { method: 'tools/call', params: { name: 'export_report', arguments: {}, task: {} } },
+        request: { method: 'tools/call', params: { name: 'export_report', arguments: {}, task } },
         ctx: { authInfo: sessionId === undefined ? {} : { sessionId } },
       });
     }
+
+    it.each([0, -1])('keeps a task asked for with a ttl of %d for a second, counted against the cap', async (ttl) => {
+      const sessionId = `session-ttl${ttl}`;
+      const created = (await callAsTask(sessionId, { ttl })) as unknown as { task: { taskId: string; ttl: number } };
+      const scope = server.instance.getScopes()[0] as Scope;
+
+      expect(created.task.ttl).toBe(1_000);
+      await expect(scope.taskStore?.get(created.task.taskId, sessionId)).resolves.toEqual(
+        expect.objectContaining({ taskId: created.task.taskId, status: 'working' }),
+      );
+      await expect(callAsTask(sessionId, { ttl })).rejects.toBeInstanceOf(TaskConcurrencyLimitError);
+    });
 
     it('refuses a second task in the same session and admits one in another session', async () => {
       await callAsTask('session-1');
