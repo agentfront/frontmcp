@@ -161,6 +161,20 @@ describe("@HttpRoute({ auth: 'bearer' }) callers", () => {
       expect(adaStatuses).toEqual([200, 200, 429]);
       expect(bobStatus).toBe(200);
     });
+
+    it('counts a request refused for its token against a limit keyed by a function, and a served one once', async () => {
+      const { send } = await serve({
+        auth: transparent(),
+        throttle: { enabled: true, global: { maxRequests: 4, windowMs: 60_000, partitionBy: () => 'everyone' } },
+      });
+      const ada = await mint('ada');
+
+      const statuses: number[] = [];
+      for (const token of [undefined, 'not-a-token', ada, ada, ada])
+        statuses.push((await send('/api/me', token)).status);
+
+      expect(statuses).toEqual([401, 401, 200, 200, 429]);
+    });
   });
 
   describe("with a token's app grant and consent", () => {

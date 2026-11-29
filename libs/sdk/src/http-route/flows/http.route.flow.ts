@@ -174,6 +174,7 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
       sessionless: true,
     });
     if (verified?.kind !== 'authorized') {
+      await this.countRefusedBearerRequest();
       const headers = challengeHeaders(verified?.prmMetadataHeader);
       this.respond(
         verified?.kind === 'forbidden' ? httpRespond.forbidden({ headers }) : httpRespond.unauthorized({ headers }),
@@ -181,6 +182,7 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
       return;
     }
     if (!route.allowAnonymous && isAnonymousAuthorization(verified.authorization)) {
+      await this.countRefusedBearerRequest();
       this.respond(anonymousCallerRefusal(this.httpRequest, this.scope.entryPath, this.scope.routeBase));
       return;
     }
@@ -292,6 +294,12 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
   private countsUnderVerifiedCaller(): boolean {
     const partitionBy = this.scope.rateLimitManager?.config?.global?.partitionBy;
     return this.state.required.route.auth === 'bearer' && partitionsByIdentity(partitionBy);
+  }
+
+  /** Count a bearer request its verification refused against a `throttle.global` keyed by a function, without a caller. */
+  private async countRefusedBearerRequest(): Promise<void> {
+    if (typeof this.scope.rateLimitManager?.config?.global?.partitionBy !== 'function') return;
+    await enforceGlobalRateLimit(this.scope, this.tryGetContext());
   }
 
   /** Whether consent selected a tool of the app, by the names `checkToolAuthorization` accepts for it. */

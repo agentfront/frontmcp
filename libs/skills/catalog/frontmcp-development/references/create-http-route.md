@@ -161,7 +161,8 @@ A token is held to what it was granted on its routes as on its tools. A route of
 leave out (`incrementalAuth`) gets `403`, as the app's tools answer `AuthorizationRequiredError`; so does a route of
 an app none of whose tools the person selected on the consent screen (`consent.selectedTools`). A `throttle.global`
 limit counts every request to a bearer route, one partitioned by `'userId'`, `'session'` or a function under the
-verified caller, checked after the token.
+verified caller, checked after the token; a function-partitioned one also counts a request the token check refuses,
+without a caller.
 
 `authorities` is a tool's `authorities` (a profile name, a list of names, or a policy), checked after the token and
 before `handle()`. Its `input` is the request body's fields and the path's parameters, which win, so
