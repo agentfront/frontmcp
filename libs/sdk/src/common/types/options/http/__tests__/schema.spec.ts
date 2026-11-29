@@ -34,6 +34,29 @@ describe('httpOptionsSchema', () => {
     });
   });
 
+  describe('headersTimeout and requestTimeout', () => {
+    it('are undefined when omitted (the host adapter applies its defaults)', () => {
+      const parsed = httpOptionsSchema.parse({});
+      expect({ headersTimeout: parsed.headersTimeout, requestTimeout: parsed.requestTimeout }).toEqual({
+        headersTimeout: undefined,
+        requestTimeout: undefined,
+      });
+    });
+
+    it('accept milliseconds, 0 included', () => {
+      const parsed = httpOptionsSchema.parse({ headersTimeout: 30_000, requestTimeout: 0 });
+      expect({ headersTimeout: parsed.headersTimeout, requestTimeout: parsed.requestTimeout }).toEqual({
+        headersTimeout: 30_000,
+        requestTimeout: 0,
+      });
+    });
+
+    it.each([-1, 1.5])('refuses %s', (value) => {
+      expect(() => httpOptionsSchema.parse({ headersTimeout: value })).toThrow();
+      expect(() => httpOptionsSchema.parse({ requestTimeout: value })).toThrow();
+    });
+  });
+
   describe('entryPath (issue #446 — frontmcp dev honors transport.http.path)', () => {
     const ENV = 'FRONTMCP_HTTP_ENTRY_PATH';
     const saved = process.env[ENV];

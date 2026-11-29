@@ -208,6 +208,16 @@ describe('createFetchHandler() with http.routes (#819)', () => {
     expect(response.headers.get('www-authenticate')).toContain('Bearer');
   });
 
+  it('answers 400 to an Mcp-Session-Id the request context refuses, as the MCP endpoint does', async () => {
+    const handler = await fetchHandler();
+
+    const response = await handler(
+      new Request('http://localhost/hello/world', { headers: { 'mcp-session-id': 'not a session id' } }),
+    );
+
+    expect(response.status).toBe(400);
+  });
+
   it('runs every route behind the http:ip-filter flow', async () => {
     const handler = await fetchHandler({ throttle: { enabled: true, ipFilter: { denyList: ['203.0.113.7'] } } });
 

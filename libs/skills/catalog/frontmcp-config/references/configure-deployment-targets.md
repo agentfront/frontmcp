@@ -174,7 +174,7 @@ A self-contained bundle (an SEA binary, or the `mcpb` server) has nothing beside
 | `entryPath`    | string   | `/`     | Base path; wins over `transport.http.path` for this deployment                    |
 | `cors.origins` | string[] | ---     | CORS allowed origins (`['*']` = any); none = no CORS headers (the server default) |
 
-`bodyLimit` / `urlencodedLimit` are not `frontmcp.config` fields — set them in `@FrontMcp({ http })`.
+`bodyLimit` / `urlencodedLimit` / `headersTimeout` / `requestTimeout` are not `frontmcp.config` fields — set them in `@FrontMcp({ http })`.
 
 ### Cookie Options (distributed LB affinity cookie)
 

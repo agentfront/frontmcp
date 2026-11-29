@@ -30,6 +30,7 @@ import {
   type ServerRequestHandler,
   type ServerResponse,
 } from '../common';
+import { flowErrorToHttpOutput } from '../transport/flow-error-output';
 import { writeHttpResponse } from './server.validation';
 
 /** Shape of the `session:verify` flow output we care about here. */
@@ -157,6 +158,18 @@ export function assertNotReserved(
   }
 }
 
+/** The answer when a route's guard throws, as the MCP endpoint answers: 400 for a refused `Mcp-Session-Id`. */
+function guardFailureOutput(error: unknown): HttpOutput {
+  return (
+    flowErrorToHttpOutput(error) ?? {
+      kind: 'text',
+      status: 500,
+      body: 'Internal Server Error',
+      contentType: 'text/plain; charset=utf-8',
+    }
+  );
+}
+
 /**
  * Wrap a user route handler in the MCP `session:verify` auth flow. On
  * unauthorized/forbidden the request is short-circuited with a 401/403 carrying
@@ -179,7 +192,7 @@ export function wrapWithAuth(
       if (error instanceof FlowControl && error.type === 'respond') {
         result = error.output as VerifyResult;
       } else {
-        throw error;
+        return writeHttpResponse(res, guardFailureOutput(error));
       }
     }
 
@@ -224,7 +237,12 @@ export function wrapWithIpFilter(handler: ServerRequestHandler, checkClientIp: C
     let settle: () => void = () => undefined;
     routeRuns.set(req, new Promise<void>((resolve) => (settle = resolve)));
     try {
-      const rejection = await checkClientIp(req, res);
+      let rejection: HttpOutput | undefined;
+      try {
+        rejection = await checkClientIp(req, res);
+      } catch (error) {
+        rejection = guardFailureOutput(error);
+      }
       if (rejection) return writeHttpResponse(res, rejection);
       return await handler(req, res, next);
     } finally {

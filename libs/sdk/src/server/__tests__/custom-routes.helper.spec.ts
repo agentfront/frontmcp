@@ -7,6 +7,7 @@ import {
   type ServerRequest,
   type ServerResponse,
 } from '../../common';
+import { InvalidInputError } from '../../errors';
 import { servedHealthPaths } from '../../health/health.routes';
 import {
   assertNotReserved,
@@ -209,6 +210,37 @@ describe('custom-routes.helper', () => {
       expect(inner).toHaveBeenCalledTimes(1);
       expect(req.authSession).toBe(authorization);
     });
+
+    it('answers 400 when verifying the session refuses the request', async () => {
+      const inner = jest.fn();
+      const wrapped = wrapWithAuth(
+        inner,
+        async () => {
+          throw new InvalidInputError('Session ID contains invalid characters');
+        },
+        logger,
+      );
+      const res = makeRes();
+
+      await wrapped({ headers: {} } as ServerRequest, res, async () => {});
+
+      expect({ status: res.statusCode, handled: inner.mock.calls.length }).toEqual({ status: 400, handled: 0 });
+    });
+
+    it('answers 500 without the error when verifying the session fails', async () => {
+      const wrapped = wrapWithAuth(
+        jest.fn(),
+        async () => {
+          throw new TypeError('verify failed');
+        },
+        logger,
+      );
+      const res = makeRes();
+
+      await wrapped({ headers: {} } as ServerRequest, res, async () => {});
+
+      expect({ status: res.statusCode, body: res.body }).toEqual({ status: 500, body: 'Internal Server Error' });
+    });
   });
 
   describe('wrapWithIpFilter (GHSA-hwfp-xv2f-fr8g)', () => {
@@ -236,6 +268,35 @@ describe('custom-routes.helper', () => {
       await wrapped(req, res, async () => {});
 
       expect(inner).toHaveBeenCalledWith(req, res, expect.any(Function));
+    });
+
+    it('answers 400 when the request context refuses the Mcp-Session-Id header', async () => {
+      const inner = jest.fn();
+      const res = makeRes();
+      const wrapped = wrapWithIpFilter(inner, () => {
+        throw new InvalidInputError('Session ID exceeds maximum length of 2048 characters');
+      });
+
+      await wrapped({} as ServerRequest, res, async () => {});
+
+      expect({ status: res.statusCode, body: res.body, handled: inner.mock.calls.length }).toEqual({
+        status: 400,
+        body: { error: 'Session ID exceeds maximum length of 2048 characters' },
+        handled: 0,
+      });
+    });
+
+    it('answers 500 when the ip filter flow fails, and settles the request', async () => {
+      const req = {} as ServerRequest;
+      const res = makeRes();
+      const wrapped = wrapWithIpFilter(jest.fn(), async () => {
+        throw new TypeError('flow failed');
+      });
+
+      await wrapped(req, res, async () => {});
+
+      expect({ status: res.statusCode, body: res.body }).toEqual({ status: 500, body: 'Internal Server Error' });
+      await expect(routeHandlerSettled(req)).resolves.toBeUndefined();
     });
 
     it('tells the ip filter flow when the handler settles, a failed one included', async () => {

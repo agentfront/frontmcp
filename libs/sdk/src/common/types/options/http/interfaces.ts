@@ -170,6 +170,24 @@ export interface HttpOptionsInterface {
   urlencodedLimit?: number | string;
 
   /**
+   * Milliseconds the Express host waits for the headers of a request before it answers
+   * `408 Request Timeout` and closes the connection. `0` waits for ever.
+   *
+   * @default 60000
+   */
+  headersTimeout?: number;
+
+  /**
+   * Milliseconds the Express host waits for a whole request, headers and body, before it answers
+   * `408 Request Timeout` and closes the connection. `0` waits for ever. It bounds how long the
+   * request takes to arrive, not the response: SSE and Streamable HTTP streams stay open as long
+   * as they need. Raise it for a route that receives slow, large uploads.
+   *
+   * @default 300000
+   */
+  requestTimeout?: number;
+
+  /**
    * First-class custom HTTP routes mounted on the same Express app as the MCP
    * endpoint. Each route shares the configured CORS, body limits, and security
    * middleware. Use these for out-of-band byte delivery (file/stream/binary

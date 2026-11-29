@@ -917,3 +917,123 @@ describe('ExpressHostAdapter.stop() (#712)', () => {
     await expect(new ExpressHostAdapter().stop()).resolves.toBeUndefined();
   });
 });
+
+describe('ExpressHostAdapter request errors', () => {
+  type Answer = { status: number; contentType?: string; body: string } | 'closed';
+
+  let server: http.Server;
+  let errorLog: jest.SpyInstance;
+
+  const get = (path: string): Promise<Answer> => {
+    const { port } = server.address() as import('node:net').AddressInfo;
+    return new Promise((resolve) => {
+      const request = http.get({ ...noKeepAlive, host: '127.0.0.1', port, path }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => (body += chunk));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, contentType: res.headers['content-type'], body }));
+        res.on('error', () => resolve('closed'));
+      });
+      request.on('error', () => resolve('closed'));
+    });
+  };
+
+  beforeAll(async () => {
+    errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { InvalidInputError } = await import('../../../errors/mcp.error');
+    const adapter = new ExpressHostAdapter();
+    adapter.registerRoute('GET', '/ok', (_req, res) => {
+      res.status(200).json({ ok: true });
+    });
+    adapter.registerRoute('GET', '/fails', async () => {
+      throw new TypeError('the handler failed');
+    });
+    adapter.registerRoute('GET', '/refuses', async () => {
+      throw new InvalidInputError('the input was refused');
+    });
+    adapter.registerRoute('GET', '/fails-mid-response', async (_req, res) => {
+      res.status(200).write('partial');
+      throw new TypeError('the handler failed');
+    });
+    adapter.registerMiddleware('/middleware-fails', async () => {
+      throw new TypeError('the middleware failed');
+    });
+    server = http.createServer(adapter.getHandler() as http.RequestListener);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    errorLog.mockRestore();
+  });
+
+  it('answers 500 to a route whose handler rejects, and keeps serving', async () => {
+    expect(await get('/fails')).toEqual({
+      status: 500,
+      contentType: 'text/plain; charset=utf-8',
+      body: 'Internal Server Error',
+    });
+    expect(errorLog).toHaveBeenCalledWith('[frontmcp] HTTP request failed:', expect.any(TypeError));
+    expect(await get('/ok')).toEqual(expect.objectContaining({ status: 200, body: '{"ok":true}' }));
+  });
+
+  it('answers a public error a handler rejects with by its status and message', async () => {
+    expect(await get('/refuses')).toEqual({
+      status: 400,
+      contentType: 'application/json; charset=utf-8',
+      body: '{"error":"the input was refused"}',
+    });
+  });
+
+  it('answers 500 to a middleware that rejects', async () => {
+    expect(await get('/middleware-fails')).toEqual(expect.objectContaining({ status: 500 }));
+  });
+
+  it('closes the connection of a response that had started when its handler rejects', async () => {
+    expect(await get('/fails-mid-response')).toBe('closed');
+    expect(await get('/ok')).toEqual(expect.objectContaining({ status: 200 }));
+  });
+});
+
+describe('ExpressHostAdapter request timeouts', () => {
+  async function startAdapter(
+    options?: ConstructorParameters<typeof ExpressHostAdapter>[0],
+  ): Promise<{ adapter: ExpressHostAdapter; server: http.Server }> {
+    const opened: http.Server[] = [];
+    const realCreateServer = http.createServer.bind(http);
+    const spy = jest.spyOn(http, 'createServer').mockImplementation(((...args: never[]) => {
+      const created = (realCreateServer as (...a: never[]) => http.Server)(...args);
+      opened.push(created);
+      return created;
+    }) as never);
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      const adapter = new ExpressHostAdapter(options);
+      await adapter.start(0, '127.0.0.1');
+      return { adapter, server: opened[0] };
+    } finally {
+      spy.mockRestore();
+      log.mockRestore();
+    }
+  }
+
+  it('waits 60 seconds for the headers and 300 seconds for a whole request by default', async () => {
+    const { adapter, server } = await startAdapter();
+
+    expect({ headersTimeout: server.headersTimeout, requestTimeout: server.requestTimeout }).toEqual({
+      headersTimeout: 60_000,
+      requestTimeout: 300_000,
+    });
+    await adapter.stop(0);
+  });
+
+  it('takes headersTimeout and requestTimeout from its options, 0 included', async () => {
+    const { adapter, server } = await startAdapter({ headersTimeout: 10_000, requestTimeout: 0 });
+
+    expect({ headersTimeout: server.headersTimeout, requestTimeout: server.requestTimeout }).toEqual({
+      headersTimeout: 10_000,
+      requestTimeout: 0,
+    });
+    await adapter.stop(0);
+  });
+});

@@ -137,6 +137,21 @@ describe('FrontMcpServerInstance', () => {
     });
   });
 
+  describe('request timeouts', () => {
+    it('leaves the request timeouts to the host adapter when the config sets none', () => {
+      new FrontMcpServerInstance({ port: 3001, entryPath: '' });
+
+      expect(capturedAdapterArgs[0]).not.toHaveProperty('headersTimeout');
+      expect(capturedAdapterArgs[0]).not.toHaveProperty('requestTimeout');
+    });
+
+    it('passes configured request timeouts to the host adapter', () => {
+      new FrontMcpServerInstance({ port: 3001, entryPath: '', headersTimeout: 20_000, requestTimeout: 0 });
+
+      expect(capturedAdapterArgs[0]).toMatchObject({ headersTimeout: 20_000, requestTimeout: 0 });
+    });
+  });
+
   describe('listener passed to start() (GHSA-mc9g-v2cp-vfff)', () => {
     // The adapter derives its default Host allow-list from the arguments
     // `start()` is called with — the listener it actually opens — so those have
