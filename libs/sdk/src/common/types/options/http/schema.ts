@@ -124,12 +124,16 @@ const userContentSchema = z
     allowedHosts: z.array(z.string().min(1)).optional(),
     headers: z.record(z.string(), z.string()).optional(),
     csp: z
-      .object({
-        directives: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
-        reportUri: z.string().optional(),
-        reportOnly: z.boolean().optional(),
-      })
-      .strict()
+      .union([
+        z
+          .object({
+            directives: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+            reportUri: z.string().optional(),
+            reportOnly: z.boolean().optional(),
+          })
+          .strict(),
+        z.literal(false),
+      ])
       .optional(),
   })
   .strict()

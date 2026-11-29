@@ -415,6 +415,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     }
     const auth = request[ServerRequestTokens.auth] as Authorization | undefined;
     const listenerAuthInfo = auth ? authInfoFromAuthorization(auth) : {};
+    const listenerExpiresAt = sessionCallerOf(listenerAuthInfo).expiresAt;
     const mayRead = this.resourceReadCheck(listenerAuthInfo);
     const requested: SubscriptionFilter = {
       ...parsedParams.data.notifications,
@@ -444,6 +445,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
           () => mayRead(this.scope.resources.findResourceForUri(uri) ? uri : watchedUri),
         ),
       keepAliveMs: streamHeartbeatMs(this.scope.metadata.transport),
+      endsAt: listenerExpiresAt === undefined ? undefined : listenerExpiresAt * 1000,
     });
 
     this.log.info('handleSubscriptions: stream opened', {

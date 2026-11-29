@@ -163,7 +163,14 @@ describe('httpOptionsSchema', () => {
       );
     });
 
+    it('takes csp: false, which sends no policy', () => {
+      const userContent = { port: 3001, root: '/srv', csp: false as const };
+
+      expect(httpOptionsSchema.parse({ userContent }).userContent).toEqual(userContent);
+    });
+
     it.each([
+      ['a CSP of true', { port: 3001, root: '/srv', csp: true }, 'csp'],
       ['no port or socket path', { root: '/srv' }, 'http.userContent needs a port or a socketPath of its own'],
       ['no root', { port: 3001 }, 'root'],
       ['an empty root', { port: 3001, root: '' }, 'root'],

@@ -21,6 +21,9 @@ import {
 
 const SERVER_DRAIN_MS = 5_000;
 
+/** The policy sent unless one of the developer's is enforced: each file gets an opaque origin, and its scripts run. */
+const DEFAULT_USER_CONTENT_CSP = 'sandbox allow-scripts';
+
 /** Whether `candidate` is `root` or under it; both are absolute and normalized. */
 function isUnder(candidate: string, root: string): boolean {
   const relative = path.relative(root, candidate);
@@ -210,6 +213,8 @@ export class UserContentListener {
       const value = buildCspHeaderValue({ enabled: true, directives, reportUri: csp.reportUri, reportOnly });
       if (value) headers[getCspHeaderName(reportOnly)] = value;
     }
+    const enforcesOwnPolicy = Object.keys(headers).some((name) => name.toLowerCase() === 'content-security-policy');
+    if (csp !== false && !enforcesOwnPolicy) headers['Content-Security-Policy'] = DEFAULT_USER_CONTENT_CSP;
     for (const [name, value] of Object.entries(headers)) {
       try {
         http.validateHeaderName(name);

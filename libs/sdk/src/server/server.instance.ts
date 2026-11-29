@@ -16,6 +16,12 @@ import { registerMetricsRoutes, type MetricsService } from '../metrics';
 import { type HostServerAdapter } from './adapters/base.host.adapter';
 import { type UserContentListener } from './adapters/user-content.listener';
 import { resolveHttpCors } from './middleware/cors-env';
+import {
+  allowedHostsFromEnv,
+  deriveAllowedHosts,
+  isLoopbackAddress,
+  sharedHostnames,
+} from './security/resolve-allowed-hosts';
 import { auditSecurityDefaults, logSecurityFindings, resolveBindAddress } from './security/security-audit';
 
 /**
@@ -178,12 +184,35 @@ export class FrontMcpServerInstance extends FrontMcpServer {
       const { UserContentListener } = require('#express-host') as typeof import('#express-host');
       this.userContent = new UserContentListener(this.config.userContent);
       await this.userContent.start(mainListener, bindAddress);
+      this.warnOfSharedContentHosts(bindAddress);
     }
   }
 
   override loopbackNames(): readonly string[] | undefined {
     // A custom host may predate the method.
     return this.host.loopbackNames?.();
+  }
+
+  /** Browsers keep cookies per host, not per port, so a content hostname the MCP listener also answers to shares them. */
+  private warnOfSharedContentHosts(bindAddress: string): void {
+    const contentHosts = this.config.userContent?.allowedHosts;
+    if (!contentHosts?.length || this.config.userContent?.socketPath) return;
+    const shared = sharedHostnames(contentHosts, this.mcpListenerHosts(bindAddress));
+    if (shared.length === 0) return;
+    console.warn(
+      `[frontmcp] http.userContent.allowedHosts names ${shared.join(', ')}, which the MCP listener answers to as well. ` +
+        'Browsers share cookies between the ports of a host: serve user content from a registrable domain of its own ' +
+        'in production, and keep a sandbox directive in http.userContent.csp.',
+    );
+  }
+
+  /** The Host values the MCP listener accepts, as its host check derives them; none when it checks no Host. */
+  private mcpListenerHosts(bindAddress: string): string[] {
+    const protection = this.config.security?.dnsRebindingProtection;
+    if (protection?.enabled === false || this.config.socketPath) return [];
+    const explicit = protection?.allowedHosts ?? allowedHostsFromEnv();
+    if (explicit?.length) return explicit;
+    return isLoopbackAddress(bindAddress) ? deriveAllowedHosts({ bindAddress, port: this.config.port }) : [];
   }
 
   override async stop(): Promise<void> {

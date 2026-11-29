@@ -9,6 +9,7 @@ features:
   - 'Serving static files from a directory, on a port the MCP endpoint never shares'
   - 'Checking `Host` against the content origin with `allowedHosts`'
   - 'Sending a content security policy and headers of its own, apart from the MCP listener'
+  - 'Keeping every frame in a sandbox, since another port of the MCP host shares its cookies'
 ---
 
 # User Content on an Origin of Its Own
@@ -59,12 +60,14 @@ class FramesApp {}
       // Behind a proxy, name the content hostname; on a loopback bind the loopback names are derived.
       allowedHosts: ['content.example.com', 'localhost:3001'],
       headers: { 'Cross-Origin-Resource-Policy': 'cross-origin', 'Cache-Control': 'no-store' },
+      // A policy of your own replaces the default `sandbox allow-scripts`, so it keeps a sandbox directive.
       csp: {
         directives: {
           'default-src': "'none'",
           'img-src': ["'self'", 'data:'],
           'style-src': "'unsafe-inline'",
           'frame-ancestors': ['https://app.example.com'],
+          sandbox: 'allow-scripts',
         },
       },
     },
@@ -79,6 +82,7 @@ class Server {}
 - Serving static files from a directory, on a port the MCP endpoint never shares
 - Checking `Host` against the content origin with `allowedHosts`
 - Sending a content security policy and headers of its own, apart from the MCP listener
+- Keeping every frame in a sandbox, since another port of the MCP host shares its cookies
 
 ## Related
 

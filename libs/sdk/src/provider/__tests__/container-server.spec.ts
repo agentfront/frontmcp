@@ -26,7 +26,7 @@ import {
   type OnShutdown,
 } from '../../common';
 import { type DirectMcpServer } from '../../direct/direct.types';
-import { ContainerDisposedError } from '../../errors';
+import { ContainerDisposedError, ContainerProviderScopeError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { createContainer, type FrontMcpContainer } from '../create-container';
 
@@ -291,6 +291,19 @@ describe('a server started on an existing container', () => {
     const answer = await server.callTool('request-state', {});
 
     expect(answer.structuredContent).toEqual({ number: 1, settings: made.get(Settings).id });
+  });
+
+  it('refuses a CONTEXT-scoped provider of the server whose token the container built as one instance', async () => {
+    const made = await container({
+      providers: [Settings, { name: 'request-state', provide: RequestState, useClass: RequestState }],
+    });
+
+    const starting = FrontMcpInstance.createDirect(
+      serverConfig(made, { apps: [RequestsApp], providers: [Settings, RequestState] }),
+    );
+
+    await expect(starting).rejects.toBeInstanceOf(ContainerProviderScopeError);
+    await expect(starting).rejects.toThrow('Provider "RequestState" has scope "context" here');
   });
 
   it("readies the server's own providers after the container's providers they depend on", async () => {

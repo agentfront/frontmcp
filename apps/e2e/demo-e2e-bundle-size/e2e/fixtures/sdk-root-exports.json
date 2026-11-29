@@ -74,6 +74,7 @@
   "ConfigService": "class",
   "ConfigValidationError": "class",
   "ContainerDisposedError": "class",
+  "ContainerProviderScopeError": "class",
   "Context": "class",
   "ContextExtensionNotAvailableError": "class",
   "CredentialProviderAlreadyRegisteredError": "class",

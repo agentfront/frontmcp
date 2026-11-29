@@ -49,6 +49,8 @@ export interface SubscriptionStreamOptions {
   mayReceiveUpdate?: (uri: string, watchedUri: string) => Promise<boolean>;
   /** How long the stream stays quiet before it sends a bare SSE comment (`transport.sse.heartbeatMs`); `0` sends none. */
   keepAliveMs?: number;
+  /** When the caller's credentials expire, in epoch milliseconds: the stream sends nothing after it and ends then. */
+  endsAt?: number;
 }
 
 /**
@@ -92,6 +94,9 @@ function frame(message: unknown): Uint8Array {
 /** A bare SSE comment — ignored by clients, keeps intermediaries from timing out. */
 const KEEPALIVE_FRAME = encoder.encode(':\n\n');
 
+/** The longest delay a timer keeps. */
+const MAX_TIMER_MS = 2_147_483_647;
+
 interface QueuedNotification {
   method: string;
   params: Record<string, unknown>;
@@ -107,16 +112,18 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
   acknowledged: SubscriptionFilter;
   stream: AsyncIterable<Uint8Array>;
 } {
-  const { scope, subscriptionId, requested, channels, signal, mayReceiveUpdate } = options;
+  const { scope, subscriptionId, requested, channels, signal, mayReceiveUpdate, endsAt } = options;
   const keepAliveMs = options.keepAliveMs ?? DEFAULT_STREAM_HEARTBEAT_MS;
   const acknowledged = resolveAcknowledgedFilter(scope, requested);
 
   const queue: QueuedNotification[] = [];
   let notify: (() => void) | undefined;
   let closed = false;
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  const hasExpired = (): boolean => endsAt !== undefined && Date.now() >= endsAt;
 
   const push = (method: string, params: Record<string, unknown> = {}): void => {
-    if (closed) return;
+    if (closed || hasExpired()) return;
     queue.push({ method, params });
     notify?.();
   };
@@ -174,6 +181,7 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
   const cleanup = (): void => {
     if (closed) return;
     closed = true;
+    clearTimeout(expiryTimer);
     for (const unsubscribe of unsubscribes) {
       try {
         unsubscribe();
@@ -184,8 +192,15 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
     notify?.();
   };
 
+  const endAtExpiry = (): void => {
+    const left = (endsAt ?? 0) - Date.now();
+    expiryTimer = left > MAX_TIMER_MS ? setTimeout(endAtExpiry, MAX_TIMER_MS) : setTimeout(cleanup, Math.max(left, 0));
+    expiryTimer.unref?.();
+  };
+
   if (signal?.aborted) cleanup();
   else signal?.addEventListener('abort', cleanup, { once: true });
+  if (endsAt !== undefined && !closed) endAtExpiry();
 
   async function* generate(): AsyncGenerator<Uint8Array, void, undefined> {
     try {
@@ -200,7 +215,7 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
       });
 
       for (;;) {
-        while (queue.length > 0) {
+        while (queue.length > 0 && !hasExpired()) {
           const next = queue.shift() as QueuedNotification;
           yield frame({
             jsonrpc: '2.0',

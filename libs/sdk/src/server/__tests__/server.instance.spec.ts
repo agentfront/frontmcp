@@ -271,6 +271,54 @@ describe('FrontMcpServerInstance', () => {
       await expect(instance.stop()).rejects.toBe(hostStopFailure);
       expect(events).toContain('userContent:stop');
     });
+
+    describe('allowedHosts that the MCP listener answers to as well', () => {
+      let warn: jest.SpyInstance;
+      const warnings = () =>
+        warn.mock.calls.map(([message]) => String(message)).filter((m) => m.includes('userContent'));
+
+      beforeEach(() => {
+        warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        warn.mockRestore();
+      });
+
+      it('warns on a loopback bind when a content host is a loopback name on another port', async () => {
+        await new FrontMcpServerInstance({
+          port: 3001,
+          entryPath: '',
+          userContent: { ...userContent, allowedHosts: ['content.example.com', 'localhost:3002'] },
+        }).start();
+
+        expect(warnings()).toEqual([expect.stringContaining('http.userContent.allowedHosts names localhost')]);
+        expect(warnings()[0]).not.toContain('content.example.com');
+      });
+
+      it('warns when a content host is one the MCP listener lists in its allowed hosts', async () => {
+        await new FrontMcpServerInstance({
+          port: 3001,
+          entryPath: '',
+          userContent: { ...userContent, allowedHosts: ['APP.example.com:8443'] },
+          security: { bindAddress: 'all', dnsRebindingProtection: { allowedHosts: ['app.example.com'] } },
+        }).start();
+
+        expect(warnings()).toEqual([expect.stringContaining('names app.example.com')]);
+      });
+
+      it('does not warn for a content host of its own, or without allowedHosts', async () => {
+        await new FrontMcpServerInstance({
+          port: 3001,
+          entryPath: '',
+          userContent: { ...userContent, allowedHosts: ['content.example.com'] },
+          security: { dnsRebindingProtection: { allowedHosts: ['app.example.com'] } },
+        }).start();
+        await new FrontMcpServerInstance({ port: 3003, entryPath: '', userContent }).start();
+
+        expect(warnings()).toEqual([]);
+      });
+    });
   });
 
   describe('http.userContent with a hostFactory host whose stop() throws at once (#1364)', () => {

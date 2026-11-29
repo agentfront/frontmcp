@@ -430,6 +430,10 @@ const direct = await FrontMcpInstance.createDirect({ ...serverConfig, container 
   providers are added to the server's `providers`, so `{ info, apps, container }` sees them all, and their hooks run
   for every app's entries, as a declared server-level provider's do. A provider or app the container did not build is
   built by the server as usual, and CONTEXT-scoped providers, the container's included, are built per request.
+- A provider the server declares CONTEXT-scoped whose token the container built as one instance (for example
+  `{ provide: X, useClass: X }` in the container, which is GLOBAL whatever `@Provider({ scope })` says) is refused
+  with `ContainerProviderScopeError` (`CONTAINER_PROVIDER_SCOPE`), so one caller's instance is never every caller's.
+  Give it the same scope in both, or list it in only one of them.
 - The first server that serves runs their `onReady()` once, however many start on the container, and starts their
   `@Duty` and `@Worker` work, unless the container started it (`runBackground: true`). A server that starts meanwhile
   waits for those `onReady()` runs before it serves too. So does an instance that servers on the container share
