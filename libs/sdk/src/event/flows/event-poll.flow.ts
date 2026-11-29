@@ -208,7 +208,8 @@ export default class EventPollFlow extends FlowBase<typeof name> {
     const leases = this.events.pollLeases as EventPollLeases;
     const { context, subscription, reader } = this.state.required;
     if (!context.onSubscribe && !context.onUnsubscribe) return;
-    if (!leases.has(subscription.id) && leases.isFull(reader.principalKey)) {
+    const quotaKey = reader.quotaKey ?? reader.principalKey;
+    if (!leases.has(subscription.id) && leases.isFull(quotaKey)) {
       const { maxPerPrincipal } = this.events.config.subscriptions;
       throw new EventResourceExhaustedError(this.codes, 'pollLeases', maxPerPrincipal);
     }
@@ -216,6 +217,7 @@ export default class EventPollFlow extends FlowBase<typeof name> {
       subscription,
       arguments: this.state.required.arguments,
       principalKey: reader.principalKey,
+      quotaKey,
       leaseMs: pollLeaseMs(nextPollMs),
       context,
     });

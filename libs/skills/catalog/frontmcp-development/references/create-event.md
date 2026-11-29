@@ -448,7 +448,8 @@ Both requests run hookable flows. `events:subscribe` (`EventSubscribeHook`) has 
 see [Events with `check()` over webhook](#events-with-check-over-webhook)), `buildResult` and `finalize`.
 `events:unsubscribe` (`EventUnsubscribeHook`) has `parseInput`, `resolveDialect`, `requireSubscriber`,
 `removeSubscription`, `buildResult` and `finalize`. From `removeSubscription` on, its state has `subscriptionId`, the
-id the request names, and `removed`, the subscription it removed as it was stored, or `undefined` when none matched
+id the request names, and `removed`, the subscription it removed as it was stored, without its signing secrets
+(`delivery` holds `mode` and `url`, never `secret` or `previousSecret`; since 1.14), or `undefined` when none matched
 (the request succeeds either way). The subscribe flow's state has the stored subscription in `record`. `finalize` runs
 after a success or a failure: attach a `Finally` hook there for work that must see refused requests too.
 
@@ -456,8 +457,14 @@ Every end of a webhook subscription runs `events:ended` (`EventEndedHook`): the 
 (`'unsubscribed'`), its lifetime running out, found by the sweep or by a refresh (`'expired'`), and the server ending
 it, because its owner was refused when checked again or it stayed suspended too long (`'terminated'`). It runs right
 after the event's `onUnsubscribe`, with the stages `parseInput`, `notifyEnded`, `buildResult` and `finalize`, and its
-state has `record` (the subscription as it was stored, as `removed` above), `subscription` (what `onUnsubscribe` got),
-`reason`, and for `'terminated'` `termination`, the error its callback is told (`{ code, message, data: { reason } }`).
+state has `record` (the subscription as it was stored, without its signing secrets, as `removed` above),
+`subscription` (what `onUnsubscribe` got), `reason`, and for `'terminated'` `termination`, the error its callback is
+told (`{ code, message, data: { reason } }`).
+
+- An end the owner asked for (`'unsubscribed'`) runs in the owner's request. An `'expired'` or `'terminated'` end runs
+  as a request of its own, with no caller, whatever request found it (another caller's subscribe or tool call, or the
+  sweep): `this.context` and the context's `authInfo` in a hook never name another caller. Up to 1.13 it ran in the
+  context of the request that found it.
 
 - It runs once per subscription across every process: only the process whose store removed the subscription runs
   it, as with `onUnsubscribe`. Like `onUnsubscribe` it is not retried: a process that stops between the two loses it.
@@ -993,7 +1000,9 @@ its window is abandoned, and logged:
 `Delivery dlv_… of event "order.created" to subscription sub_… is abandoned after 5 attempt(s): http_5xx`.
 
 Each attempt has `timeoutMs` (10 seconds), follows no redirect, and connects only to a public address over `https`.
-At most `concurrency` (16) deliveries are in flight in one process.
+At most `concurrency` (16) deliveries are in flight in one process, and at most `concurrencyPerSubscriber` (a quarter
+of `concurrency`, at least 1) of them go to the subscriptions of one owner, so the deliveries of a subscriber whose
+callbacks are slow wait for each other, not the deliveries of the others.
 
 ### Suspension
 
@@ -1212,8 +1221,9 @@ and arguments (anonymous callers share one):
 - `onUnsubscribe(args, subscription, 'expired')` runs when no poll renewed it in time.
 - A caller may hold `subscriptions.maxPerPrincipal` leases; one more is answered `ResourceExhausted` with
   `data.limit: 'pollLeases'` (`'subscriptions'` up to 1.12.0) and a message that says to stop polling one: a lease
-  ends when its subscription is not polled for its lease time, and `events/unsubscribe` frees nothing here. The anonymous callers of a public server count as one caller, so together
-  they hold at most that many.
+  ends when its subscription is not polled for its lease time, and `events/unsubscribe` frees nothing here. Each
+  anonymous session of a public server counts as one caller (since 1.14; up to 1.13 all anonymous callers together
+  did), and anonymous callers without a session count as one together.
 - Two first polls at the same time start one lease: `onSubscribe` runs once, and the second poll waits for it.
 
 Leases are in memory and never stored: after a restart, the next poll runs `onSubscribe` again. With several
@@ -1270,8 +1280,8 @@ request. When the server closes the stream, the request is answered with an empt
 
 `onSubscribe(args, subscription)` runs when the stream opens, with `subscription.mode` `'push'`; when it throws, the
 request fails. `onUnsubscribe(args, subscription, 'closed')` runs when the stream ends. A caller may hold
-`subscriptions.maxPerPrincipal` streams open, counted before `onSubscribe` runs, and the anonymous callers of a public
-server count as one caller; one more is answered `ResourceExhausted` with `data.limit: 'streams'` (`'subscriptions'`
+`subscriptions.maxPerPrincipal` streams open, counted before `onSubscribe` runs, and each anonymous session of a public
+server counts as one caller (since 1.14; anonymous callers without a session count as one together); one more is answered `ResourceExhausted` with `data.limit: 'streams'` (`'subscriptions'`
 up to 1.12.0): close a stream, then retry. Occurrences reach a stream in the order they
 were published, an occurrence replayed from the cursor is not sent again live, and an event published by name keeps
 the cursor of its `check()`.
@@ -1493,14 +1503,15 @@ The three lifetimes must satisfy `minTtlMs <= defaultTtlMs <= maxTtlMs` after de
 
 `events.webhook.delivery`:
 
-| Field            | Type     | Default               | Notes                                                              |
-| ---------------- | -------- | --------------------- | ------------------------------------------------------------------ |
-| `timeoutMs?`     | `number` | `10000`               | How long a callback has to answer one delivery                     |
-| `maxAttempts?`   | `number` | `5`                   | How many times one delivery is attempted                           |
-| `retryWindowMs?` | `number` | `900000` (15 minutes) | How long after its first attempt a delivery is still retried       |
-| `backoffMs?`     | `number` | `1000`                | The wait before the second attempt; must not exceed `maxBackoffMs` |
-| `maxBackoffMs?`  | `number` | `60000`               | The longest wait between two attempts                              |
-| `concurrency?`   | `number` | `16`                  | How many deliveries are in flight at once in one process           |
+| Field                       | Type     | Default                                | Notes                                                              |
+| --------------------------- | -------- | -------------------------------------- | ------------------------------------------------------------------ |
+| `timeoutMs?`                | `number` | `10000`                                | How long a callback has to answer one delivery                     |
+| `maxAttempts?`              | `number` | `5`                                    | How many times one delivery is attempted                           |
+| `retryWindowMs?`            | `number` | `900000` (15 minutes)                  | How long after its first attempt a delivery is still retried       |
+| `backoffMs?`                | `number` | `1000`                                 | The wait before the second attempt; must not exceed `maxBackoffMs` |
+| `maxBackoffMs?`             | `number` | `60000`                                | The longest wait between two attempts                              |
+| `concurrency?`              | `number` | `16`                                   | How many deliveries are in flight at once in one process           |
+| `concurrencyPerSubscriber?` | `number` | a quarter of `concurrency`, at least 1 | How many of them go to the subscriptions of one owner at once      |
 
 `events.publishEndpoint` (see [Publishing over HTTP](#publishing-over-http)):
 

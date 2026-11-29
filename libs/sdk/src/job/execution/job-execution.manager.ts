@@ -13,6 +13,7 @@ import {
   JobNotAuthorizedError,
   JobRunFinishedError,
   JobRunnerBootError,
+  JobRunnerBusyError,
   JobRunnerUnavailableError,
   JobRunNotFoundError,
   JobTimeoutError,
@@ -78,7 +79,33 @@ export interface JobExecutionManagerOptions {
   detachedUnavailable?: { why: string; remedy: string };
   /** Starts the process of a detached run. @default a process running the server's own command again */
   spawnDetached?: (runId: string) => DetachedRunnerProcess;
+  /** How many detached runs this server holds at once, for all callers and for one (`jobs.detached`). */
+  detachedLimits?: DetachedRunLimits;
 }
+
+/** How many detached runs a server starts and keeps until they end: in all, and for one caller. */
+export interface DetachedRunLimits {
+  maxRuns: number;
+  maxRunsPerCaller: number;
+}
+
+/**
+ * The detached run limits of a server: `jobs.detached.maxRuns` (twice the CPUs, at least 4) and `maxRunsPerCaller` (4).
+ * With machine-wide admission, at most its `concurrency` runs in all: more would only wait for a slot, each in a process.
+ */
+export function detachedRunLimitsOf(
+  config: { maxRuns?: number; maxRunsPerCaller?: number } = {},
+  admission?: { concurrency?: number; scope?: 'process' | 'machine' },
+): DetachedRunLimits {
+  const machineSlots = admission?.scope === 'machine' ? admission.concurrency : undefined;
+  return {
+    maxRuns: Math.min(config.maxRuns ?? Math.max(4, 2 * cpuCount()), machineSlots ?? Infinity),
+    maxRunsPerCaller: config.maxRunsPerCaller ?? DEFAULT_DETACHED_RUNS_PER_CALLER,
+  };
+}
+
+/** How many detached runs one caller holds at once unless `jobs.detached.maxRunsPerCaller` says otherwise. */
+export const DEFAULT_DETACHED_RUNS_PER_CALLER = 4;
 
 /** A run this manager is executing: aborting its controller stops the run, and `settled` resolves once it ended. */
 interface ActiveRun {
@@ -146,6 +173,8 @@ export class JobExecutionManager {
   private readonly heartbeat: RunnerHeartbeat;
   /** The detached runs this server watches, by run. */
   private readonly watchers = new Map<string, ReturnType<typeof setInterval>>();
+  /** The detached runs this server started or watches until they end, with the caller each counts for. */
+  private readonly detachedRuns = new Map<string, string | undefined>();
   /** The progress writes of the detached runs this process runs, at most one per {@link DETACHED_FLUSH_MS}. */
   private readonly progressFlushers = new Map<string, LatestValueFlusher<JobRunProgress>>();
 
@@ -435,6 +464,7 @@ export class JobExecutionManager {
     // The detached runs keep running in their own processes
     for (const watch of this.watchers.values()) clearInterval(watch);
     this.watchers.clear();
+    this.detachedRuns.clear();
     const runs = [...this.activeRuns.entries()];
     for (const [runId, run] of runs) run.controller.abort(new JobInterruptedError(runId));
     const ended = () => Promise.all(runs.map(([, run]) => run.settled));
@@ -456,7 +486,10 @@ export class JobExecutionManager {
       if (FINISHED_JOB_STATES.has(record.state) || !record.runner) continue;
       if (this.scope && record.scopeId !== undefined && record.scopeId !== this.scope.id) continue;
       if (await this.runnerGone(record.runner, record.startedAt)) await this.endOrphan(record);
-      else if (record.runner.kind === 'detached') this.watch(record.runId);
+      else if (record.runner.kind === 'detached') {
+        this.detachedRuns.set(record.runId, callerKeyOf(record));
+        this.watch(record.runId);
+      }
     }
   }
 
@@ -503,13 +536,21 @@ export class JobExecutionManager {
       await this.failToBoot(record, `the server has no workflow named "${record.workflowName}"`);
       return;
     }
+    let workflowInput: Record<string, unknown>;
+    try {
+      // The stored input is checked again, as a detached job's is, before a step sees it
+      workflowInput = parseWorkflowInput(workflow, record.input as Record<string, unknown> | undefined);
+    } catch (error) {
+      await this.endRun(record, toJobError(error));
+      return;
+    }
     const warn = (error: unknown) => this.logger.warn(`Detached run ${runId}: ${toJobError(error).message}`);
     const release = await new RunnerHeartbeat(this.stateStore, runner.id, warn).hold();
     try {
       await this.updateState(runId, { runner: { ...runner, pid: currentPid(), hostname: getHostname() } });
       const scopeId = this.scope?.id ?? workflow.providers.getActiveScope().id;
       const opts = withBackgroundContext<ExecuteWorkflowOptions>(
-        { sessionId: record.sessionId, authInfo: {}, workflowInput: record.input as Record<string, unknown> },
+        { sessionId: record.sessionId, authInfo: {}, workflowInput },
         scopeId,
       );
       const jobs = this.options.workflows?.jobs;
@@ -541,19 +582,55 @@ export class JobExecutionManager {
   private async startDetached(job: JobEntry, record: JobRunRecord): Promise<BackgroundJobResult> {
     const unavailable = this.options.detachedUnavailable;
     if (unavailable) throw new JobRunnerUnavailableError(job.name, unavailable.why, unavailable.remedy);
-    const runner: JobRunnerInfo = { kind: 'detached', id: randomUUID(), pid: 0, hostname: getHostname() };
-    await this.stateStore.touchRunner?.(runner.id, DETACHED_BOOT_TTL_SECONDS);
-    const child = (this.options.spawnDetached ?? spawnDetachedRunner)(record.runId);
-    const created = this.stateStore.createRun({ ...record, runner: { ...runner, pid: child.pid ?? 0 } });
-    child.once('error', (error) => {
-      void created.then(
-        () => this.failToBoot(record, error.message),
-        () => undefined,
-      );
-    });
-    await created;
+    this.reserveDetached(job.name, record, 'Job');
+    try {
+      const runner: JobRunnerInfo = { kind: 'detached', id: randomUUID(), pid: 0, hostname: getHostname() };
+      await this.stateStore.touchRunner?.(runner.id, DETACHED_BOOT_TTL_SECONDS);
+      const child = this.spawnRunner(record.runId);
+      const created = this.stateStore.createRun({ ...record, runner: { ...runner, pid: child.pid ?? 0 } });
+      child.once('error', (error) => {
+        void created.then(
+          () => this.failToBoot(record, error.message),
+          () => undefined,
+        );
+      });
+      await created;
+    } catch (error) {
+      this.detachedRuns.delete(record.runId);
+      throw error;
+    }
     this.watch(record.runId);
     return { runId: record.runId, state: 'pending' };
+  }
+
+  /**
+   * Count a detached run against the server's limits before anything of it exists: every caller's runs together, and
+   * one caller's. A run that would exceed one is refused with `JobRunnerBusyError`, and no process is started for it.
+   */
+  private reserveDetached(name: string, record: JobRunRecord, kind: 'Job' | 'Workflow'): void {
+    const limits = this.options.detachedLimits ?? detachedRunLimitsOf();
+    if (this.detachedRuns.size >= limits.maxRuns) {
+      this.logger.warn(`Detached run of "${name}" refused: ${this.detachedRuns.size} detached runs are active`);
+      throw new JobRunnerBusyError(name, this.detachedRuns.size, 'server', kind);
+    }
+    const caller = callerKeyOf(record);
+    if (caller !== undefined) {
+      let held = 0;
+      for (const holder of this.detachedRuns.values()) if (holder === caller) held++;
+      if (held >= limits.maxRunsPerCaller) throw new JobRunnerBusyError(name, held, 'caller', kind);
+    }
+    this.detachedRuns.set(record.runId, caller);
+  }
+
+  /** Start a detached run's process; one that can't be started is logged and refused with `JobRunnerBootError`. */
+  private spawnRunner(runId: string): DetachedRunnerProcess {
+    try {
+      return (this.options.spawnDetached ?? spawnDetachedRunner)(runId);
+    } catch (error) {
+      const reason = toJobError(error).message;
+      this.logger.error(`The detached runner of run ${runId} could not be started: ${reason}`);
+      throw new JobRunnerBootError(runId, reason);
+    }
   }
 
   /**
@@ -571,15 +648,25 @@ export class JobExecutionManager {
     if (unavailable) {
       throw new JobRunnerUnavailableError(workflow.name, unavailable.why, unavailable.remedy, 'Workflow');
     }
+    this.reserveDetached(workflow.name, record, 'Workflow');
     const runner: JobRunnerInfo = { kind: 'detached', id: randomUUID(), pid: currentPid(), hostname: getHostname() };
-    await this.stateStore.touchRunner?.(runner.id, DETACHED_BOOT_TTL_SECONDS);
     const stored: WorkflowRunRecord = { ...record, background: true, runner };
-    if (!(await create(stored))) return undefined;
     let child: DetachedRunnerProcess;
     try {
-      child = (this.options.spawnDetached ?? spawnDetachedRunner)(record.runId);
+      await this.stateStore.touchRunner?.(runner.id, DETACHED_BOOT_TTL_SECONDS);
+      if (!(await create(stored))) {
+        this.detachedRuns.delete(record.runId);
+        return undefined;
+      }
     } catch (error) {
-      await this.failToBoot(stored, toJobError(error).message);
+      this.detachedRuns.delete(record.runId);
+      throw error;
+    }
+    try {
+      child = this.spawnRunner(record.runId);
+    } catch (error) {
+      await this.endRun(stored, toJobError(error)).catch(() => undefined);
+      this.detachedRuns.delete(record.runId);
       throw error;
     }
     child.once('error', (error) => void this.failToBoot(stored, error.message));
@@ -622,6 +709,7 @@ export class JobExecutionManager {
   private unwatch(runId: string): void {
     clearInterval(this.watchers.get(runId));
     this.watchers.delete(runId);
+    this.detachedRuns.delete(runId);
   }
 
   /**
@@ -693,10 +781,11 @@ export class JobExecutionManager {
     }
   }
 
-  /** End a detached run whose runner did not start, with `JobRunnerBootError`. */
-  private async failToBoot(record: JobRunRecord, cause: string): Promise<void> {
+  /** End a detached run whose runner did not start, with `JobRunnerBootError`; why goes to the log only. */
+  private async failToBoot(record: JobRunRecord, reason: string): Promise<void> {
+    this.logger.error(`The detached runner of run ${record.runId} did not start: ${reason}`);
     try {
-      await this.endRun(record, new JobRunnerBootError(record.runId, cause));
+      await this.endRun(record, new JobRunnerBootError(record.runId, reason));
     } catch (error) {
       this.logger.error(`Could not record that run ${record.runId} did not start: ${toJobError(error).message}`);
     }
@@ -1106,6 +1195,22 @@ class RunRecorder implements JobRunRecorder {
 /** This process's pid; 0 where there is no process. */
 function currentPid(): number {
   return typeof process === 'undefined' ? 0 : process.pid;
+}
+
+/** The caller a detached run counts for: its owner, or the session of a caller without a subject; none for a trigger. */
+function callerKeyOf(record: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'sessionId'>): string | undefined {
+  if (record.ownerSub) return `owner:${record.ownerIss ?? ''}#${record.ownerSub}`;
+  return record.sessionId ? `session:${record.sessionId}` : undefined;
+}
+
+/** The CPUs this process may use; 1 where that can't be read. */
+function cpuCount(): number {
+  try {
+    const os = require('node:os') as typeof import('node:os');
+    return typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length || 1;
+  } catch {
+    return 1;
+  }
 }
 
 /** The status notification of a run that reached `state`: `workflow:status` for a workflow run, else `job:status`. */

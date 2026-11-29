@@ -440,6 +440,7 @@ export type {
   EventSubscriptionRecord,
   EventSubscriptionStatus,
   EventSubscriptionStore,
+  EventSubscriptionWithoutSecrets,
   EventSubscriptions,
   EventWebhookDelivery,
   EventDeliveryOutcome,

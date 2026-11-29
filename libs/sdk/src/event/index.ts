@@ -40,6 +40,7 @@ export type {
   EventSubscriptionRecord,
   EventSubscriptionStatus,
   EventSubscriptionStore,
+  EventSubscriptionWithoutSecrets,
   EventWebhookDelivery,
   StorageEventSubscriptionStoreOptions,
 } from './subscription/event-subscription.store';

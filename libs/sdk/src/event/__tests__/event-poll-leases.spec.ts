@@ -188,6 +188,15 @@ describe('EventPollLeases', () => {
     expect(leases.isFull(undefined)).toBe(false);
   });
 
+  it('counts a lease against the share of the reader that started it, when it names one', async () => {
+    const { leases, request } = harness(1);
+    await leases.renew(request('sub_1', { principalKey: undefined, quotaKey: 'session:anon-one' }));
+
+    expect(leases.isFull('session:anon-one')).toBe(true);
+    expect(leases.isFull('session:anon-two')).toBe(false);
+    expect(leases.isFull(undefined)).toBe(false);
+  });
+
   it('counts the leases of anonymous callers together against maxPerPrincipal', async () => {
     const { leases, request } = harness(2);
     await leases.renew(request('sub_1', { principalKey: undefined }));

@@ -181,7 +181,12 @@ async function enableWebhookDelivery(
     settings: eventsConfig.subscriptions,
     rotationGraceMs: webhook.rotationGraceMs,
     logger,
-    ended: (ending) => scope.runFlow('events:ended', ending),
+    // An end its owner did not ask for runs as a request of its own, not in the context of whichever request found it
+    ended: (ending) =>
+      scope.runFlow(
+        'events:ended',
+        ending.reason === 'unsubscribed' ? ending : { ...ending, ctx: { ownRequest: true } },
+      ),
   });
   const outbox = new EventOutbox({
     storage,

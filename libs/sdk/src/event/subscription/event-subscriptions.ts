@@ -11,8 +11,10 @@ import { type EventsConfig } from '../../common/metadata/event.metadata';
 import { type EventCallbackVerifier } from './event-callback-verifier';
 import { type EventTerminationError } from './event-subscription-termination';
 import {
+  subscriptionWithoutSecrets,
   type EventSubscriptionRecord,
   type EventSubscriptionStore,
+  type EventSubscriptionWithoutSecrets,
   type EventWebhookDelivery,
 } from './event-subscription.store';
 
@@ -33,8 +35,8 @@ export interface EventSubscriptionsOptions {
 
 /** A webhook subscription that ended, and why: what the `events:ended` flow runs with. */
 export interface EventSubscriptionEnding {
-  /** The subscription as it was stored when it was removed. */
-  record: EventSubscriptionRecord;
+  /** The subscription as it was stored when it was removed, without its signing secrets. */
+  record: EventSubscriptionWithoutSecrets;
   /** `'unsubscribed'`, `'expired'` or `'terminated'` for a webhook subscription. */
   reason: EventUnsubscribeReason;
   /** For `'terminated'`: the error its callback is told, access revoked or a callback that kept failing. */
@@ -56,7 +58,7 @@ function clamp(value: number, lowest: number, highest: number): number {
 }
 
 /** The subscription as an event's lifecycle methods see it. */
-export function subscriptionRefOf(record: EventSubscriptionRecord): EventSubscriptionRef {
+export function subscriptionRefOf(record: EventSubscriptionWithoutSecrets): EventSubscriptionRef {
   return { id: record.id, name: record.eventName, mode: record.delivery.mode, subscriber: record.subscriber };
 }
 
@@ -174,7 +176,7 @@ export class EventSubscriptions {
     const { ended } = this.options;
     if (!ended) return;
     try {
-      await ended(ending);
+      await ended({ ...ending, record: subscriptionWithoutSecrets(ending.record) });
     } catch (error) {
       this.logger.warn(`events:ended failed for subscription ${ending.record.id} (${ending.reason})`, error);
     }

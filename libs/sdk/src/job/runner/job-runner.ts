@@ -53,7 +53,7 @@ export function assertRunnersAvailable(
       throw new JobRunnerUnavailableError(
         job.name,
         'its execute permissions are checked on every attempt, and a detached process never receives the caller credentials',
-        "Set runner: 'inline' or 'worker' on the job, or drop its execute permissions",
+        "Set runner: 'inline' or 'worker' on the job, or turn its execute rules into create rules, which are checked once, with the caller's credentials, when the run is submitted",
       );
     }
   }
@@ -95,7 +95,7 @@ export function assertWorkflowRunnersAvailable(
       refuse(
         `the job "${job.name}" of its step checks execute permissions on every attempt, and a detached process never ` +
           'receives the caller credentials',
-        "Set runner: 'inline' on the workflow, or drop the execute permissions of its step jobs",
+        "Set runner: 'inline' on the workflow, or turn the execute rules of its step jobs into create rules (checked when execute_job submits the job, not when it runs as a step) and give the workflow create rules of its own",
       );
     }
   }

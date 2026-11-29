@@ -14,6 +14,8 @@ interface PollLease {
   arguments: Record<string, unknown>;
   /** The owner's key, or undefined for the lease anonymous callers share. */
   principalKey: string | undefined;
+  /** Whose share of leases this one uses: the reader that started it (see `EventReader.quotaKey`). */
+  quotaKey: string | undefined;
   expiresAt: number;
   /** Tells the event the subscription ended. */
   end: (reason: EventUnsubscribeReason) => Promise<void>;
@@ -23,6 +25,8 @@ export interface PollLeaseRequest {
   subscription: EventSubscriptionRef;
   arguments: Record<string, unknown>;
   principalKey: string | undefined;
+  /** Whose share of leases a new lease uses; the owner's key when unset. */
+  quotaKey?: string;
   /** How long the lease lasts without another poll. */
   leaseMs: number;
   /** The event's context, whose `onSubscribe` and `onUnsubscribe` the lease calls. */
@@ -71,12 +75,12 @@ export class EventPollLeases {
     return this.leases.size;
   }
 
-  /** Whether a new lease would exceed what one owner (the anonymous callers count as one), or the process, may hold. */
-  isFull(principalKey: string | undefined): boolean {
+  /** Whether a new lease would exceed what one reader (an owner, or an anonymous session), or the process, may hold. */
+  isFull(quotaKey: string | undefined): boolean {
     if (this.leases.size >= MAX_POLL_LEASES) return true;
     let held = 0;
     for (const lease of this.leases.values()) {
-      if (lease.principalKey === principalKey) held += 1;
+      if (lease.quotaKey === quotaKey) held += 1;
     }
     return held >= this.options.maxPerPrincipal;
   }
@@ -122,6 +126,7 @@ export class EventPollLeases {
       subscription,
       arguments: request.arguments,
       principalKey: request.principalKey,
+      quotaKey: request.quotaKey ?? request.principalKey,
       expiresAt: now + leaseMs,
       end: async (reason) => {
         await context.onUnsubscribe?.(request.arguments, subscription, reason);

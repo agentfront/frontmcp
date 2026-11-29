@@ -112,6 +112,20 @@ describe('assertRunnersAvailable', () => {
     const readable = job('readable', { runner: 'detached', permissions: [{ action: 'read' }, { action: 'delete' }] });
     expect(() => assertRunnersAvailable([readable], undefined, node)).not.toThrow();
   });
+
+  it('names create rules, which keep a detached job restricted, as the way past an execute rule', () => {
+    const guarded = job('guarded', { runner: 'detached', permissions: [{ action: 'execute', roles: ['ops'] }] });
+    let refusal: unknown;
+    try {
+      assertRunnersAvailable([guarded], undefined, node);
+    } catch (error) {
+      refusal = error;
+    }
+    expect((refusal as JobRunnerUnavailableError).remedy?.say).toMatch(/execute rules into create rules/);
+
+    const submitted = job('submitted', { runner: 'detached', permissions: [{ action: 'create', roles: ['ops'] }] });
+    expect(() => assertRunnersAvailable([submitted], undefined, node)).not.toThrow();
+  });
 });
 
 describe('the detached runner process', () => {

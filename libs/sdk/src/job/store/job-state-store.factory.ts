@@ -94,7 +94,7 @@ export async function createJobStateStore(
   }
 
   return {
-    store: new MemoryJobStateStore(),
+    store: new MemoryJobStateStore({ ttlSeconds }),
     type: 'memory',
   };
 }

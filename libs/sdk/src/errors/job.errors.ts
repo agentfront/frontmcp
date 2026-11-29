@@ -66,13 +66,38 @@ export class JobRunnerUnavailableError extends PublicMcpError {
   }
 }
 
-/** The process of a detached run could not start, or exited before it took the run over; the run is `failed`. */
+/**
+ * The process of a detached run could not start, or exited before it took the run over; the run is `failed`. The
+ * caller reads that it did not start; why (`reason`) is for the server's log, and `getInternalMessage()` carries it.
+ */
 export class JobRunnerBootError extends PublicMcpError {
-  constructor(runId: string, cause: string) {
-    super(`The detached runner of run "${runId}" did not start: ${cause}`, 'JOB_RUNNER_BOOT_FAILED', 503, undefined, {
+  /** Why the runner did not start, as the system or its boot reported it; never sent to a caller. */
+  readonly reason: string;
+
+  constructor(runId: string, reason: string) {
+    super(`The detached runner of run "${runId}" did not start`, 'JOB_RUNNER_BOOT_FAILED', 503, undefined, {
       say: 'Run the job again; if it keeps failing, check that the server starts from its entry',
       tool: 'execute_job',
     });
+    this.reason = reason;
+  }
+
+  override getInternalMessage(): string {
+    return `${this.message}: ${this.reason}`;
+  }
+}
+
+/** The server holds as many detached runs as it starts at once, in all or for one caller; nothing was started. */
+export class JobRunnerBusyError extends PublicMcpError {
+  constructor(name: string, active: number, limit: 'server' | 'caller', kind: 'Job' | 'Workflow' = 'Job') {
+    const holder = limit === 'server' ? 'this server holds' : 'you hold';
+    super(
+      `${kind} "${name}" was not started: ${holder} ${active} detached runs, the most allowed at once`,
+      'JOB_RUNNER_BUSY',
+      429,
+      undefined,
+      { say: 'Retry once a detached run has ended, or ask the operator to raise jobs.detached.maxRuns' },
+    );
   }
 }
 

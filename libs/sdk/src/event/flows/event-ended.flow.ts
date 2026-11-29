@@ -10,7 +10,10 @@ import {
   type FlowRunOptions,
 } from '../../common';
 import { type EventTerminationError } from '../subscription/event-subscription-termination';
-import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
+import {
+  subscriptionWithoutSecrets,
+  type EventSubscriptionWithoutSecrets,
+} from '../subscription/event-subscription.store';
 import { subscriptionRefOf } from '../subscription/event-subscriptions';
 
 const reasonSchema = z.enum([
@@ -21,16 +24,18 @@ const reasonSchema = z.enum([
 ]) satisfies z.ZodType<EventUnsubscribeReason>;
 
 const inputSchema = z.object({
-  record: z.any() as z.ZodType<EventSubscriptionRecord>,
+  record: z.any() as z.ZodType<EventSubscriptionWithoutSecrets>,
   reason: reasonSchema,
   termination: (z.any() as z.ZodType<EventTerminationError>).optional(),
+  /** Set for an end its owner did not ask for: the flow then runs as a request of its own, with no caller. */
+  ctx: z.unknown().optional(),
 });
 
 const outputSchema = z.object({});
 
 const stateSchema = z.object({
-  /** The subscription as it was stored when it was removed. */
-  record: z.any() as z.ZodType<EventSubscriptionRecord>,
+  /** The subscription as it was stored when it was removed, without its signing secrets. */
+  record: z.any() as z.ZodType<EventSubscriptionWithoutSecrets>,
   /** The subscription as the event's `onUnsubscribe` got it: `{ id, name, mode, subscriber }`. */
   subscription: z.any() as z.ZodType<EventSubscriptionRef>,
   reason: reasonSchema,
@@ -78,7 +83,8 @@ export default class EventEndedFlow extends FlowBase<typeof name> {
   /** Put the ended subscription and why it ended in the state, for the hooks. */
   @Stage('parseInput')
   async parseInput() {
-    const { record, reason, termination } = this.input;
+    const { reason, termination } = this.input;
+    const record = subscriptionWithoutSecrets(this.input.record);
     this.state.set({ record, subscription: subscriptionRefOf(record), reason, ...(termination && { termination }) });
   }
 

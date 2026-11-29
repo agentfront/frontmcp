@@ -187,6 +187,11 @@ export interface EventsWebhookDeliveryOptions {
   maxBackoffMs?: number;
   /** How many deliveries are in flight at once in one process. @default 16 */
   concurrency?: number;
+  /**
+   * How many of them may go to the subscriptions of one owner at once, so a subscriber whose callbacks are slow does not
+   * hold back the deliveries of the others. @default a quarter of `concurrency`, at least 1
+   */
+  concurrencyPerSubscriber?: number;
 }
 
 export interface EventsWebhookOptions {
@@ -306,6 +311,7 @@ const eventsWebhookDeliverySchema = z
     backoffMs: positiveIntegerSchema.optional().default(1_000),
     maxBackoffMs: positiveIntegerSchema.optional().default(60_000),
     concurrency: positiveIntegerSchema.optional().default(16),
+    concurrencyPerSubscriber: positiveIntegerSchema.optional(),
   } satisfies RawZodShape<EventsWebhookDeliveryOptions>)
   .strict()
   .refine((delivery) => delivery.backoffMs <= delivery.maxBackoffMs, {

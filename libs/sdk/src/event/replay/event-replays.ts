@@ -274,6 +274,7 @@ export class EventReplays {
     await this.options.outbox.enqueue({
       kind: 'gap',
       subscriptionId: record.id,
+      principalKey: record.principalKey,
       eventName: record.eventName,
       body: JSON.stringify({ type: 'gap', cursor: replay.watermark }),
       webhookId: generateWebhookMessageId('gap'),
@@ -380,6 +381,7 @@ export class EventReplays {
     return this.options.outbox.enqueue({
       kind: 'event',
       subscriptionId: record.id,
+      principalKey: record.principalKey,
       eventName: event.name,
       body,
       webhookId: usesEventId ? eventId : generateWebhookMessageId(),

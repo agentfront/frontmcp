@@ -83,20 +83,23 @@ export class EventStreams {
     }
   }
 
-  /** Whether one more stream exceeds what one owner (all anonymous readers are one), or the process, may hold. */
-  isFull(principalKey: string | undefined): boolean {
+  /**
+   * Whether one more stream exceeds what one reader may hold (an owner, or an anonymous session: see
+   * `EventReader.quotaKey`), or the process.
+   */
+  isFull(quotaKey: string | undefined): boolean {
     if (this.held.size >= MAX_OPEN_STREAMS) return true;
-    let heldByOwner = 0;
+    let heldByReader = 0;
     for (const stream of this.held) {
-      if (stream.principalKey === principalKey) heldByOwner += 1;
+      if (stream.quotaKey === quotaKey) heldByReader += 1;
     }
-    return heldByOwner >= this.options.maxPerPrincipal;
+    return heldByReader >= this.options.maxPerPrincipal;
   }
 
   /** Count a stream against the limits before it opens; false, and nothing counted, when it would exceed one. */
   reserve(stream: EventStream): boolean {
     if (this.held.has(stream)) return true;
-    if (this.isFull(stream.principalKey)) return false;
+    if (this.isFull(stream.quotaKey)) return false;
     this.hold(stream);
     return true;
   }
