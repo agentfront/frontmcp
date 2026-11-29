@@ -11,6 +11,7 @@ import {
   InvalidTransportSessionError,
   SessionClaimConflictError,
   SessionEndUnconfirmedError,
+  SessionLimitReachedError,
 } from '../errors/transport.errors';
 import type { ClaimedSessionInfo } from '../ha';
 import type { ClientCapabilities } from '../notification/notification.service';
@@ -74,6 +75,31 @@ async function withinMs(work: Promise<unknown>, ms: number): Promise<void> {
     timer.unref?.();
   });
   await Promise.race([work.catch(() => undefined), elapsed]).finally(() => clearTimeout(timer));
+}
+
+/** `transport.sessions.idleTimeoutMs` by default: 30 minutes. */
+export const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+
+/** `transport.sessions.maxSessions` by default. */
+export const DEFAULT_MAX_SESSIONS = 10_000;
+
+/** A new session looks for sessions to release at most this often. */
+const SESSION_SWEEP_INTERVAL_MS = 1_000;
+
+/** The longest wait between two periodic looks for sessions to release. */
+const MAX_SESSION_SWEEP_PERIOD_MS = 60_000;
+
+/** A `transport.sessions` value: a positive number, or `undefined` for none. */
+function positiveOrNone(value: number | false | undefined, fallback: number): number | undefined {
+  const resolved = value === undefined ? fallback : value;
+  return typeof resolved === 'number' && resolved > 0 ? resolved : undefined;
+}
+
+interface SessionLife {
+  key: TransportKey;
+  lastActiveAt: number;
+  /** When the session's id stops resuming it, in epoch milliseconds. */
+  expiresAt?: number;
 }
 
 export class TransportService {
@@ -215,6 +241,13 @@ export class TransportService {
   private sessionEndRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private sessionEndRetryAttempt = 0;
 
+  /** The Streamable HTTP sessions held here, by session key, with their last request and end of life. */
+  private readonly sessionLives = new Map<string, SessionLife>();
+  private readonly sessionIdleTimeoutMs: number | undefined;
+  private readonly maxSessions: number | undefined;
+  private sessionSweepTimer: ReturnType<typeof setInterval> | undefined;
+  private lastSessionSweepAt = 0;
+
   /** Sessions this node is recreating from the store, with how many recreations are in flight. */
   private readonly recreatingSessions = new Map<string, number>();
   /** Sessions a DELETE ended while this node was recreating them: the recreation does not restore them. */
@@ -241,6 +274,9 @@ export class TransportService {
     this.sessionCheckTimeoutMs =
       (persistenceConfig !== false ? persistenceConfig?.sessionCheckTimeoutMs : undefined) ??
       DEFAULT_SESSION_CHECK_TIMEOUT_MS;
+    const sessionsConfig = scope.metadata?.transport?.sessions;
+    this.sessionIdleTimeoutMs = positiveOrNone(sessionsConfig?.idleTimeoutMs, DEFAULT_SESSION_IDLE_TIMEOUT_MS);
+    this.maxSessions = positiveOrNone(sessionsConfig?.maxSessions, DEFAULT_MAX_SESSIONS);
 
     // Initialize session store if persistence is enabled. Simplified format:
     //   false       = explicitly disabled
@@ -430,6 +466,11 @@ export class TransportService {
 
   async destroy() {
     this.destroyed = true;
+    if (this.sessionSweepTimer) {
+      clearInterval(this.sessionSweepTimer);
+      this.sessionSweepTimer = undefined;
+    }
+    this.sessionLives.clear();
     if (this.storeRetryTimer) {
       clearTimeout(this.storeRetryTimer);
       this.storeRetryTimer = undefined;
@@ -559,6 +600,7 @@ export class TransportService {
     if (local && (await this.holdsLocalSession(sessionId))) {
       this.refreshStoredSessionTtl(sessionId);
       this.refreshBusAdvertisement(key);
+      this.touchSession(key);
       return local;
     }
 
@@ -1126,6 +1168,8 @@ export class TransportService {
     const existing = this.lookupLocal(key);
     if (existing) return existing;
 
+    if (type === 'streamable-http') await this.makeRoomForSession();
+
     const sessionStore = this.sessionStore;
     const defaultTtlMs = this.getDefaultTtlMs();
 
@@ -1453,6 +1497,110 @@ export class TransportService {
     };
   }
 
+  /** Whether this node holds a transport for the session in memory. */
+  hasLocalTransporter(type: TransportType, token: string, sessionId: string): boolean {
+    return this.lookupLocal(this.keyOf(type, token, sessionId)) !== undefined;
+  }
+
+  /** The number of Streamable HTTP sessions this server holds in memory. */
+  get sessionCount(): number {
+    return this.sessionLives.size;
+  }
+
+  /**
+   * Release a session's transport when its id stops resuming it at `expiresAt` (epoch milliseconds), as an
+   * anonymous session does past its `sessionTtl`.
+   */
+  setSessionExpiry(type: TransportType, token: string, sessionId: string, expiresAt: number): void {
+    const life = this.sessionLives.get(this.sessionLifeKey(this.keyOf(type, token, sessionId)));
+    if (life) life.expiresAt = expiresAt;
+  }
+
+  /**
+   * Release every session whose id expired, or that had no request and no open stream for
+   * `transport.sessions.idleTimeoutMs`. Returns how many it released.
+   */
+  async releaseStaleSessions(now = Date.now()): Promise<number> {
+    this.lastSessionSweepAt = now;
+    const stale: TransportKey[] = [];
+    for (const [lifeKey, life] of this.sessionLives) {
+      const transporter = this.lookupLocal(life.key);
+      if (!transporter) {
+        this.sessionLives.delete(lifeKey);
+        continue;
+      }
+      const expired = life.expiresAt !== undefined && life.expiresAt <= now;
+      const idle =
+        this.sessionIdleTimeoutMs !== undefined &&
+        now - life.lastActiveAt >= this.sessionIdleTimeoutMs &&
+        transporter.hasOpenStreams === false;
+      if (expired || idle) stale.push(life.key);
+    }
+    await Promise.all(stale.map((key) => this.releaseSession(key)));
+    return stale.length;
+  }
+
+  /** Release a session's transport and forget it, as a DELETE of the session does. */
+  private async releaseSession(key: TransportKey): Promise<void> {
+    const transporter = this.lookupLocal(key);
+    this.sessionLives.delete(this.sessionLifeKey(key));
+    try {
+      await transporter?.destroy();
+    } catch (error) {
+      this.scope.logger.warn('[TransportService] Failed to release a session', {
+        sessionId: key.sessionId.slice(0, 20),
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      this.evictLocal(key);
+    }
+  }
+
+  /** Before a new session: release stale ones, and the one unused the longest when the server is full. */
+  private async makeRoomForSession(): Promise<void> {
+    const now = Date.now();
+    const full = this.maxSessions !== undefined && this.sessionLives.size >= this.maxSessions;
+    if (full || now - this.lastSessionSweepAt >= SESSION_SWEEP_INTERVAL_MS) await this.releaseStaleSessions(now);
+    if (this.maxSessions === undefined || this.sessionLives.size < this.maxSessions) return;
+
+    let oldest: SessionLife | undefined;
+    for (const life of this.sessionLives.values()) {
+      if (this.lookupLocal(life.key)?.hasOpenStreams !== false) continue;
+      if (!oldest || life.lastActiveAt < oldest.lastActiveAt) oldest = life;
+    }
+    if (!oldest) throw new SessionLimitReachedError(this.maxSessions);
+    this.scope.logger.info('[TransportService] Releasing the session unused the longest to open a new one', {
+      sessionId: oldest.key.sessionId.slice(0, 20),
+      maxSessions: this.maxSessions,
+    });
+    await this.releaseSession(oldest.key);
+  }
+
+  private trackSession(key: TransportKey): void {
+    const { type, tokenHash, sessionId } = key;
+    this.sessionLives.set(this.sessionLifeKey(key), {
+      key: { type, tokenHash, sessionId, token: '' },
+      lastActiveAt: Date.now(),
+    });
+    if (!this.sessionSweepTimer && this.sessionIdleTimeoutMs !== undefined && !this.destroyed) {
+      const period = Math.min(
+        MAX_SESSION_SWEEP_PERIOD_MS,
+        Math.max(SESSION_SWEEP_INTERVAL_MS, this.sessionIdleTimeoutMs / 2),
+      );
+      this.sessionSweepTimer = setInterval(() => void this.releaseStaleSessions().catch(() => undefined), period);
+      this.sessionSweepTimer.unref?.();
+    }
+  }
+
+  private touchSession(key: TransportKey): void {
+    const life = this.sessionLives.get(this.sessionLifeKey(key));
+    if (life) life.lastActiveAt = Date.now();
+  }
+
+  private sessionLifeKey(key: TransportKey): string {
+    return JSON.stringify({ t: key.type, h: key.tokenHash, s: key.sessionId });
+  }
+
   private ensureTypeBucket(type: TransportType): TransportTypeBucket {
     let bucket = this.byType.get(type);
     if (!bucket) {
@@ -1486,6 +1634,7 @@ export class TransportService {
       this.localSessionIds.set(key.sessionId, (this.localSessionIds.get(key.sessionId) ?? 0) + 1);
     }
     tokenBucket.set(key.sessionId, t);
+    if (key.type === 'streamable-http') this.trackSession(key);
     const generation = this.distributed ? this.scope.haManager?.livenessGeneration() : undefined;
     if (generation !== undefined) this.ownershipGeneration.set(key.sessionId, generation);
 
@@ -1538,6 +1687,7 @@ export class TransportService {
   }
 
   private evictLocal(key: TransportKey): void {
+    this.sessionLives.delete(this.sessionLifeKey(key));
     this.lastTtlRefreshAt.delete(key.sessionId);
     this.lastBusRefreshAt.delete(key.sessionId);
     const typeBucket = this.byType.get(key.type);

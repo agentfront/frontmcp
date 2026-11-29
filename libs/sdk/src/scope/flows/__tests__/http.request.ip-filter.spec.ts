@@ -95,9 +95,10 @@ describe('http:request checkIpFilter — ipFilter enforcement (GHSA-hwfp-xv2f-fr
   it('runs before the rate-limit and authorization stages', () => {
     const plan = Reflect.getMetadata(FrontMcpFlowTokens.plan, HttpRequestFlow) as { pre: string[] };
 
-    expect(plan.pre.slice(0, 5)).toEqual([
+    expect(plan.pre.slice(0, 6)).toEqual([
       'traceRequest',
       'checkIpFilter',
+      'checkContentType',
       'relayToSessionOwner',
       'acquireQuota',
       'acquireSemaphore',

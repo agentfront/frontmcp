@@ -76,6 +76,10 @@ export class LocalTransporter implements Transporter {
     return this.adapter.isInitialized;
   }
 
+  get hasOpenStreams(): boolean {
+    return this.adapter.hasOpenStreams;
+  }
+
   /**
    * Marks this transport as pre-initialized for session recreation.
    * This is needed when recreating a transport from Redis because the

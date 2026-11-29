@@ -43,6 +43,7 @@ Configure how clients connect to your FrontMCP server — SSE, Streamable HTTP, 
     },
     distributedMode: 'auto', // boolean | 'auto'
     sse: { heartbeatMs: 15_000 }, // keep-alive on open streams; 0 or false sends none; at most 2_147_483_647
+    sessions: { idleTimeoutMs: 1_800_000, maxSessions: 10_000 }, // see Session Limits
     eventStore: {
       enabled: true,
       provider: 'redis', // 'memory' | 'redis' | 'sqlite'
@@ -168,6 +169,31 @@ It covers the Streamable HTTP `POST` response stream and the standalone `GET` st
 - A 2026-07-28 call that opted into no notifications is answered with one JSON object, so it has no stream to keep alive. For a long call behind a proxy, send a `progressToken`.
 - An interval above 2,147,483,647 ms, the longest delay a timer keeps (about 24.8 days), is refused when the config is read: Node would run it every millisecond.
 - `events/stream` keeps its own heartbeat: `events.push.heartbeatMs`.
+
+## Session Limits
+
+A Streamable HTTP session holds a transport and an MCP server in the memory of the process that serves it.
+`transport.sessions` bounds how long and how many:
+
+```typescript
+transport: {
+  sessions: {
+    idleTimeoutMs: 30 * 60 * 1000, // default; 0 or false keeps a session until the client deletes it
+    maxSessions: 10_000, // default; 0 or false sets no limit
+  },
+}
+```
+
+- A session with no request and no open request or `GET` stream for `idleTimeoutMs` is released. Its next
+  request gets `404`, on which an MCP client initializes a new session. A session that listens on its `GET`
+  stream, or runs a long tool call, is never idle.
+- A public-mode session is released when its `auth.sessionTtl` ends, as its id stops resuming it then.
+- An `initialize` the server refuses (invalid params) keeps no session.
+- A new session past `maxSessions` releases the session unused the longest; when every session has a request
+  or stream open, the `initialize` is answered `503` (`SESSION_LIMIT_REACHED`).
+- The limit is per server (scope) and per process; sessions are looked over at least once a minute and when a
+  session opens. **Since 1.14**; up to 1.13 a session stayed until the client sent `DELETE` or closed its SSE
+  stream. `{ idleTimeoutMs: false, maxSessions: false }` keeps that behaviour.
 
 ## Target-Specific Recommendations
 

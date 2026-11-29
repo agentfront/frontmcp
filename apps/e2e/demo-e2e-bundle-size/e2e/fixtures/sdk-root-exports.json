@@ -533,6 +533,7 @@
   "SessionHookStage": "object",
   "SessionIdEmptyError": "class",
   "SessionIdentityRequiredError": "class",
+  "SessionLimitReachedError": "class",
   "SessionMissingError": "class",
   "SessionOwnerUnreachableError": "class",
   "SessionSecretRequiredError": "class",

@@ -1,6 +1,6 @@
 import { PassThrough } from 'node:stream';
 
-import { createStdioFramer, type JsonRpcFrame } from '../stdio-framer';
+import { createStdioFramer, MAX_STDIO_FRAME_CHARS, type JsonRpcFrame } from '../stdio-framer';
 import { countNewlineSearch } from './helpers/newline-search';
 
 function makeLog() {
@@ -230,5 +230,69 @@ describe('stdio-framer (issue #399)', () => {
     await new Promise((r) => setImmediate(r));
 
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  describe('line limit', () => {
+    function framerWithLimit(maxFrameChars?: number) {
+      const input = new PassThrough();
+      const output = new PassThrough();
+      const written: string[] = [];
+      output.on('data', (chunk: Buffer) => written.push(chunk.toString('utf-8')));
+      const frames: JsonRpcFrame[] = [];
+      const framer = createStdioFramer({
+        input,
+        output,
+        log: makeLog().logger,
+        onFrame: (f) => void frames.push(f),
+        ...(maxFrameChars === undefined ? {} : { maxFrameChars }),
+      });
+      framer.start();
+      return { input, frames, written, framer };
+    }
+
+    it('defaults to the 10 MiB line limit of the MCP stdio transport', () => {
+      expect(MAX_STDIO_FRAME_CHARS).toBe(10 * 1024 * 1024);
+    });
+
+    it('answers a parse error for a line longer than the limit and reads the next line', async () => {
+      const { input, frames, written, framer } = framerWithLimit(64);
+
+      input.write('{"jsonrpc":"2.0","method":"notifications/message","params":{"pad":"');
+      input.write('a'.repeat(100));
+      input.write('"}}\n{"jsonrpc":"2.0","id":2,"method":"ping"}\n');
+      await new Promise((r) => setImmediate(r));
+
+      expect(frames).toEqual([{ jsonrpc: '2.0', id: 2, method: 'ping' }]);
+      expect(written.map((line) => JSON.parse(line))).toEqual([
+        {
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32700, message: 'dev_error', data: { reason: 'frame_too_large' } },
+        },
+      ]);
+      framer.stop();
+    });
+
+    it('refuses a long line that arrives whole in one chunk', async () => {
+      const { input, frames, written, framer } = framerWithLimit(64);
+
+      input.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: { pad: 'a'.repeat(100) } }) + '\n');
+      await new Promise((r) => setImmediate(r));
+
+      expect(frames).toEqual([]);
+      expect(written).toHaveLength(1);
+      framer.stop();
+    });
+
+    it('reads a line at the limit', async () => {
+      const line = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' });
+      const { input, frames, framer } = framerWithLimit(line.length);
+
+      input.write(line + '\n');
+      await new Promise((r) => setImmediate(r));
+
+      expect(frames).toHaveLength(1);
+      framer.stop();
+    });
   });
 });

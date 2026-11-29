@@ -33,7 +33,12 @@ export interface StdioFramerOptions {
   onFrame: (frame: JsonRpcFrame) => void | Promise<void>;
   /** Called once when the input stream ends or closes (the MCP client went away). */
   onClose?: () => void;
+  /** The longest line, in characters, the framer reads; a longer one is skipped with a parse error. */
+  maxFrameChars?: number;
 }
+
+/** The line limit of the MCP SDK's stdio transport: 10 MiB. */
+export const MAX_STDIO_FRAME_CHARS = 10 * 1024 * 1024;
 
 export interface StdioFramer {
   start(): void;
@@ -50,8 +55,10 @@ export interface StdioFramer {
  * frame must not kill the bridge.
  */
 export function createStdioFramer(options: StdioFramerOptions): StdioFramer {
-  const { input, output, log, onFrame, onClose } = options;
+  const { input, output, log, onFrame, onClose, maxFrameChars = MAX_STDIO_FRAME_CHARS } = options;
   let buffer = '';
+  // True after a line passed `maxFrameChars`, until its newline arrives
+  let skippingLongLine = false;
   // How much of `buffer` holds no newline, so a chunk is searched once rather than with every chunk after it
   let searchedUpTo = 0;
   // True while `output.write` is signalling backpressure. Read by `onData`
@@ -67,6 +74,10 @@ export function createStdioFramer(options: StdioFramerOptions): StdioFramer {
       buffer = buffer.slice(nl + 1);
       searchedUpTo = 0;
       if (raw.length === 0) continue;
+      if (raw.length > maxFrameChars) {
+        refuseLongLine();
+        continue;
+      }
       let parsed: unknown;
       try {
         parsed = JSON.parse(raw);
@@ -99,6 +110,17 @@ export function createStdioFramer(options: StdioFramerOptions): StdioFramer {
       });
     }
     searchedUpTo = buffer.length;
+    if (buffer.length > maxFrameChars) {
+      buffer = '';
+      searchedUpTo = 0;
+      skippingLongLine = true;
+      refuseLongLine();
+    }
+  }
+
+  function refuseLongLine(): void {
+    log.warn('parse-error', { reason: 'frame_too_large', maxFrameChars });
+    void write(makeDevError(null, -32700, { reason: 'frame_too_large' }));
   }
 
   let closed = false;
@@ -109,7 +131,14 @@ export function createStdioFramer(options: StdioFramerOptions): StdioFramer {
   }
 
   function onData(chunk: Buffer | string): void {
-    buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf-8');
+    let text = typeof chunk === 'string' ? chunk : chunk.toString('utf-8');
+    if (skippingLongLine) {
+      const newline = text.indexOf('\n');
+      if (newline < 0) return;
+      skippingLongLine = false;
+      text = text.slice(newline + 1);
+    }
+    buffer += text;
     flushBuffer();
   }
 

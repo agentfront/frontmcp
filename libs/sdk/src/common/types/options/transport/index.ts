@@ -17,6 +17,8 @@ export type {
   EventStoreConfig,
   // Stream keep-alive
   TransportSseOptions,
+  // Session limits
+  TransportSessionsOptions,
   // Session types (re-exported from session options)
   SessionMode,
   SessionModeOption,

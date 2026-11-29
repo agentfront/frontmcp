@@ -8,7 +8,7 @@ export {
 export { listChangedNotifications } from './list-changed';
 export { createBridgeStateMachine } from './state-machine';
 export type { BridgeState, BridgeStateMachine, BridgeStateMachineOptions, InflightRequest } from './state-machine';
-export { createStdioFramer } from './stdio-framer';
+export { createStdioFramer, MAX_STDIO_FRAME_CHARS } from './stdio-framer';
 export type { JsonRpcFrame, StdioFramer, StdioFramerOptions } from './stdio-framer';
 export type { BridgeLogger } from './types';
 export { createHttpUpstream, createPipeUpstream } from './upstream-client';
