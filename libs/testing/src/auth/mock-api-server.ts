@@ -30,6 +30,8 @@
 
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
 
+import { mockServerOrigin } from '@frontmcp/auth/testing';
+
 // ═══════════════════════════════════════════════════════════════════
 // TYPES
 // ═══════════════════════════════════════════════════════════════════
@@ -103,6 +105,8 @@ export interface MockAPIServerOptions {
   port?: number;
   /** Interface to listen on (default: `127.0.0.1`, this machine only) */
   host?: string;
+  /** The origin `baseUrl` and `specUrl` name, for a client that reaches it under another name (default: see `host`) */
+  advertisedOrigin?: string;
   /** Maximum request body size (default: 1MB) */
   maxBodyBytes?: number;
   /** Request body read timeout in ms (default: 10s) */
@@ -175,12 +179,9 @@ export class MockAPIServer {
         }
 
         const actualPort = address.port;
+        const origin = mockServerOrigin(actualPort, this.options.host, this.options.advertisedOrigin);
 
-        this._info = {
-          baseUrl: `http://localhost:${actualPort}`,
-          port: actualPort,
-          specUrl: `http://localhost:${actualPort}/openapi.json`,
-        };
+        this._info = { baseUrl: origin, port: actualPort, specUrl: `${origin}/openapi.json` };
 
         this.log(`Mock API server started at ${this._info.baseUrl}`);
         resolve(this._info);

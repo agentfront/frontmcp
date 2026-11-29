@@ -27,6 +27,8 @@
 
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
 
+import { mockServerOrigin } from '@frontmcp/auth/testing';
+
 // ═══════════════════════════════════════════════════════════════════
 // TYPES
 // ═══════════════════════════════════════════════════════════════════
@@ -115,6 +117,12 @@ export interface MockCimdServerOptions {
    * Interface to listen on (default: `127.0.0.1`, this machine only)
    */
   host?: string;
+
+  /**
+   * The origin `baseUrl` and every `client_id` name, for a client that reaches it under another name, such as another
+   * container's (default: the address `host` names, or `http://localhost:{port}` for the default and a wildcard host)
+   */
+  advertisedOrigin?: string;
 
   /**
    * Enable debug logging
@@ -216,7 +224,7 @@ export class MockCimdServer {
 
         const actualPort = address.port;
         this._info = {
-          baseUrl: `http://localhost:${actualPort}`,
+          baseUrl: mockServerOrigin(actualPort, this.options.host, this.options.advertisedOrigin),
           port: actualPort,
         };
 

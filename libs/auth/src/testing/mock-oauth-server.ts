@@ -49,13 +49,15 @@
  * `pkce: 'lenient'` or `resourceIndicators: false` for the behaviour up to 1.13.
  *
  * The mock listens on `127.0.0.1` unless `host` names another interface (since 1.14; up to 1.13 it listened on every
- * interface), and does not start when `NODE_ENV` is `production`.
+ * interface), and does not start when `NODE_ENV` is `production`. Its URLs name `localhost`, the address `host` names,
+ * or `advertisedOrigin`.
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'http';
 
 import { base64urlEncode, isValidCodeVerifier, randomBytes, sha256Base64url } from '@frontmcp/utils';
 
+import { mockServerOrigin } from './mock-server-origin';
 import type { TestTokenFactory } from './token-factory';
 
 // ═══════════════════════════════════════════════════════════════════
@@ -124,7 +126,12 @@ export interface MockOAuthServerOptions {
    * container or machine, which can then get a token for any user from it.
    */
   host?: string;
-  /** Issuer URL (default: http://localhost:{port}) */
+  /**
+   * The origin the URLs it hands out name, for a client that reaches it under another name, such as another container's
+   * (default: the address `host` names, or `http://localhost:{port}` for the default and a wildcard `host`).
+   */
+  advertisedOrigin?: string;
+  /** Issuer URL (default: the advertised origin) */
   issuer?: string;
   /** Enable debug logging */
   debug?: boolean;
@@ -290,13 +297,14 @@ export class MockOAuthServer {
         }
 
         const actualPort = address.port;
-        const issuer = this.options.issuer ?? `http://localhost:${actualPort}`;
+        const origin = mockServerOrigin(actualPort, this.options.host, this.options.advertisedOrigin);
+        const issuer = this.options.issuer ?? origin;
 
         this._info = {
-          baseUrl: `http://localhost:${actualPort}`,
+          baseUrl: origin,
           port: actualPort,
           issuer,
-          jwksUrl: `http://localhost:${actualPort}/.well-known/jwks.json`,
+          jwksUrl: `${origin}/.well-known/jwks.json`,
         };
 
         this.log(`Mock OAuth server started at ${this._info.baseUrl}`);
