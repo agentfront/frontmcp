@@ -41,20 +41,53 @@ export function resultOwnerOf(context: {
   return { ...(session && { session }), ...(caller && { caller }) };
 }
 
-/** How long a store keeps its answers past their first TTL, and how many bytes of them. */
+/** How long a store keeps its answers past their first TTL, and how many of them. */
 export interface ResultHandleRetention {
-  /** Each read starts the answer's TTL again. */
+  /** Each read starts the answer's TTL again, up to `maxLifetimeSeconds` after it was folded. */
   slidingTtl?: boolean;
-  /** The most bytes of stored answers; past it the least recently saved or read go first. */
+  /** With `slidingTtl`, the most seconds an answer stays readable after it was folded, however often it is read. */
+  maxLifetimeSeconds?: number;
+  /** The most bytes of stored answers; past it the caller that holds the most loses its least recently used. */
   maxStoredBytes?: number;
+  /** The most stored answers; past it the caller that holds the most loses its least recently used. */
+  maxStoredAnswers?: number;
 }
 
-/** Folded answers, encrypted under keys derived from their handle and owner, each readable by that owner until its TTL. */
+/** What the store encrypts: the answer, and when it was folded. */
+interface StoredAnswer {
+  answer: unknown;
+  savedAt: number;
+}
+
+interface KeptAnswer {
+  bytes: number;
+  expiresAt: number;
+  owner: string;
+}
+
+/** The answers one owner has kept, least recently used first, and their bytes. */
+interface OwnerShare {
+  keys: Set<string>;
+  bytes: number;
+}
+
+function ownerIdOf(owner: ResultOwner): string {
+  return JSON.stringify([owner.session ?? null, owner.caller ?? null]);
+}
+
+function isStoredAnswer(value: unknown): value is StoredAnswer {
+  return typeof value === 'object' && value !== null && 'answer' in value && 'savedAt' in value
+    ? typeof value.savedAt === 'number'
+    : false;
+}
+
+/** Folded answers, encrypted under keys of their handle and owner; past a limit, the largest owner loses its oldest. */
 export class ResultHandleStore implements OnShutdown {
-  /** The size and expiry of each answer this store saved, least recently used first, while `maxStoredBytes` is set. */
-  private readonly kept = new Map<string, { bytes: number; expiresAt: number }>();
+  /** The size, expiry and owner of each answer this store saved, least recently used first. */
+  private readonly kept = new Map<string, KeptAnswer>();
+  private readonly shares = new Map<string, OwnerShare>();
   private keptBytes = 0;
-  /** The saves under `maxStoredBytes`, one at a time: each counts, drops and writes before the next counts. */
+  /** The saves, one at a time: each counts, drops and writes before the next counts. */
   private saving: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -70,20 +103,17 @@ export class ResultHandleStore implements OnShutdown {
 
   /** Keep `value` under `handle` for `owner` until the TTL, the store's or `ttlSeconds`, runs out. */
   async save(handle: string, value: unknown, owner: ResultOwner, ttlSeconds = this.ttlSeconds): Promise<void> {
-    const encrypted = encryptAndSerialize(value, deriveFromHandle('key', handle, owner));
+    const stored: StoredAnswer = { answer: value, savedAt: Date.now() };
+    const encrypted = encryptAndSerialize(stored, deriveFromHandle('key', handle, owner));
     const key = storageKeyOf(handle, owner);
-    if (this.retention.maxStoredBytes === undefined) {
-      await this.storage.set(key, encrypted, { ttlSeconds });
-      return;
-    }
     // A save that counted and dropped while another was still writing could drop that one, which then stored uncounted.
-    const saved = this.saving.then(() => this.saveCounted(key, encrypted, ttlSeconds));
+    const saved = this.saving.then(() => this.saveCounted(key, ownerIdOf(owner), encrypted, ttlSeconds));
     this.saving = saved.catch(() => undefined);
     await saved;
   }
 
-  private async saveCounted(key: string, encrypted: string, ttlSeconds: number): Promise<void> {
-    await this.makeRoom(key, encrypted.length, ttlSeconds);
+  private async saveCounted(key: string, owner: string, encrypted: string, ttlSeconds: number): Promise<void> {
+    await this.makeRoom(key, { bytes: encrypted.length, expiresAt: Date.now() + ttlSeconds * 1000, owner });
     try {
       await this.storage.set(key, encrypted, { ttlSeconds });
     } catch (error) {
@@ -101,62 +131,95 @@ export class ResultHandleStore implements OnShutdown {
       this.forget(key);
       return undefined;
     }
-    let value: unknown;
+    let opened: unknown;
     try {
-      value = deserializeAndDecrypt(stored, deriveFromHandle('key', handle, owner));
+      opened = deserializeAndDecrypt(stored, deriveFromHandle('key', handle, owner));
     } catch {
       return undefined;
     }
-    await this.touch(key);
-    return { value };
+    if (!isStoredAnswer(opened)) return undefined;
+    const lifetimeLeftMs = this.lifetimeLeftMs(opened.savedAt);
+    if (lifetimeLeftMs <= 0) {
+      this.forget(key);
+      await this.storage.delete(key).catch(() => false);
+      return undefined;
+    }
+    await this.touch(key, lifetimeLeftMs);
+    return { value: opened.answer };
   }
 
-  /**
-   * Counts `bytes` under `key` and drops the least recently used answers past `maxStoredBytes`. The dropped ones stay
-   * counted until the storage has deleted them; when it cannot, `key` is not counted either, and the save fails.
-   */
-  private async makeRoom(key: string, bytes: number, ttlSeconds: number): Promise<void> {
-    const { maxStoredBytes } = this.retention;
-    if (maxStoredBytes === undefined) return;
-    if (bytes > maxStoredBytes) {
-      throw new Error(`it takes ${bytes} bytes stored, over maxStoredBytes (${maxStoredBytes})`);
+  /** How long an answer folded at `savedAt` may still be read, however often it is read; unbounded without slidingTtl. */
+  private lifetimeLeftMs(savedAt: number): number {
+    const { slidingTtl, maxLifetimeSeconds } = this.retention;
+    if (!slidingTtl || maxLifetimeSeconds === undefined) return Infinity;
+    return savedAt + maxLifetimeSeconds * 1000 - Date.now();
+  }
+
+  /** Counts `answer` and drops the oldest answers of the largest owner past a limit; if that fails, the save fails. */
+  private async makeRoom(key: string, answer: KeptAnswer): Promise<void> {
+    const { maxStoredBytes = Infinity, maxStoredAnswers = Infinity } = this.retention;
+    if (answer.bytes > maxStoredBytes) {
+      throw new Error(`it takes ${answer.bytes} bytes stored, over maxStoredBytes (${maxStoredBytes})`);
     }
     this.forget(key);
-    this.kept.set(key, { bytes, expiresAt: Date.now() + ttlSeconds * 1000 });
-    this.keptBytes += bytes;
-    if (this.keptBytes <= maxStoredBytes) return;
     const now = Date.now();
-    for (const [expired, { expiresAt }] of this.kept) if (expiresAt <= now) this.forget(expired);
-    const dropped: string[] = [];
-    let remaining = this.keptBytes;
-    for (const [oldest, entry] of this.kept) {
-      if (remaining <= maxStoredBytes) break;
-      dropped.push(oldest);
-      remaining -= entry.bytes;
+    const dropped: Array<[string, KeptAnswer]> = [];
+    for (const [expired, entry] of this.kept) if (entry.expiresAt <= now) dropped.push([expired, entry]);
+    for (const [expired] of dropped) this.forget(expired);
+    this.count(key, answer);
+    for (;;) {
+      const overBytes = this.keptBytes > maxStoredBytes;
+      if (!overBytes && this.kept.size <= maxStoredAnswers) break;
+      const oldest = this.oldestOfLargestShare(key, overBytes);
+      if (oldest === undefined) break;
+      dropped.push([oldest, this.kept.get(oldest) as KeptAnswer]);
+      this.forget(oldest);
     }
     if (dropped.length === 0) return;
     try {
-      await this.storage.mdelete(dropped);
+      await this.storage.mdelete(dropped.map(([droppedKey]) => droppedKey));
     } catch (error) {
+      for (const [droppedKey, entry] of dropped) if (entry.expiresAt > now) this.count(droppedKey, entry);
       this.forget(key);
       throw error;
     }
-    for (const oldest of dropped) this.forget(oldest);
+  }
+
+  /** The least recently used answer, other than `except`, of the owner with the most bytes (or answers). */
+  private oldestOfLargestShare(except: string, byBytes: boolean): string | undefined {
+    let largest: { oldest: string; size: number } | undefined;
+    for (const share of this.shares.values()) {
+      const size = byBytes ? share.bytes : share.keys.size;
+      if (largest && size <= largest.size) continue;
+      for (const oldest of share.keys) {
+        if (oldest === except) continue;
+        largest = { oldest, size };
+        break;
+      }
+    }
+    return largest?.oldest;
   }
 
   /** Marks the answer under `key` as just read: last to be dropped, and with `slidingTtl` its TTL started again. */
-  private async touch(key: string): Promise<void> {
+  private async touch(key: string, lifetimeLeftMs: number): Promise<void> {
+    const ttlSeconds = Math.min(this.ttlSeconds, Math.ceil(lifetimeLeftMs / 1000));
     const entry = this.kept.get(key);
     if (entry) {
-      this.kept.delete(key);
-      this.kept.set(
-        key,
-        this.retention.slidingTtl ? { ...entry, expiresAt: Date.now() + this.ttlSeconds * 1000 } : entry,
-      );
+      this.forget(key);
+      this.count(key, this.retention.slidingTtl ? { ...entry, expiresAt: Date.now() + ttlSeconds * 1000 } : entry);
     }
     if (!this.retention.slidingTtl) return;
     // The answer was read; a TTL not renewed keeps its first expiry
-    await this.storage.expire(key, this.ttlSeconds).catch(() => false);
+    await this.storage.expire(key, ttlSeconds).catch(() => false);
+  }
+
+  private count(key: string, entry: KeptAnswer): void {
+    this.kept.set(key, entry);
+    this.keptBytes += entry.bytes;
+    const share = this.shares.get(entry.owner) ?? { keys: new Set<string>(), bytes: 0 };
+    share.keys.add(key);
+    share.bytes += entry.bytes;
+    this.shares.set(entry.owner, share);
   }
 
   private forget(key: string): void {
@@ -164,6 +227,11 @@ export class ResultHandleStore implements OnShutdown {
     if (!entry) return;
     this.kept.delete(key);
     this.keptBytes -= entry.bytes;
+    const share = this.shares.get(entry.owner);
+    if (!share) return;
+    share.keys.delete(key);
+    share.bytes -= entry.bytes;
+    if (share.keys.size === 0) this.shares.delete(entry.owner);
   }
 
   async onShutdown(): Promise<void> {

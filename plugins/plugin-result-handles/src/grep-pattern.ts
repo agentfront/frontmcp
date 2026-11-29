@@ -9,8 +9,8 @@ export const MAX_GREP_PROGRAM = 2000;
  * compiling it, which a part that compiles to no instruction, such as an empty group, still costs.
  */
 export const MAX_GREP_COMPILE_VISITS = 10 * MAX_GREP_PROGRAM;
-/** How many steps the regex of one `result_query` takes at most: a bound on its run time, whatever the data. */
-export const MAX_GREP_STEPS = 20_000_000;
+/** How many steps the regex of one `result_query` takes at most; a step costs about the same for every instruction. */
+export const MAX_GREP_STEPS = 10_000_000;
 
 export interface GrepQuery {
   pattern: string;
@@ -21,7 +21,8 @@ export interface GrepQuery {
   field?: string;
 }
 
-type CharTest = (char: string) => boolean;
+/** A test of the character at a position; `folded` is that character folded as `ignoreCase` folds it. */
+type CharTest = (char: string, folded: string) => boolean;
 type Assertion = 'start' | 'end' | 'word' | 'notWord';
 type Node =
   | { kind: 'char'; test: CharTest }
@@ -36,14 +37,20 @@ type Instruction =
   | { op: 'jmp'; to: number }
   | { op: 'match' };
 
-const isWordChar: CharTest = (char) => /\w/.test(char);
+const isWordChar = (char: string): boolean =>
+  (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || char === '_';
+/** What `\s` matches, as RegExp defines it. */
+const WHITESPACE = new Set(
+  '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff',
+);
+const isDigit = (char: string): boolean => char >= '0' && char <= '9';
 const SHORTHANDS: Record<string, CharTest> = {
-  d: (char) => char >= '0' && char <= '9',
-  D: (char) => !(char >= '0' && char <= '9'),
+  d: isDigit,
+  D: (char) => !isDigit(char),
   w: isWordChar,
   W: (char) => !isWordChar(char),
-  s: (char) => /\s/.test(char),
-  S: (char) => !/\s/.test(char),
+  s: (char) => WHITESPACE.has(char),
+  S: (char) => !WHITESPACE.has(char),
 };
 const CONTROL_ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t', f: '\f', v: '\v', '0': '\0' };
 const LINE_BREAKS = new Set(['\n', '\r', ' ', ' ']);
@@ -122,7 +129,7 @@ class PatternParser {
   private literal(char: string): CharTest {
     if (!this.ignoreCase) return (next) => next === char;
     const folded = canonicalize(char);
-    return (next) => next === char || canonicalize(next) === folded;
+    return (next, nextFolded) => next === char || nextFolded === folded;
   }
 
   private alternation(): Node {
@@ -219,9 +226,12 @@ class PatternParser {
     return char;
   }
 
+  /** A class as one test whose cost does not grow with its members: a set, merged ranges, and each shorthand once. */
   private charClass(): Node {
     const negated = this.eat('^');
-    const tests: CharTest[] = [];
+    const chars = new Set<string>();
+    const ranges: Array<[string, string]> = [];
+    const shorthands = new Set<CharTest>();
     while (!this.eat(']')) {
       if (this.at >= this.source.length) refuse(this.source, 'an unclosed "["');
       const low = this.classMember();
@@ -230,27 +240,53 @@ class PatternParser {
         this.at++;
         const high = this.classMember();
         if (typeof high !== 'string' || high < low) refuse(this.source, 'a range out of order');
-        tests.push(this.range(low, high));
-      } else {
+        ranges.push([low, high]);
+      } else if (typeof low === 'string') {
         // A literal folds as RegExp does once, so it is not folded again; \d \w \s hold no character case changes.
-        tests.push(typeof low === 'string' ? this.literal(low) : low);
+        chars.add(this.ignoreCase ? canonicalize(low) : low);
+      } else {
+        shorthands.add(low);
       }
     }
-    const matches: CharTest = (char) => tests.some((test) => test(char));
-    return { kind: 'char', test: negated ? (char) => !matches(char) : matches };
-  }
-
-  /** The characters from `low` to `high`; with `ignoreCase`, any character RegExp folds to the same one as one of them. */
-  private range(low: string, high: string): CharTest {
-    const within: CharTest = (char) => char >= low && char <= high;
-    if (!this.ignoreCase) return within;
-    return (char) => within(char) || caseFormsOf(canonicalize(char)).some(within);
+    const inRanges = rangeTest(ranges);
+    const ignoreCase = this.ignoreCase;
+    const foldsIntoRanges = ignoreCase && ranges.length > 0;
+    const matches: CharTest = (char, folded) => {
+      if (chars.has(ignoreCase ? folded : char) || inRanges(char)) return true;
+      if (foldsIntoRanges && caseFormsOf(folded).some(inRanges)) return true;
+      for (const shorthand of shorthands) if (shorthand(char, folded)) return true;
+      return false;
+    };
+    return { kind: 'char', test: negated ? (char, folded) => !matches(char, folded) : matches };
   }
 
   private classMember(): string | CharTest {
     if (!this.eat('\\')) return this.source[this.at++];
     return this.eat('b') ? '\b' : this.escaped();
   }
+}
+
+/** Whether a character is in one of `ranges`, searched by halves once they are sorted and merged. */
+function rangeTest(ranges: Array<[string, string]>): (char: string) => boolean {
+  const merged: Array<[string, string]> = [];
+  for (const [low, high] of [...ranges].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))) {
+    const last = merged[merged.length - 1];
+    if (last && low.charCodeAt(0) <= last[1].charCodeAt(0) + 1) {
+      if (high > last[1]) last[1] = high;
+    } else merged.push([low, high]);
+  }
+  return (char) => {
+    let from = 0;
+    let to = merged.length - 1;
+    while (from <= to) {
+      const middle = (from + to) >> 1;
+      const [low, high] = merged[middle];
+      if (char < low) to = middle - 1;
+      else if (char > high) from = middle + 1;
+      else return true;
+    }
+    return false;
+  };
 }
 
 function compile(pattern: string, node: Node, program: Instruction[], visits = { count: 0 }): void {
@@ -325,7 +361,10 @@ export class GrepRegex {
   private generation = 0;
   private steps = 0;
 
-  constructor(pattern: string, ignoreCase = false) {
+  constructor(
+    pattern: string,
+    private readonly ignoreCase = false,
+  ) {
     compile(pattern, new PatternParser(pattern, ignoreCase).parse(), this.program);
     this.program.push({ op: 'match' });
     this.marks = new Array<number>(this.program.length).fill(0);
@@ -336,9 +375,11 @@ export class GrepRegex {
     let threads = this.closure([0], text, 0);
     for (let position = 0; threads !== true && position < text.length; position++) {
       const char = text[position];
+      // Folded once per position, whatever the number of threads or of class members that test it
+      const folded = this.ignoreCase ? canonicalize(char) : char;
       const next = [0];
       for (const pc of threads) {
-        if ((this.program[pc] as Extract<Instruction, { op: 'char' }>).test(char)) next.push(pc + 1);
+        if ((this.program[pc] as Extract<Instruction, { op: 'char' }>).test(char, folded)) next.push(pc + 1);
       }
       this.spend(threads.length);
       threads = this.closure(next, text, position + 1);

@@ -1,5 +1,11 @@
 import { ResultHandlesConfigurationError } from '../result-handles.errors';
-import { DEFAULT_MEMORY_MAX_ENTRIES, MIN_THRESHOLD_BYTES, parseResultHandlesOptions } from '../result-handles.options';
+import {
+  DEFAULT_MAX_LIFETIME_SECONDS,
+  DEFAULT_MAX_STORED_BYTES,
+  DEFAULT_MEMORY_MAX_ENTRIES,
+  MIN_THRESHOLD_BYTES,
+  parseResultHandlesOptions,
+} from '../result-handles.options';
 import ResultHandlesPlugin from '../result-handles.plugin';
 
 describe('parseResultHandlesOptions', () => {
@@ -32,14 +38,23 @@ describe('parseResultHandlesOptions', () => {
       foldPolicy,
       storage: { type: 'memory', memory: { maxEntries: 1000 } },
       namespace: 'answers',
+      maxLifetimeSeconds: DEFAULT_MAX_LIFETIME_SECONDS,
+      maxStoredBytes: DEFAULT_MAX_STORED_BYTES,
     });
   });
 
-  it('leaves resources unfolded, the TTL fixed and the stored bytes unlimited unless told otherwise', () => {
+  it('leaves resources unfolded and the TTL fixed, and keeps 64 MiB for a day at most, unless told otherwise', () => {
     const options = parseResultHandlesOptions({});
     expect(options.resources).toBeUndefined();
     expect(options.slidingTtl).toBeUndefined();
-    expect(options.maxStoredBytes).toBeUndefined();
+    expect(options.maxStoredBytes).toBe(64 * 1024 * 1024);
+    expect(options.maxLifetimeSeconds).toBe(24 * 60 * 60);
+  });
+
+  it('raises the default byte budget and lifetime to the threshold and the TTL', () => {
+    const options = parseResultHandlesOptions({ thresholdBytes: 128 * 1024 * 1024, ttlSeconds: 2 * 24 * 60 * 60 });
+    expect(options.maxStoredBytes).toBe(128 * 1024 * 1024);
+    expect(options.maxLifetimeSeconds).toBe(2 * 24 * 60 * 60);
   });
 
   it('keeps the resource policy, the sliding TTL and the byte budget it is given', () => {
@@ -73,6 +88,10 @@ describe('parseResultHandlesOptions', () => {
     [{ resources: 'all' }, 'resources: must be true, false or a function (uri, answer, context) => boolean'],
     [{ slidingTtl: 'yes' }, 'slidingTtl: must be true or false'],
     [{ maxStoredBytes: 1024.5 }, 'maxStoredBytes: must be a whole number of bytes, at least thresholdBytes'],
+    [
+      { ttlSeconds: 600, maxLifetimeSeconds: 60 },
+      'maxLifetimeSeconds: must be a whole number of seconds, at least ttlSeconds',
+    ],
     [{ maxStoredBytes: 8192 }, 'maxStoredBytes: must be a whole number of bytes, at least thresholdBytes'],
     [
       { thresholdBytes: 4096, maxStoredBytes: 2048 },

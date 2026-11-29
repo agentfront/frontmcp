@@ -171,7 +171,7 @@ itself when it's left out. No code is run: `op` is one of these comparisons.
 the `{ line, text }` items the grep makes. `grep` searches each item's strings, numbers and booleans (16 levels deep),
 or the value at `field`, which only a list takes. Its `pattern` is
 literal unless `regex: true`. A regex runs on a matcher with no backtracking, so its time grows with the text, not with
-the pattern's shape, and one query stops after 20,000,000 steps. It takes literals, `.`, classes (`[a-z]`, `[^0-9]`),
+the pattern's shape, and one query stops after 10,000,000 steps. It takes literals, `.`, classes (`[a-z]`, `[^0-9]`),
 `\d \w \s` and their negations, `\b`, `^` and `$` (the start and end of each string or line), groups, `|`, and the
 quantifiers `* + ? {m} {m,} {m,n}` (counts up to 100; a larger one is refused); backreferences and lookarounds are
 refused. `ignoreCase` folds case as a JavaScript RegExp's `i` flag does, for a literal pattern too (`σ` finds `ς`). Its errors carry a
@@ -198,17 +198,18 @@ handle.
 
 ## Options
 
-| Option           | Default                    | Description                                                                                                                     |
-| ---------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `thresholdBytes` | `16384`                    | Answers larger than this fold, and no `result_query` slice is larger. At least 1024.                                            |
-| `ttlSeconds`     | `600`                      | How long a folded answer can be read.                                                                                           |
-| `preview`        | `{ items: 5, chars: 500 }` | The first `items` of each list and `chars` of each string the preview keeps.                                                    |
-| `foldPolicy`     | every answer               | `(toolName, answer, { bytes, fullName, request }) => boolean`: which answers over the threshold fold.                           |
-| `storage`        | `{ type: 'auto' }`         | Where folded answers are kept, passed to `createStorage()` from `@frontmcp/utils`: memory, Redis, Vercel KV, Upstash or SQLite. |
-| `namespace`      | `'result-handles'`         | The key prefix of folded answers in the storage.                                                                                |
-| `resources`      | off                        | Fold `resources/read` answers too: `true`, or `(uri, answer, { bytes, fullName, request }) => boolean`.                         |
-| `slidingTtl`     | `false`                    | Each read of a handle starts its `ttlSeconds` again, so a handle in use stays readable.                                         |
-| `maxStoredBytes` | no limit                   | The most bytes of folded answers each copy of the plugin keeps; past it the least recently saved or read go first.              |
+| Option               | Default                           | Description                                                                                                                     |
+| -------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `thresholdBytes`     | `16384`                           | Answers larger than this fold, and no `result_query` slice is larger. At least 1024.                                            |
+| `ttlSeconds`         | `600`                             | How long a folded answer can be read.                                                                                           |
+| `preview`            | `{ items: 5, chars: 500 }`        | The first `items` of each list and `chars` of each string the preview keeps.                                                    |
+| `foldPolicy`         | every answer                      | `(toolName, answer, { bytes, fullName, request }) => boolean`: which answers over the threshold fold.                           |
+| `storage`            | `{ type: 'auto' }`                | Where folded answers are kept, passed to `createStorage()` from `@frontmcp/utils`: memory, Redis, Vercel KV, Upstash or SQLite. |
+| `namespace`          | `'result-handles'`                | The key prefix of folded answers in the storage.                                                                                |
+| `resources`          | off                               | Fold `resources/read` answers too: `true`, or `(uri, answer, { bytes, fullName, request }) => boolean`.                         |
+| `slidingTtl`         | `false`                           | Each read of a handle starts its `ttlSeconds` again, so a handle in use stays readable, up to `maxLifetimeSeconds`.             |
+| `maxLifetimeSeconds` | a day, at least `ttlSeconds`      | With `slidingTtl`, how long after it was folded a handle stays readable, however often it is read.                              |
+| `maxStoredBytes`     | 64 MiB, at least `thresholdBytes` | The most bytes of folded answers each copy of the plugin keeps; past it the caller that holds the most loses its oldest.        |
 
 Invalid options throw a `ResultHandlesConfigurationError` from `init()`, naming each problem.
 
@@ -226,18 +227,28 @@ throw `BrowserStoreUnavailableError` from `init()`, naming `storage: { type: 'me
 no file. `{ type: 'auto' }` picks memory there.
 
 Each folded answer is kept, encrypted, until its TTL runs out. A memory store holds 1000 answers at most
-(`DEFAULT_MEMORY_MAX_ENTRIES`) and drops the oldest past that; set `storage.memory.maxEntries` to change it, or to `0`
-for no limit.
+(`DEFAULT_MEMORY_MAX_ENTRIES`); set `storage.memory.maxEntries` to change it, or to `0` for no limit.
 
-To keep handles that are in use and bound the memory they take, turn on `slidingTtl` and set `maxStoredBytes`:
+The limits are shared fairly between callers (a session and its signed-in user): past the answer limit or
+`maxStoredBytes`, the caller that holds the most answers or bytes loses its least recently saved or read answer, so one
+caller that folds many answers drops its own, never another caller's. To keep handles that are in use, turn on
+`slidingTtl`:
 
 ```ts
-ResultHandlesPlugin.init({ ttlSeconds: 300, slidingTtl: true, maxStoredBytes: 64 * 1024 * 1024 });
+ResultHandlesPlugin.init({
+  ttlSeconds: 300,
+  slidingTtl: true,
+  maxLifetimeSeconds: 3600,
+  maxStoredBytes: 16 * 1024 * 1024,
+});
 ```
 
-`maxStoredBytes` counts the stored (encrypted) bytes of the answers this process folded, and is at least
-`thresholdBytes`. Past it, the least recently saved or read answers are deleted first; an answer larger than the whole
-budget is sent whole, with a warning. On a shared store each instance counts the answers it folded itself.
+`maxStoredBytes` (64 MiB by default) counts the stored (encrypted) bytes of the answers this process folded, and is at
+least `thresholdBytes`; an answer larger than the whole budget is sent whole, with a warning. On a shared store each
+instance counts the answers it folded itself. `maxLifetimeSeconds` (a day by default, and at least `ttlSeconds`) ends a
+sliding handle that long after it was folded, however often it is read. Up to 1.13, `maxStoredBytes` had no default, a
+sliding handle could be renewed for ever, and past a limit the oldest answers went first whoever folded them; answers
+folded before the upgrade are not readable after it.
 
 ## Docs
 

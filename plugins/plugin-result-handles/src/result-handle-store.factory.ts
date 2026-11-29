@@ -10,12 +10,17 @@ export interface ResultHandleStoreOptions extends ResultHandleRetention {
   ttlSeconds: number;
 }
 
-/** A connected {@link ResultHandleStore} on the storage `options.storage` describes. */
+/** A connected {@link ResultHandleStore}; on memory it keeps no more answers than the storage holds, so it picks which go. */
 export async function createResultHandleStore(options: ResultHandleStoreOptions): Promise<ResultHandleStore> {
   const storage = await createStorage(options.storage);
-  const { slidingTtl, maxStoredBytes } = options;
+  const { slidingTtl, maxLifetimeSeconds, maxStoredBytes } = options;
+  const memoryEntries = options.storage.memory?.maxEntries;
+  const type = options.storage.type ?? 'auto';
+  const mayBeMemory = type === 'memory' || type === 'auto';
   return new ResultHandleStore(storage.namespace(options.namespace), options.ttlSeconds, {
     slidingTtl,
+    maxLifetimeSeconds,
     maxStoredBytes,
+    maxStoredAnswers: mayBeMemory && memoryEntries ? memoryEntries : options.maxStoredAnswers,
   });
 }
