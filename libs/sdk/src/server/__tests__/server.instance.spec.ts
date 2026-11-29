@@ -47,12 +47,14 @@ jest.mock('../adapters/express.host.adapter', () => {
 let events: string[] = [];
 let hostStopFailure: Error | undefined;
 let userContentStartFailure: Error | undefined;
-let capturedUserContent: { options: unknown; startArgs?: unknown[] } | undefined;
+let capturedUserContent:
+  | { options: unknown; startArgs?: unknown[]; refuseClient?: (req: unknown, res: unknown) => Promise<boolean> }
+  | undefined;
 
 jest.mock('../adapters/user-content.listener', () => ({
   UserContentListener: class MockUserContentListener {
-    constructor(options: unknown) {
-      capturedUserContent = { options };
+    constructor(options: unknown, refuseClient?: (req: unknown, res: unknown) => Promise<boolean>) {
+      capturedUserContent = { options, refuseClient };
     }
     async start(...args: unknown[]) {
       events.push('userContent:start');
@@ -214,6 +216,23 @@ describe('FrontMcpServerInstance', () => {
 
       expect(capturedUserContent).toEqual({ options: userContent, startArgs: [3001, '0.0.0.0'] });
       expect(events).toEqual(['host:start', 'userContent:start']);
+    });
+
+    it("checks each of its requests with the server's ipFilter once one is set", async () => {
+      const instance = new FrontMcpServerInstance({ port: 3001, entryPath: '', userContent });
+      const checkClientIp = jest.fn(async () => undefined);
+      instance.setClientIpCheck(checkClientIp);
+      await instance.start();
+      const req = { url: '/frame.html' };
+
+      await expect(capturedUserContent?.refuseClient?.(req, {})).resolves.toBe(false);
+      expect(checkClientIp).toHaveBeenCalledWith(req, {});
+    });
+
+    it('checks no address without an ipFilter check', async () => {
+      await new FrontMcpServerInstance({ port: 3001, entryPath: '', userContent }).start();
+
+      expect(capturedUserContent?.refuseClient).toBeUndefined();
     });
 
     it('tells it the MCP socket path on a unix-socket server', async () => {

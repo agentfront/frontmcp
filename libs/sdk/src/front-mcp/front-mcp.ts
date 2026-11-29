@@ -221,6 +221,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
     // Wire health service from the first scope (if available)
     await this.wireHealthService(server);
 
+    this.wireClientIpCheck(server);
+
     // Wire metrics service when configured (issue #397). Off by default.
     await this.wireMetricsService(server);
 
@@ -389,6 +391,19 @@ export class FrontMcpInstance implements FrontMcpInterface {
     }
   }
 
+  /** Give the server's own routes (`/metrics`, the user-content listener) the primary scope's `throttle.ipFilter`. */
+  private wireClientIpCheck(server: FrontMcpServer): void {
+    const serverInstance = server as FrontMcpServerInstance;
+    const scope = this.getPrimaryScope();
+    if (typeof serverInstance.setClientIpCheck !== 'function' || !scope) return;
+    serverInstance.setClientIpCheck((request, response) =>
+      scope.runFlow('http:ip-filter', {
+        request: request as unknown as Record<string, unknown>,
+        response: response as unknown as Record<string, unknown>,
+      }),
+    );
+  }
+
   /**
    * Wire the `/metrics` service into the server instance (issue #397).
    *
@@ -502,6 +517,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
     // Wire health service for serverless mode
     await frontMcp.wireHealthService(server);
+
+    frontMcp.wireClientIpCheck(server);
 
     // Wire metrics service for serverless mode (issue #397)
     await frontMcp.wireMetricsService(server);

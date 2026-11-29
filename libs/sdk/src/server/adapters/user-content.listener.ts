@@ -55,7 +55,11 @@ export class UserContentListener {
   private httpServer?: http.Server;
   private hostValidation?: HostValidation;
 
-  constructor(private readonly options: UserContentOptions) {
+  constructor(
+    private readonly options: UserContentOptions,
+    /** Answers a client `throttle.ipFilter` refuses and resolves true, or resolves false to serve it. */
+    private readonly refuseClient?: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>,
+  ) {
     // A Unix socket checks no Host, as documented: `allowedHosts` applies to a port only.
     if (options.allowedHosts?.length && !options.socketPath) {
       this.hostValidation = createHostValidationMiddleware({ enabled: true, allowedHosts: options.allowedHosts });
@@ -150,6 +154,11 @@ export class UserContentListener {
       const validate = this.hostValidation;
       if (!validate) return next();
       return validate(req as never, res as never, next);
+    }) as express.RequestHandler);
+    app.use(((req, res, next) => {
+      const refuse = this.refuseClient;
+      if (!refuse) return next();
+      refuse(req, res).then((refused) => (refused ? undefined : next()), next);
     }) as express.RequestHandler);
     app.use(this.confinedToRoot(root, realRoot));
     // `send` refuses `..` and dotfiles, never lists a directory, and sets Content-Type from the file's extension.
