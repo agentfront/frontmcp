@@ -33,8 +33,11 @@ function normalizeMountPath(raw: string): string {
   return withLead.replace(/\/{2,}/g, '/');
 }
 
+/** The Inspector npx runs: 0.16.6 or later, so an older copy installed in the project is not used. */
+export const INSPECTOR_PACKAGE = '@modelcontextprotocol/inspector@>=0.16.6';
+
 export function buildInspectorArgs(config: FrontMcpConfigParsed | undefined): string[] {
-  const args: string[] = ['-y', '@modelcontextprotocol/inspector'];
+  const args: string[] = ['-y', INSPECTOR_PACKAGE];
   const transport = config?.transport;
   if (transport?.default === 'http' && transport.http?.port) {
     const host = transport.http.host ?? '127.0.0.1';

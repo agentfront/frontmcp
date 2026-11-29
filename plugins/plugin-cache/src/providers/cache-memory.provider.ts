@@ -1,16 +1,52 @@
 import { Provider, ProviderScope } from '@frontmcp/sdk';
 
-import { CacheStoreInterface } from '../cache.types';
+import type { CacheStoreInterface } from '../cache.types';
 
 type Entry = {
   value: string;
+  /** size of the key and the value, in UTF-8 bytes */
+  bytes: number;
   /** epoch millis when this entry expires (undefined = no TTL) */
   expiresAt?: number;
   /** per-key timeout when TTL is short enough to schedule */
   timeout?: NodeJS.Timeout;
 };
 
+export interface CacheMemoryProviderOptions {
+  /** Seconds between sweeps that remove expired entries. Default 60. */
+  sweepIntervalSeconds?: number;
+  /** Most entries kept; the least recently used goes first. `0` keeps any number. Default 10,000. */
+  maxEntries?: number;
+  /** Most UTF-8 bytes of keys and values kept; the least recently used goes first. `0` keeps any size. Default 64 MiB. */
+  maxBytes?: number;
+}
+
+export const DEFAULT_MEMORY_CACHE_MAX_ENTRIES = 10_000;
+export const DEFAULT_MEMORY_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+
 const MAX_TIMEOUT_MS = 2 ** 31 - 1; // ~24.8 days (Node setTimeout limit)
+
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      bytes += 4;
+      index += 1;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+function readLimit(name: string, value: number | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (!Number.isInteger(value) || value < 0) {
+    throw new TypeError(`CacheMemoryProvider ${name} must be a whole number of 0 or more, got ${String(value)}.`);
+  }
+  return value;
+}
 
 @Provider({
   name: 'provider:cache:memory',
@@ -18,11 +54,19 @@ const MAX_TIMEOUT_MS = 2 ** 31 - 1; // ~24.8 days (Node setTimeout limit)
   scope: ProviderScope.GLOBAL,
 })
 export default class CacheMemoryProvider implements CacheStoreInterface {
+  /** Kept in least recently used order: the first key is the next to evict. */
   private readonly memory = new Map<string, Entry>();
+  private readonly maxEntries: number;
+  private readonly maxBytes: number;
+  private totalBytes = 0;
   private sweeper?: NodeJS.Timeout;
 
-  constructor(sweepIntervalTTL = 60) {
-    this.sweeper = setInterval(() => this.sweep(), sweepIntervalTTL * 1000);
+  /** Takes the options, or the sweep interval in seconds. */
+  constructor(options: CacheMemoryProviderOptions | number = {}) {
+    const resolved = typeof options === 'number' ? { sweepIntervalSeconds: options } : options;
+    this.maxEntries = readLimit('maxEntries', resolved.maxEntries, DEFAULT_MEMORY_CACHE_MAX_ENTRIES);
+    this.maxBytes = readLimit('maxBytes', resolved.maxBytes, DEFAULT_MEMORY_CACHE_MAX_BYTES);
+    this.sweeper = setInterval(() => this.sweep(), (resolved.sweepIntervalSeconds ?? 60) * 1000);
     // don't keep the process alive just for the sweeper (Node >=14)
     (this.sweeper as { unref?: () => void }).unref?.();
   }
@@ -31,11 +75,11 @@ export default class CacheMemoryProvider implements CacheStoreInterface {
   async setValue(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
     const strValue = typeof value === 'string' ? value : JSON.stringify(value);
 
-    // clear any previous timeout on this key
-    const existing = this.memory.get(key);
-    if (existing?.timeout) clearTimeout(existing.timeout);
+    // drop any previous entry (and its timeout) on this key
+    this.remove(key);
 
-    const entry: Entry = { value: strValue };
+    const entry: Entry = { value: strValue, bytes: utf8Length(key) + utf8Length(strValue) };
+    if (this.maxBytes > 0 && entry.bytes > this.maxBytes) return;
 
     if (ttlSeconds && ttlSeconds > 0) {
       const ttlMs = ttlSeconds * 1000;
@@ -47,7 +91,7 @@ export default class CacheMemoryProvider implements CacheStoreInterface {
           // final check guards against clock drift or updates
           const e = this.memory.get(key);
           if (e && e.expiresAt && e.expiresAt <= Date.now()) {
-            this.memory.delete(key);
+            this.remove(key);
           }
         }, ttlMs);
         (entry.timeout as { unref?: () => void }).unref?.();
@@ -55,6 +99,8 @@ export default class CacheMemoryProvider implements CacheStoreInterface {
     }
 
     this.memory.set(key, entry);
+    this.totalBytes += entry.bytes;
+    this.evictOverLimits();
   }
 
   /** Get a value and automatically parse JSON if possible */
@@ -67,6 +113,7 @@ export default class CacheMemoryProvider implements CacheStoreInterface {
       return defaultValue;
     }
 
+    this.markUsed(key, entry);
     const raw = entry.value;
     try {
       return JSON.parse(raw) as T;
@@ -78,9 +125,7 @@ export default class CacheMemoryProvider implements CacheStoreInterface {
 
   /** Delete a key */
   async delete(key: string): Promise<void> {
-    const entry = this.memory.get(key);
-    if (entry?.timeout) clearTimeout(entry.timeout);
-    this.memory.delete(key);
+    this.remove(key);
   }
 
   /** Check if a key exists (and not expired) */
@@ -101,6 +146,12 @@ export default class CacheMemoryProvider implements CacheStoreInterface {
       if (entry.timeout) clearTimeout(entry.timeout);
     }
     this.memory.clear();
+    this.totalBytes = 0;
+  }
+
+  /** The number of entries and their size in UTF-8 bytes. */
+  getStats(): { entries: number; bytes: number; maxEntries: number; maxBytes: number } {
+    return { entries: this.memory.size, bytes: this.totalBytes, maxEntries: this.maxEntries, maxBytes: this.maxBytes };
   }
 
   // ---- internals ----
@@ -109,13 +160,36 @@ export default class CacheMemoryProvider implements CacheStoreInterface {
     return entry.expiresAt !== undefined && entry.expiresAt <= Date.now();
   }
 
+  private remove(key: string): void {
+    const entry = this.memory.get(key);
+    if (!entry) return;
+    if (entry.timeout) clearTimeout(entry.timeout);
+    this.memory.delete(key);
+    this.totalBytes -= entry.bytes;
+  }
+
+  private markUsed(key: string, entry: Entry): void {
+    this.memory.delete(key);
+    this.memory.set(key, entry);
+  }
+
+  private evictOverLimits(): void {
+    while (
+      (this.maxEntries > 0 && this.memory.size > this.maxEntries) ||
+      (this.maxBytes > 0 && this.totalBytes > this.maxBytes)
+    ) {
+      const oldest = this.memory.keys().next();
+      if (oldest.done) return;
+      this.remove(oldest.value);
+    }
+  }
+
   /** Periodically remove expired keys to keep memory tidy */
   private sweep(): void {
     const now = Date.now();
     for (const [key, entry] of this.memory) {
       if (entry.expiresAt !== undefined && entry.expiresAt <= now) {
-        if (entry.timeout) clearTimeout(entry.timeout);
-        this.memory.delete(key);
+        this.remove(key);
       }
     }
   }

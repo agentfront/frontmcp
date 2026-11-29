@@ -1815,3 +1815,25 @@ await callTool('deleteUser', { id: '' }); // INVALID_PATH_PARAMETER (400); nothi
 ```
 
 **Codemod available:** no
+
+## BC-084: 1.14: CachePlugin's memory store keeps at most 10,000 entries and 64 MiB
+
+**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low
+
+The memory store of `CachePlugin` (`type: 'memory'`, the default) now keeps at most 10,000 entries and 64 MiB of keys and values, measured as UTF-8. When a new entry goes past either limit, the least recently used entries are removed; a single entry larger than `maxBytes` is not stored. Up to 1.13 the store kept every entry until its TTL ended, so a cached tool with many distinct arguments grew the process's memory for as long as `defaultTTL` (a day). A removed entry is a cache miss: the tool runs again and its answer is stored again. Set `maxEntries` and `maxBytes` on `CachePlugin.init()` to size the store, `0` for no limit, or use a Redis store for a large cache. A value that is not a whole number of 0 or more makes `init()` throw a `CachePluginConfigurationError`. The memory store's sweep of expired entries now runs every 60 seconds; up to 1.13 it ran every `defaultTTL` seconds.
+
+**Before:**
+
+```typescript
+CachePlugin.init({ type: 'memory' }); // keeps every entry until its TTL ends, however many there are
+```
+
+**After:**
+
+```typescript
+CachePlugin.init({ type: 'memory' }); // keeps 10,000 entries and 64 MiB at most; the least recently used goes first
+CachePlugin.init({ type: 'memory', maxEntries: 50_000, maxBytes: 256 * 1024 * 1024 }); // a larger store
+CachePlugin.init({ type: 'memory', maxEntries: 0, maxBytes: 0 }); // no limit, as before
+```
+
+**Codemod available:** no

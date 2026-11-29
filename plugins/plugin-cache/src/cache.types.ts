@@ -112,6 +112,19 @@ export interface RedisCachePluginOptions extends BaseCachePluginOptions {
 
 export type MemoryCachePluginOptions = BaseCachePluginOptions & {
   type: 'memory';
+  /**
+   * Most entries the store keeps. When a new entry goes past it, the least recently used entry is
+   * removed. `0` keeps any number of entries.
+   * @default 10000
+   */
+  maxEntries?: number;
+  /**
+   * Most bytes (UTF-8 length of keys and values) the store keeps. When a new entry goes past it,
+   * the least recently used entries are removed; a single entry larger than this is not stored.
+   * `0` keeps any size.
+   * @default 67108864 (64 MiB)
+   */
+  maxBytes?: number;
 };
 
 /**

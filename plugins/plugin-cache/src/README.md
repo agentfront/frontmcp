@@ -176,6 +176,8 @@ export default class GetExpenseTool extends ToolContext {
 | `defaultTTL` | `number`                                         | `86400`    | Default time-to-live (seconds).                    |
 | `config`     | `{ host: string; port: number; password?; db? }` | —          | Redis connection details when `type: 'redis'`.     |
 | `client`     | `Redis` (from `ioredis`)                         | —          | Existing Redis client when `type: 'redis-client'`. |
+| `maxEntries` | `number`                                         | `10000`    | Most entries the memory store keeps (LRU).         |
+| `maxBytes`   | `number`                                         | `64 MiB`   | Most bytes the memory store keeps (LRU).           |
 
 ### Tool metadata (`@Tool` / `tool`)
 
