@@ -10,6 +10,25 @@ import { openPeopleSessionStore, peopleStoreBackend } from '../people-session-st
 const REDIS = { host: 'localhost', port: 6379 };
 const SQLITE = { path: join(tmpdir(), 'people-session-store.sqlite') };
 
+/** A Redis client of the test's own: the commands a session store sends, over a map; the others answer nothing. */
+function mapRedis() {
+  const entries = new Map<string, string>();
+  const unused = ['exists', 'expire', 'ttl', 'incr', 'decr', 'incrby', 'mget', 'eval', 'scan', 'publish'];
+  const client: Record<string, unknown> = {
+    ...Object.fromEntries(
+      [...unused, 'subscribe', 'unsubscribe', 'removeListener', 'disconnect'].map((name) => [name, jest.fn()]),
+    ),
+    duplicate: () => client,
+    get: async (key: string) => entries.get(key) ?? null,
+    set: async (key: string, value: string) => (entries.set(key, value), 'OK'),
+    del: async (key: string) => Number(entries.delete(key)),
+    ping: async () => 'PONG',
+    quit: async () => 'OK',
+    on: () => client,
+  };
+  return { client, entries };
+}
+
 function logger(): FrontMcpLogger & { warn: jest.Mock } {
   return { warn: jest.fn() } as unknown as FrontMcpLogger & { warn: jest.Mock };
 }
@@ -60,6 +79,20 @@ describe('openPeopleSessionStore', () => {
     expect(kept?.backend).toBe('auth.tokenStorage');
     expect(await tokenStorage.keys()).toEqual(['mcp:people:desk:session:abc']);
     expect(await tokenStorage.ping()).toBe(true);
+  });
+
+  it.each([
+    ['its keyPrefix', { keyPrefix: 'staging:' }, 'staging:people:desk:session:abc'],
+    ['mcp: without one', {}, 'mcp:people:desk:session:abc'],
+  ])('keeps sessions on the server redis under %s, so keyPrefix keeps servers apart', async (_case, redis, key) => {
+    const { client, entries } = mapRedis();
+
+    const kept = await openPeopleSessionStore({}, { redis: { client, ...redis } }, 'desk', logger());
+    await kept?.store.set('session:abc', '{}');
+    await kept?.close();
+
+    expect(kept?.backend).toBe('redis');
+    expect([...entries.keys()]).toEqual([key]);
   });
 
   it('keeps sessions in memory when the store cannot be opened, and says why', async () => {

@@ -122,6 +122,11 @@ ENV FRONTMCP_BIND_ADDRESS=all
 EXPOSE 3000
 ```
 
+A server on `127.0.0.1` also listens on `[::1]` at the same port (and one on `[::1]` on `127.0.0.1`), from 1.14: a
+browser may try either address for `localhost`, so both answer as this server. When the machine has no IPv6 loopback
+the server listens on `127.0.0.1` alone. When another process already holds `[::1]` at the port, startup warns and the
+server answers only `http://127.0.0.1:<port>`: its `Host` and `Origin` checks then refuse `localhost` and `[::1]`.
+
 ## DNS Rebinding Protection
 
 **On by default since v1.7.2** (BC-035, GHSA-mc9g-v2cp-vfff). The server validates `Host`,
@@ -135,7 +140,8 @@ after the rebind the browser genuinely considers the request same-origin. Valida
 server-side defence.
 
 With no `allowedHosts` configured, the list is derived from what the process listens on: `localhost`,
-`127.0.0.1` and `[::1]`, each with and without the bound port. Setting `allowedOrigins` alone keeps that
+`127.0.0.1` and `[::1]`, each with and without the bound port (only the loopback names it holds, see Network
+Binding). Setting `allowedOrigins` alone keeps that
 derived list (up to 1.12.2 it turned the `Host` check off). Matching is case-insensitive and
 treats `host` and `host:80`/`host:443` as equal. A loopback listener is reachable only under those
 names, so the derived list is exact and is enforced as-is; a routable bind enforces nothing derived
@@ -540,13 +546,14 @@ http: {
 }
 ```
 
-The sign-in routes are `POST /_frontmcp/people/code` (with `Authorization: Bearer <token>`), and
-`GET`/`POST /_frontmcp/people/login`. An invalid `http.auth.people` fails startup with `InvalidPeopleAuthOptionsError`.
+The sign-in routes are `POST /_frontmcp/people/code` (with `Authorization: Bearer <token>`),
+`GET`/`POST /_frontmcp/people/login`, and `POST /_frontmcp/people/logout`, which signs the person out. An invalid
+`http.auth.people` fails startup with `InvalidPeopleAuthOptionsError`.
 The token is printed only while stderr is a terminal (`startupToken: 'stderr'` prints it anyway, `'off'` never); tools
 make codes with `this.get(LoopbackTokenAuth).createCode()` either way.
-Sessions are kept in the server's `redis`, else its `sqlite`, else a Redis or SQLite `auth.tokenStorage`, so a
-restart signs no one out; without any of them (or with `store: false`) they live in memory, and startup warns unless
-`store: false` is set.
+Sessions are kept in the server's `redis` (under its `keyPrefix`), else its `sqlite`, else a Redis or SQLite
+`auth.tokenStorage`, so a restart signs no one out; without any of them (or with `store: false`) they live in memory,
+and startup warns unless `store: false` is set.
 With `elicitation.persistent` on too, the question inbox joins them: `GET /_frontmcp/inbox`, `GET /_frontmcp/questions`
 (and `/events`), `POST /_frontmcp/questions/:id/answer`, `auth: 'subject'` routes that only a session from a subject's
 code opens (see `configure-elicitation`).

@@ -229,23 +229,27 @@ FrontMcpInstance.runShared(serverConfig, { key: 'my-server', transport: 'http' }
 
 - A browser reaches only loopback HTTP: pages for people need `transport: 'http'`. Over the Unix socket a route answers
   local processes that speak HTTP on the socket (`curl --unix-socket`).
-- The port is new at each start of the server, so hand people a link rather than an address to keep. A tool makes one:
-  `this.get(LoopbackTokenAuth).createCode()` gives the code of `/_frontmcp/people/login?code=…`, and
+- The port is new at each start of the server, so hand people a link rather than an address to keep. A tool can make
+  one: `this.get(LoopbackTokenAuth).createCode()` gives the code of `/_frontmcp/people/login?code=…`, and
   `this.context.metadata.serverUrl` is the server's address as the session's request reached it
-  (`http://127.0.0.1:<port>`). A shared server, and the server a session runs in its own process, print no sign-in
-  token (`startupToken` is `'off'` there): their stderr is nothing, or the pipe of the MCP client. Use codes.
+  (`http://127.0.0.1:<port>`). The link is a credential, as every code is (see `create-http-route`): whoever holds it
+  signs in. So send it to the person by a way the MCP client does not read, such as a message your app sends them,
+  and never return it in the tool's result, which the agent reads and could open itself. A code made with
+  `createCode({ subject })` opens only that caller's `auth: 'subject'` routes, as the question inbox link does. A
+  shared server, and the server a session runs in its own process, print no sign-in token (`startupToken` is `'off'`
+  there): their stderr is nothing, or the pipe of the MCP client. Use codes.
 - A shared server keeps its people sessions in its own memory, whatever `store` the config names: a cookie it set is
   refused by the next shared server of the key and by the server a session runs itself, so people sign in again, with
   a new link, after the server restarts.
-- The server refuses every request whose `Origin` is another origin; its own (`http://127.0.0.1:<port>`,
-  `http://localhost:<port>`) is taken, so its pages post back to it, as the people sign-in page does. MCP still needs
-  the token.
+- The server refuses every request whose `Origin` is another origin; its own (`http://127.0.0.1:<port>`, and
+  `http://localhost:<port>` while it also holds `[::1]` at its port) is taken, so its pages post back to it, as the
+  people sign-in page does. MCP still needs the token.
 - A request to a route that its auth admitted is activity, as a session's is: the server does not exit idle while a
   route answers one, an event stream included. A request to a public route is not, and an idle server exits while one
   runs. An exiting server refuses new route requests as `exiting` and waits for those in flight (up to 5 s), public
   ones included, until the route's handler settled even when its client went away.
 - A session that runs the server in its own process serves the same routes on its own listener (see Fallback), which
-  people don't find: hand them a link from a tool there too.
+  people don't find: hand them a link there too, the same way.
 
 ## Detached jobs
 

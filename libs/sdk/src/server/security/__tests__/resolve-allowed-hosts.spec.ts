@@ -15,8 +15,52 @@ import {
   deriveAllowedOrigins,
   isLoopbackAddress,
   isRoutableBind,
+  loopbackNamesOf,
+  loopbackPartnerOf,
   shouldEnforceDerivedHosts,
 } from '../resolve-allowed-hosts';
+
+describe('loopbackNamesOf', () => {
+  it.each([
+    ['127.0.0.1', '::1'],
+    ['::1', '127.0.0.1'],
+    ['0:0:0:0:0:0:0:1', '127.0.0.1'],
+    ['127.0.0.2', undefined],
+    ['0.0.0.0', undefined],
+  ])('pairs %s with %s', (bindAddress, partner) => {
+    expect(loopbackPartnerOf(bindAddress)).toBe(partner);
+  });
+
+  it.each([
+    ['holds both addresses', 'held', ['localhost', '127.0.0.1', '[::1]']],
+    ['finds no IPv6 loopback on the machine', 'absent', ['localhost', '127.0.0.1', '[::1]']],
+    ['finds [::1] taken by another process', 'taken', ['127.0.0.1']],
+    ['has not bound [::1] yet', 'pending', ['127.0.0.1']],
+  ] as const)('answers the names of a 127.0.0.1 listener that %s', (_case, partner, names) => {
+    expect(loopbackNamesOf('127.0.0.1', partner)).toEqual(names);
+  });
+
+  it('answers [::1] alone for an [::1] listener whose 127.0.0.1 is taken', () => {
+    expect(loopbackNamesOf('::1', 'taken')).toEqual(['[::1]']);
+  });
+
+  it('keeps every loopback name for a bind without a partner address', () => {
+    expect(loopbackNamesOf('0.0.0.0', 'absent')).toEqual(['localhost', '127.0.0.1', '[::1]']);
+  });
+
+  it('derives the Host and Origin lists from the names the listener answers under', () => {
+    const loopbackNames = loopbackNamesOf('127.0.0.1', 'taken');
+
+    expect(deriveAllowedHosts({ bindAddress: '127.0.0.1', port: 3000, loopbackNames })).toEqual([
+      '127.0.0.1',
+      '127.0.0.1:3000',
+    ]);
+    expect(deriveAllowedOrigins({ port: 3000, loopbackNames })).toEqual([
+      'http://127.0.0.1:3000',
+      'https://127.0.0.1:3000',
+    ]);
+  });
+});
 
 describe('isLoopbackAddress', () => {
   it.each([

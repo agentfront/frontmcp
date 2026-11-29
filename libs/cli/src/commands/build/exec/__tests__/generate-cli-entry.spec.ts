@@ -586,6 +586,36 @@ describe('generateCliEntry', () => {
     });
   });
 
+  describe('login numbers (cli.oauth.timeout and portRange)', () => {
+    const loginWith = (oauth: Record<string, unknown>, nativeSignIn: boolean) => () =>
+      generateCliEntry(
+        makeOptions({
+          authRequired: true,
+          oauthConfig: { serverUrl: 'https://mcp.example.com', nativeSignIn, ...oauth } as CliEntryOptions['oauthConfig'],
+        }),
+      );
+
+    it.each([
+      ['a timeout given as text', { timeout: '120000' }, 'cli.oauth.timeout'],
+      ['a fractional timeout', { timeout: 1.5 }, 'cli.oauth.timeout'],
+      ['a port given as text', { portRange: ['17830', 17850] }, 'cli.oauth.portRange[0]'],
+      ['a port past 65535', { portRange: [17830, 70000] }, 'cli.oauth.portRange[1]'],
+      ['a range of one port', { portRange: [17830] }, 'cli.oauth.portRange'],
+    ])('fails the build on %s, for either login', (_case, oauth, field) => {
+      for (const nativeSignIn of [true, false]) {
+        expect(loginWith(oauth, nativeSignIn)).toThrow(field);
+      }
+    });
+
+    it('writes whole numbers into either login as they are', () => {
+      for (const nativeSignIn of [true, false]) {
+        const source = loginWith({ timeout: 90_000, portRange: [18000, 18010] }, nativeSignIn)();
+        expect(source).toContain(nativeSignIn ? 'redirectPort: [18000, 18010],' : 'portStart: 18000,');
+        expect(source).toContain(nativeSignIn ? 'timeoutMs: 90000,' : 'timeout: 90000,');
+      }
+    });
+  });
+
   describe('logout command', () => {
     it('should include logout command when authRequired', () => {
       const source = generateCliEntry(makeOptions({ authRequired: true }));

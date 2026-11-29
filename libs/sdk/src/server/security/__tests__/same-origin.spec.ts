@@ -44,6 +44,16 @@ describe('isSameOriginRequest', () => {
     expect(isSameOriginRequest(headers)).toBe(false);
   });
 
+  it('takes another loopback spelling only for the loopback names the server answers under', () => {
+    const fromIpv6 = { host: '127.0.0.1:3000', origin: 'http://[::1]:3000' };
+    const fromLocalhost = { host: '127.0.0.1:3000', origin: 'http://localhost:3000' };
+
+    expect(isSameOriginRequest(fromIpv6, [], false, ['127.0.0.1'])).toBe(false);
+    expect(isSameOriginRequest(fromLocalhost, [], false, ['127.0.0.1'])).toBe(false);
+    expect(isSameOriginRequest(fromLocalhost, [], false, ['localhost', '127.0.0.1'])).toBe(true);
+    expect(isSameOriginRequest(fromIpv6, [], false, ['localhost', '127.0.0.1', '[::1]'])).toBe(true);
+  });
+
   it('allows the Origin a trusted proxy forwarded for', () => {
     const headers = { host: '10.0.0.5:3000', 'x-forwarded-host': 'app.example.com', origin: 'https://app.example.com' };
 

@@ -1,4 +1,5 @@
 import * as http from 'node:http';
+import { networkInterfaces } from 'node:os';
 
 import { getMachineId, resetRuntimeContext } from '@frontmcp/utils';
 
@@ -1035,5 +1036,92 @@ describe('ExpressHostAdapter request timeouts', () => {
       requestTimeout: 0,
     });
     await adapter.stop(0);
+  });
+});
+
+describe('ExpressHostAdapter — both loopback addresses of the port', () => {
+  const hasIpv6Loopback = Object.values(networkInterfaces())
+    .flat()
+    .some((address) => address?.address === '::1');
+  const withIpv6 = hasIpv6Loopback ? it : it.skip;
+
+  function freePort(): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const probe = http.createServer();
+      probe.once('error', reject);
+      probe.listen(0, '127.0.0.1', () => {
+        const { port } = probe.address() as import('node:net').AddressInfo;
+        probe.close(() => resolve(port));
+      });
+    });
+  }
+
+  function listenOn(address: string, port: number): Promise<http.Server | undefined> {
+    return new Promise((resolve) => {
+      const server = http.createServer((_req, res) => res.end('another process'));
+      server.once('error', () => resolve(undefined));
+      server.listen(port, address, () => resolve(server));
+    });
+  }
+
+  function hostStatus(adapter: ExpressHostAdapter, host: string): number | 'allowed' {
+    const validate = (adapter as unknown as { hostValidation?: (req: never, res: never, next: () => void) => void })
+      .hostValidation;
+    let status: number | 'allowed' = 'allowed';
+    validate?.(
+      { headers: { host } } as never,
+      { status: (code: number) => ({ json: () => (status = code) }) } as never,
+      () => undefined,
+    );
+    return status;
+  }
+
+  async function started(port: number): Promise<ExpressHostAdapter> {
+    const adapter = new ExpressHostAdapter();
+    adapter.registerRoute('GET', '/', (_req, res) => res.status(200).json({ server: 'this one' }));
+    await adapter.start(port, '127.0.0.1');
+    return adapter;
+  }
+
+  beforeEach(() => {
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  withIpv6('listens on [::1] at its port too, so no other process can, and answers there', async () => {
+    const port = await freePort();
+    const adapter = await started(port);
+    try {
+      expect(await listenOn('::1', port)).toBeUndefined();
+      const answer = await fetch(`http://[::1]:${port}/`);
+      expect(await answer.json()).toEqual({ server: 'this one' });
+      expect(adapter.loopbackNames()).toEqual(['localhost', '127.0.0.1', '[::1]']);
+      expect(hostStatus(adapter, `localhost:${port}`)).toBe('allowed');
+    } finally {
+      await adapter.stop(0);
+    }
+    const other = await listenOn('::1', port);
+    expect(other).toBeDefined();
+    other?.close();
+  });
+
+  withIpv6('answers only under 127.0.0.1 when another process holds [::1] at its port, and says so', async () => {
+    const port = await freePort();
+    const other = await listenOn('::1', port);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const adapter = await started(port);
+    try {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`http://127.0.0.1:${port} only`));
+      expect(adapter.loopbackNames()).toEqual(['127.0.0.1']);
+      expect(hostStatus(adapter, `127.0.0.1:${port}`)).toBe('allowed');
+      expect(hostStatus(adapter, `localhost:${port}`)).toBe(403);
+      expect(hostStatus(adapter, `[::1]:${port}`)).toBe(403);
+    } finally {
+      await adapter.stop(0);
+      other?.close();
+    }
   });
 });

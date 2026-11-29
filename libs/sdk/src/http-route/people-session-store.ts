@@ -9,6 +9,8 @@ import {
 
 import { isRedisConnectionOptions, redisOptionsSchema, redisStorageConfigOf, type FrontMcpLogger } from '../common';
 
+const DEFAULT_KEY_PREFIX = 'mcp:';
+
 export interface PeopleStoreSources {
   /** The server's `redis`. */
   redis?: unknown;
@@ -24,10 +26,11 @@ export interface PeopleSessionStore {
   close(): Promise<void>;
 }
 
-function serverRedis(redis: unknown): StorageConfig | undefined {
+/** The server's Redis, with the `keyPrefix` its keys go under (`mcp:` by default). */
+function serverRedis(redis: unknown): { config: StorageConfig; keyPrefix: string } | undefined {
   const parsed = redis === undefined ? undefined : redisOptionsSchema.safeParse(redis);
   if (!parsed?.success || !isRedisConnectionOptions(parsed.data)) return undefined;
-  return redisStorageConfigOf(parsed.data);
+  return { config: redisStorageConfigOf(parsed.data), keyPrefix: parsed.data.keyPrefix || DEFAULT_KEY_PREFIX };
 }
 
 /** Where people sessions are kept: the server's `redis`, else its `sqlite`, else `auth.tokenStorage`; none with `store: false`. */
@@ -42,8 +45,10 @@ export function peopleStoreBackend(
 }
 
 /**
- * Open the store people sessions are kept in, under `mcp:people:<server name>:` so two servers sharing a store never
- * share a sign-in. A store that cannot be opened is logged and leaves the sessions in memory, as before.
+ * Open the store people sessions are kept in, under `<redis.keyPrefix>people:<server name>:` on the server's Redis and
+ * `mcp:people:<server name>:` on the other stores, so two servers sharing a store never share a sign-in, whether their
+ * names or their `keyPrefix`es tell them apart. A store that cannot be opened is logged and leaves the sessions in
+ * memory, as before.
  */
 export async function openPeopleSessionStore(
   options: Pick<PeopleAuthOptions, 'store'>,
@@ -52,7 +57,8 @@ export async function openPeopleSessionStore(
   logger: FrontMcpLogger,
 ): Promise<PeopleSessionStore | undefined> {
   const backend = peopleStoreBackend(options, sources);
-  const prefix = `mcp:people:${serverName}:`;
+  const redis = backend === 'redis' ? serverRedis(sources.redis) : undefined;
+  const prefix = `${redis?.keyPrefix ?? DEFAULT_KEY_PREFIX}people:${serverName}:`;
   if (backend === undefined) {
     if (options.store !== false) {
       logger.warn(
@@ -66,7 +72,7 @@ export async function openPeopleSessionStore(
   if (backend === 'auth.tokenStorage' && sources.tokenStorage) {
     return { store: createNamespacedStorage(sources.tokenStorage, prefix), backend, close: async () => undefined };
   }
-  const config = backend === 'redis' ? serverRedis(sources.redis) : { type: 'sqlite' as const, sqlite: sources.sqlite };
+  const config = redis ? redis.config : { type: 'sqlite' as const, sqlite: sources.sqlite };
   try {
     const storage = await createStorage({ ...config, prefix, fallback: 'error' });
     return { store: storage, backend, close: () => storage.disconnect() };

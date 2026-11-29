@@ -20,6 +20,8 @@ export interface DeriveAllowedHostsInput {
   bindAddress?: string;
   /** Listening TCP port, when the server listens on one. */
   port?: number;
+  /** The loopback names the listener answers under (see {@link loopbackNamesOf}). @default LOOPBACK_NAMES */
+  loopbackNames?: readonly string[];
   /** Unix socket path — when set there is no TCP host to derive. */
   socketPath?: string;
   /** Configured issuer / public URL, so a deployed server keeps working. */
@@ -66,6 +68,27 @@ export function isLoopbackAddress(address: string | undefined): boolean {
     normalized === '::ffff:7f00:1' ||
     normalized.startsWith('::ffff:127.')
   );
+}
+
+/** What became of the other loopback address at a loopback listener's port: held too, absent here, or another's. */
+export type LoopbackPartner = 'pending' | 'held' | 'absent' | 'taken';
+
+/** The other loopback address a browser may try for `localhost`: `::1` beside `127.0.0.1`, and the reverse. */
+export function loopbackPartnerOf(bindAddress: string | undefined): string | undefined {
+  const address = bindAddress ? canonicalizeAddress(bindAddress) : undefined;
+  if (address === '127.0.0.1') return '::1';
+  if (address === '::1') return '127.0.0.1';
+  return undefined;
+}
+
+/**
+ * The loopback names, in `Host` form, a listener on `bindAddress` answers under: all of them once it holds both
+ * loopback addresses of its port, or the machine has no other one for a process to listen on; only its own address
+ * while the other is pending or another process's. A bind without a partner address keeps {@link LOOPBACK_NAMES}.
+ */
+export function loopbackNamesOf(bindAddress: string | undefined, partner: LoopbackPartner): string[] {
+  if (!loopbackPartnerOf(bindAddress) || partner === 'held' || partner === 'absent') return [...LOOPBACK_NAMES];
+  return [loopbackPartnerOf(bindAddress) === '::1' ? '127.0.0.1' : '[::1]'];
 }
 
 /** Both `host` and `host:port` — `Host` omits the port on 80/443. */
@@ -115,7 +138,7 @@ export function deriveAllowedHosts(input: DeriveAllowedHostsInput): string[] {
   // Host. Returning an empty list disables host checking for that transport.
   if (input.socketPath) return [];
 
-  for (const name of LOOPBACK_NAMES) {
+  for (const name of input.loopbackNames ?? LOOPBACK_NAMES) {
     for (const value of withAndWithoutPort(name, input.port)) hosts.add(value);
   }
 
@@ -155,6 +178,8 @@ export function corsAllowedOrigins(cors: CorsOptions | false | undefined): strin
 export interface DeriveAllowedOriginsInput {
   /** Listening TCP port. */
   port?: number;
+  /** The loopback names the listener answers under. @default LOOPBACK_NAMES */
+  loopbackNames?: readonly string[];
   /** Configured issuer / public URL; its origin is the server's own. */
   issuer?: string;
   /** Origins the CORS config admits. */
@@ -169,7 +194,7 @@ export function deriveAllowedOrigins(input: DeriveAllowedOriginsInput): string[]
   const origins = new Set<string>();
   const port = input.port ? `:${input.port}` : '';
   for (const scheme of ['http', 'https']) {
-    for (const name of LOOPBACK_NAMES) origins.add(`${scheme}://${name}${port}`);
+    for (const name of input.loopbackNames ?? LOOPBACK_NAMES) origins.add(`${scheme}://${name}${port}`);
   }
   const issuerOrigin = originFromUrl(input.issuer);
   if (issuerOrigin) origins.add(issuerOrigin);

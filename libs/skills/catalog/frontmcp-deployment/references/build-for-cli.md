@@ -75,7 +75,18 @@ deployments: [
 - `excludeTools` leaves those tools out of the generated subcommands.
 - `oauth` sets the defaults of `<bin> login` (server URL, client ID, scope,
   callback `portRange`). `login` exists only with `authRequired: true`; the build
-  warns when `oauth` is set without it.
+  warns when `oauth` is set without it. The build checks the types of `oauth`
+  (from 1.14), whatever the config file is: a `timeout` or `portRange` that is
+  not a whole number (ports from 1 to 65535), or a text field that is not text,
+  fails it with `Invalid cli.oauth in the config`. Up to 1.13 a `.json` or `.js`
+  config reached the generated `login` unchecked.
+- `login` keeps each session's credential in an owner-only file
+  (`~/.frontmcp/apps/<name>/credentials/<session>.enc`, in a `0700` folder),
+  encrypted with a random key: on macOS the key is in the Keychain
+  (`frontmcp.<name>.credential-key`, handed to `security` on stdin), elsewhere in
+  `~/.frontmcp/apps/<name>/credential.key` (`0600`). Up to 1.13 macOS kept the
+  credential itself in the Keychain; a credential an earlier build wrote is still
+  read, and moved to the new store the first time.
 - By default `login` posts to `<serverUrl>/oauth/authorize` and `/oauth/token`
   and stores the access token; it never refreshes it. `oauth.nativeSignIn: true`
   makes it sign in with `signInNative` from `@frontmcp/auth/native` instead (see

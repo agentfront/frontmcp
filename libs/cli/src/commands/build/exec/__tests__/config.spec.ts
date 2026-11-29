@@ -63,6 +63,21 @@ describe('config', () => {
       expect(result.name).toBe('my-app_v1.0');
     });
 
+    it.each([
+      ['a timeout given as text', { timeout: '120000' }],
+      ['a port given as text', { portRange: ['17830', 17850] }],
+      ['a port past 65535', { portRange: [17830, 70000] }],
+      ['a client ID that is not text', { clientId: 7 }],
+    ])('refuses cli.oauth with %s, as a JSON config can give it', (_case, oauth) => {
+      const config = { name: 'test', cli: { enabled: true, oauth } } as unknown as FrontmcpExecConfig;
+      expect(() => normalizeConfig(config)).toThrow('Invalid cli.oauth in the config');
+    });
+
+    it('keeps a cli.oauth whose fields have their types', () => {
+      const oauth = { serverUrl: 'https://mcp.example.com', portRange: [18000, 18010] as [number, number], timeout: 60_000 };
+      expect(normalizeConfig({ name: 'test', cli: { enabled: true, oauth } }).cli?.oauth).toEqual(oauth);
+    });
+
     it('should preserve custom nodeVersion', () => {
       const config: FrontmcpExecConfig = {
         name: 'test',

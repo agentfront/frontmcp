@@ -1319,13 +1319,25 @@ function nativeTokenStore(sessionName) {
 }`;
 }
 
+/** A whole number of `cli.oauth` as the literal the login is written with; the build fails on anything else. */
+function wholeNumberLiteral(value: unknown, field: string, lowest: number, highest: number): string {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < lowest || value > highest) {
+    throw new Error(`cli.oauth.${field} must be a whole number from ${lowest} to ${highest}`);
+  }
+  return JSON.stringify(value);
+}
+
 function generateLoginCommand(appName: string, oauthConfig?: OAuthConfig): string {
   const serverUrl = oauthConfig?.serverUrl || '';
   const clientId = oauthConfig?.clientId || appName;
   const defaultScope = oauthConfig?.defaultScope || '';
-  const portStart = oauthConfig?.portRange?.[0] ?? 17830;
-  const portEnd = oauthConfig?.portRange?.[1] ?? 17850;
-  const timeout = oauthConfig?.timeout ?? 120000;
+  const portRange: unknown = oauthConfig?.portRange ?? [17830, 17850];
+  if (!Array.isArray(portRange) || portRange.length !== 2) {
+    throw new Error('cli.oauth.portRange must be a pair of ports [first, last]');
+  }
+  const portStart = wholeNumberLiteral(portRange[0], 'portRange[0]', 1, 65_535);
+  const portEnd = wholeNumberLiteral(portRange[1], 'portRange[1]', 1, 65_535);
+  const timeout = wholeNumberLiteral(oauthConfig?.timeout ?? 120000, 'timeout', 1, Number.MAX_SAFE_INTEGER);
   const signIn = oauthConfig?.nativeSignIn
     ? `var sessionName = opts.session || 'default';
       var scope = opts.scope || ${JSON.stringify(defaultScope)};

@@ -149,7 +149,10 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
       ...(corsAllowedOrigins(http?.cors) ?? []),
       ...(http?.security?.dnsRebindingProtection?.allowedOrigins ?? []),
     ];
-    if (!isSameOriginRequest(this.httpRequest.headers, allowed, isProxyTrusted())) throw new CrossOriginRequestError();
+    const loopbackNames = this.scope.server?.loopbackNames?.();
+    if (!isSameOriginRequest(this.httpRequest.headers, allowed, isProxyTrusted(), loopbackNames)) {
+      throw new CrossOriginRequestError();
+    }
   }
 
   @Stage('authenticatePerson')

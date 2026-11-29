@@ -4,6 +4,7 @@
 
 import * as path from 'path';
 import * as fs from 'fs';
+import { z } from '@frontmcp/lazy-zod';
 import type { BuildOptions } from '../../../config/frontmcp-config.types';
 import { getSelfNodeRange } from '../../../core/version';
 import type { SetupDefinition } from './setup';
@@ -189,6 +190,30 @@ export function assertNoNativeAddonsInSea(nativeAddons: string[], howToBuildWith
   );
 }
 
+/** `cli.oauth` as the generated login takes it: a `.json` or `.js` config file reaches the build with no schema. */
+function cliOAuthSchema() {
+  const port = z.number().int().min(1).max(65_535);
+  return z.object({
+    serverUrl: z.string().optional(),
+    clientId: z.string().optional(),
+    defaultScope: z.string().optional(),
+    portRange: z.tuple([port, port]).optional(),
+    defaultPort: port.optional(),
+    timeout: z.number().int().positive().optional(),
+    nativeSignIn: z.boolean().optional(),
+    issuer: z.string().optional(),
+    resource: z.union([z.string(), z.array(z.string())]).optional(),
+  });
+}
+
+function assertCliOAuth(oauth: unknown): void {
+  if (oauth === undefined) return;
+  const parsed = cliOAuthSchema().safeParse(oauth);
+  if (parsed.success) return;
+  const problems = parsed.error.issues.map((issue) => `cli.oauth.${issue.path.join('.')}: ${issue.message}`);
+  throw new Error(`Invalid cli.oauth in the config: ${problems.join('; ')}`);
+}
+
 /** Validate config and return normalized version, mapping the `build` block onto the exec fields (`build` wins key by key). */
 export function normalizeConfig(config: FrontmcpExecConfig): Required<
   Pick<FrontmcpExecConfig, 'name' | 'version' | 'nodeVersion'>
@@ -199,6 +224,7 @@ export function normalizeConfig(config: FrontmcpExecConfig): Required<
       `Invalid app name: "${config.name}". Must be alphanumeric with .-_ only.`,
     );
   }
+  assertCliOAuth(config.cli?.oauth);
 
   const build = config.build;
   return {

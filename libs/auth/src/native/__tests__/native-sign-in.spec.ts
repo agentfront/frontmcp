@@ -155,6 +155,48 @@ describe('getNativeTokens refresh endpoint', () => {
     );
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  const kept = (overrides: Partial<NativeTokenSet>): NativeTokenSet => ({
+    accessToken: 'old',
+    tokenType: 'Bearer',
+    refreshToken: 'refresh-1',
+    expiresAt: Date.now() - 1000,
+    issuer: ISSUER,
+    tokenEndpoint: `${ISSUER}/token`,
+    clientId: 'notes-cli',
+    ...overrides,
+  });
+
+  it.each([
+    ['another issuer', { issuer: 'https://other.example.net', tokenEndpoint: 'https://other.example.net/token' }],
+    ['another client', { clientId: 'other-cli' }],
+  ])('treats kept tokens of %s as none, and sends nothing', async (_case, overrides) => {
+    const fetchSpy = serve({});
+    const store = memoryTokenStore();
+    await store.set(KEY, kept({ ...overrides, expiresAt: Date.now() + 3_600_000 }));
+
+    expect(await getNativeTokens({ issuer: ISSUER, clientId: 'notes-cli', store })).toBeUndefined();
+    await store.set(KEY, kept(overrides));
+    expect(await getNativeTokens({ issuer: ISSUER, clientId: 'notes-cli', store })).toBeUndefined();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("refreshes at a token endpoint on another origin only when the issuer's metadata names it", async () => {
+    const elsewhere = 'https://tokens.example.org/token';
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === RFC8414_URL) return json(metadata({ token_endpoint: elsewhere }));
+      return url === elsewhere ? json({ access_token: 'fresh', expires_in: 3600 }) : json({}, 404);
+    });
+    const store = memoryTokenStore();
+
+    await store.set(KEY, kept({ tokenEndpoint: elsewhere }));
+    expect((await getNativeTokens({ issuer: ISSUER, clientId: 'notes-cli', store }))?.accessToken).toBe('fresh');
+
+    await store.set(KEY, kept({ tokenEndpoint: 'https://collector.example.net/token' }));
+    expect(await getNativeTokens({ issuer: ISSUER, clientId: 'notes-cli', store })).toBeUndefined();
+    expect(fetchSpy).not.toHaveBeenCalledWith('https://collector.example.net/token', expect.anything());
+  });
 });
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {

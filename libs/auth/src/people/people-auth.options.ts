@@ -16,6 +16,11 @@ export interface LoopbackTokenPeopleAuthOptions {
   /** The `Path` of the session cookie. @default '/' */
   cookiePath?: string;
   /**
+   * `true` marks the session cookie `Secure` on every sign-in. Otherwise it is `Secure` when the sign-in reaches the
+   * server over https, or is posted from an https page, as behind a proxy that ends TLS. @default false
+   */
+  cookieSecure?: boolean;
+  /**
    * `false` keeps sessions in memory, so a restart signs everyone out, although the server has a store. Otherwise
    * sessions are kept in the server's `redis`, else its `sqlite`, else a Redis or SQLite `auth.tokenStorage`.
    */
@@ -34,8 +39,10 @@ export type PeopleStartupToken = 'terminal' | 'stderr' | 'off';
 /** `http.auth.people`: `'loopback-token'`, or the same mode with its settings. */
 export type PeopleAuthOption = 'loopback-token' | LoopbackTokenPeopleAuthOptions;
 
-export type PeopleAuthOptions = Required<Omit<LoopbackTokenPeopleAuthOptions, 'store' | 'startupToken'>> &
-  Pick<LoopbackTokenPeopleAuthOptions, 'store' | 'startupToken'>;
+export type PeopleAuthOptions = Required<
+  Omit<LoopbackTokenPeopleAuthOptions, 'store' | 'startupToken' | 'cookieSecure'>
+> &
+  Pick<LoopbackTokenPeopleAuthOptions, 'store' | 'startupToken' | 'cookieSecure'>;
 
 function milliseconds(field: string) {
   return z
@@ -59,6 +66,7 @@ function createPeopleAuthOptionsSchema() {
         .optional(),
       lockoutMs: milliseconds('lockoutMs').optional(),
       cookiePath: z.string().startsWith('/', 'cookiePath must start with "/"').optional(),
+      cookieSecure: z.boolean({ message: 'cookieSecure must be true or false' }).optional(),
       store: z.literal(false, { message: 'store must be false, or left out to use the server store' }).optional(),
       startupToken: z
         .enum(['terminal', 'stderr', 'off'], { message: "startupToken must be 'terminal', 'stderr' or 'off'" })
@@ -79,6 +87,7 @@ function createPeopleAuthOptionsSchema() {
         maxFailedAttempts: settings.maxFailedAttempts ?? 5,
         lockoutMs: settings.lockoutMs ?? MINUTE_MS,
         cookiePath: settings.cookiePath ?? '/',
+        ...(settings.cookieSecure === true ? { cookieSecure: true } : {}),
         ...(settings.store === false ? { store: false as const } : {}),
         startupToken: settings.startupToken ?? 'terminal',
       };

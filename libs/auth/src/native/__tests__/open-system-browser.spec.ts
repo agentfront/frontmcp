@@ -46,6 +46,25 @@ describe('openSystemBrowser', () => {
     expect(child.unref).toHaveBeenCalled();
   });
 
+  it.each([
+    ['a file URL', 'file:///tmp/page.html'],
+    ['a path on disk', '/tmp/page.html'],
+    ['a value that starts with a dash', '-a Safari'],
+    ['a URL of another scheme', 'mailto:someone@example.com'],
+  ])('rejects %s with invalid_url and starts no launcher', async (_case, value) => {
+    await expect(openSystemBrowser(value)).rejects.toMatchObject({ code: 'invalid_url' });
+    expect(mockSpawn).not.toHaveBeenCalled();
+  });
+
+  it('opens a plain http URL too, such as a local development server', async () => {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    mockSpawn.mockReturnValue(fakeChild('spawn', 0));
+
+    await openSystemBrowser('http://127.0.0.1:3000/authorize');
+
+    expect(mockSpawn).toHaveBeenCalledWith('xdg-open', ['http://127.0.0.1:3000/authorize'], expect.anything());
+  });
+
   it('rejects when the opener cannot start', async () => {
     Object.defineProperty(process, 'platform', { value: 'linux' });
     mockSpawn.mockReturnValue(fakeChild('error'));
