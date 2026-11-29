@@ -1665,3 +1665,23 @@ await refresh(oldRefreshToken); // invalid_grant, and the token that replaced it
 ```
 
 **Codemod available:** no
+
+## BC-077: 1.14: detached runs are bounded before their process starts, the memory job store lets go of finished runs, and event hook state carries no signing secrets
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+A server holds at most `jobs.detached.maxRuns` detached job and workflow runs at once (default twice the CPUs, at least 4; with `jobs.admission.scope: 'machine'`, at most its `concurrency`) and `jobs.detached.maxRunsPerCaller` of one caller (default 4). A call past either is refused at once with `JobRunnerBusyError` (`JOB_RUNNER_BUSY`) and starts no process; up to 1.13 every call started a process, which then waited in `jobs.admission` for a slot. Raise the limits where a server legitimately runs more detached runs at once. The default in-memory job store removes a finished run 24 hours after its last write, as the Redis and SQLite stores do, and keeps at most 1000 finished runs (the oldest go first); up to 1.13 it kept every run until the process ended. The `record` of the `events:ended` state, the `removed` of the `events:unsubscribe` state and `EventSubscriptionEnding.record` no longer hold `delivery.secret`, `delivery.previousSecret` or `delivery.previousSecretUntil` (their type is `EventSubscriptionWithoutSecrets`); a hook that read them reads the subscription store instead. An `events:ended` flow for a subscription that expired or was terminated runs as a request of its own, with no caller, instead of in the context of the request that found it. `JobRunnerBootError` and `JobAdmissionTimeoutError` no longer carry the text the system or the job store reported: the run's owner reads that the runner did not start or that the job store did not answer, and the server logs why.
+
+**Before:**
+
+```typescript
+const run = await callTool('execute_job', { name: 'export', input }); // one more detached process per call, however many are running
+```
+
+**After:**
+
+```typescript
+const run = await callTool('execute_job', { name: 'export', input }); // past jobs.detached.maxRuns or maxRunsPerCaller: JOB_RUNNER_BUSY, no process
+```
+
+**Codemod available:** no

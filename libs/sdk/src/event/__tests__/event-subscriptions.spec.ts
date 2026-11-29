@@ -2,7 +2,11 @@ import { createMemoryStorage, getRuntimeContext } from '@frontmcp/utils';
 
 import { type EventEntry } from '../../common';
 import { eventsConfigSchema } from '../../common/metadata/event.metadata';
-import { StorageEventSubscriptionStore, type EventSubscriptionRecord } from '../subscription/event-subscription.store';
+import {
+  StorageEventSubscriptionStore,
+  subscriptionWithoutSecrets,
+  type EventSubscriptionRecord,
+} from '../subscription/event-subscription.store';
 import {
   deliveryStatusOf,
   EventSubscriptions,
@@ -318,7 +322,7 @@ describe('EventSubscriptions', () => {
       await subscriptions.expire('sub_0001');
 
       expect(ended).toHaveBeenCalledTimes(1);
-      expect(ended).toHaveBeenCalledWith({ record: expired, reason: 'expired' });
+      expect(ended).toHaveBeenCalledWith({ record: subscriptionWithoutSecrets(expired), reason: 'expired' });
       expect(calls).toEqual(['onUnsubscribe', 'ended:expired']);
     });
 

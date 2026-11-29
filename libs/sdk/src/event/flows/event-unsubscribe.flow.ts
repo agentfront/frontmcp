@@ -6,7 +6,10 @@ import { EventForbiddenError } from '../../errors';
 import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
 import { eventSubscriberOf, type EventSubscriberIdentity } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
-import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
+import {
+  subscriptionWithoutSecrets,
+  type EventSubscriptionWithoutSecrets,
+} from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
 
 const inputSchema = z.object({
@@ -22,8 +25,8 @@ const stateSchema = z.object({
   owner: z.any() as z.ZodType<EventSubscriberIdentity>,
   /** The id the request names, derived from the caller, the callback, the event and its arguments. */
   subscriptionId: z.string(),
-  /** The subscription this request removed, as it was stored; undefined when none matched, which succeeds too. */
-  removed: z.any() as z.ZodType<EventSubscriptionRecord | undefined>,
+  /** The subscription this request removed, without its signing secrets; undefined when none matched, which succeeds too. */
+  removed: z.any() as z.ZodType<EventSubscriptionWithoutSecrets | undefined>,
 });
 
 const plan = {
@@ -105,7 +108,7 @@ export default class EventUnsubscribeFlow extends FlowBase<typeof name> {
     this.subscriptions.sweepIfDue();
 
     const removed = await this.subscriptions.store.delete(identity.id);
-    this.state.set({ subscriptionId: identity.id, removed });
+    this.state.set({ subscriptionId: identity.id, removed: removed && subscriptionWithoutSecrets(removed) });
     if (!removed) return;
     await this.subscriptions.notifyUnsubscribed(removed, 'unsubscribed', authInfo);
     await this.subscriptions.notifyEnded({ record: removed, reason: 'unsubscribed' });

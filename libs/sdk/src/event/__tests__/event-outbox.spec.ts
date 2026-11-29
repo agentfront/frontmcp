@@ -244,7 +244,9 @@ describe('EventOutbox', () => {
       const finish: Array<(outcome: EventDeliveryOutcome) => void> = [];
       attempt.mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
 
-      for (let index = 0; index < 5; index++) await outbox.enqueue(delivery({ webhookId: `msg_${index}` }));
+      for (let index = 0; index < 5; index++) {
+        await outbox.enqueue(delivery({ webhookId: `msg_${index}`, subscriptionId: `sub_${index}` }));
+      }
       await advance(0);
       expect(attempt).toHaveBeenCalledTimes(2);
 
@@ -257,6 +259,44 @@ describe('EventOutbox', () => {
       for (const done of finish.splice(1)) done(delivered);
       await advance(0);
       expect(attempt).toHaveBeenCalledTimes(5);
+    });
+  });
+
+  describe('slots per subscriber', () => {
+    it('starts a delivery of another owner while one owner holds its share of the slots', async () => {
+      const narrow = { ...settings, concurrency: 2 };
+      const { outbox, attempt } = await newOutbox({ settings: narrow });
+      const finish: Array<(outcome: EventDeliveryOutcome) => void> = [];
+      attempt.mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
+
+      for (let index = 0; index < 4; index++) {
+        const slow = { webhookId: `msg_slow_${index}`, subscriptionId: `sub_slow_${index}` };
+        await outbox.enqueue(delivery({ ...slow, principalKey: 'principal:slow' }));
+      }
+      await outbox.enqueue(
+        delivery({ webhookId: 'msg_bob', subscriptionId: 'sub_bob', principalKey: 'principal:bob' }),
+      );
+      await advance(0);
+
+      expect(attempt.mock.calls.map(([record]) => record.principalKey)).toEqual(['principal:slow', 'principal:bob']);
+      for (const done of finish.splice(0)) done(delivered);
+      await advance(0);
+      expect(attempt).toHaveBeenCalledTimes(3);
+    });
+
+    it('takes concurrencyPerSubscriber, never more than concurrency', async () => {
+      const wide = { ...settings, concurrency: 3, concurrencyPerSubscriber: 2 };
+      const { outbox, attempt } = await newOutbox({ settings: wide });
+      attempt.mockImplementation(() => new Promise(() => undefined));
+
+      for (let index = 0; index < 4; index++) {
+        await outbox.enqueue(
+          delivery({ webhookId: `msg_${index}`, subscriptionId: `sub_${index}`, principalKey: 'principal:ada' }),
+        );
+      }
+      await advance(0);
+
+      expect(attempt).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -465,11 +505,13 @@ describe('EventOutbox', () => {
           finish[index](delivered);
         };
 
-        const queued = [0, 1, 2].map((index) => outbox.enqueue(delivery({ webhookId: `msg_${index}` })));
+        const queued = [0, 1, 2].map((index) =>
+          outbox.enqueue(delivery({ webhookId: `msg_${index}`, subscriptionId: `sub_${index}` })),
+        );
         await advance(0);
         finishAttempt(0);
         for (let hop = 0; hop < microtasksBeforeNewcomer; hop++) await Promise.resolve();
-        queued.push(outbox.enqueue(delivery({ webhookId: 'msg_newcomer' })));
+        queued.push(outbox.enqueue(delivery({ webhookId: 'msg_newcomer', subscriptionId: 'sub_newcomer' })));
         await advance(0);
 
         for (let index = 1; index < 4; index++) {

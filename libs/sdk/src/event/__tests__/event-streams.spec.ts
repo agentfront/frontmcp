@@ -14,6 +14,7 @@ function fakeStream(eventName: string, principalKey?: string) {
   const stream = {
     eventName,
     principalKey,
+    quotaKey: principalKey,
     offer: jest.fn().mockResolvedValue(undefined),
     onClose: (listener: () => void) => closeListeners.push(listener),
     close: jest.fn(() => closeListeners.splice(0).forEach((listener) => listener())),

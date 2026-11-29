@@ -289,7 +289,23 @@ describe('events:stream', () => {
       await limited.dispose();
     });
 
-    it('counts the anonymous readers of a public server as one owner', async () => {
+    it('gives each anonymous session of a public server its own share of streams', async () => {
+      const limited = await startScope({ events: { subscriptions: { maxPerPrincipal: 1 } } });
+      const sessionOf = (sessionId: string) => ({ surface: 'mcp', authInfo: { sessionId } });
+      const first = await openStream(limited, { ctx: sessionOf('anon-one') });
+
+      await expect(openStream(limited, { ctx: sessionOf('anon-one'), arguments: { status: 'two' } })).rejects.toThrow(
+        EventResourceExhaustedError,
+      );
+      const second = await openStream(limited, { ctx: sessionOf('anon-two'), arguments: { status: 'two' } });
+
+      expect(second.principalKey).toBeUndefined();
+      first.close();
+      second.close();
+      await limited.dispose();
+    });
+
+    it('counts the anonymous readers of a public server without a session as one owner', async () => {
       const limited = await startScope({ events: { subscriptions: { maxPerPrincipal: 1 } } });
       const anonymous = { surface: 'mcp' };
       const first = await openStream(limited, { ctx: anonymous });

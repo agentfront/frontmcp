@@ -27,6 +27,11 @@ import type EventRegistry from './event.registry';
 export interface EventReader {
   /** The owner's key; undefined for anonymous callers, who share one subscription per event and arguments. */
   principalKey: string | undefined;
+  /**
+   * Whose share of streams and poll leases the reader uses: an anonymous caller's session's; unset, the owner's
+   * (`principalKey`), and for an anonymous caller without a session one share with the others.
+   */
+  quotaKey?: string;
   subscriber: EventSubscriber;
 }
 
@@ -62,7 +67,9 @@ export function eventReaderOf(
   if (authOptions !== undefined && !isPublicMode(authOptions)) {
     throw new EventForbiddenError(codes, eventName, 'this server needs a signed-in caller');
   }
-  return { principalKey: undefined, subscriber: ANONYMOUS_SUBSCRIBER };
+  const { sessionId } = authInfo;
+  const quotaKey = typeof sessionId === 'string' && sessionId !== '' ? `session:${sessionId}` : undefined;
+  return { principalKey: undefined, ...(quotaKey && { quotaKey }), subscriber: ANONYMOUS_SUBSCRIBER };
 }
 
 /** Refuse a caller the event's `authorities` do not allow, with the arguments as the rule's input. */

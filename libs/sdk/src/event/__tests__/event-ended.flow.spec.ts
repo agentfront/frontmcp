@@ -6,11 +6,16 @@ import { generateStandardWebhookSecret } from '@frontmcp/utils';
 
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, event, Plugin, type EventSubscriptionRef, type FlowCtxOf } from '../../common';
+import { FrontMcpContextStorage } from '../../context';
 import { EventForbiddenError } from '../../errors';
 import { EventEndedHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import { type EventTerminationError } from '../subscription/event-subscription-termination';
-import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
+import {
+  subscriptionWithoutSecrets,
+  type EventSubscriptionRecord,
+  type EventSubscriptionWithoutSecrets,
+} from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
 
 const CALLBACK = 'https://hooks.example.com/mcp';
@@ -21,7 +26,7 @@ const ada = { sessionId: 'ada-session', user: { sub: 'ada', iss: 'https://auth.e
 const asAda = { authInfo: ada, surface: 'mcp' };
 
 interface SeenEnd {
-  record: EventSubscriptionRecord;
+  record: EventSubscriptionWithoutSecrets;
   subscription: EventSubscriptionRef;
   reason: string;
   termination?: EventTerminationError;
@@ -30,6 +35,8 @@ interface SeenEnd {
 /** What happened, in order: the event's `onUnsubscribe` and the plugin's `events:ended` hook. */
 const calls: string[] = [];
 const ends: SeenEnd[] = [];
+/** The session of the request context each `events:ended` hook ran in. */
+const endSessions: Array<string | undefined> = [];
 let hookFails = false;
 
 const onSubscribe = jest.fn((args: { status?: string }) => {
@@ -61,6 +68,7 @@ class SubscriptionEndsPlugin {
   recordEnd(ctx: FlowCtxOf<'events:ended'>) {
     const { record, subscription, reason } = ctx.state.required;
     calls.push(`ended:${reason}`);
+    endSessions.push(ctx.get(FrontMcpContextStorage).getStore()?.sessionId);
     ends.push({ record, subscription, reason, ...(ctx.state.termination && { termination: ctx.state.termination }) });
     if (hookFails) throw new Error('the audit log is down');
   }
@@ -135,6 +143,7 @@ describe('events:ended', () => {
   beforeEach(() => {
     calls.length = 0;
     ends.length = 0;
+    endSessions.length = 0;
     hookFails = false;
     jest.clearAllMocks();
   });
@@ -152,7 +161,7 @@ describe('events:ended', () => {
     expect(calls).toEqual(['onUnsubscribe:unsubscribed', 'ended:unsubscribed']);
     expect(ends).toEqual([
       {
-        record,
+        record: record && subscriptionWithoutSecrets(record),
         subscription: { id, name: 'order.created', mode: 'webhook', subscriber: record?.subscriber },
         reason: 'unsubscribed',
       },
@@ -181,6 +190,37 @@ describe('events:ended', () => {
     await subscriptions().store.delete(live.id);
   });
 
+  it('runs an end its owner did not ask for as a request of its own, not in the context of the request that found it', async () => {
+    const lapsed = await stored({ expiresAt: Date.now() - 1 });
+    const contexts = scope.providers.get(FrontMcpContextStorage);
+
+    await contexts.run({ sessionId: 'bob-session', scopeId: scope.id, authInfo: { sessionId: 'bob-session' } }, () =>
+      subscriptions().sweep(),
+    );
+
+    expect(ends.map((end) => [end.record.id, end.reason])).toEqual([[lapsed.id, 'expired']]);
+    expect(endSessions).toHaveLength(1);
+    expect(endSessions[0]).not.toBe('bob-session');
+  });
+
+  it('runs the end of an unsubscribe in the context of the owner who asked for it', async () => {
+    await subscribe('asked');
+
+    await unsubscribe('asked');
+
+    expect(endSessions).toEqual(['ada-session']);
+  });
+
+  it('hands its hooks the subscription without its signing secrets', async () => {
+    await subscribe('secret');
+
+    await unsubscribe('secret');
+
+    expect(ends).toHaveLength(1);
+    expect(JSON.stringify(ends[0])).not.toContain('whsec_');
+    expect(ends[0].record.delivery).toEqual({ mode: 'webhook', url: CALLBACK });
+  });
+
   it('runs with the termination error for a subscription whose owner is refused when checked again', async () => {
     const revoked = await stored({ eventName: 'note.shared', dialect: 'sketch', lastAuthorizedAt: 0 });
     noteAuthorize.mockRejectedValueOnce(new EventForbiddenError(EVENTS_SKETCH_ERROR_CODES, 'note.shared', 'revoked'));
@@ -192,7 +232,7 @@ describe('events:ended', () => {
     expect(calls).toEqual(['onUnsubscribe:terminated', 'ended:terminated']);
     expect(ends).toEqual([
       expect.objectContaining({
-        record: revoked,
+        record: subscriptionWithoutSecrets(revoked),
         reason: 'terminated',
         termination: {
           code: EVENTS_SKETCH_ERROR_CODES.forbidden,

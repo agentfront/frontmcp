@@ -35,12 +35,14 @@ export interface EventDeliveryRecord {
   leaseUntil: number;
   /** Set for a `terminated` envelope, whose subscription was removed before it is sent. */
   target?: EventDeliveryTarget;
+  /** The owner of the subscription, whose deliveries share `concurrencyPerSubscriber`; unset, the subscription's own. */
+  principalKey?: string;
 }
 
 /** What `enqueue` takes: the outbox adds the id, the attempt count, the times and the lease. */
 export type NewEventDelivery = Pick<
   EventDeliveryRecord,
-  'kind' | 'subscriptionId' | 'eventName' | 'body' | 'webhookId' | 'target'
+  'kind' | 'subscriptionId' | 'eventName' | 'body' | 'webhookId' | 'target' | 'principalKey'
 >;
 
 export type EventDeliveryOutcome =
@@ -103,8 +105,10 @@ export class EventOutbox {
   private readonly usesTimers: boolean;
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly inFlight = new Map<string, Promise<void>>();
-  private readonly waitingForSlot: Array<() => void> = [];
+  /** The attempts waiting for a slot, in the order they came, with the owner each one's slot counts for. */
+  private readonly waitingForSlot: Array<{ owner: string; start: () => void }> = [];
   private activeAttempts = 0;
+  private readonly activeByOwner = new Map<string, number>();
   private sweepTimer?: ReturnType<typeof setInterval>;
   private lastSweepAt = 0;
   private stopped = false;
@@ -229,19 +233,55 @@ export class EventOutbox {
     return attempt;
   }
 
-  /** Take a slot or wait to be handed one, make the attempt, then hand the slot to the next waiter or free it. */
+  /**
+   * Take a slot or wait to be handed one, make the attempt, then hand the slot on. One owner's deliveries hold at most
+   * `concurrencyPerSubscriber` slots, so a waiter of another owner is started before more of theirs.
+   */
   private async attemptWithinLimit(id: string): Promise<void> {
-    if (this.activeAttempts >= this.options.settings.concurrency) {
-      await new Promise<void>((resolve) => this.waitingForSlot.push(resolve));
-    } else {
-      this.activeAttempts += 1;
-    }
+    const stored = await this.read(id);
+    if (!stored) return;
+    const owner = stored.record.principalKey ?? `subscription:${stored.record.subscriptionId}`;
+    if (this.hasSlotFor(owner)) this.takeSlot(owner);
+    else await new Promise<void>((start) => this.waitingForSlot.push({ owner, start }));
     try {
       await this.attemptOnce(id);
     } finally {
-      const nextWaiter = this.waitingForSlot.shift();
-      if (nextWaiter) nextWaiter();
-      else this.activeAttempts -= 1;
+      this.freeSlot(owner);
+    }
+  }
+
+  private hasSlotFor(owner: string): boolean {
+    const { concurrency } = this.options.settings;
+    return this.activeAttempts < concurrency && (this.activeByOwner.get(owner) ?? 0) < this.slotsPerOwner();
+  }
+
+  /** `concurrencyPerSubscriber`, or a quarter of `concurrency`, and never more than `concurrency`. */
+  private slotsPerOwner(): number {
+    const { concurrency, concurrencyPerSubscriber } = this.options.settings;
+    return Math.min(concurrency, concurrencyPerSubscriber ?? Math.max(1, Math.ceil(concurrency / 4)));
+  }
+
+  private takeSlot(owner: string): void {
+    this.activeAttempts += 1;
+    this.activeByOwner.set(owner, (this.activeByOwner.get(owner) ?? 0) + 1);
+  }
+
+  /** Free an owner's slot, then start the waiters that fit, first come first served among the owners with room. */
+  private freeSlot(owner: string): void {
+    this.activeAttempts -= 1;
+    const held = (this.activeByOwner.get(owner) ?? 1) - 1;
+    if (held > 0) this.activeByOwner.set(owner, held);
+    else this.activeByOwner.delete(owner);
+    for (let index = 0; index < this.waitingForSlot.length; ) {
+      if (this.activeAttempts >= this.options.settings.concurrency) return;
+      const waiter = this.waitingForSlot[index];
+      if (!this.hasSlotFor(waiter.owner)) {
+        index += 1;
+        continue;
+      }
+      this.waitingForSlot.splice(index, 1);
+      this.takeSlot(waiter.owner);
+      waiter.start();
     }
   }
 

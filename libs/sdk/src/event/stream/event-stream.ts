@@ -111,6 +111,11 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     return this.options.reader.principalKey;
   }
 
+  /** Whose share of streams this one uses (see `EventReader.quotaKey`). */
+  get quotaKey(): string | undefined {
+    return this.options.reader.quotaKey ?? this.options.reader.principalKey;
+  }
+
   /** Whether the stream has ended. */
   get isClosed(): boolean {
     return this.closed;

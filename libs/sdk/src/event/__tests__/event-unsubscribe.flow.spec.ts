@@ -8,7 +8,10 @@ import { App, event, Plugin, type FlowCtxOf } from '../../common';
 import { EventForbiddenError } from '../../errors';
 import { EventUnsubscribeHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
-import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
+import {
+  subscriptionWithoutSecrets,
+  type EventSubscriptionWithoutSecrets,
+} from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
 
 const CALLBACK = 'https://hooks.example.com/mcp';
@@ -22,7 +25,7 @@ const asBob = { authInfo: bob, surface: 'mcp' };
 
 const onUnsubscribe = jest.fn();
 const removals = jest.fn();
-const removedStates = jest.fn<void, [{ subscriptionId?: string; removed?: EventSubscriptionRecord }]>();
+const removedStates = jest.fn<void, [{ subscriptionId?: string; removed?: EventSubscriptionWithoutSecrets }]>();
 
 const orderCreated = event({
   name: 'order.created',
@@ -168,14 +171,18 @@ describe('events:unsubscribe', () => {
     expect(removals).toHaveBeenCalledWith('order.created');
   });
 
-  it('puts the removed subscription in the state, for the hooks after removeSubscription', async () => {
+  it('puts the removed subscription in the state without its signing secrets, for the hooks after removeSubscription', async () => {
     const id = await subscribe({ arguments: { status: 'audited' } });
     const stored = await subscriptions().store.get(id);
 
     await unsubscribe({ arguments: { status: 'audited' } });
 
     expect(removedStates).toHaveBeenCalledTimes(1);
-    expect(removedStates).toHaveBeenCalledWith({ subscriptionId: id, removed: stored });
+    expect(removedStates).toHaveBeenCalledWith({
+      subscriptionId: id,
+      removed: stored && subscriptionWithoutSecrets(stored),
+    });
+    expect(JSON.stringify(removedStates.mock.calls[0][0])).not.toContain('whsec_');
   });
 
   it('names the subscription the request asked for, and nothing removed, when none matched', async () => {

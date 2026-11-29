@@ -71,6 +71,22 @@ export interface EventSubscriptionRecord {
   replay?: EventReplayState;
 }
 
+/** A stored subscription as flow hooks get it: its webhook delivery without the secrets its deliveries are signed with. */
+export type EventSubscriptionWithoutSecrets = Omit<EventSubscriptionRecord, 'delivery'> & {
+  delivery: Omit<EventWebhookDelivery, 'secret' | 'previousSecret' | 'previousSecretUntil'>;
+};
+
+/** The subscription without its signing secrets, current and replaced. */
+export function subscriptionWithoutSecrets(record: EventSubscriptionWithoutSecrets): EventSubscriptionWithoutSecrets {
+  const {
+    secret: _secret,
+    previousSecret: _previous,
+    previousSecretUntil: _until,
+    ...delivery
+  } = record.delivery as Partial<EventWebhookDelivery> & EventSubscriptionWithoutSecrets['delivery'];
+  return { ...record, delivery };
+}
+
 /** What `update` may change; identity and lifetime change through `upsert` alone. */
 export type EventSubscriptionChanges = Partial<
   Pick<
