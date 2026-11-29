@@ -196,6 +196,11 @@ describe('Remember Tools', () => {
         expect(result.success).toBe(true);
       });
 
+      it('should reject a pattern longer than 200 characters', () => {
+        expect(listMemoriesSchema.safeParse({ pattern: 'a'.repeat(200) }).success).toBe(true);
+        expect(listMemoriesSchema.safeParse({ pattern: 'a'.repeat(201) }).success).toBe(false);
+      });
+
       it('should accept valid limit', () => {
         const result = listMemoriesSchema.safeParse({ limit: 25 });
         expect(result.success).toBe(true);
