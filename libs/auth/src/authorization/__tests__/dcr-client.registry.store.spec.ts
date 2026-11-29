@@ -121,9 +121,15 @@ describe('DcrClientRegistry — clients kept in the token storage', () => {
     expect(await storage.ttl('oauth:client:a')).toBeGreaterThan(590);
   });
 
-  it('defaults the lifetime to a refresh token lifetime (30 days)', async () => {
+  it('keeps a registration no token was issued to for an hour, and for a refresh token lifetime after a grant', async () => {
     const storage = await memoryStorage();
-    await registerAndPersist(registryOn(storage), dynamicClient('c1'));
+    const registry = registryOn(storage);
+    await registerAndPersist(registry, dynamicClient('c1'));
+    expect(await storage.ttl('oauth:client:c1')).toBeLessThanOrEqual(3600);
+    expect(await storage.ttl('oauth:client:c1')).toBeGreaterThan(3590);
+
+    await registry.touch('c1');
+
     expect(await storage.ttl('oauth:client:c1')).toBeGreaterThan(30 * 24 * 3600 - 10);
   });
 
@@ -175,9 +181,9 @@ describe('DcrClientRegistry — clients kept in the token storage', () => {
     expect(registry.get('c1')).toEqual(dynamicClient('c1'));
   });
 
-  it('does not count clients read from the store toward the dynamic-client cap', async () => {
+  it('does not count clients read from the store toward the dynamic-client cap in memory', async () => {
     const storage = await memoryStorage();
-    const first = registryOn(storage, { maxDynamicClients: 2 });
+    const first = registryOn(storage, { maxDynamicClients: 4 });
     await registerAndPersist(first, dynamicClient('a'));
     await registerAndPersist(first, dynamicClient('b'));
 
@@ -187,7 +193,28 @@ describe('DcrClientRegistry — clients kept in the token storage', () => {
 
     expect(restarted.register(dynamicClient('c'))).toBe(true);
     expect(restarted.register(dynamicClient('d'))).toBe(true);
-    expect(restarted.register(dynamicClient('e'))).toBe(false);
+    expect(['a', 'b', 'c', 'd'].filter((id) => restarted.has(id))).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('takes at most the cap of registrations an hour into a storage that several processes share', async () => {
+    const storage = await memoryStorage();
+    const first = registryOn(storage, { maxDynamicClients: 2 });
+    const second = registryOn(storage, { maxDynamicClients: 2 });
+    await registerAndPersist(first, dynamicClient('a'));
+    await registerAndPersist(first, dynamicClient('b'));
+
+    expect(second.register(dynamicClient('c'))).toBe(true);
+    expect(await second.persist(dynamicClient('c'))).toBe(false);
+    expect(second.has('c')).toBe(false);
+    expect(await storage.exists('oauth:client:c')).toBe(false);
+
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 60 * 60 * 1000);
+    try {
+      expect(second.register(dynamicClient('d'))).toBe(true);
+      expect(await second.persist(dynamicClient('d'))).toBe(true);
+    } finally {
+      jest.restoreAllMocks();
+    }
   });
 
   it('holds at most the cap of clients read from the store, and reads a dropped one again', async () => {
@@ -200,5 +227,48 @@ describe('DcrClientRegistry — clients kept in the token storage', () => {
 
     expect(['a', 'b', 'c'].filter((id) => restarted.has(id))).toEqual(['b', 'c']);
     expect(await restarted.load('a')).toEqual(dynamicClient('a'));
+  });
+
+  describe('a stored client is held to the registration rules', () => {
+    async function storedRow(
+      row: Record<string, unknown>,
+      config: ConstructorParameters<typeof DcrClientRegistry>[0] = {},
+    ) {
+      const storage = await memoryStorage();
+      const { dev: _dev, ...stored } = dynamicClient('c1');
+      await storage.set('oauth:client:c1', JSON.stringify({ ...stored, ...row }));
+      return registryOn(storage, config).load('c1');
+    }
+
+    it('loads a stored client that /oauth/register accepts', async () => {
+      expect(await storedRow({})).toEqual(dynamicClient('c1'));
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['a redirect URI that is not loopback', { redirect_uris: ['https://elsewhere.example/cb'] }],
+      ['redirect_uris that is not a list', { redirect_uris: REDIRECT }],
+      ['no redirect URI', { redirect_uris: [] }],
+      ['a client_name over 256 characters', { client_name: 'A'.repeat(257) }],
+      ['a scope over 1024 characters', { scope: 'a'.repeat(1025) }],
+      ['an auth method the server does not support', { token_endpoint_auth_method: 'private_key_jwt' }],
+      ['no authorization_code grant', { grant_types: ['refresh_token'] }],
+      ['no created_at', { created_at: undefined }],
+    ])('finds no client for a stored row with %s', async (_label, row) => {
+      expect(await storedRow(row)).toBeUndefined();
+    });
+
+    it('applies the redirect allowlist when one is configured', async () => {
+      const allowlist = { allowedRedirectUris: ['https://*.desk.example.com/cb'] };
+
+      expect(await storedRow({ redirect_uris: ['https://app.desk.example.com/cb'] }, allowlist)).toBeDefined();
+      expect(await storedRow({}, allowlist)).toBeUndefined();
+    });
+
+    it('finds no client for a row that is not JSON', async () => {
+      const storage = await memoryStorage();
+      await storage.set('oauth:client:c1', 'not json');
+
+      expect(await registryOn(storage).load('c1')).toBeUndefined();
+    });
   });
 });

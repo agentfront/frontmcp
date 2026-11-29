@@ -1,7 +1,9 @@
 /**
  * `POST /oauth/register` answers client metadata that fails validation as RFC 7591 §3.2.2 says: 400 with
  * `invalid_client_metadata`, or `invalid_redirect_uri` when a redirect URI it lists is refused. It answered
- * 500 `server_misconfigured` (CONFIG_INVALID), as if the server's own configuration were invalid.
+ * 500 `server_misconfigured` (CONFIG_INVALID), as if the server's own configuration were invalid. Since 1.14 a
+ * registration is bounded: at most 10 redirect URIs of 2048 characters, a 256-character `client_name` and a
+ * 1024-character `scope`.
  *
  * Driven over the fetch handler: the flow answers by itself, so every host serves the same response.
  */
@@ -68,6 +70,30 @@ describe('POST /oauth/register', () => {
       'invalid_client_metadata',
       'grant_types',
     ],
+    [
+      'more than 10 redirect URIs',
+      { redirect_uris: Array.from({ length: 11 }, (_, index) => `${REDIRECT_URI}/${index}`) },
+      'invalid_client_metadata',
+      'redirect_uris',
+    ],
+    [
+      'a redirect URI over 2048 characters',
+      { redirect_uris: [`${REDIRECT_URI}/${'a'.repeat(2048)}`] },
+      'invalid_redirect_uri',
+      'redirect_uris.0',
+    ],
+    [
+      'a client_name over 256 characters',
+      { redirect_uris: [REDIRECT_URI], client_name: 'A'.repeat(257) },
+      'invalid_client_metadata',
+      'client_name',
+    ],
+    [
+      'a scope over 1024 characters',
+      { redirect_uris: [REDIRECT_URI], scope: 'a'.repeat(1025) },
+      'invalid_client_metadata',
+      'scope',
+    ],
   ])('answers 400 to %s, naming the field', async (_label, metadata, error, field) => {
     const response = await register(registrationOpen, metadata);
 
@@ -81,6 +107,22 @@ describe('POST /oauth/register', () => {
     const response = await register(registrationOpen, { redirect_uris: [REDIRECT_URI] });
 
     expect(response.status).toBe(201);
+  });
+
+  it('registers a client at the size bounds, and drops the metadata fields it does not know', async () => {
+    const metadata = {
+      redirect_uris: Array.from({ length: 10 }, (_, index) => `${REDIRECT_URI}/${index}`),
+      client_name: 'A'.repeat(256),
+      scope: 'a'.repeat(1024),
+      software_statement_extra: 'kept nowhere',
+    };
+
+    const response = await register(registrationOpen, metadata);
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(201);
+    expect(body).toMatchObject({ client_name: metadata.client_name, scope: metadata.scope });
+    expect(body['software_statement_extra']).toBeUndefined();
   });
 
   it('answers 404 to invalid metadata when registration is disabled', async () => {

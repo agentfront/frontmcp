@@ -60,6 +60,7 @@ export {
 
 // Local-AS Dynamic Client Registration registry (#462)
 export { DcrClientRegistry } from './dcr-client.registry';
+export { clientRegistrationSchema, storedClientSchema, CLIENT_METADATA_LIMITS } from './dcr-client.metadata';
 export type {
   RegisteredClient,
   PreRegisteredClientInput,

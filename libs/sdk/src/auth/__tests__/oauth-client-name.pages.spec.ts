@@ -414,7 +414,7 @@ describe('a client_name sent to /oauth/register is shown as text only (#1505)', 
 
   it('is cut for display, while the registration keeps what the client sent', async () => {
     const server = await renderServer();
-    const longName = `Desk ${'companion '.repeat(40)}`.trim();
+    const longName = `Desk ${'companion '.repeat(20)}`.trim();
     const registration = await register(server, longName);
 
     await openSignIn(server, String(registration['client_id']));

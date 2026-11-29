@@ -24,6 +24,8 @@ import {
 } from '@frontmcp/utils';
 
 import { REFRESH_TOKEN_TTL_MS } from '../session/authorization.store';
+import { isLoopbackRedirectUri } from '../utils/redirect-uri.utils';
+import { storedClientSchema } from './dcr-client.metadata';
 
 /** A registered OAuth client record held by the local AS. */
 export interface RegisteredClient {
@@ -76,24 +78,25 @@ export interface DcrRegistryConfig {
   initialAccessToken?: string;
   clients?: PreRegisteredClientInput[];
   /**
-   * Maximum number of DYNAMICALLY-registered (DCR) clients kept in memory.
-   * Once the cap is reached, further dynamic registrations are REJECTED (rather
-   * than evicting an existing client), so every already-registered client —
-   * including confidential ones — is preserved. Pre-registered / declarative
-   * clients never count toward this cap and are never rejected. Defaults to
-   * 1000. Guards against unbounded growth from unauthenticated DCR.
+   * Bound on DYNAMICALLY-registered (DCR) clients. Defaults to 1000. Pre-registered / declarative clients never count.
    *
-   * It counts the clients this process registered. Clients read from the token
-   * storage (registered before a restart or on another instance) do not count;
-   * this process keeps at most this many of them in memory, and reads the store
-   * again for one it dropped.
+   * A process keeps at most this many of them in memory. Once full, a registration no token was issued to for an
+   * hour makes way for a new one; with a token storage, so does the least recently used client, which is read back
+   * from the storage when it is needed. A registration that finds no room is refused. Clients read from the token
+   * storage are held apart, at most this many too.
+   *
+   * With a token storage, the instances on it accept at most this many registrations an hour between them, and a
+   * registration no token was issued to is kept there for an hour.
    */
   maxDynamicClients?: number;
 }
 
 /** How the token storage keeps clients registered through DCR (#1478). */
 export interface DcrClientStoreOptions {
-  /** Seconds a client is kept after its registration or its last token grant. Defaults to a refresh token's lifetime. */
+  /**
+   * Seconds a client is kept after its last token grant. Defaults to a refresh token's lifetime. One no token was
+   * issued to is kept for an hour at most.
+   */
   ttlSeconds?: number;
   /** Told when the store cannot be read or written; the client is then known to this process only. */
   onError?: (operation: 'read' | 'write', error: unknown) => void;
@@ -105,7 +108,13 @@ type StoredClient = Omit<RegisteredClient, 'client_secret' | 'dev' | 'preRegiste
 /** Default cap on dynamically-registered clients when not configured. */
 const DEFAULT_MAX_DYNAMIC_CLIENTS = 1000;
 
+/** How long a dynamic registration no token was issued to is kept: in the token storage, and in memory once full. */
+const UNUSED_REGISTRATION_TTL_MS = 60 * 60 * 1000;
+
 const storedClientKey = (clientId: string) => `oauth:client:${clientId}`;
+
+/** The token storage counts the registrations of each hour under this key. */
+const registrationCountKey = (hour: number) => `oauth:client-registrations:${hour}`;
 
 function toStoredClient(client: RegisteredClient): StoredClient {
   return {
@@ -255,10 +264,14 @@ function secretDigest(client: RegisteredClient): Uint8Array | undefined {
  * mutated by `POST /oauth/register` at runtime.
  */
 export class DcrClientRegistry {
+  /** Pre-registered clients, and the dynamic ones registered here, least recently used first. */
   private readonly clients = new Map<string, RegisteredClient>();
+  /** The dynamic clients in {@link clients} a token was issued to. */
+  private readonly grantedClients = new Set<string>();
   /** Clients read from the token storage, oldest first, at most the dynamic-client cap. */
   private readonly storedClients = new Map<string, RegisteredClient>();
   private store?: {
+    adapter: StorageAdapter;
     storage: TypedStorage<StoredClient>;
     ttlSeconds: number;
     onError?: DcrClientStoreOptions['onError'];
@@ -298,6 +311,7 @@ export class DcrClientRegistry {
    */
   useStore(storage: StorageAdapter, options: DcrClientStoreOptions = {}): void {
     this.store = {
+      adapter: storage,
       storage: new TypedStorage<StoredClient>(storage),
       ttlSeconds: options.ttlSeconds ?? Math.floor(REFRESH_TOKEN_TTL_MS / 1000),
       onError: options.onError,
@@ -311,7 +325,8 @@ export class DcrClientRegistry {
 
   /**
    * {@link get}, reading the token storage when this process does not know the client: one registered before a
-   * restart or on another instance. A store that cannot be read finds no client.
+   * restart or on another instance. A store that cannot be read finds no client, and so does a stored client that
+   * `/oauth/register` would not accept now: one of another shape or size, or with a redirect URI it refuses.
    */
   async load(clientId: string): Promise<RegisteredClient | undefined> {
     const known = this.get(clientId);
@@ -323,8 +338,11 @@ export class DcrClientRegistry {
       this.store.onError?.('read', error);
       return undefined;
     }
-    if (stored?.client_id !== clientId) return undefined;
-    const client: RegisteredClient = { ...stored, dev: true };
+    const parsed = storedClientSchema.safeParse(stored);
+    if (!parsed.success || parsed.data.client_id !== clientId || !this.followsRegistrationRules(parsed.data)) {
+      return undefined;
+    }
+    const client: RegisteredClient = { ...parsed.data, dev: true };
     if (this.storedClients.size >= this.dynamicClientCap()) {
       const oldest = this.storedClients.keys().next().value;
       if (oldest !== undefined) this.storedClients.delete(oldest);
@@ -333,16 +351,48 @@ export class DcrClientRegistry {
     return client;
   }
 
-  /** Keep a client this process registered in the token storage. A write that fails leaves it known to this process only. */
-  async persist(client: RegisteredClient): Promise<void> {
-    if (!this.store || !isDynamicClient(client)) return;
+  /**
+   * Keep a client this process registered in the token storage, for an hour until a token is issued to it. False,
+   * and the client is dropped, when the storage already took as many registrations this hour as the cap allows. A
+   * write that fails leaves it known to this process only.
+   */
+  async persist(client: RegisteredClient): Promise<boolean> {
+    if (!this.store || !isDynamicClient(client)) return true;
+    let counted = true;
     try {
-      await this.store.storage.set(storedClientKey(client.client_id), toStoredClient(client), {
-        ttlSeconds: this.store.ttlSeconds,
-      });
+      counted = await this.countRegistration();
     } catch (error) {
       this.store.onError?.('write', error);
     }
+    if (!counted) {
+      this.forget(client.client_id);
+      return false;
+    }
+    await this.write(client, Math.min(this.store.ttlSeconds, UNUSED_REGISTRATION_TTL_MS / 1000));
+    return true;
+  }
+
+  /** Count a registration in the token storage: false when this hour's and the last hour's reach the cap. */
+  private async countRegistration(): Promise<boolean> {
+    const adapter = this.store!.adapter;
+    const hour = Math.floor(Date.now() / UNUSED_REGISTRATION_TTL_MS);
+    const counted = await adapter.incr(registrationCountKey(hour));
+    await adapter.expire(registrationCountKey(hour), (2 * UNUSED_REGISTRATION_TTL_MS) / 1000);
+    const previous = Number(await adapter.get(registrationCountKey(hour - 1))) || 0;
+    return counted + previous <= this.dynamicClientCap();
+  }
+
+  private async write(client: RegisteredClient, ttlSeconds: number): Promise<void> {
+    try {
+      await this.store!.storage.set(storedClientKey(client.client_id), toStoredClient(client), { ttlSeconds });
+    } catch (error) {
+      this.store!.onError?.('write', error);
+    }
+  }
+
+  private forget(clientId: string): void {
+    this.clients.delete(clientId);
+    this.grantedClients.delete(clientId);
   }
 
   /**
@@ -351,6 +401,12 @@ export class DcrClientRegistry {
    * runs, and its refresh token still gets a whole lifetime.
    */
   async touch(clientId: string): Promise<void> {
+    const registered = this.clients.get(clientId);
+    if (registered && isDynamicClient(registered)) {
+      this.clients.delete(clientId);
+      this.clients.set(clientId, registered);
+      this.grantedClients.add(clientId);
+    }
     if (!this.store) return;
     const client = this.get(clientId);
     if (client && !isDynamicClient(client)) return;
@@ -362,7 +418,7 @@ export class DcrClientRegistry {
       return;
     }
     const known = this.get(clientId) ?? client;
-    if (!extended && known) await this.persist(known);
+    if (!extended && known) await this.write(known, this.store.ttlSeconds);
   }
 
   /**
@@ -410,27 +466,42 @@ export class DcrClientRegistry {
    * Add a dynamically-registered client (called by the register flow).
    *
    * @returns `true` if the client was registered, `false` if the dynamic-client
-   * capacity is already reached.
+   * capacity is reached and no client makes way (see `maxDynamicClients`).
    *
-   * SECURITY: `POST /oauth/register` may be unauthenticated (no
-   * `initialAccessToken`); without a bound an attacker can register unlimited
-   * clients and exhaust memory. Once the cap is reached we REJECT new dynamic
-   * registrations rather than evicting an existing one — this preserves every
-   * already-registered client (including confidential ones with a
-   * `client_secret`), which eviction would have silently invalidated. The
-   * register flow surfaces `false` as a `temporarily_unavailable` error.
-   * Pre-registered / declarative clients are exempt and never count toward the
-   * cap.
+   * `POST /oauth/register` may be open to anyone, so the clients it adds are
+   * bounded. A client a token was issued to is dropped only where the token
+   * storage keeps it, so a registered client (including a confidential one with
+   * a `client_secret`) is never lost. The register flow surfaces `false` as a
+   * `temporarily_unavailable` error. Pre-registered / declarative clients are
+   * exempt and never count toward the cap.
    */
   register(client: RegisteredClient): boolean {
-    const cap = this.dynamicClientCap();
-    const dynamicCount = this.countDynamicClients();
     // Re-registering an existing dynamic client id is an update, not growth.
     const isNew = !this.clients.has(client.client_id);
-    if (isNew && dynamicCount >= cap) {
+    if (isNew && this.countDynamicClients() >= this.dynamicClientCap() && !this.makeRoom()) {
       return false;
     }
     this.clients.set(client.client_id, client);
+    return true;
+  }
+
+  /**
+   * Drop one dynamic client to make room for another: the oldest no token was issued to for an hour, else, with a
+   * token storage, the least recently used one, which {@link load} reads back from there.
+   */
+  private makeRoom(): boolean {
+    const unusedBefore = Date.now() - UNUSED_REGISTRATION_TTL_MS;
+    let leastRecentlyUsed: string | undefined;
+    for (const [clientId, client] of this.clients) {
+      if (!isDynamicClient(client)) continue;
+      if (!this.grantedClients.has(clientId) && client.created_at * 1000 <= unusedBefore) {
+        this.forget(clientId);
+        return true;
+      }
+      leastRecentlyUsed ??= clientId;
+    }
+    if (!this.store || leastRecentlyUsed === undefined) return false;
+    this.forget(leastRecentlyUsed);
     return true;
   }
 
@@ -448,6 +519,22 @@ export class DcrClientRegistry {
     let n = 0;
     for (const c of this.clients.values()) if (isDynamicClient(c)) n++;
     return n;
+  }
+
+  /** Whether `/oauth/register` accepts `redirectUri`: one on the allowlist when one is configured, else a loopback one. */
+  isRegistrableRedirectUri(redirectUri: string): boolean {
+    return this.hasRedirectAllowlist() ? this.isRedirectUriAllowed(redirectUri) : isLoopbackRedirectUri(redirectUri);
+  }
+
+  /** Whether a stored client is one `/oauth/register` accepts now: the grant, response type and redirect URIs. */
+  private followsRegistrationRules(
+    client: Pick<RegisteredClient, 'grant_types' | 'response_types' | 'redirect_uris'>,
+  ): boolean {
+    return (
+      client.grant_types.includes('authorization_code') &&
+      client.response_types.includes('code') &&
+      client.redirect_uris.every((uri) => this.isRegistrableRedirectUri(uri))
+    );
   }
 
   /** Whether a redirect_uri allowlist is configured. */
