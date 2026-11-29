@@ -21,6 +21,7 @@
 import { MCP_20260728_META, PROTOCOL_2026_07_28, type Implementation } from '@frontmcp/protocol';
 
 import { listAllPages } from '../../../common/utils/list-all-pages.utils';
+import { fetchWithinOrigin, isRedirect } from '../../../utils/same-origin-fetch.utils';
 import { encodeHeaderValue } from '../header-codec';
 import { NAME_FROM_PARAMS_NAME, NAME_FROM_PARAMS_URI } from '../protocol-20260728.constants';
 import { TASKS_EXTENSION_ID, TERMINAL_TASK_STATUSES } from '../tasks-extension';
@@ -334,12 +335,11 @@ export class McpStatelessClient {
     const { body, headers } = this.buildRequest('subscriptions/listen', { notifications }, id);
     const controller = new AbortController();
 
-    const response = await this.fetchImpl(this.options.url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
+    const response = await fetchWithinOrigin(
+      this.options.url,
+      { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal },
+      this.fetchImpl,
+    );
 
     if (!response.ok || !response.body) {
       throw new McpStatelessError(-32603, `subscriptions/listen failed with HTTP ${response.status}`);
@@ -396,12 +396,11 @@ export class McpStatelessClient {
 
     let payload: JsonRpcResponse;
     try {
-      const response = await this.fetchImpl(this.options.url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
+      const response = await fetchWithinOrigin(
+        this.options.url,
+        { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal },
+        this.fetchImpl,
+      );
 
       if (!response.ok) throw await this.httpError(response);
       payload = await this.readResponse(response);
@@ -476,6 +475,15 @@ export class McpStatelessClient {
       rpcError = undefined;
     }
     const http = { status: response.status, retryAfterMs: retryAfterMsOf(response.headers.get('retry-after')) };
+    if (isRedirect(response)) {
+      const location = response.headers.get('location');
+      return new McpStatelessError(
+        -32603,
+        `HTTP ${response.status}: the server redirects${location ? ` to ${location}` : ''}, which is not followed (only a 307 or 308 within ${new URL(this.options.url).origin} is); set the remote's url to the address it redirects to`,
+        undefined,
+        http,
+      );
+    }
     return rpcError
       ? new McpStatelessError(rpcError.code, rpcError.message, rpcError.data, http)
       : new McpStatelessError(-32603, `HTTP ${response.status}${text ? `: ${text}` : ''}`, undefined, http);

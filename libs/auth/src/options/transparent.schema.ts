@@ -27,8 +27,8 @@ export const transparentAuthOptionsSchema = z.object({
   expectedAudience: z.union([z.string(), z.array(z.string())]).optional(),
 
   /**
-   * Require an `aud` claim (reject audience-less tokens). Defaults to `false`
-   * for IdP compatibility; set `true` to reject tokens with no audience.
+   * Require an `aud` claim. Defaults to `true`: a token with no audience is refused. Set `false` for an
+   * identity provider that issues tokens without one.
    */
   requireAudience: z.boolean().optional(),
 

@@ -506,6 +506,7 @@ describe('events:publish-http with bearer credentials', () => {
         mode: 'transparent',
         provider: issuer.issuer,
         providerConfig: { jwks: issuer.jwks },
+        requireAudience: false,
         allowAnonymous,
       } as never,
       authorities: { claimsMapping: { roles: 'roles' }, profiles: { admin: { roles: { any: ['admin'] } } } },
@@ -566,6 +567,7 @@ describe('events:publish-http with bearer credentials', () => {
         mode: 'transparent',
         provider: issuer.issuer,
         providerConfig: { jwks: issuer.jwks },
+        requireAudience: false,
         requiredScopes: ['events:publish'],
       } as never,
     });

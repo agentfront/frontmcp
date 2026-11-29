@@ -48,6 +48,7 @@ export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
 
     await this.registerAuthFlows(scope);
     this.warnWithoutConfiguredAudience(scope);
+    this.describeAudienceRequirement(scope);
     if (this.options.resourceMetadata?.clientId === true && !this.options.clientId) {
       scope.logger.warn(
         'auth.resourceMetadata.clientId is true but auth.clientId is not set, so the protected resource metadata ' +
@@ -67,6 +68,23 @@ export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
         'auth.expectedAudience to the audience your identity provider puts in tokens (or set FRONTMCP_PUBLIC_URL, ' +
         'or list the server host in security.dnsRebindingProtection.allowedHosts or FRONTMCP_ALLOWED_HOSTS).',
     );
+  }
+
+  /** Say at startup whether a token with no `aud` claim is refused, and how to change that. */
+  private describeAudienceRequirement(scope: ScopeEntry): void {
+    if (this.options.requireAudience === false) {
+      scope.logger.warn(
+        'auth.requireAudience is false, so a provider token that carries no aud claim is accepted, whichever service ' +
+          'it was issued for. Remove it once your identity provider puts an aud claim in its tokens.',
+      );
+      return;
+    }
+    if (this.options.requireAudience === undefined) {
+      scope.logger.info(
+        'Transparent auth refuses provider tokens that carry no aud claim. If your identity provider issues tokens ' +
+          'without one, set auth.requireAudience: false to accept them.',
+      );
+    }
   }
 
   private unconfiguredAudienceBehaviour(): string {

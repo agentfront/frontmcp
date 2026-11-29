@@ -135,6 +135,7 @@ Key local-mode options:
 - `anonymousScopes` (default `['anonymous']`) -- scopes assigned to anonymous sessions (used when `allowDefaultPublic` lets an unauthenticated request through).
 - `allowDefaultPublic` (default `false`) -- when `true`, requests without a token are allowed through as anonymous instead of being rejected with a 401. Keep `false` to require auth on every request.
 - `expectedAudience` -- the `aud` claim value tokens must carry. Also valid in local/remote mode (not just transparent); set it when FrontMCP must reject tokens minted for a different audience.
+- `requireAudience` (transparent, default `true`) -- refuse a provider token that carries no `aud` claim. Set `false` for an identity provider that issues tokens without one; such tokens are then accepted, whichever service they were issued for, and the server warns at startup. Up to 1.13 the default was `false`.
 
 ### Multi-provider orchestration (`providers` + `federatedAuth`)
 

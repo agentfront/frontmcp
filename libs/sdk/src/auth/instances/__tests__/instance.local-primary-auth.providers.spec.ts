@@ -375,6 +375,36 @@ describe('LocalPrimaryAuth — exchangeProviderCode upstream validation', () => 
     expect('error' in result).toBe(false);
     expect((result as { access_token: string }).access_token).toBe('gho_abc');
   });
+
+  it('sends the code exchange and the refresh to the token endpoint without following a redirect', async () => {
+    const auth = await authWithGithub();
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ access_token: 'gho_abc', token_type: 'Bearer' }),
+    });
+    global.fetch = fetchMock as never;
+
+    await auth.exchangeProviderCode('github', 'code-123');
+    await auth.refreshProviderToken('github', 'refresh-1');
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [url, init] of fetchMock.mock.calls) {
+      expect(url).toBe('https://gh.example.com/token');
+      expect(init).toEqual(expect.objectContaining({ method: 'POST', redirect: 'error' }));
+    }
+  });
+
+  it('answers a provider error when the token endpoint redirects', async () => {
+    const auth = await authWithGithub();
+    global.fetch = jest.fn().mockRejectedValue(new TypeError('fetch failed: unexpected redirect')) as never;
+
+    const exchanged = await auth.exchangeProviderCode('github', 'code-123');
+    const refreshed = await auth.refreshProviderToken('github', 'refresh-1');
+
+    expect((exchanged as { error: string }).error).toBe('provider_error');
+    expect((refreshed as { error: string }).error).toBe('provider_error');
+  });
 });
 
 describe('LocalPrimaryAuth — provider token renewals in flight', () => {

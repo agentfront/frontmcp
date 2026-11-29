@@ -99,6 +99,7 @@ describe('@Agent({ authorities })', () => {
         mode: 'transparent',
         provider: issuer.issuer,
         providerConfig: { jwks: issuer.jwks },
+        requireAudience: false,
         allowAnonymous: true,
       },
       authorities: {
@@ -160,7 +161,12 @@ describe('authorities on a tool of an @Agent', () => {
     server = await createTestFetchServer({
       info: { name: 'agent-tool-authorities', version: '1.0.0' },
       apps: [DeskApp],
-      auth: { mode: 'transparent', provider: issuer.issuer, providerConfig: { jwks: issuer.jwks } },
+      auth: {
+        mode: 'transparent',
+        provider: issuer.issuer,
+        providerConfig: { jwks: issuer.jwks },
+        requireAudience: false,
+      },
       authorities: {
         claimsMapping: { roles: 'roles' },
         profiles: { admin: { roles: { any: ['admin'] } } },

@@ -144,7 +144,7 @@ describe.each([
     handler = await FrontMcpInstance.createFetchHandler({
       info: { name: 'approval-stateless-session', version: '1.0.0' },
       apps: [opsApp([ApprovalPlugin.init({ storageInstance: storage })])],
-      auth: { mode: 'transparent', provider: ISSUER, providerConfig: { jwks: issuer.jwks } },
+      auth: { mode: 'transparent', provider: ISSUER, providerConfig: { jwks: issuer.jwks }, requireAudience: false },
       logging: { level: LogLevel.Off },
     });
   });

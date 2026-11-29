@@ -198,7 +198,12 @@ describe('skills HTTP endpoints on a transparent-auth server (default auth "inhe
     server = await createTestFetchServer({
       info: { name: 'skills-http-auth-transparent', version: '1.0.0' },
       apps: [DeskApp],
-      auth: { mode: 'transparent', provider: issuer.issuer, providerConfig: { jwks: issuer.jwks } },
+      auth: {
+        mode: 'transparent',
+        provider: issuer.issuer,
+        providerConfig: { jwks: issuer.jwks },
+        requireAudience: false,
+      },
       authorities,
       skillsConfig: { enabled: true },
     });

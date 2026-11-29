@@ -61,6 +61,7 @@ describe('auth context under MCP 2026-07-28 with transparent auth', () => {
         mode: 'transparent',
         provider: issuer.issuer,
         providerConfig: { jwks: issuer.jwks },
+        requireAudience: false,
         allowAnonymous: true,
       },
       authorities: {

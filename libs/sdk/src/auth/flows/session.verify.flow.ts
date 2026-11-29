@@ -698,13 +698,8 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
         );
         const audResult = validateAudience(result.payload?.['aud'] as string | string[] | undefined, {
           expectedAudiences,
-          // By default accept tokens with no `aud` claim: many IdPs omit it, and
-          // rejecting them here would break existing transparent deployments.
-          // Tokens that DO carry an `aud` for another service are still rejected,
-          // which blocks the cross-service replay in GHSA-hvvp-67p3-j379.
-          // Operators whose IdP always sets `aud` can flip `requireAudience:true`
-          // to reject audience-less tokens outright.
-          allowNoAudience: (authOptions as TransparentAuthOptions).requireAudience !== true,
+          // A token with no `aud` claim is accepted only with `requireAudience: false`.
+          allowNoAudience: (authOptions as TransparentAuthOptions).requireAudience === false,
         });
         if (!audResult.valid) {
           this.logger.warn(

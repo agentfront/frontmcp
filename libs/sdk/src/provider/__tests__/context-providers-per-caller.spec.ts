@@ -87,7 +87,12 @@ describe('CONTEXT providers for callers without a session (MCP 2026-07-28, trans
       info: { name: 'context-providers-per-caller', version: '1.0.0' },
       apps: [DeskApp],
       providers: [ServerScratchpad],
-      auth: { mode: 'transparent', provider: issuer.issuer, providerConfig: { jwks: issuer.jwks } },
+      auth: {
+        mode: 'transparent',
+        provider: issuer.issuer,
+        providerConfig: { jwks: issuer.jwks },
+        requireAudience: false,
+      },
     });
     sam = { authorization: `Bearer ${await issuer.sign({}, 'sam')}` };
     nour = { authorization: `Bearer ${await issuer.sign({}, 'nour')}` };

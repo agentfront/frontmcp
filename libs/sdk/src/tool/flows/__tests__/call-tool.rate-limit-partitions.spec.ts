@@ -74,7 +74,12 @@ describe('call-tool rate-limit partitions (2026-07-28, maxRequests 2, five calls
     const token = await issuer.sign({}, 'user-1');
 
     const outcomes = await callFiveTimes('session', {
-      auth: { mode: 'transparent', provider: issuer.issuer, providerConfig: { jwks: issuer.jwks } },
+      auth: {
+        mode: 'transparent',
+        provider: issuer.issuer,
+        providerConfig: { jwks: issuer.jwks },
+        requireAudience: false,
+      },
       headers: { authorization: `Bearer ${token}` },
     });
 

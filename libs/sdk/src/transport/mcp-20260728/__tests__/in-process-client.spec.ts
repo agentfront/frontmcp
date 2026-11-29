@@ -106,7 +106,12 @@ describe('in-process 2026-07-28 client', () => {
       const server = await createTestFetchServer({
         info: { name: 'harness-auth', version: '1.0.0' },
         apps: [HarnessApp],
-        auth: { mode: 'transparent', provider: issuer.issuer, providerConfig: { jwks: issuer.jwks } },
+        auth: {
+          mode: 'transparent',
+          provider: issuer.issuer,
+          providerConfig: { jwks: issuer.jwks },
+          requireAudience: false,
+        },
       });
       const token = await issuer.sign({ scope: 'tickets:read' }, 'user-123');
 

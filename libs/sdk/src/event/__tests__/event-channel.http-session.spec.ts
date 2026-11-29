@@ -93,7 +93,12 @@ describe('events:publish to HTTP sessions that sign in', () => {
     const handler = (await FrontMcpInstance.createHandler({
       info: { name: 'event-channel-http', version: '1.0.0' },
       apps: [AuditApp],
-      auth: { mode: 'transparent', provider: issuer.issuer, providerConfig: { jwks: issuer.jwks } } as never,
+      auth: {
+        mode: 'transparent',
+        provider: issuer.issuer,
+        providerConfig: { jwks: issuer.jwks },
+        requireAudience: false,
+      } as never,
       authorities: { profiles: { admin: { roles: { any: ['admin'] } } } },
       http: { entryPath: ENTRY_PATH },
       logging: { level: LogLevel.Off },

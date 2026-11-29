@@ -71,6 +71,7 @@ describe('cacheScope of 2026-07-28 results for an authenticated caller', () => {
       mode: 'transparent',
       provider: issuer.issuer,
       providerConfig: { jwks: issuer.jwks },
+      requireAudience: false,
     });
     const token = await issuer.sign({}, 'nour');
 

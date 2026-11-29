@@ -56,7 +56,12 @@ describe('Remember session identity over MCP 2026-07-28', () => {
     handler = await FrontMcpInstance.createFetchHandler({
       info: { name: 'remember-session-identity', version: '1.0.0' },
       apps: [WalletApp],
-      auth: { mode: 'transparent', provider: issuer, providerConfig: { jwks: { keys: [jwk] } } },
+      auth: {
+        mode: 'transparent',
+        provider: issuer,
+        providerConfig: { jwks: { keys: [jwk] } },
+        requireAudience: false,
+      },
       logging: { level: LogLevel.Off },
     });
   });

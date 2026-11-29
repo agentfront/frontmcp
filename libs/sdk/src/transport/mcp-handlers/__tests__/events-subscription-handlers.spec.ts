@@ -121,6 +121,7 @@ describe('events/subscribe and events/unsubscribe', () => {
         mode: 'transparent',
         provider: issuer.issuer,
         providerConfig: { jwks: issuer.jwks },
+        requireAudience: false,
         allowAnonymous: true,
       } as never,
       authorities: { profiles: { admin: { roles: { any: ['admin'] } } } },
@@ -406,7 +407,12 @@ describe('events/subscribe and events/unsubscribe', () => {
       const disabled = await createTestFetchServer({
         info: { name: 'events-webhook-off', version: '1.0.0' },
         apps: [ShopApp],
-        auth: { mode: 'transparent', provider: issuer.issuer, providerConfig: { jwks: issuer.jwks } } as never,
+        auth: {
+          mode: 'transparent',
+          provider: issuer.issuer,
+          providerConfig: { jwks: issuer.jwks },
+          requireAudience: false,
+        } as never,
         authorities: { profiles: { admin: { roles: { any: ['admin'] } } } },
         events: { webhook: { enabled: false }, poll: { enabled: false }, push: { enabled: false } },
       });
