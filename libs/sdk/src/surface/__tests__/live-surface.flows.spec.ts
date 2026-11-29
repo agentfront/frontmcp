@@ -22,6 +22,7 @@ import {
 import { connect } from '../../direct';
 import type { DirectClient } from '../../direct/client.types';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { markTaskRunContext } from '../../task/helpers/task-run-context';
 import { SURFACE_META_KEY, surfaceHash } from '../index';
 
 class Switch implements EnabledSource {
@@ -361,10 +362,13 @@ describe('a live surface through the flows', () => {
       });
       scope.tools.notifyListChanged();
 
+      const taskRunContext = { authInfo: { sessionId: 'session-task' }, taskId: 'task-1' };
+      markTaskRunContext(taskRunContext);
+
       const run = await refusalOf(
         scope.runFlowForOutput('tools:call-tool', {
           request: { method: 'tools/call', params: { name: 'no_such_tool', arguments: {} } },
-          ctx: { authInfo: { sessionId: 'session-task' }, taskId: 'task-1' },
+          ctx: taskRunContext,
         }),
       );
       expect(run).toMatchObject({ code: 'TOOL_NOT_FOUND' });
