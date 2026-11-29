@@ -593,6 +593,19 @@ describe('budget approvals', () => {
     expect(await storage.ttl(marker)).toBeGreaterThanOrEqual(2999);
   });
 
+  it('refuses a claim when the grant stops counting while its marker is being written', async () => {
+    let now = grantedAt;
+    const countsUntil = grantedAt + 500;
+    const late = new CodeCallBudgetStore(storage, [RECORDS_PER_HOUR], () => now);
+    const set = storage.set.bind(storage);
+    jest.spyOn(storage, 'set').mockImplementationOnce(async (key, value, options) => {
+      now = countsUntil;
+      return set(key, value, options);
+    });
+
+    expect(await late.claim('grant-1', countsUntil)).toBeUndefined();
+  });
+
   it('never lifts a budget with a destructive-call approval, nor approves a destructive call with a budget one', async () => {
     const reviewReference = approvalsWith({}, grantedAt).referenceFor(ARCHIVE);
     const approvals = approvalsWith(
