@@ -301,6 +301,17 @@ describe('approval elicitation', () => {
       expect(asked({ id: 'u1' })).not.toContain('Not arguments of this tool');
     });
 
+    it('names every argument of a call to a tool that declares no inputs, and none for a schema without properties', () => {
+      const askedOf = (inputSchema: Readonly<Record<string, unknown>> | null) =>
+        approvalQuestionOf('Destructive', callOf({ id: 'u1' }), {
+          tool: { name: 'users.close', inputSchema },
+          script: '',
+        });
+
+      expect(askedOf(null)).toContain('Not arguments of this tool: "id"');
+      expect(askedOf({ type: 'object' })).not.toContain('Not arguments of this tool');
+    });
+
     it('shows control, bidirectional and invisible characters as escapes', () => {
       const shown = approvalQuestionOf('Re\nason', callOf({ id: 'u1\u202e\u200b\u0085' }), {
         tool: closeTool,
