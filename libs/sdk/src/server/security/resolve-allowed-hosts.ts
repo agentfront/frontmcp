@@ -166,6 +166,21 @@ export function deriveAllowedHosts(input: DeriveAllowedHostsInput): string[] {
   return [...hosts];
 }
 
+/** The hostname of a `Host` value, without its port. */
+function hostnameOf(host: string): string {
+  try {
+    return new URL(`http://${host.trim()}`).hostname;
+  } catch {
+    return host.trim().toLowerCase();
+  }
+}
+
+/** The hostnames, ports left out, that two lists of `Host` values both name: a browser keeps one cookie jar for each. */
+export function sharedHostnames(first: readonly string[], second: readonly string[]): string[] {
+  const others = new Set(second.map(hostnameOf));
+  return [...new Set(first.map(hostnameOf))].filter((name) => name !== '' && others.has(name));
+}
+
 /** The origins an explicit CORS config admits, or `undefined` when it admits any origin. */
 export function corsAllowedOrigins(cors: CorsOptions | false | undefined): string[] | undefined {
   const origin = cors === false ? undefined : cors?.origin;

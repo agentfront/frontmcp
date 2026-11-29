@@ -247,6 +247,8 @@ export interface HttpOptionsInterface {
    * A second listener that serves static user content from its own origin, apart from the MCP
    * and API routes, which it never answers. It starts and stops with the server. Only a Node HTTP
    * server opens it: serverless, fetch (Workers) and stdio servers ignore it with a startup warning.
+   * Another port is another origin but the same cookie host: its files are sent with a sandbox
+   * policy by default, and a production server serves them from a registrable domain of its own.
    * See {@link UserContentOptions}.
    */
   userContent?: UserContentOptions;
@@ -270,15 +272,23 @@ export interface UserContentOptions {
   /**
    * Allowed `Host` header values (e.g. `['content.example.com', 'localhost:3001']`). Unset: the
    * loopback names with the bound port on a loopback bind; on a routable bind, no Host check, with
-   * a startup warning naming this option.
+   * a startup warning naming this option. A hostname the MCP listener answers to as well is
+   * warned about at startup: the two would share cookies.
    */
   allowedHosts?: string[];
 
   /** Response headers sent on every response, after the default `X-Content-Type-Options: nosniff`. */
   headers?: Record<string, string>;
 
-  /** Content Security Policy sent on every response. */
-  csp?: UserContentCspOptions;
+  /**
+   * Content Security Policy sent on every response. Unset, or report-only, every response also carries
+   * `Content-Security-Policy: sandbox allow-scripts`, which gives each file an opaque origin: its scripts run, but
+   * cannot read or set cookies, use storage, or send same-site requests. Browsers keep cookies per host, not per
+   * port, so without it a file on another port of the MCP listener's host could act for that host. A policy of
+   * your own (here, or a `Content-Security-Policy` entry in `headers`) replaces it, so add a `sandbox` directive to
+   * it; `false` sends none. In production, serve user content from a registrable domain of its own.
+   */
+  csp?: UserContentCspOptions | false;
 }
 
 /** The user-content listener's Content Security Policy. */

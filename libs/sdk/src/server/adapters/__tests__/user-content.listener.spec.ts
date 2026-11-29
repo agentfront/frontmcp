@@ -236,6 +236,15 @@ describe('UserContentListener', () => {
   });
 
   describe('headers', () => {
+    it('sends a sandbox policy that lets scripts run on every response by default', async () => {
+      const target = await start();
+
+      for (const requestPath of ['/frame.html', '/app.js', '/missing']) {
+        const res = await request(target, { path: requestPath });
+        expect(res.headers['content-security-policy']).toBe('sandbox allow-scripts');
+      }
+    });
+
     it('sends the configured headers and content security policy on every response', async () => {
       const target = await start({
         headers: { 'Cross-Origin-Resource-Policy': 'cross-origin', 'Cache-Control': 'no-store' },
@@ -257,8 +266,25 @@ describe('UserContentListener', () => {
 
       const res = await request(target, { path: '/frame.html' });
 
-      expect(res.headers['content-security-policy']).toBeUndefined();
+      expect(res.headers['content-security-policy']).toBe('sandbox allow-scripts');
       expect(res.headers['content-security-policy-report-only']).toBe("script-src 'self'; report-uri /csp-report");
+    });
+
+    it('sends a policy set in headers instead of the default, whatever the spelling of its name', async () => {
+      const target = await start({ headers: { 'content-security-policy': 'sandbox allow-scripts allow-forms' } });
+
+      const res = await request(target, { path: '/frame.html' });
+
+      expect(res.headers['content-security-policy']).toBe('sandbox allow-scripts allow-forms');
+    });
+
+    it('sends no policy when csp is false', async () => {
+      const target = await start({ csp: false });
+
+      const res = await request(target, { path: '/frame.html' });
+
+      expect(res.headers['content-security-policy']).toBeUndefined();
+      expect(res.headers['x-content-type-options']).toBe('nosniff');
     });
 
     it('lets a configured header replace the nosniff default', async () => {

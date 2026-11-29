@@ -641,6 +641,13 @@ a port (or Unix socket) of its own, with its own Host check and headers. It neve
 `/oauth/*`, `/.well-known/*`, `/health` or `/metrics` routes or any `http.routes` route: everything but a file under
 `root` is a `404`. The MCP listener does not serve the files either.
 
+Another port is another origin, but browsers keep cookies per host, not per port: a page on `localhost:3001` reads the
+cookies of `localhost:3000` that are not HttpOnly and sets new ones for it, and its requests to it count as same-site.
+So every response carries `Content-Security-Policy: sandbox allow-scripts` by default (since 1.14), which gives each
+file an opaque origin: its scripts run, but it cannot read or set cookies, use `localStorage`, or send same-site
+requests. In production, serve user content from a registrable domain of its own (`example-usercontent.com` beside
+`example.com`), not from another port or a subdomain of the MCP host.
+
 ```typescript
 http: {
   port: 3000,
@@ -649,19 +656,19 @@ http: {
     root: './var/frames',
     allowedHosts: ['content.example.com'],
     headers: { 'Cross-Origin-Resource-Policy': 'cross-origin' },
-    csp: { directives: { 'default-src': "'none'", 'img-src': ["'self'", 'data:'] } },
+    csp: { directives: { 'default-src': "'none'", 'img-src': ["'self'", 'data:'], sandbox: 'allow-scripts' } },
   },
 }
 ```
 
-| Field          | Type                                                                          | Default                           | Notes                                                                                                   |
-| -------------- | ----------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `port`         | `number`                                                                      | —                                 | Required unless `socketPath` is set. Binds the MCP listener's address; must differ from its port        |
-| `socketPath`   | `string`                                                                      | —                                 | A Unix socket, created owner-only like the MCP one. `port` is then ignored and Host is not checked      |
-| `root`         | `string`                                                                      | — (required)                      | The directory served. Relative paths resolve against the working directory; it must exist at startup    |
-| `allowedHosts` | `string[]`                                                                    | derived on a loopback bind        | Allowed `Host` values. Unset on a routable bind: no Host check, and a startup warning names this option |
-| `headers`      | `Record<string, string>`                                                      | `X-Content-Type-Options: nosniff` | Sent on every response; a header named here replaces the default                                        |
-| `csp`          | `{ directives: Record<string, string \| string[]>; reportUri?; reportOnly? }` | none                              | `Content-Security-Policy` (or `-Report-Only`) on every response                                         |
+| Field          | Type                                                                                   | Default                           | Notes                                                                                                   |
+| -------------- | -------------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `port`         | `number`                                                                               | —                                 | Required unless `socketPath` is set. Binds the MCP listener's address; must differ from its port        |
+| `socketPath`   | `string`                                                                               | —                                 | A Unix socket, created owner-only like the MCP one. `port` is then ignored and Host is not checked      |
+| `root`         | `string`                                                                               | — (required)                      | The directory served. Relative paths resolve against the working directory; it must exist at startup    |
+| `allowedHosts` | `string[]`                                                                             | derived on a loopback bind        | Allowed `Host` values. Unset on a routable bind: no Host check, and a startup warning names this option |
+| `headers`      | `Record<string, string>`                                                               | `X-Content-Type-Options: nosniff` | Sent on every response; a header named here replaces the default                                        |
+| `csp`          | `{ directives: Record<string, string \| string[]>; reportUri?; reportOnly? } \| false` | `sandbox allow-scripts`           | `Content-Security-Policy` (or `-Report-Only`) on every response; `false` sends none                     |
 
 - Files only: a path that leaves `root` (`..`, encoded or not), a symlink under `root` that points outside it (for a
   file or a directory's `index.html`; from 1.13.2), a dotfile, and a directory without `index.html` get `404`; a
@@ -670,6 +677,14 @@ http: {
 - None of the MCP listener's headers apply (`securityHeaders`, `cors`, the `FRONTMCP_*` header env vars,
   `FRONTMCP_ALLOWED_HOSTS`): no `X-Frame-Options`, so the content can be framed — limit that with a
   `frame-ancestors` directive.
+- The default `sandbox allow-scripts` policy is sent unless you enforce one of your own: `csp` without `reportOnly`, or
+  a `Content-Security-Policy` entry in `headers`. Yours replaces it, so give it a `sandbox` directive (add flags such as
+  `allow-forms` or `allow-popups` there, never `allow-same-origin`). A report-only `csp` is sent beside the default.
+  `csp: false` sends no policy, as up to 1.13. In the sandbox a module script or a font the page loads is a CORS
+  request from an opaque origin (`Origin: null`): list `Access-Control-Allow-Origin` in `headers` if a page needs them.
+- An `allowedHosts` hostname the MCP listener answers to as well (its `allowedHosts`, or the loopback names on a
+  loopback bind) logs `http.userContent.allowedHosts names <host>, which the MCP listener answers to as well` at
+  startup, since the two share cookies whatever their ports.
 - It starts with the server (`bootstrap()`, `runUnixSocket()`, the `@FrontMcp` decorator on Node) right after the MCP
   listener, and graceful shutdown closes both. A content listener that cannot start (port in use, `root` missing,
   a header that cannot be sent) fails the startup with `UserContentConfigurationError` or the listen error.
@@ -735,6 +750,7 @@ curl --unix-socket /tmp/my-mcp-server.sock http://localhost/
 - [ ] `userContent.port` (or `socketPath`) differs from the MCP listener's, and `root` exists
 - [ ] Behind a proxy or on a routable bind, `allowedHosts` names the content hostname
 - [ ] `csp` limits what the content may load, and `frame-ancestors` who may frame it
+- [ ] A `csp` of your own keeps a `sandbox` directive, and production content is on a registrable domain of its own
 
 ### Runtime
 

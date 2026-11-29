@@ -17,6 +17,7 @@ import {
   isRoutableBind,
   loopbackNamesOf,
   loopbackPartnerOf,
+  sharedHostnames,
   shouldEnforceDerivedHosts,
 } from '../resolve-allowed-hosts';
 
@@ -262,5 +263,22 @@ describe('corsAllowedOrigins', () => {
 
   it.each([true, '*', ['https://a.example', '*'], () => undefined])('admits any origin for %p', (origin) => {
     expect(corsAllowedOrigins({ origin: origin as never })).toBeUndefined();
+  });
+});
+
+describe('sharedHostnames', () => {
+  it('names each hostname both lists hold, whatever their ports and case', () => {
+    expect(
+      sharedHostnames(
+        ['localhost:3001', 'Content.Example.com', '[::1]:3001', 'files.example.com'],
+        ['localhost', 'localhost:3000', 'content.example.com:443', '[::1]:3000'],
+      ),
+    ).toEqual(['localhost', 'content.example.com', '[::1]']);
+  });
+
+  it('names none for lists of different hosts, or an empty one', () => {
+    expect(sharedHostnames(['content.example.com'], ['app.example.com'])).toEqual([]);
+    expect(sharedHostnames(['127.0.0.1:3001'], ['localhost:3000'])).toEqual([]);
+    expect(sharedHostnames([], ['localhost'])).toEqual([]);
   });
 });

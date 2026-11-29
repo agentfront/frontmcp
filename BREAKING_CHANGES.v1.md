@@ -1604,3 +1604,24 @@ redis: { host: 'redis', keyPrefix: 'staging:' } // people sessions under staging
 ```
 
 **Codemod available:** no
+
+## BC-074: 1.14: user content is sent with a sandbox policy by default, and a listen stream ends with its token
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+`http.userContent` sends `Content-Security-Policy: sandbox allow-scripts` on every response unless you enforce a policy of your own (`csp` without `reportOnly`, or a `Content-Security-Policy` entry in `headers`); up to 1.13 it sent none. Each file then has an opaque origin: its scripts run, but it cannot read or set cookies, use `localStorage` or IndexedDB, submit forms, open popups or send same-site requests, and a module script or font it loads from the listener is a CORS request with `Origin: null`. A page that needs more adds the flags to a `sandbox` directive of its own (`csp: { directives: { sandbox: 'allow-scripts allow-forms allow-popups' } }`); a policy of your own replaces the default, so keep a `sandbox` directive in it. `csp: false` sends no policy. Browsers keep cookies per host, not per port, so the startup warns when `userContent.allowedHosts` names a hostname the MCP listener answers to as well; in production serve user content from a registrable domain of its own. A `subscriptions/listen` stream (MCP 2026-07-28) ends when the token it was opened with expires and sends nothing after it, on the Node listener and the fetch handler; up to 1.13 it stayed open until the client closed it. A session last seen with a token that has since expired gets no `list_changed` notification until a request with a valid token. A client opens the stream again with a new token.
+
+**Before:**
+
+```typescript
+http: { userContent: { port: 3001, root: './var/frames' } } // files sent with no Content-Security-Policy
+```
+
+**After:**
+
+```typescript
+http: { userContent: { port: 3001, root: './var/frames' } } // files sent with Content-Security-Policy: sandbox allow-scripts
+http: { userContent: { port: 3001, root: './var/frames', csp: false } } // no policy, as up to 1.13
+```
+
+**Codemod available:** no

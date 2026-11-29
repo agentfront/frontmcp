@@ -1062,7 +1062,8 @@
                 "Opening a second listener with `http.userContent` that starts and stops with the server",
                 "Serving static files from a directory, on a port the MCP endpoint never shares",
                 "Checking `Host` against the content origin with `allowedHosts`",
-                "Sending a content security policy and headers of its own, apart from the MCP listener"
+                "Sending a content security policy and headers of its own, apart from the MCP listener",
+                "Keeping every frame in a sandbox, since another port of the MCP host shares its cookies"
               ]
             }
           ]
