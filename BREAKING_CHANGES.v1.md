@@ -1625,3 +1625,23 @@ http: { userContent: { port: 3001, root: './var/frames', csp: false } } // no po
 ```
 
 **Codemod available:** no
+
+## BC-075: 1.14: pods sign the messages they relay to each other, and a session ends on every instance
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The messages on the relay channel of distributed mode (`mcp:ha:notify:{nodeId}`: relayed requests and their responses, notifications, session destroys) carry `sig`, an HMAC-SHA256 under a key derived from `MCP_SESSION_SECRET`, and a pod acts only on messages that verify; the new session-end channel of instances sharing a Redis session store is signed the same way. Every pod needs the same `MCP_SESSION_SECRET`, as its session ids already do. During a rolling deploy from a version before 1.14 pods of the two versions do not accept each other's relay messages: a request relayed between pods of different versions, a `DELETE` included, answers `503` with `Retry-After` until every pod runs 1.14. Deploy all pods at once, or let clients retry those answers. An instance that closes a session for a `DELETE` received elsewhere now also releases the session's `ProviderScope.CONTEXT` instances (the server's and every app's) and its skill session, and answers `404` to the id for anything but `initialize`, as the receiving instance does. A `DELETE` of a legacy SSE session ends its event stream and aborts its calls in flight, as one of a Streamable HTTP session does; up to 1.13 they ran on.
+
+**Before:**
+
+```typescript
+// 1.13: a pod acts on any message published on mcp:ha:notify:<its node id>
+```
+
+**After:**
+
+```typescript
+// 1.14: a pod acts only on messages signed under MCP_SESSION_SECRET; set the same secret on every pod
+```
+
+**Codemod available:** no

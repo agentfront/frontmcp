@@ -1,7 +1,13 @@
+import 'reflect-metadata';
+
+import { EventEmitter } from 'node:events';
+
 import { z } from '@frontmcp/lazy-zod';
+import { CallToolRequestSchema } from '@frontmcp/protocol';
 
 import { InvalidInputError } from '../../../errors';
-import { TransportSSEAdapter } from '../transport.sse.adapter';
+import { createMcpServer } from '../../mcp-server.factory';
+import { loadSseTransport, TransportSSEAdapter } from '../transport.sse.adapter';
 
 describe('TransportSSEAdapter.sendElicitRequest', () => {
   const adapter = Object.create(TransportSSEAdapter.prototype) as TransportSSEAdapter;
@@ -44,5 +50,65 @@ describe('TransportSSEAdapter.sendElicitRequest', () => {
     expect(sent[0]?.params).toEqual(
       expect.objectContaining({ mode: 'url', url: 'https://example.com/consent', elicitationId: 'elicit-7' }),
     );
+  });
+});
+
+describe('TransportSSEAdapter.destroy', () => {
+  beforeAll(() => loadSseTransport());
+
+  /** An adapter whose session has a tools/call in flight on an open event stream. */
+  async function adapterWithCallInFlight() {
+    const stream = Object.assign(new EventEmitter(), {
+      writeHead: jest.fn().mockReturnThis(),
+      write: jest.fn().mockReturnValue(true),
+      end: jest.fn(),
+      writableEnded: false,
+    });
+    const adapter = Object.create(TransportSSEAdapter.prototype) as TransportSSEAdapter;
+    const onDispose = jest.fn();
+    const unregisterServer = jest.fn();
+    Object.assign(adapter, {
+      logger: { verbose: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+      key: { type: 'sse', sessionId: 'session-1' },
+      scope: { fullPath: '', metadata: {}, notifications: { unregisterServer } },
+      onDispose,
+    });
+    const transport = adapter.createTransport('session-1', stream as never);
+    Object.assign(adapter, { transport });
+    const server = createMcpServer({ name: 'test', version: '1.0.0' }, { capabilities: { tools: {} } });
+    const handlerSignal = new Promise<AbortSignal>((resolve) => {
+      server.setRequestHandler(CallToolRequestSchema, (_request, extra) => {
+        resolve(extra.signal);
+        return new Promise((settle) => extra.signal.addEventListener('abort', () => settle({ content: [] })));
+      });
+    });
+    await server.connect(transport);
+    transport.onmessage?.({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'wait', arguments: {} } });
+    return { adapter, transport, stream, onDispose, unregisterServer, signal: await handlerSignal };
+  }
+
+  it("ends the event stream and aborts the session's in-flight calls before a DELETE's destroy resolves", async () => {
+    const { adapter, stream, onDispose, unregisterServer, signal } = await adapterWithCallInFlight();
+
+    await adapter.destroy();
+    stream.emit('close');
+    await adapter.destroy();
+
+    expect(signal.aborted).toBe(true);
+    expect(stream.end).toHaveBeenCalledTimes(1);
+    expect(onDispose).toHaveBeenCalledTimes(1);
+    expect(unregisterServer).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the calls and stream of a session dropped for a reason open', async () => {
+    const { adapter, transport, stream, signal } = await adapterWithCallInFlight();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await adapter.destroy('the session moved to another node');
+
+    expect(signal.aborted).toBe(false);
+    expect(stream.end).not.toHaveBeenCalled();
+    warn.mockRestore();
+    await transport.close();
   });
 });

@@ -4,11 +4,13 @@
  * Each pod subscribes to its own channel (`mcp:ha:notify:{nodeId}`).
  * Other pods publish to it to deliver a notification to a session it owns,
  * ask it to destroy a session, or relay an HTTP request for one of its
- * sessions (see {@link HaRelayMessage}).
+ * sessions (see {@link HaRelayMessage}). Messages are signed with a key derived from the session secret, and
+ * a message whose signature does not verify is dropped.
  */
 
 import { publishRedisMessage, type FrontMcpRedisClient } from '@frontmcp/utils';
 
+import { deriveChannelKey, signChannelMessage, verifyChannelMessage } from '../transport/channel-signature';
 import { DEFAULT_HA_CONFIG, type HaConfig } from './ha.types';
 import type { HaRelayMessage, NotificationRelayMessage } from './relay-messages';
 
@@ -45,9 +47,15 @@ export class NotificationRelay {
     private readonly publisher: RelayRedisClient,
     private readonly nodeId: string,
     config?: Partial<HaConfig>,
+    private signingKey?: Uint8Array,
   ) {
     this.keyPrefix = config?.redisKeyPrefix ?? DEFAULT_HA_CONFIG.redisKeyPrefix;
     this.channel = this.channelOf(nodeId);
+  }
+
+  /** The key every node signs and verifies relay messages with: `deriveChannelKey('relay')` unless one was given. */
+  private get key(): Uint8Array {
+    return (this.signingKey ??= deriveChannelKey('relay'));
   }
 
   /** The relay channel of a node. */
@@ -99,16 +107,16 @@ export class NotificationRelay {
   async send(targetNodeId: string, message: HaRelayMessage): Promise<number> {
     // On a cluster PUBLISH counts only one node's subscribers; this counts every node's, so a
     // reply of 0 still means the pod does not listen
-    return publishRedisMessage(this.publisher, this.channelOf(targetNodeId), JSON.stringify(message));
+    return publishRedisMessage(this.publisher, this.channelOf(targetNodeId), signChannelMessage(this.key, message));
   }
 
   private onMessage = (channel: string, raw: string): void => {
     if (!this.handler || channel !== this.channel) return;
     let message: unknown;
     try {
-      message = JSON.parse(raw);
+      message = verifyChannelMessage(this.key, raw);
     } catch {
-      return; // Malformed message — skip
+      return;
     }
     if (!message || typeof message !== 'object') return;
     // Fire-and-forget — handler errors shouldn't crash the relay

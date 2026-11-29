@@ -790,5 +790,16 @@
     "new": "http: { userContent: { port: 3001, root: './var/frames' } } // files sent with Content-Security-Policy: sandbox allow-scripts\nhttp: { userContent: { port: 3001, root: './var/frames', csp: false } } // no policy, as up to 1.13",
     "migration": "`http.userContent` sends `Content-Security-Policy: sandbox allow-scripts` on every response unless you enforce a policy of your own (`csp` without `reportOnly`, or a `Content-Security-Policy` entry in `headers`); up to 1.13 it sent none. Each file then has an opaque origin: its scripts run, but it cannot read or set cookies, use `localStorage` or IndexedDB, submit forms, open popups or send same-site requests, and a module script or font it loads from the listener is a CORS request with `Origin: null`. A page that needs more adds the flags to a `sandbox` directive of its own (`csp: { directives: { sandbox: 'allow-scripts allow-forms allow-popups' } }`); a policy of your own replaces the default, so keep a `sandbox` directive in it. `csp: false` sends no policy. Browsers keep cookies per host, not per port, so the startup warns when `userContent.allowedHosts` names a hostname the MCP listener answers to as well; in production serve user content from a registrable domain of its own. A `subscriptions/listen` stream (MCP 2026-07-28) ends when the token it was opened with expires and sends nothing after it, on the Node listener and the fetch handler; up to 1.13 it stayed open until the client closed it. A session last seen with a token that has since expired gets no `list_changed` notification until a request with a valid token. A client opens the stream again with a new token.",
     "codemod": "no"
+  },
+  {
+    "id": "BC-075",
+    "title": "1.14: pods sign the messages they relay to each other, and a session ends on every instance",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "old": "// 1.13: a pod acts on any message published on mcp:ha:notify:<its node id>",
+    "new": "// 1.14: a pod acts only on messages signed under MCP_SESSION_SECRET; set the same secret on every pod",
+    "migration": "The messages on the relay channel of distributed mode (`mcp:ha:notify:{nodeId}`: relayed requests and their responses, notifications, session destroys) carry `sig`, an HMAC-SHA256 under a key derived from `MCP_SESSION_SECRET`, and a pod acts only on messages that verify; the new session-end channel of instances sharing a Redis session store is signed the same way. Every pod needs the same `MCP_SESSION_SECRET`, as its session ids already do. During a rolling deploy from a version before 1.14 pods of the two versions do not accept each other's relay messages: a request relayed between pods of different versions, a `DELETE` included, answers `503` with `Retry-After` until every pod runs 1.14. Deploy all pods at once, or let clients retry those answers. An instance that closes a session for a `DELETE` received elsewhere now also releases the session's `ProviderScope.CONTEXT` instances (the server's and every app's) and its skill session, and answers `404` to the id for anything but `initialize`, as the receiving instance does. A `DELETE` of a legacy SSE session ends its event stream and aborts its calls in flight, as one of a Streamable HTTP session does; up to 1.13 they ran on.",
+    "codemod": "no"
   }
 ]

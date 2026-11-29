@@ -26,6 +26,18 @@ function sseTransportClass(): typeof RecreateableSSEServerTransport {
 
 export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSEServerTransport> {
   sessionId: string;
+  private ended = false;
+
+  /** A destroy without a reason ends the session: closing the transport ends its stream and aborts its in-flight calls. */
+  override async destroy(reason?: string): Promise<void> {
+    if (reason === undefined) {
+      // Closing the transport calls its onclose, which is this destroy again
+      if (this.ended) return;
+      this.ended = true;
+      await this.transport.close().catch(() => undefined);
+    }
+    return super.destroy(reason);
+  }
 
   /**
    * Configures common error and close handlers for SSE transports.

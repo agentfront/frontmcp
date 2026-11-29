@@ -79,7 +79,12 @@ function createScope(haManager?: Record<string, jest.Mock>) {
   return {
     logger: createLogger(),
     registryFlows: jest.fn().mockResolvedValue(undefined),
-    notifications: { setClientCapabilities: jest.fn(), registerServer: jest.fn() },
+    notifications: {
+      setClientCapabilities: jest.fn(),
+      registerServer: jest.fn(),
+      terminateSession: jest.fn(),
+      isSessionTerminated: jest.fn().mockReturnValue(false),
+    },
     haManager,
   };
 }
@@ -144,6 +149,7 @@ describe('TransportService — distributed sessions (#680)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockStore.get.mockResolvedValue(null);
+    mockStore.exists.mockResolvedValue(true);
   });
 
   afterEach(async () => {

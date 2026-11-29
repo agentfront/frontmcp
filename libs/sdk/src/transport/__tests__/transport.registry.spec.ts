@@ -13,6 +13,7 @@ import { QuestionPendingError } from '../../elicitation/questions/question.error
 import { InvalidTransportSessionError, SessionEndUnconfirmedError } from '../../errors/transport.errors';
 import { loadSseTransport } from '../adapters/transport.sse.adapter';
 import { loadStreamableHttpTransport } from '../adapters/transport.streamable-http.adapter';
+import { channelKeyId, deriveChannelKey, signChannelMessage } from '../channel-signature';
 import { LocalTransporter } from '../transport.local';
 import { TransportService } from '../transport.registry';
 
@@ -83,6 +84,8 @@ const mockScope = {
   notifications: {
     setClientCapabilities: jest.fn().mockReturnValue(true),
     registerServer: jest.fn(),
+    terminateSession: jest.fn(),
+    isSessionTerminated: jest.fn().mockReturnValue(false),
   },
 };
 
@@ -107,7 +110,7 @@ describe('TransportService', () => {
     jest.clearAllMocks();
     mockRedisSessionStore.ping.mockResolvedValue(true);
     mockRedisSessionStore.get.mockResolvedValue(null);
-    mockRedisSessionStore.exists.mockResolvedValue(false);
+    mockRedisSessionStore.exists.mockResolvedValue(true);
   });
 
   afterEach(async () => {
@@ -1059,6 +1062,7 @@ describe('TransportService', () => {
     };
     const flush = () => new Promise((resolve) => setImmediate(resolve));
     const published = () => pubsub.publish.mock.calls.map(([, message]) => JSON.parse(message as string));
+    const signed = (message: object) => signChannelMessage(deriveChannelKey('session-end'), message);
 
     beforeEach(async () => {
       Object.assign(mockRedisSessionStore, pubsub);
@@ -1074,14 +1078,90 @@ describe('TransportService', () => {
 
     it('closes a session deleted through another instance, which stops its calls, then answers', async () => {
       const transport = await service.createTransporter('streamable-http', 'test-token', 'held', mockResponse as never);
-      expect(pubsub.subscribe).toHaveBeenCalledWith('session-end', expect.any(Function));
+      expect(pubsub.subscribe).toHaveBeenCalledWith(
+        `session-end:${channelKeyId(deriveChannelKey('session-end'))}`,
+        expect.any(Function),
+      );
 
-      onMessage(JSON.stringify({ kind: 'end-session', requestId: 'r-1', sessionId: 'held', instanceId: 'other' }));
+      onMessage(signed({ kind: 'end-session', requestId: 'r-1', sessionId: 'held', instanceId: 'other' }));
       await flush();
 
       // No reason: the client's DELETE, which closes the transport
       expect(transport.destroy).toHaveBeenCalledWith(undefined);
+      expect(mockScope.notifications.terminateSession).toHaveBeenCalledWith('held');
       expect(published()).toEqual([expect.objectContaining({ kind: 'session-ended', requestId: 'r-1', held: true })]);
+    });
+
+    it('ignores a request to close a session that is not signed by an instance', async () => {
+      const transport = await service.createTransporter('streamable-http', 'test-token', 'held', mockResponse as never);
+
+      onMessage(JSON.stringify({ kind: 'end-session', requestId: 'r-1', sessionId: 'held', instanceId: 'other' }));
+      await flush();
+
+      expect(transport.destroy).not.toHaveBeenCalled();
+      expect(mockScope.notifications.terminateSession).not.toHaveBeenCalled();
+      expect(published()).toEqual([]);
+    });
+
+    /** End a session elsewhere, with every other instance answering at once. */
+    async function endConfirmed(sessionId: string) {
+      pubsub.publish.mockImplementationOnce(async (_channel: string, message: string) => {
+        const { requestId } = JSON.parse(message) as { requestId: string };
+        setImmediate(() =>
+          onMessage(signed({ kind: 'session-ended', requestId, sessionId, instanceId: 'other', held: true })),
+        );
+        return 2;
+      });
+      await service.endSessionOnOtherInstances(sessionId);
+    }
+
+    it('answers a repeated DELETE of a session every instance confirmed closed without asking them again', async () => {
+      await endConfirmed('gone');
+      mockRedisSessionStore.exists.mockResolvedValue(false);
+
+      await service.endSessionOnOtherInstances('gone');
+      await service.endSessionOnOtherInstances('gone');
+
+      expect(published()).toHaveLength(1);
+    });
+
+    it('asks the other instances again once the session is stored again', async () => {
+      await endConfirmed('reopened');
+      mockRedisSessionStore.exists.mockResolvedValue(true);
+
+      await endConfirmed('reopened');
+
+      expect(published().filter(({ kind }) => kind === 'end-session')).toHaveLength(2);
+    });
+
+    it('asks the other instances again after an end they did not all confirm', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+      try {
+        pubsub.publish.mockResolvedValueOnce(2);
+        const unconfirmed = service.endSessionOnOtherInstances('slow').catch((error: unknown) => error);
+        await jest.advanceTimersByTimeAsync(5_000);
+        expect(await unconfirmed).toBeInstanceOf(SessionEndUnconfirmedError);
+      } finally {
+        jest.useRealTimers();
+      }
+      mockRedisSessionStore.exists.mockResolvedValue(false);
+
+      await endConfirmed('slow');
+
+      expect(published().filter(({ kind }) => kind === 'end-session')).toHaveLength(2);
+    });
+
+    it('shares one request to the other instances between DELETEs of a session sent while it is asked', async () => {
+      pubsub.publish.mockResolvedValueOnce(2);
+      const first = service.endSessionOnOtherInstances('busy');
+      const second = service.endSessionOnOtherInstances('busy');
+      await flush();
+      const [{ requestId }] = published();
+
+      onMessage(signed({ kind: 'session-ended', requestId, sessionId: 'busy', instanceId: 'other', held: true }));
+      await Promise.all([first, second]);
+
+      expect(published()).toHaveLength(1);
     });
 
     it('asks the other instances to close a session deleted here, and waits for their answer', async () => {
@@ -1093,9 +1173,7 @@ describe('TransportService', () => {
       expect(kind).toBe('end-session');
       expect(resolved).toBe(false);
 
-      onMessage(
-        JSON.stringify({ kind: 'session-ended', requestId, sessionId: 'gone', instanceId: 'other', held: true }),
-      );
+      onMessage(signed({ kind: 'session-ended', requestId, sessionId: 'gone', instanceId: 'other', held: true }));
       await ended;
       expect(resolved).toBe(true);
     });
@@ -1134,7 +1212,10 @@ describe('TransportService', () => {
         await jest.advanceTimersByTimeAsync(1_000);
         await service.endSessionOnOtherInstances('gone');
         expect(subscribe).toHaveBeenCalledTimes(2);
-        expect(publish).toHaveBeenCalledWith('session-end', expect.stringContaining('"end-session"'));
+        expect(publish).toHaveBeenCalledWith(
+          expect.stringMatching(/^session-end:/),
+          expect.stringContaining('"end-session"'),
+        );
       } finally {
         jest.useRealTimers();
       }
@@ -1241,6 +1322,30 @@ describe('TransportService', () => {
       expect(mockRedisSessionStore.set).not.toHaveBeenCalled();
       mockRedisSessionStore.exists.mockResolvedValue(true);
       expect(await service.getTransporter('streamable-http', 'test-token', 'busy')).toBeUndefined();
+    });
+
+    it('does not restore a session ended here after its record was read', async () => {
+      mockScope.notifications.isSessionTerminated.mockReturnValueOnce(true);
+      const { recreation, destroy, ready } = recreateUntilReady();
+      const failed = recreation.catch((error: unknown) => error);
+      await new Promise((resolve) => setImmediate(resolve));
+      ready();
+
+      expect(await failed).toBeInstanceOf(InvalidTransportSessionError);
+      expect(destroy).toHaveBeenCalled();
+      expect(mockRedisSessionStore.set).not.toHaveBeenCalled();
+    });
+
+    it('does not restore a session whose record was deleted after it was read', async () => {
+      mockRedisSessionStore.exists.mockResolvedValueOnce(false);
+      const { recreation, destroy, ready } = recreateUntilReady();
+      const failed = recreation.catch((error: unknown) => error);
+      await new Promise((resolve) => setImmediate(resolve));
+      ready();
+
+      expect(await failed).toBeInstanceOf(InvalidTransportSessionError);
+      expect(destroy).toHaveBeenCalled();
+      expect(mockRedisSessionStore.set).not.toHaveBeenCalled();
     });
 
     it('restores a session no DELETE ended while it was recreated, and forgets an end once done', async () => {
@@ -1963,7 +2068,7 @@ describe('TransportService - Redis HA behaviour (#646)', () => {
     jest.clearAllMocks();
     mockRedisSessionStore.ping.mockResolvedValue(true);
     mockRedisSessionStore.get.mockResolvedValue(null);
-    mockRedisSessionStore.exists.mockResolvedValue(false);
+    mockRedisSessionStore.exists.mockResolvedValue(true);
   });
 
   afterEach(async () => {

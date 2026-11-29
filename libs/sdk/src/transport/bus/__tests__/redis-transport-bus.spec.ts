@@ -1,6 +1,7 @@
 import type { ServerRequest, ServerResponse } from '../../../common';
 import { ServerRequestTokens } from '../../../common/tokens/server.tokens';
 import { SessionEndUnconfirmedError, SessionOwnerUnreachableError } from '../../../errors/transport.errors';
+import { verifyChannelMessage } from '../../channel-signature';
 import type { SessionRelay } from '../../relay/session-relay';
 import type { TransportBus, TransportKey } from '../../transport.types';
 import { RedisTransportBus, type BusRedisClient } from '../redis-transport-bus';
@@ -249,6 +250,18 @@ describe('RedisTransportBus', () => {
           sourceNodeId: 'node-1',
           requestId: expect.any(String),
         }),
+      );
+    });
+
+    it('signs the destroy command with the key the nodes share', async () => {
+      const signingKey = new Uint8Array(32).fill(5);
+      bus = new RedisTransportBus(redis, 'node-1', { signingKey });
+      redis.hgetall.mockResolvedValueOnce(entry({ nodeId: 'node-2' }));
+
+      await bus.destroyRemote(createKey());
+
+      expect(verifyChannelMessage(signingKey, redis.publish.mock.calls[0][1] as string)).toEqual(
+        expect.objectContaining({ kind: 'destroy-session', sessionId: 'session-001', sourceNodeId: 'node-1' }),
       );
     });
 

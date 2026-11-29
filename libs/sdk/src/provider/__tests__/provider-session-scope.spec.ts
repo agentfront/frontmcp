@@ -491,6 +491,31 @@ describe('ProviderRegistry - Context Scope', () => {
       expect(constructCount.value).toBe(2);
     });
 
+    it("also removes the session from the registries below it, such as an app's", async () => {
+      const constructCount = { value: 0 };
+
+      @Injectable()
+      class AppContextService {
+        constructor() {
+          constructCount.value++;
+        }
+      }
+
+      const server = new ProviderRegistry([]);
+      await server.ready;
+      const app = new ProviderRegistry(
+        [createClassProvider(AppContextService, { name: 'AppContextService', scope: ProviderScope.CONTEXT })],
+        server,
+      );
+      await app.ready;
+
+      await app.buildViews('ended-session', verifiedSession('ended-session'));
+      server.cleanupSession('ended-session');
+      await app.buildViews('ended-session', verifiedSession('ended-session'));
+
+      expect(constructCount.value).toBe(2);
+    });
+
     it('should be no-op for non-existent session', async () => {
       const registry = new ProviderRegistry([createValueProvider(TEST_TOKEN, { name: 'test' })]);
       await registry.ready;

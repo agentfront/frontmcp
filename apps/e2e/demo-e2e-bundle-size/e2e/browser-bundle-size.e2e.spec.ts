@@ -43,9 +43,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // principal. Then +54 and +54: remote mode asks before it gives an unlisted client a code. Then +218 and +216: bearer
   // routes refuse anonymous callers unless they opt in. Then +17 and +17: people sessions under the server's key
   // prefix. Then +361 and +361: the default user-content sandbox, listen streams that end with their token, and per-
-  // request providers of a container
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_361_426 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_368_667 },
+  // request providers of a container. Then +54 and +54: a session ended on every instance
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_361_480 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_368_721 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

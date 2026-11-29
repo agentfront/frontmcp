@@ -1,3 +1,4 @@
+import { deriveChannelKey, signChannelMessage } from '../../transport/channel-signature';
 import { NotificationRelay, type RelayRedisClient } from '../notification-relay';
 import { isRequestRelayMessage, type HaRelayMessage } from '../relay-messages';
 
@@ -19,6 +20,8 @@ function createClient() {
   return client as typeof client & RelayRedisClient;
 }
 
+const signed = (message: object) => signChannelMessage(deriveChannelKey('relay'), message);
+
 describe('NotificationRelay', () => {
   it("subscribes to this pod's channel and hands it every relay message", async () => {
     const subscriber = createClient();
@@ -32,7 +35,25 @@ describe('NotificationRelay', () => {
     expect(subscriber.handlerCount()).toBe(1);
 
     const message: HaRelayMessage = { kind: 'relay-cancel', requestId: 'r1', sourceNodeId: 'pod-b' };
+    subscriber.emit('mcp:ha:notify:pod-a', signed(message));
+    expect(handler).toHaveBeenCalledWith(message);
+  });
+
+  it('hands on only messages signed with the key the nodes share', async () => {
+    const subscriber = createClient();
+    const relay = new NotificationRelay(subscriber, createClient(), 'pod-a');
+    const handler = jest.fn();
+    await relay.subscribe(handler);
+    const message: HaRelayMessage = { kind: 'destroy-session', sessionId: 's', sourceNodeId: 'pod-b', timestamp: 1 };
+
     subscriber.emit('mcp:ha:notify:pod-a', JSON.stringify(message));
+    subscriber.emit('mcp:ha:notify:pod-a', signChannelMessage(new Uint8Array(32).fill(1), message));
+    subscriber.emit('mcp:ha:notify:pod-a', signed(message).replace('"sessionId":"s"', '"sessionId":"t"'));
+    expect(handler).not.toHaveBeenCalled();
+
+    const other = new NotificationRelay(createClient(), subscriber, 'pod-b');
+    await other.send('pod-a', message);
+    subscriber.emit('mcp:ha:notify:pod-a', subscriber.publish.mock.calls[0][1] as string);
     expect(handler).toHaveBeenCalledWith(message);
   });
 
@@ -42,7 +63,7 @@ describe('NotificationRelay', () => {
     const handler = jest.fn();
     await relay.subscribe(handler);
 
-    subscriber.emit('mcp:ha:notify:pod-b', JSON.stringify({ kind: 'relay-cancel' }));
+    subscriber.emit('mcp:ha:notify:pod-b', signed({ kind: 'relay-cancel' }));
     subscriber.emit('mcp:ha:notify:pod-a', '{not json');
     subscriber.emit('mcp:ha:notify:pod-a', '42');
     subscriber.emit('mcp:ha:notify:pod-a', 'null');
@@ -56,12 +77,12 @@ describe('NotificationRelay', () => {
     await relay.subscribe(() => {
       throw new Error('sync');
     });
-    expect(() => subscriber.emit('mcp:ha:notify:pod-a', '{"kind":"relay-cancel"}')).not.toThrow();
+    expect(() => subscriber.emit('mcp:ha:notify:pod-a', signed({ kind: 'relay-cancel' }))).not.toThrow();
 
     await relay.subscribe(async () => {
       throw new Error('async');
     });
-    expect(() => subscriber.emit('mcp:ha:notify:pod-a', '{"kind":"relay-cancel"}')).not.toThrow();
+    expect(() => subscriber.emit('mcp:ha:notify:pod-a', signed({ kind: 'relay-cancel' }))).not.toThrow();
   });
 
   it('publishes notifications and any relay message to the target pod', async () => {
@@ -95,7 +116,7 @@ describe('NotificationRelay', () => {
     await relay.subscribe(handler);
 
     await relay.unsubscribe();
-    subscriber.emit('mcp:ha:notify:pod-a', '{"kind":"relay-cancel"}');
+    subscriber.emit('mcp:ha:notify:pod-a', signed({ kind: 'relay-cancel' }));
     expect(handler).not.toHaveBeenCalled();
   });
 });
