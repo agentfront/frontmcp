@@ -10,6 +10,7 @@ module.exports = {
   displayName: '@frontmcp/uipack',
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
+  roots: require('../../jest.security-specs')(__dirname, 'uipack'),
   transform: {
     '^.+\\.[tj]s$': ['@swc/jest', swcJestConfig],
   },

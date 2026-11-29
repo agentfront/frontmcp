@@ -2,6 +2,7 @@ module.exports = {
   displayName: '@frontmcp/adapters',
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
+  roots: require('../../jest.security-specs')(__dirname, 'adapters'),
   transform: {
     '^.+\\.[tj]s$': [
       '@swc/jest',

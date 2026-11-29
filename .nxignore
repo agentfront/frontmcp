@@ -1,0 +1,3 @@
+# The private security tests (git submodule) are not a project of this workspace
+security-tests
+security-tests/**

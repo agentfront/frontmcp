@@ -3,6 +3,7 @@ const project = {
   rootDir: __dirname,
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
+  roots: require('../../jest.security-specs')(__dirname, 'storage-sqlite'),
   transform: {
     '^.+\\.[tj]s$': [
       '@swc/jest',

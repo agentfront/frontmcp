@@ -314,6 +314,76 @@ jobs:
           retention-days: 1
           if-no-files-found: warn
 
+  # The security tests are in a private repository (agentfront/frontmcp-security-tests), included
+  # here as the submodule `security-tests`, and are fetched with a read-only token (secret
+  # SECURITY_TESTS_TOKEN). A fork of this repository and Dependabot have no access to that secret,
+  # so the job only runs for this repository's own pushes and pull requests.
+  #
+  # The log of this job is public. scripts/security-tests.mjs runs the tests with --summary: they
+  # run as child processes whose output is discarded, and what is printed is a count per project.
+  # No test name, no request, no value, no path. For the same reason this job uploads no report.
+  # A failure is reproduced locally with the submodule checked out (`yarn test:security`).
+  security-tests:
+    name: "Security Tests"
+    needs: [setup, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: >-
+      github.repository == 'agentfront/frontmcp' && github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    env:
+      NX_DAEMON: "false"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      # The submodule entry `security-tests` of this repository pins the commit of the tests.
+      - name: Read the pinned commit of the security tests
+        id: suite
+        run: echo "sha=$(git rev-parse HEAD:security-tests)" >> "$GITHUB_OUTPUT"
+
+      # Without the token the tests cannot be fetched. That is a failure, not a skip: security
+      # tests that silently do not run look like tests that passed.
+      - name: Check access to the security tests
+        env:
+          SECURITY_TESTS_TOKEN: ${{ secrets.SECURITY_TESTS_TOKEN }}
+        run: |
+          if [ -z "$SECURITY_TESTS_TOKEN" ]; then
+            echo "::error::The secret SECURITY_TESTS_TOKEN is not set, so the security tests cannot be fetched (see SECURITY-TESTS.md)."
+            exit 1
+          fi
+
+      - name: Checkout the security tests
+        uses: actions/checkout@v6
+        with:
+          repository: agentfront/frontmcp-security-tests
+          ref: ${{ steps.suite.outputs.sha }}
+          token: ${{ secrets.SECURITY_TESTS_TOKEN }}
+          path: security-tests
+          persist-credentials: false
+
+      - name: Setup Node + Yarn
+        uses: ./.github/actions/setup-node-yarn
+        with:
+          node-version: ${{ needs.setup.outputs.node-version }}
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+
+      - name: Restore Nx cache
+        uses: ./.github/actions/nx-cache-restore
+
+      # The artifact holds the libraries; the specs also load built plugins, which the cache restores.
+      - name: Build what the tests load
+        run: npx nx run-many -t build --parallel 5
+
+      - name: Run the security tests
+        run: node scripts/security-tests.mjs --specs --summary
+
   # E2E tests - chunked matrix strategy to reduce API rate limit pressure
   e2e-tests:
     name: "E2E Tests (chunk ${{ matrix.chunk.index }})"

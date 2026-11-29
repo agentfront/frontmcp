@@ -2,6 +2,7 @@ module.exports = {
   displayName: 'plugin-approval',
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
+  roots: require('../../jest.security-specs')(__dirname, 'plugin-approval'),
   transformIgnorePatterns: ['node_modules/(?!(jose|@noble/hashes|@noble/ciphers)/)'],
   moduleNameMapper: {
     ...require('../../jest.imports-mapper'),

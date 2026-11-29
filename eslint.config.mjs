@@ -22,6 +22,8 @@ export default [
       '**/__test-utils__/**',
       '**/jest.config.ts',
       '**/jest.config.js',
+      // The private security tests (git submodule): linted in their own repository
+      'security-tests/**',
     ],
   },
   {
