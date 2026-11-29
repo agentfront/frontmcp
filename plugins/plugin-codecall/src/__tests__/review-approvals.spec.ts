@@ -164,6 +164,28 @@ describe('ReviewApprovals', () => {
     expect(states).toEqual(['approved', 'approved', 'approved', 'missing']);
   });
 
+  it('counts the grants of two owners made in the same millisecond apart, and a user grant as one across sessions', async () => {
+    const reference = approvalsWith().referenceFor(CALL);
+    const grantedAt = Date.now();
+    const adaGrant = approved({ grantedAt, sessionId: 's-ada', userId: 'ada', scope: 'user' });
+    const maxGrant = approved({ grantedAt, sessionId: 's-max', userId: 'max', scope: 'user' });
+    const ada = approvalsWith(serviceWith({ [reference.id]: [adaGrant] }));
+    const max = approvalsWith(serviceWith({ [reference.id]: [maxGrant] }));
+
+    expect(await ada.stateOf(reference, true)).toBe('approved');
+    expect(await max.stateOf(reference, true)).toBe('approved');
+    expect(await approvalsWith(serviceWith({ [reference.id]: [adaGrant] })).stateOf(reference, true)).toBe('missing');
+  });
+
+  it('gives the whole-script grants of two owners made in the same millisecond to a run each', async () => {
+    const reference = approvalsWith().referenceFor();
+    const grantedAt = Date.now();
+    const sessionGrant = (sessionId: string) => serviceWith({ [reference.id]: [approved({ grantedAt, sessionId })] });
+
+    expect(await approvalsWith(sessionGrant('s-1'), [], undefined, 'run-1').stateOf(reference, false)).toBe('approved');
+    expect(await approvalsWith(sessionGrant('s-2'), [], undefined, 'run-2').stateOf(reference, false)).toBe('approved');
+  });
+
   it('lets a grant on any arguments cover up to its maxCalls calls, counted across runs, only as calls spend it', async () => {
     const reference = approvalsWith().referenceFor(CALL);
     const service = serviceWith({ [reference.anyArgumentsId as string]: [approved({ metadata: { maxCalls: 2 } })] });

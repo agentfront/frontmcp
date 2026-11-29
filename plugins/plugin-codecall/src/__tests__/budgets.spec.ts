@@ -15,7 +15,12 @@ import { CodeCallBudgetStore } from '../budgets/budget-store';
 import { codeCallBudgetsOptionsSchema, type CodeCallBudget } from '../codecall.types';
 import { createToolCallError, TOOL_CALL_ERROR_CODES, type ToolCallErrorCode } from '../errors';
 import { effectsSoFarOf, type RunReviewCaller } from '../review/create-run-review';
-import { ReviewApprovals, type ApprovalRecordView } from '../review/review-approvals';
+import {
+  ReviewApprovals,
+  type ApprovalRecordView,
+  type CodeCallApprovalReference,
+  type RecordedGrant,
+} from '../review/review-approvals';
 import { RunJournal } from '../runs/run-journal';
 import { pausableSoFar } from '../runs/run-pause';
 import { RunReplay } from '../runs/run-replay';
@@ -493,8 +498,10 @@ describe('budget approvals', () => {
       await useCalls(meterFor(both, 'subject:bob'), 100, 2);
       const approvals = approvalsWith({ [recordsReference().id]: 'approved', [callsId()]: 'approved' }, grantedAt);
       bob = meterFor(both, 'subject:bob', { approvals });
-      recordsGrant = `${recordsReference().id}:${grantedAt}`;
-      callsGrant = `${callsId()}:${grantedAt}`;
+      const grantKeyOf = async (reference: CodeCallApprovalReference) =>
+        ((await approvals.recordedGrantsOf(reference)) as RecordedGrant[])[0].grantKey;
+      recordsGrant = await grantKeyOf(recordsReference());
+      callsGrant = await grantKeyOf(referenceOf('calls-per-hour'));
     });
 
     afterEach(() => {

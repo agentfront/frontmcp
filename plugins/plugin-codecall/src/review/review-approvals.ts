@@ -9,6 +9,8 @@ export interface ApprovalRecordView {
   state: string;
   scope: string;
   grantedAt: number;
+  sessionId?: string;
+  userId?: string;
   context?: { type: string; identifier: string };
   metadata?: Record<string, unknown>;
 }
@@ -63,6 +65,7 @@ const APPROVAL_ID_PREFIX = 'codecall:approval:';
 const APPROVED = 'approved';
 const DENIED = 'denied';
 const CONTEXT_SPECIFIC = 'context_specific';
+const TIME_LIMITED = 'time_limited';
 
 function approvalIdOf(subject: Record<string, string>): string {
   return `${APPROVAL_ID_PREFIX}${sha256Hex(canonicalJson(subject))}`;
@@ -168,8 +171,16 @@ export class ReviewApprovals {
     return false;
   }
 
+  /** A grant is named as the Approval plugin stores its record: by owner, context and time limit, then its grant time. */
   private grantOf(approvalId: string, record: ApprovalRecordView): RecordedGrant {
-    return { grantKey: `${approvalId}:${record.grantedAt}`, countsUntil: record.grantedAt + this.options.maxAgeMs };
+    const { grantedAt, sessionId = null, userId = null, context, scope } = record;
+    const owner = canonicalJson({
+      sessionId,
+      userId,
+      context: context ? [context.type, context.identifier] : null,
+      timeLimited: scope === TIME_LIMITED && !context,
+    });
+    return { grantKey: `${approvalId}:${grantedAt}:${owner}`, countsUntil: grantedAt + this.options.maxAgeMs };
   }
 
   /** The records of the approval that still count, the oldest grant first. */
