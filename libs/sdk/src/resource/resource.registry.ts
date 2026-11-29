@@ -39,14 +39,51 @@ import {
   resourceDiscoveryDeps,
 } from './resource.utils';
 
-/** A URI with a lower-case scheme and every percent-encoding decoded, or undefined when an encoding is malformed. */
+/** The characters whose percent-encoding means something else than the character itself (RFC 3986), and `%`. */
+const RESERVED_URI_CHARACTERS = new Set(":/?#[]@!$&'()*+,;=%");
+
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
+
+/** Whether `text` is two hexadecimal digits. */
+function isHexPair(text: string): boolean {
+  return text.length === 2 && [...text].every((char) => '0123456789abcdefABCDEF'.includes(char));
+}
+
+/**
+ * A URI with a lower-case scheme and its percent-encodings decoded, but for those of reserved characters, which stay
+ * encoded in upper case; undefined when an encoding is malformed.
+ */
 function decodedUriOf(uri: string): string | undefined {
   const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:/.exec(uri)?.[0] ?? '';
-  try {
-    return scheme.toLowerCase() + decodeURIComponent(uri.slice(scheme.length));
-  } catch {
-    return undefined;
+  let decoded = scheme.toLowerCase();
+  const pending: number[] = [];
+  const flush = (): boolean => {
+    if (pending.length === 0) return true;
+    try {
+      decoded += strictUtf8.decode(new Uint8Array(pending));
+    } catch {
+      return false;
+    }
+    pending.length = 0;
+    return true;
+  };
+  for (let index = scheme.length; index < uri.length; index++) {
+    const char = uri[index];
+    if (char !== '%') {
+      if (!flush()) return undefined;
+      decoded += char;
+      continue;
+    }
+    const hex = uri.slice(index + 1, index + 3);
+    if (!isHexPair(hex)) return undefined;
+    index += 2;
+    const byte = Number.parseInt(hex, 16);
+    if (byte < 0x80 && RESERVED_URI_CHARACTERS.has(String.fromCharCode(byte))) {
+      if (!flush()) return undefined;
+      decoded += `%${hex.toUpperCase()}`;
+    } else pending.push(byte);
   }
+  return flush() ? decoded : undefined;
 }
 
 export default class ResourceRegistry extends RegistryAbstract<
