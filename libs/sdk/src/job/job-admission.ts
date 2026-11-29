@@ -180,6 +180,9 @@ export interface MachineAdmissionProbes extends JobAdmissionProbes {
 /** How many times a change of a machine's leases is read again after another process swapped them first. */
 const MAX_SWAPS = 20;
 
+/** How far past a full lease a stored end may lie and still count, for a write the store answered late. */
+const LEASE_CLOCK_SLACK_MS = 5_000;
+
 /** A running attempt's lease, in its machine's list. */
 interface HeldClaim {
   id: string;
@@ -397,16 +400,17 @@ export class MachineJobAdmission implements JobAdmissionGate {
     const key = `admission:${this.hostname()}`;
     for (let swaps = 0; swaps < MAX_SWAPS; swaps++) {
       const current = await this.store.readLeases(key);
-      const next = change(liveClaims(current, Date.now()));
+      const next = change(liveClaims(current, Date.now(), this.leaseSeconds * 1_000));
       if (!next) return false;
       if (await this.store.swapLeases(key, current, JSON.stringify(next), this.leaseSeconds)) return true;
     }
     throw new Error(`the leases changed under each of ${MAX_SWAPS} swaps`);
   }
 
+  /** Log what the store said; a refused attempt is told only that it did not answer. */
   private reportStoreError(error: unknown): void {
     const message = error instanceof Error ? error.message : String(error);
-    this.lastWait = `the job store could not be read (${message})`;
+    this.lastWait = 'the job store did not answer';
     this.onStoreError(`Job admission: the job store failed: ${message}`);
   }
 
@@ -471,8 +475,11 @@ function settledWithin<T>(work: Promise<T>, ms: number, signal?: AbortSignal): P
   });
 }
 
-/** The unexpired leases of a machine's list; one that can't be read claims no memory, and still counts until it ends. */
-function liveClaims(raw: string, now: number): HeldClaim[] {
+/**
+ * The unexpired leases of a machine's list. A lease lasts `leaseMs` from its last renewal, so an entry that claims to
+ * end later than that, or that has no id or end, is not one this machine's processes wrote and holds no slot.
+ */
+function liveClaims(raw: string, now: number, leaseMs: number): HeldClaim[] {
   let parsed: unknown;
   try {
     parsed = raw ? JSON.parse(raw) : [];
@@ -480,15 +487,15 @@ function liveClaims(raw: string, now: number): HeldClaim[] {
     return [];
   }
   if (!Array.isArray(parsed)) return [];
-  return parsed
-    .map((entry: Partial<HeldClaim>) => ({
-      id: String(entry.id ?? ''),
-      memoryMb: Number(entry.memoryMb) || 0,
-      job: String(entry.job ?? ''),
-      pid: Number(entry.pid) || 0,
-      expiresAt: Number(entry.expiresAt) || 0,
-    }))
-    .filter((claim) => claim.expiresAt > now);
+  const latestEnd = now + leaseMs + LEASE_CLOCK_SLACK_MS;
+  return parsed.flatMap((entry: unknown): HeldClaim[] => {
+    if (typeof entry !== 'object' || entry === null) return [];
+    const { id, memoryMb, job, pid, expiresAt } = entry as Partial<Record<keyof HeldClaim, unknown>>;
+    if (typeof id !== 'string' || id === '' || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return [];
+    if (expiresAt <= now || expiresAt > latestEnd) return [];
+    const claimedMb = typeof memoryMb === 'number' && Number.isFinite(memoryMb) && memoryMb > 0 ? memoryMb : 0;
+    return [{ id, memoryMb: claimedMb, job: String(job ?? ''), pid: Number(pid) || 0, expiresAt }];
+  });
 }
 
 function currentPid(): number {

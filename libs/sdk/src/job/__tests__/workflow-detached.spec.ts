@@ -252,6 +252,37 @@ describe('a detached workflow run', () => {
     ).rejects.toThrow(/^Workflow "two_steps" cannot use its runner/);
   });
 
+  it('checks the stored input against the workflow inputSchema again, and fails a run whose input no longer fits', async () => {
+    const server = await open();
+    const scope = scopeOf(server);
+    await storeOf(server).createRun({
+      runId: 'changed',
+      jobId: 'two_steps',
+      jobName: 'two_steps',
+      workflowName: 'two_steps',
+      state: 'pending',
+      input: { tag: 42 },
+      startedAt: Date.now(),
+      attempt: 1,
+      maxAttempts: 1,
+      logs: [],
+      background: true,
+      stepResults: {},
+      scopeId: scope.id,
+      runner: { kind: 'detached', id: 'runner-changed', pid: process.pid, hostname: os.hostname() },
+    } as WorkflowRunRecord);
+
+    await starterOn(server).runDetached('changed');
+
+    expect(await runOf(server, 'changed')).toEqual(
+      expect.objectContaining({
+        state: 'failed',
+        error: expect.objectContaining({ message: 'Invalid input for workflow "two_steps"' }),
+      }),
+    );
+    expect(steps).toEqual([]);
+  });
+
   it('fails its runner with a typed failure when the workflow is not on the server', async () => {
     const server = await open();
     const scope = scopeOf(server);
@@ -279,7 +310,7 @@ describe('a detached workflow run', () => {
         state: 'failed',
         error: expect.objectContaining({
           name: 'JobRunnerBootError',
-          message: expect.stringContaining('the server has no workflow named "gone_flow"'),
+          message: 'The detached runner of run "unknown" did not start',
         }),
       }),
     );
@@ -311,6 +342,19 @@ describe('a detached workflow at boot', () => {
     expect(() =>
       assertWorkflowRunnersAvailable([workflow], find, { runtime: 'node', deployment: 'standalone' }),
     ).toThrow(/the job "guarded_step" of its step checks execute permissions/);
+  });
+
+  it('names create rules on the step jobs and the workflow as the way past a step execute rule', () => {
+    const workflow = { name: 'flow', metadata: { runner: 'detached' as const, steps: [{ jobName: 'guarded_step' }] } };
+    let refusal: unknown;
+    try {
+      assertWorkflowRunnersAvailable([workflow], find, { runtime: 'node', deployment: 'standalone' });
+    } catch (error) {
+      refusal = error;
+    }
+    expect((refusal as JobRunnerUnavailableError).remedy?.say).toMatch(
+      /execute rules of its step jobs into create rules .* and give the workflow create rules of its own/,
+    );
   });
 
   it('leaves an inline workflow, and a step whose job is not registered yet, alone', () => {

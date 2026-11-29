@@ -6,34 +6,60 @@ import {
   type WorkflowRunRecord,
 } from './job-state.interface';
 
+/** How long the memory store keeps a finished run after its last write, as the Redis and SQLite stores do. */
+export const MEMORY_JOB_RUN_TTL_SECONDS = 86_400;
+
+/** How many finished runs the memory store keeps at most; the oldest go first. */
+export const MEMORY_JOB_MAX_FINISHED_RUNS = 1_000;
+
+export interface MemoryJobStateStoreOptions {
+  /** How long a finished run is kept after its last write, in seconds. @default 86400 */
+  ttlSeconds?: number;
+  /** How many finished runs are kept at most; the oldest are removed first. @default 1000 */
+  maxFinishedRuns?: number;
+}
+
 /**
- * In-memory implementation of JobStateStore.
- * Suitable for development and testing.
+ * In-memory implementation of JobStateStore, the default when the server has no Redis or SQLite.
+ * A finished run is kept for `ttlSeconds` after its last write, and at most `maxFinishedRuns` of them;
+ * an unfinished run is kept until it ends.
  */
 export class MemoryJobStateStore implements JobStateStore {
   private readonly runs = new Map<string, JobRunRecord | WorkflowRunRecord>();
+  /** The finished runs, in the order of their last write. */
+  private readonly finished = new Set<string>();
   private readonly cancelRequests = new Set<string>();
   private readonly runnerExpiries = new Map<string, number>();
   private readonly claims = new Set<string>();
   private readonly leases = new Map<string, { value: string; expiresAt: number }>();
+  private readonly ttlMs: number;
+  private readonly maxFinishedRuns: number;
+
+  constructor(options: MemoryJobStateStoreOptions = {}) {
+    this.ttlMs = (options.ttlSeconds ?? MEMORY_JOB_RUN_TTL_SECONDS) * 1000;
+    this.maxFinishedRuns = Math.max(0, options.maxFinishedRuns ?? MEMORY_JOB_MAX_FINISHED_RUNS);
+  }
 
   async createRun(record: JobRunRecord | WorkflowRunRecord): Promise<void> {
-    this.runs.set(record.runId, { ...record, revision: 1, updatedAt: Date.now() });
+    this.removeExpired();
+    this.removeExpiredRunners();
+    this.keep({ ...record, revision: 1, updatedAt: Date.now() });
   }
 
   async createRunIfAbsent(record: JobRunRecord | WorkflowRunRecord): Promise<boolean> {
+    this.removeExpired();
     if (this.runs.has(record.runId)) return false;
-    this.runs.set(record.runId, { ...record, revision: 1, updatedAt: Date.now() });
+    this.keep({ ...record, revision: 1, updatedAt: Date.now() });
     return true;
   }
 
   async updateRun(runId: string, updates: Partial<JobRunRecord | WorkflowRunRecord>): Promise<void> {
-    const existing = this.runs.get(runId);
+    const existing = this.liveRun(runId);
     if (existing) this.merge(existing, updates);
   }
 
   async updateUnfinishedRun(runId: string, updates: Partial<JobRunRecord | WorkflowRunRecord>): Promise<boolean> {
-    const existing = this.runs.get(runId);
+    const existing = this.liveRun(runId);
     if (!existing || FINISHED_JOB_STATES.has(existing.state)) return false;
     this.merge(existing, updates);
     return true;
@@ -42,12 +68,54 @@ export class MemoryJobStateStore implements JobStateStore {
   private merge(existing: JobRunRecord | WorkflowRunRecord, updates: Partial<JobRunRecord | WorkflowRunRecord>): void {
     const { runId: _ignoreRunId, ...safeUpdates } = updates;
     const revision = (existing.revision ?? 0) + 1;
-    this.runs.set(existing.runId, { ...existing, ...safeUpdates, revision, updatedAt: Date.now() });
+    this.keep({ ...existing, ...safeUpdates, revision, updatedAt: Date.now() });
+  }
+
+  /** Store a run; a finished one goes last in the finish order, and the oldest beyond the cap are removed. */
+  private keep(record: JobRunRecord | WorkflowRunRecord): void {
+    this.runs.set(record.runId, record);
+    this.finished.delete(record.runId);
+    if (!FINISHED_JOB_STATES.has(record.state)) return;
+    this.finished.add(record.runId);
+    for (const oldest of this.finished) {
+      if (this.finished.size <= this.maxFinishedRuns) break;
+      this.remove(oldest);
+    }
   }
 
   async getRun(runId: string): Promise<JobRunRecord | WorkflowRunRecord | null> {
-    const record = this.runs.get(runId);
+    const record = this.liveRun(runId);
     return record ? { ...record } : null;
+  }
+
+  /** The run, unless it finished longer than the retention ago, which removes it. */
+  private liveRun(runId: string): JobRunRecord | WorkflowRunRecord | undefined {
+    this.removeExpired();
+    return this.runs.get(runId);
+  }
+
+  /** Remove the finished runs whose last write is older than the retention: the first ones in the finish order. */
+  private removeExpired(): void {
+    const cutoff = Date.now() - this.ttlMs;
+    for (const runId of this.finished) {
+      const record = this.runs.get(runId);
+      if (record && (record.updatedAt ?? record.startedAt) > cutoff) break;
+      this.remove(runId);
+    }
+  }
+
+  private removeExpiredRunners(): void {
+    const now = Date.now();
+    for (const [runnerId, expiresAt] of this.runnerExpiries) {
+      if (expiresAt <= now) this.runnerExpiries.delete(runnerId);
+    }
+  }
+
+  private remove(runId: string): void {
+    this.runs.delete(runId);
+    this.finished.delete(runId);
+    this.cancelRequests.delete(runId);
+    this.claims.delete(runId);
   }
 
   async listRuns(opts?: {
@@ -56,6 +124,7 @@ export class MemoryJobStateStore implements JobStateStore {
     state?: JobExecutionState;
     limit?: number;
   }): Promise<(JobRunRecord | WorkflowRunRecord)[]> {
+    this.removeExpired();
     let results = [...this.runs.values()];
 
     if (opts?.jobId) {
@@ -83,7 +152,7 @@ export class MemoryJobStateStore implements JobStateStore {
     let removed = 0;
     for (const [runId, record] of this.runs) {
       if (record.startedAt < cutoff) {
-        this.runs.delete(runId);
+        this.remove(runId);
         removed++;
       }
     }
@@ -135,6 +204,7 @@ export class MemoryJobStateStore implements JobStateStore {
   async dispose(): Promise<void> {
     this.leases.clear();
     this.runs.clear();
+    this.finished.clear();
     this.cancelRequests.clear();
     this.runnerExpiries.clear();
     this.claims.clear();

@@ -28,7 +28,7 @@ import { assertWorkflowSchedules, WorkflowSchedules } from '../workflow/trigger/
 import { assertWorkflowTriggers, eventWorkflows } from '../workflow/trigger/workflow-triggers';
 import WorkflowRegistry, { type WorkflowRegistryInterface } from '../workflow/workflow.registry';
 import { normalizeWorkflow } from '../workflow/workflow.utils';
-import { DETACHED_FLUSH_MS, JobExecutionManager } from './execution/job-execution.manager';
+import { DETACHED_FLUSH_MS, detachedRunLimitsOf, JobExecutionManager } from './execution/job-execution.manager';
 import ExecuteJobFlow from './flows/execute-job.flow';
 import { createJobAdmission, type JobAdmissionOptions } from './job-admission';
 import JobRegistry, { type JobRegistryInterface } from './job.registry';
@@ -86,6 +86,14 @@ export interface JobsDetachedConfig {
    * @default 'server'
    */
   boot?: 'server' | 'app';
+  /**
+   * How many detached runs this server holds at once, until each ends: a call past it is refused with
+   * `JOB_RUNNER_BUSY` and starts no process. With `jobs.admission.scope: 'machine'`, at most its `concurrency`.
+   * @default twice the CPUs, at least 4
+   */
+  maxRuns?: number;
+  /** How many of them one caller (its subject, or its session without one) holds at once. @default 4 */
+  maxRunsPerCaller?: number;
 }
 
 /** `jobs.store`: Redis, or a SQLite file the processes on one machine share; memory when neither is set. */
@@ -266,6 +274,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
       findJob: (name) => jobRegistry.findByName(name),
       workflows: { find: (name) => workflowRegistry.findByName(name), jobs: jobRegistry },
       detachedUnavailable: detachedUnavailable(stateStoreType, !entryServer && !jobWorker),
+      detachedLimits: detachedRunLimitsOf(jobsConfig.detached, jobsConfig.admission),
     },
   );
   // At shutdown the runs left are interrupted (their cleanup runs) before the stores close

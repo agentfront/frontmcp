@@ -97,6 +97,24 @@ describe('MachineJobAdmission', () => {
     slot.release();
   });
 
+  it('gives no slot to a stored lease that claims to end later than a lease lasts, or that has no id or end', async () => {
+    const store = new MemoryJobStateStore();
+    const now = Date.now();
+    const stored = [
+      { id: 'far', memoryMb: 0, job: 'report', pid: process.pid, expiresAt: now + 365 * 86_400_000 },
+      { memoryMb: 0, job: 'report', pid: process.pid, expiresAt: now + 10_000 },
+      { id: 'endless', memoryMb: 0, job: 'report', pid: process.pid },
+      'not a lease',
+    ];
+    await store.swapLeases(MACHINE, '', JSON.stringify(stored), 3_600);
+    const admission = new MachineJobAdmission({ concurrency: 1, scope: 'machine' }, store, undefined, FAST);
+
+    const slot = admission.slot();
+    expect(await admitted(slot.acquire('report'), 1_000)).toBe(true);
+    expect((await leasesOf(store)).map((lease) => lease.job)).toEqual(['report']);
+    slot.release();
+  });
+
   it("counts only this machine's attempts", async () => {
     const store = new MemoryJobStateStore();
     const here = new MachineJobAdmission({ concurrency: 1, scope: 'machine' }, store, undefined, FAST);
@@ -203,7 +221,7 @@ describe('MachineJobAdmission', () => {
     slot.release();
   });
 
-  it('keeps waiting, and says why, while the job store fails', async () => {
+  it('keeps waiting while the job store fails, and logs what it said', async () => {
     const failing: AdmissionLeaseStore = {
       readLeases: () => Promise.reject(new Error('the store is gone')),
       swapLeases: () => Promise.resolve(false),
@@ -216,9 +234,9 @@ describe('MachineJobAdmission', () => {
       FAST,
     );
 
-    await expect(admission.slot().acquire('report')).rejects.toThrow(
-      'the job store could not be read (the store is gone)',
-    );
+    const refusal = admission.slot().acquire('report');
+    await expect(refusal).rejects.toThrow('was not admitted: the job store did not answer');
+    await expect(refusal).rejects.not.toThrow('the store is gone');
     expect(reported[0]).toBe('Job admission: the job store failed: the store is gone');
   });
 

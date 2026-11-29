@@ -505,11 +505,13 @@ export interface FrontMcpBaseMetadata {
     /**
      * The processes of detached job and workflow runs. `boot: 'app'` boots, for each run, only the apps it needs (the
      * app that declares its job, or the workflow's and its steps' jobs'), with the server-level providers and plugins;
-     * `'server'` boots the whole config.
+     * `'server'` boots the whole config. `maxRuns` bounds the detached runs this server holds at once (default twice
+     * the CPUs, at least 4; with `admission.scope: 'machine'`, at most its `concurrency`) and `maxRunsPerCaller` those
+     * of one caller (default 4): a call past either is refused with `JOB_RUNNER_BUSY` and starts no process.
      *
      * @default { boot: 'server' }
      */
-    detached?: { boot?: 'server' | 'app' };
+    detached?: { boot?: 'server' | 'app'; maxRuns?: number; maxRunsPerCaller?: number };
     /**
      * When job attempts (and workflow steps) may start: at most `concurrency` at once, each claiming `memoryMb` of
      * free memory. An attempt waits up to `maxWaitMs` (default 600000) and is then refused with
@@ -874,6 +876,8 @@ export const frontMcpBaseSchema = z.object({
       detached: z
         .object({
           boot: z.enum(['server', 'app'], { message: "jobs.detached.boot must be 'server' or 'app'" }).optional(),
+          maxRuns: z.number().int().positive().optional(),
+          maxRunsPerCaller: z.number().int().positive().optional(),
         })
         .strict()
         .optional(),

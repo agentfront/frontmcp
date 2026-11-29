@@ -174,6 +174,8 @@ async function reportBootFailure(config: ServerConfig, runId: string, cause: unk
       const record = await stateStore.getRun(runId);
       if (!record || FINISHED_JOB_STATES.has(record.state) || (await stateStore.isCancelRequested?.(runId))) return;
       const error = new JobRunnerBootError(runId, toJobError(cause).message);
+      // The owner reads that the run did not start; why is printed by the runner and never stored
+      console.error(`[frontmcp] ${error.getInternalMessage()}`);
       const failed = {
         state: 'failed' as const,
         error: { name: error.name, message: error.message },

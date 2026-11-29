@@ -27,10 +27,10 @@ import {
   type JobPermission,
 } from '../../common';
 import { type DirectAuthContext, type DirectMcpServer } from '../../direct/direct.types';
-import { JobRunnerUnavailableError } from '../../errors';
+import { JobRunnerBusyError, JobRunnerUnavailableError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
-import { JobExecutionManager } from '../execution/job-execution.manager';
+import { detachedRunLimitsOf, JobExecutionManager, type DetachedRunLimits } from '../execution/job-execution.manager';
 import { runDetachedJob } from '../runner/detached-job.worker';
 import { spawnDetachedRunner } from '../runner/job-runner';
 import { createJobStateStore } from '../store/job-state-store.factory';
@@ -306,9 +306,10 @@ describe('a detached run', () => {
     expect((await stateOf(server, handle.runId))?.state).toBe('interrupted');
   });
 
-  it('fails with JOB_RUNNER_BOOT_FAILED, once, when its process cannot start', async () => {
+  it('fails with JOB_RUNNER_BOOT_FAILED, once, when its process cannot start, and logs why', async () => {
     const server = await open();
     const scope = scopeOf(server);
+    const logged = jest.spyOn(scope.logger, 'error');
     const notify = jest.fn(async (_data: Record<string, unknown>) => undefined);
     const failing = new EventEmitter();
     const starter = new JobExecutionManager(storeOf(server), scope.logger, notify, scope, {
@@ -322,10 +323,14 @@ describe('a detached run', () => {
 
     await waitFor(async () => (await stateOf(server, handle.runId))?.state === 'failed', 'the run to fail');
     expect((await stateOf(server, handle.runId))?.error).toEqual(
-      expect.objectContaining({ name: 'JobRunnerBootError', message: expect.stringContaining('spawn node ENOENT') }),
+      expect.objectContaining({
+        name: 'JobRunnerBootError',
+        message: `The detached runner of run "${handle.runId}" did not start`,
+      }),
     );
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('spawn node ENOENT'));
     await new Promise((resolve) => setTimeout(resolve, 1_500));
-    expect((await stateOf(server, handle.runId))?.error?.message).toContain('spawn node ENOENT');
+    expect((await stateOf(server, handle.runId))?.error?.message).not.toContain('ENOENT');
     expect(notify.mock.calls.filter(([data]) => data['state'] === 'failed')).toHaveLength(1);
     await starter.dispose();
   });
@@ -396,10 +401,11 @@ describe('a detached job at boot', () => {
 });
 
 describe('the detached runner entry', () => {
-  it('writes a typed failure to the store when it cannot boot', async () => {
+  it('writes a typed failure to the store when it cannot boot, and prints why', async () => {
     const server = await open();
     const record = orphan('boot-1', scopeOf(server).id, { state: 'pending' });
     await storeOf(server).createRun(record);
+    const printed = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
     const code = await runDetachedJob(config(), 'boot-1', async () => {
       throw new Error('the database is down');
@@ -409,12 +415,11 @@ describe('the detached runner entry', () => {
     expect(await stateOf(server, 'boot-1')).toEqual(
       expect.objectContaining({
         state: 'failed',
-        error: expect.objectContaining({
-          name: 'JobRunnerBootError',
-          message: expect.stringContaining('the database is down'),
-        }),
+        error: { name: 'JobRunnerBootError', message: 'The detached runner of run "boot-1" did not start' },
       }),
     );
+    expect(printed).toHaveBeenCalledWith(expect.stringContaining('the database is down'));
+    printed.mockRestore();
   });
 
   it('leaves an unknown or finished run alone', async () => {
@@ -478,9 +483,120 @@ describe('the detached runner entry', () => {
     expect(await stateOf(server, 'gone-1')).toEqual(
       expect.objectContaining({
         state: 'failed',
-        error: expect.objectContaining({ name: 'JobRunnerBootError', message: expect.stringContaining('gone_job') }),
+        error: expect.objectContaining({
+          name: 'JobRunnerBootError',
+          message: 'The detached runner of run "gone-1" did not start',
+        }),
       }),
     );
+  });
+});
+
+describe('detached run limits', () => {
+  const starters: JobExecutionManager[] = [];
+
+  /** A manager with these limits whose runner processes are counted, never started. */
+  function starterWith(server: DirectMcpServer, limits: DetachedRunLimits, started: string[]): JobExecutionManager {
+    const scope = scopeOf(server);
+    const starter = new JobExecutionManager(storeOf(server), scope.logger, undefined, scope, {
+      findJob: (name) => scope.jobs?.findByName(name),
+      detachedLimits: limits,
+      spawnDetached: (runId) => {
+        started.push(runId);
+        return { pid: process.pid, once: () => undefined };
+      },
+    });
+    starters.push(starter);
+    return starter;
+  }
+
+  function authOf(sub: string) {
+    return { authInfo: { user: { sub } }, sessionId: `${sub}-session` };
+  }
+
+  afterEach(async () => {
+    for (const starter of starters.splice(0)) await starter.dispose();
+  });
+
+  it('defaults to twice the CPUs, at least 4, and 4 per caller; machine-wide admission caps it at its concurrency', () => {
+    expect(detachedRunLimitsOf().maxRuns).toBeGreaterThanOrEqual(4);
+    expect(detachedRunLimitsOf().maxRunsPerCaller).toBe(4);
+    expect(detachedRunLimitsOf({ maxRuns: 8, maxRunsPerCaller: 2 })).toEqual({ maxRuns: 8, maxRunsPerCaller: 2 });
+    expect(detachedRunLimitsOf({ maxRuns: 8 }, { concurrency: 2, scope: 'machine' }).maxRuns).toBe(2);
+    expect(detachedRunLimitsOf({ maxRuns: 8 }, { concurrency: 2, scope: 'process' }).maxRuns).toBe(8);
+  });
+
+  it('starts at most maxRuns at once, and refuses the next call with JOB_RUNNER_BUSY before anything of it exists', async () => {
+    const server = await open();
+    const started: string[] = [];
+    const starter = starterWith(server, { maxRuns: 2, maxRunsPerCaller: 10 }, started);
+    const job = jobOf(server, 'count_job');
+
+    await starter.executeJob(job, { to: 1 }, authOf('alice'));
+    await starter.executeJob(job, { to: 1 }, authOf('bob'));
+    const refused = starter.executeJob(job, { to: 1 }, authOf('carol'));
+
+    await expect(refused).rejects.toBeInstanceOf(JobRunnerBusyError);
+    await expect(refused).rejects.toMatchObject({ code: 'JOB_RUNNER_BUSY', statusCode: 429 });
+    expect(started).toHaveLength(2);
+    expect((await storeOf(server).listRuns()).map((run) => run.runId).sort()).toEqual([...started].sort());
+  });
+
+  it('lets one caller hold maxRunsPerCaller of them, and leaves another caller its own', async () => {
+    const server = await open();
+    const started: string[] = [];
+    const starter = starterWith(server, { maxRuns: 10, maxRunsPerCaller: 1 }, started);
+    const job = jobOf(server, 'count_job');
+
+    await starter.executeJob(job, { to: 1 }, authOf('alice'));
+
+    await expect(starter.executeJob(job, { to: 1 }, authOf('alice'))).rejects.toMatchObject({
+      code: 'JOB_RUNNER_BUSY',
+    });
+    await expect(starter.executeJob(job, { to: 1 }, authOf('bob'))).resolves.toMatchObject({ state: 'pending' });
+    expect(started).toHaveLength(2);
+  });
+
+  it('gives a run its place back once it ended', async () => {
+    const server = await open();
+    const started: string[] = [];
+    const starter = starterWith(server, { maxRuns: 1, maxRunsPerCaller: 1 }, started);
+    const job = jobOf(server, 'count_job');
+    const first = await starter.executeJob(job, { to: 1 }, authOf('alice'));
+    await expect(starter.executeJob(job, { to: 1 }, authOf('alice'))).rejects.toBeInstanceOf(JobRunnerBusyError);
+
+    await storeOf(server).updateRun(first.runId, { state: 'completed', completedAt: Date.now() });
+
+    await waitFor(
+      () =>
+        starter.executeJob(job, { to: 1 }, authOf('alice')).then(
+          () => true,
+          () => false,
+        ),
+      'the ended run to give its place back',
+    );
+    expect(started).toHaveLength(2);
+  });
+
+  it('refuses a call whose runner process cannot be started with JOB_RUNNER_BOOT_FAILED, and frees its place', async () => {
+    const server = await open();
+    const scope = scopeOf(server);
+    const logged = jest.spyOn(scope.logger, 'error');
+    const starter = new JobExecutionManager(storeOf(server), scope.logger, undefined, scope, {
+      detachedLimits: { maxRuns: 1, maxRunsPerCaller: 1 },
+      spawnDetached: () => {
+        throw new Error('spawn /opt/node ENOENT');
+      },
+    });
+    starters.push(starter);
+    const job = jobOf(server, 'count_job');
+
+    for (let call = 0; call < 2; call++) {
+      const refused = starter.executeJob(job, { to: 1 }, authOf('alice'));
+      await expect(refused).rejects.toMatchObject({ code: 'JOB_RUNNER_BOOT_FAILED' });
+      await expect(refused).rejects.not.toThrow('ENOENT');
+    }
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('spawn /opt/node ENOENT'));
   });
 });
 
