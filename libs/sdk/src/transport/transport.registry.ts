@@ -17,6 +17,7 @@ import type { ClientCapabilities } from '../notification/notification.service';
 import type { Scope } from '../scope';
 import { loadSseTransport } from './adapters/transport.sse.adapter';
 import { loadStreamableHttpTransport } from './adapters/transport.streamable-http.adapter';
+import { deriveChannelKey } from './channel-signature';
 import HandleMcp20260728Flow from './flows/handle.mcp-20260728.flow';
 import HandleSseFlow from './flows/handle.sse.flow';
 import HandleStatelessHttpFlow from './flows/handle.stateless-http.flow';
@@ -58,6 +59,9 @@ const BUS_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 
 /** Longest session id the distributed routing looks up (ids are ~200 characters). */
 const MAX_ROUTABLE_SESSION_ID_LENGTH = 4096;
+
+/** How many sessions a node remembers as ended on every instance, so a repeated DELETE does not ask them again. */
+const MAX_CONFIRMED_ENDS = 10_000;
 
 /** Session protocols that live on one node and can be relayed to it. */
 const RELAYABLE_TYPES: ReadonlySet<TransportType> = new Set<TransportType>(['streamable-http', 'sse']);
@@ -215,6 +219,11 @@ export class TransportService {
   private readonly recreatingSessions = new Map<string, number>();
   /** Sessions a DELETE ended while this node was recreating them: the recreation does not restore them. */
   private readonly endedWhileRecreating = new Set<string>();
+
+  /** Sessions every instance confirmed closed after a DELETE through this one, oldest first. */
+  private readonly confirmedEnds = new Set<string>();
+  /** The request to the other instances in flight for a session, shared by DELETEs that repeat it meanwhile. */
+  private readonly pendingEnds = new Map<string, Promise<void>>();
 
   /**
    * Redis key prefix under which session records are stored.
@@ -384,12 +393,14 @@ export class TransportService {
   }
 
   private async openSessionEndChannel(store: SessionEndPubSub): Promise<void> {
-    const channel = new SessionEndChannel({
-      pubsub: store,
-      endLocal: (sessionId) => this.destroyLocalSession(sessionId),
-      logger: this.scope.logger,
-    });
+    let channel: SessionEndChannel | undefined;
     try {
+      channel = new SessionEndChannel({
+        pubsub: store,
+        endLocal: (sessionId) => this.destroyLocalSession(sessionId),
+        logger: this.scope.logger,
+        signingKey: deriveChannelKey('session-end'),
+      });
       await channel.start();
     } catch (error) {
       const delay = Math.min(
@@ -434,6 +445,7 @@ export class TransportService {
     this.lastBusRefreshAt.clear();
     this.ownershipGeneration.clear();
     this.storedLocalSessions.clear();
+    this.confirmedEnds.clear();
     await this.teardownSessionStore();
   }
 
@@ -644,10 +656,12 @@ export class TransportService {
   }
 
   /**
-   * Destroy this node's transports for a session (asked by another node through the relay).
+   * Destroy this node's transports for a session (asked by another node through the relay, or the channel).
+   * Without a reason the session was ended by its client: what it kept here is released and its id is ended here too.
    * @returns Whether a transport was found, or a recreation in flight was stopped from restoring it.
    */
   async destroyLocalSession(sessionId: string, reason?: string): Promise<boolean> {
+    if (reason === undefined) this.scope.notifications.terminateSession(sessionId);
     let found = reason === undefined && this.endRecreation(sessionId);
     for (const [type, typeBucket] of [...this.byType.entries()]) {
       if (!RELAYABLE_TYPES.has(type)) continue;
@@ -728,6 +742,7 @@ export class TransportService {
     this.scope.logger.info('[TransportService] The stored session is gone — dropping its transport here', {
       sessionId: sessionId.slice(0, 20),
     });
+    this.scope.notifications.terminateSession(sessionId);
     await this.destroyLocalSession(sessionId, 'the session was deleted');
     return false;
   }
@@ -925,6 +940,23 @@ export class TransportService {
     }
   }
 
+  /** Whether a recreated session may be restored: not ended here, and its record still stored. */
+  private async mayRestore(sessionId: string): Promise<boolean> {
+    if (this.scope.notifications.isSessionTerminated(sessionId)) return false;
+    return (await this.readStoredState(sessionId)) !== 'absent';
+  }
+
+  /** Whether the session store holds the session's record now, by a read of its own; `unknown` without an answer. */
+  private async readStoredState(sessionId: string): Promise<'stored' | 'absent' | 'unknown'> {
+    const store = this.sessionStore;
+    if (!store) return 'unknown';
+    try {
+      return (await this.raceSessionCheckTimeout(store.exists(sessionId))) ? 'stored' : 'absent';
+    } catch {
+      return 'unknown';
+    }
+  }
+
   /**
    * A transporter that relays to `ownerNodeId` when that node is alive and the transport bus
    * is available; `undefined` when the owner stopped (its session can be taken over).
@@ -1000,8 +1032,8 @@ export class TransportService {
 
     await transporter.ready();
 
-    // A DELETE ended the session meanwhile: close what was recreated instead of restoring the session
-    if (this.endedWhileRecreating.has(sessionId)) {
+    // A DELETE ended the session meanwhile, or after its record was read: close what was recreated instead of restoring it
+    if (this.endedWhileRecreating.has(sessionId) || !(await this.mayRestore(sessionId))) {
       await transporter.destroy();
       throw new InvalidTransportSessionError('Invalid session: it was ended while this node was recreating it.');
     }
@@ -1182,9 +1214,31 @@ export class TransportService {
     throw new InvalidTransportSessionError('Invalid session: cannot destroy non-existent transporter.');
   }
 
-  /** Have the instances sharing a Redis store close a deleted session; SessionEndUnconfirmedError when unconfirmed. */
+  /**
+   * Have the instances sharing a Redis store close a deleted session; SessionEndUnconfirmedError when unconfirmed.
+   * Repeated DELETEs share the request in flight, and skip it for a session all confirmed closed and not stored again.
+   */
   async endSessionOnOtherInstances(sessionId: string): Promise<void> {
     if (this.distributed || !this.sessionEndChannelExpected) return;
+    if (this.pendingEnds.has(sessionId)) return this.pendingEnds.get(sessionId);
+    if (this.confirmedEnds.has(sessionId) && (await this.readStoredState(sessionId)) === 'absent') return;
+    if (this.pendingEnds.has(sessionId)) return this.pendingEnds.get(sessionId);
+    this.confirmedEnds.delete(sessionId);
+    const ending = this.askOtherInstancesToEnd(sessionId).finally(() => this.pendingEnds.delete(sessionId));
+    this.pendingEnds.set(sessionId, ending);
+    await ending;
+    this.rememberConfirmedEnd(sessionId);
+  }
+
+  private rememberConfirmedEnd(sessionId: string): void {
+    if (this.confirmedEnds.size >= MAX_CONFIRMED_ENDS) {
+      const oldest = this.confirmedEnds.values().next().value;
+      if (oldest !== undefined) this.confirmedEnds.delete(oldest);
+    }
+    this.confirmedEnds.add(sessionId);
+  }
+
+  private async askOtherInstancesToEnd(sessionId: string): Promise<void> {
     const starting = this.sessionEndChannelStart;
     if (starting && !this.sessionEndChannel) await withinMs(starting, SESSION_END_CONFIRM_TIMEOUT_MS);
     const channel = this.sessionEndChannel;

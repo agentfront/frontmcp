@@ -3,6 +3,7 @@
  * the session, and answers once each one did, or with a retryable 503 after a bounded wait.
  */
 import { SessionEndUnconfirmedError } from '../../errors/transport.errors';
+import { channelKeyId, signChannelMessage } from '../channel-signature';
 import {
   isSessionEndPubSub,
   SESSION_END_CHANNEL,
@@ -18,7 +19,7 @@ class FakeRedis {
   pubsub(): SessionEndPubSub {
     return {
       publish: async (channel, message) => {
-        expect(channel).toBe(SESSION_END_CHANNEL);
+        expect(channel).toBe(`${SESSION_END_CHANNEL}:${channelKeyId(signingKey)}`);
         this.published.push(JSON.parse(message));
         for (const listener of [...this.listeners]) listener(message);
         const count = this.listeners.size;
@@ -36,13 +37,17 @@ class FakeRedis {
   }
 }
 
+/** The key the instances of one deployment share. */
+const signingKey = new Uint8Array(32).fill(7);
+const signed = (message: object, key = signingKey) => signChannelMessage(key, message);
+
 function logger() {
   return { info: jest.fn(), warn: jest.fn() };
 }
 
 async function instance(redis: FakeRedis, endLocal: jest.Mock = jest.fn().mockResolvedValue(false)) {
   const log = logger();
-  const channel = new SessionEndChannel({ pubsub: redis.pubsub(), endLocal, logger: log });
+  const channel = new SessionEndChannel({ pubsub: redis.pubsub(), endLocal, logger: log, signingKey });
   await channel.start();
   return { channel, endLocal, log };
 }
@@ -138,7 +143,7 @@ describe('SessionEndChannel', () => {
     const redis = new FakeRedis();
     const pubsub = redis.pubsub();
     const publish = jest.spyOn(pubsub, 'publish');
-    const notStarted = new SessionEndChannel({ pubsub, endLocal: jest.fn(), logger: logger() });
+    const notStarted = new SessionEndChannel({ pubsub, endLocal: jest.fn(), logger: logger(), signingKey });
 
     await notStarted.endElsewhere('sess-1');
     await notStarted.start();
@@ -153,7 +158,12 @@ describe('SessionEndChannel', () => {
 
   it('stops listening when closed while its subscription was still being made', async () => {
     const redis = new FakeRedis();
-    const channel = new SessionEndChannel({ pubsub: redis.pubsub(), endLocal: jest.fn(), logger: logger() });
+    const channel = new SessionEndChannel({
+      pubsub: redis.pubsub(),
+      endLocal: jest.fn(),
+      logger: logger(),
+      signingKey,
+    });
 
     const started = channel.start();
     await channel.close();
@@ -170,16 +180,52 @@ describe('SessionEndChannel', () => {
 
     deliver('not json');
     deliver('null');
-    deliver(JSON.stringify({ kind: 'end-session', sessionId: 's' }));
-    deliver(JSON.stringify({ kind: 'end-session', requestId: 'r', sessionId: 's', instanceId: channel.instanceId }));
-    deliver(
-      JSON.stringify({ kind: 'session-ended', requestId: 'unknown', sessionId: 's', instanceId: 'x', held: true }),
-    );
-    deliver(JSON.stringify({ kind: 'other', requestId: 'r', sessionId: 's', instanceId: 'x' }));
+    deliver(signed({ kind: 'end-session', sessionId: 's' }));
+    deliver(signed({ kind: 'end-session', requestId: 'r', sessionId: 's', instanceId: channel.instanceId }));
+    deliver(signed({ kind: 'session-ended', requestId: 'unknown', sessionId: 's', instanceId: 'x', held: true }));
+    deliver(signed({ kind: 'other', requestId: 'r', sessionId: 's', instanceId: 'x' }));
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(endLocal).not.toHaveBeenCalled();
     expect(redis.published).toEqual([]);
+  });
+
+  it('acts only on messages signed with the key the instances share', async () => {
+    const redis = new FakeRedis();
+    const { endLocal } = await instance(redis);
+    const deliver = (message: string) => [...redis.listeners].forEach((listener) => listener(message));
+    const request = { kind: 'end-session', requestId: 'r', sessionId: 's', instanceId: 'other' };
+
+    deliver(JSON.stringify(request));
+    deliver(signed(request, new Uint8Array(32).fill(8)));
+    deliver(signed(request).replace('"sessionId":"s"', '"sessionId":"t"'));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(endLocal).not.toHaveBeenCalled();
+    expect(redis.published).toEqual([]);
+
+    deliver(signed(request));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(endLocal).toHaveBeenCalledWith('s');
+    expect(redis.published).toEqual([expect.objectContaining({ kind: 'session-ended', requestId: 'r', held: false })]);
+  });
+
+  it('counts only signed answers towards the end of a session', async () => {
+    const redis = new FakeRedis();
+    const asking = await instance(redis);
+    await instance(
+      redis,
+      jest.fn(() => new Promise<boolean>(() => undefined)),
+    );
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+
+    const ended = asking.channel.endElsewhere('sess-1').catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(0);
+    const [{ requestId }] = redis.published;
+    const answer = { kind: 'session-ended', requestId, sessionId: 'sess-1', instanceId: 'unsigned', held: true };
+    [...redis.listeners].forEach((listener) => listener(JSON.stringify(answer)));
+    await jest.advanceTimersByTimeAsync(5_000);
+
+    expect(await ended).toBeInstanceOf(SessionEndUnconfirmedError);
   });
 
   it('answers a retryable 503 when the request cannot be published, or its listeners not all counted', async () => {
@@ -190,6 +236,7 @@ describe('SessionEndChannel', () => {
       pubsub: { ...pubsub, publish: jest.fn().mockRejectedValue(new Error('PUBSUB NUMSUB failed')) },
       endLocal: jest.fn(),
       logger: log,
+      signingKey,
     });
     await channel.start();
 
@@ -215,6 +262,7 @@ describe('SessionEndChannel', () => {
       pubsub: { ...redis.pubsub(), publish: jest.fn(() => new Promise<number>((resolve) => (published = resolve))) },
       endLocal: jest.fn(),
       logger: log,
+      signingKey,
     });
     await channel.start();
 
@@ -247,11 +295,12 @@ describe('SessionEndChannel', () => {
       pubsub: { ...pubsub, publish: jest.fn().mockRejectedValue(new Error('Redis down')) },
       endLocal: jest.fn().mockResolvedValue(true),
       logger: log,
+      signingKey,
     });
     await channel.start();
 
     [...redis.listeners].forEach((listener) =>
-      listener(JSON.stringify({ kind: 'end-session', requestId: 'r', sessionId: 'sess-1', instanceId: 'other' })),
+      listener(signed({ kind: 'end-session', requestId: 'r', sessionId: 'sess-1', instanceId: 'other' })),
     );
     await new Promise((resolve) => setImmediate(resolve));
 

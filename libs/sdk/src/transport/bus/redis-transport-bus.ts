@@ -11,6 +11,7 @@ import { publishRedisMessage, randomUUID, type FrontMcpRedisClient } from '@fron
 import type { ServerRequest, ServerResponse } from '../../common';
 import { SessionEndUnconfirmedError, SessionOwnerUnreachableError } from '../../errors/transport.errors';
 import type { DestroySessionRelayMessage, SessionDestroyedRelayMessage } from '../../ha/relay-messages';
+import { deriveChannelKey, signChannelMessage } from '../channel-signature';
 import { isRelayedRequest, serializeRelayRequest } from '../relay/relay-http';
 import type { SessionRelay } from '../relay/session-relay';
 import type { RemoteLocation, TransportBus, TransportKey } from '../transport.types';
@@ -75,6 +76,8 @@ export interface RedisTransportBusOptions {
   haKeyPrefix?: string;
   /** `Retry-After` (seconds) given when a request cannot be relayed. @default 30 */
   retryAfterSeconds?: number;
+  /** The key relay messages are signed with. @default deriveChannelKey('relay') */
+  signingKey?: Uint8Array;
   /** Logger (optional) */
   logger?: {
     info: (msg: string, meta?: Record<string, unknown>) => void;
@@ -103,6 +106,7 @@ export class RedisTransportBus implements TransportBus {
   private readonly retryAfterSeconds: number;
   private readonly logger?: RedisTransportBusOptions['logger'];
   private relay?: SessionRelay;
+  private signingKey?: Uint8Array;
   /** Remote destroys waiting for the owner's `session-destroyed` answer, by request id. */
   private readonly pendingDestroys = new Map<string, { ownerNodeId: string; confirm(): void }>();
 
@@ -116,6 +120,7 @@ export class RedisTransportBus implements TransportBus {
     this.haKeyPrefix = options?.haKeyPrefix ?? 'mcp:ha:';
     this.retryAfterSeconds = options?.retryAfterSeconds ?? DEFAULT_RETRY_AFTER_SECONDS;
     this.logger = options?.logger;
+    this.signingKey = options?.signingKey;
   }
 
   nodeId(): string {
@@ -256,7 +261,12 @@ export class RedisTransportBus implements TransportBus {
         requestId,
       };
       // Counted on every node of a cluster, whose PUBLISH counts only its own node's subscribers
-      const receivers = await publishRedisMessage(this.redis, entry.channel, JSON.stringify(message));
+      this.signingKey ??= deriveChannelKey('relay');
+      const receivers = await publishRedisMessage(
+        this.redis,
+        entry.channel,
+        signChannelMessage(this.signingKey, message),
+      );
       this.logger?.info('[TransportBus] Sent destroy-remote', {
         sessionId: key.sessionId.slice(0, 20),
         targetNodeId: entry.nodeId,

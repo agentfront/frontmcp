@@ -1056,12 +1056,13 @@ export default class ProviderRegistry
   /* -------------------- Session Cache Management -------------------- */
 
   /**
-   * Clean up a specific session's provider cache.
+   * Clean up a specific session's provider cache, here and in the registries below this one (its apps).
    * Call this when a session is terminated or expired.
    *
    * @param sessionKey - The session identifier to clean up
    */
   cleanupSession(sessionKey: string): void {
+    for (const child of this.childRegistries) child.cleanupSession(sessionKey);
     this.sessionStores.delete(sessionKey);
     // Resolve any waiters before deleting the lock to prevent hung promises
     const lock = this.sessionBuildLocks.get(sessionKey);

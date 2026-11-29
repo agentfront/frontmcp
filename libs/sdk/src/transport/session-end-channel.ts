@@ -10,11 +10,14 @@
  * `end-session` there; each other instance closes its transports for the session, which stops the
  * session's calls in flight, and answers `session-ended`. The DELETE answers once every other instance
  * listening on the channel has answered, or, after a bounded wait, with a retryable 503.
+ *
+ * Every message is signed with a key derived from the session secret; an unsigned or altered one is dropped.
  */
 
 import { randomUUID } from '@frontmcp/utils';
 
 import { SessionEndUnconfirmedError } from '../errors/transport.errors';
+import { channelKeyId, signChannelMessage, verifyChannelMessage } from './channel-signature';
 
 /** Pub/sub on the Redis of the session store the instances share (`RedisSessionStore`). */
 export interface SessionEndPubSub {
@@ -30,7 +33,7 @@ export function isSessionEndPubSub(store: unknown): store is SessionEndPubSub {
   return typeof candidate?.publish === 'function' && typeof candidate.subscribe === 'function';
 }
 
-/** The channel, named under the session store's key prefix. */
+/** The channel, named under the session store's key prefix and followed by `:<channelKeyId(signingKey)>`. */
 export const SESSION_END_CHANNEL = 'session-end';
 
 /** How long a DELETE waits to ask the other instances and hear them answer. */
@@ -52,6 +55,8 @@ export interface SessionEndChannelOptions {
   /** Close this instance's transports for a session, which stops its calls in flight; resolves whether it held one. */
   endLocal(sessionId: string): Promise<boolean>;
   logger: SessionEndLogger;
+  /** The key the instances sign and verify the channel's messages with (`deriveChannelKey('session-end')`). */
+  signingKey: Uint8Array;
   /** How long a DELETE waits to ask the other instances and hear them answer. @default 5000 */
   confirmTimeoutMs?: number;
   /** `Retry-After` of a DELETE they did not all answer in time. @default 5 */
@@ -63,14 +68,8 @@ interface PendingEnd {
   onAnswer(): void;
 }
 
-function parse(raw: string): SessionEndMessage | undefined {
-  let message: unknown;
-  try {
-    message = JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
-  const candidate = message as Partial<SessionEndMessage> | null;
+function parse(signingKey: Uint8Array, raw: string): SessionEndMessage | undefined {
+  const candidate = verifyChannelMessage(signingKey, raw) as Partial<SessionEndMessage> | null | undefined;
   if (
     !candidate ||
     typeof candidate !== 'object' ||
@@ -94,12 +93,15 @@ export class SessionEndChannel {
   private readonly confirmTimeoutMs: number;
   private readonly retryAfterSeconds: number;
   private readonly pending = new Map<string, PendingEnd>();
+  /** Instances of one deployment share it; another session secret on the same Redis is another channel. */
+  private readonly channel: string;
   private stopListening?: () => Promise<void>;
   private closed = false;
 
   constructor(private readonly options: SessionEndChannelOptions) {
     this.confirmTimeoutMs = options.confirmTimeoutMs ?? SESSION_END_CONFIRM_TIMEOUT_MS;
     this.retryAfterSeconds = options.retryAfterSeconds ?? SESSION_END_RETRY_AFTER_SECONDS;
+    this.channel = `${SESSION_END_CHANNEL}:${channelKeyId(options.signingKey)}`;
   }
 
   /** Whether this instance listens on the channel: only then can it hear the others answer. */
@@ -109,7 +111,7 @@ export class SessionEndChannel {
 
   /** Listen on the channel. */
   async start(): Promise<void> {
-    const stop = await this.options.pubsub.subscribe(SESSION_END_CHANNEL, (raw) => this.onMessage(raw));
+    const stop = await this.options.pubsub.subscribe(this.channel, (raw) => this.onMessage(raw));
     if (this.closed) {
       await stop();
       return;
@@ -145,7 +147,7 @@ export class SessionEndChannel {
     });
     try {
       const message: SessionEndMessage = { kind: 'end-session', requestId, sessionId, instanceId: this.instanceId };
-      const listeners = await Promise.race([this.publishRequest(sessionId, JSON.stringify(message)), deadline]);
+      const listeners = await Promise.race([this.publishRequest(sessionId, this.signed(message)), deadline]);
       if (listeners === 'timed-out') {
         this.options.logger.warn('[TransportService] Could not ask the other instances to close the session in time', {
           sessionId: sessionId.slice(0, 20),
@@ -196,7 +198,7 @@ export class SessionEndChannel {
   /** Publish the request; one that fails, or whose listeners cannot all be counted, leaves the end unconfirmed. */
   private async publishRequest(sessionId: string, message: string): Promise<number> {
     try {
-      return await this.options.pubsub.publish(SESSION_END_CHANNEL, message);
+      return await this.options.pubsub.publish(this.channel, message);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       this.options.logger.warn('[TransportService] Could not ask the other instances to close the session', {
@@ -212,8 +214,12 @@ export class SessionEndChannel {
     }
   }
 
+  private signed(message: SessionEndMessage): string {
+    return signChannelMessage(this.options.signingKey, message);
+  }
+
   private onMessage(raw: string): void {
-    const message = parse(raw);
+    const message = parse(this.options.signingKey, raw);
     if (!message || message.instanceId === this.instanceId) return;
     if (message.kind === 'end-session') {
       void this.endHere(message.requestId, message.sessionId);
@@ -252,7 +258,7 @@ export class SessionEndChannel {
       held,
     };
     try {
-      await this.options.pubsub.publish(SESSION_END_CHANNEL, JSON.stringify(answer));
+      await this.options.pubsub.publish(this.channel, this.signed(answer));
     } catch (error) {
       this.options.logger.warn(
         '[TransportService] Failed to confirm the end of a session to the instance deleting it',
