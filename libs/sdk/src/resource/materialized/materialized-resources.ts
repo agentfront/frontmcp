@@ -16,10 +16,11 @@ import { MaterializedResourceContext, missingKeyMessage } from './materialized-r
 export interface MaterializedResourcesScope {
   readonly resources: {
     listAllInstances(): readonly ResourceEntry[];
+    findResourceForUri(uri: string): { instance: ResourceEntry; params: Record<string, string> } | undefined;
     subscribe(options: { immediate?: boolean }, listener: (event: ResourceChangeEvent) => void): () => void;
     notifyContentChanged(uri: string): void;
     watchedUris(): string[];
-    onWatchChange(listener: () => void): () => void;
+    onWatchChange(listener: (uri: string, watched: boolean) => void): () => void;
   };
   readonly logger: Pick<FrontMcpLogger, 'warn'>;
 }
@@ -52,8 +53,8 @@ function sameKey(one: ResourceKey, other: ResourceKey): boolean {
  * The scope's materialized resources (`@Resource({ from })`, `@ResourceTemplate({ from })`): a key's revision change,
  * from a write in any process, becomes the registry's content change, which reaches the sessions subscribed to its URI
  * and the 2026-07-28 `subscriptions/listen` streams. A written key is followed from start to stop. A producer-backed
- * key, and a template's key, is followed only while its URI has a subscriber, so a producer runs only then. It opens
- * the stores at start and closes them at stop.
+ * key, and a template's key, is followed only while its URI has a subscriber, so a producer runs only then. A
+ * template URI follows the key of the entry that serves it. It opens the stores at start and closes them at stop.
  */
 export class MaterializedResources {
   private readonly followed = new Map<string, FollowedKey>();
@@ -80,7 +81,7 @@ export class MaterializedResources {
       this.scope.resources.subscribe({ immediate: false }, (event) => {
         if (event.kind !== 'updated') this.refresh();
       }),
-      this.scope.resources.onWatchChange(() => this.refresh()),
+      this.scope.resources.onWatchChange((uri, watched) => this.watchChanged(uri, watched)),
     );
   }
 
@@ -102,41 +103,75 @@ export class MaterializedResources {
   private wanted(): Map<string, ResourceKey> {
     const wanted = new Map<string, ResourceKey>();
     const watched = this.scope.resources.watchedUris();
-    const entries = this.scope.resources.listAllInstances();
-    for (const entry of entries) {
+    for (const entry of this.scope.resources.listAllInstances()) {
       const from = (entry.metadata as ResourceMetadata).from;
       if (entry.isTemplate || !entry.uri || !isResourceKey(from)) continue;
       const uri = entry.uri;
       if (!isProducedResourceKey(from) || watched.some((prefix) => uri.startsWith(prefix))) wanted.set(uri, from);
     }
-    for (const entry of entries) {
-      const from: unknown = (entry.metadata as { from?: unknown }).from;
-      if (!entry.isTemplate || !isResourceKeyFamily(from)) continue;
-      for (const uri of watched) {
-        if (wanted.has(uri)) continue;
-        const { matches, params } = entry.matchUri(uri);
-        if (matches) wanted.set(uri, from.key(params));
-      }
+    for (const uri of watched) {
+      if (wanted.has(uri)) continue;
+      const key = this.templateKeyOf(uri);
+      if (key) wanted.set(uri, key);
     }
     return wanted;
   }
 
+  /** The key of the materialized template that serves `uri`, or undefined when none does or its parameters are refused. */
+  private templateKeyOf(uri: string): ResourceKey | undefined {
+    try {
+      const match = this.templateMatchOf(uri);
+      const from: unknown = match && (match.instance.metadata as { from?: unknown }).from;
+      return match && isResourceKeyFamily(from) ? from.key(match.params) : undefined;
+    } catch (error) {
+      this.scope.logger.warn(`Materialized resource ${uri} is not followed: ${messageOf(error)}`);
+      return undefined;
+    }
+  }
+
+  /** The template entry that serves `uri`, if any; a URI that no template can decode has none. */
+  private templateMatchOf(uri: string): { instance: ResourceEntry; params: Record<string, string> } | undefined {
+    try {
+      const match = this.scope.resources.findResourceForUri(uri);
+      return match?.instance.isTemplate ? match : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   private refresh(): void {
     const wanted = this.wanted();
-    for (const [uri, { key, unfollow }] of this.followed) {
-      const next = wanted.get(uri);
-      if (next && sameKey(next, key)) continue;
-      unfollow();
+    for (const uri of [...this.followed.keys()]) if (!wanted.has(uri)) this.follow(uri, undefined);
+    for (const [uri, key] of wanted) this.follow(uri, key);
+  }
+
+  /** Follows what `uri` gaining its first subscriber or losing its last one changes, and nothing else. */
+  private watchChanged(uri: string, watched: boolean): void {
+    for (const entry of this.scope.resources.listAllInstances()) {
+      const from = (entry.metadata as ResourceMetadata).from;
+      const entryUri = entry.uri;
+      if (entry.isTemplate || !entryUri?.startsWith(uri) || !isResourceKey(from) || !isProducedResourceKey(from))
+        continue;
+      const prefixes = watched ? [uri] : this.scope.resources.watchedUris();
+      this.follow(entryUri, prefixes.some((prefix) => entryUri.startsWith(prefix)) ? from : undefined);
+    }
+    if (this.templateMatchOf(uri)) this.follow(uri, watched ? this.templateKeyOf(uri) : undefined);
+  }
+
+  /** Follows `key` for `uri`, or stops following `uri` when `key` is undefined. */
+  private follow(uri: string, key: ResourceKey | undefined): void {
+    const current = this.followed.get(uri);
+    if (current && key && sameKey(current.key, key)) return;
+    if (current) {
+      current.unfollow();
       this.followed.delete(uri);
     }
-    for (const [uri, key] of wanted) {
-      if (this.followed.has(uri)) continue;
-      if (!this.connected.has(key.store)) {
-        this.connect(key.store).catch((error: unknown) =>
-          this.scope.logger.warn(`The store of materialized resource ${uri} could not open: ${messageOf(error)}`),
-        );
-      }
-      this.followed.set(uri, { key, unfollow: key.subscribe(() => this.scope.resources.notifyContentChanged(uri)) });
+    if (!key) return;
+    if (!this.connected.has(key.store)) {
+      this.connect(key.store).catch((error: unknown) =>
+        this.scope.logger.warn(`The store of materialized resource ${uri} could not open: ${messageOf(error)}`),
+      );
     }
+    this.followed.set(uri, { key, unfollow: key.subscribe(() => this.scope.resources.notifyContentChanged(uri)) });
   }
 }

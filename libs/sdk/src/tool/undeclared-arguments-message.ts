@@ -1,5 +1,11 @@
 // file: libs/sdk/src/tool/undeclared-arguments-message.ts
-import { declaredKeysAt, formatKeyPath, type ArgumentKeyPath } from './undeclared-arguments';
+import {
+  declaredKeysAt,
+  formatKeyPath,
+  MAX_SHOWN_KEY_LENGTH,
+  shortenedKeyPath as shortened,
+  type ArgumentKeyPath,
+} from './undeclared-arguments';
 
 /** The tool's `inputSchema` shape, whose declared keys the closest-key search compares with. */
 type InputShape = Readonly<Record<string, unknown>>;
@@ -26,7 +32,7 @@ export function undeclaredArgumentsWarning(toolName: string, newKeyPaths: readon
 const MAX_NAMED_ARGUMENTS = 20;
 
 /** How long a key a message shows whole, and the longest key the closest-key search compares. */
-const MAX_KEY_LENGTH = 64;
+const MAX_KEY_LENGTH = MAX_SHOWN_KEY_LENGTH;
 
 /** How many declared keys the closest-key search compares a key with. */
 const MAX_COMPARED_KEYS = 200;
@@ -51,10 +57,6 @@ function namedWithTheRestCounted(names: readonly string[], total = names.length)
   const named = names.slice(0, MAX_NAMED_ARGUMENTS);
   const unnamed = total - named.length;
   return unnamed > 0 ? `${named.join(', ')} and ${unnamed} more` : named.join(', ');
-}
-
-function shortened(text: string): string {
-  return text.length > MAX_KEY_LENGTH ? `${text.slice(0, MAX_KEY_LENGTH)}…` : text;
 }
 
 function closestKey(key: string, declaredKeys: readonly string[]): string | undefined {

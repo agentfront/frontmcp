@@ -13,6 +13,7 @@ import {
 import { awaitOutsideRequest } from '@frontmcp/utils';
 
 import type { AIPlatformType, FrontMcpLogger, PlatformDetectionConfig, PlatformMappingEntry } from '../common';
+import { InvalidInputError } from '../errors/mcp.error';
 import type { Scope } from '../scope';
 import { announcesListChangeNow } from '../surface/list-change-batch';
 
@@ -337,6 +338,9 @@ export function sessionCallerOf(authInfo: Partial<AuthInfo>): SessionCaller {
 
 /** How many times an update checks a session's caller that requests keep replacing before it gives the update up. */
 const MAX_CALLER_RECHECKS = 3;
+
+/** The most resource URIs one session, or one `subscriptions/listen` request, subscribes to at once. */
+export const MAX_RESOURCE_SUBSCRIPTIONS = 1000;
 
 /** Whether two callers a session kept name the same caller with the same claims: a request keeps a new copy. */
 function isSameCaller(left: SessionCaller | undefined, right: SessionCaller | undefined): boolean {
@@ -721,8 +725,15 @@ export class NotificationService {
    * @param uri - The resource URI to subscribe to
    * @param platformEnv - The subscribing request's platform bindings, which each update's access check runs with
    * @returns true if this is a new subscription, false if already subscribed
+   * @throws InvalidInputError when the session already holds {@link MAX_RESOURCE_SUBSCRIPTIONS} other subscriptions
    */
   subscribeResource(sessionId: string, uri: string, platformEnv?: unknown): boolean {
+    const held = this.subscriptions.get(sessionId);
+    if (held && held.size >= MAX_RESOURCE_SUBSCRIPTIONS && !held.has(uri)) {
+      throw new InvalidInputError(
+        `A session holds at most ${MAX_RESOURCE_SUBSCRIPTIONS} resource subscriptions: unsubscribe from one first`,
+      );
+    }
     const registered = this.servers.get(sessionId);
     if (!registered) {
       this.logger.warn(`Cannot subscribe unregistered session ${sessionId.slice(0, 20)}... to resource ${uri}`);

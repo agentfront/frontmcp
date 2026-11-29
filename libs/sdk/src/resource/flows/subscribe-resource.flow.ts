@@ -8,11 +8,16 @@ import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions, type ResourceEntry } from '../../common';
 import { availabilityForCall, callSurfaceOf, entryUnavailableError } from '../../common/availability';
+import { isResourceKeyFamily } from '../../common/metadata/materialized.metadata';
 import { InvalidInputError, InvalidMethodError, ResourceNotFoundError } from '../../errors';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
 import { isWidgetToolEnabled } from '../../tool/ui/widget-enabled';
 import { mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
+import { assertResourceKeyParams } from '../materialized/resource-store';
+
+/** A UTF-16 surrogate without its pair: text no URI can encode. */
+const LONE_SURROGATE = /\p{Cs}/u;
 
 const inputSchema = z.object({
   request: SubscribeRequestSchema,
@@ -28,6 +33,8 @@ const stateSchema = z.object({
   sessionId: z.string().optional(),
   // z.any() used because ResourceEntry is a complex abstract class type
   resource: z.any().optional() as z.ZodType<ResourceEntry | undefined>,
+  // URI template parameters
+  params: z.record(z.string(), z.string()).default({}),
   output: outputSchema,
 });
 
@@ -82,6 +89,7 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
       this.logger.warn(`parseInput: invalid method "${method}"`);
       throw new InvalidMethodError(method, 'resources/subscribe');
     }
+    if (LONE_SURROGATE.test(params.uri)) throw new InvalidInputError('The resource URI must be well-formed text');
 
     // The session the subscription belongs to: a request without one, or a check-only one, subscribes nothing
     const checkOnly = (ctx as { checkOnly?: unknown } | undefined)?.checkOnly === true;
@@ -125,7 +133,9 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
       this.tryGetContext(),
       this.logger,
     );
-    this.state.set('resource', match.instance);
+    const from: unknown = match.instance.isTemplate ? (match.instance.metadata as { from?: unknown }).from : undefined;
+    if (isResourceKeyFamily(from)) assertResourceKeyParams(match.params);
+    this.state.set({ resource: match.instance, params: match.params });
 
     this.logger.verbose('validateResource:done');
   }
@@ -151,7 +161,8 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     }
 
     const authInfo = (this.input.ctx as { authInfo?: Record<string, unknown> } | undefined)?.authInfo ?? {};
-    const result = await engine.evaluate(authorities, ctxBuilder.build(authInfo));
+    // A template's URI parameters are the input its authorities see, as a read checks them
+    const result = await engine.evaluate(authorities, ctxBuilder.build(authInfo, this.state.params ?? {}));
     if (result.granted) return;
 
     const scopeMapping = this.scope.authoritiesScopeMapping;

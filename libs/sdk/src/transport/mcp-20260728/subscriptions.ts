@@ -141,10 +141,20 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
   }
 
   const watchedUris = new Set(acknowledged.resourceSubscriptions ?? []);
-  for (const uri of watchedUris) scope.resources.watchUri(uri);
-  unsubscribes.push(() => {
-    for (const uri of watchedUris) scope.resources.unwatchUri(uri);
-  });
+  const counted: string[] = [];
+  const unwatchCounted = () => {
+    for (const uri of counted.splice(0)) scope.resources.unwatchUri(uri);
+  };
+  try {
+    for (const uri of watchedUris) {
+      counted.push(uri);
+      scope.resources.watchUri(uri);
+    }
+  } catch (error) {
+    unwatchCounted();
+    throw error;
+  }
+  unsubscribes.push(unwatchCounted);
   if (acknowledged.resourcesListChanged || watchedUris.size > 0) {
     unsubscribes.push(
       scope.resources.subscribe({}, (event) => {
