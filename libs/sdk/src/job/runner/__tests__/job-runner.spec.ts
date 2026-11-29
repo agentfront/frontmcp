@@ -121,6 +121,7 @@ describe('assertRunnersAvailable', () => {
     } catch (error) {
       refusal = error;
     }
+    expect(refusal).toBeInstanceOf(JobRunnerUnavailableError);
     expect((refusal as JobRunnerUnavailableError).remedy?.say).toMatch(/execute rules into create rules/);
 
     const submitted = job('submitted', { runner: 'detached', permissions: [{ action: 'create', roles: ['ops'] }] });
