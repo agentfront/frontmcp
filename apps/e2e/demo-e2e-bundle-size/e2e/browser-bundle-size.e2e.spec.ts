@@ -49,9 +49,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Redis listings. Then +926 and +929: the JSON content type check and the session limits of the MCP transport. Then
   // +396 and +398: owners of runtime-registered jobs, input rules on parsed arguments and ipFilter on /metrics. Then
   // +414 and +414: a resource read under another spelling of its URI. Then +171 and +170: the review follow-ups of the
-  // 1.14 stack
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_366_601 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_373_838 },
+  // 1.14 stack. Then +503 and +503: encoded reserved characters kept apart in resource URIs
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_367_104 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_374_341 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
