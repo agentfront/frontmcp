@@ -106,6 +106,21 @@ const MIN_POLL_INTERVAL_MS = 100;
 /** The default `maxResponseBytes`: 16 MiB. */
 export const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
+/** How many bytes `text` takes in UTF-8. */
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      bytes += 4;
+      index++;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
 export class McpStatelessClient {
   private nextId = 1;
   private readonly options: Required<Pick<McpStatelessClientOptions, 'url' | 'maxInputRounds'>> &
@@ -551,19 +566,20 @@ export class McpStatelessClient {
     const reader = body.getReader();
     const decoder = new TextDecoder();
     let pending: string[] = [];
-    let pendingChars = 0;
+    let pendingBytes = 0;
     let tail = '';
+    const tooLarge = async () => {
+      await reader.cancel().catch(() => undefined);
+      return this.responseTooLarge();
+    };
 
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       const text = decoder.decode(value, { stream: true });
       if (!/\r?\n\r?\n/.test(tail + text)) {
-        pendingChars += text.length;
-        if (pendingChars > this.maxResponseBytes) {
-          await reader.cancel().catch(() => undefined);
-          throw this.responseTooLarge();
-        }
+        pendingBytes += utf8Length(text);
+        if (pendingBytes > this.maxResponseBytes) throw await tooLarge();
         pending.push(text);
         tail = (tail + text).slice(-3);
         continue;
@@ -574,6 +590,7 @@ export class McpStatelessClient {
       while ((separator = buffer.search(/\r?\n\r?\n/)) !== -1) {
         const block = buffer.slice(0, separator);
         buffer = buffer.slice(separator).replace(/^\r?\n\r?\n/, '');
+        if (utf8Length(block) > this.maxResponseBytes) throw await tooLarge();
 
         const data = block
           .split(/\r?\n/)
@@ -589,12 +606,9 @@ export class McpStatelessClient {
           // comments and keep-alives legitimately carry no JSON.
         }
       }
-      if (buffer.length > this.maxResponseBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw this.responseTooLarge();
-      }
+      pendingBytes = utf8Length(buffer);
+      if (pendingBytes > this.maxResponseBytes) throw await tooLarge();
       pending = [buffer];
-      pendingChars = buffer.length;
       tail = buffer.slice(-3);
     }
   }
