@@ -61,6 +61,7 @@ class MyApp {}
 
       // 3. Auth-gated webhook. With auth: true the request runs the MCP
       //    session:verify flow first; req.authSession is populated on success.
+      //    An anonymous caller gets 401 unless the route sets allowAnonymous.
       {
         method: 'POST',
         path: '/webhooks/billing',

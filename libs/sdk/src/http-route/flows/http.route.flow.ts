@@ -3,6 +3,8 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { AuthInfo } from '@frontmcp/protocol';
 import { getCookie } from '@frontmcp/utils';
 
+import { mayReachApp } from '../../auth/authorized-apps.utils';
+import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
 import {
   authInfoFromAuthorization,
   challengeHeaders,
@@ -16,6 +18,7 @@ import {
   httpOutputSchema,
   httpRespond,
   isProxyTrusted,
+  partitionsByIdentity,
   type FlowPlan,
   type FlowRunOptions,
   type HttpOutput,
@@ -28,8 +31,10 @@ import {
 } from '../../common';
 import { CrossOriginRequestError, InvalidHttpRouteResponseError, PersonNotSignedInError } from '../../errors';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
+import { anonymousCallerRefusal, isAnonymousAuthorization } from '../../server/custom-routes.helper';
 import { corsAllowedOrigins } from '../../server/security/resolve-allowed-hosts';
 import { isSameOriginRequest } from '../../server/security/same-origin';
+import { appOwnerIdOf, isServerEntryOwner } from '../../utils/lineage.utils';
 import { withWorkSpan } from '../../work/work-spans';
 import { type HttpRouteEntry } from '../http-route.table';
 import { SseRouteStream } from '../sse-route.stream';
@@ -42,6 +47,8 @@ const plan = {
     'checkSameOrigin',
     'authenticatePerson',
     'authenticateBearer',
+    'acquireIdentityQuota',
+    'checkAppGrant',
     'checkAuthorities',
   ],
   execute: ['handle'],
@@ -94,8 +101,9 @@ const RESPONSE_KINDS: ReadonlySet<string> = new Set(
 
 /**
  * Serves an `@HttpRoute`: the IP filter, the global rate limit, a same-origin check on mutations, people or bearer
- * auth, the route's `authorities`, then the route's `handle()` with its app's providers. Every adapter runs it: the
- * Express host mounts it ahead of the MCP endpoint, and the fetch handler runs it before dispatching any other flow.
+ * auth, the app grant of a bearer token, the route's `authorities`, then the route's `handle()` with its app's
+ * providers. Every adapter runs it: the Express host mounts it ahead of the MCP endpoint, and the fetch handler runs it
+ * before dispatching any other flow.
  */
 @Flow({
   name,
@@ -129,6 +137,7 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
 
   @Stage('acquireQuota')
   async acquireQuota() {
+    if (this.countsUnderVerifiedCaller()) return;
     await enforceGlobalRateLimit(this.scope, this.tryGetContext());
   }
 
@@ -152,10 +161,11 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
     this.state.set('person', person);
   }
 
-  /** On an `auth: 'bearer'` route, admit the caller the MCP endpoint's auth admits, with its 401 or 403 otherwise. */
+  /** On an `auth: 'bearer'` route, admit the signed-in caller the MCP endpoint admits; `allowAnonymous` admits any. */
   @Stage('authenticateBearer')
   async authenticateBearer() {
-    if (this.state.required.route.auth !== 'bearer') return;
+    const { route } = this.state.required;
+    if (route.auth !== 'bearer') return;
     const verified = await this.scope.runFlow('session:verify', {
       request: this.httpRequest as unknown as Record<string, unknown>,
       sessionless: true,
@@ -167,9 +177,39 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
       );
       return;
     }
+    if (!route.allowAnonymous && isAnonymousAuthorization(verified.authorization)) {
+      this.respond(anonymousCallerRefusal(this.httpRequest, this.scope.entryPath, this.scope.routeBase));
+      return;
+    }
     const caller = authInfoFromAuthorization(verified.authorization);
     this.tryGetContext()?.recordAuthorization(caller);
     this.state.set('caller', caller);
+  }
+
+  /** Count a bearer request against a `throttle.global` keyed on the caller, under the caller just verified. */
+  @Stage('acquireIdentityQuota')
+  async acquireIdentityQuota() {
+    if (!this.countsUnderVerifiedCaller()) return;
+    await enforceGlobalRateLimit(this.scope, this.tryGetContext(), { callerVerified: true });
+  }
+
+  /** On a bearer route of an app, refuse a token whose `authorized_apps` or consent leave the app out. */
+  @Stage('checkAppGrant')
+  async checkAppGrant() {
+    const { route } = this.state.required;
+    const { caller } = this.state;
+    if (route.auth !== 'bearer' || !route.app || !caller) return;
+    const consented = getConsentedToolIds(caller);
+    if (
+      mayReachApp(this.scope.auth?.options, caller, route.app) &&
+      (!consented || this.consentReachesApp(consented, route.app.id))
+    ) {
+      return;
+    }
+    this.scope.logger.verbose(
+      `HTTP route ${route.method} ${route.path} refused a caller whose token is not granted app "${route.app.id}"`,
+    );
+    this.respond(httpRespond.forbidden());
   }
 
   /** Check the route's `authorities` for the bearer caller, with the body's fields and path parameters as input. */
@@ -243,6 +283,31 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
       body: result as Record<string, unknown>,
       contentType: 'application/json; charset=utf-8',
     };
+  }
+
+  /** Whether this request's `throttle.global` is keyed on the caller, which a bearer route knows once verified. */
+  private countsUnderVerifiedCaller(): boolean {
+    const partitionBy = this.scope.rateLimitManager?.config?.global?.partitionBy;
+    return this.state.required.route.auth === 'bearer' && partitionsByIdentity(partitionBy);
+  }
+
+  /** Whether consent selected a tool of the app, by the names `checkToolAuthorization` accepts for it. */
+  private consentReachesApp(consented: Set<string>, appId: string): boolean {
+    const tools = this.scope.tools.getTools(true);
+    const nameCounts = new Map<string, number>();
+    for (const tool of tools) nameCounts.set(tool.name, (nameCounts.get(tool.name) ?? 0) + 1);
+    return tools.some((tool) => {
+      const { owner } = tool;
+      if (!owner || isServerEntryOwner(owner)) return false;
+      const toolAppId =
+        owner.kind === 'plugin' || owner.kind === 'adapter'
+          ? appOwnerIdOf(this.scope.tools.lineageOf(tool) ?? [], owner)
+          : owner.id;
+      if (toolAppId !== appId) return false;
+      return (nameCounts.get(tool.name) ?? 0) > 1
+        ? isToolConsented(consented, tool.fullName)
+        : isToolConsented(consented, tool.name, tool.fullName);
+    });
   }
 
   /** The person signed in for routes of `auth`: a session for a subject opens `'subject'` routes only. */

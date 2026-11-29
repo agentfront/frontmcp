@@ -14,9 +14,12 @@
 //   2. The reserved-path guard needs the *resolved* MCP entry path, which the
 //      scope computes from `entryPath` + `routeBase` (split-by-app aware).
 
+import { buildUnauthorizedHeader, isAnonymousSubject } from '@frontmcp/auth';
+
 import {
   challengeHeaders,
   FlowControl,
+  getRequestBaseUrl,
   httpRespond,
   normalizeEntryPrefix,
   normalizeScopeBase,
@@ -170,10 +173,32 @@ function guardFailureOutput(error: unknown): HttpOutput {
   );
 }
 
+/** Whether a verified authorization names no signed-in caller, as `allowAnonymous` or public mode admits one. */
+export function isAnonymousAuthorization(authorization: unknown): boolean {
+  return isAnonymousSubject((authorization as { user?: { sub?: unknown } } | undefined)?.user?.sub);
+}
+
+/** The 401 a route that needs a token answers an anonymous caller, with the MCP endpoint's challenge. */
+export function anonymousCallerRefusal(request: ServerRequest, entryPath = '', routeBase = ''): HttpOutput {
+  const resource = `${normalizeEntryPrefix(entryPath)}${normalizeScopeBase(routeBase)}`;
+  const prmUrl = `${getRequestBaseUrl(request)}/.well-known/oauth-protected-resource${resource}`;
+  return httpRespond.unauthorized({ headers: { 'WWW-Authenticate': buildUnauthorizedHeader(prmUrl) } });
+}
+
+/** How `wrapWithAuth` treats a caller the server's auth admits without signing in. */
+export interface WrapWithAuthOptions {
+  /** Run the handler for an anonymous caller too. @default false: it gets 401 */
+  allowAnonymous?: boolean;
+  /** The MCP endpoint's entry path and route base, for the challenge of that 401. */
+  entryPath?: string;
+  routeBase?: string;
+}
+
 /**
  * Wrap a user route handler in the MCP `session:verify` auth flow. On
  * unauthorized/forbidden the request is short-circuited with a 401/403 carrying
- * the `WWW-Authenticate` header (mirroring `http.request.flow.ts`); on success
+ * the `WWW-Authenticate` header (mirroring `http.request.flow.ts`), and an
+ * anonymous caller gets 401 unless `allowAnonymous`; on success
  * the verified authorization is attached to `req.authSession` (and the internal
  * auth token) before the user handler runs.
  */
@@ -181,6 +206,7 @@ export function wrapWithAuth(
   handler: ServerRequestHandler,
   verifySession: VerifySessionFn,
   logger: FrontMcpLogger,
+  options: WrapWithAuthOptions = {},
 ): ServerRequestHandler {
   return async (req: ServerRequest, res: ServerResponse, next) => {
     let result: VerifyResult | undefined;
@@ -214,6 +240,11 @@ export function wrapWithAuth(
           headers: challengeHeaders(result.prmMetadataHeader),
         }),
       );
+    }
+
+    if (!options.allowAnonymous && isAnonymousAuthorization(result.authorization)) {
+      logger.verbose('custom-route auth: anonymous caller');
+      return writeHttpResponse(res, anonymousCallerRefusal(req, options.entryPath, options.routeBase));
     }
 
     // Authorized — attach auth to the request for the user handler.
@@ -267,7 +298,14 @@ export function registerCustomHttpRoutes(args: RegisterCustomHttpRoutesArgs): vo
   for (const route of routes) {
     assertNotReserved(route.method, route.path, reserved);
 
-    const handler = route.auth === true ? wrapWithAuth(route.handler, verifySession, logger) : route.handler;
+    const handler =
+      route.auth === true
+        ? wrapWithAuth(route.handler, verifySession, logger, {
+            allowAnonymous: route.allowAnonymous,
+            entryPath,
+            routeBase,
+          })
+        : route.handler;
     server.registerRoute(route.method, route.path, wrapWithIpFilter(handler, checkClientIp));
     logger.info(`Registered custom http route: ${route.method} ${route.path}${route.auth ? ' (auth)' : ''}`);
   }

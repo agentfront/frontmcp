@@ -828,13 +828,14 @@ limit, same-origin check on mutations, people or bearer auth, `authorities`), wi
 
 **Key fields:**
 
-| Field          | Description                                                                                   |
-| -------------- | --------------------------------------------------------------------------------------------- |
-| `method`       | `'GET'`, `'POST'`, `'PUT'`, `'PATCH'` or `'DELETE'`                                           |
-| `path`         | Express-style path, or a function returning it at startup                                     |
-| `auth?`        | `'people'` (default with `http.auth.people`), `'subject'`, `'bearer'` or `'public'`           |
-| `authorities?` | With `auth: 'bearer'`: a tool's `authorities`, input from the body and the path's parameters  |
-| `sse?`         | `{ store, topics, coalesceMs?, heartbeatMs? }`: `handle()` is the view, re-sent on each write |
+| Field             | Description                                                                                   |
+| ----------------- | --------------------------------------------------------------------------------------------- |
+| `method`          | `'GET'`, `'POST'`, `'PUT'`, `'PATCH'` or `'DELETE'`                                           |
+| `path`            | Express-style path, or a function returning it at startup                                     |
+| `auth?`           | `'people'` (default with `http.auth.people`), `'subject'`, `'bearer'` or `'public'`           |
+| `authorities?`    | With `auth: 'bearer'`: a tool's `authorities`, input from the body and the path's parameters  |
+| `allowAnonymous?` | With `auth: 'bearer'`: also serve the anonymous callers the server's auth admits (else `401`) |
+| `sse?`            | `{ store, topics, coalesceMs?, heartbeatMs? }`: `handle()` is the view, re-sent on each write |
 
 ```typescript
 import { HttpRoute, HttpRouteContext } from '@frontmcp/sdk';

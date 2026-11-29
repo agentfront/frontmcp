@@ -211,6 +211,35 @@ describe('custom-routes.helper', () => {
       expect(req.authSession).toBe(authorization);
     });
 
+    it('answers 401 with the challenge of the MCP endpoint to a caller its auth admits as anonymous', async () => {
+      const inner = jest.fn();
+      const authorization = { token: '', user: { sub: 'anon:1' } };
+      const verify: () => Promise<VerifyResult> = async () => ({ kind: 'authorized', authorization });
+      const wrapped = wrapWithAuth(inner, verify, logger, { entryPath: '/mcp' });
+      const res = makeRes();
+
+      await wrapped({ headers: { host: 'mcp.example.com' } } as unknown as ServerRequest, res, async () => {});
+
+      expect(res.statusCode).toBe(401);
+      expect(res.headers['WWW-Authenticate']).toContain(
+        'resource_metadata="http://mcp.example.com/.well-known/oauth-protected-resource/mcp"',
+      );
+      expect(inner).not.toHaveBeenCalled();
+    });
+
+    it('runs the handler for an anonymous caller with allowAnonymous', async () => {
+      const inner = jest.fn();
+      const authorization = { token: '', user: { sub: 'anon:1' } };
+      const verify: () => Promise<VerifyResult> = async () => ({ kind: 'authorized', authorization });
+      const wrapped = wrapWithAuth(inner, verify, logger, { allowAnonymous: true });
+      const req = { headers: {} } as ServerRequest;
+
+      await wrapped(req, makeRes(), async () => {});
+
+      expect(inner).toHaveBeenCalledTimes(1);
+      expect(req.authSession).toBe(authorization);
+    });
+
     it('answers 400 when verifying the session refuses the request', async () => {
       const inner = jest.fn();
       const wrapped = wrapWithAuth(

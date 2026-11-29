@@ -40,6 +40,12 @@ export interface HttpRouteMetadata {
    * Its input is the request body's fields and the path's parameters, which win.
    */
   authorities?: AuthoritiesMetadata;
+  /**
+   * Also serve a `'bearer'` caller the server's auth admits without signing in (`allowAnonymous`, `allowDefaultPublic`,
+   * public mode), with an `anon:` subject. Without it such a caller gets the route's 401.
+   * @default false
+   */
+  allowAnonymous?: boolean;
   /** Serve `text/event-stream`: `handle()` makes the view, sent at once and after each burst of publishes. */
   sse?: HttpRouteSseOptions;
 }
@@ -49,6 +55,7 @@ export interface ResolvedHttpRouteMetadata {
   path: string | (() => string);
   auth?: HttpRouteAuth;
   authorities?: AuthoritiesMetadata;
+  allowAnonymous?: boolean;
   sse?: Required<HttpRouteSseOptions>;
 }
 

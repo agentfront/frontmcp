@@ -72,6 +72,15 @@ describe('@HttpRoute', () => {
     );
   });
 
+  it('refuses allowAnonymous on a route that is not a bearer route', () => {
+    expect(() => routeClass({ method: 'GET', path: '/x', auth: 'public', allowAnonymous: true })).toThrow(
+      expect.objectContaining({
+        constructor: InvalidDecoratorMetadataError,
+        message: expect.stringContaining("allowAnonymous needs auth: 'bearer'"),
+      }),
+    );
+  });
+
   it('takes a bearer route with authorities (#1362)', () => {
     expect(() =>
       routeClass({ method: 'GET', path: '/x', auth: 'bearer', authorities: { roles: { any: ['admin'] } } }),
@@ -138,7 +147,7 @@ describe('the routes of a server', () => {
       expect(instance.getScopes()[0].httpRouteTable?.routes[0].authorities).toBe('admin');
     });
 
-    it("warn that the server's public mode admits every caller", async () => {
+    it("warn that the server's public mode leaves a caller without a token it issued anonymous, with 401", async () => {
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
       try {
         await boot([routeClass({ method: 'GET', path: '/x', auth: 'bearer' })], { logging: { level: LogLevel.Warn } });
@@ -149,6 +158,27 @@ describe('the routes of a server', () => {
       } finally {
         warn.mockRestore();
       }
+    });
+
+    it('warn that a route with allowAnonymous serves the anonymous callers the server admits', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        await boot([routeClass({ method: 'GET', path: '/x', auth: 'bearer', allowAnonymous: true })], {
+          auth: { ...transparent.auth, allowAnonymous: true },
+          logging: { level: LogLevel.Warn },
+        } as Partial<FrontMcpConfigInput>);
+
+        expect(warn.mock.calls.flat().join('\n')).toContain('HTTP route GET /x has allowAnonymous: true');
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('keep allowAnonymous on the route', async () => {
+      const route = routeClass({ method: 'GET', path: '/x', auth: 'bearer', allowAnonymous: true });
+      const instance = await boot([route], transparent);
+
+      expect(instance.getScopes()[0].httpRouteTable?.routes[0].allowAnonymous).toBe(true);
     });
 
     it('do not warn when the server verifies tokens', async () => {

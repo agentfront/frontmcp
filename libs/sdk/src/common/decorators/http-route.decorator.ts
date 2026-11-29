@@ -31,6 +31,7 @@ const httpRouteMetadataSchema = z
         message: 'authorities must be a profile name, a list of names or a policy',
       })
       .optional(),
+    allowAnonymous: z.boolean({ message: 'allowAnonymous must be true or false' }).optional(),
     sse: z
       .object({
         store: z.custom<HttpRouteTopicSource>(
@@ -54,6 +55,10 @@ const httpRouteMetadataSchema = z
   .refine((metadata) => metadata.authorities === undefined || metadata.auth === 'bearer', {
     message: "authorities need auth: 'bearer', whose token names the caller they check",
     path: ['authorities'],
+  })
+  .refine((metadata) => metadata.allowAnonymous === undefined || metadata.auth === 'bearer', {
+    message: "allowAnonymous needs auth: 'bearer', whose caller it lets be anonymous",
+    path: ['allowAnonymous'],
   });
 
 /**

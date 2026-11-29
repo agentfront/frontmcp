@@ -37,6 +37,7 @@ const httpRouteSchema = z.object({
     message: 'route.handler must be a function (req, res, next) => void | Promise<void>',
   }),
   auth: z.boolean().optional(),
+  allowAnonymous: z.boolean().optional(),
 });
 
 /**

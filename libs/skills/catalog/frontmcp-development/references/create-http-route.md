@@ -145,11 +145,23 @@ export class ProjectApi extends HttpRouteContext {
 }
 ```
 
-`auth: 'bearer'` admits the callers the MCP endpoint's `auth` admits, with the same `session:verify` check: a token
-the server doesn't accept (or none) gets the endpoint's `401` and `WWW-Authenticate` challenge, one without a
+`auth: 'bearer'` admits the signed-in callers the MCP endpoint's `auth` admits, with the same `session:verify` check:
+a token the server doesn't accept (or none) gets the endpoint's `401` and `WWW-Authenticate` challenge, one without a
 `requiredScopes` scope its `403`. It needs no `http.auth.people`. `this.auth` is the verified caller, as in a tool
-(roles, permissions and claims through `authorities.claimsMapping`, and `authorities.pipes`). In `public` mode the
-endpoint admits every caller as anonymous, so the route does too, and the server warns at startup.
+(roles, permissions and claims through `authorities.claimsMapping`, and `authorities.pipes`).
+
+A caller the server's auth admits without signing in (transparent `allowAnonymous`, local or remote
+`allowDefaultPublic` and its anonymous tokens, public mode) also gets `401`: `publicAccess` limits what such a caller
+may do on the MCP endpoint, and a route has no `publicAccess` entry. Set `allowAnonymous: true` on a route that serves
+them too: `this.auth.isAnonymous` is then `true` and `this.auth.user.sub` an `anon:` subject, and the server warns at
+startup that the route serves them. In `public` mode, where only a token the server issued names a caller, a bearer
+route without `allowAnonymous` warns at startup. Up to 1.13.2 a bearer route served those callers as anonymous.
+
+A token is held to what it was granted on its routes as on its tools. A route of an app the token's `authorized_apps`
+leave out (`incrementalAuth`) gets `403`, as the app's tools answer `AuthorizationRequiredError`; so does a route of
+an app none of whose tools the person selected on the consent screen (`consent.selectedTools`). A `throttle.global`
+limit counts every request to a bearer route, one partitioned by `'userId'`, `'session'` or a function under the
+verified caller, checked after the token.
 
 `authorities` is a tool's `authorities` (a profile name, a list of names, or a policy), checked after the token and
 before `handle()`. Its `input` is the request body's fields and the path's parameters, which win, so
@@ -192,6 +204,7 @@ down, and on a people route when the person's session expires or ends (checked b
 | `path`            | `string` or `() => string`                        | Required                                            | Literal segments and `:name` parameters (`/board/:id`); Express wildcards and groups (`*`, `()`, `{}`) are refused. A function is called once at startup, for a path from options |
 | `auth`            | `'people' \| 'subject' \| 'bearer' \| 'public'`   | `'people'` with `http.auth.people`, else `'public'` | `'bearer'`: the MCP endpoint's auth (Step 3b)                                                                                                                                     |
 | `authorities`     | a profile name, a list of names or a policy       | None                                                | With `auth: 'bearer'` only; input is the body's fields and the path's parameters                                                                                                  |
+| `allowAnonymous`  | `boolean`                                         | `false`                                             | With `auth: 'bearer'` only; also serve the anonymous callers the server's auth admits                                                                                             |
 | `sse.store`       | anything with `subscribe(topic, listener)`        | Required with `sse`                                 | A `resourceStore()`; a key's topic is its name                                                                                                                                    |
 | `sse.topics`      | `string[]`                                        | Required with `sse`, at least one                   |                                                                                                                                                                                   |
 | `sse.coalesceMs`  | `number`                                          | `50`                                                |                                                                                                                                                                                   |
@@ -358,6 +371,7 @@ with `observability.stalls` on, a stall while it runs names it: `while running h
 | `429` from the sign-in route                 | Too many bad codes from this client          | Wait `lockoutMs`, then use a fresh code                                  |
 | `ReservedRouteCollisionError` at startup     | The path is one the MCP endpoint serves      | Move the route                                                           |
 | `403 Forbidden` on a bearer route            | The route's `authorities` denied the caller  | Check the token's claims and `claimsMapping`; the reason logs at verbose |
+| `401` on a bearer route without a token      | The caller is anonymous                      | Send a token, or set `allowAnonymous: true` on the route                 |
 | SSE events stop behind a proxy               | The proxy buffers or times out idle streams  | Lower `sse.heartbeatMs`; the route already sends `X-Accel-Buffering: no` |
 
 ## Reference
