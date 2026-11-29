@@ -14,7 +14,7 @@
  */
 
 import type { FrontMcpConfigParsed } from '../../../config';
-import { buildInspectorArgs, INSPECTOR_PACKAGE } from '../inspector';
+import { buildInspectorArgs, INSPECTOR_PACKAGE, inspectorLaunchArgs } from '../inspector';
 
 function baseConfig(overrides: Partial<FrontMcpConfigParsed> = {}): FrontMcpConfigParsed {
   return {
@@ -121,5 +121,19 @@ describe('buildInspectorArgs (issue #400)', () => {
       const config = baseConfig({ transport: { default: 'stdio' } } as Partial<FrontMcpConfigParsed>);
       expect(buildInspectorArgs(config)).toEqual(['-y', INSPECTOR_PACKAGE]);
     });
+  });
+});
+
+describe('inspectorLaunchArgs', () => {
+  it('launches the Inspector from the empty folder it is given, not from the project tree', () => {
+    const config = baseConfig({
+      transport: { default: 'http', http: { port: 4321 } },
+    } as Partial<FrontMcpConfigParsed>);
+
+    expect(inspectorLaunchArgs(config, '/tmp/frontmcp-inspector-1')).toEqual([
+      '--prefix',
+      '/tmp/frontmcp-inspector-1',
+      ...buildInspectorArgs(config),
+    ]);
   });
 });

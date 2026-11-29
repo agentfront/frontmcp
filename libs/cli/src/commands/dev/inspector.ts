@@ -1,3 +1,8 @@
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+import { mkdtemp, rm } from '@frontmcp/utils';
+
 import { resolveConfig, type FrontMcpConfigParsed } from '../../config';
 import { type ParsedArgs } from '../../core/args';
 import { c } from '../../core/colors';
@@ -36,6 +41,14 @@ function normalizeMountPath(raw: string): string {
 /** The Inspector npx runs: 0.16.6 or later, so an older copy installed in the project is not used. */
 export const INSPECTOR_PACKAGE = '@modelcontextprotocol/inspector@>=0.16.6';
 
+/**
+ * The npx arguments that launch the Inspector from an empty `installDir`: npx then takes no copy of the project's
+ * tree, where a nested 0.16.6 would satisfy the range while the project's `.bin` runs an older one.
+ */
+export function inspectorLaunchArgs(config: FrontMcpConfigParsed | undefined, installDir: string): string[] {
+  return ['--prefix', installDir, ...buildInspectorArgs(config)];
+}
+
 export function buildInspectorArgs(config: FrontMcpConfigParsed | undefined): string[] {
   const args: string[] = ['-y', INSPECTOR_PACKAGE];
   const transport = config?.transport;
@@ -72,8 +85,6 @@ export async function runInspector(opts: ParsedArgs = { _: [] } as unknown as Pa
     configPath: typeof opts.config === 'string' ? opts.config : undefined,
   });
 
-  const args = buildInspectorArgs(resolved.config);
-
   console.log(`${c('cyan', '[inspector]')} launching MCP Inspector...`);
   if (resolved.configPath || resolved.configDir) {
     console.log(`${c('gray', '[inspector]')} config: ${resolved.configPath ?? resolved.configDir}`);
@@ -83,5 +94,11 @@ export async function runInspector(opts: ParsedArgs = { _: [] } as unknown as Pa
   // (API keys, feature flags) the user keeps in `frontmcp.config.env.dev` is
   // visible to the MCP server the Inspector spawns under it.
   // #731 — resolved without a shell; `npx` alone does not start on Windows.
-  await runTool(packageManagerCommand('npx', args), { env: resolved.effectiveEnv, cwd: process.cwd() });
+  const installDir = await mkdtemp(path.join(os.tmpdir(), 'frontmcp-inspector-'));
+  try {
+    const args = inspectorLaunchArgs(resolved.config, installDir);
+    await runTool(packageManagerCommand('npx', args), { env: resolved.effectiveEnv, cwd: process.cwd() });
+  } finally {
+    await rm(installDir, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
