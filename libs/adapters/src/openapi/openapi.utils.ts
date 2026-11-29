@@ -200,6 +200,14 @@ export function buildRequest(
     switch (mapper.type) {
       case 'path': {
         const pathValue = coerceToString(parameterValue, mapper.key, 'path');
+        // An empty value would drop its segment (`/tickets//replies`)
+        if (pathValue === '') {
+          throw new PublicMcpError(
+            `Path parameter '${mapper.key}' of operation '${tool.name}' cannot be empty`,
+            'INVALID_PATH_PARAMETER',
+            400,
+          );
+        }
         // encodeURIComponent leaves dots as they are, and URL parsing resolves a dot segment
         if (DOT_SEGMENTS.has(pathValue)) {
           throw new PublicMcpError(
