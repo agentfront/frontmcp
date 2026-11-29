@@ -633,7 +633,8 @@ export class NotificationService {
   }
 
   /**
-   * Broadcast a notification to all registered servers.
+   * Broadcast a notification to all registered servers, but a session last seen with credentials that have since
+   * expired (`hasExpiredCaller()`).
    *
    * @param method - The MCP notification method
    * @param params - Optional notification parameters
@@ -646,8 +647,8 @@ export class NotificationService {
 
     this.logger.verbose(`Broadcasting ${method} to ${this.servers.size} server(s)`);
 
-    for (const [sessionId, { server }] of this.servers) {
-      this.sendNotificationToServer(server, sessionId, method, params);
+    for (const [sessionId, registered] of this.servers) {
+      if (!hasExpiredCaller(registered)) this.sendNotificationToServer(registered.server, sessionId, method, params);
     }
   }
 
