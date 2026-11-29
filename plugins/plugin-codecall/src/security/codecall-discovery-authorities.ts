@@ -1,5 +1,14 @@
 // file: plugins/plugin-codecall/src/security/codecall-discovery-authorities.ts
 
+import {
+  FrontMcpContextStorage,
+  isEntryEnabled,
+  switchesOf,
+  type FrontMcpContext,
+  type SwitchedEntry,
+  type SwitchesScope,
+} from '@frontmcp/sdk';
+
 /**
  * The caller's `authorities` applied to what CodeCall's discovery returns (search, describe, a script's `getTool`,
  * the skill searches), as `tools/list` and the skill listings apply them: without request input, and an entry whose
@@ -42,6 +51,38 @@ export async function toolsWithheldByAuthorities(scope: unknown, authInfo: unkno
     withheld.add(tool.fullName);
   }
   return withheld;
+}
+
+/** The names and full names of the scope's tools whose `enabled` is off for this request. */
+export async function toolsSwitchedOff(scope: unknown, context: FrontMcpContext | undefined): Promise<Set<string>> {
+  const switchesScope = (scope ?? {}) as SwitchesScope & AuthoritiesScope;
+  const switchedOff = new Set<string>();
+  for (const tool of switchesScope.tools?.getTools?.(true) ?? []) {
+    if (await isEntryEnabled(switchesOf(switchesScope, 'tools', tool as SwitchedEntry), context)) continue;
+    switchedOff.add(tool.name);
+    switchedOff.add(tool.fullName);
+  }
+  return switchedOff;
+}
+
+/** The context of the request a scope serves now, when it has one. */
+function requestContextOf(scope: unknown): FrontMcpContext | undefined {
+  try {
+    return (scope as { providers: { get(token: unknown): FrontMcpContextStorage } }).providers
+      .get(FrontMcpContextStorage)
+      .getStore();
+  } catch {
+    return undefined;
+  }
+}
+
+/** The tools CodeCall's discovery withholds from this caller: by their `authorities`, or an `enabled` that is off. */
+export async function toolsWithheldFromCaller(scope: unknown, authInfo: unknown): Promise<Set<string>> {
+  const [byAuthorities, bySwitches] = await Promise.all([
+    toolsWithheldByAuthorities(scope, authInfo),
+    toolsSwitchedOff(scope, requestContextOf(scope)),
+  ]);
+  return new Set([...byAuthorities, ...bySwitches]);
 }
 
 /** The skills whose `authorities` let this caller discover them, read with `extra.user` as `user`, as skill listings do. */

@@ -15,7 +15,9 @@ import { isPubliclyListed, publicAccessFor } from '../auth/public-access.utils';
 import type { ScopeEntry, SkillEntry } from '../common';
 import { availabilityForCall, callSurfaceOf, isOfferedOnSurface, type CallSurface } from '../common/availability';
 import { getCallSurface } from '../context/call-surface';
+import type { FrontMcpContext } from '../context/frontmcp-context';
 import { isListedByAuthorities } from '../surface/entry-authorized';
+import { isEntryEnabled, switchesOf, type SwitchedEntry, type SwitchesScope } from '../surface/entry-enabled';
 import { filterSkillsByAuthorities, normalizeAuthInfoForAuthorities } from './skill-authorities.helper';
 import { createSkillEntryResolver, skillResultId, type SkillEntryLookup } from './skill-entry.resolver';
 
@@ -173,6 +175,40 @@ export async function skillToolsListedFor<T extends LoadedSkillTools>(
     loaded,
     loaded.availableTools.filter((_, index) => !listed[index]),
   );
+}
+
+/** The part of a scope a skill load needs to judge its tools' `enabled` for this request. */
+export interface SkillToolSwitchesScope extends SwitchesScope {
+  readonly tools?: { getTools(includeHidden?: boolean): ReadonlyArray<SwitchedEntry & { name: string }> } | null;
+}
+
+/** A loaded skill's tools less those whose `enabled` is off for this request: reported as missing, without schema. */
+export async function skillToolsEnabledFor<T extends LoadedSkillTools>(
+  scope: SkillToolSwitchesScope,
+  loaded: T,
+  context: FrontMcpContext | undefined,
+): Promise<T> {
+  const { tools } = scope;
+  if (!tools || loaded.availableTools.length === 0) return loaded;
+  const toolsByName = new Map(tools.getTools(true).map((tool) => [tool.name, tool]));
+  const enabled = await Promise.all(
+    loaded.availableTools.map((name) => {
+      const tool = toolsByName.get(name);
+      return tool === undefined || isEntryEnabled(switchesOf(scope, 'tools', tool), context);
+    }),
+  );
+  return withToolsMissing(
+    loaded,
+    loaded.availableTools.filter((_, index) => !enabled[index]),
+  );
+}
+
+/** Whether a tool's `enabled` has a source, whose answer can change per request or over time. */
+export function hasToolSwitchSources(scope: SkillToolSwitchesScope): boolean {
+  return (scope.tools?.getTools(true) ?? []).some((tool) => {
+    const switches = switchesOf(scope, 'tools', tool);
+    return (Array.isArray(switches) ? switches : [switches]).some((one) => typeof one === 'object' && one !== null);
+  });
 }
 
 /** `loaded` with `names` moved from its available tools to its missing ones, and named in its warning. */

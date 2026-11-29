@@ -28,7 +28,7 @@ import { authorizeSkillHttpRequest } from '../../auth';
 import { getSkillHttpCache } from '../../cache';
 import { fromCachedDocument, toCachedDocument } from '../../cache/skill-http-cache.catalog';
 import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
-import { filterServableSkills, SKILLS_HTTP_SURFACE } from '../../skill-filter.helper';
+import { filterServableSkills, hasToolSwitchSources, SKILLS_HTTP_SURFACE } from '../../skill-filter.helper';
 import { formatSkillsForLlmFull } from '../../skill-http.utils';
 
 const inputSchema = httpInputSchema;
@@ -166,7 +166,7 @@ export default class LlmFullTxtFlow extends FlowBase<typeof name> {
 
     // Leave out the skills the caller's authorities don't admit. The cached document lists every
     // skill, so it is only served to a caller the authorities and the `skills:filter` flow let see all of them,
-    // and only when it was made from the skills registered now.
+    // and only when it was made from the skills registered now and no tool's `enabled` has a source.
     const allSkills = skillRegistry.getSkills(false);
     const skills = await filterServableSkills(
       this.scope,
@@ -174,7 +174,8 @@ export default class LlmFullTxtFlow extends FlowBase<typeof name> {
       undefined,
       SKILLS_HTTP_SURFACE,
     );
-    const cache = skills.length === allSkills.length ? await getSkillHttpCache(this.scope) : undefined;
+    const cacheable = skills.length === allSkills.length && !hasToolSwitchSources(this.scope);
+    const cache = cacheable ? await getSkillHttpCache(this.scope) : undefined;
     if (cache) {
       const cached = fromCachedDocument(await cache.getLlmFullTxt(), skills);
       if (cached) {
@@ -189,7 +190,10 @@ export default class LlmFullTxtFlow extends FlowBase<typeof name> {
     }
 
     // Generate full content with tool schemas
-    const content = await formatSkillsForLlmFull(skillRegistry, toolRegistry, 'http', skills);
+    const content = await formatSkillsForLlmFull(skillRegistry, toolRegistry, 'http', skills, {
+      scope: this.scope,
+      context: this.tryGetContext(),
+    });
 
     if (!content || content.trim() === '') {
       this.respond({

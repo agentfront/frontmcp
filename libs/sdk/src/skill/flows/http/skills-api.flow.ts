@@ -35,6 +35,7 @@ import {
   filterServableSkills,
   isSkillServable,
   SKILLS_HTTP_SURFACE,
+  skillToolsEnabledFor,
   skillToolsForCaller,
 } from '../../skill-filter.helper';
 import { formatSkillForLLMWithSchemas, skillToApiResponse } from '../../skill-http.utils';
@@ -322,11 +323,10 @@ export default class SkillsApiFlow extends FlowBase<typeof name> {
     }
 
     // The endpoints serve the MCP surface: a tool it doesn't offer is reported as missing, without its schema.
-    const { skill, availableTools, missingTools, isComplete, warning } = skillToolsForCaller(
-      loadResult,
-      toolRegistry,
-      undefined,
-      SKILLS_HTTP_SURFACE,
+    const { skill, availableTools, missingTools, isComplete, warning } = await skillToolsEnabledFor(
+      this.scope,
+      skillToolsForCaller(loadResult, toolRegistry, undefined, SKILLS_HTTP_SURFACE),
+      this.tryGetContext(),
     );
 
     // Resolve the backing entry the same way every skill surface does (requested id, then loaded content id)

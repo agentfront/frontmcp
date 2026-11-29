@@ -1423,3 +1423,25 @@ The listener of the Express host waits at most 60 seconds for the headers of a r
 ```
 
 **Codemod available:** no
+
+## BC-066: 1.14: agents, CodeCall discovery, skill loads and widget pages honour `enabled`
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A tool, resource or prompt whose `enabled` is off for a caller is off on every path that reaches it or describes it for that caller, as `tools/list` and `tools/call` already treat it. An `@Agent` with `execution.useToolFlow: false` answers its model `FEATURE_OFF` for its tool that is off; up to 1.13 it ran the tool. `codecall:search` leaves out a tool that is off, `codecall:describe` reports it in `notFound`, and a script's `getTool()` returns `undefined` for it; up to 1.13 they gave its description and input schema. `skills/load`, a skill's page under `/skills` and `/llm_full.txt` report such a tool as missing, without its schema, and its widget page (`ui://widget/<tool>.html`) is answered as an unknown resource. `/llm_full.txt` is not cached while a tool's `enabled` has a source, since its answer can differ per caller. The server's `@FrontMcp({ enabled })` map, new in 1.14, is asked for the tools, resources and prompts an agent declares too (`owner.kind: 'agent'`). A caller that found or described a switched-off tool through these paths gets it once its switch is on for that caller.
+
+**Before:**
+
+```typescript
+@Tool({ name: 'pro_report', inputSchema: {}, enabled: proPlanOnly })
+await callTool('codecall:describe', { toolNames: ['pro_report'] }); // its schema, for a caller without the plan
+```
+
+**After:**
+
+```typescript
+@Tool({ name: 'pro_report', inputSchema: {}, enabled: proPlanOnly })
+await callTool('codecall:describe', { toolNames: ['pro_report'] }); // { tools: [], notFound: ['pro_report'] }
+```
+
+**Codemod available:** no

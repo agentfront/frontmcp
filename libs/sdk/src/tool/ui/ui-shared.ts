@@ -169,9 +169,14 @@ export class ToolUIRegistry {
     return isStaticWidgetUri(uri) || this.customUris.has(uri);
   }
 
+  /** The name of the tool whose widget `uri` names: by its custom `ui.resourceUri`, else the `ui://widget/` form. */
+  widgetToolName(uri: string): string | undefined {
+    return this.resolveCustomUri(uri) ?? parseWidgetUri(uri)?.toolName;
+  }
+
   /** Whether `uri` names the widget of a tool that declared a UI. */
   hasWidget(uri: string): boolean {
-    const toolName = this.resolveCustomUri(uri) ?? parseWidgetUri(uri)?.toolName;
+    const toolName = this.widgetToolName(uri);
     return toolName !== undefined && this.hasTool(toolName);
   }
 

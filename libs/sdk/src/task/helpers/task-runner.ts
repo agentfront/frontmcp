@@ -29,6 +29,7 @@ import type { TaskStore } from '../store';
 import type { TaskRegistry } from '../task.registry';
 import { isTerminal, type TaskJsonRpcError, type TaskRecord } from '../task.types';
 import type { TaskNotifier } from './task-notifier';
+import { markTaskRunContext } from './task-run-context';
 
 /** Narrow interface over scope to avoid circular type import. */
 export interface TaskRunnerScope {
@@ -76,6 +77,7 @@ async function executeTask(params: RunTaskParams): Promise<void> {
   const taskCtx = ctx as { signal?: AbortSignal; taskId?: string };
   taskCtx.signal = controller.signal;
   taskCtx.taskId = taskId;
+  markTaskRunContext(taskCtx);
 
   try {
     unsubscribeCancel = await store.subscribeCancel(taskId, sessionId, () => {

@@ -10,6 +10,10 @@ import SearchTool from '../tools/search.tool';
 jest.mock('@frontmcp/sdk', () => ({
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
   getCallSurface: () => undefined,
+  // Every tool is on: these specs set no `enabled`.
+  FrontMcpContextStorage: class MockFrontMcpContextStorage {},
+  isEntryEnabled: async () => true,
+  switchesOf: () => undefined,
   Tool: (config: any) => (target: any) => target,
   Provider: (_config: any) => (target: any) => target,
   ProviderScope: { GLOBAL: 'global', CONTEXT: 'context' },

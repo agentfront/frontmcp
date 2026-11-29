@@ -11,8 +11,14 @@
 
 import type { SkillContent, SkillEntry, ToolEntry } from '../common';
 import type { SkillResources, SkillVisibility } from '../common/metadata/skill.metadata';
+import type { FrontMcpContext } from '../context/frontmcp-context';
 import type ToolRegistry from '../tool/tool.registry';
-import { SKILLS_HTTP_SURFACE, skillToolsForCaller } from './skill-filter.helper';
+import {
+  SKILLS_HTTP_SURFACE,
+  skillToolsEnabledFor,
+  skillToolsForCaller,
+  type SkillToolSwitchesScope,
+} from './skill-filter.helper';
 import type { SkillRegistryInterface as SkillRegistryInterfaceType } from './skill.registry';
 
 /**
@@ -90,6 +96,7 @@ export function formatSkillsForLlmCompact(skills: SkillEntry[]): string {
  * @param toolRegistry - Tool registry to get tool schemas
  * @param visibility - Optional visibility filter ('http' or 'both')
  * @param skills - The skills to format; defaults to every non-hidden skill in the registry
+ * @param switches - The scope and request whose `enabled` switches apply: a tool that is off is listed as missing
  * @returns Formatted plain text with full skill details
  */
 export async function formatSkillsForLlmFull(
@@ -97,6 +104,7 @@ export async function formatSkillsForLlmFull(
   toolRegistry: ToolRegistry,
   visibility: SkillVisibility = 'both',
   skills: readonly SkillEntry[] = registry.getSkills(false),
+  switches?: { scope: SkillToolSwitchesScope; context?: FrontMcpContext },
 ): Promise<string> {
   const parts: string[] = [];
 
@@ -111,12 +119,10 @@ export async function formatSkillsForLlmFull(
     const loaded = await registry.loadSkill(skill.name);
     if (loaded) {
       // The document serves the MCP surface: a tool it doesn't offer is listed as missing, without its schema.
-      const { availableTools, missingTools } = skillToolsForCaller(
-        loaded,
-        toolRegistry,
-        undefined,
-        SKILLS_HTTP_SURFACE,
-      );
+      const forCaller = skillToolsForCaller(loaded, toolRegistry, undefined, SKILLS_HTTP_SURFACE);
+      const { availableTools, missingTools } = switches
+        ? await skillToolsEnabledFor(switches.scope, forCaller, switches.context)
+        : forCaller;
       parts.push(formatSkillForLLMWithSchemas(loaded.skill, availableTools, missingTools, toolRegistry));
     }
   }

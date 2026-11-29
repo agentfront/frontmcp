@@ -10,6 +10,7 @@ import {
   type TestFetchServer,
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, Tool, ToolContext } from '../../../common';
+import { markTaskRunContext } from '../../../task/helpers/task-run-context';
 
 const MCP_APPS_HOST: Rpc20260728Options = { capabilities: { extensions: { 'io.modelcontextprotocol/ui': {} } } };
 const MCP_APPS_HOST_WITHOUT_CLIENT_INFO: Rpc20260728Options = {
@@ -137,9 +138,12 @@ describe("a tool for the MCP Apps page only (_meta.ui.visibility: ['app'])", () 
   it('runs a task of a tool meant for the MCP Apps page, which the call that created it was checked for', async () => {
     const scope = server.instance.getScopes()[0];
 
+    const taskRunContext = { taskId: 'task-canvas', authInfo: {} };
+    markTaskRunContext(taskRunContext);
+
     const answer = await scope.runFlowForOutput('tools:call-tool', {
       request: { method: 'tools/call', params: { name: 'canvas_answer', arguments: { answer: 'blue' } } },
-      ctx: { taskId: 'task-canvas', authInfo: {} },
+      ctx: taskRunContext,
     });
 
     expect(JSON.stringify(answer)).toContain('recorded blue');

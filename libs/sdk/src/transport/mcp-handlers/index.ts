@@ -37,6 +37,13 @@ export function methodOfSchema(schema: unknown): string | undefined {
   return Array.isArray(values) && typeof values[0] === 'string' ? values[0] : undefined;
 }
 
+/** The request context the protocol server gives a handler, without the related task id it reads from `_meta`. */
+export function requestHandlerContext<Context>(context: Context): Context {
+  if (typeof context !== 'object' || context === null || !('taskId' in context)) return context;
+  const { taskId: _relatedTaskId, ...rest } = context as Record<string, unknown>;
+  return rest as Context;
+}
+
 /**
  * Register a handler on a session's protocol server. The server calls a handler of a client notification only when it
  * was set with `setNotificationHandler`, and passes it no request context: it gets `notificationContext` instead.
@@ -48,7 +55,10 @@ export function registerMcpHandler(
   notificationContext: object = {},
 ): void {
   if (!methodOfSchema(schema)?.startsWith('notifications/')) {
-    server.setRequestHandler(schema as never, handle as never);
+    server.setRequestHandler(
+      schema as never,
+      ((request: never, context: never) => handle(request, requestHandlerContext(context))) as never,
+    );
     return;
   }
   server.setNotificationHandler(schema as never, async (notification) => {

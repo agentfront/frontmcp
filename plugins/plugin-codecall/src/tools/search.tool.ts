@@ -1,7 +1,7 @@
 // file: libs/plugins/src/codecall/tools/search.tool.ts
 import { getCallSurface, Tool, ToolContext } from '@frontmcp/sdk';
 
-import { toolsWithheldByAuthorities } from '../security/codecall-discovery-authorities';
+import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import { ToolSearchService } from '../services';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import {
@@ -54,8 +54,8 @@ export default class SearchTool extends ToolContext {
     // Search what the caller of this tool could reach: a tool its surface isn't offered on is
     // reported like one that isn't indexed at all.
     const surface = getCallSurface();
-    // A tool whose authorities withhold it from the caller is reported like one that isn't indexed, as in tools/list.
-    const withheld = await toolsWithheldByAuthorities(this.scope, this.authInfo);
+    // A tool its authorities or `enabled` withhold is reported like one that isn't indexed, as in tools/list.
+    const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
     const isReachable = (toolName: string) => searchService.hasTool(toolName, surface) && !withheld.has(toolName);
 
     // Check for excluded tools that don't exist in the index

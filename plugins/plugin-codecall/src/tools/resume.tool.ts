@@ -10,7 +10,7 @@ import CodeCallReviewService from '../review/review.service';
 import type { CodeCallPausedRunRecord } from '../runs/run-record.store';
 import { CodeCallRunStoreToken } from '../runs/run-record.types';
 import { checkCodeCallToolAccess, isBlockedSelfReference } from '../security';
-import { toolsWithheldByAuthorities } from '../security/codecall-discovery-authorities';
+import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import EnclaveService from '../services/enclave.service';
 import type { CodeCallExecuteResult } from './execute.schema';
 import { CodeCallScriptTool } from './execute.tool';
@@ -95,7 +95,7 @@ export default class ResumeTool extends CodeCallScriptTool {
 
   /** A tool whose recorded result the run would replay that the caller may no longer call, as a live call would find. */
   private async toolNoLongerAllowed(run: CodeCallPausedRunRecord): Promise<string | undefined> {
-    const withheld = await toolsWithheldByAuthorities(this.scope, this.authInfo);
+    const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
     const allowedTools = run.pause.allowedTools && new Set(run.pause.allowedTools);
     const surface = getCallSurface();
     const replayedTools = run.journal

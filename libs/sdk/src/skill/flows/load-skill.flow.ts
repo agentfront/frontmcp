@@ -10,7 +10,12 @@ import type { SkillActivationResult, SkillPolicyMode } from '../session/skill-se
 import { assertSkillAuthorized } from '../skill-authorities.helper';
 import { readySkillCatalog } from '../skill-catalog-source';
 import { createSkillEntryResolver } from '../skill-entry.resolver';
-import { isSkillServable, skillToolsForCaller, skillToolsListedFor } from '../skill-filter.helper';
+import {
+  isSkillServable,
+  skillToolsEnabledFor,
+  skillToolsForCaller,
+  skillToolsListedFor,
+} from '../skill-filter.helper';
 import { formatSkillForLLMWithSchemas } from '../skill-http.utils';
 import type { SkillLoadResult } from '../skill-storage.interface';
 import { formatSkillForLLM } from '../skill.utils';
@@ -152,11 +157,11 @@ export default class LoadSkillFlow extends FlowBase<typeof name> {
       }
 
       // Only the tools the caller can reach count as available (and have schemas): an agent-only tool,
-      // or one its authorities leave out of the caller's `tools/list`, is missing to that caller.
-      const loadResult = await skillToolsListedFor(
+      // one that is off, or one its authorities leave out of the caller's `tools/list`, is missing to that caller.
+      const loadResult = await skillToolsEnabledFor(
         this.scope,
-        skillToolsForCaller(result, this.scope.tools, ctx),
-        authInfo,
+        await skillToolsListedFor(this.scope, skillToolsForCaller(result, this.scope.tools, ctx), authInfo),
+        this.tryGetContext(),
       );
       if (loadResult.warning) warnings.push(loadResult.warning);
       loadResults.push({ loadResult });

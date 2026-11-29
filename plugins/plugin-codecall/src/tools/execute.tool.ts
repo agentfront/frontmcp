@@ -55,7 +55,7 @@ import {
   toCodeCallPolicyTool,
   type CodeCallToolAccess,
 } from '../security';
-import { toolsWithheldByAuthorities } from '../security/codecall-discovery-authorities';
+import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import EnclaveService from '../services/enclave.service';
 import { buildToolNamespaces, extractResultFromCallToolResult, toPlainJson } from '../utils';
@@ -359,8 +359,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
     // Set up the VM environment with tool integration
     const allowedToolSet = allowedTools ? new Set(allowedTools) : null;
-    // `getTool` answers synchronously, so the tools the caller's authorities withhold are judged now.
-    const withheld = await toolsWithheldByAuthorities(this.scope, this.authInfo);
+    // `getTool` answers synchronously, so the tools the caller's authorities or `enabled` withhold are judged now.
+    const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
 
     const environment: CodeCallVmEnvironment = {
       callTool: async <TInput, TResult>(
@@ -517,7 +517,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
           // Describe the entry the policy judged, resolved as `callTool` would resolve it.
           const tool = introspectionAccess.entry;
           if (withheld.has(tool.fullName)) {
-            audit?.logSecurityAccessDenied(executionId, name, "withheld by the tool's authorities");
+            audit?.logSecurityAccessDenied(executionId, name, "withheld by the tool's authorities or enabled");
             return undefined;
           }
 

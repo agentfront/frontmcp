@@ -38,9 +38,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // order, and the disposal check after it. Then +152 and +152: the decorator skips its auto-start in a browser, and
   // bootstrap() refuses there. Then +159 and +160: a session end's deadline before its publish, route handler runs,
   // shared onReady() runs and the container's CONTEXT providers (review follow-ups). Then +114 and +114: a host-mounted
-  // route answers an error when its guard throws
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_359_802 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_367_044 },
+  // route answers an error when its guard throws. Then +542 and +542: the task runner's in-process mark and enabled
+  // switches on agents and discovery
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_360_344 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_367_586 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

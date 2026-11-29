@@ -9,6 +9,7 @@ import { createTestFetchServer, type TestFetchServer } from '../../__test-utils_
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Prompt, PromptContext, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { markTaskRunContext } from '../../task/helpers/task-run-context';
 
 @Tool({ name: 'search', inputSchema: {} })
 class SearchTool extends ToolContext {
@@ -163,10 +164,9 @@ describe('publicAccess.rateLimit and a task-augmented call', () => {
     const request = { method: 'tools/call' as const, params: { name: 'search', arguments: {} } };
 
     await scope.runFlowForOutput('tools:call-tool', { request, ctx: { authInfo: {} } });
-    const redispatched = await scope.runFlowForOutput('tools:call-tool', {
-      request,
-      ctx: { authInfo: {}, taskId: 'task-1' },
-    });
+    const taskRunContext = { authInfo: {}, taskId: 'task-1' };
+    markTaskRunContext(taskRunContext);
+    const redispatched = await scope.runFlowForOutput('tools:call-tool', { request, ctx: taskRunContext });
 
     expect(JSON.stringify(redispatched).toLowerCase()).not.toContain('rate limit');
   });

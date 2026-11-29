@@ -94,6 +94,7 @@ import { isSkillsOnlyRequest } from '../../skill/skill-mode.utils';
 import { assertEntryEnabled, isEntryEnabled, SURFACE_META_KEY, switchesOf } from '../../surface';
 import { generateTaskId } from '../../task/helpers/task-id';
 import { TaskNotifier } from '../../task/helpers/task-notifier';
+import { isTaskRunContext } from '../../task/helpers/task-run-context';
 import { TASK_DEFAULTS, toWireShape, type TaskRecord } from '../../task/task.types';
 import { linkedAbortController } from '../../utils/abort.utils';
 import { appOwnerIdOf, hookOwnerIdOf, isServerEntryOwner } from '../../utils/lineage.utils';
@@ -428,8 +429,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   async checkSurface() {
     const sessionId = this.state.authInfo?.sessionId;
     const surface = this.scope.surface;
-    const callerCtx = this.input.ctx as { taskId?: string } | undefined;
-    if (callerCtx?.taskId || !this.isClientCall()) return;
+    if (this.isTaskRun() || !this.isClientCall()) return;
     const listedSurface = listedSurfaceOf(this.input.request.params._meta);
     const staleHere = Boolean(surface && sessionId && surface.isStale(sessionId));
     if (listedSurface === undefined && !staleHere) return;
@@ -531,7 +531,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // gate. External tools/call requests get the same response shape as a
     // missing tool — the existence of an internal tool is intentionally not
     // leaked to clients.
-    const ctxObj = this.input.ctx as { internalCall?: boolean; taskId?: string } | undefined;
+    const ctxObj = this.input.ctx as { internalCall?: boolean } | undefined;
     const visibility = resolveToolVisibility(tool.metadata);
     if (visibility === 'internal' && !ctxObj?.internalCall) {
       this.logger.warn(`findTool: rejecting external tools/call for internal tool "${name}"`);
@@ -540,8 +540,12 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
     // A tool for the MCP Apps page only answers a client that renders no page like an unknown tool; a task's run
     // was checked as the call that created it
-    const isTaskRun = Boolean(ctxObj?.taskId);
-    if (isAppOnlyTool(tool.metadata) && this.isClientCall() && !isTaskRun && !rendersAppPages(this.appPagePlatform())) {
+    if (
+      isAppOnlyTool(tool.metadata) &&
+      this.isClientCall() &&
+      !this.isTaskRun() &&
+      !rendersAppPages(this.appPagePlatform())
+    ) {
       this.logger.warn(`findTool: rejecting tools/call of "${name}", a tool for the MCP Apps page only`);
       throw new ToolNotFoundError(name);
     }
@@ -608,11 +612,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const toolName = tool.fullName || tool.metadata.name;
 
     // When the background task-runner re-dispatches the underlying tools/call,
-    // it strips `params.task` but sets `ctx.taskId`. Treat that re-dispatch as a
-    // trusted internal call: skip all tool-level taskSupport enforcement so a
-    // `'required'` tool can actually execute.
-    const ctx = this.input.ctx as { taskId?: string } | undefined;
-    if (ctx?.taskId) {
+    // it strips `params.task` and marks the call context it runs with. Treat that
+    // re-dispatch as a trusted internal call: skip all tool-level taskSupport
+    // enforcement so a `'required'` tool can actually execute.
+    if (this.isTaskRun()) {
       this.logger.verbose('createTaskIfRequested:skip (internal task re-dispatch)');
       return;
     }
@@ -765,13 +768,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   @Stage('checkPublicAccess')
   async checkPublicAccess() {
     const { tool, authInfo } = this.state;
-    const callerCtx = this.input.ctx as
-      | { internalCall?: boolean; agentPrivateCall?: boolean; taskId?: string }
-      | undefined;
+    const callerCtx = this.input.ctx as { internalCall?: boolean; agentPrivateCall?: boolean } | undefined;
     const publicAccess = publicAccessFor(this.scope.auth?.options, authInfo);
     if (!tool || !publicAccess || callerCtx?.internalCall || callerCtx?.agentPrivateCall) return;
     // The task runner's re-dispatch of a task-augmented call: the call that created the task was checked and counted.
-    if (callerCtx?.taskId) return;
+    if (this.isTaskRun()) return;
     await enforcePublicAccess(
       publicAccess,
       { kind: 'tool', names: [tool.fullName || tool.name, tool.name] },
@@ -1977,6 +1978,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const answer = outputSchema.parse(output);
     this.state.set('output', answer);
     throw FlowControl.respond(answer);
+  }
+
+  /** Whether this is the task runner's own run of a task-augmented call, which was checked when it created the task. */
+  isTaskRun(): boolean {
+    return isTaskRunContext(this.input.ctx);
   }
 
   /** Whether a client called the tool, rather than a tool, agent or job in process (`this.callTool()`). */

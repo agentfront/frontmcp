@@ -40,6 +40,7 @@ import { hooksBoundTo } from '../../hooks/hooks.utils';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
+import { isWidgetToolEnabled } from '../../tool/ui/widget-enabled';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
 
 const inputSchema = z.object({
@@ -308,6 +309,10 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
   private async resolveToolWidget(uri: string): Promise<boolean> {
     const toolUI = this.scope.toolUI;
     if (!toolUI?.holdsWidgetUri(uri)) return false;
+    // The widget of a tool that is off for this caller is answered like one that does not exist
+    if (!(await isWidgetToolEnabled(this.scope, toolUI, uri, this.tryGetContext(), this.logger))) {
+      throw new ResourceNotFoundError(uri);
+    }
 
     const { sessionId, authInfo } = this.state;
     const platformType =
