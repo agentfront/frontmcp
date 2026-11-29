@@ -327,18 +327,19 @@ describe('InMemoryAuthorizationStore', () => {
       );
     });
 
-    it('should end the family of a token presented after it was replaced, and not of one replaced meanwhile', async () => {
+    it('should end the family of a token presented after it was replaced, or once its row is gone', async () => {
       const oldRecord = makeRefreshTokenRecord(store);
       await store.storeRefreshToken(oldRecord);
-      const presentedBefore = Date.now() - 1;
       const newRecord = makeRefreshTokenRecord(store);
       await store.rotateRefreshToken(oldRecord.token, newRecord);
 
-      await store.revokeReusedRefreshToken(oldRecord.token, presentedBefore);
-      expect(await store.getRefreshToken(newRecord.token)).not.toBeNull();
-
-      await store.revokeReusedRefreshToken(oldRecord.token, Date.now());
+      await store.revokeReusedRefreshToken(oldRecord.token);
       expect(await store.getRefreshToken(newRecord.token)).toBeNull();
+
+      const other = makeRefreshTokenRecord(store);
+      await store.storeRefreshToken(other);
+      await store.revokeReusedRefreshToken(`${other.familyId}.a-token-whose-row-expired`);
+      expect(await store.getRefreshToken(other.token)).toBeNull();
     });
 
     it('should refuse every token of a revoked family, and keep other families', async () => {
@@ -766,19 +767,36 @@ describe('RedisAuthorizationStore', () => {
       );
     });
 
-    it('should end the family of a token presented after it was replaced, and not of one replaced meanwhile', async () => {
+    it('should end the family of a token presented after it was replaced', async () => {
       const redisStore = new RedisAuthorizationStore(fakeRedis());
       const first = redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] });
       const second = redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] });
       await redisStore.storeRefreshToken(first);
-      const presentedBefore = Date.now() - 1;
       await redisStore.rotateRefreshToken(first.token, second);
 
-      await redisStore.revokeReusedRefreshToken(first.token, presentedBefore);
-      expect(await redisStore.getRefreshToken(second.token)).not.toBeNull();
+      await redisStore.revokeReusedRefreshToken(first.token);
 
-      await redisStore.revokeReusedRefreshToken(first.token, Date.now());
       expect(await redisStore.getRefreshToken(second.token)).toBeNull();
+    });
+
+    it('should leave a refresh token to rotate again when its family cannot be looked up', async () => {
+      const redis = fakeRedis();
+      const redisStore = new RedisAuthorizationStore(redis);
+      const first = redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] });
+      await redisStore.storeRefreshToken(first);
+      const get = redis.get.bind(redis);
+      jest
+        .spyOn(redis, 'get')
+        .mockImplementation(((key: string) =>
+          key.includes('refresh-family') ? Promise.reject(new Error('store down')) : get(key)) as never);
+
+      const next = () => redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] });
+      await expect(redisStore.rotateRefreshToken(first.token, next())).rejects.toThrow('store down');
+      jest.restoreAllMocks();
+
+      const second = next();
+      await redisStore.rotateRefreshToken(first.token, second);
+      expect(await redisStore.getRefreshToken(second.token)).not.toBeNull();
     });
 
     it('should remember a revoked family for a refresh token lifetime', async () => {

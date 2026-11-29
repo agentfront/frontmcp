@@ -244,17 +244,27 @@ describe('StorageAuthorizationStore', () => {
       await expect(store.rotateRefreshToken(newRecord.token, makeRefreshRecord())).rejects.toThrow('already rotated');
     });
 
-    it('ends the family of a token presented after it was replaced, and not of one replaced while it was presented', async () => {
+    it('ends the family of a token presented after it was replaced', async () => {
       const oldRecord = makeRefreshRecord();
       await store.storeRefreshToken(oldRecord);
-      const presentedBefore = Date.now() - 1;
       const newRecord = makeRefreshRecord();
       await store.rotateRefreshToken(oldRecord.token, newRecord);
 
-      await store.revokeReusedRefreshToken(oldRecord.token, presentedBefore);
-      expect(await store.getRefreshToken(newRecord.token)).not.toBeNull();
+      await store.revokeReusedRefreshToken(oldRecord.token);
 
-      await store.revokeReusedRefreshToken(oldRecord.token, Date.now());
+      expect(await store.getRefreshToken(newRecord.token)).toBeNull();
+    });
+
+    it('ends the family a token names once its row is gone, as after the row expired', async () => {
+      const oldRecord = makeRefreshRecord();
+      await store.storeRefreshToken(oldRecord);
+      const newRecord = makeRefreshRecord();
+      await store.rotateRefreshToken(oldRecord.token, newRecord);
+      await adapter.delete((await adapter.keys('oauth:refresh:*')).find((key) => !key.includes('family')) as string);
+
+      expect(oldRecord.token.startsWith(`${oldRecord.familyId}.`)).toBe(true);
+      await store.revokeReusedRefreshToken(oldRecord.token);
+
       expect(await store.getRefreshToken(newRecord.token)).toBeNull();
     });
 
@@ -262,10 +272,28 @@ describe('StorageAuthorizationStore', () => {
       const live = makeRefreshRecord();
       await store.storeRefreshToken(live);
 
-      await store.revokeReusedRefreshToken(live.token, Date.now());
-      await store.revokeReusedRefreshToken('unknown-token', Date.now());
+      await store.revokeReusedRefreshToken(live.token);
+      await store.revokeReusedRefreshToken('unknown-token');
 
       expect(await store.getRefreshToken(live.token)).not.toBeNull();
+    });
+
+    it('leaves a refresh token to rotate again when its family cannot be looked up', async () => {
+      const oldRecord = makeRefreshRecord();
+      await store.storeRefreshToken(oldRecord);
+      const get = adapter.get.bind(adapter);
+      jest
+        .spyOn(adapter, 'get')
+        .mockImplementation((key: string) =>
+          key.includes('refresh-family') ? Promise.reject(new Error('store down')) : get(key),
+        );
+
+      await expect(store.rotateRefreshToken(oldRecord.token, makeRefreshRecord())).rejects.toThrow('store down');
+      jest.restoreAllMocks();
+
+      const newRecord = makeRefreshRecord();
+      await store.rotateRefreshToken(oldRecord.token, newRecord);
+      expect(await store.getRefreshToken(newRecord.token)).not.toBeNull();
     });
 
     it('refuses every token of a revoked family for a refresh token lifetime, and keeps other families', async () => {

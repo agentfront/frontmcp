@@ -16,6 +16,9 @@ export {
   // Record builders (pure, backend-agnostic)
   generateAuthorizationCode,
   generateRefreshTokenValue,
+  familyOfRefreshToken,
+  refreshTokenFamilyOfCode,
+  reusedRefreshTokenFamily,
   buildCodeRecord,
   buildPendingRecord,
   buildRefreshTokenRecord,

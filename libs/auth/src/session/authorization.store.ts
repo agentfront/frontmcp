@@ -406,6 +406,8 @@ export interface CreateRefreshTokenRecordParams {
   skippedProviderIds?: string[];
   providerTokensId?: string;
   clientAuthMethod?: string;
+  /** The family the token joins: a new one by default. The token's value starts with it, so it names it for good. */
+  familyId?: string;
 }
 
 /** Default TTL for authorization codes (60 seconds). */
@@ -427,6 +429,20 @@ export function generateAuthorizationCode(): string {
  */
 export function generateRefreshTokenValue(): string {
   return randomUUID() + '-' + randomUUID();
+}
+
+const FAMILY_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** The family a refresh token's value names (`<familyId>.<secret>`), whatever its row says or whether it has one. */
+export function familyOfRefreshToken(token: string): string | undefined {
+  const dot = token.indexOf('.');
+  const familyId = dot > 0 ? token.slice(0, dot) : undefined;
+  return familyId !== undefined && FAMILY_ID_PATTERN.test(familyId) ? familyId : undefined;
+}
+
+/** The family of the refresh token a code is exchanged for, known before the claim, so a replay can end it. */
+export function refreshTokenFamilyOfCode(code: string): string {
+  return sha256Base64url(`frontmcp refresh token family ${code}`);
 }
 
 /**
@@ -497,8 +513,9 @@ export function buildPendingRecord(params: CreatePendingRecordParams): PendingAu
  */
 export function buildRefreshTokenRecord(params: CreateRefreshTokenRecordParams): RefreshTokenRecord {
   const now = Date.now();
+  const familyId = params.familyId ?? randomUUID();
   return {
-    token: generateRefreshTokenValue(),
+    token: `${familyId}.${generateRefreshTokenValue()}`,
     clientId: params.clientId,
     userSub: params.userSub,
     scopes: params.scopes,
@@ -506,7 +523,7 @@ export function buildRefreshTokenRecord(params: CreateRefreshTokenRecordParams):
     createdAt: now,
     expiresAt: now + REFRESH_TOKEN_TTL_MS,
     revoked: false,
-    familyId: randomUUID(),
+    familyId,
     // Preserve grant metadata so a refreshed access token keeps its
     // consent/authorized_apps/custom claims.
     userEmail: params.userEmail,
@@ -535,12 +552,13 @@ export function isRotatableRefreshToken(record: RefreshTokenRecord | null | unde
   return !!record && !record.revoked && Date.now() <= record.expiresAt;
 }
 
-/** Whether a refresh token presented at `presentedAt` was replaced or revoked before it, and has a family to end. */
-export function isReusedRefreshToken(
-  record: RefreshTokenRecord,
-  presentedAt: number,
-): record is RefreshTokenRecord & { familyId: string } {
-  return record.revoked && !!record.familyId && !(record.rotatedAt !== undefined && record.rotatedAt > presentedAt);
+/**
+ * The family to end for a refresh token a request found no longer live when it first read it: a replaced or revoked
+ * one's, or, once its row is gone, the one its value names. Undefined for a token only expired.
+ */
+export function reusedRefreshTokenFamily(record: RefreshTokenRecord | null, token: string): string | undefined {
+  if (!record) return familyOfRefreshToken(token);
+  return record.revoked ? record.familyId : undefined;
 }
 
 /** The error a store throws when a token request redeems a code that another request already redeemed. */
@@ -599,10 +617,10 @@ export interface AuthorizationStore {
   /** Revokes every refresh token of the family `familyId` (see `RefreshTokenRecord.familyId`). */
   revokeRefreshTokenFamily(familyId: string): Promise<void>;
   /**
-   * Revokes the family of `token` when it is presented after it was replaced or revoked. A token a refresh replaced
-   * after `presentedAt` (epoch ms), one that ran at the same moment, leaves its family alone.
+   * Revokes the family of `token`, which the request found replaced or revoked, or gone, when it first read it (see
+   * {@link reusedRefreshTokenFamily}). A request that read it live and lost its rotation to another calls nothing.
    */
-  revokeReusedRefreshToken(token: string, presentedAt: number): Promise<void>;
+  revokeReusedRefreshToken(token: string): Promise<void>;
   /**
    * Revokes `oldToken` and stores `newRecord` in its place, in the family of `oldToken`. Throws when `oldToken` is
    * missing, expired or already revoked, or its family was, so of two concurrent rotations of one token only one
@@ -740,9 +758,9 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
     this.revokedFamilies.set(familyId, Date.now() + REFRESH_TOKEN_TTL_MS);
   }
 
-  async revokeReusedRefreshToken(token: string, presentedAt: number): Promise<void> {
-    const record = this.refreshTokens.get(token);
-    if (record && isReusedRefreshToken(record, presentedAt)) await this.revokeRefreshTokenFamily(record.familyId);
+  async revokeReusedRefreshToken(token: string): Promise<void> {
+    const familyId = reusedRefreshTokenFamily(this.refreshTokens.get(token) ?? null, token);
+    if (familyId) await this.revokeRefreshTokenFamily(familyId);
   }
 
   async rotateRefreshToken(oldToken: string, newRecord: RefreshTokenRecord): Promise<void> {
@@ -984,20 +1002,34 @@ export class RedisAuthorizationStore implements AuthorizationStore {
     await this.redis.set(this.familyKey(familyId), 'revoked', 'EX', REVOKED_FAMILY_TTL_SECONDS);
   }
 
-  async revokeReusedRefreshToken(token: string, presentedAt: number): Promise<void> {
-    const record = await this.read<RefreshTokenRecord>('refresh', token);
-    if (record && isReusedRefreshToken(record, presentedAt)) await this.revokeRefreshTokenFamily(record.familyId);
+  async revokeReusedRefreshToken(token: string): Promise<void> {
+    const familyId = reusedRefreshTokenFamily(await this.read<RefreshTokenRecord>('refresh', token), token);
+    if (familyId) await this.revokeRefreshTokenFamily(familyId);
   }
 
   async rotateRefreshToken(oldToken: string, newRecord: RefreshTokenRecord): Promise<void> {
+    // The family is checked before the token is spent, so a lookup that fails leaves the token to try again
+    const current = await this.read<RefreshTokenRecord>('refresh', oldToken);
+    if (!isRotatableRefreshToken(current) || (await this.isFamilyRevoked(current.familyId))) {
+      throw refreshTokenRedeemedError();
+    }
     const claimed = await this.claim<RefreshTokenRecord>('refresh', oldToken, isRotatableRefreshToken, (record) => ({
       ...record,
       revoked: true,
       rotatedAt: Date.now(),
     }));
-    if (!claimed || (await this.isFamilyRevoked(claimed.familyId))) throw refreshTokenRedeemedError();
+    if (!claimed || (await this.isFamilySeenRevoked(claimed.familyId))) throw refreshTokenRedeemedError();
     newRecord.familyId = claimed.familyId ?? newRecord.familyId;
     await this.storeRefreshToken(newRecord);
+  }
+
+  /** Once the token is spent, a failed lookup counts as no revocation: the successor is in the family anyway. */
+  private async isFamilySeenRevoked(familyId: string | undefined): Promise<boolean> {
+    try {
+      return await this.isFamilyRevoked(familyId);
+    } catch {
+      return false;
+    }
   }
 
   async cleanup(): Promise<void> {
