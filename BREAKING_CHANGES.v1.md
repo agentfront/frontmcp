@@ -1645,3 +1645,23 @@ The messages on the relay channel of distributed mode (`mcp:ha:notify:{nodeId}`:
 ```
 
 **Codemod available:** no
+
+## BC-076: 1.14: client registrations are bounded, a reused refresh token ends its family, and 1.13 token rows are not read
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+Four changes to the built-in authorization server and its test server. (1) `POST /oauth/register` refuses a `client_name` over 256 characters, a `scope` over 1024, more than 10 `redirect_uris` or one over 2048 characters, and more than 10 `grant_types` or `response_types` (`400 invalid_client_metadata`, `400 invalid_redirect_uri` for a long redirect URI), and drops metadata fields it does not know; up to 1.13 only the HTTP body limit bounded them. A registration no token was issued to is kept for an hour in a Redis or SQLite `tokenStorage` (30 days up to 1.13), and makes way for a new one in memory once `dcr.maxDynamicClients` is reached (up to 1.13 the cap never freed a slot until a restart); with such a storage the instances on it accept at most `maxDynamicClients` registrations an hour between them, and in memory the least recently used client makes way, read back from the storage. A stored client that `/oauth/register` would refuse now (shape, size, auth method, grant, or a redirect URI outside the allowlist, or not loopback without one) is not read. A client that registered and never signed in within the hour registers again. (2) A refresh token and the tokens that replace it form a family (`RefreshTokenRecord.familyId`): presenting one after it was replaced revokes the family, so the token that replaced it is refused too, and presenting an authorization code again revokes the family issued from it. A client that retried a refresh with the token it had already used signs in again. `AuthorizationStore` gains `revokeRefreshTokenFamily(familyId)` and `revokeReusedRefreshToken(token, presentedAt)`, which a custom store implements; two refreshes with one token at the same moment get one answer with tokens and leave the family alone; `revokeRefreshToken(token)` revokes the token's family; a code records `refreshTokenFamilyId`, and no store sets `issuedRefreshToken` or `previousToken` any more (both deprecated). (3) The rows of a Redis or SQLite `tokenStorage` hold no code or refresh token in their values, and the rows 1.13 wrote, named by the code or token, are not read: each MCP client whose refresh token 1.13 issued signs in again once after the upgrade, and the old rows expire on their own TTL. (4) `MockOAuthServer` (`@frontmcp/auth/testing`, `@frontmcp/testing`) listens on `127.0.0.1` unless its new `host` option names another interface, and `start()` throws when `NODE_ENV` is `production`; `MockCimdServer` and `MockAPIServer` listen on `127.0.0.1` too, with the same option. A test whose server under test runs in another container sets `host: '0.0.0.0'`.
+
+**Before:**
+
+```typescript
+await refresh(oldRefreshToken); // invalid_grant, and the token that replaced it keeps working
+```
+
+**After:**
+
+```typescript
+await refresh(oldRefreshToken); // invalid_grant, and the token that replaced it is refused too: the client signs in again
+```
+
+**Codemod available:** no
