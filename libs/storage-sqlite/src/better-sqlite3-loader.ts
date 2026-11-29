@@ -28,7 +28,7 @@
 
 import type Database from 'better-sqlite3';
 
-import { findReplaceableDirectorySync, sep } from '@frontmcp/utils';
+import { fileExistsSync, findReplaceableDirectorySync, pathJoin, sep } from '@frontmcp/utils';
 
 let cached: typeof Database | null = null;
 
@@ -50,17 +50,30 @@ export class BetterSqlite3LocationError extends Error {
   }
 }
 
-/** The `node_modules` folder the application installed this package in: the first one on the lookup path. */
-function installFolder(): string | undefined {
-  const [nearest] = require.resolve.paths?.('better-sqlite3') ?? [];
+const NODE_MODULES = `${sep}node_modules`;
+
+/**
+ * The `node_modules` folder of the application this package runs in, from the folders Node looks in (nearest first):
+ * the one an install of the package is under, or, for a bundle of the application, the one beside the nearest folder
+ * above it with a `package.json`.
+ */
+export function applicationNodeModules(
+  lookupPaths: readonly string[],
+  hasManifest: (directory: string) => boolean = (directory) => fileExistsSync(pathJoin(directory, 'package.json')),
+): string | undefined {
+  const [nearest] = lookupPaths;
   if (!nearest) return undefined;
   const parts = nearest.split(sep);
-  return parts.slice(0, parts.indexOf('node_modules') + 1).join(sep);
+  const first = parts.indexOf('node_modules');
+  if (first >= 0 && first < parts.length - 1) return parts.slice(0, first + 1).join(sep);
+  return lookupPaths.find(
+    (folder) => folder.endsWith(NODE_MODULES) && hasManifest(folder.slice(0, -NODE_MODULES.length) || sep),
+  );
 }
 
 /** Why `resolved` must not be loaded, or undefined when it is in the application's install or a folder nobody else can replace. */
 function untrustedLocation(resolved: string): BetterSqlite3LocationError | undefined {
-  const folder = installFolder();
+  const folder = applicationNodeModules(require.resolve.paths?.('better-sqlite3') ?? []);
   if (folder && resolved.startsWith(folder + sep)) return undefined;
   const moduleFolder = resolved.slice(0, resolved.lastIndexOf(sep)) || sep;
   if (process.platform === 'win32') return new BetterSqlite3LocationError(resolved, moduleFolder);
