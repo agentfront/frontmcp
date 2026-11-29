@@ -17,6 +17,10 @@ describe('mockServerOrigin', () => {
     expect(mockServerOrigin(4100, '192.168.1.10')).toBe('http://192.168.1.10:4100');
     expect(mockServerOrigin(4100, 'fd00::10')).toBe('http://[fd00::10]:4100');
     expect(mockServerOrigin(4100, '0.0.0.0', 'http://oauth.test:9000/')).toBe('http://oauth.test:9000');
+    const slashes = '/'.repeat(100_000);
+    const started = performance.now();
+    expect(mockServerOrigin(4100, undefined, `http://oauth.test:9000${slashes}x${slashes}`)).toMatch(/x$/);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 });
 
