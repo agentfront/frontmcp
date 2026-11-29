@@ -125,7 +125,9 @@ export class PeopleLoginRoute extends HttpRouteContext {
 
 /** Where sign-out is served: under the cookie's `Path`, so the browser sends it the session cookie. */
 export function peopleLogoutPath(cookiePath: string): string {
-  return `${cookiePath.replace(/\/+$/, '')}${PEOPLE_LOGOUT_PATH}`;
+  let end = cookiePath.length;
+  while (end > 0 && cookiePath[end - 1] === '/') end--;
+  return `${cookiePath.slice(0, end)}${PEOPLE_LOGOUT_PATH}`;
 }
 
 /** Ends the session of the request's cookie, on every server that shares its store, and clears the cookie. */
