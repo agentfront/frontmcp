@@ -2,6 +2,7 @@ import type { Reference } from '@frontmcp/sdk';
 import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 
 import { argumentsHashOf } from '../runs/run-journal';
+import type { CodeCallApprovalLedger } from './approval-ledger';
 
 /** An approval or denial in the Approval plugin's store, as CodeCall reads it. */
 export interface ApprovalRecordView {
@@ -22,8 +23,9 @@ export const ApprovalServiceViewToken = Symbol.for('plugin:approval:service') as
 
 /**
  * What a person approves. `id` covers this script, this call's arguments and the review policy version; the
- * Approval plugin's record binds the caller and the expiry. `anyArgumentsId` covers any arguments of this tool in
- * this script, as many calls per run as the grant's `metadata.maxCalls` allows.
+ * Approval plugin's record binds the caller and the expiry. A grant of it lets one call run, or the grant's
+ * `metadata.maxCalls` calls. `anyArgumentsId` covers any arguments of this tool in this script, for the grant's
+ * `metadata.maxCalls` calls. Without a tool, `id` covers one run of the whole script.
  */
 export interface CodeCallApprovalReference {
   id: string;
@@ -49,10 +51,12 @@ export interface ReviewApprovalsOptions {
   service?: ApprovalServiceView;
   /** The context the server set for this caller (`authInfo.extra.approvalContext`), for context-specific grants. */
   approvalContext?: { type: string; identifier: string };
-  /** Approval ids a person approved during this request, through elicitation. */
-  granted: ReadonlySet<string>;
-  /** Calls to a tool a resumed run already made before it paused, which count against a grant's `maxCalls` as a call consumes it. */
-  callsBefore?: (toolName: string) => number;
+  /** Approval ids a person approved during this request, through elicitation; a call's is spent by the call it lets run. */
+  granted: Set<string>;
+  /** What the Approval plugin's grants let through; without it, none of them counts. */
+  ledger?: CodeCallApprovalLedger;
+  /** The run the approvals are for, which holds a grant of its whole script for itself and its resumes. */
+  runId?: string;
 }
 
 const APPROVAL_ID_PREFIX = 'codecall:approval:';
@@ -64,15 +68,14 @@ function approvalIdOf(subject: Record<string, string>): string {
   return `${APPROVAL_ID_PREFIX}${sha256Hex(canonicalJson(subject))}`;
 }
 
-function maxCallsOf(record: ApprovalRecordView): number {
+/** The calls a grant lets run: its `metadata.maxCalls` when that is a positive integer, else `otherwise`. */
+function maxCallsOf(record: ApprovalRecordView, otherwise: number): number {
   const maxCalls = record.metadata?.['maxCalls'];
-  return typeof maxCalls === 'number' && Number.isInteger(maxCalls) && maxCalls > 0 ? maxCalls : 0;
+  return typeof maxCalls === 'number' && Number.isInteger(maxCalls) && maxCalls > 0 ? maxCalls : otherwise;
 }
 
-/** The approvals of one run: the references it asks for, and the grants it finds. */
+/** The approvals of one run: the references it asks for, and the grants it finds and spends. */
 export class ReviewApprovals {
-  private readonly callsByGrant = new Map<string, number>();
-
   constructor(private readonly options: ReviewApprovalsOptions) {}
 
   /** The reference for a call, or for the whole script when a reviewer asked for approval of it. */
@@ -104,35 +107,72 @@ export class ReviewApprovals {
     return { id: approvalIdOf(subject), toolName: call.toolName, argumentsHash };
   }
 
-  /** Whether a person approved or refused the reference; `consume` counts the call against a grant with limits. */
+  /** Whether a person approved or refused the reference; with `consume`, a call's approval is spent by that call. */
   async stateOf(reference: CodeCallApprovalReference, consume: boolean): Promise<CodeCallApprovalState> {
-    if (this.options.granted.has(reference.id)) return APPROVED;
+    if (this.grantedInRequest(reference, consume)) return APPROVED;
     const exact = await this.recordsOf(reference.id);
     if (exact.some((record) => record.state === DENIED)) return DENIED;
-    if (exact.some((record) => record.state === APPROVED)) return APPROVED;
+    const exactGrants = exact.filter((record) => record.state === APPROVED);
+    if (!reference.toolName) return (await this.holdsScriptGrant(reference.id, exactGrants)) ? APPROVED : 'missing';
+    if (await this.spendsCallGrant(reference.id, exactGrants, 1, consume)) return APPROVED;
     if (!reference.anyArgumentsId) return 'missing';
     const limited = await this.recordsOf(reference.anyArgumentsId);
     if (limited.some((record) => record.state === DENIED)) return DENIED;
-    const maxCalls = Math.max(0, ...limited.filter((record) => record.state === APPROVED).map(maxCallsOf));
-    const callsBefore = consume ? (this.options.callsBefore?.(reference.toolName ?? '') ?? 0) : 0;
-    const used = this.callsByGrant.get(reference.anyArgumentsId) ?? callsBefore;
-    if (used >= maxCalls) return 'missing';
-    if (consume) this.callsByGrant.set(reference.anyArgumentsId, used + 1);
-    return APPROVED;
+    const limitedGrants = limited.filter((record) => record.state === APPROVED);
+    return (await this.spendsCallGrant(reference.anyArgumentsId, limitedGrants, 0, consume)) ? APPROVED : 'missing';
   }
 
   /** The Approval plugin's grants of exactly this reference that still count, or `denied` when a person refused it. */
   async recordedGrantsOf(reference: CodeCallApprovalReference): Promise<RecordedGrant[] | typeof DENIED> {
     const records = await this.recordsOf(reference.id);
     if (records.some((record) => record.state === DENIED)) return DENIED;
-    return records
-      .filter((record) => record.state === APPROVED)
-      .map((record) => ({
-        grantKey: `${reference.id}:${record.grantedAt}`,
-        countsUntil: record.grantedAt + this.options.maxAgeMs,
-      }));
+    return records.filter((record) => record.state === APPROVED).map((record) => this.grantOf(reference.id, record));
   }
 
+  private grantedInRequest(reference: CodeCallApprovalReference, consume: boolean): boolean {
+    const { granted } = this.options;
+    if (!granted.has(reference.id)) return false;
+    if (consume && reference.toolName) granted.delete(reference.id);
+    return true;
+  }
+
+  /** Whether a grant of `approvalId` has a call left: with `consume`, that call is counted against it. */
+  private async spendsCallGrant(
+    approvalId: string,
+    grants: readonly ApprovalRecordView[],
+    defaultMaxCalls: number,
+    consume: boolean,
+  ): Promise<boolean> {
+    const { ledger } = this.options;
+    if (!ledger) return false;
+    for (const record of grants) {
+      const maxCalls = maxCallsOf(record, defaultMaxCalls);
+      if (maxCalls === 0) continue;
+      const { grantKey, countsUntil } = this.grantOf(approvalId, record);
+      const hasCallLeft = consume
+        ? await ledger.spendCall(grantKey, maxCalls, countsUntil)
+        : (await ledger.callsOf(grantKey)) < maxCalls;
+      if (hasCallLeft) return true;
+    }
+    return false;
+  }
+
+  /** Whether this run holds a grant of its whole script: the first run to find a grant holds it. */
+  private async holdsScriptGrant(approvalId: string, grants: readonly ApprovalRecordView[]): Promise<boolean> {
+    const { ledger, runId } = this.options;
+    if (!ledger || !runId) return false;
+    for (const record of grants) {
+      const { grantKey, countsUntil } = this.grantOf(approvalId, record);
+      if (await ledger.holdForRun(grantKey, runId, countsUntil)) return true;
+    }
+    return false;
+  }
+
+  private grantOf(approvalId: string, record: ApprovalRecordView): RecordedGrant {
+    return { grantKey: `${approvalId}:${record.grantedAt}`, countsUntil: record.grantedAt + this.options.maxAgeMs };
+  }
+
+  /** The records of the approval that still count, the oldest grant first. */
   private async recordsOf(approvalId: string): Promise<ApprovalRecordView[]> {
     const { service, maxAgeMs, approvalContext } = this.options;
     if (!service) return [];
@@ -142,12 +182,14 @@ export class ReviewApprovals {
       includeExpired: false,
     });
     const oldestGrant = Date.now() - maxAgeMs;
-    return records.filter(
-      (record) =>
-        record.grantedAt >= oldestGrant &&
-        (record.scope !== CONTEXT_SPECIFIC ||
-          (record.context?.type === approvalContext?.type &&
-            record.context?.identifier === approvalContext?.identifier)),
-    );
+    return records
+      .filter(
+        (record) =>
+          record.grantedAt >= oldestGrant &&
+          (record.scope !== CONTEXT_SPECIFIC ||
+            (record.context?.type === approvalContext?.type &&
+              record.context?.identifier === approvalContext?.identifier)),
+      )
+      .sort((left, right) => left.grantedAt - right.grantedAt);
   }
 }

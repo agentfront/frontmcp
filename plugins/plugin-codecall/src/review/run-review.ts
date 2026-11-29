@@ -42,6 +42,8 @@ export interface RunReviewOptions {
   canPause?: () => boolean;
   /** Whether the run replays a record: its script's approvals are then left to each live call, as it is made. */
   replaysRecord?: boolean;
+  /** `codecall:invoke`: its one call runs right after the review of its script, which spends the call's approval. */
+  spendsAtScriptReview?: boolean;
 }
 
 const ALLOW: ReviewDecision = { decision: 'allow' };
@@ -162,8 +164,9 @@ export class RunReview {
     if (verdict?.refusal) return verdict.refusal;
     const asksApprovals = input.phase === 'call' || !this.options.replaysRecord;
     const callIndex = input.phase === 'call' ? input.callIndex : undefined;
+    const spends = input.phase === 'call' || this.options.spendsAtScriptReview === true;
     for (const call of asksApprovals ? (verdict?.approvalCalls ?? []) : []) {
-      const needsApproval = await this.approvalOfCall(call, input.phase === 'call', callIndex);
+      const needsApproval = await this.approvalOfCall(call, spends, callIndex);
       if (needsApproval) return needsApproval;
     }
     if (input.phase === 'call') return ALLOW;

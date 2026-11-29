@@ -39,6 +39,7 @@ import {
 import { KeptValueStore } from './kept-values/kept-value.store';
 import { KeptValueStoreToken } from './kept-values/kept-value.types';
 import CodeCallConfig from './providers/code-call.config';
+import { CodeCallApprovalLedger, CodeCallApprovalLedgerToken } from './review/approval-ledger';
 import CodeCallReviewService from './review/review.service';
 import { markCallStage } from './runs/call-stage';
 import { CodeCallRunStore } from './runs/run-record.store';
@@ -94,7 +95,7 @@ function runStoreProvider(runs: CodeCallRunsOptions): ProviderType {
 }
 
 /** A store of the plugin as a browser build reads it: one on Redis or SQLite is refused there. */
-function browserStoreOf(option: 'runs' | 'keep' | 'budgets', storage: StorageConfig): PluginStoreInBrowser {
+function browserStoreOf(option: 'runs' | 'keep' | 'budgets' | 'review', storage: StorageConfig): PluginStoreInBrowser {
   const opensServerStore = storage.type === 'redis' || storage.type === 'sqlite';
   return {
     plugin: 'CodeCallPlugin',
@@ -133,6 +134,18 @@ function reviewServiceProvider(review: CodeCallReviewOptions): ProviderType {
   return { name: 'codecall:review', provide: CodeCallReviewService, useValue: new CodeCallReviewService(review) };
 }
 
+/** The ledger of review approvals, opened when the server starts and closed when it stops. */
+function approvalLedgerProvider(review: CodeCallReviewOptions): ProviderType {
+  const { storage, namespace } = review;
+  return storeProvider({
+    name: 'codecall:approvals',
+    provide: CodeCallApprovalLedgerToken,
+    scope: ProviderScope.GLOBAL,
+    inject: () => [] as const,
+    useFactory: async () => new CodeCallApprovalLedger((await createStorage(storage)).namespace(namespace)),
+  });
+}
+
 /**
  * The call context a `tools:call-tool` run was started with: the MCP handler's request context for
  * a client's `tools/call`, the one an in-process dispatcher built otherwise. The flow's input
@@ -166,13 +179,14 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
     this.options = codeCallPluginOptionsSchema.parse(options);
   }
 
-  /** A `runs.storage`, `keep.storage` or `budgets.storage` on Redis or SQLite, which a browser refuses at startup. */
+  /** A `runs`, `keep`, `budgets` or `review` storage on Redis or SQLite, which a browser refuses at startup. */
   static override browserStores(options: CodeCallPluginOptionsInput): PluginStoreInBrowser[] {
-    const { runs, keep, budgets } = codeCallPluginOptionsSchema.parse(options);
+    const { runs, keep, budgets, review } = codeCallPluginOptionsSchema.parse(options);
     return [
       ...(runs.enabled ? [browserStoreOf('runs', runs.storage)] : []),
       ...(keep.enabled ? [browserStoreOf('keep', keep.storage)] : []),
       ...(budgets ? [browserStoreOf('budgets', budgets.storage)] : []),
+      ...(review ? [browserStoreOf('review', review.storage)] : []),
     ];
   }
 
@@ -234,7 +248,9 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
       },
       ...(parsedOptions.runs.enabled ? [runStoreProvider(parsedOptions.runs)] : []),
       ...(parsedOptions.keep.enabled ? [keptValueStoreProvider(parsedOptions.keep)] : []),
-      ...(parsedOptions.review ? [reviewServiceProvider(parsedOptions.review)] : []),
+      ...(parsedOptions.review
+        ? [reviewServiceProvider(parsedOptions.review), approvalLedgerProvider(parsedOptions.review)]
+        : []),
       ...(parsedOptions.budgets ? [budgetStoreProvider(parsedOptions.budgets)] : []),
     ];
   }

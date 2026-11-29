@@ -2,6 +2,7 @@ import { getCallSurface, Tool, type ToolEntry } from '@frontmcp/sdk';
 import { sha256Hex } from '@frontmcp/utils';
 
 import CodeCallConfig from '../providers/code-call.config';
+import { CodeCallApprovalLedgerToken } from '../review/approval-ledger';
 import { createRunReview, reviewContextOf } from '../review/create-run-review';
 import { ApprovalServiceViewToken } from '../review/review-approvals';
 import { invocationScriptOf, reviewInvocation } from '../review/review-invocation';
@@ -86,6 +87,8 @@ export default class ResumeTool extends CodeCallScriptTool {
         approvalService: this.tryGet(ApprovalServiceViewToken),
         canElicit: false,
         granted: new Set(),
+        approvalLedger: this.tryGet(CodeCallApprovalLedgerToken),
+        runId: run.runId,
         reviewersOnly: true,
       },
       sha256Hex(code),

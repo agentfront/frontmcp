@@ -511,6 +511,13 @@ export const codeCallBudgetSchema = z.object({
   onExceeded: z.enum(['needs_approval', 'denied']).default('needs_approval'),
 });
 
+/** A store shared across instances, through `createStorage()` from `@frontmcp/utils` ({ type: 'auto' }). */
+const sharedStorageSchema = z
+  .custom<StorageConfig>((value) => typeof value === 'object' && value !== null && !Array.isArray(value), {
+    message: 'must be a storage config, such as { type: "redis", redis: { url } }',
+  })
+  .default({ type: 'auto' });
+
 export const codeCallBudgetsOptionsSchema = z.object({
   /** The budgets each caller has, across all of its scripts and `codecall:invoke` calls. */
   limits: z
@@ -520,11 +527,7 @@ export const codeCallBudgetsOptionsSchema = z.object({
       message: 'budget names must be unique',
     }),
   /** Where counts are kept, through `createStorage()` from `@frontmcp/utils` ({ type: 'auto' }); share it across instances. */
-  storage: z
-    .custom<StorageConfig>((value) => typeof value === 'object' && value !== null && !Array.isArray(value), {
-      message: 'must be a storage config, such as { type: "redis", redis: { url } }',
-    })
-    .default({ type: 'auto' }),
+  storage: sharedStorageSchema,
   /** The key prefix of counts in the storage ('codecall-budgets'). */
   namespace: z.string().min(1).default('codecall-budgets'),
 });
@@ -608,6 +611,10 @@ export const codeCallReviewOptionsSchema = z
     timeoutMs: z.number().int().min(1).optional(),
     /** How long an approval counts after it was granted, in seconds (3600). */
     approvalMaxAgeSeconds: z.number().int().min(1).default(DEFAULT_APPROVAL_MAX_AGE_SECONDS),
+    /** Where the calls the Approval plugin's grants let through are counted ({ type: 'auto' }); share it across instances. */
+    storage: sharedStorageSchema,
+    /** The key prefix of those counts in the storage ('codecall-approvals'). */
+    namespace: z.string().min(1).default('codecall-approvals'),
   })
   .refine((review) => !review.provider || review.policy !== undefined, {
     path: ['policy'],

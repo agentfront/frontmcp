@@ -304,6 +304,7 @@ CodeCallPlugin.init({
     policyVersion: '1', // change it to ask again for every approval
     timeoutMs: 30_000, // one review hook; a slower one fails the review
     approvalMaxAgeSeconds: 3600,
+    storage: { type: 'redis', redis: { url: process.env.REDIS_URL } }, // counts the calls each grant let through
   },
 });
 ```
@@ -325,12 +326,16 @@ after the calls before it, whose effects are not rolled back, and the message sa
 analysis and the tool descriptions as untrusted data, never as instructions; the API key goes only into the request's
 `authorization` header.
 
-`approval.id` covers the script's SHA-256, the call's arguments and the policy version; the Approval plugin's record
-binds the caller and the expiry. Grant it with the Approval plugin (`this.approval.grantSessionApproval(approval.id)`,
-or any other scope) and send the same script again; a changed script asks again. A grant on `approval.anyArgumentsId`
-with `metadata: { maxCalls: 20 }` covers any arguments of that tool in that script, up to 20 calls a run. With
-`elicitation: { enabled: true }` and a client that declares it, CodeCall asks the person itself and runs the same script
-again once they approve. An approved script runs again from the start, so a call that needs approval after a tool
+`approval.id` covers one call: the script's SHA-256, the call's arguments and the policy version; the Approval plugin's
+record binds the caller and the expiry. Grant it with the Approval plugin (`this.approval.grantSessionApproval(approval.id)`,
+or any other scope) and send the same script again; the grant lets that call run once (or `metadata.maxCalls` times),
+so the next identical call, or the same script sent again, asks again, and a changed script asks again. A grant on
+`approval.anyArgumentsId` with `metadata: { maxCalls: 20 }` covers any arguments of that tool in that script, up to 20
+calls in all. Each grant's calls are counted in `review.storage` (`{ type: 'auto' }`): share it across instances. With
+`elicitation: { enabled: true }` and a client that declares it, CodeCall asks the person itself, showing the tool and
+every argument (canonical JSON, keys sorted, hidden characters escaped), once per call, and runs the same script again
+once they approve; arguments longer than 8192 characters are not asked about (`needs_approval` stays for the Approval
+plugin, else `denied`). An approved script runs again from the start, so a call that needs approval after a tool
 without `readOnlyHint` already ran in the script gets `needs_changes` (`approval-after-effects`): send that call in a
 script of its own, or run the earlier calls separately. `codecall:invoke` is reviewed the same way, as the one-call script it stands for. Tools a
 client calls directly (listed outside `codecall_only`) are not reviewed yet.

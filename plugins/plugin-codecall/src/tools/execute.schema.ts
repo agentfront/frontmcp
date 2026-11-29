@@ -207,11 +207,11 @@ const reviewFindingSchema = z.object({
 
 /** What a person approves for a `needs_approval` run to go ahead; see the review section of the README. */
 const approvalReferenceSchema = z.object({
-  /** Covers this script, this call's arguments, the caller and the review policy. */
+  /** Covers one call with these arguments in this script, for the caller and the review policy. */
   id: z.string(),
   toolName: z.string().optional(),
   argumentsHash: z.string().optional(),
-  /** Covers any arguments of this tool in this script, up to the grant's `metadata.maxCalls` calls a run. */
+  /** Covers any arguments of this tool in this script, up to the grant's `metadata.maxCalls` calls. */
   anyArgumentsId: z.string().optional(),
 });
 

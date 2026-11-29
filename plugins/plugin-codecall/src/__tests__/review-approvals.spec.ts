@@ -1,7 +1,22 @@
+import { createRootStorage, MemoryStorageAdapter } from '@frontmcp/utils';
+
+import { CodeCallApprovalLedger } from '../review/approval-ledger';
 import { ReviewApprovals, type ApprovalRecordView, type ApprovalServiceView } from '../review/review-approvals';
 import { argumentsHashOf } from '../runs/run-journal';
 
 const HOUR_MS = 60 * 60 * 1000;
+
+async function ledgerOf(): Promise<CodeCallApprovalLedger> {
+  const adapter = new MemoryStorageAdapter();
+  await adapter.connect();
+  return new CodeCallApprovalLedger(createRootStorage(adapter).namespace('codecall-approvals'));
+}
+
+let ledger: CodeCallApprovalLedger;
+
+beforeEach(async () => {
+  ledger = await ledgerOf();
+});
 
 function serviceWith(
   recordsById: Record<string, ApprovalRecordView[]>,
@@ -15,8 +30,9 @@ function approved(overrides: Partial<ApprovalRecordView> = {}): ApprovalRecordVi
 
 function approvalsWith(
   service?: ApprovalServiceView,
-  granted: string[] = [],
+  granted: string[] | Set<string> = [],
   approvalContext?: { type: string; identifier: string },
+  runId = 'run-1',
 ) {
   return new ReviewApprovals({
     scriptHash: 'a'.repeat(64),
@@ -25,6 +41,8 @@ function approvalsWith(
     service,
     approvalContext,
     granted: new Set(granted),
+    ledger,
+    runId,
   });
 }
 
@@ -60,12 +78,37 @@ describe('ReviewApprovals', () => {
     expect(await approvalsWith(undefined, [reference.id]).stateOf(reference, true)).toBe('approved');
   });
 
+  it('spends an approval a person gave during the request on the one call it lets run', async () => {
+    const reference = approvalsWith().referenceFor(CALL);
+    const granted = new Set([reference.id]);
+    const approvals = new ReviewApprovals({
+      scriptHash: 'a'.repeat(64),
+      policyVersion: 'v1',
+      maxAgeMs: HOUR_MS,
+      granted,
+    });
+
+    expect(await approvals.stateOf(reference, false)).toBe('approved');
+    expect(await approvals.stateOf(reference, true)).toBe('approved');
+    expect(granted.has(reference.id)).toBe(false);
+    expect(await approvals.stateOf(reference, true)).toBe('missing');
+  });
+
+  it('keeps an approval of the whole script a person gave during the request for the rest of the request', async () => {
+    const reference = approvalsWith().referenceFor();
+    const approvals = approvalsWith(undefined, [reference.id]);
+
+    expect(await approvals.stateOf(reference, true)).toBe('approved');
+    expect(await approvals.stateOf(reference, true)).toBe('approved');
+  });
+
   it('finds an approval or a denial of the exact call', async () => {
     const reference = approvalsWith().referenceFor(CALL);
 
     expect(await approvalsWith(serviceWith({ [reference.id]: [approved()] })).stateOf(reference, false)).toBe(
       'approved',
     );
+    expect(await approvalsWith().stateOf(reference, false)).toBe('missing');
     expect(
       await approvalsWith(serviceWith({ [reference.id]: [approved(), approved({ state: 'denied' })] })).stateOf(
         reference,
@@ -98,31 +141,61 @@ describe('ReviewApprovals', () => {
     expect(await approvalsWith(service).stateOf(reference, false)).toBe('missing');
   });
 
-  it('lets a grant on any arguments cover up to its maxCalls calls of a run, counting only consumed ones', async () => {
+  it('lets a grant of the exact call run one call, in this run or another', async () => {
     const reference = approvalsWith().referenceFor(CALL);
-    const approvals = approvalsWith(
-      serviceWith({ [reference.anyArgumentsId as string]: [approved({ metadata: { maxCalls: 2 } })] }),
-    );
+    const service = serviceWith({ [reference.id]: [approved()] });
+
+    expect(await approvalsWith(service).stateOf(reference, true)).toBe('approved');
+    expect(await approvalsWith(service).stateOf(reference, false)).toBe('missing');
+    expect(await approvalsWith(service, [], undefined, 'run-2').stateOf(reference, true)).toBe('missing');
+  });
+
+  it('lets a grant of the exact call run as many calls as its maxCalls, and each grant its own', async () => {
+    const reference = approvalsWith().referenceFor(CALL);
+    const earlier = Date.now() - 1000;
+    const service = serviceWith({
+      [reference.id]: [approved({ metadata: { maxCalls: 2 } }), approved({ grantedAt: earlier })],
+    });
+    const approvals = approvalsWith(service);
+
+    const states: string[] = [];
+    for (let call = 0; call < 4; call++) states.push(await approvals.stateOf(reference, true));
+
+    expect(states).toEqual(['approved', 'approved', 'approved', 'missing']);
+  });
+
+  it('lets a grant on any arguments cover up to its maxCalls calls, counted across runs, only as calls spend it', async () => {
+    const reference = approvalsWith().referenceFor(CALL);
+    const service = serviceWith({ [reference.anyArgumentsId as string]: [approved({ metadata: { maxCalls: 2 } })] });
+    const approvals = approvalsWith(service);
 
     expect(await approvals.stateOf(reference, false)).toBe('approved');
     expect(await approvals.stateOf(reference, true)).toBe('approved');
-    expect(await approvals.stateOf(reference, true)).toBe('approved');
+    expect(await approvalsWith(service, [], undefined, 'run-2').stateOf(reference, true)).toBe('approved');
+    expect(await approvals.stateOf(reference, false)).toBe('missing');
     expect(await approvals.stateOf(reference, true)).toBe('missing');
   });
 
-  it("counts a resumed run's calls to the tool before it paused against a grant's maxCalls only as a call consumes it", async () => {
+  it('counts no grant of the Approval plugin without a ledger', async () => {
     const reference = approvalsWith().referenceFor(CALL);
     const approvals = new ReviewApprovals({
       scriptHash: 'a'.repeat(64),
       policyVersion: 'v1',
       maxAgeMs: HOUR_MS,
-      service: serviceWith({ [reference.anyArgumentsId as string]: [approved({ metadata: { maxCalls: 2 } })] }),
+      service: serviceWith({ [reference.id]: [approved()] }),
       granted: new Set(),
-      callsBefore: (toolName) => (toolName === 'users.close' ? 2 : 0),
     });
 
-    expect(await approvals.stateOf(reference, false)).toBe('approved');
     expect(await approvals.stateOf(reference, true)).toBe('missing');
+  });
+
+  it('gives a grant of the whole script to the first run that finds it, for every check of that run', async () => {
+    const reference = approvalsWith().referenceFor();
+    const service = serviceWith({ [reference.id]: [approved()] });
+
+    expect(await approvalsWith(service, [], undefined, 'run-1').stateOf(reference, false)).toBe('approved');
+    expect(await approvalsWith(service, [], undefined, 'run-1').stateOf(reference, false)).toBe('approved');
+    expect(await approvalsWith(service, [], undefined, 'run-2').stateOf(reference, false)).toBe('missing');
   });
 
   it('needs maxCalls on a grant for any arguments, and honors its denial', async () => {

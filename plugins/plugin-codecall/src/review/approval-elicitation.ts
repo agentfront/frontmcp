@@ -1,5 +1,6 @@
 import { z } from '@frontmcp/lazy-zod';
 import type { FrontMcpContext, ScopeEntry } from '@frontmcp/sdk';
+import { canonicalJson } from '@frontmcp/utils';
 
 import type { PendingApproval } from './run-review';
 
@@ -9,7 +10,22 @@ export const MAX_APPROVALS_ASKED = 5;
 /** The form a person answers to approve a call or a script. */
 export const approvalAnswerSchema = z.object({ approve: z.boolean().describe('Allow it') });
 
-const MAX_ARGUMENTS_PREVIEW_CHARS = 500;
+/** The most characters of a call's arguments, or of a script, a question shows; nobody is asked about a longer one. */
+export const MAX_SHOWN_CHARS = 8192;
+
+/** What a `denied` adds when the approval cannot be shown to a person whole. */
+export const NOT_SHOWN_REASON = 'it cannot be shown to a person in full here, so nobody was asked to approve it';
+
+/** Characters that do not show as themselves: controls, format characters (bidirectional, zero-width), line separators. */
+const HIDDEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+/** What a question shows of what it asks about: the call's tool as the server names it, and the script. */
+export interface ApprovalSubject {
+  /** The call's tool, resolved on the server: nobody is asked about a call without it. */
+  tool?: { name: string; inputSchema: Readonly<Record<string, unknown>> | null };
+  /** The script, shown when the whole of it needs approval. */
+  script: string;
+}
 
 /** The request's exchange under protocol 2026-07-28, where a client declares elicitation per request. */
 interface ElicitationExchange {
@@ -24,13 +40,60 @@ export function clientCanElicit(scope: ScopeEntry, context: FrontMcpContext | un
   return scope.notifications.getClientCapabilities(context.sessionId)?.elicitation !== undefined;
 }
 
-/** What the person is asked: the reason, and the tool and arguments of the call it covers. */
-export function approvalQuestionOf(reason: string, pending: PendingApproval): string {
-  if (!pending.call) return `${reason}\n\nAllow this script to run?`;
-  const argumentsText = JSON.stringify(pending.call.args) ?? 'undefined';
-  const preview =
-    argumentsText.length > MAX_ARGUMENTS_PREVIEW_CHARS
-      ? `${argumentsText.slice(0, MAX_ARGUMENTS_PREVIEW_CHARS)}...`
-      : argumentsText;
-  return `${reason}\n\nTool: ${pending.call.toolName}\nArguments: ${preview}\n\nAllow this call?`;
+const NAMED_ESCAPES: Readonly<Record<string, string>> = { '\n': '\\n', '\r': '\\r', '\t': '\\t' };
+
+/** The text with each hidden character as a visible escape; `keepLayout` keeps line feeds and tabs. */
+function visibleText(text: string, keepLayout = false): string {
+  return text.replace(HIDDEN_CHARACTERS, (character) => {
+    if (keepLayout && (character === '\n' || character === '\t')) return character;
+    if (NAMED_ESCAPES[character]) return NAMED_ESCAPES[character];
+    const code = character.codePointAt(0) ?? 0;
+    return code > 0xffff ? `\\u{${code.toString(16)}}` : `\\u${code.toString(16).padStart(4, '0')}`;
+  });
+}
+
+/** The arguments as canonical JSON, keys sorted, or undefined for a value JSON cannot hold. */
+function argumentsTextOf(args: unknown): string | undefined {
+  try {
+    return visibleText(canonicalJson(args ?? null));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The top-level argument names the tool's input schema does not declare. */
+function undeclaredArgumentsOf(args: unknown, inputSchema: Readonly<Record<string, unknown>> | null): string[] {
+  const properties = inputSchema?.['properties'];
+  if (typeof properties !== 'object' || properties === null) return [];
+  if (typeof args !== 'object' || args === null || Array.isArray(args)) return [];
+  const record = args as Record<string, unknown>;
+  return Object.keys(record)
+    .filter((name) => record[name] !== undefined && !Object.hasOwn(properties, name))
+    .sort();
+}
+
+/** What the person is asked: the reason, and the whole call or script it covers; undefined when that cannot be shown. */
+export function approvalQuestionOf(
+  reason: string,
+  pending: PendingApproval,
+  subject: ApprovalSubject,
+): string | undefined {
+  const asked = visibleText(reason);
+  if (!pending.call) {
+    const script = visibleText(subject.script, true);
+    if (script.length > MAX_SHOWN_CHARS) return undefined;
+    return `${asked}\n\nScript:\n${script}\n\nAllow this script to run? Approving it lets it run once.`;
+  }
+  const { tool } = subject;
+  const argumentsText = tool && argumentsTextOf(pending.call.args);
+  if (!tool || argumentsText === undefined || argumentsText.length > MAX_SHOWN_CHARS) return undefined;
+  const undeclared = undeclaredArgumentsOf(pending.call.args, tool.inputSchema);
+  const undeclaredLine =
+    undeclared.length > 0
+      ? `\nNot arguments of this tool: ${undeclared.map((name) => visibleText(JSON.stringify(name))).join(', ')}`
+      : '';
+  return (
+    `${asked}\n\nTool: ${visibleText(tool.name)}\nArguments: ${argumentsText}${undeclaredLine}\n\n` +
+    'Allow this call? Approving it lets it run once.'
+  );
 }
