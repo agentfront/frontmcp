@@ -106,7 +106,10 @@ frontmcp apps from different projects never share the same database
 sanitization strips it to empty, the fallback is `~/.frontmcp/`.
 
 The SDK also `mkdir -p`'s the parent directory at startup, so you don't
-need to pre-create it. The resolved path is logged at INFO level:
+need to pre-create it. The folders it creates are the owner's only (0700),
+and the stores create the database file the same way (0600), so its WAL and
+SHM files are too; see [File permissions](#file-permissions). The resolved
+path is logged at INFO level:
 
 ```text
 [FrontMcp] No `sqlite.path` set — using default { path: '/Users/you/.my-server/sessions.sqlite' }
@@ -439,10 +442,17 @@ sqlite3 ~/.frontmcp/data/sessions.sqlite ".tables"
 sqlite3 ~/.frontmcp/data/sessions.sqlite "SELECT key FROM kv LIMIT 5;"
 ```
 
+## File permissions
+
+The database holds session records, the messages kept for stream resumption, task inputs and results, job runs and tokens, so other accounts of the machine get no access to it. Every SQLite store, the job store (`jobs.store.sqlite`) and `frontmcp install`'s data folder (`~/.frontmcp/data/<app>`) create the folders they need with mode 0700 and the database file with mode 0600 before the library opens it; SQLite gives the WAL, SHM and journal files the mode of the database. An existing database, WAL, SHM or journal file that the server's user owns loses the access of its group and of others when a store opens it; one another user owns, or a symbolic link, is left as it is. A folder that already exists keeps its mode. Up to 1.13 the folders and the file were created with the process umask, usually 0755 and 0644.
+
+A tool that reads the database as another user (a backup job, a dashboard) runs as the server's user, or is given access again after the store opened it. To keep values unreadable even to whoever can read the file, set `encryption.secret` (see [With at-rest encryption](#with-at-rest-encryption)).
+
 ## The SQLite library
 
 The stores open their files with Node's built-in `node:sqlite`, unless `better-sqlite3` is installed: then they open them with it. Both write the same SQLite file, so nothing in it is lost when the library changes. Every SQLite store uses the library this picks: the sessions, tasks, elicitations and events of `sqlite`, `jobs.store.sqlite`, the duty and worker leases in `~/.frontmcp/duties.sqlite`, and the start lock of `runShared()`.
 
+- **`better-sqlite3` is loaded only from the application's own install**: the `node_modules` folder `@frontmcp/storage-sqlite` is installed in, or a folder that no other user owns or can write to, from the module up to the filesystem root. Node looks for a module in the `node_modules` of every folder above the package, so a copy found elsewhere (in a shared folder above the application, or `C:\node_modules` on Windows) is not loaded: the stores use `node:sqlite` and print one warning (`BETTER_SQLITE3_UNTRUSTED_LOCATION`), and with `FRONTMCP_SQLITE_DRIVER=better-sqlite3` opening a store fails. Install `better-sqlite3` in the application to use it.
 - **`FRONTMCP_SQLITE_DRIVER=node:sqlite`** opens every file with `node:sqlite`, even with `better-sqlite3` installed; job and task workers inherit it. `FRONTMCP_SQLITE_DRIVER=better-sqlite3` requires `better-sqlite3`, with no fallback: without it, opening a store fails with an error that says to install it. Any other value fails with an error naming both.
 - **`useSqliteDriver(nodeSqlite())`** from `@frontmcp/storage-sqlite`, before the server is created, does the same in code. It creates missing folders as `better-sqlite3` does.
 
@@ -560,6 +570,7 @@ The change in `src/main.ts`:
 - [ ] Environment variables are in `.env` and `.env` is gitignored
 - [ ] If encryption is enabled: `SQLITE_ENCRYPTION_SECRET` is set and is at least 32 characters
 - [ ] No secrets are hardcoded in source files
+- [ ] The database file is readable by the server's user only (`ls -l` shows `-rw-------`)
 
 ### Runtime
 
@@ -593,6 +604,9 @@ The change in `src/main.ts`:
 ## Upgrading to 1.14
 
 - **`better-sqlite3` is an optional peer dependency** of `@frontmcp/storage-sqlite`, no longer an optional dependency, so installing the package builds no native module, and the stores run on `node:sqlite` by default. Up to 1.13 every install tried to build `better-sqlite3` and the stores used it. To keep it, add it to your own dependencies (`yarn add better-sqlite3`): an installed `better-sqlite3` is selected, as before, and `FRONTMCP_SQLITE_DRIVER` still picks either. Both libraries write the same file, so nothing moves. A store opened with `node:sqlite` returns a database with the members of `SqliteDatabase` only from `getDatabase()` and `openDatabase()`, so code that calls `better-sqlite3`-only methods there (`pluck()`, `iterate()`, `backup()`) needs `better-sqlite3` installed. `frontmcp install` installs `better-sqlite3` next to an installed app when the project lists it in `dependencies` or `optionalDependencies`, or the build lists it in `build.dependencies.nativeAddons`, so such an app keeps running on it; up to 1.13 it came with `@frontmcp/storage-sqlite`.
+- **The database and its folders are created owner-only** (0600 and 0700), and an existing database the server's user owns loses the access of its group and of others when a store opens it; see [File permissions](#file-permissions). Up to 1.13 they were created with the process umask.
+- **`better-sqlite3` found outside the application is not loaded**; see [The SQLite library](#the-sqlite-library).
+- **A failed job or workflow run keeps the name and message of its error, not the stack trace**, in its record.
 - `auth.tokenStorage: { sqlite }` names the rows of authorization codes, pending authorizations and refresh tokens by a keyed hash of the value (`oauth:refresh:<HMAC-SHA256(k, token)>`), with `k` derived from `encryption.secret`, else `JWT_SECRET`. Up to 1.13 the rows were named by the code or token itself, which their values held too; since 1.14 no value holds one. Rows written by 1.13 are not read, so each MCP client signs in again once after the upgrade, and the old rows expire on their own TTL (at most 30 days, for a refresh token); see `configure-auth` for the details.
 
 ## Reference

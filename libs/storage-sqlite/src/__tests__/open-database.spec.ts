@@ -32,6 +32,43 @@ describe('openDatabase', () => {
     }
   });
 
+  const onPosix = process.platform === 'win32' ? it.skip : it;
+
+  onPosix('creates the folder for the owner only, and the database with its WAL and SHM files too', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'open-db-mode-'));
+    const previousUmask = process.umask(0o022);
+    const file = path.join(base, 'state', 'db.sqlite');
+    const db = openDatabase(file, 'TestStore', { walMode: true });
+    try {
+      db.exec('CREATE TABLE t (k TEXT); INSERT INTO t (k) VALUES (1);');
+      const files = fs.readdirSync(path.dirname(file));
+      expect(files).toEqual(expect.arrayContaining(['db.sqlite', 'db.sqlite-wal', 'db.sqlite-shm']));
+      expect(fs.statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
+      for (const name of files) expect(fs.statSync(path.join(path.dirname(file), name)).mode & 0o777).toBe(0o600);
+    } finally {
+      db.close();
+      process.umask(previousUmask);
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  onPosix('takes the access of the group and of others from an existing database and its WAL file', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'open-db-existing-'));
+    const file = path.join(base, 'db.sqlite');
+    fs.writeFileSync(file, '');
+    fs.writeFileSync(`${file}-wal`, '');
+    fs.chmodSync(file, 0o644);
+    fs.chmodSync(`${file}-wal`, 0o644);
+    const db = openDatabase(file, 'TestStore');
+    try {
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      expect(fs.statSync(`${file}-wal`).mode & 0o777).toBe(0o600);
+    } finally {
+      db.close();
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it('opens a file in the current directory without attempting to create "."', () => {
     // dirname('db.sqlite') === '.', which must be skipped (no mkdir of '.').
     const cwd = process.cwd();

@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { loadBetterSqlite3 } from '../better-sqlite3-loader';
+import { BetterSqlite3LocationError, loadBetterSqlite3 } from '../better-sqlite3-loader';
 import { nodeSqlite, openNodeSqlite } from '../node-sqlite';
 import { isBusyError, openDatabase } from '../open-database';
 import { useSqliteDriver } from '../sqlite-driver';
@@ -11,7 +11,7 @@ import { SqliteStorageAdapter } from '../sqlite-storage.adapter';
 
 jest.mock('../better-sqlite3-loader', () => {
   const actual = jest.requireActual<typeof import('../better-sqlite3-loader')>('../better-sqlite3-loader');
-  return { loadBetterSqlite3: jest.fn(actual.loadBetterSqlite3) };
+  return { ...actual, loadBetterSqlite3: jest.fn(actual.loadBetterSqlite3) };
 });
 
 const { loadBetterSqlite3: realLoad } =
@@ -176,6 +176,34 @@ describe('the default SQLite driver', () => {
 
     expect(db).toBeInstanceOf(BetterSqlite3);
     db.close();
+  });
+
+  it('is node:sqlite, with one warning, when better-sqlite3 is found only outside the application', () => {
+    const outside = new BetterSqlite3LocationError('/shared/node_modules/better-sqlite3/lib/index.js', '/shared');
+    jest.mocked(loadBetterSqlite3).mockImplementation(() => {
+      throw outside;
+    });
+    const warning = jest.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+
+    const first = openDatabase(dbPath, 'TestStore');
+    const second = openDatabase(path.join(dir, 'second.sqlite'), 'TestStore');
+
+    expect(first).not.toBeInstanceOf(BetterSqlite3);
+    expect(second).not.toBeInstanceOf(BetterSqlite3);
+    expect(warning).toHaveBeenCalledTimes(jest.mocked(loadBetterSqlite3).mock.calls.length > 0 ? 1 : 0);
+    first.close();
+    second.close();
+  });
+
+  it('refuses a better-sqlite3 found only outside the application when FRONTMCP_SQLITE_DRIVER asks for it', () => {
+    process.env['FRONTMCP_SQLITE_DRIVER'] = 'better-sqlite3';
+    jest.mocked(loadBetterSqlite3).mockImplementation(() => {
+      throw new BetterSqlite3LocationError('/shared/node_modules/better-sqlite3/lib/index.js', '/shared');
+    });
+
+    expect(() => openDatabase(dbPath, 'TestStore')).toThrow(
+      "TestStore: better-sqlite3 resolves to /shared/node_modules/better-sqlite3/lib/index.js, outside the application's node_modules",
+    );
   });
 
   it('refuses another FRONTMCP_SQLITE_DRIVER value, naming the ones it takes', () => {

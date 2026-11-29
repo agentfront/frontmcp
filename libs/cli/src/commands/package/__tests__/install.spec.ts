@@ -96,6 +96,21 @@ describe('runInstall', () => {
     expect(registerApp).toHaveBeenCalledWith('demo-app', expect.objectContaining({ installDir }));
   });
 
+  (process.platform === 'win32' ? it.skip : it)(
+    'creates the data folder of an app that keeps its storage in SQLite for the owner only',
+    async () => {
+      jest.spyOn(os, 'homedir').mockReturnValue(homeDir);
+      writePackage(
+        { name: 'demo-app', bundle: 'bundle.js', storage: { type: 'sqlite', required: true } },
+        { 'bundle.js': 'console.log(1);' },
+      );
+
+      await install();
+
+      expect(fs.statSync(path.join(homeDir, '.frontmcp', 'data', 'demo-app')).mode & 0o777).toBe(0o700);
+    },
+  );
+
   it('rejects a manifest name that is not a plain directory name', async () => {
     const victim = path.join(homeDir, '.bashrc');
     fs.writeFileSync(victim, 'original', 'utf-8');

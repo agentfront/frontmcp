@@ -15,7 +15,7 @@ export type { SqliteDriver, SqliteDatabase, SqliteStatement } from './sqlite-dri
 export { durableObjectSqlite } from './durable-object-sqlite';
 export { nodeSqlite } from './node-sqlite';
 export type { DurableObjectStorageLike } from './durable-object-sqlite';
-export { loadBetterSqlite3 } from './better-sqlite3-loader';
+export { BetterSqlite3LocationError, loadBetterSqlite3 } from './better-sqlite3-loader';
 export { SqliteSessionStore } from './sqlite-session.store';
 export type { SqliteSessionStoreOptions, SessionStoreInterface, StoredSessionData } from './sqlite-session.store';
 export { SqliteElicitationStore } from './sqlite-elicitation.store';

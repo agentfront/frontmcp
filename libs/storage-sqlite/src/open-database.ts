@@ -9,16 +9,18 @@
  * 1. **Parent-directory creation.** better-sqlite3 will NOT create missing
  *    parent directories — opening `~/.frontmcp/data/auth.sqlite` when
  *    `~/.frontmcp/data` does not exist throws `SQLITE_CANTOPEN`. We create the
- *    parent dir synchronously first (skipping the special `:memory:` path).
+ *    parent dir synchronously first (skipping the special `:memory:` path),
+ *    owner-only (0700), and the database file owner-only (0600) before the
+ *    driver opens it, so its WAL and SHM files are owner-only too.
  *
  * 2. **ESM-safe native module load.** See {@link loadBetterSqlite3}.
  */
 
 import type Database from 'better-sqlite3';
 
-import { dirname, ensureDirSync, getEnv } from '@frontmcp/utils';
+import { dirname, ensureDirSync, ensureOwnerOnlyFileSync, fileExistsSync, getEnv } from '@frontmcp/utils';
 
-import { loadBetterSqlite3 } from './better-sqlite3-loader';
+import { loadBetterSqlite3, type BetterSqlite3LocationError } from './better-sqlite3-loader';
 import { hasNodeSqlite, isBuiltInNodeSqlite, openNodeSqlite } from './node-sqlite';
 import { currentSqliteDriver, type SqliteDatabase, type SqliteDriver } from './sqlite-driver';
 
@@ -116,6 +118,7 @@ function defaultDriver(storeName: string): SqliteDriver {
     const BetterSqlite3 = loadBetterSqlite3();
     return (databasePath) => new BetterSqlite3(databasePath);
   } catch (error: unknown) {
+    if (isUntrustedLocation(error)) return untrustedBetterSqlite3(storeName, choice, error);
     if (!isBetterSqlite3Missing(error)) throw error;
     if (choice) throw betterSqlite3Required(storeName, `${SQLITE_DRIVER_ENV}=better-sqlite3 asks for it`, error);
     if (!hasNodeSqlite()) throw betterSqlite3Required(storeName, 'this runtime has no node:sqlite', error);
@@ -123,7 +126,35 @@ function defaultDriver(storeName: string): SqliteDriver {
   }
 }
 
-/** Creates the parent directory of `path`: neither better-sqlite3 nor node:sqlite does. */
+/** Whether `error` is a better-sqlite3 found outside the application, which is not loaded. */
+function isUntrustedLocation(error: unknown): error is BetterSqlite3LocationError {
+  return (error as { code?: unknown } | null)?.code === 'BETTER_SQLITE3_UNTRUSTED_LOCATION';
+}
+
+/** Whether the warning about a better-sqlite3 outside the application was printed in this process. */
+let warnedUntrustedBetterSqlite3 = false;
+
+/** node:sqlite in place of a better-sqlite3 found outside the application, with one warning; refused when asked for. */
+function untrustedBetterSqlite3(
+  storeName: string,
+  choice: string | undefined,
+  error: BetterSqlite3LocationError,
+): SqliteDriver {
+  if (choice || !hasNodeSqlite()) throw new Error(`${storeName}: ${error.message}`, { cause: error });
+  if (!warnedUntrustedBetterSqlite3) {
+    warnedUntrustedBetterSqlite3 = true;
+    process.emitWarning(`${error.message}; the SQLite stores use node:sqlite instead`, { code: error.code });
+  }
+  return openNodeSqlite;
+}
+
+/** Folders created for a database: the owner's only. */
+const OWNER_ONLY_DIRECTORY = 0o700;
+
+/** The files SQLite keeps beside a database, which take the database's mode only when SQLite creates them. */
+const SIDE_FILE_SUFFIXES = ['-wal', '-shm', '-journal'];
+
+/** Creates the parent directory of `path` owner-only: neither better-sqlite3 nor node:sqlite creates it. */
 function ensureDatabaseDirectory(path: string, storeName: string): void {
   // Skip for in-memory and for anonymous temp/disk databases (the empty-string path).
   if (path === MEMORY_PATH || path === '') return;
@@ -131,7 +162,7 @@ function ensureDatabaseDirectory(path: string, storeName: string): void {
   // dirname('foo.sqlite') === '.'; nothing to create in that case.
   if (!dir || dir === '.') return;
   try {
-    ensureDirSync(dir);
+    ensureDirSync(dir, { mode: OWNER_ONLY_DIRECTORY });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`${storeName}: failed to create directory "${dir}" for database "${path}": ${message}`, {
@@ -140,10 +171,25 @@ function ensureDatabaseDirectory(path: string, storeName: string): void {
   }
 }
 
+/** Makes the database file, and the side files already beside it, readable and writable by their owner only. */
+function ensureOwnerOnlyDatabaseFiles(path: string, storeName: string): void {
+  if (path === MEMORY_PATH || path === '' || path.startsWith('file:')) return;
+  try {
+    ensureOwnerOnlyFileSync(path);
+    for (const suffix of SIDE_FILE_SUFFIXES) {
+      if (fileExistsSync(path + suffix)) ensureOwnerOnlyFileSync(path + suffix);
+    }
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(`${storeName}: failed to create database "${path}" owner-only: ${message}`, { cause: err });
+  }
+}
+
 /**
  * Open (or create) the database at `path`: with the driver set by `useSqliteDriver()`, or else with
  * better-sqlite3 when it is installed (node:sqlite when it is not, or with `FRONTMCP_SQLITE_DRIVER=node:sqlite`),
- * creating the parent directory if necessary; `nodeSqlite()` creates it too.
+ * creating the parent directory (0700) and the file (0600) if necessary; `nodeSqlite()` creates them too. An existing
+ * database this process owns, and its WAL, SHM and journal files, lose the access of the group and of others.
  *
  * @param path - Filesystem path to the `.sqlite` file, or `:memory:`.
  * @param storeName - Name used in error messages (e.g. `'SqliteKvStore'`).
@@ -155,7 +201,10 @@ function ensureDatabaseDirectory(path: string, storeName: string): void {
 export function openDatabase(path: string, storeName: string, options: OpenDatabaseOptions = {}): Database.Database {
   const driver = currentSqliteDriver();
   const open = driver ?? defaultDriver(storeName);
-  if (!driver || isBuiltInNodeSqlite(driver)) ensureDatabaseDirectory(path, storeName);
+  if (!driver || isBuiltInNodeSqlite(driver)) {
+    ensureDatabaseDirectory(path, storeName);
+    ensureOwnerOnlyDatabaseFiles(path, storeName);
+  }
 
   let db: SqliteDatabase;
   try {

@@ -50,6 +50,7 @@ export interface JobRunRecord {
   state: JobExecutionState;
   input: unknown;
   result?: unknown;
+  /** How the run failed; `stack` only in a record a release before 1.14 wrote. */
   error?: { message: string; name: string; stack?: string };
   startedAt: number;
   completedAt?: number;

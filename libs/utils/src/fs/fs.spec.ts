@@ -10,8 +10,10 @@ import {
   cp,
   ensureDir,
   ensureDirSync,
+  ensureOwnerOnlyFileSync,
   fileExists,
   fileExistsSync,
+  findReplaceableDirectorySync,
   getSpawnFn,
   isDirEmpty,
   lstat,
@@ -171,6 +173,82 @@ describe('FS Utils', () => {
 
     it('should not throw if directory already exists', () => {
       expect(() => ensureDirSync(tempDir)).not.toThrow();
+    });
+
+    const onPosix = process.platform === 'win32' ? it.skip : it;
+
+    onPosix('gives every directory it creates the mode asked for, and leaves an existing one as it is', () => {
+      const previousUmask = process.umask(0o022);
+      try {
+        fs.chmodSync(tempDir, 0o755);
+        ensureDirSync(path.join(tempDir, 'a', 'b'), { mode: 0o700 });
+
+        expect(fs.statSync(path.join(tempDir, 'a')).mode & 0o777).toBe(0o700);
+        expect(fs.statSync(path.join(tempDir, 'a', 'b')).mode & 0o777).toBe(0o700);
+        expect(fs.statSync(tempDir).mode & 0o777).toBe(0o755);
+      } finally {
+        process.umask(previousUmask);
+      }
+    });
+  });
+
+  describe('ensureOwnerOnlyFileSync', () => {
+    const onPosix = process.platform === 'win32' ? it.skip : it;
+
+    onPosix('creates a missing file readable and writable by its owner only', () => {
+      const previousUmask = process.umask(0o022);
+      try {
+        const file = path.join(tempDir, 'store.sqlite');
+        ensureOwnerOnlyFileSync(file);
+
+        expect(fs.readFileSync(file, 'utf8')).toBe('');
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      } finally {
+        process.umask(previousUmask);
+      }
+    });
+
+    onPosix('takes the access of the group and others from an existing file, and keeps its content', () => {
+      const file = path.join(tempDir, 'store.sqlite');
+      fs.writeFileSync(file, 'content');
+      fs.chmodSync(file, 0o644);
+
+      ensureOwnerOnlyFileSync(file);
+
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      expect(fs.readFileSync(file, 'utf8')).toBe('content');
+    });
+
+    onPosix('leaves the file a symbolic link points to as it is', () => {
+      const target = path.join(tempDir, 'target');
+      const link = path.join(tempDir, 'link');
+      fs.writeFileSync(target, '');
+      fs.chmodSync(target, 0o644);
+      fs.symlinkSync(target, link);
+
+      ensureOwnerOnlyFileSync(link);
+
+      expect(fs.statSync(target).mode & 0o777).toBe(0o644);
+    });
+  });
+
+  describe('findReplaceableDirectorySync', () => {
+    const onPosix = process.platform === 'win32' ? it.skip : it;
+
+    onPosix('finds a directory on the way up that others can write to without the sticky bit', () => {
+      const shared = path.join(tempDir, 'shared');
+      fs.mkdirSync(path.join(shared, 'app'), { recursive: true });
+      fs.chmodSync(shared, 0o777);
+
+      expect(findReplaceableDirectorySync(path.join(shared, 'app'))).toMatchObject({ directory: shared });
+    });
+
+    onPosix('accepts a directory others can write to with the sticky bit', () => {
+      const shared = path.join(tempDir, 'shared');
+      fs.mkdirSync(path.join(shared, 'app'), { recursive: true });
+      fs.chmodSync(shared, 0o1777);
+
+      expect(findReplaceableDirectorySync(path.join(shared, 'app'))?.directory).not.toBe(shared);
     });
   });
 
