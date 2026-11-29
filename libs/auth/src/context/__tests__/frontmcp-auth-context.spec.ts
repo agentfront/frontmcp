@@ -139,6 +139,15 @@ describe('FrontMcpAuthContextImpl', () => {
       expect(ctx.principal).toEqual({ kind: 'person', sub: 'user-1' });
     });
 
+    it('is the anonymous principal session verification resolved for a signed-in caller', () => {
+      const ctx = new FrontMcpAuthContextImpl({
+        user: { sub: 'guest-7', azp: 'desk-app' },
+        extra: { principal: { kind: 'anonymous', sub: 'guest-7' } },
+      });
+
+      expect([ctx.isAnonymous, ctx.principal.kind]).toEqual([false, 'anonymous']);
+    });
+
     it('is anonymous for an anonymous caller, whatever the request carries', () => {
       const anonymous = new FrontMcpAuthContextImpl({ user: { sub: 'anon:guest-42' } });
       const claimed = new FrontMcpAuthContextImpl({
@@ -215,6 +224,13 @@ describe('FrontMcpAuthContextImpl', () => {
         user: { sub: 'anon:x', anonymous: true } as AuthContextSourceInfo['user'],
       });
       expect(ctx.mode).toBe('public');
+    });
+
+    it('is "public" for an anonymous caller, also when nothing marks the request public', () => {
+      const unmarked = new FrontMcpAuthContextImpl({ user: { sub: 'anon:3f2a' } });
+      const declared = new FrontMcpAuthContextImpl({ user: { sub: '' }, extra: { authMode: 'authenticated' } });
+
+      expect([unmarked.mode, declared.mode]).toEqual(['public', 'public']);
     });
 
     it('should use extra.authMode when present', () => {

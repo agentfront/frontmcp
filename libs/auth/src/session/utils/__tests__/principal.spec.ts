@@ -1,18 +1,28 @@
-import { detectPrincipal, isAuthPrincipal, resolvePrincipal, type AuthPrincipal } from '../principal';
+import { detectPrincipal, isAuthPrincipal, resolvePrincipal, tokenSubject, type AuthPrincipal } from '../principal';
 
 describe('detectPrincipal', () => {
   it('names a person: a subject that is not its client, with when they signed in', () => {
     expect(
-      detectPrincipal({ sub: 'user-42', azp: 'desk-app', client_id: 'desk-app', auth_time: 1_700_000_000, iat: 1 }),
+      detectPrincipal({
+        sub: 'user-42',
+        azp: 'desk-app',
+        client_id: 'desk-app',
+        auth_time: 1_700_000_000,
+        iat: 1_700_003_600,
+      }),
     ).toEqual({ kind: 'person', sub: 'user-42', clientId: 'desk-app', authTime: 1_700_000_000 });
   });
 
-  it('falls back to iat for when the caller authenticated', () => {
-    expect(detectPrincipal({ sub: 'user-42', iat: 1_800_000_000 })).toEqual({
-      kind: 'person',
-      sub: 'user-42',
-      authTime: 1_800_000_000,
-    });
+  it('reports when the person signed in only from auth_time, never from iat', () => {
+    expect(detectPrincipal({ sub: 'user-42', iat: 1_800_000_000 })).toEqual({ kind: 'person', sub: 'user-42' });
+  });
+
+  it('reports no sign-in time for an auth_time later than the token was issued', () => {
+    const issued = 1_700_000_000;
+
+    expect(detectPrincipal({ sub: 'user-42', auth_time: issued + 30, iat: issued }).authTime).toBe(issued + 30);
+    expect(detectPrincipal({ sub: 'user-42', auth_time: issued + 3600, iat: issued }).authTime).toBeUndefined();
+    expect(detectPrincipal({ sub: 'user-42', auth_time: Date.now() / 1000 + 3600 }).authTime).toBeUndefined();
   });
 
   it.each([
@@ -25,8 +35,20 @@ describe('detectPrincipal', () => {
     ['Entra v1: the subject is the appid', { sub: 'app-guid', appid: 'app-guid' }],
     ['no sub: named by its client_id', { client_id: 'billing-service' }],
     ['no sub: named by its azp', { azp: 'billing-service' }],
+    ['no sub, client credentials with a profile', { client_id: 'svc', gty: 'client-credentials', email: 'ops@x.io' }],
   ])('names a machine: %s', (_label, claims) => {
     expect(detectPrincipal(claims).kind).toBe('machine');
+  });
+
+  it.each([
+    ['a sign-in session', { azp: 'desk-app', sid: 'session-1' }],
+    ['a sign-in time', { client_id: 'desk-app', auth_time: 1_700_000_000 }],
+    ['an email address', { azp: 'desk-app', email: 'ada@example.com' }],
+    ['a user name', { azp: 'desk-app', preferred_username: 'ada' }],
+    ['a subject that is not a string', { sub: 1001, client_id: 'desk-app', email: 'ada@example.com' }],
+  ])("names no one for a person's token without sub: %s", (_label, claims) => {
+    expect(tokenSubject(claims)).toBe('');
+    expect(detectPrincipal(claims).kind).toBe('anonymous');
   });
 
   it('reports the grant type a token names, client credentials normalized', () => {
@@ -83,7 +105,11 @@ describe('resolvePrincipal', () => {
     expect(await resolvePrincipal({ sub: 'user-42' }, () => undefined)).toEqual({ kind: 'person', sub: 'user-42' });
     expect(
       await resolvePrincipal({ sub: 'svc', iat: 5 }, () => ({ kind: 'machine', grantType: 'client_credentials' })),
-    ).toEqual({ kind: 'machine', sub: 'svc', authTime: 5, grantType: 'client_credentials' });
+    ).toEqual({ kind: 'machine', sub: 'svc', grantType: 'client_credentials' });
+    expect(await resolvePrincipal({ sub: 'guest-7' }, () => ({ kind: 'anonymous' }))).toEqual({
+      kind: 'anonymous',
+      sub: 'guest-7',
+    });
   });
 
   it('gets the claims and the detected principal', async () => {
@@ -99,32 +125,32 @@ describe('resolvePrincipal', () => {
     expect(resolved).toEqual({ kind: 'person', sub: 'user-42' });
   });
 
-  it('keeps the detected principal, and reports why, when a resolver throws or answers an unknown kind', async () => {
+  it('makes the caller anonymous, and reports why, when a resolver fails or answers what is not a principal', async () => {
     const reported: string[] = [];
     const onError = (message: string) => reported.push(message);
+    const resolveWith = (resolver: () => unknown) => resolvePrincipal({ sub: 'user-42' }, resolver as never, onError);
 
-    const thrown = await resolvePrincipal(
-      { sub: 'user-42' },
-      () => {
+    const principals = [
+      await resolveWith(() => {
         throw new Error('directory unreachable');
-      },
-      onError,
-    );
-    const unknownKind = await resolvePrincipal({ sub: 'user-42' }, () => ({ kind: 'robot' }) as never, onError);
-    const badAuthTime = await resolvePrincipal({ sub: 'user-42' }, () => ({ authTime: 'yesterday' }) as never, onError);
-    const badClient = await resolvePrincipal({ sub: 'user-42' }, () => ({ clientId: 7 }) as never, onError);
+      }),
+      await resolveWith(async () => Promise.reject(new Error('directory unreachable'))),
+      await resolveWith(() => ({ kind: 'robot' })),
+      await resolveWith(() => ({ authTime: 'yesterday' })),
+      await resolveWith(() => ({ clientId: 7 })),
+      await resolveWith(() => 'machine'),
+      await resolveWith(() => ['machine']),
+    ];
 
-    expect([thrown, unknownKind, badAuthTime, badClient]).toEqual([
-      { kind: 'person', sub: 'user-42' },
-      { kind: 'person', sub: 'user-42' },
-      { kind: 'person', sub: 'user-42' },
-      { kind: 'person', sub: 'user-42' },
-    ]);
+    expect(principals).toEqual(Array(7).fill({ kind: 'anonymous', sub: 'user-42' }));
     expect(reported).toEqual([
-      'The principal resolver failed: directory unreachable',
-      'The principal resolver answered a principal FrontMCP cannot use (kind "robot")',
-      'The principal resolver answered a principal FrontMCP cannot use (authTime "yesterday")',
-      'The principal resolver answered a principal FrontMCP cannot use (clientId 7)',
+      'The principal resolver failed: directory unreachable; the caller is treated as anonymous',
+      'The principal resolver failed: directory unreachable; the caller is treated as anonymous',
+      'The principal resolver answered a principal FrontMCP cannot use (kind "robot"); the caller is treated as anonymous',
+      'The principal resolver answered a principal FrontMCP cannot use (authTime "yesterday"); the caller is treated as anonymous',
+      'The principal resolver answered a principal FrontMCP cannot use (clientId 7); the caller is treated as anonymous',
+      'The principal resolver answered a principal FrontMCP cannot use (value "machine"); the caller is treated as anonymous',
+      'The principal resolver answered a principal FrontMCP cannot use (kind undefined); the caller is treated as anonymous',
     ]);
   });
 });

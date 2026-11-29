@@ -2,6 +2,7 @@
 import { sha256Base64url } from '@frontmcp/utils';
 
 import { type UserClaim } from '../../common/session.types';
+import { tokenSubject } from './principal';
 
 export function isJwt(token: string | undefined): boolean {
   if (!token) return false;
@@ -43,12 +44,8 @@ export function deriveTypedUser(claims: Record<string, unknown>): UserClaim {
     ...claims,
     iss: extractClaimValue(claims, 'iss', isString) ?? '',
     sid: extractClaimValue(claims, 'sid', isString),
-    // RFC 9068 §2.2: a client-credentials token names the client as its subject; some IdPs only put it in client_id / azp
-    sub:
-      extractClaimValue(claims, 'sub', isString) ??
-      extractClaimValue(claims, 'client_id', isString) ??
-      extractClaimValue(claims, 'azp', isString) ??
-      '',
+    // RFC 9068 §2.2: a client's own token names the client as its subject; some IdPs only put it in client_id / azp
+    sub: tokenSubject(claims),
     exp: extractClaimValue(claims, 'exp', isNumber),
     iat: extractClaimValue(claims, 'iat', isNumber),
     aud: extractClaimValue(claims, 'aud', isStringOrStringArray),

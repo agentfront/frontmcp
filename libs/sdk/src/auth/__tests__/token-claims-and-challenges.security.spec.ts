@@ -219,6 +219,16 @@ describe('token claims and challenges', () => {
     expect(text).toContain('\\"isAnonymous\\":false');
   });
 
+  it("refuses a person's token without sub instead of naming it by its client", async () => {
+    const server = await serverWith(transparentAuth());
+    const token = await idpToken({ azp: 'desk-app', email: 'ada@example.com', sid: 'session-ada' });
+
+    const response = await mcpPost(server, initialize, token);
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('Token names no subject');
+  });
+
   it('refuses a verified token with no sub, client_id or azp instead of serving it as anonymous', async () => {
     const server = await serverWith(transparentAuth({ allowAnonymous: true }));
     const token = await idpToken({ scope: 'tickets:read' });
@@ -228,7 +238,7 @@ describe('token claims and challenges', () => {
     expect(response.status).toBe(401);
     expect(response.headers.get('www-authenticate')).toContain('error="invalid_token"');
     expect(response.headers.get('www-authenticate')).toContain(
-      'Token has no subject: the sub, client_id and azp claims are all missing',
+      'Token names no subject: it has no sub, and it is not a client token with a client_id or azp',
     );
   });
 });

@@ -1445,3 +1445,37 @@ await callTool('codecall:describe', { toolNames: ['pro_report'] }); // { tools: 
 ```
 
 **Codemod available:** no
+
+## BC-067: 1.14: every transport carries the resolved principal, which fails closed; a person's token needs sub
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+Streamable HTTP and legacy SSE sessions, stateless HTTP and a widget's `ui/callServerTool` give the flows the caller MCP 2026-07-28 and bearer routes already did: `extra.principal` (so an authorities rule on `user.principal` follows the `auth.principal` resolver there too), `extra.principalIssuer`, `extra.user`, `extra.sessionId` for a session the request presented, `expiresAt`, and the token's `scope` and `scp` claims as `scopes` when the authorization carries none (up to 1.13 `scopes` was `[]` on those transports). Stateless HTTP serves a verified token; up to 1.13 it answered 401 to its `initialize` and 500 to its other requests. A `principal` resolver that throws, rejects or answers what is not a principal (a bare string included) makes the caller `'anonymous'` and logs an error, so a rule on `user.principal` admits neither people nor machines; a resolver's `{ kind: 'anonymous' }` is kept. A static key caller is a `'machine'`. `principal.authTime` is the token's `auth_time` only, never its `iat`, and is undefined when `auth_time` is later than `iat`: a check for a recent sign-in treats a missing `authTime` as not recent. A token without a string `sub` takes its client (`client_id`, else `azp`) as its subject only when it is the client's own: it names the client-credentials grant (`gty`), it is an app token (`idtyp: 'app'`), or it carries none of `sid`, `auth_time`, `email` and `preferred_username`; any other is refused with 401 `invalid_token` (up to 1.13 every such token took its client as its subject). Configure the identity provider to put `sub` in access tokens. `this.auth.mode` is `'public'` for a caller no one signed in as (public mode, `allowAnonymous`, `allowDefaultPublic`); up to 1.13 it read `'authenticated'` for them. Check `this.auth.isAnonymous` or `this.auth.principal.kind` to tell callers apart.
+
+**Before:**
+
+```typescript
+// { azp: 'desk-app', email: 'ada@example.com' }, no sub
+this.auth.user.sub; // 'desk-app'
+// a principal resolver that throws
+this.auth.principal.kind; // 'person' (the detected kind)
+// a token without auth_time
+this.auth.principal.authTime; // its iat
+// the anonymous caller of a public server
+this.auth.mode; // 'authenticated'
+```
+
+**After:**
+
+```typescript
+// { azp: 'desk-app', email: 'ada@example.com' }, no sub
+// refused: 401 invalid_token
+// a principal resolver that throws
+this.auth.principal.kind; // 'anonymous', and an error is logged
+// a token without auth_time
+this.auth.principal.authTime; // undefined
+// the anonymous caller of a public server
+this.auth.mode; // 'public'
+```
+
+**Codemod available:** no

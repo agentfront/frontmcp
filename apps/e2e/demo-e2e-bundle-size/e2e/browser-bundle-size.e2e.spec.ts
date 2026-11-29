@@ -39,17 +39,19 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // bootstrap() refuses there. Then +159 and +160: a session end's deadline before its publish, route handler runs,
   // shared onReady() runs and the container's CONTEXT providers (review follow-ups). Then +114 and +114: a host-mounted
   // route answers an error when its guard throws. Then +542 and +542: the task runner's in-process mark and enabled
-  // switches on agents and discovery
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_360_344 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_367_586 },
+  // switches on agents and discovery. Then +432 and +433: one caller identity on every transport, with the resolved
+  // principal
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_360_776 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_368_019 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
 // publishes (#1360, +166) and the people session store option (#1355, +6). Then +3,991: the redis option's cluster,
 // cluster-seed-node and client forms (#1503), then +1,008: the client check names a custom client's missing methods.
 // Then +2,064: the principal a token speaks for (#1363), then +513: its review fixes. Then +131: a server started on an
-// existing container (#1356) and the runtime review fixes
-const VITE_INITIAL_CHUNK_MAX_BYTES = 793_825;
+// existing container (#1356) and the runtime review fixes. Then +498: one caller identity on every transport, with the
+// resolved principal
+const VITE_INITIAL_CHUNK_MAX_BYTES = 794_323;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
