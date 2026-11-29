@@ -1223,7 +1223,10 @@ and arguments (anonymous callers share one):
   `data.limit: 'pollLeases'` (`'subscriptions'` up to 1.12.0) and a message that says to stop polling one: a lease
   ends when its subscription is not polled for its lease time, and `events/unsubscribe` frees nothing here. Each
   anonymous session of a public server counts as one caller (since 1.14; up to 1.13 all anonymous callers together
-  did), and anonymous callers without a session count as one together.
+  did), and anonymous callers without a session count as one together. Anonymous sessions still share one lease per
+  event and arguments, and it counts against the session whose poll started it, however many other sessions renew it:
+  that session may be refused another poll until the shared lease ends, which it does once no session polls it for
+  its lease time, so stopping its own polls does not free it while others go on.
 - Two first polls at the same time start one lease: `onSubscribe` runs once, and the second poll waits for it.
 
 Leases are in memory and never stored: after a restart, the next poll runs `onSubscribe` again. With several
