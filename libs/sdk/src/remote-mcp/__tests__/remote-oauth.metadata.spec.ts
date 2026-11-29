@@ -142,3 +142,20 @@ describe('RemoteOAuthTokenSource — redirects of metadata requests', () => {
     expect(asked.some((url) => url.startsWith('http://elsewhere.test'))).toBe(false);
   });
 });
+
+describe('RemoteOAuthTokenSource — the issuer when none is configured or named', () => {
+  it("uses only metadata that names the remote's origin as its issuer", async () => {
+    const { tokenForms, asked } = fakeNetwork({
+      'http://remote.test/.well-known/oauth-protected-resource/mcp': () => json({ resource: 'http://remote.test/mcp' }),
+      'http://remote.test/.well-known/oauth-authorization-server': () =>
+        json({ issuer: 'http://remote.test/other', token_endpoint: 'http://remote.test/other/token' }),
+      'http://remote.test/other/token': tokenAnswer,
+    });
+
+    await expect(source('http://remote.test/mcp').authorization()).rejects.toThrow(
+      /no token endpoint found for http:\/\/remote\.test\//,
+    );
+    expect(tokenForms).toHaveLength(0);
+    expect(asked).not.toContain('http://remote.test/other/token');
+  });
+});

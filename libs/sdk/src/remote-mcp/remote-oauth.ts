@@ -119,14 +119,14 @@ export class RemoteOAuthTokenSource {
       );
     }
     const issuer = new URL(configuredIssuer ?? named);
-    const expectedIssuer = configuredIssuer ?? namedByRemote;
+    const expectedIssuer = configuredIssuer ?? named;
     const serverMetadata = await firstJson(
       [
         ...wellKnownUrls(issuer, 'oauth-authorization-server'),
         ...wellKnownUrls(issuer, 'openid-configuration'),
         new URL(`${issuer.href.replace(/\/$/, '')}/.well-known/openid-configuration`),
       ],
-      (metadata) => expectedIssuer === undefined || isSameUrl(metadata['issuer'], expectedIssuer),
+      (metadata) => isSameUrl(metadata['issuer'], expectedIssuer),
     );
     const tokenUrl = serverMetadata?.['token_endpoint'];
     if (typeof tokenUrl !== 'string') {
