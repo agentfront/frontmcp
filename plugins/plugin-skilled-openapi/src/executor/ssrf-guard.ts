@@ -6,10 +6,13 @@
 //      AND the host is a declared service base URL host.
 //   2. Hostname allowlist: hostname must equal a declared service host.
 //   3. ALWAYS-ON metadata/link-local denylist (independent of
-//      `allowPrivateNetworks`): cloud metadata hostnames, the 169.254.0.0/16
-//      link-local range (incl. 169.254.169.254 IMDS), IPv6 link-local
-//      (fe80::/10), the AWS IMDSv6 literal fd00:ec2::254 and the unspecified
-//      addresses are blocked even for self-hosted deployments — there is no
+//      `allowPrivateNetworks`): cloud metadata hostnames (with or without a
+//      trailing dot), the 169.254.0.0/16 link-local range (incl.
+//      169.254.169.254 IMDS), IPv6 link-local (fe80::/10), the AWS IMDSv6
+//      literal fd00:ec2::254, the Alibaba Cloud (100.100.100.200) and Oracle
+//      Cloud (192.0.0.192) metadata addresses, the Azure platform address
+//      168.63.129.16 and the unspecified addresses are blocked even for
+//      self-hosted deployments — there is no
 //      legitimate upstream there, and it is the prime SSRF target
 //      (SECURITY-REVIEW B2/B4).
 //   4. Non-public blocklist (RFC 1918, loopback, CGNAT 100.64.0.0/10, IPv6
@@ -29,6 +32,11 @@
 // `[::ffff:169.254.169.254]` to `[::ffff:a9fe:a9fe]`, and IPv6 has further
 // forms that carry an IPv4 address (translated, compatible, NAT64, 6to4); each
 // is judged by the IPv4 address it reaches.
+//
+// A name that does not resolve, or resolves to no address, is refused in every
+// mode: there would be no checked address to connect to. The one exception is
+// `egressProxyConnectTo: 'hostname'` with `allowPrivateNetworks`, where the proxy
+// resolves the name itself.
 //
 // A resolved name's addresses are returned with the result, and on Node.js the
 // request connects to those addresses only (`pinnedFetch`, or through
@@ -158,7 +166,7 @@ export async function checkOutboundUrl(
   }
 
   const hostname = url.hostname.toLowerCase();
-  if (FORBIDDEN_METADATA_HOSTS.has(hostname)) {
+  if (FORBIDDEN_METADATA_HOSTS.has(hostname.endsWith('.') ? hostname.slice(0, -1) : hostname)) {
     return { ok: false, reason: `cloud metadata hostname "${hostname}" is blocked` };
   }
   if (!allowedHosts.has(hostname)) {
@@ -184,20 +192,29 @@ export async function checkOutboundUrl(
   // (Cloudflare Worker), where `node:dns` is absent and egress is already
   // platform-sandboxed, never loads it at module-eval. The module name is not a
   // literal, so a browser bundler doesn't try to resolve it.
-  let addresses: Dns.LookupAddress[];
+  let dns: typeof Dns.promises;
   try {
     const dnsModuleName = 'node:dns';
-    const { promises: dns } = (await import(dnsModuleName)) as typeof Dns;
-    addresses = await dns.lookup(literal.address, { all: true });
+    dns = ((await import(dnsModuleName)) as typeof Dns).promises;
   } catch (e) {
     if (!outbound.allowPrivateNetworks) {
-      // Fail closed: we cannot prove the host doesn't resolve into a blocked range.
       return { ok: false, reason: `DNS resolution failed for "${hostname}": ${(e as Error).message}` };
     }
-    // allowPrivateNetworks + no resolver (e.g. Worker): IP-literal metadata is
-    // already blocked above and platform egress rules sandbox the rest. The
-    // allowlist still constrains the host to a declared service. Allow.
+    // allowPrivateNetworks on a runtime with no resolver (e.g. a Worker): the platform resolves and connects.
     return { ok: true };
+  }
+
+  let addresses: Dns.LookupAddress[];
+  try {
+    addresses = await dns.lookup(literal.address, { all: true });
+    if (addresses.length === 0) throw new Error('no address');
+  } catch (e) {
+    if (outbound.allowPrivateNetworks && outbound.egressProxy) {
+      if (outbound.egressProxyConnectTo === 'hostname') return { ok: true };
+      const hint = "; set outbound.egressProxyConnectTo: 'hostname' to have the proxy resolve it";
+      return { ok: false, reason: `DNS resolution failed for "${hostname}": ${(e as Error).message}${hint}` };
+    }
+    return { ok: false, reason: `DNS resolution failed for "${hostname}": ${(e as Error).message}` };
   }
 
   for (const { address } of addresses) {

@@ -90,7 +90,11 @@ describe('classifyIpAddress', () => {
     ['169.254.169.254', 'link-local', '169.254.0.0/16'],
     ['172.16.0.1', 'private', '172.16.0.0/12'],
     ['172.31.255.255', 'private', '172.16.0.0/12'],
-    ['192.0.0.192', 'ietf-protocol', '192.0.0.0/24'],
+    ['192.0.0.8', 'ietf-protocol', '192.0.0.0/24'],
+    ['100.100.100.200', 'cloud-metadata', '100.100.100.200/32'],
+    ['192.0.0.192', 'cloud-metadata', '192.0.0.192/32'],
+    ['168.63.129.16', 'cloud-metadata', '168.63.129.16/32'],
+    ['100.100.100.201', 'carrier-grade-nat', '100.64.0.0/10'],
     ['192.168.1.1', 'private', '192.168.0.0/16'],
     ['198.18.0.1', 'benchmarking', '198.18.0.0/15'],
     ['198.19.255.255', 'benchmarking', '198.18.0.0/15'],
@@ -102,12 +106,18 @@ describe('classifyIpAddress', () => {
     expect(classifyIpAddress(address)).toEqual({ family: 4, range, cidr });
   });
 
-  it.each(['8.8.8.8', '1.1.1.1', '100.63.255.255', '100.128.0.0', '172.32.0.0', '198.20.0.1', '223.255.255.255'])(
-    'classifies IPv4 %s as public',
-    (address) => {
-      expect(classifyIpAddress(address)).toEqual({ family: 4, range: 'public' });
-    },
-  );
+  it.each([
+    '8.8.8.8',
+    '1.1.1.1',
+    '168.63.129.17',
+    '100.63.255.255',
+    '100.128.0.0',
+    '172.32.0.0',
+    '198.20.0.1',
+    '223.255.255.255',
+  ])('classifies IPv4 %s as public', (address) => {
+    expect(classifyIpAddress(address)).toEqual({ family: 4, range: 'public' });
+  });
 
   it.each([
     ['::', 'unspecified', '::/128'],

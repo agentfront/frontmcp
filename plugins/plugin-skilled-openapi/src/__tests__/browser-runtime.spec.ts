@@ -56,7 +56,13 @@ describe('isBrowserRuntime and isBrowserPage', () => {
 });
 
 describe('checkOutboundUrl in a browser', () => {
-  const allowedHosts = new Set(['billing.example', '10.0.0.7', '169.254.169.254', 'metadata.google.internal']);
+  const allowedHosts = new Set([
+    'billing.example',
+    '10.0.0.7',
+    '169.254.169.254',
+    'metadata.google.internal',
+    'metadata.google.internal.',
+  ]);
 
   beforeEach(runInBrowser);
 
@@ -73,6 +79,7 @@ describe('checkOutboundUrl in a browser', () => {
     ['http://billing.example/v1', /forbidden scheme "http:"/],
     ['https://elsewhere.example/v1', /hostname "elsewhere.example" is not in the bundle's declared services/],
     ['https://metadata.google.internal/', /cloud metadata hostname "metadata.google.internal" is blocked/],
+    ['https://metadata.google.internal./', /cloud metadata hostname "metadata.google.internal." is blocked/],
     ['https://10.0.0.7/v1', /private\/loopback IPv4 10\.0\.0\.7 .* is blocked/],
     ['https://169.254.169.254/latest', /metadata\/link-local IPv4 169\.254\.169\.254 .* is always blocked/],
   ])('still refuses %s', async (url, reason) => {

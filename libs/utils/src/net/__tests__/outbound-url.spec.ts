@@ -99,6 +99,9 @@ describe('validateOutboundUrl', () => {
     ['https://metadata/computeMetadata/v1/', 'bare metadata name'],
     ['https://metadata.azure.com/metadata/instance', 'Azure metadata name'],
     ['https://metadata.aws.com/latest/', 'AWS metadata name'],
+    ['https://168.63.129.16/machine', 'the Azure platform address'],
+    ['https://100.100.100.200/latest/meta-data/', 'Alibaba Cloud metadata'],
+    ['https://192.0.0.192/opc/v2/instance/', 'Oracle Cloud metadata'],
   ])('refuses the host of %s (%s)', (target) => {
     expect(validateOutboundUrl(target)).toEqual({ ok: false, problem: 'host' });
   });
@@ -132,6 +135,7 @@ describe('validateOutboundUrl', () => {
       ['http://203.0.113.10/hook', 'documentation'],
       ['http://metadata.google.internal/computeMetadata/v1/', 'GCP metadata name'],
       ['http://metadata/computeMetadata/v1/', 'bare metadata name'],
+      ['http://168.63.129.16/machine', 'the Azure platform address'],
     ])('still refuses the host of %s (%s)', (target) => {
       expect(validateOutboundUrl(target, { allowLocal: true })).toEqual({ ok: false, problem: 'host' });
     });

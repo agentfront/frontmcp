@@ -77,3 +77,13 @@ describe('a skilled-OpenAPI operation with a dot-segment path parameter', () => 
     expect(sentUrls).toEqual([url]);
   });
 });
+
+describe('a skilled-OpenAPI operation with an empty path parameter', () => {
+  it('sends nothing and names the parameter', async () => {
+    const { result, sentUrls } = await runRefund('');
+
+    expect(sentUrls).toEqual([]);
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe("request build failed: Path parameter 'id' of operation 'refundInvoice' cannot be empty");
+  });
+});
