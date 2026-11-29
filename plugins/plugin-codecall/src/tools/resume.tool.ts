@@ -55,12 +55,13 @@ export default class ResumeTool extends CodeCallScriptTool {
     }
     const correctionRefused = correctedArguments && (await this.reviewCorrection(run, correctedArguments));
     if (correctionRefused) return { ...correctionRefused, runId };
-    await claimPausedRun(runs, run, this, this.get(CodeCallConfig).getAll().resolvedVm.timeoutMs);
+    const keepPaused = await claimPausedRun(runs, run, this, this.get(CodeCallConfig).getAll().resolvedVm.timeoutMs);
     this.scriptRunId = runId;
-    const { pause, journal, clock, random, startedAt } = run;
+    const { pause, journal, clock, random, outputs, startedAt } = run;
+    const pending = { call: pause.call, arguments: correctedArguments };
     return this.runAndKeep(
       { script: pause.script, allowedTools: pause.allowedTools },
-      { startedAt, source: { journal, clock, random, pending: { call: pause.call, arguments: correctedArguments } } },
+      { startedAt, source: { journal, clock, random, outputs, pending }, keepPaused, pause },
     );
   }
 

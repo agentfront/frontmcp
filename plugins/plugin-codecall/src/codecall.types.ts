@@ -435,10 +435,19 @@ export const codeCallSidecarOptionsSchema = z
     maxScriptLengthWhenDisabled: 64 * 1024,
   }));
 
-/** How many entries a memory store of run records or kept values holds at once, dropping the oldest, unless `storage.memory.maxEntries` is set. */
-export const DEFAULT_RUNS_MEMORY_MAX_ENTRIES = 1000;
+/**
+ * How many entries a memory store of run records or kept values holds at once, unless `storage.memory.maxEntries` is
+ * set: past them a new run keeps no record and a new name keeps no value, and no entry is dropped for them.
+ */
+export const DEFAULT_RUNS_MEMORY_MAX_ENTRIES = 10_000;
 
-/** Where a store is kept, through `createStorage()` from `@frontmcp/utils` ({ type: 'auto' }, 1000 at most in memory). */
+/** How many new runs one owner keeps records of in `runs.ttlSeconds`, unless `runs.maxRecordsPerOwner` is set. */
+export const DEFAULT_MAX_RECORDS_PER_OWNER = 100;
+
+/** How many names one owner keeps values under in `keep.ttlSeconds`, unless `keep.maxValues` is set. */
+export const DEFAULT_MAX_KEPT_VALUES = 100;
+
+/** Where a store is kept, through `createStorage()` from `@frontmcp/utils` ({ type: 'auto' }, 10000 entries in memory). */
 const storageOptionSchema = z
   .custom<StorageConfig>((value) => typeof value === 'object' && value !== null && !Array.isArray(value), {
     message: 'must be a storage config, such as { type: "redis", redis: { url } }',
@@ -472,7 +481,12 @@ export const codeCallRunsOptionsSchema = z
         lifetimeSeconds: z.number().int().min(1).default(1800),
       })
       .prefault({}),
-    /** Where records are kept, through `createStorage()` from `@frontmcp/utils` ({ type: 'auto' }, 1000 at most in memory). */
+    /**
+     * The most new runs one owner (the signed-in subject across its sessions, else the session) keeps records of in
+     * `ttlSeconds`, counted with the window before; a run past it runs without a record, so it cannot pause (100).
+     */
+    maxRecordsPerOwner: z.number().int().min(1).default(DEFAULT_MAX_RECORDS_PER_OWNER),
+    /** Where records are kept, through `createStorage()` ({ type: 'auto' }, 10000 entries at most in memory). */
     storage: storageOptionSchema,
     /** The key prefix of run records in the storage ('codecall-runs'). */
     namespace: z.string().min(1).default('codecall-runs'),
@@ -485,13 +499,18 @@ export const codeCallKeepOptionsSchema = z
     enabled: z.boolean().default(true),
     /** How long a kept value can be recalled, in seconds (600 by default). */
     ttlSeconds: z.number().int().min(1).default(600),
-    /** The most the values one owner keeps take together, in UTF-8 bytes of their JSON (1 MiB by default). */
+    /**
+     * The most the values one owner keeps take together, in UTF-8 bytes of their JSON; the owner is the signed-in
+     * subject across its sessions, else the session (1 MiB by default).
+     */
     maxBytes: z
       .number()
       .int()
       .min(1024)
       .default(1024 * 1024),
-    /** Where kept values are kept, through `createStorage()` from `@frontmcp/utils` ({ type: 'auto' }, 1000 at most in memory). */
+    /** The most names one owner keeps values under in `ttlSeconds`, counted with the window before (100 by default). */
+    maxValues: z.number().int().min(1).default(DEFAULT_MAX_KEPT_VALUES),
+    /** Where kept values are kept, through `createStorage()` ({ type: 'auto' }, 10000 entries at most in memory). */
     storage: storageOptionSchema,
     /** The key prefix of kept values in the storage ('codecall-kept'). */
     namespace: z.string().min(1).default('codecall-kept'),

@@ -149,3 +149,90 @@ describe('CodeCallRunStore limits', () => {
     expect(store.keepsResults).toBe(true);
   });
 });
+
+describe('CodeCallRunStore per owner', () => {
+  async function storeOf(options: { maxRecords?: number; maxEntries?: number; secret?: string } = {}) {
+    const root = createMemoryStorage();
+    await root.connect();
+    const records = root.namespace('codecall-runs');
+    const { maxRecords = 3, maxEntries = 0, secret } = options;
+    const store = new CodeCallRunStore(new ResultHandleStore(records, 60), {
+      maxRecordBytes: 256 * 1024,
+      resume: true,
+      secret,
+      perOwner: { counters: records.namespace('owners'), maxRecords, windowSeconds: 60 },
+      capacity: { storage: records, maxEntries },
+    });
+    return { root, records, store };
+  }
+
+  it("keeps no new run past runs.maxRecordsPerOwner, counting a user's sessions together, and keeps others' runs", async () => {
+    const { store } = await storeOf({ maxRecords: 2 });
+    await store.keep(callerOf('session-1', 'alice'), runOf([]), undefined, { newRun: true });
+    await store.keep(callerOf('session-2', 'alice'), runOf([]), undefined, { newRun: true });
+
+    await expect(
+      store.keep(callerOf('session-3', 'alice'), runOf([]), undefined, { newRun: true }),
+    ).rejects.toBeInstanceOf(RangeError);
+    await expect(store.keep(callerOf('session-4', 'bob'), runOf([]), undefined, { newRun: true })).resolves.toMatch(
+      UUID,
+    );
+    await expect(store.keep(callerOf('session-5'), runOf([]), undefined, { newRun: true })).resolves.toMatch(UUID);
+  });
+
+  it('keeps a run again, as a pause and a resume do, without counting it twice', async () => {
+    const { store } = await storeOf({ maxRecords: 1 });
+    const runId = await store.keep(alice, runOf([]), undefined, { newRun: true });
+
+    await store.keep(alice, { ...runOf([entry(1)]), runId });
+
+    expect((await store.read(runId ?? '', alice))?.journal).toEqual([entry(1)]);
+  });
+
+  it('counts a run again after its window and the one after it have passed', async () => {
+    const { store } = await storeOf({ maxRecords: 1 });
+    await store.keep(alice, runOf([]), undefined, { newRun: true });
+    const now = Date.now();
+    jest.spyOn(Date, 'now').mockReturnValue(now + 121_000);
+
+    await expect(store.keep(alice, runOf([]), undefined, { newRun: true })).resolves.toMatch(UUID);
+  });
+
+  it('keeps no new run in a memory store holding maxEntries, and drops none of the runs it has', async () => {
+    const { store } = await storeOf({ maxRecords: 100, maxEntries: 3 });
+    const first = await store.keep(callerOf('session-1', 'alice'), runOf([]), undefined, { newRun: true });
+    await store.keep(callerOf('session-2', 'bob'), runOf([]), undefined, { newRun: true });
+
+    await expect(store.keep(callerOf('session-3', 'cy'), runOf([]), undefined, { newRun: true })).rejects.toThrow(
+      'the most it keeps in memory',
+    );
+    expect(await store.read(first ?? '', callerOf('session-1', 'alice'))).toMatchObject({ runId: first });
+  });
+
+  it('reads a record with the secret it was stored under, on another instance too, and not with another secret', async () => {
+    const { records, store } = await storeOf({ secret: 'one secret for every instance' });
+    const runId = (await store.keep(alice, runOf([entry(1)]))) ?? '';
+    const sameSecret = new CodeCallRunStore(new ResultHandleStore(records, 60), {
+      maxRecordBytes: 256 * 1024,
+      resume: true,
+      secret: 'one secret for every instance',
+    });
+    const otherSecret = new CodeCallRunStore(new ResultHandleStore(records, 60), {
+      maxRecordBytes: 256 * 1024,
+      resume: true,
+      secret: 'another secret',
+    });
+
+    expect(await sameSecret.read(runId, alice)).toMatchObject({ runId });
+    expect(await otherSecret.read(runId, alice)).toBeUndefined();
+  });
+
+  it('stores a record under none of the keys its run id and owner alone give', async () => {
+    const { records, store } = await storeOf();
+    const runId = (await store.keep(alice, runOf([entry(1)]))) ?? '';
+    const handles = new ResultHandleStore(records, 60);
+
+    expect(await handles.read(runId, { session: 'session-1', caller: 'alice' })).toBeUndefined();
+    expect(await store.read(runId, alice)).toMatchObject({ runId });
+  });
+});

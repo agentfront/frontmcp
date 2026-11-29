@@ -40,11 +40,11 @@ import { reviewDecisionOf, reviewResultOf, unpausedResultOf } from '../review/re
 import CodeCallReviewService from '../review/review.service';
 import { reviewOutcomeOf, type PendingApproval, type RunReview } from '../review/run-review';
 import { withCallIdempotencyKey, type ScriptToolCall } from '../runs/call-idempotency-key';
-import { markRefusedBeforeTool, trackCallStage } from '../runs/call-stage';
+import { markReachedTool, markRefusedBeforeTool, trackCallStage } from '../runs/call-stage';
 import { journalMetadataOf, jsonBytes, RunJournal } from '../runs/run-journal';
 import { pausableSoFar, pausedAnswerOf, pausedRunOf, retrySourceOf, type PausedRun } from '../runs/run-pause';
 import type { CodeCallRunInput, CodeCallRunStore } from '../runs/run-record.store';
-import { CodeCallRunStoreToken } from '../runs/run-record.types';
+import { CodeCallRunStoreToken, type CodeCallRunPause } from '../runs/run-record.types';
 import { RUN_DIVERGED, RunReplay, type RunReplaySource } from '../runs/run-replay';
 import { RunSpans, RunTelemetryToken } from '../runs/run-spans';
 import { traceOf } from '../runs/run-trace';
@@ -75,6 +75,10 @@ import {
 export interface ResumedRun {
   startedAt: string;
   source: RunReplaySource;
+  /** The pause it resumes, kept again by {@link keepPaused}. */
+  pause: CodeCallRunPause;
+  /** Keeps the run paused and releases its claim, for a resumed run that ended before any call; false once expired. */
+  keepPaused: () => Promise<boolean>;
 }
 
 /** One run of the script, with its journal and, when they are on, its review and its budgets. */
@@ -85,6 +89,8 @@ interface ReviewedAttempt {
   budgets?: BudgetMeter;
   /** The tools that are not read-only and reached their tool in the run, in the order they first did. */
   effectsSoFar: () => readonly string[];
+  /** The calls that reached the host in the attempts before this one, after a person approved. */
+  callsBefore?: number;
 }
 
 /** The approval a stopped run waits for: the one its result names, from its budgets or its review. */
@@ -160,6 +166,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
     const newJournal = (source: RunReplaySource | undefined) =>
       new RunJournal({
         keepResults,
+        maxResultBytes: runs?.maxRecordBytes,
         keepValues: trace.values,
         observer: spans,
         replay: keepResults ? new RunReplay(source, toolLimits) : undefined,
@@ -171,6 +178,10 @@ export abstract class CodeCallScriptTool extends ToolContext {
     try {
       attempt = await this.runApproved(input, scriptHash, newJournal, resumed?.source);
       const { result: ended, journal, review, budgets } = attempt;
+      const madeNoCall = !attempt.callsBefore && journal.close().length === 0;
+      if (resumed && madeNoCall && (await this.keptPaused(resumed))) {
+        return { ...ended, runId: this.scriptRunId, paused: pausedAnswerOf(resumed.pause) };
+      }
       const runOf = (answer: CodeCallExecuteResult): CodeCallRunInput => ({
         scriptHash,
         status: answer.status,
@@ -184,7 +195,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
       const unpaused = unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar());
       const paused = runs && this.pausedRunOf(runs, runOf(ended), ended.status, journal, input, resumed?.source);
       run = paused?.run ?? runOf(unpaused);
-      runId = runs ? await this.keepRun(runs, run, paused?.ttlSeconds) : undefined;
+      runId = runs ? await this.keepRun(runs, run, paused?.ttlSeconds, !resumed) : undefined;
       const result = paused && runId ? ended : unpaused;
       const traceLines = traceOf(result.status, journal, trace);
       if ((review || budgets) && 'findings' in result && result.findings) spans?.recordFindings(result.findings);
@@ -219,7 +230,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
     const approvesCalls = reviewService !== undefined || this.tryGet(CodeCallBudgetStoreToken) !== undefined;
     const canElicit = approvesCalls && clientCanElicit(this.scope, this.tryGetContext());
     let replayed = source;
-    let attempt = await this.attemptRun(
+    let callsBefore = 0;
+    let attempt: ReviewedAttempt = await this.attemptRun(
       input,
       scriptHash,
       newJournal(replayed),
@@ -247,8 +259,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
       const next = retrySourceOf(attempt.result.status, attempt.journal, replayed);
       if (!next) break;
       replayed = next.source;
-      attempt.journal.close();
-      attempt = await this.attemptRun(
+      callsBefore += attempt.journal.close().length;
+      const retried = await this.attemptRun(
         input,
         scriptHash,
         newJournal(replayed),
@@ -256,6 +268,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         approvedByPerson,
         canElicit,
       );
+      attempt = { ...retried, callsBefore };
     }
     return attempt;
   }
@@ -344,14 +357,27 @@ export abstract class CodeCallScriptTool extends ToolContext {
     return paused && runs.fitsWhole(this, paused.run) ? paused : undefined;
   }
 
+  /** Whether a resumed run that ended before any call was kept paused again; a store that fails is logged. */
+  private async keptPaused(resumed: ResumedRun): Promise<boolean> {
+    try {
+      return await resumed.keepPaused();
+    } catch (error: unknown) {
+      this.logger?.warn('codecall: could not keep the run paused', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
+  }
+
   /** Keeps the run's record for its owner; a store that fails is logged, and the result goes out without a run id. */
   private async keepRun(
     runs: CodeCallRunStore,
     run: CodeCallRunInput,
-    ttlSeconds?: number,
+    ttlSeconds: number | undefined,
+    newRun: boolean,
   ): Promise<string | undefined> {
     try {
-      return await runs.keep(this, run, ttlSeconds);
+      return await runs.keep(this, run, ttlSeconds, { newRun });
     } catch (error: unknown) {
       this.logger?.warn('codecall: could not keep the run record', {
         error: error instanceof Error ? error.message : String(error),
@@ -450,6 +476,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         const toolCallStartedAt = Date.now();
         const budgetedCall = budgets?.startCall({ toolName: name, args: toolInput, callIndex: call?.callIndex });
         let failedInputValidation = (): boolean => false;
+        let enteredTool = false;
 
         try {
           // Build MCP-compatible CallToolRequest
@@ -464,7 +491,16 @@ export abstract class CodeCallScriptTool extends ToolContext {
           // Build context with auth info and the caller's surface, marked as CodeCall's own call,
           // which may reach a tool CodeCall hides from a client's direct tools/call, and with its idempotency key
           const ctx = withCallIdempotencyKey(
-            asCodeCallDispatch({ authInfo: this.authInfo, surface: callerSurface, ...budgetedCall?.dispatch }),
+            asCodeCallDispatch({
+              authInfo: this.authInfo,
+              surface: callerSurface,
+              ...budgetedCall?.dispatch,
+              // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
+              beforeExecute: async () => {
+                await budgetedCall?.dispatch.beforeExecute();
+                enteredTool = true;
+              },
+            }),
             this.scriptRunId,
             call,
           );
@@ -510,6 +546,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
           const sanitizedError = toolCallErrorOf(error, name);
           if (failedInputValidation() || budgetedCall?.refusal) markRefusedBeforeTool(sanitizedError);
+          else if (enteredTool) markReachedTool(sanitizedError);
 
           audit?.logToolCallFailure(executionId, name, callDepth, Date.now() - toolCallStartedAt, sanitizedError.code);
 

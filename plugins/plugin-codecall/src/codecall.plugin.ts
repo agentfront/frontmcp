@@ -22,11 +22,12 @@ import {
   type ToolEntry,
   type ToolType,
 } from '@frontmcp/sdk';
-import { createStorage, type StorageConfig } from '@frontmcp/utils';
+import { createStorage, MemoryStorageAdapter, type NamespacedStorage, type StorageConfig } from '@frontmcp/utils';
 
 import { CodeCallBudgetStore, CodeCallBudgetStoreToken } from './budgets/budget-store';
 import {
   codeCallPluginOptionsSchema,
+  DEFAULT_RUNS_MEMORY_MAX_ENTRIES,
   type CodeCallBudgetsOptions,
   type CodeCallKeepOptions,
   type CodeCallMode,
@@ -44,6 +45,7 @@ import CodeCallReviewService from './review/review.service';
 import { markCallStage } from './runs/call-stage';
 import { CodeCallRunStore } from './runs/run-record.store';
 import { CodeCallRunStoreToken } from './runs/run-record.types';
+import { storeSecretFromEnv } from './runs/stored-keys';
 import { codeCallAppIdOf, isInProcessDispatch } from './security';
 import { ToolSearchService } from './services';
 import { AuditLoggerService, type AuditEvent } from './services/audit-logger.service';
@@ -75,20 +77,44 @@ function auditLogFields(event: AuditEvent): Record<string, unknown> {
   return durationMs === undefined ? { executionId, ...data } : { executionId, durationMs, ...data };
 }
 
+/**
+ * Opens a store's storage: in memory, `memory.maxEntries` bounds what the store keeps rather than the adapter, so no
+ * caller's entry is ever dropped to make room for another's.
+ */
+async function openStore(
+  storage: StorageConfig,
+  namespace: string,
+  what: string,
+  logger: FrontMcpLogger,
+): Promise<{ records: NamespacedStorage; maxEntries: number }> {
+  const { maxEntries = DEFAULT_RUNS_MEMORY_MAX_ENTRIES, ...memory } = storage.memory ?? {};
+  const records = (await createStorage({ ...storage, memory })).namespace(namespace);
+  if (!(records.root instanceof MemoryStorageAdapter) && !storeSecretFromEnv()) {
+    logger.warn(
+      `codecall: no MCP_CODECALL_SECRET (or MCP_SESSION_SECRET / MCP_SERVER_SECRET) is set, so ${what} are ` +
+        'stored under a secret of this process: another instance, or this one after a restart, cannot read them. ' +
+        'Set the same secret on every instance that shares the store.',
+    );
+  }
+  return { records, maxEntries };
+}
+
 /** The store of run records, opened when the server starts and closed when it stops. */
 function runStoreProvider(runs: CodeCallRunsOptions): ProviderType {
-  const { storage, namespace, ttlSeconds, maxRecordBytes, resume } = runs;
+  const { storage, namespace, ttlSeconds, maxRecordBytes, resume, maxRecordsPerOwner } = runs;
   return storeProvider({
     name: 'codecall:runs',
     provide: CodeCallRunStoreToken,
     scope: ProviderScope.GLOBAL,
-    inject: () => [] as const,
-    useFactory: async () => {
-      const records = (await createStorage(storage)).namespace(namespace);
+    inject: () => [FrontMcpLogger] as const,
+    useFactory: async (logger: FrontMcpLogger) => {
+      const { records, maxEntries } = await openStore(storage, namespace, 'run records', logger);
       return new CodeCallRunStore(new ResultHandleStore(records, ttlSeconds), {
         maxRecordBytes,
         resume,
         claims: records.namespace('claims'),
+        perOwner: { counters: records.namespace('owners'), maxRecords: maxRecordsPerOwner, windowSeconds: ttlSeconds },
+        capacity: { storage: records, maxEntries },
       });
     },
   });
@@ -106,14 +132,16 @@ function browserStoreOf(option: 'runs' | 'keep' | 'budgets' | 'review', storage:
 
 /** The store of kept values, opened when the server starts and closed when it stops. */
 function keptValueStoreProvider(keep: CodeCallKeepOptions): ProviderType {
-  const { storage, namespace, ttlSeconds, maxBytes } = keep;
+  const { storage, namespace, ttlSeconds, maxBytes, maxValues } = keep;
   return storeProvider({
     name: 'codecall:kept-values',
     provide: KeptValueStoreToken,
     scope: ProviderScope.GLOBAL,
-    inject: () => [] as const,
-    useFactory: async () =>
-      new KeptValueStore((await createStorage(storage)).namespace(namespace), { ttlSeconds, maxBytes }),
+    inject: () => [FrontMcpLogger] as const,
+    useFactory: async (logger: FrontMcpLogger) => {
+      const { records, maxEntries } = await openStore(storage, namespace, 'kept values', logger);
+      return new KeptValueStore(records, { ttlSeconds, maxBytes, maxValues, maxMemoryEntries: maxEntries });
+    },
   });
 }
 

@@ -4,6 +4,7 @@ import { canonicalJson, randomUUID, sha256Hex, type NamespacedStorage } from '@f
 
 import { jsonBytes } from './run-journal';
 import type { CodeCallJournalEntry, CodeCallRunPause, CodeCallRunRecord } from './run-record.types';
+import { countForOwner, hasRoomFor, sealedHandleOf, storeKeyOf } from './stored-keys';
 
 /** The tool context a run ran in, which names its owner. */
 export type CodeCallRunCaller = Parameters<typeof resultOwnerOf>[0];
@@ -17,15 +18,29 @@ export interface CodeCallRunStoreOptions {
   resume: boolean;
   /** Where resumes claim a paused run, on the records' storage: a claim is set only where none is. */
   claims?: NamespacedStorage;
+  /** The server secret records are stored under; by default from the environment (see `storeSecretFromEnv`). */
+  secret?: string;
+  /** The most new runs one owner keeps within `windowSeconds` (`runs.maxRecordsPerOwner`), counted in `counters`. */
+  perOwner?: { counters: NamespacedStorage; maxRecords: number; windowSeconds: number };
+  /** The records' storage and, should it be memory, the most entries it holds: past them a new run keeps no record. */
+  capacity?: { storage: NamespacedStorage; maxEntries: number };
+}
+
+/** How {@link CodeCallRunStore.keep} keeps a record. */
+export interface CodeCallRunKeepOptions {
+  /** A run kept for the first time, which counts against its owner's limit; false for a run kept again. */
+  newRun?: boolean;
 }
 
 /** The record of a run that is paused and can be resumed. */
 export type CodeCallPausedRunRecord = CodeCallRunRecord & { pause: CodeCallRunPause };
 
-/** The storage key of the claim on one pause of a run, which says nothing about the run or its owner. */
-function claimKeyOf(runId: string, owner: ResultOwner, pauseId: string): string {
-  return sha256Hex(canonicalJson(['codecall-run-claim', runId, owner.session ?? null, owner.caller ?? null, pauseId]));
+/** The storage key of the claim on one pause of a run, from its sealed handle: it names neither the run nor its owner. */
+function claimKeyOf(handle: string, owner: ResultOwner, pauseId: string): string {
+  return sha256Hex(canonicalJson(['codecall-run-claim', handle, owner.session ?? null, owner.caller ?? null, pauseId]));
 }
+
+const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function hasOwner(owner: ResultOwner): boolean {
   return owner.session !== undefined || owner.caller !== undefined;
@@ -48,12 +63,29 @@ function fittedRecord(record: CodeCallRunRecord, maxBytes: number): CodeCallRunR
   return omittedEntries === 0 ? record : { ...record, journal: kept, omittedEntries };
 }
 
-/** Run records in a {@link ResultHandleStore}: encrypted under keys of the run id and owner, readable by that owner. */
+/**
+ * Run records in a {@link ResultHandleStore}: encrypted under keys of the run id, sealed with the server secret, and
+ * the owner, readable by that owner.
+ */
 export class CodeCallRunStore implements OnShutdown {
+  private readonly key: Uint8Array;
+
   constructor(
     private readonly handles: ResultHandleStore,
     private readonly options: CodeCallRunStoreOptions,
-  ) {}
+  ) {
+    this.key = storeKeyOf(options.secret);
+  }
+
+  /** The handle the record of `runId` is stored under. */
+  private handleOf(runId: string): string {
+    return sealedHandleOf(this.key, 'run', runId);
+  }
+
+  /** The most one record may take (`runs.maxRecordBytes`): a run whose results pass it cannot pause. */
+  get maxRecordBytes(): number {
+    return this.options.maxRecordBytes;
+  }
 
   get keepsResults(): boolean {
     return this.options.resume;
@@ -87,7 +119,7 @@ export class CodeCallRunStore implements OnShutdown {
   ): Promise<string | undefined> {
     const { claims } = this.options;
     if (!claims) return undefined;
-    const key = claimKeyOf(runId, resultOwnerOf(caller), pauseId);
+    const key = claimKeyOf(this.handleOf(runId), resultOwnerOf(caller), pauseId);
     const token = randomUUID();
     await claims.set(key, token, { ifNotExists: true, ttlSeconds });
     try {
@@ -100,29 +132,43 @@ export class CodeCallRunStore implements OnShutdown {
 
   /** Releases the claim `token` holds, before its resumed run started; a claim another resume holds stays. */
   async release(runId: string, caller: CodeCallRunCaller, pauseId: string, token: string): Promise<void> {
-    await this.options.claims?.deleteIfEquals(claimKeyOf(runId, resultOwnerOf(caller), pauseId), token);
+    await this.options.claims?.deleteIfEquals(claimKeyOf(this.handleOf(runId), resultOwnerOf(caller), pauseId), token);
   }
 
   /**
    * Keeps `run` for the caller, for `ttlSeconds` (`runs.ttlSeconds` by default), and returns its id; none without an
-   * owner, and a RangeError for metadata over the limit.
+   * owner, and a RangeError for metadata over the limit, or a new run past its owner's limit or a full memory store.
    */
   async keep(
     caller: CodeCallRunCaller,
     { runId = this.handles.newHandle(), ...run }: CodeCallRunInput,
     ttlSeconds?: number,
+    { newRun = false }: CodeCallRunKeepOptions = {},
   ): Promise<string | undefined> {
     const owner = resultOwnerOf(caller);
     if (!hasOwner(owner)) return undefined;
     const record = fittedRecord({ runId, owner, ...run }, this.options.maxRecordBytes);
-    await this.handles.save(runId, record, owner, ttlSeconds);
+    if (newRun) await this.admitNewRun(owner);
+    await this.handles.save(this.handleOf(runId), record, owner, ttlSeconds);
     return runId;
   }
 
   /** The record of `runId`, or undefined when it expired, never existed, or the caller is not its owner. */
   async read(runId: string, caller: CodeCallRunCaller): Promise<CodeCallRunRecord | undefined> {
-    const stored = await this.handles.read(runId, resultOwnerOf(caller));
+    if (!RUN_ID.test(runId)) return undefined;
+    const stored = await this.handles.read(this.handleOf(runId), resultOwnerOf(caller));
     return stored?.value as CodeCallRunRecord | undefined;
+  }
+
+  /** Room for one more run of `owner`: under its limit, and in a memory store that is not full. */
+  private async admitNewRun(owner: ResultOwner): Promise<void> {
+    const { perOwner, capacity } = this.options;
+    if (capacity && !hasRoomFor(capacity.storage, capacity.maxEntries)) {
+      throw new RangeError(`The run store holds ${capacity.maxEntries} entries, the most it keeps in memory`);
+    }
+    if (!perOwner) return;
+    const { counters, maxRecords, windowSeconds } = perOwner;
+    await countForOwner(counters, owner, { what: 'run records', limit: maxRecords, windowSeconds });
   }
 
   /**

@@ -1,7 +1,9 @@
 import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 
 import { createToolCallError, SelfReferenceError, TOOL_CALL_ERROR_CODES } from '../errors';
-import { jsonBytes, RunJournal } from '../runs/run-journal';
+import { markReachedTool } from '../runs/call-stage';
+import { jsonBytes, reachedTool, RunJournal } from '../runs/run-journal';
+import { RunReplay } from '../runs/run-replay';
 
 describe('RunJournal', () => {
   afterEach(() => {
@@ -83,6 +85,35 @@ describe('RunJournal', () => {
     journal.begin('users.get', {}).fail(null);
 
     expect(journal.close().map((entry) => entry.phase)).toEqual(['access', 'execute', 'execute']);
+  });
+
+  it('records a failure in the execute phase once the call flow entered its tool, whatever its code', () => {
+    const journal = new RunJournal();
+    const refusedByTool = markReachedTool(createToolCallError(TOOL_CALL_ERROR_CODES.VALIDATION, 'users.update'));
+    journal.begin('users.update', {}).fail(refusedByTool);
+    journal.begin('users.update', {}).fail(createToolCallError(TOOL_CALL_ERROR_CODES.VALIDATION, 'users.update'));
+
+    const [ran, refused] = journal.close();
+    expect([ran.phase, refused.phase]).toEqual(['execute', 'input']);
+    expect([reachedTool(ran), reachedTool(refused)]).toEqual([true, false]);
+  });
+
+  it('drops the results it kept once they pass maxResultBytes, and its run can no longer be replayed', () => {
+    const replay = new RunReplay();
+    replay.appliedByRuntime(true);
+    const journal = new RunJournal({ keepResults: true, maxResultBytes: 1024, replay });
+    journal.begin('pages.read', { page: 1 }).succeed({ text: 'a'.repeat(600) });
+    expect(journal.replayable).toBe(true);
+
+    journal.begin('pages.read', { page: 2 }).succeed({ text: 'b'.repeat(600) });
+    journal.begin('pages.read', { page: 3 }).succeed({ text: 'c' });
+
+    expect(journal.replayable).toBe(false);
+    expect(journal.close().map((entry) => [entry.outcome, entry.resultBytes, entry.result])).toEqual([
+      ['success', jsonBytes({ text: 'a'.repeat(600) }), undefined],
+      ['success', jsonBytes({ text: 'b'.repeat(600) }), undefined],
+      ['success', jsonBytes({ text: 'c' }), undefined],
+    ]);
   });
 
   it("records a result's size and duration, and the result itself only with keepResults", () => {

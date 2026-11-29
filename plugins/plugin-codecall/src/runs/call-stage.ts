@@ -7,6 +7,7 @@ type CallStage = 'dispatched' | 'validating-input' | 'input-valid';
 
 const stageByCallContext = new WeakMap<object, CallStage>();
 const refusalsBeforeTool = new WeakSet<object>();
+const failuresAfterTool = new WeakSet<object>();
 
 /** Follows the call flow CodeCall runs with `ctx`; returns whether it stopped while validating the call's input. */
 export function trackCallStage(ctx: object): () => boolean {
@@ -28,4 +29,15 @@ export function markRefusedBeforeTool<T extends object>(error: T): T {
 /** Whether a call failed with an error {@link markRefusedBeforeTool} marked. */
 export function isRefusedBeforeTool(error: unknown): boolean {
   return typeof error === 'object' && error !== null && refusalsBeforeTool.has(error);
+}
+
+/** Marks the error a script's call failed with once its tool's `execute()` was entered, whatever its code says. */
+export function markReachedTool<T extends object>(error: T): T {
+  failuresAfterTool.add(error);
+  return error;
+}
+
+/** Whether a call failed with an error {@link markReachedTool} marked. */
+export function hasReachedTool(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && failuresAfterTool.has(error);
 }

@@ -96,7 +96,7 @@ function replayExtentOf(journal: RunJournal, pending: CodeCallJournalEntry): Rep
  */
 export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): CodeCallJournalEntry | undefined {
   const { replay } = journal;
-  if (!replay?.recordsReads) return undefined;
+  if (!replay || !journal.replayable) return undefined;
   const pending = stoppedAtOf(status, journal, replay);
   if (!pending) return undefined;
   const beside = journal.entriesSoFar().filter((entry) => entry !== pending);
@@ -113,7 +113,7 @@ export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): C
  */
 export function pausableSoFar(journal: RunJournal, callIndex?: number): boolean {
   const { replay } = journal;
-  if (replay?.recordsReads !== true) return false;
+  if (!replay || !journal.replayable) return false;
   return replay.replaysWithinDetectors(Math.max(callIndex ?? -1, replay.lastCallIndex));
 }
 

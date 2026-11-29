@@ -1520,3 +1520,23 @@ await this.approval.grantSessionApproval(approval.id, { metadata: { maxCalls: 3 
 ```
 
 **Codemod available:** no
+
+## BC-070: 1.14: CodeCall bounds the runs and kept values each owner stores, under a server secret
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** medium
+
+With the default `{ type: 'auto' }` storage in memory, `runs.storage` and `keep.storage` no longer drop their least recently used entry when full: `storage.memory.maxEntries` (now 10000 by default, was 1000) is the most entries the store keeps, and past it a new run runs without a record, so it cannot pause, and `keep()` under a new name fails; no caller's paused run or kept value is dropped for another caller's. One owner (the signed-in subject across its sessions, else the session) keeps records of at most `runs.maxRecordsPerOwner` new runs (100) and values under at most `keep.maxValues` names (100) within `ttlSeconds`, counted with the window before; a run past the limit runs without a record. `keep.maxBytes` now counts a signed-in subject across its sessions instead of each session on its own. A run's journal stops keeping its calls' results once they pass `runs.maxRecordBytes`; the run then cannot pause, as when its record does not fit. Run records and kept values are stored and encrypted under keys that mix in a server secret: `MCP_CODECALL_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`, else a secret made once per process. Records and values stored by 1.13 are not found after the upgrade and expire with their TTL. Instances that share a Redis or SQLite store need the same secret, or each one reads only what it stored itself; the server logs a warning at startup when none is set. Runs also change in three smaller ways: a failed call whose tool had started counts as having run, whatever its error's code, so a resume answers it from the record and an approval after it gets `needs_changes` (`approval-after-effects`) in a run that cannot pause; `codecall:resume` keeps the run paused when the resumed run ends before any call (its script review failed or refused it) and answers with `paused`; and a resumed run no longer writes the log lines it wrote before the pause to the server's log again.
+
+**Before:**
+
+```typescript
+CodeCallPlugin.init({ runs: { storage: { type: 'redis', redis: { url } } } }); // every instance reads every record
+```
+
+**After:**
+
+```typescript
+CodeCallPlugin.init({ runs: { storage: { type: 'redis', redis: { url } }, maxRecordsPerOwner: 500 } }); // and MCP_CODECALL_SECRET, the same on every instance
+```
+
+**Codemod available:** no

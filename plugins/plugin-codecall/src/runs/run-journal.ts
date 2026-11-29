@@ -3,6 +3,7 @@ import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 import { TOOL_CALL_ERROR_CODES } from '../errors';
 import { keptValueCallOf } from '../kept-values/kept-value-script';
 import { toPlainJson } from '../utils/plain-json';
+import { hasReachedTool } from './call-stage';
 import type {
   CodeCallCallDecision,
   CodeCallCallPhase,
@@ -67,10 +68,11 @@ function scriptErrorOf(error: unknown): CodeCallScriptError {
   };
 }
 
-/** The phase of a failed call, from the code of the error CodeCall's tool handler threw. */
+/** A failed call's phase: `execute` once the call flow entered its tool, whatever its code says; else from its code. */
 function phaseOf(error: unknown): CodeCallCallPhase {
   const code = (error as { code?: unknown } | null | undefined)?.code;
-  return (typeof code === 'string' ? PHASE_BY_ERROR_CODE[code] : undefined) ?? 'execute';
+  const phase = (typeof code === 'string' ? PHASE_BY_ERROR_CODE[code] : undefined) ?? 'execute';
+  return hasReachedTool(error) && phase !== 'result' ? 'execute' : phase;
 }
 
 /** How a call recorded by {@link RunJournal.begin} ends. */
@@ -96,6 +98,8 @@ export interface RunJournalOptions {
   keepResults?: boolean;
   /** The replay of the run: what it answers from the run it replays, and the clock and random values it records. */
   replay?: RunReplay;
+  /** The most bytes of results and errors `keepResults` keeps; past it they are dropped, and the run cannot pause. */
+  maxResultBytes?: number;
   /** Keep each call's arguments and result beside its entry, never in it (`trace.values`). */
   keepValues?: boolean;
   observer?: RunJournalObserver;
@@ -109,6 +113,8 @@ export class RunJournal {
   private readonly mootPositions = new Set<number>();
   private readonly changeWaiters = new Set<() => void>();
   private closed = false;
+  private keptResultBytes = 0;
+  private resultsDropped = false;
   /** The answers that stop the run, held while its other calls settle (see {@link RunStops}). */
   readonly stops: RunStops;
 
@@ -148,7 +154,7 @@ export class RunJournal {
         const snapshot = toPlainJson(result);
         entry.outcome = 'success';
         entry.resultBytes = jsonBytes(snapshot);
-        if (this.options.keepResults) entry.result = snapshot;
+        if (this.keepsResult(entry.resultBytes)) entry.result = snapshot;
         const values = this.values.get(entry);
         if (values) values.result = snapshot;
         this.ended(entry);
@@ -157,15 +163,21 @@ export class RunJournal {
         if (!this.settle(entry)) return;
         entry.outcome = 'failure';
         entry.phase = phaseOf(error);
-        if (this.options.keepResults) entry.error = scriptErrorOf(error);
+        const scriptError = scriptErrorOf(error);
+        if (this.keepsResult(jsonBytes(scriptError))) entry.error = scriptError;
         this.ended(entry);
       },
     };
   }
 
+  /** Whether the journal keeps what replaying its run needs: the runtime records its reads, and its results fit. */
+  get replayable(): boolean {
+    return !this.resultsDropped && this.options.replay?.recordsReads === true;
+  }
+
   /** Whether the run can hold an answer that stops it while its other calls settle: only a run that can pause. */
   get holdsStops(): boolean {
-    return !this.closed && this.options.replay?.recordsReads === true;
+    return !this.closed && this.replayable;
   }
 
   /**
@@ -206,8 +218,9 @@ export class RunJournal {
       outcome: 'failure',
       phase: 'review',
       durationMs: 0,
-      ...(this.options.keepResults && { decision: toPlainJson<CodeCallCallDecision>(decision) }),
     });
+    const kept = toPlainJson<CodeCallCallDecision>(decision);
+    if (this.keepsResult(jsonBytes(kept))) entry.decision = kept;
     this.options.observer?.callStarted(entry);
     this.ended(entry);
   }
@@ -232,6 +245,21 @@ export class RunJournal {
     this.stops.close();
     this.notify();
     return this.entries;
+  }
+
+  /** Whether a result, error or decision of `bytes` is kept: while `keepResults` is on and the kept ones fit. */
+  private keepsResult(bytes: number): boolean {
+    if (!this.options.keepResults || this.resultsDropped) return false;
+    this.keptResultBytes += bytes;
+    const { maxResultBytes } = this.options;
+    if (maxResultBytes === undefined || this.keptResultBytes <= maxResultBytes) return true;
+    this.resultsDropped = true;
+    for (const entry of this.entries) {
+      delete entry.result;
+      delete entry.error;
+      delete entry.decision;
+    }
+    return false;
   }
 
   /** Adds an entry in position order: calls reach the tool handler out of order when a review hook answers late. */
