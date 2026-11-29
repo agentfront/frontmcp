@@ -223,9 +223,10 @@ export interface ReplaceableDirectorySync {
  */
 export function findReplaceableDirectorySync(start: string): ReplaceableDirectorySync | undefined {
   const fs = getFs();
-  const { dirname } = require('path') as typeof import('path');
+  const { dirname, resolve } = require('path') as typeof import('path');
   const isOtherUser = (uid: number): boolean => uid !== 0 && uid !== process.getuid?.();
-  for (let directory = start; ; directory = dirname(directory)) {
+  // Absolute first: the dirname of a relative path stops at '.', short of the folders above it
+  for (let directory = resolve(start); ; directory = dirname(directory)) {
     const link = fs.lstatSync(directory);
     if (link.isSymbolicLink() && isOtherUser(link.uid)) return { directory, mode: link.mode, ownerUid: link.uid };
     const { mode, uid } = fs.statSync(directory);
