@@ -1,4 +1,11 @@
-import { detectPrincipal, isAuthPrincipal, resolvePrincipal, tokenSubject, type AuthPrincipal } from '../principal';
+import {
+  detectPrincipal,
+  detectPrincipalForMode,
+  isAuthPrincipal,
+  resolvePrincipal,
+  tokenSubject,
+  type AuthPrincipal,
+} from '../principal';
 
 describe('detectPrincipal', () => {
   it('names a person: a subject that is not its client, with when they signed in', () => {
@@ -17,7 +24,7 @@ describe('detectPrincipal', () => {
     expect(detectPrincipal({ sub: 'user-42', iat: 1_800_000_000 })).toEqual({ kind: 'person', sub: 'user-42' });
   });
 
-  it('reports no sign-in time for an auth_time later than the token was issued', () => {
+  it('reports no sign-in time for an auth_time over 60 seconds after the token was issued', () => {
     const issued = 1_700_000_000;
 
     expect(detectPrincipal({ sub: 'user-42', auth_time: issued + 30, iat: issued }).authTime).toBe(issued + 30);
@@ -75,6 +82,21 @@ describe('detectPrincipal', () => {
       kind: 'person',
       sub: 'user-42',
     });
+  });
+});
+
+describe('detectPrincipalForMode', () => {
+  it('reads a static key caller as a machine, with the details its claims give', () => {
+    expect(detectPrincipalForMode({ sub: 'static:desk', client_id: 'desk' }, 'static')).toEqual({
+      kind: 'machine',
+      sub: 'static:desk',
+      clientId: 'desk',
+    });
+  });
+
+  it('detects the principal of every other mode from its claims', () => {
+    expect(detectPrincipalForMode({ sub: 'anon:42' }, 'public').kind).toBe('anonymous');
+    expect(detectPrincipalForMode({ sub: 'user-42', email: 'ada@example.com' }, 'transparent').kind).toBe('person');
   });
 });
 

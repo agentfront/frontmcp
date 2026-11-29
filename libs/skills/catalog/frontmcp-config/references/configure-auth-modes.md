@@ -82,7 +82,7 @@ Every request carries the principal its token speaks for: `this.auth.principal` 
 | `kind`      | `'person'` (someone signed in), `'machine'` (a client acting for itself) or `'anonymous'` (no one, or the `principal` resolver failed) |
 | `sub`       | The token's subject: `sub`, else, for a client's own token, `client_id` or `azp`                                                       |
 | `clientId`  | The OAuth client the token was issued to: `client_id`, else `azp`, else `cid`                                                          |
-| `authTime`  | When the person signed in, in epoch seconds: the token's `auth_time`; undefined without one or when it is after `iat`                  |
+| `authTime`  | When the person signed in, in epoch seconds: the token's `auth_time`; undefined without one or when it is over 60 seconds after `iat`  |
 | `grantType` | The grant the token names (`gty`), `client_credentials` for Auth0's `client-credentials`                                               |
 
 A token is a machine's when it names the client-credentials grant (`gty`), when Microsoft Entra marks it an app token (`idtyp: 'app'`), or when its subject is its client (`sub` equal to `client_id`, `azp`, `cid` or `appid`, as RFC 9068 §2.2 has it, and as it is for a client's own token without `sub`); else a person's. A static key caller (`mode: 'static'`) is a machine. The claims `auth_time`, `azp` and `client_id` are typed on the request's user (`UserClaim`) too; a value of the wrong type is dropped. `authTime` is never the token's `iat`, which moves with every refresh: a check that wants a recent sign-in treats a missing `authTime` as not recent.

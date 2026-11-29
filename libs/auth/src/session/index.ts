@@ -249,6 +249,7 @@ export {
   isSessionSecretConfigured,
   TinyTtlCache,
   detectPrincipal,
+  detectPrincipalForMode,
   isAuthPrincipal,
   resolvePrincipal,
 } from './utils';
