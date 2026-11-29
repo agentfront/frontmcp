@@ -218,6 +218,36 @@ describe('CachePlugin', () => {
         expect(Redis).toHaveBeenNthCalledWith(2, expect.objectContaining({ tls: undefined, keyPrefix: 'mcp:' }));
       });
 
+      it("puts the server's key prefix on every key when the server's redis is a client", async () => {
+        const stored = new Map<string, string>();
+        const client = {
+          status: 'ready',
+          get: jest.fn(async (key: string) => stored.get(key) ?? null),
+          set: jest.fn(async (key: string, value: string) => void stored.set(key, value)),
+          del: jest.fn(async (key: string) => Number(stored.delete(key))),
+          exists: jest.fn(async (key: string) => Number(stored.has(key))),
+          quit: jest.fn(),
+          on: jest.fn(),
+          duplicate: jest.fn(),
+        };
+        const provider = CachePlugin.dynamicProviders({ type: 'global-store' })[0] as FactoryProvider;
+        const billing = provider.useFactory({
+          redis: { provider: 'redis', client, keyPrefix: 'billing:' },
+        }) as CacheRedisProvider;
+        const support = provider.useFactory({
+          redis: { provider: 'redis', client, keyPrefix: 'support:' },
+        }) as CacheRedisProvider;
+
+        await billing.setValue('entry', { total: 1 });
+
+        expect([...stored.keys()]).toEqual(['billing:entry']);
+        await expect(billing.getValue('entry')).resolves.toEqual({ total: 1 });
+        await expect(support.getValue('entry')).resolves.toBeUndefined();
+        await expect(support.exists('entry')).resolves.toBe(false);
+        await billing.delete('entry');
+        expect(stored.size).toBe(0);
+      });
+
       it('should create Redis provider for legacy config without provider field', () => {
         const providers = CachePlugin.dynamicProviders({ type: 'global-store' });
         const provider = providers[0] as FactoryProvider;

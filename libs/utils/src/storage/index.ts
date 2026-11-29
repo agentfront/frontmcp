@@ -147,7 +147,14 @@ export type {
 } from './adapters';
 
 // Utilities (for advanced use)
-export { createGlobMatcher, globToRegex, matchesPattern, validatePattern, escapeGlob } from './utils/pattern';
+export {
+  createGlobMatcher,
+  globToRegex,
+  matchesPattern,
+  validatePattern,
+  assertValidPattern,
+  escapeGlob,
+} from './utils/pattern';
 export {
   MAX_TTL_SECONDS,
   validateTTL,

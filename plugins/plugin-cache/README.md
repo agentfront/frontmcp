@@ -88,6 +88,7 @@ subject, so one user never gets another user's cached answer.
 | `bypassHeader`  | `'x-frontmcp-disable-cache'` | A request header that skips the cache for that call when its value is `true` or `1`. It must start with `x-frontmcp-`, or `init()` throws a `CachePluginConfigurationError`.                 |
 | `config`        |                              | With `type: 'redis'`: `{ host, port, password?, db?, tls?, keyPrefix?, cluster? }`. `cluster: true` makes the host a Redis Cluster endpoint.                                                 |
 | `client`        |                              | With `type: 'redis-client'`: a client you created: ioredis `Redis` or `Cluster`, or a node-redis client or cluster. The plugin never closes it.                                              |
+| `keyPrefix`     |                              | With `type: 'redis-client'`: put on every cache key, so servers that share one Redis keep their entries apart. `'global-store'` takes the server's `redis.keyPrefix` in every form.          |
 
 ## Stores
 

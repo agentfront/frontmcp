@@ -48,7 +48,15 @@ const commonOptionsSchema = z.object({
 
 /** A seed node: `{ host, port }`, `'host:port'`, or a `redis://` / `rediss://` URL. */
 const redisClusterNodeSchema = z.union([
-  z.string().trim().min(1),
+  z
+    .string()
+    .trim()
+    .min(1)
+    .refine((node) => seedNodeAddress(node) !== undefined, {
+      message:
+        'redis.cluster.nodes: a seed is neither host:port nor a usable redis:// URL ' +
+        '(percent-encode a password that holds #, ? or @)',
+    }),
   z.object({
     host: z.string().trim().min(1),
     port: z.number().int().positive().max(65535).optional(),
@@ -334,6 +342,10 @@ export const redisClusterNodesSchema = z
     }
     const [first] = val.cluster.nodes;
     const seed = typeof first === 'string' ? seedNodeAddress(first) : { host: first.host, port: first.port ?? 6379 };
+    if (!seed) {
+      ctx.addIssue({ code: 'custom', message: 'redis.cluster.nodes[0] names no host', path: ['cluster', 'nodes', 0] });
+      return NEVER;
+    }
     return {
       provider: 'redis' as const,
       host: seed.host,
@@ -348,12 +360,15 @@ export const redisClusterNodesSchema = z
     };
   });
 
-/** The host and port a seed-node string names (`host:port`, `[ipv6]:port`, or a URL). */
-function seedNodeAddress(node: string): { host: string; port: number } {
-  const parsed = parseRedisUrl(node);
-  if (typeof parsed !== 'string') return { host: parsed.host, port: parsed.port };
+/** The host and port a seed-node string names (`host:port`, `[ipv6]:port`, or a URL), or undefined when it names none. */
+function seedNodeAddress(node: string): { host: string; port: number } | undefined {
+  if (/^rediss?:\/\//i.test(node)) {
+    const connection = mergeRedisUrlFields(node, {})?.connection;
+    return connection?.host ? { host: connection.host, port: connection.port ?? 6379 } : undefined;
+  }
   const match = /^(?:\[([^\]]+)\]|([^:[\]]+))(?::(\d+))?$/.exec(node.trim());
-  return { host: match?.[1] ?? match?.[2] ?? node, port: match?.[3] ? Number(match[3]) : 6379 };
+  const host = match?.[1] ?? match?.[2];
+  return host ? { host, port: match?.[3] ? Number(match[3]) : 6379 } : undefined;
 }
 
 /**
@@ -398,8 +413,15 @@ function lacksHostAndUrl(input: unknown): boolean {
   return host === undefined && url === undefined && (provider === undefined || provider === 'redis');
 }
 
-/** The fields the branches refuse with a message of their own: `url`, and `db` beside a cluster. */
+/** The fields the branches refuse with a message of their own: `url`, `db` beside a cluster, and a cluster's seeds. */
 const OWN_MESSAGE_FIELDS = new Set<PropertyKey>(['url', 'db']);
+
+/** Whether a branch's issue is one with a message of its own. */
+function hasOwnMessage(entry: { code?: string; path?: ReadonlyArray<PropertyKey> }): boolean {
+  if (entry.code !== 'custom') return false;
+  const [field, child] = entry.path ?? [];
+  return OWN_MESSAGE_FIELDS.has(field ?? '') || (field === 'cluster' && child === 'nodes');
+}
 
 /**
  * A union reports "Invalid input" when no branch matches, burying the reason a
@@ -418,7 +440,7 @@ function redisUnionError(issue: UnionIssueLike): string | undefined {
     if (problem) return problem;
   }
   for (const branch of issue.errors ?? []) {
-    const own = branch.find((entry) => entry.code === 'custom' && OWN_MESSAGE_FIELDS.has(entry.path?.[0] ?? ''));
+    const own = branch.find(hasOwnMessage);
     if (own?.message) return own.message;
   }
   if (lacksHostAndUrl(issue.input) && input['cluster'] !== undefined && input['client'] === undefined) {

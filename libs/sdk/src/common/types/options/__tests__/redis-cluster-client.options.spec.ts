@@ -102,6 +102,19 @@ describe('redis: cluster', () => {
     ]);
   });
 
+  it('refuses a seed that is neither host:port nor a usable redis:// URL, without quoting it', () => {
+    const unusable = ['rediss://:S3cret#1@seed:6379', ':S3cret@seed:6379', 'redis://:S3cret@seed:99999'];
+    for (const seed of unusable) {
+      const messages = messagesOf({ cluster: { nodes: [seed] } }).join('\n');
+      expect(messages).toContain('redis.cluster.nodes: a seed is neither host:port nor a usable redis:// URL');
+      expect(messages).not.toContain('S3cret');
+    }
+    expect(parse({ cluster: { nodes: ['redis://app-user:pw@seed:7000'] } })).toMatchObject({
+      host: 'seed',
+      port: 7000,
+    });
+  });
+
   it('says what is missing for cluster: true alone', () => {
     expect(messagesOf({ cluster: true })).toEqual([
       'redis.cluster needs a node to start from: set host (or url), or cluster.nodes',

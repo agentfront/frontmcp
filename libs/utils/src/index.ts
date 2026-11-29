@@ -450,6 +450,7 @@ export {
   globToRegex,
   matchesPattern,
   validatePattern,
+  assertValidPattern,
   escapeGlob,
   MAX_TTL_SECONDS,
   validateTTL,

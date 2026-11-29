@@ -7,6 +7,7 @@
  * runs it on every master. No key is renamed: the same keys work on a single node and a cluster.
  */
 import { StorageOperationError } from '../errors';
+import { assertValidPattern, escapeGlob } from '../utils/pattern';
 import type { FrontMcpRedisClient } from './types';
 
 /** What the cluster checks read: the `isCluster` flag and the nodes. */
@@ -48,13 +49,32 @@ async function scanNode(node: RedisScanClient, pattern: string, count: number): 
 }
 
 /**
+ * The `keyPrefix` an ioredis client puts on the keys of its commands, or ''. ioredis leaves SCAN patterns and the
+ * key names SCAN returns as they are, so a scan adds the prefix to its pattern and takes it off what it finds.
+ */
+export function redisClientKeyPrefix(client: object): string {
+  const keyPrefix = (client as { options?: { keyPrefix?: unknown } }).options?.keyPrefix;
+  return typeof keyPrefix === 'string' ? keyPrefix : '';
+}
+
+/**
  * The keys matching `pattern`, by SCAN: on a single node, the loop FrontMCP always ran; on a
  * cluster, the same loop on every master, with a key reported twice (a slot moving mid-scan) once.
+ * The keys are named as the client's commands name them: a client with a `keyPrefix` lists the
+ * keys under its prefix, without it.
+ *
+ * @throws StoragePatternError if the pattern is over 500 characters or has more than 20 wildcards
  */
 export async function scanRedisKeys(client: RedisScanClient, pattern: string, count = 100): Promise<string[]> {
-  if (!isRedisClusterClient(client)) return scanNode(client, pattern, count);
-  const perMaster = await Promise.all((await redisMasterNodes(client)).map((node) => scanNode(node, pattern, count)));
-  return [...new Set(perMaster.flat())];
+  assertValidPattern(pattern);
+  const keyPrefix = redisClientKeyPrefix(client);
+  const match = escapeGlob(keyPrefix) + pattern;
+  const found = isRedisClusterClient(client)
+    ? (await Promise.all((await redisMasterNodes(client)).map((node) => scanNode(node, match, count)))).flat()
+    : await scanNode(client, match, count);
+  const keys = new Set<string>();
+  for (const key of found) if (key.startsWith(keyPrefix)) keys.add(key.slice(keyPrefix.length));
+  return [...keys];
 }
 
 /**

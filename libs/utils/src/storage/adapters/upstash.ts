@@ -8,6 +8,7 @@
 import { StorageConfigError, StorageConnectionError } from '../errors';
 import type { MessageHandler, SetOptions, Unsubscribe, UpstashAdapterOptions } from '../types';
 import { COMPARE_AND_DELETE_SCRIPT, COMPARE_AND_EXPIRE_SCRIPT, EXTEND_TTL_SCRIPT } from '../utils/compare-and-delete';
+import { assertValidPattern } from '../utils/pattern';
 import { validateTTL } from '../utils/ttl';
 import { BaseStorageAdapter } from './base';
 
@@ -293,6 +294,7 @@ export class UpstashStorageAdapter extends BaseStorageAdapter {
   async keys(pattern = '*'): Promise<string[]> {
     const client = this.getConnectedClient();
     const prefixedPattern = this.prefixKey(pattern);
+    assertValidPattern(prefixedPattern);
     const result: string[] = [];
     let cursor = 0;
 
