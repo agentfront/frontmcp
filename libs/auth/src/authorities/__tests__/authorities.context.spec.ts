@@ -262,6 +262,16 @@ describe('AuthoritiesContextBuilder', () => {
       expect(ctx.user.principal).toBe('machine');
     });
 
+    it('is anonymous when session verification resolved an anonymous principal, so a people-only rule denies', () => {
+      const ctx = builder.build({
+        user: { sub: 'guest-7', azp: 'desk-app' },
+        extra: { principal: { kind: 'anonymous', sub: 'guest-7' } },
+      });
+
+      expect(ctx.user.principal).toBe('anonymous');
+      expect(evaluateAbac(peopleOnly, ctx).granted).toBe(false);
+    });
+
     it('follows the subject claimsMapping.userId resolves, and keeps an anonymous subject anonymous', () => {
       const mapped = new AuthoritiesContextBuilder({ claimsMapping: { userId: 'uid' } });
       const person = mapped.build({ user: { uid: 'user-1' } });

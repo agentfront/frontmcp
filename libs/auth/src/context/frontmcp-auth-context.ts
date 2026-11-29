@@ -99,13 +99,13 @@ export interface FrontMcpAuthContext extends ExtendFrontMcpAuthContext {
 
   /**
    * Who the token speaks for: `kind` is `'person'` (someone signed in), `'machine'` (a client acting for itself, such
-   * as a client-credentials token) or `'anonymous'`, with the token's subject, its client, when the caller
-   * authenticated, and its grant type when the token says. The server's `auth.principal` resolver decides it where
-   * one is set.
+   * as a client-credentials token) or `'anonymous'`, with the token's subject, its client, when the person signed
+   * in (`auth_time`), and its grant type when the token says. The server's `auth.principal` resolver decides it where
+   * one is set; when that resolver fails, the kind is `'anonymous'`.
    */
   readonly principal: AuthPrincipal;
 
-  /** Authentication mode (e.g., 'public', 'transparent', 'orchestrated') */
+  /** Authentication mode (e.g., 'public', 'transparent', 'orchestrated'); `'public'` for an anonymous caller */
   readonly mode: string;
 
   /** Session identifier (empty string if no session) */

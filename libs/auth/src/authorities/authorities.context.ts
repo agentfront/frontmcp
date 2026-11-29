@@ -110,8 +110,9 @@ export function signedInSubject(rawSub: unknown, mappedSub?: unknown): string | 
 
 /**
  * The kind of principal a request speaks for, given its signed-in `subject` (the one `claimsMapping.userId` resolves,
- * else its own `sub`): `'anonymous'` without one; else the kind session verification resolved (`extra.principal`),
- * else the kind its claims name, with `subject` as the subject when the claims carry no usable one.
+ * else its own `sub`): `'anonymous'` without one; else the kind session verification resolved (`extra.principal`,
+ * `'anonymous'` included), else the kind its claims name, with `subject` as the subject when the claims carry no
+ * usable one.
  */
 export function principalKindOf(
   authInfo: Partial<AuthInfoLike> | undefined,
@@ -120,7 +121,7 @@ export function principalKindOf(
 ): PrincipalKind {
   if (subject === undefined) return 'anonymous';
   const given = authInfo?.extra?.['principal'];
-  if (isAuthPrincipal(given) && given.kind !== 'anonymous') return given.kind;
+  if (isAuthPrincipal(given)) return given.kind;
   const detected = detectPrincipal(claims);
   return detected.kind !== 'anonymous' ? detected.kind : detectPrincipal({ ...claims, sub: subject }).kind;
 }

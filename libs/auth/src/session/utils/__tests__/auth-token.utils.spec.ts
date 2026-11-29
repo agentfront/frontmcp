@@ -82,11 +82,23 @@ describe('auth-token.utils', () => {
   // deriveTypedUser
   // ------------------------------------------
   describe('deriveTypedUser', () => {
-    it('takes the subject of a token without sub from client_id, then azp (RFC 9068 §2.2, #766)', () => {
+    it("takes the subject of a client's own token without sub from client_id, then azp (RFC 9068 §2.2, #766)", () => {
       expect(deriveTypedUser({ client_id: 'billing-service', azp: 'other' }).sub).toBe('billing-service');
       expect(deriveTypedUser({ azp: 'billing-service' }).sub).toBe('billing-service');
+      expect(deriveTypedUser({ client_id: 'svc', gty: 'client-credentials', email: 'ops@x.io' }).sub).toBe('svc');
       expect(deriveTypedUser({ sub: 'user-1', client_id: 'billing-service' }).sub).toBe('user-1');
       expect(deriveTypedUser({}).sub).toBe('');
+    });
+
+    it("gives a person's token without sub no subject, rather than its client's", () => {
+      const tokens = [
+        { azp: 'desk-app', sid: 'session-ada' },
+        { client_id: 'desk-app', email: 'ada@example.com' },
+        { azp: 'desk-app', preferred_username: 'ada', auth_time: 1_700_000_000 },
+        { sub: 1001, client_id: 'desk-app', email: 'ada@example.com' },
+      ];
+
+      expect(tokens.map((claims) => deriveTypedUser(claims).sub)).toEqual(['', '', '', '']);
     });
 
     it('types auth_time, azp and client_id, and drops a value of the wrong type', () => {

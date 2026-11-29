@@ -64,8 +64,8 @@ function toStringArray(value: unknown): readonly string[] {
 
 /**
  * The principal of a request with signed-in `subject` (undefined for an anonymous caller, who is always
- * `'anonymous'`): the one session verification resolved (`extra.principal`), else the one the claims name, with
- * `subject` as the subject when the claims carry no usable one.
+ * `'anonymous'`): the one session verification resolved (`extra.principal`, `'anonymous'` included), else the one
+ * the claims name, with `subject` as the subject when the claims carry no usable one.
  */
 function principalOf(
   source: AuthContextSourceInfo,
@@ -77,7 +77,8 @@ function principalOf(
   if (subject === undefined) {
     return Object.freeze(found.kind === 'anonymous' ? found : { ...found, kind: 'anonymous' });
   }
-  return Object.freeze(found.kind !== 'anonymous' ? found : detectPrincipal({ ...rawClaims, sub: subject }));
+  if (found === given || found.kind !== 'anonymous') return Object.freeze(found);
+  return Object.freeze(detectPrincipal({ ...rawClaims, sub: subject }));
 }
 
 /**
@@ -124,15 +125,15 @@ export class FrontMcpAuthContextImpl implements FrontMcpAuthContext {
     // -- Principal: the one the request was verified with, else the one the claims name ----------
     this.principal = principalOf(source, this.buildRawClaims(source), signedInSub);
 
-    // -- Mode ----------------------------------------------------------
+    // -- Mode: never 'authenticated' for a caller no one signed in as ----
     const extraAuth = source.extra?.['authorization'] as Record<string, unknown> | undefined;
-    this.mode = String(
-      source.extra?.['authMode'] ??
-        extraAuth?.['mode'] ??
-        (source.extra?.['isPublic'] === true || (rawUser as Record<string, unknown>)['anonymous'] === true
-          ? 'public'
-          : 'authenticated'),
-    );
+    const declaredMode = source.extra?.['authMode'] ?? extraAuth?.['mode'];
+    const publicCaller =
+      this.isAnonymous ||
+      source.extra?.['isPublic'] === true ||
+      (rawUser as Record<string, unknown>)['anonymous'] === true;
+    const mode = String(declaredMode ?? (publicCaller ? 'public' : 'authenticated'));
+    this.mode = this.isAnonymous && mode === 'authenticated' ? 'public' : mode;
 
     // -- Session ID ----------------------------------------------------
     this.sessionId = typeof source.sessionId === 'string' ? source.sessionId : '';
