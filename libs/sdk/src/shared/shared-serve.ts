@@ -69,8 +69,21 @@ export function freeLoopbackPort(): Promise<number> {
 }
 
 /**
- * What a shared server keeps of the config's `http`: its MCP path, its routes, how people sign in to its pages, its body
- * limits and its headers. Where it listens, its CORS and its Host and Origin checks are the shared server's own.
+ * People auth of a shared server: its sessions stay in its own memory, so a cookie it set is worth nothing to the next
+ * server of the key or to the server a session runs itself, and it prints no sign-in token, since its stderr is a
+ * session's pipe or nothing.
+ */
+function sharedPeopleAuth(auth: HttpOptionsInput['auth']): HttpOptionsInput['auth'] {
+  const people = auth?.people;
+  if (people === 'loopback-token') return { ...auth, people: { mode: people, store: false, startupToken: 'off' } };
+  if (typeof people !== 'object' || people === null) return auth;
+  return { ...auth, people: { ...people, store: false, startupToken: 'off' } };
+}
+
+/**
+ * What a shared server keeps of the config's `http`: its MCP path, its routes, how people sign in to its pages (see
+ * {@link sharedPeopleAuth}), its body limits and its headers. Where it listens, its CORS and its Host and Origin checks
+ * are the shared server's own.
  */
 export function keptHttpOptions(http: HttpOptionsInput | undefined): HttpOptionsInput {
   if (!http) return {};
@@ -78,7 +91,7 @@ export function keptHttpOptions(http: HttpOptionsInput | undefined): HttpOptions
   const kept: HttpOptionsInput = {
     entryPath,
     routes,
-    auth,
+    auth: sharedPeopleAuth(auth),
     bodyLimit,
     urlencodedLimit,
     securityHeaders,

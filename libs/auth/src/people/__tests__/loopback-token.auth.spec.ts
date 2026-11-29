@@ -20,6 +20,7 @@ const DEFAULTS: PeopleAuthOptions = {
   maxFailedAttempts: 5,
   lockoutMs: 60_000,
   cookiePath: '/',
+  startupToken: 'terminal',
 };
 
 function signedIn(auth: LoopbackTokenAuth, client = 'client-a'): string {
@@ -49,7 +50,15 @@ describe('peopleAuthOptionsSchema', () => {
     });
   });
 
+  it.each(['stderr', 'off'] as const)('keeps startupToken %s', (startupToken) => {
+    expect(peopleAuthOptionsSchema().parse({ mode: 'loopback-token', startupToken })).toEqual({
+      ...DEFAULTS,
+      startupToken,
+    });
+  });
+
   it.each([
+    ['a startupToken that is not terminal, stderr or off', { mode: 'loopback-token', startupToken: 'log' }],
     ['a store that is not false', { mode: 'loopback-token', store: true }],
     ['an unknown mode', 'oidc'],
     ['an unknown setting', { mode: 'loopback-token', ttl: 5 }],

@@ -9,6 +9,6 @@ const port = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65
   info: { name: 'Demo E2E Web Host', version: '0.1.0' },
   apps: [BoardApp],
   logging: { level: LogLevel.Warn, enableConsole: true },
-  http: { port, auth: { people: 'loopback-token' } },
+  http: { port, auth: { people: { mode: 'loopback-token', startupToken: 'stderr' } } },
 })
 export default class Server {}

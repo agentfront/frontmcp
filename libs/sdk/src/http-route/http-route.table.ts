@@ -1,4 +1,9 @@
-import { LoopbackTokenAuth, peopleAuthOptionsSchema, type AuthoritiesMetadata } from '@frontmcp/auth';
+import {
+  LoopbackTokenAuth,
+  peopleAuthOptionsSchema,
+  type AuthoritiesMetadata,
+  type PeopleStartupToken,
+} from '@frontmcp/auth';
 import { ProviderScope } from '@frontmcp/di';
 import type { SqliteAdapterOptions } from '@frontmcp/utils';
 
@@ -95,7 +100,19 @@ export class HttpRouteTable {
 /** Per server, the people auth its first scope makes; its other scopes wait for that one. */
 const peopleAuthByServer = new WeakMap<object, Promise<LoopbackTokenAuth>>();
 
-function printSignInToken(token: string): void {
+function stderrIsTerminal(): boolean {
+  return typeof process !== 'undefined' && process.stderr?.isTTY === true;
+}
+
+/** Print the sign-in token on stderr, as `startupToken` says: by default only while stderr is a terminal. */
+function printSignInToken(token: string, startupToken: PeopleStartupToken | undefined, logger: Scope['logger']): void {
+  if (startupToken === 'off') return;
+  if (startupToken !== 'stderr' && !stderrIsTerminal()) {
+    logger.info(
+      "The people sign-in token is not printed, since stderr is not a terminal: make sign-in codes with createCode(), or set http.auth.people.startupToken: 'stderr'",
+    );
+    return;
+  }
   const message =
     `[frontmcp] people sign-in token: ${token}\n` +
     '[frontmcp] It is shown only once. Exchange it for a one-time sign-in link: ' +
@@ -131,7 +148,7 @@ async function createPeopleAuth(
     });
   }
   const token = auth.takeToken();
-  if (token) printSignInToken(token);
+  if (token) printSignInToken(token, parsed.data.startupToken, logger);
   return auth;
 }
 

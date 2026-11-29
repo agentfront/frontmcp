@@ -20,13 +20,22 @@ export interface LoopbackTokenPeopleAuthOptions {
    * sessions are kept in the server's `redis`, else its `sqlite`, else a Redis or SQLite `auth.tokenStorage`.
    */
   store?: false;
+  /**
+   * Where the sign-in token goes at startup: `'terminal'` prints it on stderr only while stderr is a terminal, since a
+   * log or the pipe of an MCP client would hand it to its reader; `'stderr'` prints it anyway; `'off'` never prints it,
+   * and sign-in codes come from `createCode()` only. @default 'terminal'
+   */
+  startupToken?: PeopleStartupToken;
 }
+
+/** `http.auth.people.startupToken`. */
+export type PeopleStartupToken = 'terminal' | 'stderr' | 'off';
 
 /** `http.auth.people`: `'loopback-token'`, or the same mode with its settings. */
 export type PeopleAuthOption = 'loopback-token' | LoopbackTokenPeopleAuthOptions;
 
-export type PeopleAuthOptions = Required<Omit<LoopbackTokenPeopleAuthOptions, 'store'>> &
-  Pick<LoopbackTokenPeopleAuthOptions, 'store'>;
+export type PeopleAuthOptions = Required<Omit<LoopbackTokenPeopleAuthOptions, 'store' | 'startupToken'>> &
+  Pick<LoopbackTokenPeopleAuthOptions, 'store' | 'startupToken'>;
 
 function milliseconds(field: string) {
   return z
@@ -51,6 +60,9 @@ function createPeopleAuthOptionsSchema() {
       lockoutMs: milliseconds('lockoutMs').optional(),
       cookiePath: z.string().startsWith('/', 'cookiePath must start with "/"').optional(),
       store: z.literal(false, { message: 'store must be false, or left out to use the server store' }).optional(),
+      startupToken: z
+        .enum(['terminal', 'stderr', 'off'], { message: "startupToken must be 'terminal', 'stderr' or 'off'" })
+        .optional(),
     })
     .strict();
 
@@ -68,6 +80,7 @@ function createPeopleAuthOptionsSchema() {
         lockoutMs: settings.lockoutMs ?? MINUTE_MS,
         cookiePath: settings.cookiePath ?? '/',
         ...(settings.store === false ? { store: false as const } : {}),
+        startupToken: settings.startupToken ?? 'terminal',
       };
     });
 }

@@ -225,8 +225,12 @@ app) serve one path, the first scope's serves it on every adapter.
 
 ## People Auth (`'loopback-token'`)
 
-1. **At startup** the server prints, once, to stderr: `[frontmcp] people sign-in token: <token>`. Nothing logs it
-   again, and nothing can read it back.
+1. **At startup** the server prints, once, to stderr: `[frontmcp] people sign-in token: <token>`, while stderr is a
+   terminal. Where stderr goes to a log, a container's output or the pipe of the MCP client that started the server,
+   the token is not printed (since 1.14; up to 1.13 it was printed whatever stderr was), since that reader would hold it:
+   the server logs `The people sign-in token is not printed, since stderr is not a terminal` instead, and tools make
+   the codes (step 2). `startupToken: 'stderr'` prints it anyway, `'off'` never. Nothing logs it again, and nothing can
+   read it back.
 2. **A one-time code.** A CLI or another local process trades the token for a code:
    `POST /_frontmcp/people/code` with `Authorization: Bearer <token>` answers
    `{ "code", "expiresAt", "loginPath": "/_frontmcp/people/login?code=…" }`. A tool in the server needs no token:
@@ -243,15 +247,16 @@ app) serve one path, the first scope's serves it on every adapter.
    `frontmcp_people=<session>; Path=/; Max-Age=<s>; HttpOnly; SameSite=Strict`, plus `Secure` over https, then goes to
    `next` (a path on this server; anything else goes to `/`).
 
-| `http.auth.people` field | Default            | Notes                                                                  |
-| ------------------------ | ------------------ | ---------------------------------------------------------------------- |
-| `mode`                   | `'loopback-token'` | The string `'loopback-token'` is the same with every default           |
-| `codeTtlMs`              | `60000`            | At most `600000`                                                       |
-| `sessionTtlMs`           | `43200000` (12 h)  |                                                                        |
-| `maxFailedAttempts`      | `5`                | Bad tokens or codes from one client before it is locked out            |
-| `lockoutMs`              | `60000`            | How long a lockout lasts, and how long a bad attempt counts            |
-| `cookiePath`             | `'/'`              | The cookie's `Path`; set it to the common prefix of your people routes |
-| `store`                  | the server's store | `false` keeps sessions in memory although the server has a store       |
+| `http.auth.people` field | Default            | Notes                                                                     |
+| ------------------------ | ------------------ | ------------------------------------------------------------------------- |
+| `mode`                   | `'loopback-token'` | The string `'loopback-token'` is the same with every default              |
+| `codeTtlMs`              | `60000`            | At most `600000`                                                          |
+| `sessionTtlMs`           | `43200000` (12 h)  |                                                                           |
+| `maxFailedAttempts`      | `5`                | Bad tokens or codes from one client before it is locked out               |
+| `lockoutMs`              | `60000`            | How long a lockout lasts, and how long a bad attempt counts               |
+| `cookiePath`             | `'/'`              | The cookie's `Path`; set it to the common prefix of your people routes    |
+| `store`                  | the server's store | `false` keeps sessions in memory although the server has a store          |
+| `startupToken`           | `'terminal'`       | `'stderr'` prints the token although stderr is no terminal; `'off'` never |
 
 An invalid value fails startup with `InvalidPeopleAuthOptionsError` (`http.auth.people: <problem>`).
 
@@ -270,7 +275,7 @@ An invalid value fails startup with `InvalidPeopleAuthOptionsError` (`http.auth.
   session, the process that signed it out refuses it at once and tries the removal again (when the cookie comes back,
   at the next sign-in, and at shutdown), but other processes, and that process after a restart, accept it until the
   removal succeeds or the session expires.
-- The token and the codes always live in memory: a restart prints a new token, and an unspent code stops working. All
+- The token and the codes always live in memory: a restart makes a new token, and an unspent code stops working. All
   the scopes of one server share one token and one set of sessions.
 - Cookies are not isolated by port: another server on `localhost` receives `frontmcp_people`, and two FrontMCP servers
   on `localhost` sign each other out unless their `cookiePath`s differ.

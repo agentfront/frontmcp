@@ -532,8 +532,9 @@ flow: the IP filter, a same-origin check on `POST`/`PUT`/`PATCH`/`DELETE`, and p
 ```typescript
 http: {
   port: 3000,
-  // A token printed once at startup buys one-time sign-in codes; a code posted from the server's own
-  // page buys an HttpOnly, SameSite=Strict cookie. Routes then need a signed-in person unless their `auth` is 'public'.
+  // A token printed once at startup (while stderr is a terminal) buys one-time sign-in codes; a code posted
+  // from the server's own page buys an HttpOnly, SameSite=Strict cookie. Routes then need a signed-in person
+  // unless their `auth` is 'public'.
   auth: { people: 'loopback-token' },
   // or: auth: { people: { mode: 'loopback-token', codeTtlMs: 30_000, sessionTtlMs: 3_600_000, cookiePath: '/app' } },
 }
@@ -541,6 +542,8 @@ http: {
 
 The sign-in routes are `POST /_frontmcp/people/code` (with `Authorization: Bearer <token>`), and
 `GET`/`POST /_frontmcp/people/login`. An invalid `http.auth.people` fails startup with `InvalidPeopleAuthOptionsError`.
+The token is printed only while stderr is a terminal (`startupToken: 'stderr'` prints it anyway, `'off'` never); tools
+make codes with `this.get(LoopbackTokenAuth).createCode()` either way.
 Sessions are kept in the server's `redis`, else its `sqlite`, else a Redis or SQLite `auth.tokenStorage`, so a
 restart signs no one out; without any of them (or with `store: false`) they live in memory, and startup warns unless
 `store: false` is set.
