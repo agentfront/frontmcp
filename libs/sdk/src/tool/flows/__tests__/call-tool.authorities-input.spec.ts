@@ -98,12 +98,7 @@ describe('authorities rules on input', () => {
   });
 
   it('answers arguments the schema refuses as invalid input when the rule allows what was sent', async () => {
-    const { message } = await rpc20260728(server.handler, 'tools/call', {
-      name: 'close_account',
-      arguments: { accountId: 'not-a-number' },
-    });
-
+    expect(await outcomeOf('close_account', { accountId: 'not-a-number' })).toBe('INVALID_INPUT');
     expect(received).toEqual([]);
-    expect(JSON.stringify(message)).not.toContain('AUTHORITY_DENIED');
   });
 });
