@@ -357,7 +357,7 @@ describe('OAuth Authorize Flow', () => {
 
         const newRetrieved = await store.getRefreshToken(newToken.token);
         expect(newRetrieved).not.toBeNull();
-        expect(newRetrieved?.previousToken).toBe(oldToken.token);
+        expect(newRetrieved?.familyId).toBe(oldToken.familyId);
       });
     });
 

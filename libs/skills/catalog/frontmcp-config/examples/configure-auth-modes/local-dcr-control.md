@@ -56,14 +56,18 @@ requests without it get `401 invalid_token`. Drop `allowedClientIds` too: with i
 `POST /oauth/register` refuses every registration (`400 access_denied`), since a minted
 `client_id` is never on it.
 
-`dcr.maxDynamicClients` (default `1000`) caps how many dynamically-registered clients
-are kept in memory: once the cap is reached, further DCR registrations are **rejected**
-(`503 temporarily_unavailable`) rather than evicting an existing client, so already-registered
-clients — including confidential ones — are preserved. Pre-registered `dcr.clients` never
-count toward it, and `0` disables dynamic registration entirely. This bounds memory growth
-from unauthenticated DCR (pair it with `initialAccessToken` for authenticated admission).
-With a Redis or SQLite `tokenStorage`, registered clients are kept there too, so a restart
-or another instance knows them; the cap counts the clients each process registered.
+`dcr.maxDynamicClients` (default `1000`) bounds the dynamically-registered clients. A
+process keeps at most this many in memory: once full, a registration no token was issued
+to for an hour makes way for a new one, and otherwise a new registration is **rejected**
+(`503 temporarily_unavailable`), so clients that signed in — including confidential ones —
+are preserved. Pre-registered `dcr.clients` never count toward it, and `0` disables dynamic
+registration entirely. With a Redis or SQLite `tokenStorage`, registered clients are kept
+there too, so a restart or another instance knows them: the instances on it accept at most
+`maxDynamicClients` registrations an hour between them, a registration no token was issued
+to is kept for an hour, and in memory the least recently used client makes way, read back
+from the storage when needed. Each registration is bounded as well: at most 10
+`redirect_uris` of 2048 characters, a 256-character `client_name` and a 1024-character
+`scope` (`400` beyond that). Pair it with `initialAccessToken` for authenticated admission.
 
 ## What This Demonstrates
 

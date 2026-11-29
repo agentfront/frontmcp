@@ -118,15 +118,17 @@ describe('StorageAuthorizationStore', () => {
       await expect(store.markCodeUsed(record.code)).rejects.toThrow('already redeemed');
     });
 
-    it('records the refresh token issued from a code marked used, and keeps the time to live', async () => {
+    it('records the family of the refresh token issued from a code marked used, and keeps the time to live', async () => {
       const record = makeCodeRecord();
       await store.storeAuthorizationCode(record);
+      const issued = makeRefreshRecord();
+      await store.storeRefreshToken(issued);
       await store.markCodeUsed(record.code);
-      await store.markCodeUsed(record.code, 'issued-refresh-token');
+      await store.markCodeUsed(record.code, issued.token);
 
       expect(await store.getAuthorizationCode(record.code)).toMatchObject({
         used: true,
-        issuedRefreshToken: 'issued-refresh-token',
+        refreshTokenFamilyId: issued.familyId,
       });
       const [key] = await adapter.keys('oauth:code:*');
       expect(await adapter.ttl(key)).toBeGreaterThan(0);
@@ -217,7 +219,7 @@ describe('StorageAuthorizationStore', () => {
       expect(await store.getRefreshToken(record.token)).toBeNull();
     });
 
-    it('rotates a refresh token, revoking the old and linking previousToken', async () => {
+    it('rotates a refresh token, revoking the old and keeping the new one in its family', async () => {
       const oldRecord = makeRefreshRecord();
       await store.storeRefreshToken(oldRecord);
 
@@ -226,7 +228,74 @@ describe('StorageAuthorizationStore', () => {
 
       expect(await store.getRefreshToken(oldRecord.token)).toBeNull();
       const rotated = await store.getRefreshToken(newRecord.token);
-      expect(rotated?.previousToken).toBe(oldRecord.token);
+      expect(rotated?.familyId).toBe(oldRecord.familyId);
+      expect(rotated?.previousToken).toBeUndefined();
+    });
+
+    it('refuses the token that replaced a rotated one once the rotated one is revoked', async () => {
+      const oldRecord = makeRefreshRecord();
+      await store.storeRefreshToken(oldRecord);
+      const newRecord = makeRefreshRecord();
+      await store.rotateRefreshToken(oldRecord.token, newRecord);
+
+      await store.revokeRefreshToken(oldRecord.token);
+
+      expect(await store.getRefreshToken(newRecord.token)).toBeNull();
+      await expect(store.rotateRefreshToken(newRecord.token, makeRefreshRecord())).rejects.toThrow('already rotated');
+    });
+
+    it('ends the family of a token presented after it was replaced, and not of one replaced while it was presented', async () => {
+      const oldRecord = makeRefreshRecord();
+      await store.storeRefreshToken(oldRecord);
+      const presentedBefore = Date.now() - 1;
+      const newRecord = makeRefreshRecord();
+      await store.rotateRefreshToken(oldRecord.token, newRecord);
+
+      await store.revokeReusedRefreshToken(oldRecord.token, presentedBefore);
+      expect(await store.getRefreshToken(newRecord.token)).not.toBeNull();
+
+      await store.revokeReusedRefreshToken(oldRecord.token, Date.now());
+      expect(await store.getRefreshToken(newRecord.token)).toBeNull();
+    });
+
+    it('leaves the family of a live or unknown token alone', async () => {
+      const live = makeRefreshRecord();
+      await store.storeRefreshToken(live);
+
+      await store.revokeReusedRefreshToken(live.token, Date.now());
+      await store.revokeReusedRefreshToken('unknown-token', Date.now());
+
+      expect(await store.getRefreshToken(live.token)).not.toBeNull();
+    });
+
+    it('refuses every token of a revoked family for a refresh token lifetime, and keeps other families', async () => {
+      const first = makeRefreshRecord();
+      const other = makeRefreshRecord();
+      await store.storeRefreshToken(first);
+      await store.storeRefreshToken(other);
+
+      await store.revokeRefreshTokenFamily(first.familyId ?? '');
+
+      expect(await store.getRefreshToken(first.token)).toBeNull();
+      expect(await store.getRefreshToken(other.token)).not.toBeNull();
+      expect(await adapter.ttl(`oauth:refresh-family:${first.familyId}`)).toBeGreaterThan(30 * 24 * 3600 - 10);
+    });
+
+    it('keeps no code or refresh token in a stored value, and reads each record back whole', async () => {
+      const code = makeCodeRecord();
+      const first = makeRefreshRecord();
+      const second = makeRefreshRecord();
+      await store.storeAuthorizationCode(code);
+      await store.storeRefreshToken(first);
+      await store.markCodeUsed(code.code);
+      await store.markCodeUsed(code.code, first.token);
+      await store.rotateRefreshToken(first.token, second);
+
+      const keys = await adapter.keys('*');
+      const stored = (await Promise.all(keys.map((key) => adapter.get(key)))).join('\n');
+      expect([code.code, first.token, second.token].filter((value) => stored.includes(value))).toEqual([]);
+      expect(await store.getAuthorizationCode(code.code)).toMatchObject({ code: code.code, used: true });
+      expect(await store.getRefreshToken(second.token)).toEqual(second);
     });
 
     it('lets only one of two concurrent rotations of a refresh token succeed', async () => {

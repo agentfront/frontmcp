@@ -101,6 +101,8 @@ export type MockRoute =
 export interface MockAPIServerOptions {
   /** Port to listen on (default: random available port) */
   port?: number;
+  /** Interface to listen on (default: `127.0.0.1`, this machine only) */
+  host?: string;
   /** Maximum request body size (default: 1MB) */
   maxBodyBytes?: number;
   /** Request body read timeout in ms (default: 10s) */
@@ -165,7 +167,7 @@ export class MockAPIServer {
         reject(err);
       });
 
-      server.listen(port, () => {
+      server.listen(port, this.options.host ?? '127.0.0.1', () => {
         const address = server.address();
         if (!address || typeof address === 'string') {
           reject(new Error('Failed to get server address'));

@@ -112,6 +112,11 @@ export interface MockCimdServerOptions {
   port?: number;
 
   /**
+   * Interface to listen on (default: `127.0.0.1`, this machine only)
+   */
+  host?: string;
+
+  /**
    * Enable debug logging
    */
   debug?: boolean;
@@ -202,7 +207,7 @@ export class MockCimdServer {
         reject(err);
       });
 
-      server.listen(port, () => {
+      server.listen(port, this.options.host ?? '127.0.0.1', () => {
         const address = server.address();
         if (!address || typeof address === 'string') {
           reject(new Error('Failed to get server address'));

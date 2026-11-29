@@ -15,8 +15,10 @@
  *   - `dcr.allowedClientIds` → registration is refused: a minted id is never on it (400)
  *   - `dcr.allowedRedirectUris` → reject unlisted redirect_uris (400)
  * Client metadata that fails validation is answered as RFC 7591 §3.2.2 says, once the caller is
- * allowed to register: 400 `invalid_redirect_uri` for a redirect URI that is not a URL, 400
- * `invalid_client_metadata` for anything else (`redirect_uris` missing or empty, an unknown value).
+ * allowed to register: 400 `invalid_redirect_uri` for a redirect URI that is not a URL or is longer
+ * than 2048 characters, 400 `invalid_client_metadata` for anything else (`redirect_uris` missing,
+ * empty or longer than 10, a `client_name` over 256 or `scope` over 1024 characters, an unknown
+ * value). Metadata fields the server does not know are dropped.
  * Registered clients are stored on the per-instance {@link DcrClientRegistry}
  * (LocalPrimaryAuth), so the authorize/token flows can validate them, and in a
  * Redis or SQLite `tokenStorage` too, so a restart or another instance on it
@@ -37,7 +39,7 @@
  * - Decide JWT vs opaque access tokens; provide introspection if opaque.
  */
 
-import { isLoopbackRedirectUri, type RegisteredClient } from '@frontmcp/auth';
+import { clientRegistrationSchema, isLoopbackRedirectUri, type RegisteredClient } from '@frontmcp/auth';
 import { internalZ as z, type ZodError } from '@frontmcp/lazy-zod';
 import { base64urlEncode, randomBytes, randomUUID } from '@frontmcp/utils';
 
@@ -59,33 +61,7 @@ import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth'
 const inputSchema = httpInputSchema;
 const outputSchema = HttpJsonSchema;
 
-const registrationRequestSchema = z
-  .object({
-    // RFC 7591-ish minimal set
-    redirect_uris: z.array(z.string().url()).min(1, 'At least one redirect_uri is required'),
-    token_endpoint_auth_method: z
-      .enum(['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt', 'tls_client_auth'])
-      .default('none'),
-    // Left out, both grants are registered and returned (RFC 7591 §3.2.1 lets the server choose)
-    grant_types: z
-      .array(z.enum(['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:device_code']))
-      .default(['authorization_code', 'refresh_token']),
-    response_types: z.array(z.enum(['code'])).default(['code']),
-    client_name: z.string().optional(),
-    scope: z.string().optional(),
-    /**
-     * OpenID Connect client type (SEP-837).
-     *
-     * MCP 2026-07-28 requires clients to state this during Dynamic Client
-     * Registration, because an OIDC authorization server applies different
-     * redirect-URI rules per type — a `native` client registering without it
-     * can be handed `web` rules and have its loopback/custom-scheme redirect
-     * rejected. Defaults to `web`, matching the OIDC registration default, so
-     * pre-2026 clients keep working unchanged.
-     */
-    application_type: z.enum(['web', 'native']).default('web'),
-  })
-  .passthrough();
+const registrationRequestSchema = clientRegistrationSchema;
 
 const stateSchema = z.object({
   body: registrationRequestSchema,
@@ -348,11 +324,11 @@ export default class OauthRegisterFlow extends FlowBase<typeof name> {
       dev: true,
     };
 
-    // Reject when the dynamic-client capacity is reached, rather than evicting
-    // an existing registration. Existing clients (incl. confidential ones) are
-    // preserved; the caller should retry later.
-    const accepted = this.localAuth.dcrClientRegistry.register(this.registered);
+    // Refused at the dynamic-client cap (in memory, or this hour in the token storage) when nothing makes way
+    const registry = this.localAuth.dcrClientRegistry;
+    const accepted = registry.register(this.registered) && (await registry.persist(this.registered));
     if (!accepted) {
+      this.registered = undefined;
       this.scopeLogger.warn('OAuth register: dynamic client capacity reached — rejecting registration');
       this.respond(
         httpRespond.json(
@@ -365,7 +341,6 @@ export default class OauthRegisterFlow extends FlowBase<typeof name> {
       );
       return;
     }
-    await this.localAuth.dcrClientRegistry.persist(this.registered);
     this.state.set('registered', this.registered);
   }
 

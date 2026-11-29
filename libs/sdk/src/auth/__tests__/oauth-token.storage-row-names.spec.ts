@@ -1,6 +1,7 @@
 /**
- * The token storage names the rows of codes and refresh tokens by a keyed hash, never by the value (#1504), and a
- * code or refresh token a server stored up to 1.13, under its old name, still works after the upgrade.
+ * The token storage names the rows of codes and refresh tokens by a keyed hash, never by the value (#1504), and keeps
+ * neither in a row's value. A code or refresh token a server stored up to 1.13, under its old name, is not read: its
+ * client signs in again.
  */
 import 'reflect-metadata';
 
@@ -151,26 +152,32 @@ describe('auth rows in the token storage (#1504)', () => {
     });
   }
 
-  it('names no row, and writes no byte of an encrypted file, by the code or a refresh token of a grant', async () => {
-    const server = await startServer(sqlite());
-    const code = await signIn(server);
-    const issued = await exchange(server, code);
-    expect(issued.status).toBe(200);
-    const first = String(issued.body['refresh_token']);
-    const refreshed = await refresh(server, first);
-    expect(refreshed.status).toBe(200);
-    const second = String(refreshed.body['refresh_token']);
-    await stop(server);
+  it.each([
+    ['an encrypted', true],
+    ['an unencrypted', false],
+  ])(
+    'names no row, and writes no byte of %s file, by the code or a refresh token of a grant',
+    async (_label, encrypted) => {
+      const server = await startServer(sqlite(encrypted));
+      const code = await signIn(server);
+      const issued = await exchange(server, code);
+      expect(issued.status).toBe(200);
+      const first = String(issued.body['refresh_token']);
+      const refreshed = await refresh(server, first);
+      expect(refreshed.status).toBe(200);
+      const second = String(refreshed.body['refresh_token']);
+      await stop(server);
 
-    const values = [code, first, second];
-    const keys = await storedKeys(sqlite());
-    expect(keys.some((key) => key.startsWith('oauth:refresh:'))).toBe(true);
-    expect(keys.filter((key) => values.some((value) => key.includes(value)))).toEqual([]);
-    for (const file of await readdir(directory)) {
-      const contents = (await readFileBuffer(path.join(directory, file))).toString('latin1');
-      expect(values.filter((value) => contents.includes(value))).toEqual([]);
-    }
-  });
+      const values = [code, first, second];
+      const keys = await storedKeys(sqlite(encrypted));
+      expect(keys.some((key) => key.startsWith('oauth:refresh:'))).toBe(true);
+      expect(keys.filter((key) => values.some((value) => key.includes(value)))).toEqual([]);
+      for (const file of await readdir(directory)) {
+        const contents = (await readFileBuffer(path.join(directory, file))).toString('latin1');
+        expect(values.filter((value) => contents.includes(value))).toEqual([]);
+      }
+    },
+  );
 
   it('refuses the name of a refresh token row as a refresh token, and of a code row as a code', async () => {
     const server = await startServer(sqlite());
@@ -194,21 +201,16 @@ describe('auth rows in the token storage (#1504)', () => {
     expect((await refresh(server, refreshToken)).status).toBe(200);
   });
 
-  it('refreshes a refresh token a 1.13 server stored, and moves its row under the hashed name', async () => {
+  it('refuses a refresh token a 1.13 server stored under its old name, and its client signs in again', async () => {
     const record = legacyRefreshRecord();
     await storeLegacyRow(sqlite(), `refresh:${record.token}`, record);
     const server = await startServer(sqlite());
 
-    const refreshed = await refresh(server, record.token);
-
-    expect(refreshed.status).toBe(200);
     expect((await refresh(server, record.token)).body).toMatchObject({ error: 'invalid_grant' });
-    expect((await refresh(server, String(refreshed.body['refresh_token']))).status).toBe(200);
-    await stop(server);
-    expect((await storedKeys(sqlite())).filter((key) => key.includes(record.token))).toEqual([]);
+    expect((await exchange(server, await signIn(server))).status).toBe(200);
   });
 
-  it('redeems a code a 1.13 server stored once', async () => {
+  it('refuses a code a 1.13 server stored under its old name', async () => {
     const record = buildCodeRecord({
       clientId: CLIENT_ID,
       redirectUri: REDIRECT,
@@ -221,21 +223,7 @@ describe('auth rows in the token storage (#1504)', () => {
     await storeLegacyRow(sqlite(), `code:${record.code}`, record);
     const server = await startServer(sqlite());
 
-    const results = await Promise.all([exchange(server, record.code), exchange(server, record.code)]);
-
-    expect(results.map((result) => result.status).sort()).toEqual([200, 400]);
-    await stop(server);
-    expect((await storedKeys(sqlite())).filter((key) => key.includes(record.code))).toEqual([]);
-  });
-
-  it('lets one of two concurrent refreshes of a refresh token a 1.13 server stored succeed', async () => {
-    const record = legacyRefreshRecord();
-    await storeLegacyRow(sqlite(), `refresh:${record.token}`, record);
-    const server = await startServer(sqlite());
-
-    const results = await Promise.all([refresh(server, record.token), refresh(server, record.token)]);
-
-    expect(results.map((result) => result.status).sort()).toEqual([200, 400]);
+    expect((await exchange(server, record.code)).body).toMatchObject({ error: 'invalid_grant' });
   });
 
   describe('the secret the rows are named with', () => {

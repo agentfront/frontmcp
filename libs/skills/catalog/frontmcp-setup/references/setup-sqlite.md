@@ -146,7 +146,7 @@ Configuration reference:
 
 ### With at-rest encryption
 
-Encryption seals each value. The keys, the names of the rows, are stored as written, since a lookup needs them: whoever can read the file (a backup, a copy of the home folder) can list them. FrontMCP's auth stores keep no code or token in a key: `auth.tokenStorage` names the rows of authorization codes, pending authorizations and refresh tokens by a keyed hash of the value (see `configure-auth`); up to 1.13 it named them by the code or token itself (see [Upgrading to 1.14](#upgrading-to-114)). Keys your own code writes to the file are stored as you write them: don't put a secret in one.
+Encryption seals each value. The keys, the names of the rows, are stored as written, since a lookup needs them: whoever can read the file (a backup, a copy of the home folder) can list them. FrontMCP's auth stores keep no code or token in a key: `auth.tokenStorage` names the rows of authorization codes, pending authorizations and refresh tokens by a keyed hash of the value (see `configure-auth`), and keeps no code or refresh token in their values either, so an unencrypted file holds none; up to 1.13 it named them by the code or token itself and kept it in the value (see [Upgrading to 1.14](#upgrading-to-114)). Keys your own code writes to the file are stored as you write them: don't put a secret in one.
 
 To encrypt the values of a database that holds session data, tokens or credentials:
 
@@ -534,13 +534,13 @@ The change in `src/main.ts`:
 
 ## Common Patterns
 
-| Pattern                  | Correct                                            | Incorrect                                  | Why                                                                                                                                    |
-| ------------------------ | -------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Database path            | `path: '~/.frontmcp/data/sessions.sqlite'`         | `path: './sessions.sqlite'`                | Tilde-prefixed or absolute paths are stable across working directories; relative paths break when CWD changes                          |
-| Encryption secret source | `secret: process.env['SQLITE_ENCRYPTION_SECRET']!` | `secret: 'hardcoded-secret-value'`         | Secrets must come from environment variables, never committed to source code                                                           |
-| WAL mode default         | `walMode: true` (or omit, defaults to `true`)      | `walMode: false` without a specific reason | WAL provides better read concurrency with no downside on local filesystems                                                             |
+| Pattern                  | Correct                                            | Incorrect                                  | Why                                                                                                                                   |
+| ------------------------ | -------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Database path            | `path: '~/.frontmcp/data/sessions.sqlite'`         | `path: './sessions.sqlite'`                | Tilde-prefixed or absolute paths are stable across working directories; relative paths break when CWD changes                         |
+| Encryption secret source | `secret: process.env['SQLITE_ENCRYPTION_SECRET']!` | `secret: 'hardcoded-secret-value'`         | Secrets must come from environment variables, never committed to source code                                                          |
+| WAL mode default         | `walMode: true` (or omit, defaults to `true`)      | `walMode: false` without a specific reason | WAL provides better read concurrency with no downside on local filesystems                                                            |
 | Package installation     | `yarn add @frontmcp/storage-sqlite`                | `yarn add better-sqlite3` alone            | The storage package holds the FrontMCP stores and runs them on `node:sqlite`; `better-sqlite3` is an optional peer you add next to it |
-| TTL cleanup interval     | `ttlCleanupIntervalMs: 60000` (default)            | `ttlCleanupIntervalMs: 500`                | Overly aggressive cleanup wastes CPU; the default 60s is appropriate for most workloads                                                |
+| TTL cleanup interval     | `ttlCleanupIntervalMs: 60000` (default)            | `ttlCleanupIntervalMs: 500`                | Overly aggressive cleanup wastes CPU; the default 60s is appropriate for most workloads                                               |
 
 ## Verification Checklist
 
@@ -593,7 +593,7 @@ The change in `src/main.ts`:
 ## Upgrading to 1.14
 
 - **`better-sqlite3` is an optional peer dependency** of `@frontmcp/storage-sqlite`, no longer an optional dependency, so installing the package builds no native module, and the stores run on `node:sqlite` by default. Up to 1.13 every install tried to build `better-sqlite3` and the stores used it. To keep it, add it to your own dependencies (`yarn add better-sqlite3`): an installed `better-sqlite3` is selected, as before, and `FRONTMCP_SQLITE_DRIVER` still picks either. Both libraries write the same file, so nothing moves. A store opened with `node:sqlite` returns a database with the members of `SqliteDatabase` only from `getDatabase()` and `openDatabase()`, so code that calls `better-sqlite3`-only methods there (`pluck()`, `iterate()`, `backup()`) needs `better-sqlite3` installed. `frontmcp install` installs `better-sqlite3` next to an installed app when the project lists it in `dependencies` or `optionalDependencies`, or the build lists it in `build.dependencies.nativeAddons`, so such an app keeps running on it; up to 1.13 it came with `@frontmcp/storage-sqlite`.
-- `auth.tokenStorage: { sqlite }` names the rows of authorization codes, pending authorizations and refresh tokens by a keyed hash of the value (`oauth:refresh:<HMAC-SHA256(k, token)>`), with `k` derived from `encryption.secret`, else `JWT_SECRET`. Up to 1.13 the rows were named by the code or token itself. Rows written before are still read, move under their new names when used, and the rest expire on their own TTL (at most 30 days, for a refresh token), so nobody is signed out; see `configure-auth` for the details.
+- `auth.tokenStorage: { sqlite }` names the rows of authorization codes, pending authorizations and refresh tokens by a keyed hash of the value (`oauth:refresh:<HMAC-SHA256(k, token)>`), with `k` derived from `encryption.secret`, else `JWT_SECRET`. Up to 1.13 the rows were named by the code or token itself, which their values held too; since 1.14 no value holds one. Rows written by 1.13 are not read, so each MCP client signs in again once after the upgrade, and the old rows expire on their own TTL (at most 30 days, for a refresh token); see `configure-auth` for the details.
 
 ## Reference
 

@@ -51,12 +51,17 @@ export interface AuthorizationCodeRecord {
   /** Whether this code has been used (single-use) */
   used: boolean;
   /**
-   * The refresh token minted from this code. Recorded when the code is consumed
-   * so that a detected REPLAY (re-presenting an already-used code — a strong
-   * signal the code leaked) can revoke the token family issued from it, per
-   * OAuth 2.1 §4.1.2 breach handling.
+   * The refresh token minted from this code, as a store up to 1.13 recorded it.
+   * @deprecated The stores record {@link refreshTokenFamilyId} instead, and keep no refresh token on a code.
    */
   issuedRefreshToken?: string;
+  /**
+   * The family of the refresh token minted from this code, recorded when the
+   * code is consumed so that a detected REPLAY (re-presenting an already-used
+   * code — a strong signal the code leaked) can revoke the token family issued
+   * from it, per OAuth 2.1 §4.1.2 breach handling.
+   */
+  refreshTokenFamilyId?: string;
   /** Resource/audience the token will be issued for */
   resource?: string;
 
@@ -235,7 +240,17 @@ export interface RefreshTokenRecord {
   expiresAt: number;
   /** Whether this token has been revoked */
   revoked: boolean;
-  /** Previous token if rotated */
+  /**
+   * The grant this token belongs to: the refresh token issued for an authorization code and each one that replaced
+   * it share it, so presenting one that was already rotated revokes them all. Absent on records written before 1.14.
+   */
+  familyId?: string;
+  /** When a refresh replaced this token (epoch ms). */
+  rotatedAt?: number;
+  /**
+   * Previous token if rotated.
+   * @deprecated No store keeps it since 1.14.
+   */
   previousToken?: string;
 
   // --- Grant metadata carried across refresh so the re-minted access token
@@ -491,6 +506,7 @@ export function buildRefreshTokenRecord(params: CreateRefreshTokenRecordParams):
     createdAt: now,
     expiresAt: now + REFRESH_TOKEN_TTL_MS,
     revoked: false,
+    familyId: randomUUID(),
     // Preserve grant metadata so a refreshed access token keeps its
     // consent/authorized_apps/custom claims.
     userEmail: params.userEmail,
@@ -517,6 +533,14 @@ export function isRedeemableCode(
 /** Whether a refresh token record can still be rotated: present, not revoked and unexpired. */
 export function isRotatableRefreshToken(record: RefreshTokenRecord | null | undefined): record is RefreshTokenRecord {
   return !!record && !record.revoked && Date.now() <= record.expiresAt;
+}
+
+/** Whether a refresh token presented at `presentedAt` was replaced or revoked before it, and has a family to end. */
+export function isReusedRefreshToken(
+  record: RefreshTokenRecord,
+  presentedAt: number,
+): record is RefreshTokenRecord & { familyId: string } {
+  return record.revoked && !!record.familyId && !(record.rotatedAt !== undefined && record.rotatedAt > presentedAt);
 }
 
 /** The error a store throws when a token request redeems a code that another request already redeemed. */
@@ -568,11 +592,21 @@ export interface AuthorizationStore {
 
   // Refresh token operations
   storeRefreshToken(record: RefreshTokenRecord): Promise<void>;
+  /** The live record of `token`: null when it is missing, expired or revoked, or its family was revoked. */
   getRefreshToken(token: string): Promise<RefreshTokenRecord | null>;
+  /** Revokes `token` and its family: the tokens that replaced it are refused too. */
   revokeRefreshToken(token: string): Promise<void>;
+  /** Revokes every refresh token of the family `familyId` (see `RefreshTokenRecord.familyId`). */
+  revokeRefreshTokenFamily(familyId: string): Promise<void>;
   /**
-   * Revokes `oldToken` and stores `newRecord` in its place. Throws when `oldToken` is missing, expired or already
-   * revoked, so of two concurrent rotations of one token only one succeeds.
+   * Revokes the family of `token` when it is presented after it was replaced or revoked. A token a refresh replaced
+   * after `presentedAt` (epoch ms), one that ran at the same moment, leaves its family alone.
+   */
+  revokeReusedRefreshToken(token: string, presentedAt: number): Promise<void>;
+  /**
+   * Revokes `oldToken` and stores `newRecord` in its place, in the family of `oldToken`. Throws when `oldToken` is
+   * missing, expired or already revoked, or its family was, so of two concurrent rotations of one token only one
+   * succeeds.
    */
   rotateRefreshToken(oldToken: string, newRecord: RefreshTokenRecord): Promise<void>;
 
@@ -616,6 +650,8 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
   private codes = new Map<string, AuthorizationCodeRecord>();
   private pending = new Map<string, PendingAuthorizationRecord>();
   private refreshTokens = new Map<string, RefreshTokenRecord>();
+  /** Revoked refresh token families, until every token they held has expired. */
+  private revokedFamilies = new Map<string, number>();
 
   generateCode(): string {
     return generateAuthorizationCode();
@@ -647,7 +683,7 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
     if (issuedRefreshToken === undefined && !isRedeemableCode(record)) throw authorizationCodeRedeemedError();
     if (record) {
       record.used = true;
-      if (issuedRefreshToken) record.issuedRefreshToken = issuedRefreshToken;
+      if (issuedRefreshToken) record.refreshTokenFamilyId = this.refreshTokens.get(issuedRefreshToken)?.familyId;
     }
   }
 
@@ -685,7 +721,7 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
     if (!record) return null;
 
     // Check expiration and revocation
-    if (Date.now() > record.expiresAt || record.revoked) {
+    if (Date.now() > record.expiresAt || record.revoked || this.isFamilyRevoked(record.familyId)) {
       return null;
     }
 
@@ -696,17 +732,31 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
     const record = this.refreshTokens.get(token);
     if (record) {
       record.revoked = true;
+      if (record.familyId) await this.revokeRefreshTokenFamily(record.familyId);
     }
+  }
+
+  async revokeRefreshTokenFamily(familyId: string): Promise<void> {
+    this.revokedFamilies.set(familyId, Date.now() + REFRESH_TOKEN_TTL_MS);
+  }
+
+  async revokeReusedRefreshToken(token: string, presentedAt: number): Promise<void> {
+    const record = this.refreshTokens.get(token);
+    if (record && isReusedRefreshToken(record, presentedAt)) await this.revokeRefreshTokenFamily(record.familyId);
   }
 
   async rotateRefreshToken(oldToken: string, newRecord: RefreshTokenRecord): Promise<void> {
     const record = this.refreshTokens.get(oldToken);
-    if (!isRotatableRefreshToken(record)) throw refreshTokenRedeemedError();
+    if (!isRotatableRefreshToken(record) || this.isFamilyRevoked(record.familyId)) throw refreshTokenRedeemedError();
     record.revoked = true;
+    record.rotatedAt = Date.now();
 
-    // Store new token with reference to old
-    newRecord.previousToken = oldToken;
+    newRecord.familyId = record.familyId ?? newRecord.familyId;
     await this.storeRefreshToken(newRecord);
+  }
+
+  private isFamilyRevoked(familyId: string | undefined): boolean {
+    return familyId !== undefined && (this.revokedFamilies.get(familyId) ?? 0) > Date.now();
   }
 
   async cleanup(): Promise<void> {
@@ -726,11 +776,15 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
       }
     }
 
-    // Clean expired/revoked refresh tokens
+    // A revoked refresh token stays until it expires, so presenting it again still revokes its family
     for (const [token, record] of this.refreshTokens) {
-      if (now > record.expiresAt || record.revoked) {
+      if (now > record.expiresAt) {
         this.refreshTokens.delete(token);
       }
+    }
+
+    for (const [familyId, until] of this.revokedFamilies) {
+      if (now > until) this.revokedFamilies.delete(familyId);
     }
   }
 
@@ -756,16 +810,45 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
   }
 }
 
-/** Whether `data`, a stored row, holds the record of `id`: the field each record type is named after equals `id`. */
-function holdsRecordOf(type: 'code' | 'pending' | 'refresh', data: string, id: string): boolean {
-  const field = type === 'code' ? 'code' : type === 'pending' ? 'id' : 'token';
-  try {
-    const record: unknown = JSON.parse(data);
-    return typeof record === 'object' && record !== null && (record as Record<string, unknown>)[field] === id;
-  } catch {
-    return false;
-  }
+/** The three kinds of row an authorization store keeps. */
+export type AuthorizationRowType = 'code' | 'pending' | 'refresh';
+
+/** The field holding the value each record type is named after. */
+const NAMED_BY: Record<AuthorizationRowType, 'code' | 'id' | 'token'> = {
+  code: 'code',
+  pending: 'id',
+  refresh: 'token',
+};
+
+/** The fields a row leaves out of its record: the value it is named after, and the tokens the record refers to. */
+const LEFT_OUT: Record<AuthorizationRowType, readonly string[]> = {
+  code: ['code', 'issuedRefreshToken'],
+  pending: ['id'],
+  refresh: ['token', 'previousToken'],
+};
+
+/** The value of the row that holds `record`: its JSON without a code or token a client could redeem. */
+export function authorizationRowValue(type: AuthorizationRowType, record: object): string {
+  const kept: Record<string, unknown> = { ...record };
+  for (const field of LEFT_OUT[type]) delete kept[field];
+  return JSON.stringify(kept);
 }
+
+/** The record the row of `id` holds, with `id` back in it; null for no row, or one that is not a JSON object. */
+export function authorizationRecordOf<T>(type: AuthorizationRowType, row: string | null, id: string): T | null {
+  if (row === null) return null;
+  let kept: unknown;
+  try {
+    kept = JSON.parse(row);
+  } catch {
+    return null;
+  }
+  if (typeof kept !== 'object' || kept === null || Array.isArray(kept)) return null;
+  return { ...kept, [NAMED_BY[type]]: id } as T;
+}
+
+/** How long a revoked refresh token family is remembered: as long as a token of it can live. */
+export const REVOKED_FAMILY_TTL_SECONDS = REFRESH_TOKEN_TTL_MS / 1000;
 
 /** Options of {@link RedisAuthorizationStore}. */
 export interface RedisAuthorizationStoreOptions {
@@ -780,8 +863,8 @@ export interface RedisAuthorizationStoreOptions {
  * Redis Authorization Store (placeholder)
  *
  * Production implementation using Redis for distributed storage. Each row is named by a keyed hash of the value a
- * client presents; a row named by the value, as up to 1.13, is still read, and moves under its hashed name when it
- * is used. Every command touches one key, so it runs on a Redis Cluster.
+ * client presents, and its value holds no code or refresh token (see {@link authorizationRowValue}). A row named by
+ * the value, as up to 1.13, is not read. Every command touches one key, so it runs on a Redis Cluster.
  * TODO: Implement after in-memory store is validated.
  */
 export class RedisAuthorizationStore implements AuthorizationStore {
@@ -796,57 +879,29 @@ export class RedisAuthorizationStore implements AuthorizationStore {
   }
 
   /** The row of `id`: named by the keyed hash of `id`. */
-  private key(type: 'code' | 'pending' | 'refresh', id: string): string {
+  private key(type: AuthorizationRowType, id: string): string {
     return `${this.namespace}${type}:${this.rowNames.name(id)}`;
   }
 
-  /** The row of `id` as named up to 1.13, by `id` itself: read, and moved when used. */
-  private legacyKey(type: 'code' | 'pending' | 'refresh', id: string): string {
-    return `${this.namespace}${type}:${id}`;
+  private familyKey(familyId: string): string {
+    return `${this.namespace}refresh-family:${familyId}`;
   }
 
-  /**
-   * The stored JSON of `id` and the key it was read from: its hashed name first, else its name up to 1.13. A row
-   * counts only when it holds the record of `id`, so a hashed name presented as a value does not find that row.
-   */
-  private async read(
-    type: 'code' | 'pending' | 'refresh',
-    id: string,
-  ): Promise<{ key: string; data: string; legacy: boolean } | null> {
-    const key = this.key(type, id);
-    const data: string | null = await this.redis.get(key);
-    if (data) return holdsRecordOf(type, data, id) ? { key, data, legacy: false } : null;
-    const legacyKey = this.legacyKey(type, id);
-    const legacy: string | null = await this.redis.get(legacyKey);
-    if (legacy) return holdsRecordOf(type, legacy, id) ? { key: legacyKey, data: legacy, legacy: true } : null;
-    // A move that ran between the two reads left the row under the hashed name: read it there once more.
-    const moved: string | null = await this.redis.get(key);
-    return moved && holdsRecordOf(type, moved, id) ? { key, data: moved, legacy: false } : null;
+  private async read<T>(type: AuthorizationRowType, id: string): Promise<T | null> {
+    return authorizationRecordOf<T>(type, await this.redis.get(this.key(type, id)), id);
   }
 
-  /** Write `record` under the hashed name of `id`, and delete the row it was read from when that was the old name. */
-  private async replace<T extends { expiresAt: number }>(
-    type: 'code' | 'refresh',
+  private async write<T extends { expiresAt: number }>(
+    type: AuthorizationRowType,
     id: string,
-    found: { key: string; legacy: boolean },
     record: T,
   ): Promise<void> {
-    const ttl = Math.ceil((record.expiresAt - Date.now()) / 1000);
-    await this.redis.set(this.key(type, id), JSON.stringify(record), 'EX', Math.max(ttl, 1));
-    if (found.legacy) await this.redis.del(found.key);
+    const ttl = Math.max(Math.ceil((record.expiresAt - Date.now()) / 1000), 1);
+    await this.redis.set(this.key(type, id), authorizationRowValue(type, record), 'EX', ttl);
   }
 
-  /**
-   * Delete the rows of `id` under both names, one DEL each (a cluster may keep them on different nodes). The row
-   * under the old name is deleted only when it holds the record of `id`.
-   */
-  private async deleteBoth(type: 'code' | 'pending' | 'refresh', id: string): Promise<void> {
-    const legacyKey = this.legacyKey(type, id);
-    const deleteLegacy = async (): Promise<void> => {
-      const legacy: string | null = await this.redis.get(legacyKey);
-      if (legacy && holdsRecordOf(type, legacy, id)) await this.redis.del(legacyKey);
-    };
-    await Promise.all([this.redis.del(this.key(type, id)), deleteLegacy()]);
+  private async isFamilyRevoked(familyId: string | undefined): Promise<boolean> {
+    return familyId !== undefined && (await this.redis.get(this.familyKey(familyId))) !== null;
   }
 
   generateCode(): string {
@@ -870,13 +925,11 @@ export class RedisAuthorizationStore implements AuthorizationStore {
   }
 
   async storeAuthorizationCode(record: AuthorizationCodeRecord): Promise<void> {
-    const ttl = Math.max(Math.ceil((record.expiresAt - Date.now()) / 1000), 1);
-    await this.redis.set(this.key('code', record.code), JSON.stringify(record), 'EX', Math.max(ttl, 1));
+    await this.write('code', record.code, record);
   }
 
   async getAuthorizationCode(code: string): Promise<AuthorizationCodeRecord | null> {
-    const found = await this.read('code', code);
-    return found ? (JSON.parse(found.data) as AuthorizationCodeRecord) : null;
+    return this.read<AuthorizationCodeRecord>('code', code);
   }
 
   async markCodeUsed(code: string, issuedRefreshToken?: string): Promise<void> {
@@ -888,60 +941,62 @@ export class RedisAuthorizationStore implements AuthorizationStore {
       if (!claimed) throw authorizationCodeRedeemedError();
       return;
     }
-    const found = await this.read('code', code);
-    if (found) {
-      const record = { ...(JSON.parse(found.data) as AuthorizationCodeRecord), used: true };
-      if (issuedRefreshToken) record.issuedRefreshToken = issuedRefreshToken;
-      await this.replace('code', code, found, record);
-    }
+    const record = await this.read<AuthorizationCodeRecord>('code', code);
+    if (!record) return;
+    const issued = issuedRefreshToken ? await this.read<RefreshTokenRecord>('refresh', issuedRefreshToken) : null;
+    await this.write('code', code, { ...record, used: true, refreshTokenFamilyId: issued?.familyId });
   }
 
   async deleteAuthorizationCode(code: string): Promise<void> {
-    await this.deleteBoth('code', code);
+    await this.redis.del(this.key('code', code));
   }
 
   async storePendingAuthorization(record: PendingAuthorizationRecord): Promise<void> {
-    const ttl = Math.max(Math.ceil((record.expiresAt - Date.now()) / 1000), 1);
-    await this.redis.set(this.key('pending', record.id), JSON.stringify(record), 'EX', ttl);
+    await this.write('pending', record.id, record);
   }
 
   async getPendingAuthorization(id: string): Promise<PendingAuthorizationRecord | null> {
-    const found = await this.read('pending', id);
-    return found ? (JSON.parse(found.data) as PendingAuthorizationRecord) : null;
+    return this.read<PendingAuthorizationRecord>('pending', id);
   }
 
   async deletePendingAuthorization(id: string): Promise<void> {
-    await this.deleteBoth('pending', id);
+    await this.redis.del(this.key('pending', id));
   }
 
   async storeRefreshToken(record: RefreshTokenRecord): Promise<void> {
-    const ttl = Math.ceil((record.expiresAt - Date.now()) / 1000);
-    await this.redis.set(this.key('refresh', record.token), JSON.stringify(record), 'EX', ttl);
+    await this.write('refresh', record.token, record);
   }
 
   async getRefreshToken(token: string): Promise<RefreshTokenRecord | null> {
-    const found = await this.read('refresh', token);
-    if (!found) return null;
-    const record = JSON.parse(found.data) as RefreshTokenRecord;
-    if (record.revoked) return null;
+    const record = await this.read<RefreshTokenRecord>('refresh', token);
+    if (!record || record.revoked || (await this.isFamilyRevoked(record.familyId))) return null;
     return record;
   }
 
   async revokeRefreshToken(token: string): Promise<void> {
-    const found = await this.read('refresh', token);
-    if (!found) return;
-    const record = JSON.parse(found.data) as RefreshTokenRecord;
-    if (record.revoked) return;
-    await this.replace('refresh', token, found, { ...record, revoked: true });
+    const record = await this.read<RefreshTokenRecord>('refresh', token);
+    if (!record) return;
+    if (!record.revoked) await this.write('refresh', token, { ...record, revoked: true });
+    if (record.familyId) await this.revokeRefreshTokenFamily(record.familyId);
+  }
+
+  async revokeRefreshTokenFamily(familyId: string): Promise<void> {
+    await this.redis.set(this.familyKey(familyId), 'revoked', 'EX', REVOKED_FAMILY_TTL_SECONDS);
+  }
+
+  async revokeReusedRefreshToken(token: string, presentedAt: number): Promise<void> {
+    const record = await this.read<RefreshTokenRecord>('refresh', token);
+    if (record && isReusedRefreshToken(record, presentedAt)) await this.revokeRefreshTokenFamily(record.familyId);
   }
 
   async rotateRefreshToken(oldToken: string, newRecord: RefreshTokenRecord): Promise<void> {
     const claimed = await this.claim<RefreshTokenRecord>('refresh', oldToken, isRotatableRefreshToken, (record) => ({
       ...record,
       revoked: true,
+      rotatedAt: Date.now(),
     }));
-    if (!claimed) throw refreshTokenRedeemedError();
-    newRecord.previousToken = oldToken;
+    if (!claimed || (await this.isFamilyRevoked(claimed.familyId))) throw refreshTokenRedeemedError();
+    newRecord.familyId = claimed.familyId ?? newRecord.familyId;
     await this.storeRefreshToken(newRecord);
   }
 
@@ -950,24 +1005,22 @@ export class RedisAuthorizationStore implements AuthorizationStore {
   }
 
   /**
-   * Replace the record of `type:id` with `update(record)` while `isLive(record)`, under its hashed name. The
-   * compare-and-delete lets one request win: false when the record is missing or not live, or another request
-   * changed it first. A record under the old name is claimed there, by deleting that row, and moves to the hashed
-   * name. The script and each command touch one key.
+   * Replace the record of `type:id` with `update(record)` while `isLive(record)`, and return the record it replaced.
+   * The compare-and-delete lets one request win: null when the record is missing or not live, or another request
+   * changed it first. The script and each command touch one key.
    */
   private async claim<T extends { expiresAt: number }>(
     type: 'code' | 'refresh',
     id: string,
     isLive: (record: T) => boolean,
     update: (record: T) => T,
-  ): Promise<boolean> {
-    const found = await this.read(type, id);
-    if (!found) return false;
-    const record = JSON.parse(found.data) as T;
-    if (!isLive(record)) return false;
-    if ((await this.redis.eval(COMPARE_AND_DELETE_SCRIPT, 1, found.key, found.data)) !== 1) return false;
-    const ttl = Math.ceil((record.expiresAt - Date.now()) / 1000);
-    await this.redis.set(this.key(type, id), JSON.stringify(update(record)), 'EX', Math.max(ttl, 1));
-    return true;
+  ): Promise<T | null> {
+    const key = this.key(type, id);
+    const row: string | null = await this.redis.get(key);
+    const record = authorizationRecordOf<T>(type, row, id);
+    if (!record || !isLive(record)) return null;
+    if ((await this.redis.eval(COMPARE_AND_DELETE_SCRIPT, 1, key, row)) !== 1) return null;
+    await this.write(type, id, update(record));
+    return record;
   }
 }
