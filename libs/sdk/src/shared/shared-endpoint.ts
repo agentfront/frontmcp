@@ -55,12 +55,13 @@ async function readAnswer(response: Response): Promise<unknown> {
 
 /**
  * `refused`: something answered, but it did not prove it holds the key; `verified` carries the version it proved.
- * `exiting`: it says it is exiting, which needs no proof, since it is sent nothing more either way.
+ * `exiting`: it says it is exiting, and `proven` whether it proved it holds the key as it said so; it is sent nothing
+ * more either way.
  */
 export type IdentifyResult =
   | { outcome: 'verified'; version: string }
   | { outcome: 'refused' }
-  | { outcome: 'exiting' }
+  | { outcome: 'exiting'; proven: boolean }
   | { outcome: 'unreachable' };
 
 /** A version a shared server states: printable ASCII, since sessions and servers write it to their logs. */
@@ -86,20 +87,17 @@ export async function identifySharedServer(
   } catch {
     return { outcome: 'unreachable' };
   }
-  if (!response.ok) {
+  const exiting = response.status === 503 && response.headers.get(SHARED_STATE_HEADER) === SHARED_EXITING;
+  if (!response.ok && !exiting) {
     await response.body?.cancel();
-    const exiting = response.status === 503 && response.headers.get(SHARED_STATE_HEADER) === SHARED_EXITING;
-    return { outcome: exiting ? 'exiting' : 'refused' };
+    return { outcome: 'refused' };
   }
   const answer = await readAnswer(response);
   const { proof, version } = typeof answer === 'object' && answer !== null ? (answer as Record<string, unknown>) : {};
-  if (
-    isSharedVersion(version) &&
-    verifySharedServerIdentity(proofKey, { endpoint: endpoint.id, nonce, version }, proof)
-  ) {
-    return { outcome: 'verified', version };
-  }
-  return { outcome: 'refused' };
+  const proven =
+    isSharedVersion(version) && verifySharedServerIdentity(proofKey, { endpoint: endpoint.id, nonce, version }, proof);
+  if (exiting) return { outcome: 'exiting', proven };
+  return proven ? { outcome: 'verified', version } : { outcome: 'refused' };
 }
 
 /**

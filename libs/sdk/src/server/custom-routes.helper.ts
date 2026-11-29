@@ -250,23 +250,36 @@ export function wrapWithAuth(
     // Authorized — attach auth to the request for the user handler.
     req.authSession = result.authorization as ServerRequest['authSession'];
     req[ServerRequestTokens.auth] = result.authorization as never;
+    routeRuns.get(req)?.onAdmitted?.();
     return handler(req, res, next);
   };
 }
 
-/** The run of each request a host-mounted route admitted, settled once its handler settled. */
-const routeRuns = new WeakMap<object, Promise<void>>();
+/** The run of a request to a host-mounted route: settled once its handler settled; told once its auth admitted it. */
+interface RouteRun {
+  settled: Promise<void>;
+  onAdmitted?: () => void;
+}
+
+/** The run of each request a host-mounted route took. */
+const routeRuns = new WeakMap<object, RouteRun>();
 
 /** Settles once the handler of the host-mounted route that admitted `request` settled; `undefined` for none. */
 export function routeHandlerSettled(request: object): Promise<void> | undefined {
-  return routeRuns.get(request);
+  return routeRuns.get(request)?.settled;
+}
+
+/** Call `listener` once the auth of an `auth: true` route admitted `request`, before its handler runs. */
+export function onRouteRequestAdmitted(request: object, listener: () => void): void {
+  const run = routeRuns.get(request);
+  if (run) run.onAdmitted = listener;
 }
 
 /** Answer a route with the `throttle.ipFilter` rejection before its handler, or its auth, runs. */
 export function wrapWithIpFilter(handler: ServerRequestHandler, checkClientIp: CheckClientIpFn): ServerRequestHandler {
   return async (req: ServerRequest, res: ServerResponse, next) => {
     let settle: () => void = () => undefined;
-    routeRuns.set(req, new Promise<void>((resolve) => (settle = resolve)));
+    routeRuns.set(req, { settled: new Promise<void>((resolve) => (settle = resolve)) });
     try {
       let rejection: HttpOutput | undefined;
       try {

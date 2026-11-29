@@ -88,6 +88,9 @@ const SPARE = 'spare must be true or false';
 const REREAD = `rereadKey must be { file, intervalMs? }: the path of a file, and 1 to ${MAX_REREAD_INTERVAL_MS} ms`;
 const ENTRY = 'entries must map keys to the paths of entry files';
 const NEEDS_KEY_FUNCTION = 'needs a function key, which the session reads again';
+const NOT_RELATIVE = 'not one relative to the folder the MCP client starts the session in';
+const REREAD_ABSOLUTE = `rereadKey.file must be an absolute path, ${NOT_RELATIVE}`;
+const ENTRY_ABSOLUTE = `entries must map keys to absolute paths, ${NOT_RELATIVE}`;
 
 function milliseconds(max: number, message: string) {
   return z.number({ message }).int(message).min(1, message).max(max, message);
@@ -98,6 +101,9 @@ const filePath = (message: string) =>
     .string({ message })
     .min(1, message)
     .refine((value) => !value.includes('\0'), message);
+
+const absoluteFilePath = (message: string, relative: string) =>
+  filePath(message).refine((value) => path.isAbsolute(value), relative);
 
 const keySchema = z
   .string({ message: KEY_TYPE })
@@ -117,12 +123,15 @@ const sharedServerOptionsSchema = z
     spare: z.boolean({ message: SPARE }).optional(),
     rereadKey: z
       .object(
-        { file: filePath(REREAD), intervalMs: milliseconds(MAX_REREAD_INTERVAL_MS, REREAD).optional() },
+        {
+          file: absoluteFilePath(REREAD, REREAD_ABSOLUTE),
+          intervalMs: milliseconds(MAX_REREAD_INTERVAL_MS, REREAD).optional(),
+        },
         { message: REREAD },
       )
       .strict()
       .optional(),
-    entries: z.record(keySchema, filePath(ENTRY), { message: ENTRY }).optional(),
+    entries: z.record(keySchema, absoluteFilePath(ENTRY, ENTRY_ABSOLUTE), { message: ENTRY }).optional(),
   })
   .strict()
   .superRefine(({ key }, context) => {

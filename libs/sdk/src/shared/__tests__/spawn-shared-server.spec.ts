@@ -48,6 +48,28 @@ describe('spawnSharedServer', () => {
     expect(options.env[SHARED_SERVE_ENV]).toBe('checkout-b');
   });
 
+  describe('with the Node flags of a session being debugged', () => {
+    const execArgv = [...process.execArgv];
+    const nodeOptions = process.env['NODE_OPTIONS'];
+
+    afterEach(() => {
+      process.execArgv.splice(0, process.execArgv.length, ...execArgv);
+      if (nodeOptions === undefined) delete process.env['NODE_OPTIONS'];
+      else process.env['NODE_OPTIONS'] = nodeOptions;
+    });
+
+    it('starts the server with the other flags, and no inspector of its own', () => {
+      process.execArgv.splice(0, process.execArgv.length, '--enable-source-maps', '--inspect=0', '--inspect-brk');
+      process.env['NODE_OPTIONS'] = '--max-old-space-size=256 --inspect-wait=9229';
+
+      spawnSharedServer('checkout-b', 'holder-3', '/srv/checkout-b/dist/shared.js');
+
+      const [, args, options] = spawn.mock.calls[0] as [string, string[], { env: Record<string, string> }];
+      expect(args).toEqual(['--enable-source-maps', '/srv/checkout-b/dist/shared.js']);
+      expect(options.env['NODE_OPTIONS']).toBe('--max-old-space-size=256');
+    });
+  });
+
   it('reports why the server can no longer come up', () => {
     const exited = spawnSharedServer('notes', 'holder-1');
     child.emit('exit', 1, null);

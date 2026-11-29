@@ -1562,3 +1562,25 @@ An `@HttpRoute({ auth: 'bearer' })` and an `http.routes` entry with `auth: true`
 ```
 
 **Codemod available:** no
+
+## BC-072: 1.14: people auth prints its sign-in token only to a terminal, a shared server's process gets no inspector flags, and a question takes only the answer under its id
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+People auth (`http.auth.people`) prints its startup sign-in token on stderr only while stderr is a terminal; where stderr goes to a log, a container's output or the pipe of the MCP client that started the server, the server logs that it did not print it. Up to 1.13 it printed the token whatever stderr was. Set `http.auth.people.startupToken: 'stderr'` to print it anyway, or make sign-in codes in a tool with `this.get(LoopbackTokenAuth).createCode()`; `'off'` never prints it. A shared server (`runShared()`) and the server a session runs in its own process never print it, and keep their people sessions in their own memory, whatever `store` the config names, so people sign in again after the shared server restarts. The server a shared session starts gets the session's Node flags without `--inspect`, `--inspect-brk` and `--inspect-wait` (in its flags or `NODE_OPTIONS`); up to 1.13 it got them too. To debug it, run its entry by hand with `FRONTMCP_SHARED_SERVE=<key>` and the flag. A tool's pending question (`this.elicit()`) over streamable HTTP or SSE is answered only by a client response under the JSON-RPC id of its `elicitation/create` request; up to 1.13 any response in the session with an elicitation result answered it. A client that answers under the request's id, as MCP asks, needs no change. `runShared()` refuses a relative path in `entries` or `rereadKey.file` (both new in 1.14) with `InvalidSharedServerOptionsError`, since it would depend on the folder the MCP client starts the session in: build them from an absolute folder.
+
+**Before:**
+
+```typescript
+// stderr goes to a log: up to 1.13 it held '[frontmcp] people sign-in token: <token>'
+const http = { auth: { people: 'loopback-token' } };
+```
+
+**After:**
+
+```typescript
+// prints the token although stderr is not a terminal; tools make codes with createCode() either way
+const http = { auth: { people: { mode: 'loopback-token', startupToken: 'stderr' } } };
+```
+
+**Codemod available:** no

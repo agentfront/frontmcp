@@ -74,8 +74,8 @@ npm needs no native build (see `setup-sqlite`, "The SQLite library").
 | `idleTimeoutMs`  | `number` / `false`      | `600000`                       | The server exits after this long without a request or an attached session; `false` keeps it running                                                                                                                       |
 | `checkout`       | `string` / `false`      | the entry file's folder        | The server exits once this folder is removed (a deleted checkout or worktree); `false` never; relative to the cwd                                                                                                         |
 | `spare`          | `boolean`               | `false`                        | Boot the server in the session's process while it attaches, so a session that falls back serves at once                                                                                                                   |
-| `rereadKey`      | `{ file, intervalMs? }` | none                           | With a function `key`: read it again each time `file` changes, checked every `intervalMs` (`1000`)                                                                                                                        |
-| `entries`        | `Record<key, path>`     | `{}`                           | With a function `key`: the entry file that starts the server of each key the session may move to                                                                                                                          |
+| `rereadKey`      | `{ file, intervalMs? }` | none                           | With a function `key`: read it again each time `file` (an absolute path) changes, checked every `intervalMs` (`1000`)                                                                                                     |
+| `entries`        | `Record<key, path>`     | `{}`                           | With a function `key`: the entry file (an absolute path) that starts the server of each key the session may move to                                                                                                       |
 
 The default `checkout` is the folder of the file the process runs, as the client started it (`process.argv[1]`): for
 a package bin that is the folder of the bin link (`node_modules/.bin`, or the global bin folder), so removing an `npx`
@@ -102,6 +102,8 @@ starts, for example
 `runShared() options are invalid: spare: spare must be true or false`,
 `runShared() options are invalid: rereadKey: rereadKey needs a function key, which the session reads again` (and the
 same for `entries`),
+`runShared() options are invalid: rereadKey.file: rereadKey.file must be an absolute path, not one relative to the folder the MCP client starts the session in`,
+`runShared() options are invalid: entries.<key>: entries must map keys to absolute paths, not one relative to the folder the MCP client starts the session in`,
 `runShared() options are invalid: key: the key function failed (<message>)` or
 `runShared() options are invalid: key: the key function answered <value>, and key must be ...` (when the session starts),
 `runShared() options are invalid: checkout: <path> is not a folder` (it must exist when the session starts),
@@ -135,8 +137,11 @@ With the Unix socket, a socket path longer than a socket address holds (103 byte
    accepts (`202`) only from a newer version (`409` otherwise, so an older session never downgrades a newer server). The
    draining server removes its record, answers every new request `503` with `x-frontmcp-shared-server: exiting`, lets
    the requests in flight finish (up to 5 s), and exits; the session waits until it has let go of its endpoint, starts
-   its own server and attaches. The sessions of the older server move to the new one, at their next request, or by
-   themselves about 8 s after the older server cut their notification stream (see Notifications): they replay the
+   its own server and attaches. A draining server still answers an identity challenge with its proof, beside the
+   `exiting` mark; over loopback HTTP the session waits only for an `exiting` answer that carries that proof, so a
+   process that takes the drained server's port can't hold the new server back (up to 1.13 any `exiting` answer did,
+   until the session's `attachBudgetMs` was spent). The sessions of the older server move to the new one, at their
+   next request, or by themselves about 8 s after the older server cut their notification stream (see Notifications): they replay the
    client's `initialize` (its original capabilities, with `experimental['claude/channel']` declared), then send the
    client `notifications/tools/list_changed` (and the resources and prompts ones the server advertises). A request no
    server took (refused as `exiting`, the endpoint gone, a `401` from the new server on the socket) is sent again to the
@@ -179,9 +184,10 @@ With the Unix socket, a socket path longer than a socket address holds (103 byte
    `The shared server "<key>" did not start: app "<id>" has auth of its own (mode <mode>), which the shared server's token would not guard; remove auth from its @App, or serve it without runShared()`.
    The identity challenge and the drain are flows of their own, `shared:identify`
    (`POST /.well-known/frontmcp-shared-server`) and `shared:drain`, hookable like any other.
-7. **Exit.** The server exits once it had no request carrying the token (or identity challenge), no request to one of
-   its routes, and no session holding its notification stream, for `idleTimeoutMs`, once its `checkout` folder is removed, when a newer session
-   drains it, or on `SIGTERM` / `SIGINT`. Each way, it refuses new requests as `exiting` (and closes their
+7. **Exit.** The server exits once it had no request carrying the token, no request to one of its routes that the
+   route's auth admitted (the token, or a signed-in person; a public route, a refused request and an identity
+   challenge are no activity), and no session holding its notification stream, for `idleTimeoutMs`, once its
+   `checkout` folder is removed, when a newer session drains it, or on `SIGTERM` / `SIGINT`. Each way, it refuses new requests as `exiting` (and closes their
    connection), cuts off the notification streams its sessions hold, removes its record and its socket, lets the
    requests in flight finish, and logs `The shared server "<key>" exits: <reason>` to its log file. A session that
    is just attaching sends its request to the next server (starting one when none runs, once an exiting server let
@@ -226,14 +232,18 @@ FrontMcpInstance.runShared(serverConfig, { key: 'my-server', transport: 'http' }
 - The port is new at each start of the server, so hand people a link rather than an address to keep. A tool makes one:
   `this.get(LoopbackTokenAuth).createCode()` gives the code of `/_frontmcp/people/login?code=…`, and
   `this.context.metadata.serverUrl` is the server's address as the session's request reached it
-  (`http://127.0.0.1:<port>`). The sign-in token people auth prints at startup goes to the server's stderr, which no
-  terminal reads: use codes.
+  (`http://127.0.0.1:<port>`). A shared server, and the server a session runs in its own process, print no sign-in
+  token (`startupToken` is `'off'` there): their stderr is nothing, or the pipe of the MCP client. Use codes.
+- A shared server keeps its people sessions in its own memory, whatever `store` the config names: a cookie it set is
+  refused by the next shared server of the key and by the server a session runs itself, so people sign in again, with
+  a new link, after the server restarts.
 - The server refuses every request whose `Origin` is another origin; its own (`http://127.0.0.1:<port>`,
   `http://localhost:<port>`) is taken, so its pages post back to it, as the people sign-in page does. MCP still needs
   the token.
-- A request to a route is activity, as a session's is: the server does not exit idle while a route answers one, an
-  event stream included, and an exiting server refuses new ones as `exiting` and waits for those in flight (up to 5 s),
-  until the route's handler settled even when its client went away.
+- A request to a route that its auth admitted is activity, as a session's is: the server does not exit idle while a
+  route answers one, an event stream included. A request to a public route is not, and an idle server exits while one
+  runs. An exiting server refuses new route requests as `exiting` and waits for those in flight (up to 5 s), public
+  ones included, until the route's handler settled even when its client went away.
 - A session that runs the server in its own process serves the same routes on its own listener (see Fallback), which
   people don't find: hand them a link from a tool there too.
 
@@ -272,8 +282,14 @@ FrontMcpInstance.runShared(serverConfig, {
   challenge and its proof, the `info.name` and version checks, the token. It replays the client's `initialize` there,
   sends the client `notifications/tools/list_changed` (and the resources and prompts ones the server advertises),
   and sends every request from then on to the new server, whose notification stream, channel events included, it
-  relays. The requests in flight finish on the old server, which then gets the session's `DELETE`. The client keeps
-  its stdio connection, and stderr says `[frontmcp shared] warn moved to the shared server "<key>"`.
+  relays. The requests in flight finish on the old server, which then gets the session's `DELETE`.
+- **Answers go to the server that asked.** A request a server sends the client (a question for the person, a sampling
+  request) reaches the client under an id of the session's own (`frontmcp-shared:<n>`), so two servers that number
+  their requests alike never collide. The client's answer goes back to the server that sent the request, under that
+  server's id, also once the session moved on: an answer to the old server's question reaches the old server, never
+  the new one. An answer for a server the session left, or for a request no server sent, is dropped with a warning on
+  stderr. A server takes an answer only under the id of its own pending question (since 1.14, on every server).
+- The client keeps its stdio connection, and stderr says `[frontmcp shared] warn moved to the shared server "<key>"`.
 - **What it starts.** For its first key the session starts its own entry, as before. For another key it starts only
   the entry `entries` names for that key: that file, with the session's Node flags and no arguments, from the file's
   folder. It never starts a path or a command it read from a file or got from a server: the key a function answers is
@@ -322,6 +338,11 @@ is left running`).
   can make a server drain, and only for a newer version.
 - **Web pages** can't reach the socket. On loopback HTTP the server accepts only the loopback names as `Host` (DNS
   rebinding) and refuses every request that carries an `Origin` other than its own (up to 1.13, its own too).
+- **People pages** are not kept from other users of the machine: a browser sends a loopback people cookie to every
+  port of `127.0.0.1`, so a process another user runs on a port the person's browser opens receives it while the
+  server runs. A shared server's session dies with the server (see Pages and HTTP routes).
+- **Start paths** never depend on the folder the MCP client starts the session in: `entries` and `rereadKey.file` must
+  be absolute paths.
 - The record is what a session trusts: a server proves it holds the record's secret, not that it is yours. That is
   why the folder checks above matter, and why `FRONTMCP_HOME` must be a folder only you can write to.
 - Endpoints that need no token on any FrontMCP server still answer other users on loopback HTTP: the health routes
@@ -376,9 +397,12 @@ next server.
   (see [Moving to another checkout](#moving-to-another-checkout)).
 - The version compared is `info.version`: a code change that doesn't bump it is not an upgrade. A session that runs the
   server in its own process stays that way until its client restarts it.
-- The server runs with the environment, working folder and Node flags of the session that started it (an inspector
-  flag such as `--inspect` too, so the process that runs your tools can be debugged). A later session's own
-  environment isn't applied: two client configs that pass different credentials in `env` need different keys.
+- The server runs with the environment, working folder and Node flags of the session that started it, but for the
+  flags that open an inspector (`--inspect`, `--inspect-brk`, `--inspect-wait`, in its flags or `NODE_OPTIONS`): the
+  server outlives the session being debugged, and would keep its inspector port open after it (up to 1.13 it got them
+  too). To debug the server, run its entry by hand with `FRONTMCP_SHARED_SERVE=<key>` and the flag. A later
+  session's own environment isn't applied: two client configs that pass different credentials in `env` need different
+  keys.
 - Sessions speak to the server over streamable HTTP like `frontmcp dev --stdio` without `--serve`, so a client on MCP
   `2026-07-28` isn't served yet. For a server with channels the session says so with `-32022`, and a client that
   speaks both eras falls back to `initialize`; for any other server a `2026-07-28` request is answered
@@ -397,13 +421,20 @@ next server.
   stream; up to 1.13 it was served per request, with none.
 - `spare: true` boots that server while the session attaches.
 - A function `key`, read again when `rereadKey.file` changes, moves a live session to another key's server, which it
-  starts only from the entry `entries` names (see [Moving to another checkout](#moving-to-another-checkout)).
+  starts only from the entry `entries` names (see [Moving to another checkout](#moving-to-another-checkout)). Both
+  paths are absolute.
+- A server's request to the client is answered on that server, also after a move; a server takes an answer only under
+  the id of its own pending question.
+- People sessions of a shared server stay in its memory, and it prints no sign-in token; only a request a credential
+  admitted keeps it from exiting idle; an `exiting` answer holds a session back only with the drained server's proof;
+  the server it starts gets no inspector flag.
 
 ## Troubleshooting
 
 | Problem                                                  | Fix                                                                                                                                    |
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `did not start: it exited with code 1`                   | Run the entry with `FRONTMCP_SHARED_SERVE=<key>` in a terminal to see why the server can't start; its log is under `~/.frontmcp/logs/` |
+| `entries must map keys to absolute paths`                | Build the paths with `path.join(...)` from an absolute folder, such as the entry's own                                                 |
 | A browser can't open the server's pages                  | Pages need `transport: 'http'`, and a link a tool makes (`createCode()` and `this.context.metadata.serverUrl`): the port changes       |
 | `running the shared server "<key>" in this process: …`   | The reason follows: a wedged server (stop the pid in `server.json`), an older server with `replaceOlder: false`, or a start failure    |
 | `which can't be ordered against this session's …`        | Use semver `info.version`s, or the same version, in every checkout that shares the key                                                 |
