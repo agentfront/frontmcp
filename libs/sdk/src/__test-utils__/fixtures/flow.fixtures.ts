@@ -139,6 +139,7 @@ export function createMockAuth(options?: MockAuthConfig): FrontMcpAuth {
     // Remembered-consent store (rememberConsent). A fresh in-memory store per
     // mock auth so flow tests can drive skip/prefill/persist behavior.
     consentStore: new InMemoryConsentStore(),
+    clientApprovalStore: new InMemoryConsentStore(),
     options: resolved,
     ready: Promise.resolve(),
     // Stand in for LocalPrimaryAuth.verifyGatewayToken so non-transparent

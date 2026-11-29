@@ -1479,3 +1479,24 @@ this.auth.mode; // 'public'
 ```
 
 **Codemod available:** no
+
+## BC-068: 1.14: remote mode asks the user to approve a client the operator did not list, and the sign-in pages show where the code goes
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In remote mode (`auth.mode: 'remote'`), once the identity provider has signed the user in, the server shows its own approval page before an authorization code goes to a client the operator did not list: the name the client chose, the host its code returns to, the host of its client ID metadata document, and "Not listed by this server". Approve sends the code to the client; Deny sends it `error=access_denied`. With `consent.enabled` the tool consent screen is the approval. The approval is kept per user and client while `consent.rememberConsent` holds (the default), so each user is asked once per client. Up to 1.13 the code went to any client right after the provider's sign-in, with no page. To let your known clients skip the page, list their client ID metadata document URLs in `cimd.trustedClientIds`; a client registered through `/oauth/register` can't be listed, and its users approve it once. The built-in sign-in, provider-picker and consent pages of local and remote mode show the redirect host (and the metadata document host) beside the client's name, isolate the name in `<bdi>`, and say "Not listed by this server" for a client in neither `dcr.clients` nor `cimd.trustedClientIds`; a `login.render` page gets `clientListed`. A `client_name` with no letter, digit, punctuation or symbol (Hangul fillers, blank Braille patterns) is shown as the `client_id`. A test that walks a remote sign-in to the code approves the client on the page, or lists it.
+
+**Before:**
+
+```typescript
+const auth = { mode: 'remote', provider, clientId }; // any client gets its code right after the provider's sign-in
+```
+
+**After:**
+
+```typescript
+const trustedClientIds = ['https://app.example.com/oauth/client.json']; // these skip the approval page
+const auth = { mode: 'remote', provider, clientId, cimd: { trustedClientIds } }; // each user approves any other client once
+```
+
+**Codemod available:** no

@@ -815,6 +815,7 @@
                 "Loading `clientId` and `clientSecret` from environment variables (never hardcoded)",
                 "Configuring Redis-backed token storage for production persistence",
                 "`GET /oauth/authorize` redirects straight to the upstream IdP (no in-tree login page)",
+                "The user approves an MCP client the server does not list once; `cimd.trustedClientIds` lists the known ones",
                 "Session identity (sub/email/name) is derived from the upstream user",
                 "Tools read the upstream token via `this.orchestration.getToken(providerId)`"
               ]

@@ -182,6 +182,28 @@ Endpoints are derived from `provider` using standard OIDC paths
 non-standard IdPs, override them with
 `providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}`.
 
+**Client approval:** the IdP signs the user in under FrontMCP's own `clientId`, so
+its screen (if it shows one) names FrontMCP, not the MCP client. Before a code goes
+to an MCP client the operator did not list, FrontMCP shows its own approval page
+once the IdP returns: the client's name, the host its code returns to, the host of
+its client ID metadata document, and "Not listed by this server". Approve sends
+the code to the client; Deny sends it `error=access_denied`. The approval is kept
+per user and client (in `tokenStorage`) while `consent.rememberConsent` holds (the
+default), so each user is asked once per client; with `consent.enabled` the tool
+consent screen is the approval. List the clients you know by their metadata
+document URL in `cimd.trustedClientIds` to skip the page for them. A client
+registered through `/oauth/register` can't be listed: its users approve it once.
+Up to 1.13 remote mode sent any client its code right after the IdP's sign-in.
+
+```typescript
+auth: {
+  mode: 'remote',
+  provider: 'https://auth.example.com',
+  clientId: 'my-client-id',
+  cimd: { trustedClientIds: ['https://app.example.com/oauth/client.json'] },
+}
+```
+
 > **MCP client registration (upgrade note):** `requireRegisteredClients` defaults to `true` in remote mode too (it was `false` in 1.8.2 and earlier). Remote mode has no `dcr` block (no pre-registered clients) and FrontMCP's own `/oauth/register` is off in production, so a production remote server with the defaults admits only MCP clients that use a CIMD client-id URL; an unregistered plain `client_id` gets a 400 `Unknown client_id` page. Migrate clients to CIMD, or set `requireRegisteredClients: false` for local development only (an unregistered client's `redirect_uri` can't be checked). FrontMCP grants only the scopes in `allowedScopes` (default: the OpenID scopes), unrelated to `scopes` (what it asks the IdP for).
 
 Upstream tokens are renewed with the provider's refresh token once expired (or
@@ -241,7 +263,7 @@ upstream-token access in tools, and an optional consent layer.
 | Consent (tool selection) | No                         | No                   | No              | Optional (screen + enforcement)  | Optional (screen + enforcement)  |
 | Upstream OAuth providers | No                         | No                   | No              | 0..N (declared `providers[]`)    | Exactly 1 (mandatory)            |
 
-> "Remote" still issues its own session token to the MCP client, signed with HS256 and `JWT_SECRET`, or with `local.signKey` when set; it delegates **user authentication** to a single upstream IdP rather than delegating token signing. `GET /oauth/authorize` redirects straight to that IdP (no in-tree login page), and tools read the upstream token via `this.orchestration.getToken(id)`.
+> "Remote" still issues its own session token to the MCP client, signed with HS256 and `JWT_SECRET`, or with `local.signKey` when set; it delegates **user authentication** to a single upstream IdP rather than delegating token signing. `GET /oauth/authorize` redirects straight to that IdP (no in-tree login page), FrontMCP asks the user to approve a client it does not list when the IdP returns, and tools read the upstream token via `this.orchestration.getToken(id)`.
 
 ## Examples
 

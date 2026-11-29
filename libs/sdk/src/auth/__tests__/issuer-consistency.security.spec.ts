@@ -14,6 +14,7 @@ import 'reflect-metadata';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
+  approveClient,
   authorizePath,
   callToolWithToken,
   decodeJwtPayload,
@@ -354,7 +355,8 @@ describe('remote mode: the final authorization response names the same issuer (#
       host,
     );
     const providerState = redirectParams(toProvider).get('state') ?? '';
-    const callback = await runProviderCallback(scope, 'idp', { code: 'idp-code', state: providerState }, host);
+    const approval = await runProviderCallback(scope, 'idp', { code: 'idp-code', state: providerState }, host);
+    const callback = await approveClient(scope, approval, host);
 
     expect(callback.status).toBe(302);
     expect(redirectParams(callback).get('code')).toBeTruthy();

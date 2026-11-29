@@ -168,7 +168,7 @@ describe('LOCAL-mode auth E2E — consent mode', () => {
 
       expect(res.status).toBe(200);
       const html = await res.text();
-      expect(html).toContain('Choose which tools ChatGPT can access');
+      expect(html).toContain('Choose which tools <bdi>ChatGPT</bdi> can access');
       expect(html).not.toContain(client_id);
     });
 

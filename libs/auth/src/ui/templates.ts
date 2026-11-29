@@ -82,6 +82,57 @@ export interface ToolCard {
  */
 export const escapeHtml = baseEscapeHtml;
 
+/**
+ * What a page shows about a client beside the name it chose: the host its authorization code goes to, the host of a
+ * `client_id` that is a URL (a client ID metadata document), and whether the operator listed it.
+ */
+export interface ClientDetails {
+  /** The client's `client_id`; an http(s) URL is shown by its host. */
+  clientId?: string;
+  /** The client's validated `redirect_uri`, shown by its host. */
+  redirectUri?: string;
+  /** `false` for a client the operator did not list: the page says so. */
+  listed?: boolean;
+}
+
+/** The host of an http(s) URL, else undefined. */
+function webHostOf(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.host ? url.host : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A client's name, isolated so that its text direction cannot reorder the words around it. */
+function clientNameHtml(name: string): string {
+  return `<bdi>${escapeHtml(name)}</bdi>`;
+}
+
+function clientDetailRow(label: string, host: string): string {
+  return `<p><span class="text-gray-500">${label}:</span> <span class="font-mono">${escapeHtml(host)}</span></p>`;
+}
+
+/** The client's hosts, and a note when the operator did not list it; empty without details. */
+function clientDetailsHtml(client: ClientDetails | undefined): string {
+  const idHost = webHostOf(client?.clientId);
+  const redirectHost = webHostOf(client?.redirectUri);
+  const rows = [
+    idHost ? clientDetailRow('Published by', idHost) : '',
+    redirectHost ? clientDetailRow('Returns to', redirectHost) : '',
+  ].join('');
+  const host = redirectHost ?? idHost;
+  const trust = host ? ` and trust <span class="font-mono">${escapeHtml(host)}</span>` : '';
+  const note =
+    client?.listed === false
+      ? `<p class="mt-2 text-amber-800">Not listed by this server. Continue only if you started this sign-in${trust}.</p>`
+      : '';
+  if (!rows && !note) return '';
+  return `<div class="p-4 bg-gray-50 rounded-lg mb-6 text-sm text-gray-700">${rows}${note}</div>`;
+}
+
 // ============================================
 // Template Builders
 // ============================================
@@ -93,19 +144,22 @@ export const escapeHtml = baseEscapeHtml;
 export function buildConsentPage(params: {
   apps: AppAuthCard[];
   clientName: string;
+  /** Where the client's code goes and whether it is listed, shown beside its name. */
+  client?: ClientDetails;
   pendingAuthId: string;
   csrfToken: string;
   callbackPath: string;
 }): string {
-  const { apps, clientName, pendingAuthId, csrfToken, callbackPath } = params;
+  const { apps, clientName, client, pendingAuthId, csrfToken, callbackPath } = params;
 
   const appCards = apps.map((app) => buildAppCardHtml(app, pendingAuthId, csrfToken, callbackPath)).join('\n');
 
   const content = `
-    <h1 class="text-3xl font-bold text-gray-900 mb-4">Authorize ${escapeHtml(clientName)}</h1>
+    <h1 class="text-3xl font-bold text-gray-900 mb-4">Authorize ${clientNameHtml(clientName)}</h1>
     <p class="text-gray-600 mb-8">
       Select which apps you want to authorize. You can skip apps and authorize them later when needed.
     </p>
+    ${clientDetailsHtml(client)}
 
     <div class="space-y-4" id="app-list">
       ${appCards}
@@ -248,12 +302,14 @@ export function buildIncrementalAuthPage(params: {
 export function buildFederatedLoginPage(params: {
   providers: ProviderCard[];
   clientName: string;
+  /** Where the client's code goes and whether it is listed, shown beside its name. */
+  client?: ClientDetails;
   pendingAuthId: string;
   callbackPath: string;
   /** Whether the user may leave app providers for later (`incrementalAuth.allowSkip`). @default true */
   allowSkip?: boolean;
 }): string {
-  const { providers, clientName, pendingAuthId, callbackPath, allowSkip = true } = params;
+  const { providers, clientName, client, pendingAuthId, callbackPath, allowSkip = true } = params;
 
   const providerCards = providers
     .map((provider) => {
@@ -304,8 +360,9 @@ export function buildFederatedLoginPage(params: {
   const content = `
     <h1 class="text-3xl font-bold text-gray-900 mb-4">Select Authorization Providers</h1>
     <p class="text-gray-600 mb-8">
-      ${escapeHtml(clientName)} uses multiple authentication providers. Select which ones you want to authorize.
+      ${clientNameHtml(clientName)} uses multiple authentication providers. Select which ones you want to authorize.
     </p>
+    ${clientDetailsHtml(client)}
 
     <form method="POST" action="${escapeHtml(callbackPath)}" id="federated-form">
       <input type="hidden" name="pending_auth_id" value="${escapeHtml(pendingAuthId)}">
@@ -369,12 +426,14 @@ export function buildFederatedStepPage(params: {
   provider: ProviderCard;
   step: FederatedStepView;
   clientName: string;
+  /** Where the client's code goes and whether it is listed, shown beside its name. */
+  client?: ClientDetails;
   pendingAuthId: string;
   callbackPath: string;
   csrfToken: string;
   error?: string;
 }): string {
-  const { provider, step, clientName, pendingAuthId, callbackPath, csrfToken, error } = params;
+  const { provider, step, clientName, client, pendingAuthId, callbackPath, csrfToken, error } = params;
 
   const primaryBadge = provider.isPrimary
     ? `<span class="px-2 py-0.5 text-xs font-medium bg-blue-600 text-white rounded-full">Primary</span>`
@@ -414,8 +473,9 @@ export function buildFederatedStepPage(params: {
     <p class="text-sm font-medium text-blue-600 mb-2">Step ${step.index + 1} of ${step.count}</p>
     <h1 class="text-3xl font-bold text-gray-900 mb-4">Authorize ${escapeHtml(provider.providerName)}</h1>
     <p class="text-gray-600 mb-8">
-      ${escapeHtml(clientName)} uses multiple authentication providers. Authorize them one at a time.
+      ${clientNameHtml(clientName)} uses multiple authentication providers. Authorize them one at a time.
     </p>
+    ${clientDetailsHtml(client)}
     ${errorBanner}
     <form method="POST" action="${escapeHtml(callbackPath)}" id="federated-step-form">
       <input type="hidden" name="pending_auth_id" value="${escapeHtml(pendingAuthId)}">
@@ -481,6 +541,8 @@ export interface ConsentHiddenField {
 export function buildToolConsentPage(params: {
   tools: ToolCard[];
   clientName: string;
+  /** Where the client's code goes and whether it is listed, shown beside its name. */
+  client?: ClientDetails;
   pendingAuthId: string;
   csrfToken: string;
   callbackPath: string;
@@ -509,6 +571,7 @@ export function buildToolConsentPage(params: {
   const {
     tools,
     clientName,
+    client,
     pendingAuthId,
     csrfToken,
     callbackPath,
@@ -591,21 +654,13 @@ export function buildToolConsentPage(params: {
     </div>`;
   }
 
-  const userInfo =
-    userName || userEmail
-      ? `<div class="p-3 bg-gray-50 rounded-lg mb-6 text-sm">
-        <span class="text-gray-500">Signed in as: </span>
-        <span class="font-medium text-gray-900">${escapeHtml(userName || userEmail || '')}</span>
-      </div>`
-      : '';
+  const userInfo = signedInAsHtml(userName, userEmail);
 
   const errorBanner = error
     ? `<div class="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-800">${escapeHtml(error)}</div>`
     : '';
 
-  const hiddenInputs = hiddenFields
-    .map((f) => `<input type="hidden" name="${escapeHtml(f.name)}" value="${escapeHtml(f.value)}">`)
-    .join('\n      ');
+  const hiddenInputs = hiddenInputsHtml(hiddenFields);
 
   // The select-all toggle is only rendered when allowed.
   const selectAllControl = allowSelectAll
@@ -641,7 +696,7 @@ export function buildToolConsentPage(params: {
 
   const subtitle = customMessage
     ? escapeHtml(customMessage)
-    : `Choose which tools ${escapeHtml(clientName)} can access. You can change this later.`;
+    : `Choose which tools ${clientNameHtml(clientName)} can access. You can change this later.`;
 
   const content = `
     <h1 class="text-3xl font-bold text-gray-900 mb-4">Select Tools to Enable</h1>
@@ -649,6 +704,7 @@ export function buildToolConsentPage(params: {
       ${subtitle}
     </p>
 
+    ${clientDetailsHtml(client)}
     ${errorBanner}
     ${userInfo}
 
@@ -684,6 +740,66 @@ export function buildToolConsentPage(params: {
     ${updateCountScript}`;
 
   return extraWideLayout(content, { title: 'Select Tools', inlineStyles: true });
+}
+
+function signedInAsHtml(userName: string | undefined, userEmail: string | undefined): string {
+  const who = userName || userEmail;
+  return who
+    ? `<div class="p-3 bg-gray-50 rounded-lg mb-6 text-sm">
+        <span class="text-gray-500">Signed in as: </span>
+        <span class="font-medium text-gray-900">${escapeHtml(who)}</span>
+      </div>`
+    : '';
+}
+
+function hiddenInputsHtml(fields: ConsentHiddenField[]): string {
+  return fields
+    .map((f) => `<input type="hidden" name="${escapeHtml(f.name)}" value="${escapeHtml(f.value)}">`)
+    .join('\n      ');
+}
+
+/**
+ * Build the page that asks the user to approve a client before it gets an authorization code. Remote mode shows it
+ * once the identity provider has signed the user in, for a client the operator did not list (`cimd.trustedClientIds`).
+ * The form POSTs `csrf` and the `hiddenFields` to `callbackPath`; Deny adds `action=deny`.
+ */
+export function buildClientApprovalPage(params: {
+  clientName: string;
+  /** Where the client's code goes and whether it is listed, shown beside its name. */
+  client: ClientDetails;
+  csrfToken: string;
+  callbackPath: string;
+  userName?: string;
+  userEmail?: string;
+  /** Hidden fields to round-trip to the callback. */
+  hiddenFields?: ConsentHiddenField[];
+}): string {
+  const { clientName, client, csrfToken, callbackPath, userName, userEmail, hiddenFields = [] } = params;
+  const button = 'flex-1 px-6 py-3 font-medium rounded-lg transition-colors';
+
+  const content = `
+    <div class="bg-white rounded-2xl shadow-xl p-8">
+      <h1 class="text-3xl font-bold text-gray-900 mb-2 text-center">Approve this app</h1>
+      <p class="text-gray-600 mb-8 text-center">${clientNameHtml(clientName)} asks to use this server as you.</p>
+
+      ${signedInAsHtml(userName, userEmail)}
+      ${clientDetailsHtml(client)}
+
+      <p class="text-sm text-gray-600 mb-6">Once you approve it, it can use this server's tools in your name.</p>
+
+      <form method="POST" action="${escapeHtml(callbackPath)}">
+        <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
+        ${hiddenInputsHtml(hiddenFields)}
+        <div class="flex flex-row-reverse gap-4">
+          <button type="submit" class="${button} bg-blue-600 hover:bg-blue-700 text-white">Approve</button>
+          <button type="submit" name="action" value="deny" class="${button} text-gray-700 bg-gray-100 hover:bg-gray-200">
+            Deny
+          </button>
+        </div>
+      </form>
+    </div>`;
+
+  return centeredCardLayout(content, { title: 'Approve this app', inlineStyles: true });
 }
 
 /**
@@ -759,6 +875,8 @@ function buildLoginFieldHtml(field: LoginExtraField): string {
  */
 export function buildLoginPage(params: {
   clientName: string;
+  /** Where the client's code goes and whether it is listed, shown beside its name. */
+  client?: ClientDetails;
   scope: string;
   pendingAuthId: string;
   callbackPath: string;
@@ -776,7 +894,8 @@ export function buildLoginPage(params: {
    */
   extraFields?: LoginExtraField[];
 }): string {
-  const { clientName, scope, pendingAuthId, callbackPath, title, subtitle, logoUri, error, extraFields } = params;
+  const { clientName, client, scope, pendingAuthId, callbackPath, title, subtitle, logoUri, error, extraFields } =
+    params;
 
   const scopesHtml = scope
     ? `<div class="p-4 bg-gray-50 rounded-lg mb-6">
@@ -823,7 +942,7 @@ export function buildLoginPage(params: {
     : '';
 
   const headingText = escapeHtml(title ?? 'Sign In');
-  const subtitleText = subtitle ? escapeHtml(subtitle) : `Authorize access to ${escapeHtml(clientName)}`;
+  const subtitleText = subtitle ? escapeHtml(subtitle) : `Authorize access to ${clientNameHtml(clientName)}`;
 
   const content = `
     <div class="bg-white rounded-2xl shadow-xl p-8">
@@ -831,6 +950,7 @@ export function buildLoginPage(params: {
       <h1 class="text-3xl font-bold text-gray-900 mb-2 text-center">${headingText}</h1>
       <p class="text-gray-600 mb-8 text-center">${subtitleText}</p>
 
+      ${clientDetailsHtml(client)}
       ${errorHtml}
 
       ${scopesHtml}
@@ -846,7 +966,7 @@ ${fieldsHtml}
         </button>
       </form>
 
-      <p class="text-center text-sm text-gray-500 mt-6">Client: ${escapeHtml(clientName)}</p>
+      <p class="text-center text-sm text-gray-500 mt-6">Client: ${clientNameHtml(clientName)}</p>
     </div>`;
 
   return centeredCardLayout(content, { title: title ?? 'Sign In', inlineStyles: true });

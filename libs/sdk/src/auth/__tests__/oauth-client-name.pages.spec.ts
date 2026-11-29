@@ -262,14 +262,13 @@ describe('a client registered through DCR is named by its client_name (#1505)', 
     const clientId = await registerId(server, 'ChatGPT');
     const { pendingAuthId } = await openSignIn(server, clientId);
     const registry = localAuthOf(server).dcrClientRegistry;
-    const get = jest.spyOn(registry, 'get').mockReturnValue(undefined);
+    jest.spyOn(registry, 'get').mockReturnValue(undefined);
     const load = jest.spyOn(registry, 'load').mockResolvedValue(undefined);
 
     await failSignIn(server, pendingAuthId);
 
     expect(rendered.map((ctx) => ctx.clientName)).toEqual(['ChatGPT', 'ChatGPT']);
     expect(authenticated).toEqual(['ChatGPT']);
-    expect(get).not.toHaveBeenCalled();
     expect(load).not.toHaveBeenCalled();
   });
 
@@ -304,7 +303,7 @@ describe('a client registered through DCR is named by its client_name (#1505)', 
 
     const { html } = await openSignIn(server, clientId);
 
-    expect(html).toContain('Authorize access to ChatGPT');
+    expect(html).toContain('Authorize access to <bdi>ChatGPT</bdi>');
     expect(html).not.toContain(clientId);
   });
 
@@ -314,7 +313,7 @@ describe('a client registered through DCR is named by its client_name (#1505)', 
 
     const consent = await reachConsent(server, clientId);
 
-    expect(consent).toContain('Choose which tools ChatGPT can access');
+    expect(consent).toContain('Choose which tools <bdi>ChatGPT</bdi> can access');
     expect(consent).not.toContain(clientId);
   });
 
@@ -327,6 +326,7 @@ describe('a client registered through DCR is named by its client_name (#1505)', 
     expect(state['slot']).toBe('consent');
     expect(state['clientId']).toBe(clientId);
     expect(state['clientName']).toBe('ChatGPT');
+    expect(state['redirectUri']).toBe(REDIRECT);
   });
 
   it('on the consent screen of a sign-in through an upstream provider, from the federated session', async () => {
@@ -354,7 +354,7 @@ describe('a client registered through DCR is named by its client_name (#1505)', 
 
     expect(consent.status).toBe(200);
     const html = await consent.text();
-    expect(html).toContain('Choose which tools ChatGPT can access');
+    expect(html).toContain('Choose which tools <bdi>ChatGPT</bdi> can access');
     expect(html).not.toContain(clientId);
   });
 });
@@ -397,7 +397,7 @@ describe('a client_name sent to /oauth/register is shown as text only (#1505)', 
     const retry = await failSignIn(server, pendingAuthId);
 
     for (const page of [html, retry]) {
-      expect(page).toContain(`Authorize access to ${escapeHtml(HOSTILE_NAME)}`);
+      expect(page).toContain(`Authorize access to <bdi>${escapeHtml(HOSTILE_NAME)}</bdi>`);
       expect(page).not.toContain('<img src=x');
     }
   });
@@ -408,7 +408,7 @@ describe('a client_name sent to /oauth/register is shown as text only (#1505)', 
 
     const consent = await reachConsent(server, clientId);
 
-    expect(consent).toContain(`Choose which tools ${escapeHtml(HOSTILE_NAME)} can access`);
+    expect(consent).toContain(`Choose which tools <bdi>${escapeHtml(HOSTILE_NAME)}</bdi> can access`);
     expect(consent).not.toContain('<img src=x');
   });
 
@@ -424,5 +424,52 @@ describe('a client_name sent to /oauth/register is shown as text only (#1505)', 
     expect(Array.from(shown)).toHaveLength(CLIENT_NAME_DISPLAY_MAX);
     expect(shown.endsWith('…')).toBe(true);
     expect(longName.startsWith(shown.slice(0, -1))).toBe(true);
+  });
+});
+
+describe('beside the name, the pages show where the code goes and whether the client is listed', () => {
+  const RETURNS_TO = 'Returns to:</span> <span class="font-mono">127.0.0.1:5555</span>';
+
+  it('on the built-in sign-in page, marking a client that registered itself', async () => {
+    const server = await builtInServer();
+
+    const { html } = await openSignIn(server, await registerId(server, 'ChatGPT'));
+
+    expect(html).toContain(RETURNS_TO);
+    expect(html).toContain('Not listed by this server.');
+  });
+
+  it('on the built-in sign-in page of a client in dcr.clients, without the mark', async () => {
+    const server = await serverWith('client-name-listed', {
+      dcr: { clients: [{ clientId: 'desk-companion', clientName: 'Desk companion', redirectUris: [REDIRECT] }] },
+    });
+
+    const { html } = await openSignIn(server, 'desk-companion');
+
+    expect(html).toContain(RETURNS_TO);
+    expect(html).not.toContain('Not listed by this server');
+  });
+
+  it('in the login.render context, which says whether the client is listed', async () => {
+    const server = await renderServer();
+
+    await openSignIn(server, await registerId(server, 'ChatGPT'));
+
+    expect(rendered[0]).toMatchObject({ redirectUri: REDIRECT, clientListed: false });
+  });
+
+  it('on the consent screen, the one-page provider picker and the sign-in page shown again', async () => {
+    const consentDesk = await consentServer();
+    const consent = await reachConsent(consentDesk, await registerId(consentDesk, 'ChatGPT'));
+    const builtIn = await builtInServer();
+    const { pendingAuthId } = await openSignIn(builtIn, await registerId(builtIn, 'ChatGPT'));
+    const retry = await failSignIn(builtIn, pendingAuthId);
+    const picker = await federatedServer();
+    const { html: pickerPage } = await openSignIn(picker, await registerId(picker, 'ChatGPT'));
+
+    for (const page of [consent, retry, pickerPage]) {
+      expect(page).toContain(RETURNS_TO);
+      expect(page).toContain('Not listed by this server.');
+    }
   });
 });

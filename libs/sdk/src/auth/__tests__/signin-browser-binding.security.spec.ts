@@ -19,6 +19,7 @@ import { type AddressInfo } from 'node:net';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
+  approveClient,
   authorizePath,
   CookieJar,
   disposeServers,
@@ -164,7 +165,7 @@ describe('remote mode: the provider callback', () => {
     const providerState = await startRemoteSignIn(server, browser);
     expect(browser.header(HOST, '/oauth/provider/idp/callback')).toMatch(/^frontmcp_signin_[0-9a-f]{16}=/);
 
-    const callback = await runProviderCallback(
+    const approval = await runProviderCallback(
       scope,
       'idp',
       { code: 'own-code', state: providerState },
@@ -172,6 +173,7 @@ describe('remote mode: the provider callback', () => {
       undefined,
       browser,
     );
+    const callback = await approveClient(scope, approval, HOST, browser);
 
     expect(callback.status).toBe(302);
     const code = redirectParams(callback).get('code') ?? '';
@@ -186,7 +188,16 @@ describe('remote mode: the provider callback', () => {
     const first = await startRemoteSignIn(server, browser, 'first');
     const second = await startRemoteSignIn(server, browser, 'second');
 
-    const secondDone = await runProviderCallback(scope, 'idp', { code: 'c2', state: second }, HOST, undefined, browser);
+    const secondApproval = await runProviderCallback(
+      scope,
+      'idp',
+      { code: 'c2', state: second },
+      HOST,
+      undefined,
+      browser,
+    );
+    const secondDone = await approveClient(scope, secondApproval, HOST, browser);
+    // The user approved the client already.
     const firstDone = await runProviderCallback(scope, 'idp', { code: 'c1', state: first }, HOST, undefined, browser);
 
     expect(redirectParams(secondDone).get('state')).toBe('second');
@@ -383,13 +394,24 @@ describe('the Node server', () => {
     expect(victim.headers.get('location')).toBeNull();
 
     const own = await startSignIn();
-    const done = await realFetch(
+    const approval = await realFetch(
       `${base}/oauth/provider/idp/callback?${new URLSearchParams({ code: 'o', state: own.state })}`,
       {
         redirect: 'manual',
         headers: { cookie: own.cookie },
       },
     );
+    expect(approval.status).toBe(200);
+    const page = await approval.text();
+    const done = await realFetch(`${base}/oauth/provider/_consent/callback`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { cookie: own.cookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrf: inputValue(page, 'csrf') ?? '',
+        consent_session: inputValue(page, 'consent_session') ?? '',
+      }),
+    });
     expect(done.status).toBe(302);
     expect(new URL(done.headers.get('location') ?? '').searchParams.get('code')).toEqual(expect.any(String));
     expect(done.headers.getSetCookie()[0]).toMatch(/^frontmcp_signin_[0-9a-f]{16}=; Path=\/oauth; Max-Age=0;/);

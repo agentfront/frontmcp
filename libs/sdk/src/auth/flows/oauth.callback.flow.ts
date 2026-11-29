@@ -63,7 +63,7 @@ import {
   type AuthUiRegistry,
 } from '../auth-ui';
 import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
-import { resolveClientDisplayName } from '../client-display-name';
+import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
 import {
   answerFederatedStep,
@@ -1386,6 +1386,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       pendingAuthId: this.state.required.pendingAuthId,
       callbackPath,
       redirectUri: pendingAuth.redirectUri,
+      clientListed: isListedClient(this.scope, pendingAuth.clientId),
       formTargets: formActionSources([pendingAuth.redirectUri]),
       fields: login?.fields ?? {},
       error: failure.message,
@@ -1524,7 +1525,12 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         csrfToken,
         addedItems: authUi.getAddedItems(pendingAuth.id),
       },
-      { clientId: pendingAuth.clientId, clientName: await resolveClientDisplayName(this.scope, pendingAuth), tools },
+      {
+        clientId: pendingAuth.clientId,
+        clientName: await resolveClientDisplayName(this.scope, pendingAuth),
+        redirectUri: pendingAuth.redirectUri,
+        tools,
+      },
     );
 
     const page = buildAuthUiPage({
@@ -1596,7 +1602,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
    * (used for an empty `requireSelection` submit).
    */
   private async renderConsentScreen(
-    pendingAuth: { id: string; clientId: string; clientName?: string; authUiCsrf?: string },
+    pendingAuth: { id: string; clientId: string; clientName?: string; redirectUri: string; authUiCsrf?: string },
     consentConfig: ConsentConfig | undefined,
     /** Shown as "Signed in as"; never round-tripped. */
     identity: { email?: string; name?: string },
@@ -1619,6 +1625,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     return buildToolConsentPage({
       tools: toolCards,
       clientName: await resolveClientDisplayName(this.scope, pendingAuth),
+      client: clientDetailsOf(this.scope, pendingAuth),
       pendingAuthId: pendingAuth.id,
       csrfToken: pendingAuth.authUiCsrf ?? '',
       callbackPath,

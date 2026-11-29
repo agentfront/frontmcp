@@ -5,8 +5,9 @@
  *  1. `/oauth/authorize` REDIRECTS straight to the upstream IdP — there is NO
  *     in-tree login page and NO provider-selection page.
  *  2. The full code-exchange round-trip (FrontMCP → upstream IdP →
- *     `/oauth/provider/upstream/callback` → client) mints a FrontMCP token whose
- *     identity (`sub`) is derived from the UPSTREAM user, not an in-tree form.
+ *     `/oauth/provider/upstream/callback` → approval page → client) mints a
+ *     FrontMCP token whose identity (`sub`) is derived from the UPSTREAM user,
+ *     not an in-tree form. The client is not listed, so the user approves it once.
  *  3. A tool reads the stored upstream token via
  *     `this.orchestration.getToken('upstream')`.
  *
@@ -78,6 +79,21 @@ test.describe('Remote OAuth Proxy E2E', () => {
     return browserFetch(url.toString(), { redirect: 'manual' });
   }
 
+  /** Approve the client on FrontMCP's approval page, as the user would; returns the answer. */
+  async function approveClient(pageUrl: string, page: Response) {
+    const html = await page.text();
+    expect(html).toContain('Approve this app');
+    expect(html).toContain('127.0.0.1:65010');
+    const field = (name: string) => new RegExp(`name="${name}" value="([^"]*)"`).exec(html)?.[1] ?? '';
+    const action = /<form method="POST" action="([^"]*)"/.exec(html)?.[1] ?? '';
+    return browserFetch(new URL(action, pageUrl).toString(), {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrf: field('csrf'), consent_session: field('consent_session') }).toString(),
+    });
+  }
+
   test('GET /oauth/authorize redirects straight to the upstream IdP (no in-tree login page)', async ({ server }) => {
     const { generatePkcePair } = await import('@frontmcp/utils');
     const { codeChallenge } = await generatePkcePair();
@@ -112,11 +128,13 @@ test.describe('Remote OAuth Proxy E2E', () => {
     expect(current).toBeTruthy();
 
     // 2) Follow the redirect chain: upstream IdP auto-approves → redirects to
-    //    /oauth/provider/upstream/callback → FrontMCP completes the exchange and
-    //    redirects to the client redirect_uri carrying the FrontMCP code.
+    //    /oauth/provider/upstream/callback → FrontMCP completes the exchange, asks
+    //    the user to approve the client, and redirects to the client redirect_uri
+    //    carrying the FrontMCP code.
     let clientCode: string | undefined;
     for (let hop = 0; hop < 10; hop++) {
-      const res = await browserFetch(current!, { redirect: 'manual' });
+      let res = await browserFetch(current!, { redirect: 'manual' });
+      if (res.status === 200) res = await approveClient(current!, res);
       const location = res.headers.get('location');
       if (!location) {
         // No further redirect — surface the body to aid debugging on failure.

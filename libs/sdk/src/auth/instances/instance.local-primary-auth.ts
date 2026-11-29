@@ -364,6 +364,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** Remembered per-(user, client) consent selections (`rememberConsent`). */
   private consentStoreImpl: ConsentStore;
 
+  /** The clients each user approved on remote mode's approval page, per (user, client). */
+  private clientApprovalStoreImpl: ConsentStore;
+
   /**
    * Local-AS Dynamic Client Registration registry (#462). Seeded with any
    * `dcr.clients` at construction so the authorize/token flows accept those
@@ -436,6 +439,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    */
   get consentStore(): ConsentStore {
     return this.consentStoreImpl;
+  }
+
+  /** The clients each user approved on remote mode's approval page (`consent.rememberConsent`); no tool ids. */
+  get clientApprovalStore(): ConsentStore {
+    return this.clientApprovalStoreImpl;
   }
 
   /**
@@ -576,6 +584,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       refreshSkewMs: this.providerRefreshSkewMs(),
     });
     this.consentStoreImpl = new InMemoryConsentStore();
+    this.clientApprovalStoreImpl = new InMemoryConsentStore();
     this.scope.onDispose(() => this.releaseResources());
 
     // Local-AS DCR registry (#462). Seed any declarative `dcr.clients` so the
@@ -735,6 +744,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         providerIssuer: (providerId) => this.providerAuthorizationServer(providerId),
       });
       this.consentStoreImpl = new StorageConsentStore(adapter);
+      this.clientApprovalStoreImpl = new StorageConsentStore(adapter, { namespace: 'approved-clients' });
       // Dynamically registered clients are kept next to the tokens issued to them (#1478)
       if (this.isDcrEnabled()) {
         this.dcrClientRegistryImpl.useStore(adapter, {

@@ -15,6 +15,7 @@ import { InMemoryAuthorizationStore, InMemoryOrchestratedTokenStore } from '@fro
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
+  approveClient,
   authorizePath,
   callToolWithToken,
   disposeServers,
@@ -121,7 +122,8 @@ async function signIn(
   );
   const providerState = redirectParams(authorize).get('state') ?? '';
   const scope = server.instance.getScopes()[0] as Scope;
-  const callback = await runProviderCallback(scope, 'idp', { code: 'idp-code', state: providerState }, HOST);
+  const approval = await runProviderCallback(scope, 'idp', { code: 'idp-code', state: providerState }, HOST);
+  const callback = await approveClient(scope, approval, HOST);
   const code = redirectParams(callback).get('code') ?? '';
   const tokens = await exchangeCode(server.handler, { code, clientId, redirectUri: REDIRECT_URI }, HOST);
   expect(tokens.status).toBe(200);

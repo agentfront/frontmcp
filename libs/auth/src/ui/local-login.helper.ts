@@ -82,6 +82,7 @@ export function renderLocalLoginPage(
 
   return buildLoginPage({
     clientName: ctx.clientName,
+    client: { clientId: ctx.clientId, redirectUri: ctx.redirectUri, listed: ctx.clientListed },
     scope: ctx.scopes.join(' '),
     pendingAuthId: ctx.pendingAuthId,
     callbackPath: ctx.callbackPath,
