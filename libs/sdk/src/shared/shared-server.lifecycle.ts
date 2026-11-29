@@ -21,6 +21,7 @@ export function exitingResponse(proof?: { proof: string; version: string }): Ret
 interface TrackedResponse {
   once?(event: 'close', listener: () => void): unknown;
   destroy?(): unknown;
+  readonly closed?: boolean;
 }
 
 /** The part of a route's run the lifecycle reads: its Node response, and how to answer. */
@@ -42,10 +43,10 @@ interface HttpRequestRun extends HttpRouteRun {
 /**
  * How long a shared server has gone without a request, and its exit: once asked to exit, it answers every new
  * request 503 with `x-frontmcp-shared-server: exiting`, so its sessions send it to the next server instead. Only a
- * request a credential admitted counts as activity: one that carries the token, or one to a route that is not public
- * once its auth admitted it (the token, or a signed-in person). An identity challenge does not; the request that
- * follows it does. A notification stream a session holds open (its `GET`) keeps the server from being idle, and is
- * cut off, not waited for, when the server exits; every route's request is waited for until its handler settled and
+ * request a credential admitted counts as activity, until its handler settled and its response closed: one that
+ * carries the token, or one to a route that is not public once its auth admitted it (the token, or a signed-in
+ * person). An identity challenge does not; the request that follows it does. A notification stream a session holds
+ * open (its `GET`) keeps the server from being idle, and is cut off, not waited for, when the server exits; every route's request is waited for until its handler settled and
  * its response closed, its event streams included.
  */
 export class SharedServerLifecycle {
@@ -54,7 +55,8 @@ export class SharedServerLifecycle {
   /** The requests in flight that count as activity. */
   #active = 0;
   readonly #streams = new Set<TrackedResponse>();
-  readonly #routeHandlers = new WeakSet<object>();
+  /** The `@HttpRoute` handlers running, each with what ends its activity. */
+  readonly #routeHandlers = new WeakMap<object, () => void>();
   #lastActivity = Date.now();
   #exitReason: string | undefined;
   readonly #settledWaiters = new Set<() => void>();
@@ -111,15 +113,20 @@ export class SharedServerLifecycle {
   @RouteHook.Will('handle')
   trackRouteRequest(run: HttpPageRun): void {
     this.refuseWhenExiting(run);
-    this.startRequest(run.rawInput.response, run.state.get('route')?.auth !== 'public');
+    const active = run.state.get('route')?.auth !== 'public';
+    this.startRequest(run.rawInput.response, active);
     this.#inFlight++;
-    this.#routeHandlers.add(run);
+    this.#routeHandlers.set(run, active ? this.holdActivity() : () => undefined);
   }
 
   /** The `@HttpRoute`'s handler settled, whatever its outcome. */
   @RouteHook.Finally('handle')
   finishRouteHandler(run: HttpRouteRun): void {
-    if (this.#routeHandlers.delete(run)) this.finishRequest();
+    const endActivity = this.#routeHandlers.get(run);
+    if (!endActivity) return;
+    this.#routeHandlers.delete(run);
+    endActivity();
+    this.finishRequest();
   }
 
   /** A request to a route the host mounts (`http.routes`, channel webhooks): activity once an `auth: true` route admitted it. */
@@ -130,7 +137,10 @@ export class SharedServerLifecycle {
     this.startRequest(response, false);
     const handled = request && routeHandlerSettled(request);
     if (!request || !handled) return;
-    onRouteRequestAdmitted(request, () => this.startRequest(response, true, false));
+    onRouteRequestAdmitted(request, () => {
+      this.startRequest(response, true, false);
+      void handled.then(this.holdActivity());
+    });
     this.#inFlight++;
     void handled.then(() => this.finishRequest());
   }
@@ -142,19 +152,26 @@ export class SharedServerLifecycle {
   /** Count a request in flight until its response closed: as activity when `active`, and waited for at exit when `waited`. */
   private startRequest(response: TrackedResponse | undefined, active: boolean, waited = true): void {
     if (waited) this.#inFlight++;
-    if (active) {
-      this.#active++;
-      this.#lastActivity = Date.now();
-    }
+    const endActivity = active ? this.holdActivity() : () => undefined;
     const finish = (): void => {
-      if (active) {
-        this.#active--;
-        this.#lastActivity = Date.now();
-      }
+      endActivity();
       if (waited) this.finishRequest();
     };
-    if (typeof response?.once === 'function') response.once('close', finish);
+    if (typeof response?.once === 'function' && response.closed !== true) response.once('close', finish);
     else finish();
+  }
+
+  /** Count activity until the function returned is called, once. */
+  private holdActivity(): () => void {
+    this.#active++;
+    this.#lastActivity = Date.now();
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      this.#active--;
+      this.#lastActivity = Date.now();
+    };
   }
 
   /** Keep a session's notification stream until it closes: it is activity, but no request to wait for at exit. */
