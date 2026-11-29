@@ -1090,6 +1090,7 @@
   "serializeHttpCookie": "function",
   "serverInfoOptionsSchema": "object",
   "serverManifestSchema": "object",
+  "sessionAuthInfoFromAuthorization": "function",
   "sessionIdPayloadSchema": "object",
   "sessionIdPresentedBy": "function",
   "sessionIdSchema": "object",
