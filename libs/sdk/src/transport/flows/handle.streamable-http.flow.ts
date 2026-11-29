@@ -2,6 +2,7 @@ import type { StoredSession } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { CallToolResultSchema, ElicitResultSchema, RequestSchema, type RequestId } from '@frontmcp/protocol';
 
+import { publicSessionExpiresAt } from '../../auth/flows/session.verify.flow';
 import { createSessionId } from '../../auth/session/utils/session-id.utils';
 import {
   Flow,
@@ -454,6 +455,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       const authorization = request[ServerRequestTokens.auth] as Authorization;
       syncStreamableHttpAuthorizationSession(authorization, session);
 
+      const heldBefore = transportService.hasLocalTransporter('streamable-http', token, session.id);
       const transport = await transportService.createTransporter('streamable-http', token, session.id, response);
 
       // An `initialize` request for an already-initialized transport is treated as
@@ -498,6 +500,14 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
 
       logger.info('onInitialize: transport created, calling initialize');
       await transport.initialize(request, response);
+      if (!transport.isInitialized && !heldBefore) {
+        // The MCP SDK refused the initialize, so no client knows this session's id
+        logger.info('onInitialize: initialize refused, releasing its session');
+        await transportService.destroyTransporter('streamable-http', token, session.id).catch(() => undefined);
+        this.handled();
+      }
+      const expiresAt = publicSessionExpiresAt(this.scope.auth?.options, session.payload);
+      if (expiresAt !== undefined) transportService.setSessionExpiry('streamable-http', token, session.id, expiresAt);
       logger.info('onInitialize: completed successfully');
       this.handled();
     } catch (error) {

@@ -12,6 +12,8 @@ import {
   InvalidOutputError,
   isClientFacingError,
   isPublicError,
+  MAX_REPORTED_VALIDATION_ISSUES,
+  MAX_VALIDATION_DETAILS_CHARS,
   PublicMcpError,
   refused,
   toMcpError,
@@ -38,6 +40,34 @@ describe('MCP Error Handling', () => {
       expect(error.isPublic).toBe(true);
       expect(error.code).toBe('INVALID_INPUT');
       expect(error.validationErrors).toEqual(validationErrors);
+    });
+
+    it('keeps the first 20 validation issues and says how many it left out', () => {
+      const issues = Array.from({ length: 25 }, (_, index) => ({ path: ['tags', index], message: 'Expected string' }));
+      const error = new InvalidInputError('Invalid tool input', issues);
+
+      expect(MAX_REPORTED_VALIDATION_ISSUES).toBe(20);
+      expect(error.validationErrors).toEqual(issues.slice(0, 20));
+      expect(error.omittedValidationErrors).toBe(5);
+      expect(error.getPublicMessage()).toContain('(5 more issues not shown)');
+      expect(error.getPublicMessage()).not.toContain('"tags",\n    20');
+    });
+
+    it('counts the nested issues of a union against the same limit', () => {
+      const branch = Array.from({ length: 30 }, (_, index) => ({ path: [index], message: 'Expected string' }));
+      const error = new InvalidInputError('Invalid tool input', [
+        { code: 'invalid_union', path: ['tags'], message: 'Invalid input', errors: [branch, branch] },
+      ]);
+
+      const [union] = error.validationErrors as Array<{ errors: unknown[][] }>;
+      expect(union.errors.map((kept) => kept.length)).toEqual([19, 0]);
+      expect(error.omittedValidationErrors).toBe(41);
+    });
+
+    it('bounds the length of the validation details in its message', () => {
+      const error = new InvalidInputError('Invalid tool input', [{ path: ['note'], message: 'x'.repeat(100_000) }]);
+
+      expect(error.getPublicMessage().length).toBeLessThan(MAX_VALIDATION_DETAILS_CHARS + 100);
     });
 
     it('should expose public error message in both modes', () => {

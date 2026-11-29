@@ -518,25 +518,68 @@ export class InvalidResourceUriError extends PublicMcpError {
   }
 }
 
+/** The most validation issues an InvalidInputError keeps and reports, nested union issues included. */
+export const MAX_REPORTED_VALIDATION_ISSUES = 20;
+
+/** The most characters of validation details an InvalidInputError message carries. */
+export const MAX_VALIDATION_DETAILS_CHARS = 16 * 1024;
+
+/** The first `budget.left` issues of a list, with the nested lists of union issues cut to the same budget. */
+function keepIssues(issues: readonly unknown[], budget: { left: number; omitted: number }): unknown[] {
+  const kept: unknown[] = [];
+  for (const issue of issues) {
+    if (budget.left <= 0) {
+      budget.omitted += 1;
+      continue;
+    }
+    budget.left -= 1;
+    const nested = (issue as { errors?: unknown } | null)?.errors;
+    if (Array.isArray(nested) && nested.every(Array.isArray)) {
+      kept.push({ ...(issue as object), errors: nested.map((branch: unknown[]) => keepIssues(branch, budget)) });
+    } else {
+      kept.push(issue);
+    }
+  }
+  return kept;
+}
+
 /**
- * Invalid input validation error
+ * Invalid input validation error.
+ *
+ * A list of issues is kept to its first {@link MAX_REPORTED_VALIDATION_ISSUES}; `omittedValidationErrors` counts
+ * the rest, and the message names how many were left out.
  */
 export class InvalidInputError extends PublicMcpError {
   readonly validationErrors?: any;
+  /** How many issues past {@link MAX_REPORTED_VALIDATION_ISSUES} were left out of `validationErrors`. */
+  readonly omittedValidationErrors: number = 0;
 
   constructor(message = 'Invalid input: validation failed', validationErrors?: any) {
     super(message, 'INVALID_INPUT', 400);
-    this.validationErrors = validationErrors;
+    if (Array.isArray(validationErrors)) {
+      const budget = { left: MAX_REPORTED_VALIDATION_ISSUES, omitted: 0 };
+      this.validationErrors = keepIssues(validationErrors, budget);
+      this.omittedValidationErrors = budget.omitted;
+    } else {
+      this.validationErrors = validationErrors;
+    }
+  }
+
+  private detailsText(): string {
+    if (!this.validationErrors) return '';
+    let details = JSON.stringify(this.validationErrors, null, 2) ?? '';
+    if (details.length > MAX_VALIDATION_DETAILS_CHARS) details = `${details.slice(0, MAX_VALIDATION_DETAILS_CHARS)}…`;
+    const omitted = this.omittedValidationErrors
+      ? `\n(${this.omittedValidationErrors} more issue${this.omittedValidationErrors === 1 ? '' : 's'} not shown)`
+      : '';
+    return `\nDetails: ${details}${omitted}`;
   }
 
   override getInternalMessage(): string {
-    return this.message + (this.validationErrors ? `\nDetails: ${JSON.stringify(this.validationErrors, null, 2)}` : '');
+    return this.message + this.detailsText();
   }
   override getPublicMessage(): string {
-    if (this.validationErrors) {
-      return `${this.message}\nDetails: ${JSON.stringify(this.validationErrors, null, 2)}`;
-    }
-    return this.message;
+    return this.message + this.detailsText();
   }
 }
 

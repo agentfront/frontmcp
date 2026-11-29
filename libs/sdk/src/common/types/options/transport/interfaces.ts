@@ -243,6 +243,36 @@ export interface TransportSseOptions {
 }
 
 // ============================================
+// SESSION LIMITS
+// ============================================
+
+/**
+ * How long the Streamable HTTP sessions of a server live in its memory, and how many it holds.
+ *
+ * A session the client neither uses nor listens on for `idleTimeoutMs` is released; its next request gets 404, which
+ * tells an MCP client to initialize a new one. A session with a request or a `GET` stream open is never idle.
+ *
+ * @example A server for a few long-lived clients
+ * ```typescript
+ * transport: { sessions: { idleTimeoutMs: 4 * 60 * 60 * 1000, maxSessions: 100 } }
+ * ```
+ */
+export interface TransportSessionsOptions {
+  /**
+   * Milliseconds after its last request a session without an open stream is released. `0` or `false` keeps it until
+   * the client deletes it. At most 2147483647 (about 24.8 days).
+   * @default 1800000 (30 minutes)
+   */
+  idleTimeoutMs?: number | false;
+  /**
+   * The most sessions one server holds. A new session past it releases the session unused the longest, and is
+   * answered 503 when every session has a request or stream open. `0` or `false` sets no limit.
+   * @default 10000
+   */
+  maxSessions?: number | false;
+}
+
+// ============================================
 // EVENT STORE CONFIGURATION TYPES
 // ============================================
 
@@ -497,6 +527,13 @@ export interface TransportOptionsInterface {
   // ============================================
   // Stream Keep-alive
   // ============================================
+
+  /**
+   * Idle timeout and limit of the Streamable HTTP sessions this server holds.
+   *
+   * @default { idleTimeoutMs: 1800000, maxSessions: 10000 }
+   */
+  sessions?: TransportSessionsOptions;
 
   /**
    * Keep-alive comments on the open MCP streams, so a long tool call outlives a proxy's idle timeout.

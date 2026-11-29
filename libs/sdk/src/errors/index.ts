@@ -288,6 +288,7 @@ export {
   SessionClaimConflictError,
   SessionOwnerUnreachableError,
   SessionEndUnconfirmedError,
+  SessionLimitReachedError,
   UnsafeSocketDirectoryError,
   SocketInUseError,
   SocketPathConflictError,

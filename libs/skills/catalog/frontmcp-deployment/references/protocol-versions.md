@@ -279,6 +279,10 @@ await client.callTool('confirm', { action: 'deploy' });
 The MRTR retry loop and task polling are handled internally, so `callTool`
 resolves with the final result either way.
 
+The client reads at most `maxResponseBytes` (default 16 MiB) of one JSON answer, or of one event of an
+event stream, and rejects the request with an `McpStatelessError` past it; a stream of many events is read
+for as long as each event fits. Since 1.14; up to 1.13 it read an answer of any size.
+
 For a remote app, negotiate per remote:
 
 ```ts

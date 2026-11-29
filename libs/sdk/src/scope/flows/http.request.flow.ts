@@ -50,12 +50,20 @@ import { type PersistentSessionOwnerStore } from '../../transport/persistent-ses
 import { type Scope } from '../scope.instance';
 import { headersForLog } from './request-log.redaction';
 
+/** Whether a `Content-Type` header names `application/json`, with or without parameters such as `charset`. */
+export function isJsonContentType(contentType: unknown): boolean {
+  if (typeof contentType !== 'string') return false;
+  return contentType.split(';', 1)[0].trim().toLowerCase() === 'application/json';
+}
+
 const plan = {
   pre: [
     // request tracing
     'traceRequest',
     // throttle.ipFilter, before any other guard work and before authentication
     'checkIpFilter',
+    // an MCP POST carries its message as application/json on every revision
+    'checkContentType',
     // distributed deployments: serve a session's request on the node that owns it
     'relayToSessionOwner',
     // rate limiting / concurrency
@@ -213,6 +221,23 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
           error: { code: -32001, message: 'Forbidden: client IP rejected by ipFilter' },
         },
         { status: 403 },
+      ),
+    );
+  }
+
+  @Stage('checkContentType')
+  async checkContentType() {
+    const { request } = this.rawInput;
+    if (request.method.toUpperCase() !== 'POST' || isJsonContentType(request.headers?.['content-type'])) return;
+    this.logger.warn(`[${this.requestId}] refused a POST whose Content-Type is not application/json`);
+    this.respond(
+      httpRespond.json(
+        {
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32000, message: 'Unsupported Media Type: Content-Type must be application/json' },
+        },
+        { status: 415 },
       ),
     );
   }

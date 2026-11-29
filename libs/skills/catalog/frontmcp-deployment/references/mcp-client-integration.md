@@ -106,6 +106,7 @@ Wire the client at the bridge (for a `2026-07-28` client, add `"--serve"` to `ar
 Bridge guarantees:
 
 - Stdout is 100% JSON-RPC frames; diagnostics go to `.frontmcp/dev.log` in the project root (override with `--log-file`), start-up notices (port picked, `.env` loaded) to stderr.
+- A line on stdin longer than 10 MiB, the line limit of the MCP SDK's stdio transport, is answered with a `-32700` parse error (`data.reason: 'frame_too_large'`) and skipped, and the next line is read (since 1.14; up to 1.13 the bridge kept a line of any length).
 - Same project setup as `frontmcp dev`: `frontmcp.config.*` (from any subfolder), `entry`, `transport.http.port` / `path`, `env` overlays and `.env`. The server gets `PORT` + `FRONTMCP_HTTP_ENTRY_PATH`; with no port chosen anywhere the bridge picks a free loopback port.
 - The server reports the port and MCP path it really serves (`__FRONTMCP_BOOTSTRAP_COMPLETE__ {"port":…,"path":…}` on stderr), so values hard-coded in `@FrontMcp({ http })` work. The bridge waits for that line: a connection to the port counts as ready only with an `@frontmcp/sdk` older than 1.3.0, which doesn't write it (up to 1.12.2 a connection counted after 1.5 s with any SDK, so another process on the port could be taken for the server).
 - A server on `@FrontMcp({ http: { socketPath } })` needs `--serve`: the HTTP loopback reaches TCP ports only, so the bridge stops a server that reports a socket, says so on stderr, and answers buffered requests with `dev_reload_deadline` carrying that message.

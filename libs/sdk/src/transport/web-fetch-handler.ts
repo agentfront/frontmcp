@@ -31,7 +31,17 @@ import { type MetricsService } from '../metrics/metrics.service';
 import { type Scope } from '../scope/scope.instance';
 import { resolveHttpCors } from '../server/middleware/cors-env';
 import { resolveSecurityHeaders } from '../server/middleware/csp.middleware';
-import { compileHostValidation, validateHostHeaders } from '../server/security/host-validation';
+import {
+  compileHostValidation,
+  validateHostHeaders,
+  type CompiledHostValidation,
+} from '../server/security/host-validation';
+import {
+  corsAllowedOrigins,
+  deriveAllowedHosts,
+  deriveAllowedOrigins,
+  isLoopbackAddress,
+} from '../server/security/resolve-allowed-hosts';
 import { parseByteLimit } from './body-limit';
 import { flowErrorToHttpOutput } from './flow-error-output';
 import { serveHttpRouteWeb } from './web-http-route';
@@ -237,18 +247,49 @@ function buildWebFetchHandler(
   // Host / Origin validation (GHSA-mc9g-v2cp-vfff) — the same rules the Express
   // host applies, from the same module, so the two adapters cannot diverge.
   //
-  // A worker is always reached under a hostname this process cannot enumerate,
-  // so there is no safe derived default here: validation runs only when the
-  // operator configured `allowedHosts` / `allowedOrigins`. That is the same
-  // outcome the Express host reaches for a routable bind.
+  // A worker is reached under hostnames this process cannot enumerate, so a
+  // configured `allowedHosts` / `allowedOrigins` is what applies there. A request
+  // whose peer the platform reports as loopback (Deno, Bun, `wrangler dev`) is a
+  // local server, which answers its loopback names only, as the Express host does
+  // for a loopback bind.
   const rebinding = httpConfig?.security?.dnsRebindingProtection;
-  const hostValidation =
-    rebinding?.enabled === false || (!rebinding?.allowedHosts?.length && rebinding?.allowedOrigins === undefined)
+  const rebindingOff = rebinding?.enabled === false;
+  const configuredHostValidation =
+    rebindingOff || (!rebinding?.allowedHosts?.length && rebinding?.allowedOrigins === undefined)
       ? undefined
       : compileHostValidation({
           allowedHosts: rebinding.allowedHosts,
           allowedOrigins: rebinding.allowedOrigins,
         });
+  const loopbackDefaultApplies = !rebindingOff && !rebinding?.allowedHosts?.length;
+  const corsOriginsForLoopback = corsAllowedOrigins(resolveHttpCors(httpConfig?.cors));
+  const loopbackValidationByPort = new Map<string, CompiledHostValidation>();
+  /** The loopback allow-list for the port a request was served on. */
+  const loopbackHostValidation = (url: URL): CompiledHostValidation => {
+    let compiled = loopbackValidationByPort.get(url.port);
+    if (!compiled) {
+      const port = url.port ? Number(url.port) : undefined;
+      compiled = compileHostValidation({
+        allowedHosts: deriveAllowedHosts({ bindAddress: '127.0.0.1', port }),
+        allowedOrigins:
+          rebinding?.allowedOrigins ??
+          (corsOriginsForLoopback ? deriveAllowedOrigins({ port, extraOrigins: corsOriginsForLoopback }) : undefined),
+      });
+      loopbackValidationByPort.set(url.port, compiled);
+    }
+    return compiled;
+  };
+  /** The rules a request is checked against, or undefined when none apply. */
+  const hostValidationFor = (
+    request: Request,
+    url: URL,
+    ctx: FetchHandlerCtx | undefined,
+  ): CompiledHostValidation | undefined => {
+    if (loopbackDefaultApplies && isLoopbackAddress(resolvePeerAddress(request, ctx))) {
+      return loopbackHostValidation(url);
+    }
+    return configuredHostValidation;
+  };
 
   /** CORS response headers for this request (empty when CORS is off / origin not allowed). */
   const corsHeadersFor = (request: Request): Record<string, string> => {
@@ -317,15 +358,20 @@ function buildWebFetchHandler(
     // Host validation runs FIRST, before CORS preflight, health probes and any
     // routing — a request naming a host this server does not answer to is not
     // answered at all.
+    const hostValidation = hostValidationFor(request, url, ctx);
     if (hostValidation) {
-      const rejection = validateHostHeaders(
-        {
-          host: request.headers.get('host') ?? url.host,
-          forwardedHost: request.headers.get('x-forwarded-host') ?? undefined,
-          origin: request.headers.get('origin') ?? undefined,
-        },
-        hostValidation,
-      );
+      // The host the request is served under, and the `Host` header when it names another one
+      const hostHeader = request.headers.get('host');
+      const rejection =
+        validateHostHeaders(
+          {
+            host: url.host,
+            forwardedHost: request.headers.get('x-forwarded-host') ?? undefined,
+            origin: request.headers.get('origin') ?? undefined,
+          },
+          hostValidation,
+        ) ??
+        (hostHeader && hostHeader !== url.host ? validateHostHeaders({ host: hostHeader }, hostValidation) : undefined);
       if (rejection) {
         return Response.json({ error: rejection.error, message: rejection.message }, { status: rejection.status });
       }

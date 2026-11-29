@@ -309,6 +309,10 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
     return this.transport.isInitialized || this.transport.hasPendingInitState;
   }
 
+  override get hasOpenStreams(): boolean {
+    return this.transport.openStreamCount > 0;
+  }
+
   /**
    * Resets the transport's initialization state to allow re-initialization.
    * Used when a client retries initialize on an already-initialized session

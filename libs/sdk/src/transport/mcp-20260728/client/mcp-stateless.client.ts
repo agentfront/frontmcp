@@ -64,6 +64,8 @@ export interface McpStatelessClientOptions {
   requestTimeoutMs?: number;
   /** The longest a task handle is polled, whatever `ttlMs` it states; omit to follow its `ttlMs`. */
   maxTaskWaitMs?: number;
+  /** The most bytes read for one JSON answer or one event of an event stream; default 16 MiB. */
+  maxResponseBytes?: number;
   /** Injected for tests. */
   fetchImpl?: typeof fetch;
 }
@@ -100,6 +102,9 @@ const DEFAULT_CLIENT_INFO: Implementation = { name: 'frontmcp-20260728-client', 
 /** The shortest wait between two `tasks/get` polls, whatever `pollIntervalMs` a task handle states. */
 const MIN_POLL_INTERVAL_MS = 100;
 
+/** The default `maxResponseBytes`: 16 MiB. */
+export const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
 export class McpStatelessClient {
   private nextId = 1;
   private readonly options: Required<Pick<McpStatelessClientOptions, 'url' | 'maxInputRounds'>> &
@@ -114,6 +119,7 @@ export class McpStatelessClient {
       ...options,
       maxInputRounds: options.maxInputRounds ?? 8,
       requestTimeoutMs: options.requestTimeoutMs ?? 30_000,
+      maxResponseBytes: options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
     };
   }
 
@@ -462,7 +468,7 @@ export class McpStatelessClient {
    */
   /** The error for a response that wasn't a success: its JSON-RPC error, else its body, with the HTTP status. */
   private async httpError(response: Response): Promise<McpStatelessError> {
-    const text = await response.text();
+    const text = await this.readText(response).catch(() => '');
     let rpcError: JsonRpcResponse['error'];
     try {
       rpcError = (JSON.parse(text) as JsonRpcResponse).error;
@@ -479,7 +485,7 @@ export class McpStatelessClient {
     const contentType = response.headers.get('content-type') ?? '';
 
     if (!contentType.includes('text/event-stream')) {
-      const text = await response.text();
+      const text = await this.readText(response);
       if (!text.trim()) return {};
       return JSON.parse(text) as JsonRpcResponse;
     }
@@ -497,6 +503,35 @@ export class McpStatelessClient {
     return final ?? {};
   }
 
+  private get maxResponseBytes(): number {
+    return this.options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  }
+
+  private responseTooLarge(): McpStatelessError {
+    return new McpStatelessError(-32603, `The server's answer is larger than ${this.maxResponseBytes} bytes`);
+  }
+
+  /** Read a whole body as text, cancelling it once it passes `maxResponseBytes`. */
+  private async readText(response: Response): Promise<string> {
+    if (!response.body) return '';
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const parts: string[] = [];
+    let bytes = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > this.maxResponseBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw this.responseTooLarge();
+      }
+      parts.push(decoder.decode(value, { stream: true }));
+    }
+    parts.push(decoder.decode());
+    return parts.join('');
+  }
+
   /**
    * Drain an SSE body, handing each decoded JSON message to `onMessage`. An unfinished frame is kept as its chunks,
    * and only a new chunk (with the three characters before it) is searched for the blank line that ends a frame.
@@ -508,6 +543,7 @@ export class McpStatelessClient {
     const reader = body.getReader();
     const decoder = new TextDecoder();
     let pending: string[] = [];
+    let pendingChars = 0;
     let tail = '';
 
     for (;;) {
@@ -515,6 +551,11 @@ export class McpStatelessClient {
       if (done) break;
       const text = decoder.decode(value, { stream: true });
       if (!/\r?\n\r?\n/.test(tail + text)) {
+        pendingChars += text.length;
+        if (pendingChars > this.maxResponseBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw this.responseTooLarge();
+        }
         pending.push(text);
         tail = (tail + text).slice(-3);
         continue;
@@ -540,7 +581,12 @@ export class McpStatelessClient {
           // comments and keep-alives legitimately carry no JSON.
         }
       }
+      if (buffer.length > this.maxResponseBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw this.responseTooLarge();
+      }
       pending = [buffer];
+      pendingChars = buffer.length;
       tail = buffer.slice(-3);
     }
   }

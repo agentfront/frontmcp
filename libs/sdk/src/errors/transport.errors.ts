@@ -74,6 +74,19 @@ export class UnsupportedContentTypeError extends PublicMcpError {
 }
 
 /**
+ * Thrown when an `initialize` would open a session past `transport.sessions.maxSessions` and every session the
+ * server holds has a request or stream open.
+ */
+export class SessionLimitReachedError extends PublicMcpError {
+  readonly maxSessions: number;
+
+  constructor(maxSessions: number) {
+    super('The server holds as many sessions as it allows. Retry later.', 'SESSION_LIMIT_REACHED', 503);
+    this.maxSessions = maxSessions;
+  }
+}
+
+/**
  * Thrown when the transport service is required but not available on the scope.
  */
 export class TransportServiceNotAvailableError extends InternalMcpError {

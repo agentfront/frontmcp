@@ -104,6 +104,11 @@ export class RecreateableStreamableHTTPServerTransport extends StreamableHTTPSer
     return (this as any)._webStandardTransport?._initialized ?? false;
   }
 
+  /** How many responses and `GET` streams of the session are open. */
+  get openStreamCount(): number {
+    return (this as any)._webStandardTransport?._streamMapping?.size ?? 0;
+  }
+
   /**
    * Returns whether there's a pending initialization state waiting to be applied.
    * This is true when setInitializationState was called before _webStandardTransport existed.

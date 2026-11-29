@@ -175,6 +175,16 @@ function buildStaticChallenge(options: StaticAuthOptions, description?: string):
 /** Public mode's `sessionTtl` when the options were not parsed with its default. */
 const DEFAULT_PUBLIC_SESSION_TTL_SECONDS = 3600;
 
+/** When a public-mode anonymous session's id stops resuming it (its `iat` plus `sessionTtl`), in epoch milliseconds. */
+export function publicSessionExpiresAt(
+  authOptions: Parameters<typeof isPublicMode>[0] | undefined,
+  payload: { iat?: unknown; isPublic?: unknown } | undefined,
+): number | undefined {
+  if (!authOptions || !isPublicMode(authOptions) || payload?.isPublic !== true) return undefined;
+  if (typeof payload.iat !== 'number') return undefined;
+  return (payload.iat + (authOptions.sessionTtl ?? DEFAULT_PUBLIC_SESSION_TTL_SECONDS)) * 1000;
+}
+
 /** Auth mode for session payload - distinguishes between anonymous session types */
 type AuthMode = 'public' | 'transparent-anon' | 'static';
 

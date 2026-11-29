@@ -22,6 +22,7 @@ import type {
   ProtocolPreset,
   SessionModeOption,
   TransportOptionsInterface,
+  TransportSessionsOptions,
   TransportSseOptions,
 } from './interfaces';
 
@@ -340,6 +341,27 @@ export const transportOptionsSchema = z.object({
         ])
         .optional(),
     } satisfies RawZodShape<TransportSseOptions>)
+    .optional(),
+
+  sessions: z
+    .object({
+      idleTimeoutMs: z
+        .union([
+          z
+            .number()
+            .int()
+            .nonnegative('transport.sessions.idleTimeoutMs must be 0 or more')
+            .max(
+              MAX_HEARTBEAT_MS,
+              `transport.sessions.idleTimeoutMs must be at most ${MAX_HEARTBEAT_MS} ms (about 24.8 days)`,
+            ),
+          z.literal(false),
+        ])
+        .optional(),
+      maxSessions: z
+        .union([z.number().int().nonnegative('transport.sessions.maxSessions must be 0 or more'), z.literal(false)])
+        .optional(),
+    } satisfies RawZodShape<TransportSessionsOptions>)
     .optional(),
 } satisfies RawZodShape<TransportOptionsInterface>);
 

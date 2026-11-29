@@ -214,6 +214,34 @@ turn protection back on.
 A request with **no** `Origin` header is allowed through — non-browser clients never send one, and a
 browser sends one on every cross-site `POST`. Rejecting the absent case breaks every CLI client and adds nothing.
 
+**The fetch handler as a local server.** `createFetchHandler()` (Deno, Bun, `wrangler dev`) cannot know the
+names a deployment is reached under, so with no list configured it checks nothing for a request from the
+network. A request whose peer the platform reports as a loopback address is a local server's, and is served
+under `localhost`, `127.0.0.1` and `[::1]` only, with the `Origin` check a loopback bind derives, as the Express
+host does (since 1.14; up to 1.13 it checked nothing there). A local reverse proxy in front of it sets
+`allowedHosts` to the names it serves, or `enabled: false`. A configured `allowedHosts` is checked against the
+host of the request URL, which the server serves under, and against the `Host` header when it names another
+(up to 1.13 the `Host` header only).
+
+### JSON Content Type
+
+A `POST` to the MCP endpoint (and to `/message` of legacy SSE) carries its message as `application/json`
+(parameters such as `charset` allowed). Any other `Content-Type`, or none, is answered `415` before anything
+runs, on the Express host and the fetch handler, on every protocol revision:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": null,
+  "error": { "code": -32000, "message": "Unsupported Media Type: Content-Type must be application/json" }
+}
+```
+
+A web page can send a form or `text/plain` without asking the server first, never `application/json`, so a
+page on another site cannot run a tool this way. Since 1.14; up to 1.13 the 2026-07-28 path served a call
+whatever its type, and the Express host read an HTML form into the same message. Routes beside the MCP
+endpoint (`http.routes`, the OAuth routes) still take forms.
+
 ## CORS Configuration
 
 ### No CORS Headers (Default)

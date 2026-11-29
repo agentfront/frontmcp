@@ -158,6 +158,11 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     return false;
   }
 
+  /** Whether a request or stream of the session is open. A transport that cannot tell says it is. */
+  get hasOpenStreams(): boolean {
+    return true;
+  }
+
   /**
    * Marks this transport as pre-initialized for session recreation.
    * Override in subclasses that need to set the MCP SDK's _initialized flag.

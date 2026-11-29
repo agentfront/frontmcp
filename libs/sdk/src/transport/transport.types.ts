@@ -82,6 +82,9 @@ export interface Transporter {
    */
   readonly isInitialized: boolean;
 
+  /** Whether a request or stream of the session is open; `false` lets an idle session be released. */
+  readonly hasOpenStreams?: boolean;
+
   /**
    * Marks this transport as pre-initialized for session recreation.
    * This is needed when recreating a transport from Redis because the
