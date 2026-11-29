@@ -44,7 +44,11 @@ function generateCodeChallenge(verifier) {
   return crypto.createHash('sha256').update(verifier).digest('base64url');
 }
 
-function startCallbackServer(port, timeoutMs) {
+function printable(value) {
+  return String(value).replace(/[^\\x20-\\x7e]/g, '').slice(0, 200);
+}
+
+function startCallbackServer(port, timeoutMs, expectedState) {
   return new Promise(function(resolve, reject) {
     var timer = setTimeout(function() {
       server.close();
@@ -62,13 +66,20 @@ function startCallbackServer(port, timeoutMs) {
       var state = parsed.query.state;
       var error = parsed.query.error;
 
+      // A callback for another sign-in is answered and the login keeps waiting for its own
+      if (expectedState !== undefined && state !== expectedState) {
+        res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<html><body><h2>Authentication Failed</h2><p>This page does not belong to the sign-in in progress.</p></body></html>');
+        return;
+      }
+
       clearTimeout(timer);
 
       if (error) {
-        res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end('<html><body><h2>Authentication Failed</h2><p>' + error + '</p><p>You can close this window.</p></body></html>');
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<html><body><h2>Authentication Failed</h2><p>The authorization server refused the sign-in. See the terminal for details.</p><p>You can close this window.</p></body></html>');
         server.close();
-        reject(new Error('OAuth error: ' + error));
+        reject(new Error('OAuth error: ' + printable(error)));
         return;
       }
 
@@ -176,7 +187,7 @@ async function startOAuthLogin(options) {
     + '&state=' + encodeURIComponent(state)
     + (scope ? '&scope=' + encodeURIComponent(scope) : '');
 
-  var callbackPromise = startCallbackServer(port, timeout);
+  var callbackPromise = startCallbackServer(port, timeout, state);
 
   if (noBrowser) {
     console.log('Open this URL in your browser:\\n');
