@@ -1023,7 +1023,9 @@ class GlobalCacheServer {}
 ### Storage Types
 
 - `memory` -- In-process Map with automatic eviction. No external dependencies. One store per server: servers built in
-  the same process (even from the same app class or `CachePlugin.init()` result) never share entries.
+  the same process (even from the same app class or `CachePlugin.init()` result) never share entries. It keeps at most
+  `maxEntries` entries (default 10,000) and `maxBytes` of keys and values (default 64 MiB, as UTF-8); past either, the
+  least recently used entry goes first, and `0` turns a limit off. Up to 1.13 it kept every entry until its TTL ended.
 - `redis` -- Dedicated Redis connection with native TTL support. Plugin manages the client.
 - `redis-client` -- Bring your own ioredis client instance; its `keyPrefix` option goes on every cache key.
 - `global-store` -- Reuses the Redis connection from `@FrontMcp({ redis: {...} })`, with its `keyPrefix` on every

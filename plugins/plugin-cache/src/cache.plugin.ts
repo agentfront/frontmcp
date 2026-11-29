@@ -61,6 +61,18 @@ function assertKnownCacheType(type: unknown): void {
   );
 }
 
+/** Refuse a memory limit that is not a whole number of 0 or more. */
+function assertMemoryLimits(options: CachePluginOptions): void {
+  if (options.type !== 'memory') return;
+  for (const name of ['maxEntries', 'maxBytes'] as const) {
+    const value = options[name];
+    if (value === undefined || (Number.isInteger(value) && value >= 0)) continue;
+    throw new CachePluginConfigurationError(
+      `CachePlugin ${name} must be a whole number of 0 or more (0 keeps no limit), got ${String(value)}.`,
+    );
+  }
+}
+
 /**
  * Check if a tool name matches any of the provided patterns.
  * Supports exact names and glob patterns with wildcards (*).
@@ -92,7 +104,7 @@ function matchesToolPattern(toolName: string, patterns: string[]): boolean {
       name: 'cache:memory',
       provide: CacheStoreToken,
       inject: () => [] as const,
-      useFactory: () => new CacheMemoryProvider(60 * 60 * 24),
+      useFactory: () => new CacheMemoryProvider(),
     },
   ],
 })
@@ -182,7 +194,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
           provide: CacheStoreToken,
           // Built per server: `init()` runs once, so a value here would be shared by every server using it.
           inject: () => [] as const,
-          useFactory: () => new CacheMemoryProvider(options.defaultTTL),
+          useFactory: () => new CacheMemoryProvider({ maxEntries: options.maxEntries, maxBytes: options.maxBytes }),
         });
         break;
     }
@@ -198,6 +210,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     super();
     assertKnownCacheType(options.type);
     assertReadableBypassHeader(options.bypassHeader);
+    assertMemoryLimits(options);
     this.options = {
       defaultTTL: 60 * 60 * 24,
       ...options,
