@@ -23,7 +23,14 @@ import {
   type HttpOutput,
 } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
-import { SHARED_DRAIN_PATH, SHARED_IDENTIFY_PATH, SHARED_STATE_HEADER } from '../shared-endpoint';
+import {
+  httpEndpoint,
+  identifySharedServer,
+  SHARED_DRAIN_PATH,
+  SHARED_IDENTIFY_PATH,
+  SHARED_STATE_HEADER,
+  unixEndpoint,
+} from '../shared-endpoint';
 import { readServerRecord, sharedServerFiles, type SharedServerRecord } from '../shared-files';
 import { serveShared, type ServeSharedOptions, type SharedServerHandle } from '../shared-serve';
 import { parseSharedServerOptions } from '../shared-server.options';
@@ -48,8 +55,8 @@ const config: FrontMcpConfigInput = {
 /** The paths whose slow route handlers ran to their end. */
 const finishedRoutes: string[] = [];
 
-/** A page that takes longer to answer than the server's idle time. */
-@HttpRoute({ method: 'GET', path: '/slow-page', auth: 'public' })
+/** A page for holders of the server's token that takes longer to answer than the server's idle time. */
+@HttpRoute({ method: 'GET', path: '/slow-page', auth: 'bearer' })
 class SlowPageRoute extends HttpRouteContext {
   async handle(): Promise<HttpOutput> {
     await new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -58,7 +65,17 @@ class SlowPageRoute extends HttpRouteContext {
   }
 }
 
-@App({ id: 'pages', name: 'Pages', tools: [SlowTool], routes: [SlowPageRoute] })
+/** The same page for anyone. */
+@HttpRoute({ method: 'GET', path: '/slow-public', auth: 'public' })
+class SlowPublicPageRoute extends HttpRouteContext {
+  async handle(): Promise<HttpOutput> {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    finishedRoutes.push('/slow-public');
+    return { kind: 'text', status: 200, body: 'the public page', contentType: 'text/plain; charset=utf-8' };
+  }
+}
+
+@App({ id: 'pages', name: 'Pages', tools: [SlowTool], routes: [SlowPageRoute, SlowPublicPageRoute] })
 class PagesApp {}
 
 const routesConfig: FrontMcpConfigInput = {
@@ -70,6 +87,7 @@ const routesConfig: FrontMcpConfigInput = {
       {
         method: 'GET',
         path: '/slow-plain',
+        auth: true,
         handler: async (_request, response) => {
           await new Promise((resolve) => setTimeout(resolve, 1_000));
           finishedRoutes.push('/slow-plain');
@@ -80,14 +98,18 @@ const routesConfig: FrontMcpConfigInput = {
   },
 };
 
-/** GET a path of a shared server on loopback HTTP, on a connection of its own. */
+/** GET a path of a shared server on loopback HTTP, on a connection of its own, with the server's token. */
 function get(record: SharedServerRecord, urlPath: string): Promise<{ status: number; body: string }> {
+  const headers = { authorization: `Bearer ${deriveSharedServerKeys(record.secret).token}` };
   return new Promise((resolve, reject) => {
-    const request = http.get({ host: '127.0.0.1', port: record.port, path: urlPath, agent: false }, (response) => {
-      let text = '';
-      response.on('data', (chunk: Buffer) => (text += chunk.toString()));
-      response.on('end', () => resolve({ status: response.statusCode ?? 0, body: text }));
-    });
+    const request = http.get(
+      { host: '127.0.0.1', port: record.port, path: urlPath, headers, agent: false },
+      (response) => {
+        let text = '';
+        response.on('data', (chunk: Buffer) => (text += chunk.toString()));
+        response.on('end', () => resolve({ status: response.statusCode ?? 0, body: text }));
+      },
+    );
     request.on('error', reject);
   });
 }
@@ -230,6 +252,10 @@ posixOnly('a shared local server exiting on its own', () => {
       const challenge = await post(record, SHARED_IDENTIFY_PATH, {}, { nonce: createSharedServerNonce() });
       expect(challenge.status).toBe(503);
       expect(challenge.headers[SHARED_STATE_HEADER]).toBe('exiting');
+      const { proofKey } = deriveSharedServerKeys(record.secret);
+      const endpoint =
+        record.port === undefined ? unixEndpoint(sharedServerFiles('spec').socketPath) : httpEndpoint(record.port);
+      expect(await identifySharedServer(endpoint, proofKey)).toEqual({ outcome: 'exiting', proven: true });
 
       const finished = await inFlight;
       expect(finished.status).toBe(200);
@@ -270,7 +296,7 @@ posixOnly('a shared local server exiting on its own', () => {
     });
   });
 
-  it('is not idle while a request is in flight, nor right after a session challenged it', async () => {
+  it('is not idle while a request is in flight, and exits idle although identity challenges keep coming', async () => {
     const record = await serve('http', { idleTimeoutMs: 400 });
     const { token } = deriveSharedServerKeys(record.secret);
     const session = await initialized(record, token);
@@ -284,12 +310,24 @@ posixOnly('a shared local server exiting on its own', () => {
     expect(exit).not.toHaveBeenCalled();
     expect((await call).body).toContain('finished');
 
-    for (let challenge = 0; challenge < 4; challenge++) {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      await post(record, SHARED_IDENTIFY_PATH, {}, { nonce: createSharedServerNonce() });
+    const challenge = () => post(record, SHARED_IDENTIFY_PATH, {}, { nonce: createSharedServerNonce() });
+    const challenging = setInterval(() => void challenge().catch(() => undefined), 100);
+    try {
+      await waitUntil(() => exit.mock.calls.length > 0, 'the idle server to exit');
+    } finally {
+      clearInterval(challenging);
     }
-    expect(exit).not.toHaveBeenCalled();
+    servers.pop();
+  });
+
+  it('exits idle while a public page answers a request, and waits for it when it exits', async () => {
+    const record = await serve('http', { idleTimeoutMs: 300 }, { config: routesConfig });
+    finishedRoutes.length = 0;
+    const pending = get(record, '/slow-public');
+
     await waitUntil(() => exit.mock.calls.length > 0, 'the idle server to exit');
+    expect(finishedRoutes).toEqual(['/slow-public']);
+    expect((await pending).body).toContain('the public page');
     servers.pop();
   });
 
@@ -330,7 +368,8 @@ posixOnly('a shared local server exiting on its own', () => {
 
     it('waits when stopped for the handler of a request whose client went away', async () => {
       const record = await serve('http', {}, { config: routesConfig });
-      const request = http.get({ host: '127.0.0.1', port: record.port, path: routePath, agent: false });
+      const headers = { authorization: `Bearer ${deriveSharedServerKeys(record.secret).token}` };
+      const request = http.get({ host: '127.0.0.1', port: record.port, path: routePath, headers, agent: false });
       request.on('error', () => undefined);
       await new Promise((resolve) => setTimeout(resolve, 200));
       request.destroy();

@@ -222,6 +222,7 @@ describe('Elicitation Types', () => {
 
       const pending: PendingElicit<{ confirmed: boolean }> = {
         elicitId: 'elicit-abc',
+        requestId: 1,
         timeoutHandle,
         resolve: resolveFn,
         reject: rejectFn,
@@ -240,6 +241,7 @@ describe('Elicitation Types', () => {
 
       const pending: PendingElicit<{ value: string }> = {
         elicitId: 'test',
+        requestId: 1,
         timeoutHandle,
         resolve: resolveFn,
         reject: rejectFn,
@@ -260,6 +262,7 @@ describe('Elicitation Types', () => {
 
       const pending: PendingElicit = {
         elicitId: 'test',
+        requestId: 1,
         timeoutHandle,
         resolve: resolveFn,
         reject: rejectFn,

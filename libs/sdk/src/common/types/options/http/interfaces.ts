@@ -294,7 +294,8 @@ export interface UserContentCspOptions {
 /** Authentication of the `@HttpRoute` pages, apart from the MCP endpoint's `auth`. */
 export interface HttpAuthOptions {
   /**
-   * People auth. `'loopback-token'`: a token printed once at startup buys one-time sign-in codes
+   * People auth. `'loopback-token'`: a token printed once at startup (on stderr while it is a terminal, see
+   * `startupToken`) buys one-time sign-in codes
    * (`POST /_frontmcp/people/code` with `Authorization: Bearer <token>`, or `this.get(LoopbackTokenAuth).createCode()`
    * in a tool); the person opens `/_frontmcp/people/login?code=…`, whose page posts the code back and gets an
    * HttpOnly, SameSite=Strict session cookie. With it set, routes need a signed-in person unless they say

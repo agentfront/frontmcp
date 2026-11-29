@@ -17,7 +17,7 @@ const expectedAudience = process.env['IDP_EXPECTED_AUDIENCE'] || idpProviderUrl;
   info: { name: 'Demo E2E Persistent Questions', version: '0.1.0' },
   apps: [QuestionsApp],
   logging: { level: LogLevel.Warn, enableConsole: true },
-  http: { port, auth: { people: 'loopback-token' } },
+  http: { port, auth: { people: { mode: 'loopback-token', startupToken: 'stderr' } } },
   auth: {
     mode: 'transparent',
     provider: idpProviderUrl,

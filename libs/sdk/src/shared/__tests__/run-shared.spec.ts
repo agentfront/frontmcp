@@ -140,7 +140,7 @@ posixOnly('FrontMcpInstance.runShared', () => {
       .mockReturnValue({ attached: Promise.resolve(), stop: jest.fn(async () => undefined) });
     const key = jest.fn(async () => 'checkout-a');
 
-    await FrontMcpInstance.runShared(config, { key, entries: { 'checkout-b': 'dist/b.js' } });
+    await FrontMcpInstance.runShared(config, { key, entries: { 'checkout-b': path.resolve('dist/b.js') } });
 
     expect(key).toHaveBeenCalledTimes(1);
     expect(attachSharedSession).toHaveBeenCalledWith(

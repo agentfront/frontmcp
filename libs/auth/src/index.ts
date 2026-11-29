@@ -737,6 +737,7 @@ export type {
   PeopleSessionIssue,
   PeopleSessionPersistence,
   PeopleSignInRefusal,
+  PeopleStartupToken,
 } from './people';
 
 // ============================================

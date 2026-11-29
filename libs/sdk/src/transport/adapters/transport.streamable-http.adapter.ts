@@ -194,11 +194,13 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
 
     const store = this.requireElicitStore();
     const sessionId = this.key.sessionId;
+    const requestId = this.newRequestId;
 
     // Run ElicitationRequestFlow for preparation (with hook support)
     // Flow handles: input validation, elicit ID generation, storing pending record, building params
     const flowOutput = await this.scope.runFlowForOutput('elicitation:request', {
       relatedRequestId,
+      requestId,
       sessionId,
       message,
       requestedSchema: toJSONSchema(requestedSchema as ZodType),
@@ -216,7 +218,7 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
       message: message.slice(0, 100),
     });
     try {
-      await this.transport.send(rpcRequest(this.newRequestId, 'elicitation/create', requestParams), {
+      await this.transport.send(rpcRequest(requestId, 'elicitation/create', requestParams), {
         relatedRequestId,
       });
       this.logger.verbose('[StreamableHttpAdapter] sendElicitRequest: transport.send() completed');
@@ -295,6 +297,7 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
       // Also store local pending elicit (for single-node mode and error handling)
       this.pendingElicit = {
         elicitId,
+        requestId,
         timeoutHandle,
         resolve: safeResolve,
         reject: safeReject,

@@ -45,6 +45,9 @@ export interface PendingElicitRecord {
 
   /** JSON Schema for validating result content (optional for backward compat) */
   requestedSchema?: Record<string, unknown>;
+
+  /** The JSON-RPC id of the `elicitation/create` request: only a client response under this id answers it. */
+  requestId?: string | number;
 }
 
 /**

@@ -3,6 +3,7 @@ export {
   type LoopbackTokenPeopleAuthOptions,
   type PeopleAuthOption,
   type PeopleAuthOptions,
+  type PeopleStartupToken,
 } from './people-auth.options';
 export {
   LoopbackTokenAuth,

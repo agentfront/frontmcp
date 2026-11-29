@@ -41,7 +41,11 @@ declare global {
 const name = 'shared:identify' as const;
 const Stage = StageHookOf(name);
 
-/** POST /.well-known/frontmcp-shared-server: the HMAC of the client's nonce, bound to the server's endpoint and version. */
+/**
+ * POST /.well-known/frontmcp-shared-server: the HMAC of the client's nonce, bound to the server's endpoint and version;
+ * `503` with `x-frontmcp-shared-server: exiting` and the same proof once the server is exiting. A challenge is no
+ * activity: the request that follows it carries the token, and counts.
+ */
 @Flow({
   name,
   plan,
@@ -72,9 +76,9 @@ export default class SharedIdentifyFlow extends FlowBase<typeof name> {
       this.respond(httpRespond.json({ error: 'nonce must be 32 random bytes in base64url' }, { status: 400 }));
       return;
     }
-    const lifecycle = this.get(SharedServerLifecycle);
-    if (lifecycle.isExiting) this.respond(exitingResponse());
-    lifecycle.touch();
-    this.respond(httpRespond.json(this.get(SharedServerIdentity).prove(nonce)));
+    const proof = this.get(SharedServerIdentity).prove(nonce);
+    // An exiting server still proves itself, so a session waits only for the server it drained, not for its port
+    if (this.get(SharedServerLifecycle).isExiting) this.respond(exitingResponse(proof));
+    this.respond(httpRespond.json(proof));
   }
 }

@@ -127,9 +127,9 @@ describe('identifySharedServer', () => {
   );
 
   it.each([
-    ['exiting, once it says so', { [SHARED_STATE_HEADER]: 'exiting' }, 'exiting'],
-    ['refused, when an unavailable answer does not say it is exiting', {}, 'refused'],
-  ])('reports a server that answers 503 as %s', async (_, headers, outcome) => {
+    ['exiting, once it says so', { [SHARED_STATE_HEADER]: 'exiting' }, { outcome: 'exiting', proven: false }],
+    ['refused, when an unavailable answer does not say it is exiting', {}, { outcome: 'refused' }],
+  ])('reports a server that answers 503 as %s', async (_, headers, identified) => {
     const unavailable = http.createServer((req, res) => {
       res.writeHead(503, headers);
       res.end();
@@ -137,7 +137,7 @@ describe('identifySharedServer', () => {
     await new Promise<void>((resolve) => unavailable.listen(0, '127.0.0.1', resolve));
     try {
       const { port } = unavailable.address() as AddressInfo;
-      await expect(identifySharedServer(httpEndpoint(port), proofKey)).resolves.toEqual({ outcome });
+      await expect(identifySharedServer(httpEndpoint(port), proofKey)).resolves.toEqual(identified);
     } finally {
       await new Promise<void>((resolve) => unavailable.close(() => resolve()));
     }

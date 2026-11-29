@@ -9,6 +9,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { PassThrough } from 'node:stream';
 
+import { z } from '@frontmcp/lazy-zod';
 import { mkdtemp, readFile, rm, writeFile } from '@frontmcp/utils';
 
 import { callTool, clientOf, initialize, structuredOf } from '../../__test-utils__/helpers/shared-session-client';
@@ -43,7 +44,14 @@ function labelledApp(label: string) {
       return { server: label };
     }
   }
-  @App({ id: label, name: label, tools: [WhoAmITool, SlowTool] })
+  @Tool({ name: 'ask', inputSchema: {} })
+  class AskTool extends ToolContext {
+    async execute() {
+      const answer = await this.elicit(`${label} asks`, z.object({ note: z.string() }));
+      return { server: label, status: answer.status, note: answer.content?.note ?? null };
+    }
+  }
+  @App({ id: label, name: label, tools: [WhoAmITool, SlowTool, AskTool] })
   class LabelledApp {}
   return LabelledApp;
 }
@@ -193,6 +201,55 @@ posixOnly('a shared session that moves to another key', () => {
     openGate();
 
     expect(structuredOf(await slow)).toEqual({ server: 'one' });
+  });
+
+  describe("a server's question to the client", () => {
+    const asking = { elicitation: { enabled: true } } as Partial<FrontMcpConfigInput>;
+    const askingInitialize = {
+      ...initialize,
+      params: { ...initialize.params, capabilities: { elicitation: { form: {} } } },
+    };
+    const questionOf = (key: string) => (frame: { method?: string; params?: Record<string, unknown> }) =>
+      frame.method === 'elicitation/create' && frame.params?.['message'] === `${key} asks`;
+    const answerTo = (id: number) => (frame: { id?: number | string; method?: string }) =>
+      frame.id === id && frame.method === undefined;
+
+    it('is answered on the server that asked it, also after the session moved to another', async () => {
+      await serve('unix', 'one', 'one', asking);
+      await serve('unix', 'two', 'two', asking);
+      const client = attach('unix');
+      await client.request(askingInitialize);
+      client.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      client.send(callTool(2, 'ask'));
+      const questionOfOne = await client.waitFor(questionOf('one'), 'the question of server one');
+
+      await writeKey('two');
+      await waitFor(moved('two'), 'the move');
+      client.send(callTool(3, 'ask'));
+      const questionOfTwo = await client.waitFor(questionOf('two'), 'the question of server two');
+      expect(questionOfTwo.id).not.toBe(questionOfOne.id);
+
+      client.send({ jsonrpc: '2.0', id: questionOfTwo.id, result: { action: 'decline' } });
+      client.send({ jsonrpc: '2.0', id: questionOfOne.id, result: { action: 'accept', content: { note: 'for one' } } });
+
+      const one = await client.waitFor(answerTo(2), 'the answer of the call on server one');
+      const two = await client.waitFor(answerTo(3), 'the answer of the call on server two');
+      expect(structuredOf(one)).toEqual({ server: 'one', status: 'accept', note: 'for one' });
+      expect(structuredOf(two)).toEqual({ server: 'two', status: 'decline', note: null });
+    });
+
+    it('drops an answer to a request no server sent, and goes on serving', async () => {
+      await serve('unix', 'one', 'one', asking);
+      const client = attach('unix');
+      await client.request(askingInitialize);
+
+      client.send({ jsonrpc: '2.0', id: 'never-asked', result: { action: 'accept', content: { note: 'x' } } });
+
+      expect(await whoami(client, 2)).toBe('one');
+      expect(stderrLines().some((line) => line.includes('dropped an answer to no request a shared server sent'))).toBe(
+        true,
+      );
+    });
   });
 
   it('stays where it is when no server runs for the new key and its config names no entry to start one', async () => {

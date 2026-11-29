@@ -23,6 +23,8 @@ export const SHARED_SERVE_ENV = 'FRONTMCP_SHARED_SERVE';
 export const SHARED_START_LOCK_ENV = 'FRONTMCP_SHARED_START_LOCK';
 
 const POLL_MS = 100;
+/** `--inspect`, `--inspect-brk` and `--inspect-wait`: the server outlives the session that was being debugged. */
+const INSPECTOR_FLAG = /^--inspect(-brk|-wait)?(=|$)/;
 
 /** A server process a session started; `exitReason` is set once it can no longer come up. */
 export interface SpawnedServer {
@@ -183,7 +185,8 @@ export async function ensureSharedServer(options: EnsureSharedServerOptions): Pr
 
 /**
  * Whether a server still holds the endpoint the next one may need: one that agreed to drain, or, on the socket, one
- * that says it is exiting, as it does until its requests in flight finished, after it removed its record.
+ * that says it is exiting, as it does until its requests in flight finished, after it removed its record. Over loopback
+ * HTTP an `exiting` answer counts only with the drained server's proof: any local process can listen on its port.
  */
 async function endpointHeld(
   options: EnsureSharedServerOptions,
@@ -191,24 +194,38 @@ async function endpointHeld(
   timeoutMs: number,
 ): Promise<boolean> {
   if (drained) {
-    const { outcome } = await identifySharedServer(drained.server.endpoint, drained.proofKey, timeoutMs);
-    return outcome === 'verified' || outcome === 'exiting';
+    const identified = await identifySharedServer(drained.server.endpoint, drained.proofKey, timeoutMs);
+    if (identified.outcome === 'verified') return true;
+    return identified.outcome === 'exiting' && (identified.proven || options.transport === 'unix');
   }
   if (options.transport !== 'unix') return false;
   const { outcome } = await identifySharedServer(unixEndpoint(options.files.socketPath), randomBytes(32), timeoutMs);
   return outcome === 'exiting';
 }
 
-/** Run this process's entry again detached as the key's server, or `entry`, from its own folder, when named. */
+/** The session's Node flags and environment without what opens an inspector, in `execArgv` or `NODE_OPTIONS`. */
+function withoutInspector(): { flags: string[]; env: NodeJS.ProcessEnv } {
+  const flags = process.execArgv.filter((flag) => !INSPECTOR_FLAG.test(flag));
+  const nodeOptions = process.env['NODE_OPTIONS'];
+  if (!nodeOptions?.includes('--inspect')) return { flags, env: { ...process.env } };
+  const kept = nodeOptions.split(/\s+/).filter((option) => option && !INSPECTOR_FLAG.test(option));
+  return { flags, env: { ...process.env, NODE_OPTIONS: kept.join(' ') } };
+}
+
+/**
+ * Run this process's entry again detached as the key's server, or `entry`, from its own folder, when named. The server
+ * gets the session's Node flags but those that open an inspector.
+ */
 export function spawnSharedServer(key: string, startLockHolder: string, entry?: string): SpawnedServer {
   const spawned: { exitReason: string | undefined } = { exitReason: undefined };
-  const args = entry ? [...process.execArgv, entry] : [...process.execArgv, ...process.argv.slice(1)];
+  const { flags, env } = withoutInspector();
+  const args = entry ? [...flags, entry] : [...flags, ...process.argv.slice(1)];
   const child = getSpawnFn()(process.execPath, args, {
     cwd: entry ? path.dirname(entry) : process.cwd(),
     detached: true,
     stdio: 'ignore',
     windowsHide: true,
-    env: { ...process.env, [SHARED_SERVE_ENV]: key, [SHARED_START_LOCK_ENV]: startLockHolder },
+    env: { ...env, [SHARED_SERVE_ENV]: key, [SHARED_START_LOCK_ENV]: startLockHolder },
   });
   child.once('error', (error) => {
     spawned.exitReason = `it could not be started (${error.message})`;

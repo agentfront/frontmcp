@@ -226,6 +226,57 @@ posixOnly('a shared local server that hosts more than MCP', () => {
       expect({ status: board.status, body: board.body }).toEqual({ status: 200, body: 'the board' });
     });
 
+    it('asks people to sign in again on the next shared server of the key, with sessions kept in a store', async () => {
+      const keptConfig: FrontMcpConfigInput = {
+        ...config,
+        sqlite: { path: path.join(home, 'store.sqlite') },
+        http: { ...config.http, auth: { people: 'loopback-token' } },
+      };
+      const signedIn = async (record: SharedServerRecord): Promise<string> => {
+        const port = record.port ?? 0;
+        const origin = `http://127.0.0.1:${port}`;
+        const { client } = attach('http');
+        await client.request(initialize);
+        const { loginPath } = structuredOf(await client.request(callTool(2, 'sign_in_link'))) as { loginPath: string };
+        const page = await request({ port }, 'GET', loginPath);
+        const code = /name="code" value="([^"]+)"/.exec(page.body)?.[1] ?? '';
+        const login = await request(
+          { port },
+          'POST',
+          '/_frontmcp/people/login',
+          { origin, referer: `${origin}${loginPath}`, 'content-type': 'application/x-www-form-urlencoded' },
+          new URLSearchParams({ code }).toString(),
+        );
+        return String(login.headers['set-cookie']?.[0] ?? '').split(';')[0];
+      };
+      const first = await serve('http', keptConfig);
+      const cookie = await signedIn(first);
+      expect((await request({ port: first.port ?? 0 }, 'GET', '/board', { cookie })).status).toBe(200);
+      for (const session of sessions.splice(0)) await session.stop();
+      await (servers.pop() as SharedServerHandle).close();
+
+      const next = await serve('http', keptConfig);
+
+      expect((await request({ port: next.port ?? 0 }, 'GET', '/board', { cookie })).status).toBe(401);
+      const again = await signedIn(next);
+      expect((await request({ port: next.port ?? 0 }, 'GET', '/board', { cookie: again })).status).toBe(200);
+    });
+
+    it('keeps people sessions in its own memory and prints no sign-in token, as does the server a session runs', async () => {
+      const peopleConfig: FrontMcpConfigInput = {
+        ...config,
+        http: { ...config.http, auth: { people: 'loopback-token' } },
+      };
+      await serve('http', peopleConfig);
+      const booted = await bootEmbeddedServer(peopleConfig, options('http'), create);
+      await booted.close();
+
+      for (const parsed of created) {
+        expect(parsed.http?.auth?.people).toEqual({ mode: 'loopback-token', store: false, startupToken: 'off' });
+      }
+      expect(created).toHaveLength(2);
+    });
+
     it('refuses a sign-in posted from a page of another origin', async () => {
       const record = await serve('http');
       const port = record.port ?? 0;

@@ -16,6 +16,7 @@ describe('LocalTransportAdapter Elicit Handler', () => {
 
       const pendingElicit: PendingElicit = {
         elicitId: 'test-elicit',
+        requestId: 1,
         timeoutHandle,
         resolve: resolveFn,
         reject: rejectFn,
@@ -41,6 +42,7 @@ describe('LocalTransportAdapter Elicit Handler', () => {
 
       const pendingElicit: PendingElicit = {
         elicitId: 'test-elicit',
+        requestId: 1,
         timeoutHandle,
         resolve: resolveFn,
         reject: rejectFn,
@@ -80,6 +82,7 @@ describe('LocalTransportAdapter Elicit Handler', () => {
 
         const pendingElicit: PendingElicit = {
           elicitId: 'test-elicit',
+          requestId: 1,
           timeoutHandle,
           resolve: resolveFn,
           reject: rejectFn,
@@ -115,6 +118,7 @@ describe('LocalTransportAdapter Elicit Handler', () => {
 
         const pendingElicit: PendingElicit = {
           elicitId: 'test-elicit',
+          requestId: 1,
           timeoutHandle,
           resolve: resolveFn,
           reject: rejectFn,
@@ -154,6 +158,7 @@ describe('LocalTransportAdapter Elicit Handler', () => {
 
         const pendingElicit: PendingElicit = {
           elicitId: 'test-elicit',
+          requestId: 1,
           timeoutHandle,
           resolve: resolveFn,
           reject: rejectFn,
@@ -185,6 +190,7 @@ describe('LocalTransportAdapter Elicit Handler', () => {
 
         const pendingElicit: PendingElicit = {
           elicitId: 'test-elicit',
+          requestId: 1,
           timeoutHandle,
           resolve: resolveFn,
           reject: rejectFn,
@@ -211,6 +217,7 @@ describe('LocalTransportAdapter Elicit Handler', () => {
 
         const pendingElicit: PendingElicit = {
           elicitId: 'test-elicit',
+          requestId: 1,
           timeoutHandle,
           resolve: resolveFn,
           reject: rejectFn,
@@ -247,6 +254,7 @@ describe('LocalTransportAdapter Elicit Handler', () => {
         // Store the pending elicit (in real code this would be on the adapter)
         const pendingElicit: PendingElicit = {
           elicitId,
+          requestId: 1,
           timeoutHandle,
           resolve,
           reject,
@@ -312,6 +320,7 @@ describe('LocalTransportAdapter Elicit Handler', () => {
 
       const pendingElicit1: PendingElicit = {
         elicitId: 'elicit-1',
+        requestId: 1,
         timeoutHandle: timeout1,
         resolve: resolve1,
         reject: reject1,
@@ -328,6 +337,7 @@ describe('LocalTransportAdapter Elicit Handler', () => {
 
       const pendingElicit2: PendingElicit = {
         elicitId: 'elicit-2',
+        requestId: 1,
         timeoutHandle: timeout2,
         resolve: resolve2,
         reject: reject2,

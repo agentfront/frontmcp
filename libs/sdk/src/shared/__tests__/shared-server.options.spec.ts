@@ -128,32 +128,41 @@ describe('a function key', () => {
   it('keeps the function, the file that re-reads it, and the entries of the keys it may move to', () => {
     const key = () => 'checkout-a';
     const validated = validateSharedServerOptions(
-      { key, rereadKey: { file: 'state/active-checkout' }, entries: { 'checkout-b': 'b/dist/main.js' } },
+      { key, rereadKey: { file: '/work/state/active-checkout' }, entries: { 'checkout-b': '/work/b/dist/main.js' } },
       'linux',
       ENTRY,
     );
 
     expect(validated).toMatchObject({
       key,
-      rereadKey: { file: path.resolve('state/active-checkout'), intervalMs: 1_000 },
-      entries: { 'checkout-b': path.resolve('b/dist/main.js') },
+      rereadKey: { file: path.resolve('/work/state/active-checkout'), intervalMs: 1_000 },
+      entries: { 'checkout-b': path.resolve('/work/b/dist/main.js') },
     });
     expect(Object.isFrozen(validated.entries)).toBe(true);
   });
 
   it.each([
     [
-      { key: 'notes', rereadKey: { file: 'f' } },
+      { key: 'notes', rereadKey: { file: '/work/f' } },
       'rereadKey: rereadKey needs a function key, which the session reads again',
     ],
     [
-      { key: 'notes', entries: { two: 'two.js' } },
+      { key: 'notes', entries: { two: '/work/two.js' } },
       'entries: entries needs a function key, which the session reads again',
+    ],
+    [
+      { key: () => 'a', entries: { two: 'dist/two.js' } },
+      'entries.two: entries must map keys to absolute paths, not one relative to the folder the MCP client starts the session in',
+    ],
+    [{ key: () => 'a', entries: { two: './two.js' } }, 'entries.two: entries must map keys to absolute paths'],
+    [
+      { key: () => 'a', rereadKey: { file: '.active-checkout' } },
+      'rereadKey.file: rereadKey.file must be an absolute path, not one relative to the folder the MCP client starts the session in',
     ],
     [{ key: () => 'a', entries: { Two: 'two.js' } }, 'entries.Two: entries must map keys to the paths of entry files'],
     [{ key: () => 'a', entries: { two: '' } }, 'entries.two: entries must map keys to the paths of entry files'],
     [{ key: () => 'a', rereadKey: { file: '' } }, 'rereadKey.file: rereadKey must be { file, intervalMs? }'],
-    [{ key: () => 'a', rereadKey: { file: 'f', intervalMs: 0 } }, 'rereadKey.intervalMs: rereadKey must be'],
+    [{ key: () => 'a', rereadKey: { file: '/work/f', intervalMs: 0 } }, 'rereadKey.intervalMs: rereadKey must be'],
     [{ key: 5 }, 'key: key is required: a string, or a function that answers one'],
   ])('refuses %j', (input, message) => {
     expect(() => validateSharedServerOptions(input, 'linux', ENTRY)).toThrow(InvalidSharedServerOptionsError);

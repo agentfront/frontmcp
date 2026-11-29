@@ -19,6 +19,8 @@ import { type PendingElicitRecord } from '../store';
 const inputSchema = z.object({
   /** Related request ID from the transport */
   relatedRequestId: z.union([z.string(), z.number()]),
+  /** The JSON-RPC id the transport sends the `elicitation/create` request under */
+  requestId: z.union([z.string(), z.number()]).optional(),
   /** Session ID for the elicitation */
   sessionId: z.string(),
   /** Message to display to the user */
@@ -53,6 +55,7 @@ const outputSchema = z.object({
 
 const stateSchema = z.object({
   relatedRequestId: z.union([z.string(), z.number()]),
+  requestId: z.union([z.string(), z.number()]).optional(),
   sessionId: z.string(),
   message: z.string(),
   requestedSchema: z.record(z.string(), z.unknown()),
@@ -120,6 +123,7 @@ export default class ElicitationRequestFlow extends FlowBase<typeof name> {
 
     this.state.set({
       relatedRequestId: input.relatedRequestId,
+      ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
       sessionId: input.sessionId,
       message: input.message,
       requestedSchema: input.requestedSchema,
@@ -166,6 +170,7 @@ export default class ElicitationRequestFlow extends FlowBase<typeof name> {
     this.logger.verbose('storePendingRecord:start');
 
     const { elicitId, sessionId, message, mode, expiresAt, requestedSchema } = this.state.required;
+    const { requestId } = this.state;
     const store = this.scope.elicitationStore;
     if (!store) {
       throw new ElicitationStoreNotInitializedError();
@@ -179,6 +184,7 @@ export default class ElicitationRequestFlow extends FlowBase<typeof name> {
       message,
       mode,
       requestedSchema,
+      ...(requestId === undefined ? {} : { requestId }),
     };
 
     await store.setPending(pendingRecord);

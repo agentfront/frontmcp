@@ -399,6 +399,31 @@ posixOnly('ensureSharedServer', () => {
       await expect(ensuring).resolves.toMatchObject({ server: { pid: 17 } });
     });
 
+    it.each([
+      ['waits while the drained server proves it is exiting', 'exiting', false],
+      [
+        'starts its own server at once when the drained port answers exiting without its proof',
+        'exiting-unproven',
+        true,
+      ],
+    ] as const)('over loopback HTTP, %s', async (_, afterDrain, startsAtOnce) => {
+      const older = await startRecordedServer(createSharedServerSecret(), 18, {
+        version: '0.9.0',
+        drain: { status: 202, close: false },
+        afterDrain,
+      });
+      const spawnServer = jest.fn((): SpawnedServer => {
+        void startRecordedServer(createSharedServerSecret(), 19);
+        return { exitReason: undefined };
+      });
+      const ensuring = ensureSharedServer(options({ spawnServer, budgetMs: 3_000 }));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      expect(spawnServer).toHaveBeenCalledTimes(startsAtOnce ? 1 : 0);
+      await older.close();
+      await expect(ensuring).resolves.toMatchObject({ server: { pid: 19 } });
+    });
+
     it('leaves the drain to the session that holds the start lock, and attaches to the server it starts', async () => {
       const older = await startRecordedServer(createSharedServerSecret(), 18, { version: '0.9.0' });
       const other = new SharedStartLock(lockStore, 'notes');

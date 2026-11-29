@@ -14,10 +14,14 @@ import {
   type SharedEndpoint,
 } from '../../shared/shared-endpoint';
 
-/** How the stub answers an identity challenge: as the real server would, as one exiting, or as a squatter might. */
+/**
+ * How the stub answers an identity challenge: as the real server would, as one exiting (with its proof, as a real one
+ * does, or without), or as a squatter might.
+ */
 export type StubBehavior =
   | 'prove'
   | 'exiting'
+  | 'exiting-unproven'
   | 'garbage'
   | 'replay'
   | 'stale'
@@ -53,12 +57,15 @@ export async function startIdentityStub(options: {
   status?: number;
   /** Answer the first request other than a challenge or a drain as a server asked to exit right then, and stop. */
   exitOnRequest?: boolean;
+  /** How it answers challenges once it agreed to drain and kept listening. @default as before the drain */
+  afterDrain?: StubBehavior;
 }): Promise<IdentityStub> {
   const version = options.version ?? '1.0.0';
   const drain = options.drain ?? { status: 202, close: true };
   const { proofKey } = deriveSharedServerKeys(options.secret);
   const requests: StubRequest[] = [];
   const recordedNonce = createSharedServerNonce();
+  let drained = false;
 
   const server = http.createServer((req, res) => {
     let body = '';
@@ -66,6 +73,7 @@ export async function startIdentityStub(options: {
     req.on('end', () => {
       requests.push({ method: req.method ?? '', path: req.url ?? '', headers: req.headers, body });
       if (req.url === SHARED_DRAIN_PATH) {
+        drained = drain.status === 202;
         res.statusCode = drain.status;
         res.end();
         if (drain.status === 202 && drain.close) setImmediate(() => void close());
@@ -82,13 +90,24 @@ export async function startIdentityStub(options: {
         res.end();
         return;
       }
-      if (options.behavior === 'exiting') {
+      const behavior = drained && options.afterDrain ? options.afterDrain : options.behavior;
+      if (behavior === 'exiting-unproven') {
         res.writeHead(503, { [SHARED_STATE_HEADER]: SHARED_EXITING });
         res.end();
         return;
       }
       const { nonce } = JSON.parse(body) as { nonce: string };
-      const proof = proofFor(options.behavior, endpoint.id, nonce);
+      const proof = proofFor(behavior, endpoint.id, nonce);
+      if (behavior === 'exiting') {
+        const answer = JSON.stringify({ error: 'the shared server is exiting', proof, version });
+        res.writeHead(503, {
+          [SHARED_STATE_HEADER]: SHARED_EXITING,
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(answer),
+        });
+        res.end(answer);
+        return;
+      }
       if (proof === undefined) {
         res.statusCode = 500;
         res.end();
@@ -104,6 +123,7 @@ export async function startIdentityStub(options: {
     switch (behavior) {
       case 'prove':
       case 'exiting':
+      case 'exiting-unproven':
         return proveSharedServerIdentity(proofKey, statement);
       case 'garbage':
         return base64urlEncode(randomBytes(32));

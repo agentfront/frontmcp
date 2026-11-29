@@ -40,6 +40,8 @@ const MAX_RESENDS = 3;
 const NOT_SENT_CODES = new Set(['ECONNREFUSED', 'ENOENT']);
 /** How often a session that lost its notification stream reads the key's record for a server that took it over. */
 const SUCCESSOR_WATCH_MS = 1_000;
+/** The prefix of the ids the session relays a server's requests under, unique in the session. */
+const RELAYED_ID_PREFIX = 'frontmcp-shared:';
 
 export interface AttachSharedSessionOptions extends ResolvedSharedServerOptions {
   input: Readable;
@@ -88,6 +90,17 @@ export class SharedServerLostError extends InternalMcpError {
   ) {
     super(`the shared server went away: ${reason}`, 'SHARED_SERVER_LOST');
   }
+}
+
+/** A request a server sent the client, which the session relayed under an id of its own: who sent it, under which id. */
+interface RelayedRequest {
+  server: HttpUpstreamClient;
+  id: string | number;
+}
+
+/** Whether a client frame answers a request: it has an id and no method. */
+function isResponse(frame: JsonRpcFrame): boolean {
+  return frame.method === undefined && frame.id !== undefined;
 }
 
 /** Warnings and errors go to stderr: stdout carries the session's frames. */
@@ -181,7 +194,9 @@ async function connect(
  * goes away, the session reaches the next one, replays the client's `initialize` and tells it the lists changed;
  * when it can't attach to one, it runs the server in its own process. What the server sends on its own reaches the
  * client over the session's notification stream, a Claude Code channel event included. A session that lost that
- * stream follows a server that took its key over, without waiting for a request of its client.
+ * stream follows a server that took its key over, without waiting for a request of its client. A request a server
+ * sends the client goes out under an id of the session's own, and the client's answer goes back to that server alone,
+ * also after the session moved to another; an answer for a server the session left is dropped.
  */
 export function attachSharedSession(options: AttachSharedSessionOptions): SharedSession {
   const log = stderrLogger();
@@ -202,11 +217,14 @@ export function attachSharedSession(options: AttachSharedSessionOptions): Shared
   let clientInitialized = false;
   let successorWatch: NodeJS.Timeout | undefined;
   const resends = new WeakMap<JsonRpcFrame, number>();
+  /** By the id the client saw, the requests servers sent it that it has not answered yet. */
+  const relayed = new Map<string, RelayedRequest>();
+  let relayedCount = 0;
   const framer = createStdioFramer({
     input: options.input,
     output: options.output,
     log,
-    onFrame: (frame) => fsm.enqueue(frame),
+    onFrame: (frame) => (isResponse(frame) ? answerServer(frame) : fsm.enqueue(frame)),
   });
   const fsm = createBridgeStateMachine({
     log,
@@ -238,6 +256,52 @@ export function attachSharedSession(options: AttachSharedSessionOptions): Shared
     }
   }
 
+  /**
+   * Relay what `server` sent: a request of its own goes to the client under an id unique in the session, so the answer
+   * goes back to that server, under its own id, whichever server the session sends its requests to by then.
+   */
+  async function relayFrom(server: HttpUpstreamClient, frame: JsonRpcFrame): Promise<void> {
+    if (frame.method !== undefined && frame.id !== undefined && frame.id !== null) {
+      const id = `${RELAYED_ID_PREFIX}${++relayedCount}`;
+      relayed.set(id, { server, id: frame.id });
+      return fsm.relayUpstream({ ...frame, id });
+    }
+    if (frame.method === 'notifications/cancelled') return fsm.relayUpstream(cancelledAsRelayed(server, frame));
+    return fsm.relayUpstream(frame);
+  }
+
+  /** A server's cancel of a request it sent the client, naming the id the client saw. */
+  function cancelledAsRelayed(server: HttpUpstreamClient, frame: JsonRpcFrame): JsonRpcFrame {
+    const params = frame.params as { requestId?: unknown } | undefined;
+    for (const [id, request] of relayed) {
+      if (request.server !== server || request.id !== params?.requestId) continue;
+      relayed.delete(id);
+      return { ...frame, params: { ...params, requestId: id } };
+    }
+    return frame;
+  }
+
+  /** Send the client's answer to the server whose request it answers, under that server's id; else drop it. */
+  async function answerServer(frame: JsonRpcFrame): Promise<void> {
+    const id = typeof frame.id === 'string' ? frame.id : undefined;
+    const asked = id === undefined ? undefined : relayed.get(id);
+    if (id === undefined || !asked) {
+      log.warn('dropped an answer to no request a shared server sent', { id: frame.id });
+      return;
+    }
+    relayed.delete(id);
+    try {
+      await sendTracked(asked.server, { ...frame, id: asked.id });
+    } catch (error) {
+      log.warn('an answer did not reach the shared server that asked', { error: messageOf(error) });
+    }
+  }
+
+  /** Forget the requests `server` sent that the client has not answered: an answer to one of them is dropped. */
+  function forgetRequestsOf(server: HttpUpstreamClient): void {
+    for (const [id, request] of relayed) if (request.server === server) relayed.delete(id);
+  }
+
   /** Send `frame` to `server`, counted among its requests in flight until it is answered. */
   async function sendTracked(server: HttpUpstreamClient, frame: JsonRpcFrame): Promise<void> {
     const sent = server.send(frame);
@@ -258,6 +322,7 @@ export function attachSharedSession(options: AttachSharedSessionOptions): Shared
     upstream = undefined;
     endSuccessorWatch();
     lost.leaveSession();
+    forgetRequestsOf(lost);
     log.warn('reaching the next shared server', { reason: error.message });
     fsm.onUpstreamLost(error.message);
     reaching = reach().catch(fail);
@@ -360,6 +425,7 @@ export function attachSharedSession(options: AttachSharedSessionOptions): Shared
   async function leave(server: HttpUpstreamClient, ownServer: EmbeddedSharedServer | undefined): Promise<void> {
     await Promise.allSettled([...(sending.get(server) ?? [])]);
     sending.delete(server);
+    forgetRequestsOf(server);
     await server.endSession();
     await server.close();
     await ownServer?.close();
@@ -509,7 +575,7 @@ export function attachSharedSession(options: AttachSharedSessionOptions): Shared
         headers: server.headers,
         fetch: towardsServer(server.fetch),
         log,
-        onFrame: (frame) => fsm.relayUpstream(frame),
+        onFrame: (frame) => relayFrom(next, frame),
         claudeCodeChannels: true,
         onNotificationStreamLost: () => watchForSuccessor(next, server.pid),
       });
@@ -518,11 +584,13 @@ export function attachSharedSession(options: AttachSharedSessionOptions): Shared
       try {
         while (!caughtUp(replayed)) result = (await replayHandshake(next, replayed)) ?? result;
       } catch (error) {
+        forgetRequestsOf(next);
         await next.close();
         if (error instanceof SharedServerLostError && replays < MAX_RESENDS) continue;
         throw error;
       }
       if (!adopt(next)) {
+        forgetRequestsOf(next);
         await next.close();
         return;
       }

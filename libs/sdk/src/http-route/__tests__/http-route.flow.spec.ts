@@ -239,7 +239,7 @@ const CONFIG: FrontMcpConfigInput = {
   apps: [WebApp],
   logging: { level: LogLevel.Off },
   // Permissive CORS turns the loopback Origin check off, so the route's own same-origin check is what refuses.
-  http: { auth: { people: 'loopback-token' }, cors: { origin: true } },
+  http: { auth: { people: { mode: 'loopback-token', startupToken: 'stderr' } }, cors: { origin: true } },
 };
 
 interface Harness {
