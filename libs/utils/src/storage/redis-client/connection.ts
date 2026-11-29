@@ -134,7 +134,8 @@ interface SeedNode {
   scheme?: 'redis' | 'rediss';
 }
 
-function parseSeedNode(node: RedisClusterNode): SeedNode {
+/** A seed is named by its position, never quoted: a seed URL can carry the password. */
+function parseSeedNode(node: RedisClusterNode, index: number): SeedNode {
   if (typeof node !== 'string') {
     if (!node || typeof node.host !== 'string' || node.host.length === 0) {
       throw new StorageConfigError('redis', 'redis.cluster.nodes: each node needs a host');
@@ -143,7 +144,12 @@ function parseSeedNode(node: RedisClusterNode): SeedNode {
   }
   if (/^rediss?:\/\//i.test(node)) {
     const read = readRedisUrl(node);
-    if (!read?.host) throw new StorageConfigError('redis', `redis.cluster.nodes: "${node}" is not a usable Redis URL`);
+    if (!read?.host) {
+      throw new StorageConfigError(
+        'redis',
+        `redis.cluster.nodes[${index}] is not a usable Redis URL (percent-encode a password that holds #, ? or @)`,
+      );
+    }
     return {
       host: read.host,
       port: read.port ?? 6379,
@@ -156,7 +162,7 @@ function parseSeedNode(node: RedisClusterNode): SeedNode {
   // `host:port`, `[ipv6]:port`, or a bare host
   const match = /^(?:\[([^\]]+)\]|([^:[\]]+))(?::(\d+))?$/.exec(node.trim());
   const host = match?.[1] ?? match?.[2];
-  if (!host) throw new StorageConfigError('redis', `redis.cluster.nodes: "${node}" is not host:port`);
+  if (!host) throw new StorageConfigError('redis', `redis.cluster.nodes[${index}] is not host:port or a redis:// URL`);
   return { host, port: match?.[3] ? Number(match[3]) : 6379 };
 }
 
@@ -183,7 +189,7 @@ function clusterEndpoint(settings: RedisConnectionSettings): { nodes: SeedNode[]
   const explicit = clusterConfigOf(settings.cluster).nodes;
   const seeds: SeedNode[] =
     explicit && explicit.length > 0
-      ? explicit.map(parseSeedNode)
+      ? explicit.map((node, index) => parseSeedNode(node, index))
       : fromUrl
         ? [{ host: String(fromUrl.host ?? 'localhost'), port: Number(fromUrl.port ?? 6379) }]
         : host

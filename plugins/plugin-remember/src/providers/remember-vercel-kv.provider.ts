@@ -1,5 +1,5 @@
 import { Provider, ProviderScope } from '@frontmcp/sdk';
-import { createVercelKvClient, type VercelKvConnection } from '@frontmcp/utils';
+import { assertValidPattern, createVercelKvClient, type VercelKvConnection } from '@frontmcp/utils';
 
 import {
   callerKeyOf,
@@ -183,6 +183,7 @@ export default class RememberVercelKvProvider implements RememberStoreInterface 
   }
 
   private async scan(match: string): Promise<string[]> {
+    assertValidPattern(match);
     const found: string[] = [];
     const kv = await this.kv();
     try {

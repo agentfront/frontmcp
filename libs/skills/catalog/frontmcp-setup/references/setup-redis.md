@@ -188,7 +188,7 @@ redis: {
 },
 ```
 
-Every Redis-backed feature reads `cluster`: the session store, `transport.persistence.redis`, `pubsub`, elicitation, tasks, events, jobs (`jobs.store.redis`), the skills HTTP cache, the distributed HA relay, `auth.tokenStorage` / `auth.secureStore` `{ redis }`, the CIMD cache, and the Cache and Remember plugins. Keys keep the names they have on a single node: batched reads, writes and deletes go one key at a time on a cluster, and key listings use `SCAN` on every master. `db` other than `0` beside `cluster` is a validation error.
+Every Redis-backed feature reads `cluster`: the session store, `transport.persistence.redis`, `pubsub`, elicitation, tasks, events, jobs (`jobs.store.redis`), the skills HTTP cache, the distributed HA relay, `auth.tokenStorage` / `auth.secureStore` `{ redis }`, the CIMD cache, and the Cache and Remember plugins. Keys keep the names they have on a single node: batched reads, writes and deletes go one key at a time on a cluster, and key listings use `SCAN` on every master. `db` other than `0` beside `cluster` is a validation error, as is a seed that is neither `host:port` nor a usable `redis://` URL; percent-encode a password that holds `#`, `?` or `@`. An error about a seed names it by its position (`redis.cluster.nodes[1]`) and never quotes it, since a seed URL can carry the password. A key listing refuses a pattern over 500 characters or 20 wildcards with `StoragePatternError`, as the memory and file stores do.
 
 ### For a client you made (ioredis or node-redis)
 
@@ -211,6 +211,8 @@ redisClient.on('error', (error) => console.error('[redis]', error));
 })
 export default class Server {}
 ```
+
+**A client with its own `keyPrefix`:** an ioredis `Redis` or `Cluster` created with `keyPrefix` puts it on the keys of its commands, but not on SCAN patterns. FrontMCP adds it to its key listings too, so a listing (an approval revocation, a sign-out that removes provider tokens, a cleanup) finds exactly the keys that client wrote, under its prefix. The same holds for `ioredisOptions.keyPrefix` and `?keyPrefix=` in `redis.url`. A node-redis client created with `keyPrefix` is refused: set FrontMCP's own `redis.keyPrefix` instead, which is the way to keep servers that share one Redis apart.
 
 **Who owns the client:** you do. FrontMCP runs its commands on it (connecting a node-redis client that isn't open yet), never calls `quit()`/`disconnect()`/`close()` on it, and attaches no listeners to it. For pub/sub it opens copies with `duplicate()`; those are FrontMCP's and it closes them. Close your client after the server has stopped. `client` is code-only: it can't be written in a JSON config file.
 

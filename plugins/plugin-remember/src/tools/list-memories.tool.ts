@@ -11,7 +11,7 @@ import { rememberToolNames, type RememberToolNames } from './remember-tool-names
  */
 export const listMemoriesInputSchema = {
   scope: z.enum(MEMORY_TOOL_SCOPES).optional().describe(REMEMBER_SCOPE_DESCRIPTION),
-  pattern: z.string().optional().describe('Pattern to filter keys (e.g., "user_*")'),
+  pattern: z.string().max(200).optional().describe('Pattern to filter keys (e.g., "user_*")'),
   limit: z.number().positive().max(100).optional().describe('Maximum number of keys to return (default: 50)'),
 };
 

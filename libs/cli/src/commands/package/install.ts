@@ -131,7 +131,7 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     // 6. Set up SQLite data dir if needed
     if (manifestData.storage.type === 'sqlite') {
       const dataDir = path.join(os.homedir(), '.frontmcp', 'data', manifestData.name);
-      fs.mkdirSync(dataDir, { recursive: true });
+      fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     }
 
     // 7. Run setup questionnaire

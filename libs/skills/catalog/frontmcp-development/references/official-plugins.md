@@ -540,8 +540,9 @@ an expired key for up to a second.
 - `session` -- Default scope. With a verified session, valid only for that session and cleared
   when it ends. Without one (stateless transport, MCP 2026-07-28), it belongs to the authenticated
   principal and lasts across that principal's requests until its TTL, not per request.
-- `user` -- Persists for the signed-in user across sessions. Tied to user identity; refused for an
-  anonymous caller, whose `anon:<id>` subject names no user.
+- `user` -- Persists for the signed-in user across sessions. Tied to user identity: the subject together
+  with the issuer (`iss`) of its token, since a subject is unique only within its issuer, so the same `sub`
+  from two issuers names two users. Refused for an anonymous caller, whose `anon:<id>` subject names no user.
 - `tool` -- Scoped to a specific tool plus the same identity as `session` (the verified session,
   else the authenticated principal). Isolated per tool.
 - `global` -- Shared across all sessions and users. Use carefully.
@@ -550,7 +551,7 @@ an expired key for up to a second.
 memory belong to the session the server verified, never to an `mcp-session-id` the client merely
 sends. A stateless HTTP transport (shared `__stateless__` id), MCP 2026-07-28 (no sessions) and an
 unverified `mcp-session-id` carry no session identity: `session` and `tool` scope fall back to the
-authenticated principal, and an unauthenticated request without a verified session is refused
+authenticated principal (its subject with the issuer of its token, as `user` scope), and an unauthenticated request without a verified session is refused
 with a `RememberIdentityError` rather than given a namespace shared with other clients. `user`
 scope is refused with no authenticated user, and an anonymous subject (`anon:<id>`, which the SDK
 makes up for one session or for each request without one) counts as none. `RememberIdentityError`
@@ -566,6 +567,14 @@ read each other's entries. With none of `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` o
 logs a warning once; its encrypted memory is then lost on restart. `encryption.customKey`, when
 set, replaces that secret for the plugin (each scope, session and user still gets its own key); an
 empty or blank value stops startup with `RememberConfigurationError`.
+
+**Upgrading to 1.14 moves `user` memory of a token with an issuer.** Up to 1.13 user memory, and the
+`session` and `tool` memory of a request without a verified session, were keyed by the subject alone,
+so callers with the same `sub` from two issuers shared them. From 1.14 they are keyed by issuer and
+subject (`remember:v2:user:<base64url(issuer)>%3A<sub>:<key>`), and entries stored before the upgrade
+for a token with an issuer are not found again. A token without an issuer keeps the subject alone. To
+keep such entries, copy each one to its new key and encrypt it again (its key is derived from the same
+identity), or let the tools write it again.
 
 **Upgrading past that change moves existing `session`, `tool` and `user` entries.** The key
 derivation change orphans `session` and `tool` ciphertext, and the namespace now percent-encodes
@@ -589,8 +598,12 @@ reach the store stamps `<keyPrefix>__layout__` with `{ version, firstSeenAt }`; 
 reads it and sweeps only once it is older than the window, re-arming for the remainder until
 then. The clock lives in the store because a process-local timer restarts on every deploy and
 crash, so it never converges on "the fleet has been on `v2:` for a while". The marker is written
-once and never overwritten, and if it cannot be read or parsed the purge stands down rather than
-deleting on an unknown clock. With `defaultTTL` set, the marker gets a TTL of its own -- twice the
+once, and if it cannot be read or parsed the purge stands down rather than deleting on an unknown
+clock. Other code may keep keys under the same prefix (the application's own on a shared Redis, or
+the server's sessions under `mcp:`), so the purge deletes a key only when its value is an entry
+Remember wrote (its encrypted envelope, or an entry with `value`, `createdAt` and `updatedAt`), and
+sweeps nothing under an empty `keyPrefix`. Once it ran, it adds `purgedAt` to the marker, and no
+later start sweeps that store again. With `defaultTTL` set, the marker gets a TTL of its own -- twice the
 window, or `defaultTTL` if that is longer -- so the store cannot expire it before the sweep.
 
 The window has to outlast the rollout _and_ the period in which a bad deploy is rolled back --
@@ -604,7 +617,8 @@ clear the legacy prefixes manually if you want the storage back.
 - `remember_this` -- Store a key-value pair in memory
 - `recall` -- Retrieve a previously stored value by key
 - `forget` -- Remove a stored value by key
-- `list_memories` -- List all stored keys, optionally filtered by pattern
+- `list_memories` -- List all stored keys, optionally filtered by pattern (at most 200 characters; a
+  pattern over 20 wildcards is refused)
 
 `tools.prefix` renames them (`prefix: 'memory_'` gives `memory_recall`, ...; each description names the prefixed siblings) and
 `tools.allowedScopes` rejects any other `scope` (including the default `session` when a call omits it) with a public `REMEMBER_SCOPE_NOT_ALLOWED` error that lists the allowed scopes. With `enabled` unset or `false` none is registered.
@@ -1011,8 +1025,10 @@ class GlobalCacheServer {}
 - `memory` -- In-process Map with automatic eviction. No external dependencies. One store per server: servers built in
   the same process (even from the same app class or `CachePlugin.init()` result) never share entries.
 - `redis` -- Dedicated Redis connection with native TTL support. Plugin manages the client.
-- `redis-client` -- Bring your own ioredis client instance.
-- `global-store` -- Reuses the Redis connection from `@FrontMcp({ redis: {...} })`.
+- `redis-client` -- Bring your own ioredis client instance; its `keyPrefix` option goes on every cache key.
+- `global-store` -- Reuses the Redis connection from `@FrontMcp({ redis: {...} })`, with its `keyPrefix` on every
+  cache key in every form of `redis` (a host, a URL, a cluster, Vercel KV, or a `client`), so servers that share one
+  Redis and set different prefixes never serve each other's entries.
 
 Any other `type` (`'memcached'`) throws `CachePluginConfigurationError` from `init()`, listing these four. Up to 1.11.2
 it started a server that cached in memory.

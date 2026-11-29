@@ -45,9 +45,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // prefix. Then +361 and +361: the default user-content sandbox, listen streams that end with their token, and per-
   // request providers of a container. Then +54 and +54: a session ended on every instance. Then +142 and +142: detached
   // run limits and event hook state without signing secrets. Then +2,662 and +2,654: limits on resource subscriptions
-  // and materialized template keys
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_364_284 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_371_517 },
+  // and materialized template keys. Then +410 and +410: callers keyed by issuer and subject, and key prefixes kept in
+  // Redis listings
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_364_694 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_371_927 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

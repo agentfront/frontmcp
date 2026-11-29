@@ -7,6 +7,10 @@
 
 import 'reflect-metadata';
 
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
 import { App } from '../../common/decorators/app.decorator';
 import { FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { ProviderScope } from '../../common/metadata';
@@ -113,5 +117,24 @@ describe('Scope sqlite auto-wire (issue #401)', () => {
         apps: [App401Warn],
       }),
     ).resolves.toBeDefined();
+  });
+
+  (process.platform === 'win32' ? it.skip : it)('creates the folder of the database for the owner only', async () => {
+    @App({ id: 'app-folder-mode', name: 'app-folder-mode' })
+    class AppFolderMode {}
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'scope-sqlite-folder-'));
+    const previousUmask = process.umask(0o022);
+    try {
+      await FrontMcpInstance.createForCli({
+        info: { name: 'folder-mode', version: '0.0.0' },
+        sqlite: { path: path.join(root, '.folder-mode', 'sessions.sqlite') },
+        apps: [AppFolderMode],
+      });
+
+      expect(fs.statSync(path.join(root, '.folder-mode')).mode & 0o777).toBe(0o700);
+    } finally {
+      process.umask(previousUmask);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

@@ -219,6 +219,18 @@ describe('job execution', () => {
     expect(run).toEqual(expect.objectContaining({ state: 'failed', attempt: 2 }));
   });
 
+  it("keeps the name and message of a failed run's error on its record, without the stack trace", async () => {
+    const scope = (server as unknown as { scope: Scope }).scope;
+    const job = scope.jobs?.findByName('retry_then_wrong_shape');
+    if (!job) throw new Error('retry_then_wrong_shape is not registered');
+    const manager = new JobExecutionManager(new MemoryJobStateStore(), scope.logger);
+
+    await expect(manager.executeJob(job, {})).rejects.toBeInstanceOf(InvalidOutputError);
+
+    const [run] = await manager.listRuns({ jobId: 'retry_then_wrong_shape' });
+    expect(run.error).toEqual({ name: 'InvalidOutputError', message: expect.stringContaining('outputSchema') });
+  });
+
   it('advertises no output schema for an empty outputSchema, which checks nothing', () => {
     const scope = (server as unknown as { scope: Scope }).scope;
 

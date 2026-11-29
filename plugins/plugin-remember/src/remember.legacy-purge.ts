@@ -48,21 +48,50 @@ const MAX_TIMER_MS = 2_147_483_647;
 interface LayoutMarker {
   version: number;
   firstSeenAt: number;
+  /** When the purge finished on this store; a store with it is not swept again. */
+  purgedAt?: number;
 }
 
 /** Stores whose sweep is already armed, so it is scheduled once per store. */
 const scheduled = new WeakSet<RememberStoreInterface>();
 
-/** Read a marker's timestamp, or `undefined` if it is missing or unparseable. */
-function parseFirstSeenAt(raw: unknown): number | undefined {
+/** Read a marker, or `undefined` if it is missing or its timestamp is unparseable. */
+function parseMarker(raw: unknown): LayoutMarker | undefined {
   if (!raw) return undefined;
   try {
-    const parsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    const firstSeenAt = (parsed as LayoutMarker | null)?.firstSeenAt;
-    return typeof firstSeenAt === 'number' && Number.isFinite(firstSeenAt) ? firstSeenAt : undefined;
+    const parsed = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Partial<LayoutMarker> | null;
+    const firstSeenAt = parsed?.firstSeenAt;
+    if (typeof firstSeenAt !== 'number' || !Number.isFinite(firstSeenAt)) return undefined;
+    const purgedAt = typeof parsed?.purgedAt === 'number' ? parsed.purgedAt : undefined;
+    return { version: Number(parsed?.version ?? LAYOUT_VERSION), firstSeenAt, ...(purgedAt ? { purgedAt } : {}) };
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether a stored value is an entry Remember wrote: its encrypted envelope, or a plain `RememberEntry` with its
+ * `value`, `createdAt` and `updatedAt`, either one possibly stored as a JSON string.
+ */
+export function isRememberEntryValue(stored: unknown): boolean {
+  let value = stored;
+  for (let depth = 0; typeof value === 'string' && depth < 2; depth++) {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return false;
+    }
+  }
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  const isEnvelope =
+    record['alg'] === 'A256GCM' &&
+    typeof record['iv'] === 'string' &&
+    typeof record['tag'] === 'string' &&
+    typeof record['data'] === 'string';
+  const isEntry =
+    'value' in record && typeof record['createdAt'] === 'number' && typeof record['updatedAt'] === 'number';
+  return isEnvelope || isEntry;
 }
 
 /**
@@ -87,6 +116,16 @@ export async function readLayoutFirstSeenAt(
   logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
   markerTtlSeconds?: number,
 ): Promise<number | undefined> {
+  return (await readLayoutMarker(store, keyPrefix, logger, markerTtlSeconds))?.firstSeenAt;
+}
+
+/** The layout marker of this store, created when missing; see {@link readLayoutFirstSeenAt}. */
+async function readLayoutMarker(
+  store: RememberStoreInterface,
+  keyPrefix: string,
+  logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
+  markerTtlSeconds?: number,
+): Promise<LayoutMarker | undefined> {
   const key = `${keyPrefix}${LAYOUT_MARKER_KEY}`;
   const standDown = (reason: string, extra: Record<string, unknown> = {}): undefined => {
     logger?.debug?.(`remember: ${reason}, legacy purge stood down`, { key, ...extra });
@@ -96,7 +135,7 @@ export async function readLayoutFirstSeenAt(
   try {
     const existing = await store.getValue<string>(key);
     if (existing) {
-      return parseFirstSeenAt(existing) ?? standDown('layout marker is unreadable');
+      return parseMarker(existing) ?? standDown('layout marker is unreadable');
     }
 
     const marker: LayoutMarker = { version: LAYOUT_VERSION, firstSeenAt: Date.now() };
@@ -104,21 +143,32 @@ export async function readLayoutFirstSeenAt(
 
     if (!store.setIfAbsent) {
       await store.setValue(key, serialized, markerTtlSeconds);
-      return marker.firstSeenAt;
+      return marker;
     }
 
     if (await store.setIfAbsent(key, serialized, markerTtlSeconds)) {
-      return marker.firstSeenAt;
+      return marker;
     }
 
     // Another instance created it first. Its timestamp is the fleet's, not ours.
     const winner = await store.getValue<string>(key);
-    return parseFirstSeenAt(winner) ?? standDown('layout marker vanished after a lost race');
+    return parseMarker(winner) ?? standDown('layout marker vanished after a lost race');
   } catch (error) {
     return standDown('could not establish the layout marker', {
       error: error instanceof Error ? error.message : String(error),
     });
   }
+}
+
+/** Record on the layout marker that the purge ran, so later starts do not sweep the store again. */
+async function markPurged(
+  store: RememberStoreInterface,
+  keyPrefix: string,
+  marker: LayoutMarker,
+  markerTtlSeconds?: number,
+): Promise<void> {
+  const purged: LayoutMarker = { ...marker, purgedAt: Date.now() };
+  await store.setValue(`${keyPrefix}${LAYOUT_MARKER_KEY}`, JSON.stringify(purged), markerTtlSeconds);
 }
 
 /**
@@ -127,6 +177,10 @@ export async function readLayoutFirstSeenAt(
  * Without this, `decryptValue` turns the authentication failure into `null` and a moved key
  * simply misses — the memory reads as absent with no signal at all. Deleting it makes the
  * upgrade explicit, and the warning says how much went.
+ *
+ * Other code can keep keys under the same prefix (the application's own on a shared Redis, or the
+ * server's sessions under `mcp:`), so a key is deleted only when its value is an entry Remember
+ * wrote, and nothing is swept under an empty prefix.
  */
 export async function purgeLegacyRememberEntries(
   store: RememberStoreInterface,
@@ -134,6 +188,10 @@ export async function purgeLegacyRememberEntries(
   logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
 ): Promise<number> {
   let deleted = 0;
+  if (keyPrefix === '') {
+    logger?.debug?.('remember: legacy purge skipped, the keyPrefix is empty');
+    return deleted;
+  }
 
   for (const scope of LEGACY_SCOPES) {
     const pattern = `${keyPrefix}${scope}:*`;
@@ -152,10 +210,11 @@ export async function purgeLegacyRememberEntries(
 
     for (const key of keys) {
       try {
+        if (!isRememberEntryValue(await store.getValue<unknown>(key))) continue;
         await store.delete(key);
         deleted += 1;
       } catch {
-        // Best effort — one undeletable key must not abort the sweep.
+        // Best effort — one unreadable or undeletable key must not abort the sweep.
       }
     }
   }
@@ -213,16 +272,17 @@ export function scheduleLegacyRememberPurge(
   };
 
   const attempt = async (): Promise<void> => {
-    const firstSeenAt = await readLayoutFirstSeenAt(store, keyPrefix, options.logger, markerTtlSeconds);
-    if (firstSeenAt === undefined) return;
+    const marker = await readLayoutMarker(store, keyPrefix, options.logger, markerTtlSeconds);
+    if (marker === undefined || marker.purgedAt !== undefined) return;
 
-    const remainingMs = firstSeenAt + delayMs - Date.now();
+    const remainingMs = marker.firstSeenAt + delayMs - Date.now();
     if (remainingMs > 0) {
       arm(remainingMs);
       return;
     }
 
     await purgeLegacyRememberEntries(store, keyPrefix, options.logger);
+    await markPurged(store, keyPrefix, marker, markerTtlSeconds);
   };
 
   // Stamp the marker now rather than when the timer fires, so the window starts at the moment

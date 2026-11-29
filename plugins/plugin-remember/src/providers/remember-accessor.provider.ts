@@ -1,8 +1,10 @@
 import {
   getRunningTool,
   isAnonymousSubject,
+  issuerSubjectKey,
   Provider,
   ProviderScope,
+  resolveIssuer,
   STATELESS_SESSION_ID,
   type FrontMcpContext,
   type FrontMcpLogger,
@@ -297,6 +299,16 @@ export class RememberAccessor {
   // ─────────────────────────────────────────────────────────────────────────────
 
   /**
+   * The signed-in caller that user-scoped memory belongs to: the user id, paired with the issuer of the token when
+   * the token names one, since a subject is unique only within its issuer.
+   */
+  private get userIdentity(): string | undefined {
+    const userId = this.userId;
+    if (!userId) return undefined;
+    return issuerSubjectKey(resolveIssuer(this.ctx.authInfo as Partial<Record<string, unknown>> | undefined), userId);
+  }
+
+  /**
    * Build the full storage key including scope prefix.
    */
   private buildStorageKey(key: string, scope: RememberScope): string {
@@ -342,7 +354,7 @@ export class RememberAccessor {
 
     const userId = this.userId;
     if (userId && !isAnonymousSubject(userId)) {
-      return `stateless-user:${userId}`;
+      return `stateless-user:${this.userIdentity}`;
     }
 
     throw new RememberIdentityError(
@@ -387,7 +399,7 @@ export class RememberAccessor {
               "callers would share one namespace. Authenticate the request or use the 'global' scope.",
           );
         }
-        return `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:user:${encodeKeyPart(userId)}:`;
+        return `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:user:${encodeKeyPart(this.userIdentity ?? userId)}:`;
       }
       case 'tool':
         return (
@@ -411,7 +423,7 @@ export class RememberAccessor {
       scope,
       {
         sessionId: needsSessionIdentity ? this.resolveSessionIdentity() : this.ctx.sessionId,
-        userId: this.userId,
+        userId: this.userIdentity,
         toolName: scope === 'tool' ? this.toolName : undefined,
       },
       this.config.encryption?.customKey,

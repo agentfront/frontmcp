@@ -7,3 +7,4 @@ export * from './principal.utils';
 export * from './global-config.utils';
 export * from './primitive-filter';
 export * from './validate-remote-url';
+export * from './issuer-subject.utils';

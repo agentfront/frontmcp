@@ -115,13 +115,21 @@ export {
   writeJSON,
   ensureDir,
   ensureDirSync,
+  ensureOwnerOnlyFileSync,
+  findReplaceableDirectorySync,
   isDirEmpty,
   runCmd,
   watchFile,
   watchFiles,
   getSpawnFn,
 } from './fs';
-export type { FileWatcherHandle, FileWatchEvent, FileWatchEventType, WatchFilesOptions } from './fs';
+export type {
+  FileWatcherHandle,
+  FileWatchEvent,
+  FileWatchEventType,
+  ReplaceableDirectorySync,
+  WatchFilesOptions,
+} from './fs';
 
 // Process supervision (Node.js only): process trees, owned children, orphan reaping, parent and path watchers
 export {
@@ -442,6 +450,7 @@ export {
   globToRegex,
   matchesPattern,
   validatePattern,
+  assertValidPattern,
   escapeGlob,
   MAX_TTL_SECONDS,
   validateTTL,

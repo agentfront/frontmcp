@@ -1243,7 +1243,7 @@ export class Scope extends ScopeEntry {
     }
     try {
       const { dirname } = require('path') as typeof import('path');
-      await mkdir(dirname(finalPath), { recursive: true });
+      await mkdir(dirname(finalPath), { recursive: true, mode: 0o700 });
     } catch (err) {
       this.logger.warn('[FrontMcp] Could not ensure sqlite parent directory exists', {
         path: finalPath,

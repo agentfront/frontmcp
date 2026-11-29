@@ -2,7 +2,14 @@
  * Pattern Matching Utilities Tests
  */
 import { StoragePatternError } from '../errors';
-import { createGlobMatcher, escapeGlob, globToRegex, matchesPattern, validatePattern } from '../utils/pattern';
+import {
+  assertValidPattern,
+  createGlobMatcher,
+  escapeGlob,
+  globToRegex,
+  matchesPattern,
+  validatePattern,
+} from '../utils/pattern';
 
 describe('Pattern Matching Utilities', () => {
   describe('globToRegex', () => {
@@ -215,6 +222,21 @@ describe('Pattern Matching Utilities', () => {
       const key = 'a'.repeat(5000);
       expect(createGlobMatcher(pattern)(key)).toBe(false);
       expect(createGlobMatcher(pattern)(key + 'b')).toBe(true);
+    });
+  });
+
+  describe('assertValidPattern', () => {
+    it('accepts a pattern within the limits', () => {
+      expect(() => assertValidPattern(`${'a*'.repeat(20)}b`)).not.toThrow();
+    });
+
+    it('throws a StoragePatternError over 500 characters or 20 wildcards', () => {
+      expect(() => assertValidPattern('a'.repeat(501))).toThrow(StoragePatternError);
+      expect(() => assertValidPattern(`${'a*'.repeat(21)}b`)).toThrow(StoragePatternError);
+    });
+
+    it('does not count an escaped wildcard', () => {
+      expect(() => assertValidPattern(`${'\\*'.repeat(30)}*`)).not.toThrow();
     });
   });
 

@@ -105,10 +105,15 @@ A lost `encryption.secret` loses the data, and a changed one makes stored values
 - **Write-ahead logging adds two files** next to it, `-wal` and `-shm`. Copy all three, or checkpoint first.
 - **One writer at a time.** Several processes can read the file; writes wait for each other, up to `busyTimeoutMs`.
 
+## File permissions
+
+A store creates the folders of its database with mode 0700 and the database file with mode 0600 before the library opens it, and SQLite gives the WAL, SHM and journal files the database's mode, so other accounts of the machine can't read them. An existing database (or WAL, SHM or journal file) the process's user owns loses the access of its group and of others when a store opens it; a file another user owns, a symbolic link and an existing folder are left as they are. Up to 1.13 they were created with the process umask (usually 0755 and 0644).
+
 ## The SQLite library
 
 The stores open their files with Node's built-in `node:sqlite`, unless `better-sqlite3` is installed: then they open them with it. Both write the same SQLite file, so the runs, leases and sessions in it stay where they are. Every store uses the library this picks: the sessions, tasks, elicitations and events of `@FrontMcp({ sqlite })`, `jobs.store.sqlite`, the duty and worker leases in `~/.frontmcp/duties.sqlite`, and the start lock of `runShared()`. To pick one yourself:
 
+- **`better-sqlite3` is loaded only from the application's own install**: the `node_modules` folder this package is installed in, or a folder no other user owns or can write to, up to the filesystem root. A copy Node finds elsewhere above the application is not loaded: the stores use `node:sqlite` with one warning, and `FRONTMCP_SQLITE_DRIVER=better-sqlite3` fails to open a store.
 - **`FRONTMCP_SQLITE_DRIVER=node:sqlite`** opens every file with `node:sqlite`, even with `better-sqlite3` installed, in this process and in the processes it starts (job and task workers inherit it). `FRONTMCP_SQLITE_DRIVER=better-sqlite3` requires `better-sqlite3`, with no fallback: without it, opening a store fails with an error that says to install it. Any other value fails with an error that names both.
 - **`useSqliteDriver(nodeSqlite())`**, before the server is created, does the same in code. Job and task workers run the server's entry again, so they call it too.
 

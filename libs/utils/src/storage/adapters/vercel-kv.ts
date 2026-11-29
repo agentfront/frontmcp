@@ -8,6 +8,7 @@
 import { StorageConfigError, StorageConnectionError } from '../errors';
 import type { SetOptions, VercelKvAdapterOptions } from '../types';
 import { COMPARE_AND_DELETE_SCRIPT, COMPARE_AND_EXPIRE_SCRIPT, EXTEND_TTL_SCRIPT } from '../utils/compare-and-delete';
+import { assertValidPattern } from '../utils/pattern';
 import { validateTTL } from '../utils/ttl';
 import { BaseStorageAdapter } from './base';
 
@@ -298,6 +299,7 @@ export class VercelKvStorageAdapter extends BaseStorageAdapter {
   async keys(pattern = '*'): Promise<string[]> {
     const client = this.getConnectedClient();
     const prefixedPattern = this.prefixKey(pattern);
+    assertValidPattern(prefixedPattern);
 
     try {
       // Try SCAN first (more efficient for large datasets)

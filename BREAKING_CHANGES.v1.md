@@ -1707,3 +1707,25 @@ ResultHandlesPlugin.init({ slidingTtl: true }); // maxStoredBytes 64 MiB and max
 ```
 
 **Codemod available:** no
+
+## BC-079: 1.14: SQLite files are created owner-only, Remember keys user memory by issuer and subject, and listings follow a Redis client's keyPrefix
+
+**Package:** `@frontmcp/storage-sqlite` | **Category:** change | **Severity:** medium
+
+Three storage defaults change. (1) A SQLite store (`sqlite: {}`, a store's own `sqlite`, the job store, `frontmcp install`'s data folder) creates the folders it needs with mode 0700 and the database file with mode 0600, so its WAL and SHM files are owner-only too; an existing database, WAL, SHM or journal file the server's user owns loses the access of its group and of others when a store opens it. Up to 1.13 they were created with the process umask (usually 0755 and 0644). A tool that reads the database as another user (a backup job, a dashboard) runs as the server's user or is given access again after the store opened it. `better-sqlite3` is loaded only from the application's own `node_modules`, or from a folder no other user can replace up to the filesystem root; a copy found elsewhere is not loaded: the stores use node:sqlite with one warning, and `FRONTMCP_SQLITE_DRIVER=better-sqlite3` refuses to start. (2) RememberPlugin keys user-scoped memory, and the session and tool memory of a request without a verified session, by the token's issuer and subject together (as the SDK keys sessions and CachePlugin keys entries), not by the subject alone. Memory a caller with an issuer stored before the upgrade is not found after it; a deployment that needs it copies each `remember:v2:user:<sub>:` entry to `remember:v2:user:<base64url(issuer)>%3A<sub>:` (and re-encrypts it, since the key is derived from the same identity), or lets it be written again. A token without an issuer keeps the subject alone. The cleanup of the earlier Remember layout now deletes only values Remember wrote, skips an empty `keyPrefix`, and records on the layout marker that it ran, so it runs once per store. (3) A Redis client that carries its own `keyPrefix` (an ioredis `Redis` or `Cluster` given as `redis: { client }`, `ioredisOptions.keyPrefix`, or `?keyPrefix=` in `redis.url`) has that prefix applied to key listings too: a listing finds the keys the same client wrote, under its prefix, and names them without it. Before, a listing through such a client looked at the unprefixed keyspace, so revocations and cleanups that list and then delete deleted nothing. CachePlugin `global-store` puts the server's `redis.keyPrefix` on its keys when `redis` is a client, as it does for a host, and `type: 'redis-client'` takes a `keyPrefix`; entries cached under the bare key are not read again and expire with their TTL. Key listings on Redis, Upstash and Vercel KV refuse a pattern over 500 characters or 20 wildcards with `StoragePatternError`, as the memory and file adapters do, and `list_memories` takes a `pattern` of at most 200 characters. A Redis Cluster seed that is neither `host:port` nor a usable `redis://` URL is refused by the `redis` option and named by its position (`redis.cluster.nodes[1]`) in the connection error, never quoted. A failed job or workflow run keeps the name and message of its error in its record, not the stack trace.
+
+**Before:**
+
+```typescript
+const store = new SqliteSessionStore({ path: '/var/lib/app/sessions.sqlite' }); // folder 0755, file 0644
+await remember.get('api_key', { scope: 'user' }); // remember:v2:user:1001:api_key, whatever the issuer
+```
+
+**After:**
+
+```typescript
+const store = new SqliteSessionStore({ path: '/var/lib/app/sessions.sqlite' }); // folder 0700, file 0600
+await remember.get('api_key', { scope: 'user' }); // remember:v2:user:<issuer>%3A1001:api_key
+```
+
+**Codemod available:** no

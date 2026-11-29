@@ -72,6 +72,26 @@ describe('scanRedisKeys', () => {
     await expect(scanRedisKeys(asClient(client), '*')).resolves.toEqual(['a']);
     expect(client.ping).toHaveBeenCalledTimes(1);
   });
+
+  it("lists the keys under an ioredis client's keyPrefix, named as its commands name them", async () => {
+    const single = { ...node(['tenant-a:p1', 'tenant-a:p2']), options: { keyPrefix: 'tenant-a:' } };
+    await expect(scanRedisKeys(asClient(single), 'p*')).resolves.toEqual(['p1', 'p2']);
+    expect(single.scan).toHaveBeenCalledWith('0', 'MATCH', 'tenant-a:p*', 'COUNT', 100);
+  });
+
+  it("scans every master of a cluster under the cluster's keyPrefix", async () => {
+    const masters = [node(['app[1]:a']), node(['app[1]:b'])];
+    const client = { ...cluster(masters), options: { keyPrefix: 'app[1]:' } };
+    await expect(scanRedisKeys(asClient(client), '*')).resolves.toEqual(['a', 'b']);
+    expect(masters[0].scan).toHaveBeenCalledWith('0', 'MATCH', 'app\\[1\\]:*', 'COUNT', 100);
+  });
+
+  it('refuses a pattern over the documented limits before it reaches SCAN', async () => {
+    const single = node(['a']);
+    await expect(scanRedisKeys(asClient(single), `${'a*'.repeat(21)}b`)).rejects.toThrow('too many wildcards');
+    await expect(scanRedisKeys(asClient(single), 'a'.repeat(501))).rejects.toThrow('maximum length');
+    expect(single.scan).not.toHaveBeenCalled();
+  });
 });
 
 describe('deleteRedisKeys', () => {

@@ -131,10 +131,15 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
                 });
               }
 
-              // The server's own client (`redis: { client }`): used, never closed
-              const { client } = storeConfig as { client?: RedisClientInput };
+              // The server's own client (`redis: { client }`): used, never closed, with the server's keyPrefix
+              const { client, keyPrefix } = storeConfig as { client?: RedisClientInput; keyPrefix?: string };
               if (client !== undefined) {
-                return new CacheRedisProvider({ type: 'redis-client', client, defaultTTL: globalOptions.defaultTTL });
+                return new CacheRedisProvider({
+                  type: 'redis-client',
+                  client,
+                  keyPrefix,
+                  defaultTTL: globalOptions.defaultTTL,
+                });
               }
 
               // Redis provider (including legacy format without provider field), on a single node or a cluster

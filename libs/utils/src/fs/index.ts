@@ -27,11 +27,13 @@ export {
   writeJSON,
   ensureDir,
   ensureDirSync,
+  ensureOwnerOnlyFileSync,
+  findReplaceableDirectorySync,
   isDirEmpty,
   runCmd,
   watchFile,
   getSpawnFn,
 } from './fs';
-export type { FileWatcherHandle, SymlinkType } from './fs';
+export type { FileWatcherHandle, ReplaceableDirectorySync, SymlinkType } from './fs';
 export { watchFiles, WATCH_FILES_RETRY_MS } from './watch-files';
 export type { FileWatchEvent, FileWatchEventType, WatchFilesOptions } from './watch-files';

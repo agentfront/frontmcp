@@ -165,13 +165,74 @@ export async function mkdir(p: string, options?: { recursive?: boolean; mode?: n
  * async `ensureDir` in most cases.
  *
  * @param p - Path to directory
+ * @param options - `mode` of every directory this call creates (existing ones keep theirs)
  *
  * @example
  * ensureDirSync('/path/to/new/directory');
+ * ensureDirSync('/path/to/private/directory', { mode: 0o700 });
  */
-export function ensureDirSync(p: string): void {
+export function ensureDirSync(p: string, options?: { mode?: number }): void {
   const fs = getFs();
-  fs.mkdirSync(p, { recursive: true });
+  fs.mkdirSync(p, { recursive: true, ...(options?.mode !== undefined ? { mode: options.mode } : {}) });
+}
+
+/** Access bits of the group and of others. */
+const GROUP_AND_OTHER_BITS = 0o077;
+
+/**
+ * Make `p` a file only its owner can read or write (synchronous): created with mode 0600 when it is missing, and
+ * an existing regular file this process owns loses the access its group and others have. A symbolic link, or a
+ * file another user owns, is left as it is. On Windows the file is only created.
+ *
+ * **Node.js only** - throws an error if called in browser.
+ *
+ * @param p - Path to the file
+ *
+ * @example
+ * ensureOwnerOnlyFileSync('/var/lib/app/sessions.sqlite');
+ */
+export function ensureOwnerOnlyFileSync(p: string): void {
+  const fs = getFs();
+  let file: import('fs').Stats;
+  try {
+    file = fs.lstatSync(p);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    fs.closeSync(fs.openSync(p, 'a', 0o600));
+    return;
+  }
+  if (process.platform === 'win32' || !file.isFile() || file.uid !== process.getuid?.()) return;
+  if (file.mode & GROUP_AND_OTHER_BITS) fs.chmodSync(p, file.mode & 0o700);
+}
+
+/** A directory whose entries another user could replace: `ownerUid` when another user owns it. */
+export interface ReplaceableDirectorySync {
+  directory: string;
+  mode: number;
+  ownerUid?: number;
+}
+
+/**
+ * The first of `start` and the directories above it that another user (not root) owns, or reaches through a link
+ * another user owns, or that the group or others can write without the sticky bit (synchronous). POSIX only.
+ *
+ * **Node.js only** - throws an error if called in browser.
+ *
+ * @param start - The directory to start from
+ * @returns The directory, or undefined when no directory on the way up can be replaced by another user
+ */
+export function findReplaceableDirectorySync(start: string): ReplaceableDirectorySync | undefined {
+  const fs = getFs();
+  const { dirname } = require('path') as typeof import('path');
+  const isOtherUser = (uid: number): boolean => uid !== 0 && uid !== process.getuid?.();
+  for (let directory = start; ; directory = dirname(directory)) {
+    const link = fs.lstatSync(directory);
+    if (link.isSymbolicLink() && isOtherUser(link.uid)) return { directory, mode: link.mode, ownerUid: link.uid };
+    const { mode, uid } = fs.statSync(directory);
+    if (isOtherUser(uid)) return { directory, mode, ownerUid: uid };
+    if (mode & 0o022 && !(mode & 0o1000)) return { directory, mode };
+    if (dirname(directory) === directory) return undefined;
+  }
 }
 
 /**

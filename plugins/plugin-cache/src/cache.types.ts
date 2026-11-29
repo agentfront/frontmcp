@@ -87,6 +87,8 @@ export interface RedisClientCachePluginOptions extends BaseCachePluginOptions {
    * FrontMcpRedisClient. The plugin never closes it; you do, after the server stops.
    */
   client: RedisClient | RedisClientInput;
+  /** Prefix of every cache key, so servers that share one Redis database keep their entries apart. */
+  keyPrefix?: string;
 }
 
 export interface RedisCachePluginOptions extends BaseCachePluginOptions {

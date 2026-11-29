@@ -73,10 +73,16 @@ function seedLayoutMarker(store: FakeStore, ageMs: number): void {
   store.data.set(MARKER_KEY, JSON.stringify({ version: 2, firstSeenAt: Date.now() - ageMs }));
 }
 
+/** An entry as the earlier layout stored it, unencrypted. */
+const LEGACY_ENTRY = JSON.stringify({ value: 'dark', createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000 });
+
+/** An entry as the earlier layout stored it, encrypted. */
+const LEGACY_ENCRYPTED_ENTRY = JSON.stringify({ alg: 'A256GCM', iv: 'aXY', tag: 'dGFn', data: 'ZGF0YQ' });
+
 function seedLegacyEntries(store: FakeStore): void {
-  store.data.set('remember:session:session-abc:theme', 'legacy');
-  store.data.set('remember:tool:my_tool:session-abc:draft', 'legacy');
-  store.data.set('remember:user:user:1:profile', 'legacy');
+  store.data.set('remember:session:session-abc:theme', LEGACY_ENTRY);
+  store.data.set('remember:tool:my_tool:session-abc:draft', LEGACY_ENCRYPTED_ENTRY);
+  store.data.set('remember:user:user:1:profile', LEGACY_ENTRY);
   store.data.set('remember:global:banner', 'still-readable');
 }
 
@@ -138,6 +144,29 @@ describe('legacy remember purge', () => {
     const deleted = await purgeLegacyRememberEntries(store, 'remember:');
 
     expect(deleted).toBe(2);
+  });
+
+  it('keeps keys under the prefix whose values Remember did not write', async () => {
+    seedLegacyEntries(store);
+    store.data.set('remember:session:app-session-1', '{"cart":["book"]}');
+    store.data.set('remember:user:42', 'plain text');
+
+    const deleted = await purgeLegacyRememberEntries(store, 'remember:');
+
+    expect(deleted).toBe(3);
+    expect([...store.data.keys()].sort()).toEqual(
+      ['remember:global:banner', 'remember:session:app-session-1', 'remember:user:42'].sort(),
+    );
+  });
+
+  it('sweeps nothing under an empty keyPrefix', async () => {
+    store.data.set('session:theme', LEGACY_ENTRY);
+    const keysSpy = jest.spyOn(store, 'keys');
+
+    await expect(purgeLegacyRememberEntries(store, '')).resolves.toBe(0);
+
+    expect(keysSpy).not.toHaveBeenCalled();
+    expect(store.data.has('session:theme')).toBe(true);
   });
 
   describe('the layout marker', () => {
@@ -300,6 +329,24 @@ describe('legacy remember purge', () => {
       expect(store.data.has('remember:session:session-abc:theme')).toBe(false);
     });
 
+    it('records the sweep on the marker, so a later start does not sweep the store again', async () => {
+      seedLegacyEntries(store);
+      seedLayoutMarker(store, DEFAULT_DELAY_MS + 1);
+
+      scheduleLegacyRememberPurge(store, 'remember:');
+      await jest.advanceTimersByTimeAsync(0);
+      expect(JSON.parse(store.data.get(MARKER_KEY) as string).purgedAt).toEqual(expect.any(Number));
+
+      resetLegacyPurgeStateForTests(store);
+      const keysSpy = jest.spyOn(store, 'keys');
+      seedLegacyEntries(store);
+      scheduleLegacyRememberPurge(store, 'remember:');
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(keysSpy).not.toHaveBeenCalled();
+      expect(store.data.has('remember:session:session-abc:theme')).toBe(true);
+    });
+
     it('arms at most once per store', async () => {
       seedLegacyEntries(store);
       const keysSpy = jest.spyOn(store, 'keys');
@@ -391,7 +438,7 @@ describe('legacy remember purge', () => {
       const oneDaySeconds = DEFAULT_DELAY_MS / 1000;
       const expiringStore = new RememberMemoryProvider(3600, oneDaySeconds);
       const legacyKey = 'remember:session:session-abc:theme';
-      await expiringStore.setValue(legacyKey, 'legacy', 30 * oneDaySeconds);
+      await expiringStore.setValue(legacyKey, LEGACY_ENTRY, 30 * oneDaySeconds);
       new RememberAccessor(expiringStore, createContext(), { ...config, defaultTTL: oneDaySeconds });
 
       await jest.advanceTimersByTimeAsync(DEFAULT_DELAY_MS);

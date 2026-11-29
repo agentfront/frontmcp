@@ -217,6 +217,17 @@ export function validatePattern(pattern: string): { valid: boolean; error?: stri
 }
 
 /**
+ * Check a pattern against the documented limits (500 characters, 20 wildcards) before it is sent to a backend that
+ * matches it itself, such as Redis `SCAN MATCH`.
+ *
+ * @param pattern - Glob pattern to check
+ * @throws StoragePatternError if the pattern is too long or has too many wildcards
+ */
+export function assertValidPattern(pattern: string): void {
+  tokenizeGlob(pattern);
+}
+
+/**
  * Escape a string for use as a literal in a glob pattern.
  * Escapes `*`, `?`, `[`, `]` and backslash (Redis `SCAN MATCH` reads `[` as the start of a character class). Every
  * matcher in this module, and Redis `SCAN MATCH`, reads the result as the literal string.

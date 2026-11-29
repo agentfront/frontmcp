@@ -10,6 +10,8 @@ import { type CacheStoreInterface, type RedisCacheOptions } from '../cache.types
 })
 export default class CacheRedisProvider implements CacheStoreInterface {
   private readonly client: FrontMcpRedisClient;
+  /** Put on every key here for a client the app made; ioredis puts the `redis` type's own on its commands. */
+  private readonly keyPrefix: string;
 
   constructor(options: RedisCacheOptions) {
     if (options.type !== 'redis' && options.type !== 'redis-client') {
@@ -19,8 +21,10 @@ export default class CacheRedisProvider implements CacheStoreInterface {
     if (options.type === 'redis-client') {
       // The app's client (ioredis or node-redis), behind a guard: close() leaves it open
       this.client = adoptRedisClient(options.client as object).client;
+      this.keyPrefix = options.keyPrefix ?? '';
       return;
     }
+    this.keyPrefix = '';
     // ioredis is loaded when a cache on Redis is built, so a page that never builds one does not bundle it.
     // Every config field goes to ioredis as given (a TLS object, keyPrefix); `cluster` opens a Cluster.
     const { host, port, password, db, cluster, ...ioredisOptions } = options.config;
@@ -43,15 +47,15 @@ export default class CacheRedisProvider implements CacheStoreInterface {
   async setValue(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
     const strValue = typeof value === 'string' ? value : JSON.stringify(value);
     if (ttlSeconds && ttlSeconds > 0) {
-      await this.client.set(key, strValue, 'EX', ttlSeconds);
+      await this.client.set(this.keyPrefix + key, strValue, 'EX', ttlSeconds);
     } else {
-      await this.client.set(key, strValue);
+      await this.client.set(this.keyPrefix + key, strValue);
     }
   }
 
   /** Get a value and automatically parse JSON if possible */
   async getValue<T = unknown>(key: string, defaultValue?: T): Promise<T | undefined> {
-    const raw = await this.client.get(key);
+    const raw = await this.client.get(this.keyPrefix + key);
     if (raw === null) return defaultValue;
 
     try {
@@ -64,12 +68,12 @@ export default class CacheRedisProvider implements CacheStoreInterface {
 
   /** Delete a key */
   async delete(key: string): Promise<void> {
-    await this.client.del(key);
+    await this.client.del(this.keyPrefix + key);
   }
 
   /** Check if a key exists */
   async exists(key: string): Promise<boolean> {
-    return (await this.client.exists(key)) === 1;
+    return (await this.client.exists(this.keyPrefix + key)) === 1;
   }
 
   /** Gracefully close the Redis connection (a client you passed in stays open: it is yours) */

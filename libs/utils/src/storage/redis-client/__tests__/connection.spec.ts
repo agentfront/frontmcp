@@ -258,6 +258,23 @@ describe('createRedisConnection', () => {
       expect(MockCluster).not.toHaveBeenCalled();
     });
 
+    it('names an unusable seed by its position, without quoting it', () => {
+      const refusal = (nodes: string[]) => {
+        try {
+          createRedisConnection({ cluster: { nodes } });
+        } catch (error) {
+          return (error as Error).message;
+        }
+        return '';
+      };
+      expect(refusal(['a:6379', 'rediss://:pa#ss@b:6379'])).toContain(
+        'redis.cluster.nodes[1] is not a usable Redis URL',
+      );
+      expect(refusal([':pass@c:6379'])).toContain('redis.cluster.nodes[0] is not host:port or a redis:// URL');
+      expect(refusal(['rediss://:pa#ss@b:6379'])).not.toContain('pa#ss');
+      expect(MockCluster).not.toHaveBeenCalled();
+    });
+
     it('refuses seeds that give different passwords', () => {
       expect(() =>
         createRedisConnection({ cluster: { nodes: ['rediss://:one@a:6379', 'rediss://:two@b:6380'] } }),
