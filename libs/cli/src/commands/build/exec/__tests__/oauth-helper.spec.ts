@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import * as net from 'node:net';
 
 import { generateOAuthHelperSource } from '../cli-runtime/oauth-helper';
@@ -6,11 +7,45 @@ interface CallbackHelper {
   startCallbackServer(port: number, timeoutMs: number, expectedState?: string): Promise<{ code: string }>;
 }
 
-function loadHelper(): CallbackHelper {
-  const module = { exports: {} as CallbackHelper };
-  new Function('module', 'exports', 'require', generateOAuthHelperSource('test-app'))(module, module.exports, require);
-  return module.exports;
+interface Launch {
+  command: string;
+  args: string[];
+  options: { shell?: unknown };
 }
+
+/** The generated helper, with a `child_process` that records the programs it starts. */
+function loadHelper() {
+  const launches: Launch[] = [];
+  const childProcess = {
+    spawn: (command: string, args: string[], options: Launch['options'] = {}) => {
+      launches.push({ command, args, options });
+      const child = new EventEmitter() as EventEmitter & { unref: () => void };
+      child.unref = () => undefined;
+      return child;
+    },
+  };
+  const module = { exports: {} as Record<string, unknown> };
+  const load = (name: string) => (name === 'child_process' ? childProcess : require(name));
+  new Function('require', 'module', 'exports', generateOAuthHelperSource('test-app'))(load, module, module.exports);
+  return {
+    openBrowser: module.exports['openBrowser'] as (url: string) => void,
+    startOAuthLogin: module.exports['startOAuthLogin'] as (options: Record<string, unknown>) => Promise<unknown>,
+    startCallbackServer: module.exports['startCallbackServer'] as CallbackHelper['startCallbackServer'],
+    launches,
+  };
+}
+
+function onPlatform(platform: NodeJS.Platform, run: () => void): void {
+  const original = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+  Object.defineProperty(process, 'platform', { value: platform });
+  try {
+    run();
+  } finally {
+    Object.defineProperty(process, 'platform', original);
+  }
+}
+
+const AUTHORIZE_URL = 'https://auth.example.com/oauth/authorize?response_type=code&client_id=test-app&state=abc';
 
 async function freePort(): Promise<number> {
   const probe = net.createServer();
@@ -136,5 +171,46 @@ describe('generateOAuthHelperSource', () => {
 
       await expect(login).resolves.toEqual({ code: 'mine', state: 'expected-state' });
     });
+  });
+
+  describe('openBrowser', () => {
+    it.each([
+      ['darwin', 'open', [AUTHORIZE_URL]],
+      ['linux', 'xdg-open', [AUTHORIZE_URL]],
+      ['win32', 'rundll32', ['url.dll,FileProtocolHandler', AUTHORIZE_URL]],
+    ] as const)('on %s starts %s with the whole URL as one argument', (platform, command, args) => {
+      const { openBrowser, launches } = loadHelper();
+
+      onPlatform(platform, () => openBrowser(AUTHORIZE_URL));
+
+      expect(launches).toEqual([{ command, args, options: { detached: true, stdio: 'ignore' } }]);
+    });
+
+    it.each(['file:///etc/hosts', 'javascript:alert(1)', 'C:\\Windows\\notepad.exe', '-a Calculator', ''])(
+      'opens only http and https URLs, not %j',
+      (target) => {
+        const { openBrowser, launches } = loadHelper();
+
+        expect(() => onPlatform('win32', () => openBrowser(target))).toThrow('Only http and https URLs');
+        expect(launches).toEqual([]);
+      },
+    );
+
+    it('opens an http URL', () => {
+      const { openBrowser, launches } = loadHelper();
+
+      onPlatform('linux', () => openBrowser('http://127.0.0.1:3000/oauth/authorize'));
+
+      expect(launches).toHaveLength(1);
+    });
+  });
+
+  it('fails a login whose server URL is not http or https before it looks for a port', async () => {
+    const { startOAuthLogin, launches } = loadHelper();
+
+    await expect(
+      startOAuthLogin({ serverUrl: 'file:///tmp/server', portStart: 0, portEnd: 0, timeout: 1000 }),
+    ).rejects.toThrow('Only http and https URLs');
+    expect(launches).toEqual([]);
   });
 });

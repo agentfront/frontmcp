@@ -9,12 +9,12 @@
  *
  *   - HTTP / SSE: `--transport <type> --server-url <url>`
  *   - STDIO:      `--transport stdio -- <command> [args...]` (positional)
- *   - No config:  bare `npx -y @modelcontextprotocol/inspector`
+ *   - No config:  bare `npx -y @modelcontextprotocol/inspector@>=0.16.6`
  *                 (Inspector falls back to its interactive picker)
  */
 
 import type { FrontMcpConfigParsed } from '../../../config';
-import { buildInspectorArgs } from '../inspector';
+import { buildInspectorArgs, INSPECTOR_PACKAGE } from '../inspector';
 
 function baseConfig(overrides: Partial<FrontMcpConfigParsed> = {}): FrontMcpConfigParsed {
   return {
@@ -25,12 +25,17 @@ function baseConfig(overrides: Partial<FrontMcpConfigParsed> = {}): FrontMcpConf
 }
 
 describe('buildInspectorArgs (issue #400)', () => {
+  it('asks npx for Inspector 0.16.6 or later', () => {
+    expect(INSPECTOR_PACKAGE).toBe('@modelcontextprotocol/inspector@>=0.16.6');
+    expect(buildInspectorArgs(undefined)[1]).toBe(INSPECTOR_PACKAGE);
+  });
+
   it('emits the bare launcher when no config is resolved', () => {
-    expect(buildInspectorArgs(undefined)).toEqual(['-y', '@modelcontextprotocol/inspector']);
+    expect(buildInspectorArgs(undefined)).toEqual(['-y', INSPECTOR_PACKAGE]);
   });
 
   it('emits the bare launcher when the config has no transport section', () => {
-    expect(buildInspectorArgs(baseConfig())).toEqual(['-y', '@modelcontextprotocol/inspector']);
+    expect(buildInspectorArgs(baseConfig())).toEqual(['-y', INSPECTOR_PACKAGE]);
   });
 
   describe('http transport', () => {
@@ -40,7 +45,7 @@ describe('buildInspectorArgs (issue #400)', () => {
       } as Partial<FrontMcpConfigParsed>);
       expect(buildInspectorArgs(config)).toEqual([
         '-y',
-        '@modelcontextprotocol/inspector',
+        INSPECTOR_PACKAGE,
         '--transport',
         'http',
         '--server-url',
@@ -59,7 +64,7 @@ describe('buildInspectorArgs (issue #400)', () => {
 
     it('falls back to the bare launcher when http port is missing', () => {
       const config = baseConfig({ transport: { default: 'http' } } as Partial<FrontMcpConfigParsed>);
-      expect(buildInspectorArgs(config)).toEqual(['-y', '@modelcontextprotocol/inspector']);
+      expect(buildInspectorArgs(config)).toEqual(['-y', INSPECTOR_PACKAGE]);
     });
   });
 
@@ -70,7 +75,7 @@ describe('buildInspectorArgs (issue #400)', () => {
       } as Partial<FrontMcpConfigParsed>);
       expect(buildInspectorArgs(config)).toEqual([
         '-y',
-        '@modelcontextprotocol/inspector',
+        INSPECTOR_PACKAGE,
         '--transport',
         'sse',
         '--server-url',
@@ -86,7 +91,7 @@ describe('buildInspectorArgs (issue #400)', () => {
       } as Partial<FrontMcpConfigParsed>);
       expect(buildInspectorArgs(config)).toEqual([
         '-y',
-        '@modelcontextprotocol/inspector',
+        INSPECTOR_PACKAGE,
         '--transport',
         'stdio',
         '--',
@@ -102,7 +107,7 @@ describe('buildInspectorArgs (issue #400)', () => {
       } as Partial<FrontMcpConfigParsed>);
       expect(buildInspectorArgs(config)).toEqual([
         '-y',
-        '@modelcontextprotocol/inspector',
+        INSPECTOR_PACKAGE,
         '--transport',
         'stdio',
         '--',
@@ -121,7 +126,7 @@ describe('buildInspectorArgs (issue #400)', () => {
 
     it('falls back to the bare launcher when stdio.command is missing', () => {
       const config = baseConfig({ transport: { default: 'stdio' } } as Partial<FrontMcpConfigParsed>);
-      expect(buildInspectorArgs(config)).toEqual(['-y', '@modelcontextprotocol/inspector']);
+      expect(buildInspectorArgs(config)).toEqual(['-y', INSPECTOR_PACKAGE]);
     });
   });
 });

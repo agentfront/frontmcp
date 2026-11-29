@@ -145,20 +145,35 @@ function exchangeCodeForToken(serverUrl, code, codeVerifier, redirectUri, client
   });
 }
 
+function assertBrowserUrl(targetUrl) {
+  var protocol = '';
+  try {
+    protocol = new URL(targetUrl).protocol;
+  } catch (e) {
+    // not a URL
+  }
+  if (protocol !== 'https:' && protocol !== 'http:') {
+    throw new Error('Only http and https URLs can be opened in the browser: ' + targetUrl);
+  }
+}
+
+// Started without a shell, so the URL reaches the launcher as one argument
 function openBrowser(targetUrl) {
+  assertBrowserUrl(targetUrl);
   var platform = process.platform;
   var cmd, args;
   if (platform === 'darwin') {
     cmd = 'open';
     args = [targetUrl];
   } else if (platform === 'win32') {
-    cmd = 'cmd';
-    args = ['/c', 'start', '', targetUrl];
+    cmd = 'rundll32';
+    args = ['url.dll,FileProtocolHandler', targetUrl];
   } else {
     cmd = 'xdg-open';
     args = [targetUrl];
   }
   var child = childProcess.spawn(cmd, args, { detached: true, stdio: 'ignore' });
+  child.on('error', function() {});
   child.unref();
 }
 
@@ -170,6 +185,7 @@ async function startOAuthLogin(options) {
   var portEnd = options.portEnd || 17850;
   var timeout = options.timeout || 120000;
   var noBrowser = options.noBrowser || false;
+  assertBrowserUrl(serverUrl);
 
   var port = await findAvailablePort(portStart, portEnd);
   var redirectUri = 'http://127.0.0.1:' + port + '/callback';
