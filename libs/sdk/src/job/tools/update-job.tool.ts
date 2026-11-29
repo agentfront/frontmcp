@@ -5,6 +5,7 @@ import type { ToolInputType, ToolOutputType } from '../../common/metadata/tool.m
 import { type JobDynamicRecord } from '../../common/records/job.record';
 import { DynamicJobRegistrationDisabledError, InvalidInputError, JobNotAuthorizedError } from '../../errors';
 import { JobPermissionGuard } from '../job-permission.guard';
+import { mayChangeRuntimeEntry } from '../job-run-access';
 
 @Tool({
   name: 'update_job',
@@ -57,6 +58,10 @@ export default class UpdateJobTool extends ToolContext {
     }
 
     const record = job.record as JobDynamicRecord;
+    const entry = { owner: record, permissions: record.metadata.permissions };
+    if (!(await mayChangeRuntimeEntry(this.scope, entry, 'update', this.authInfo))) {
+      return this.fail(new JobNotAuthorizedError(input.name));
+    }
     const { description, inputSchema, outputSchema, tags } = input;
     jobRegistry.registerDynamic({
       ...record,

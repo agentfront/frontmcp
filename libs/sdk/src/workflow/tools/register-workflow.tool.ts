@@ -4,6 +4,7 @@ import { Tool, ToolContext } from '../../common';
 import { type WorkflowTriggerType } from '../../common/metadata/workflow.metadata';
 import { WorkflowKind } from '../../common/records/workflow.record';
 import { DynamicJobRegistrationDisabledError, InvalidInputError } from '../../errors';
+import { registrantOf } from '../../job/job-run-access';
 import { MAX_RUNTIME_WORKFLOW_STEPS } from './runtime-workflow.limits';
 
 @Tool({
@@ -89,6 +90,7 @@ export default class RegisterWorkflowTool extends ToolContext {
 
     const workflowId = input.name;
 
+    const owner = registrantOf(this.authInfo, this.scope.authoritiesContextBuilder);
     workflowRegistry.registerDynamic({
       kind: WorkflowKind.DYNAMIC,
       provide: workflowId,
@@ -100,8 +102,9 @@ export default class RegisterWorkflowTool extends ToolContext {
         trigger: input.trigger ?? 'manual',
         tags: input.tags,
       },
-      registeredBy: ((this.authInfo as Record<string, unknown>)?.['sub'] as string) ?? 'anonymous',
+      registeredBy: owner.ownerSub ?? 'anonymous',
       registeredAt: Date.now(),
+      ...owner,
     });
 
     return { success: true, workflowId };

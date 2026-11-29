@@ -183,6 +183,43 @@ describe('create and update permission rules', () => {
       expect(entries().workflows.findByName('wide')?.metadata.steps).toHaveLength(100);
     });
 
+    it('records the caller who registers a job or workflow at runtime as its owner', async () => {
+      const authContext = { user: { sub: 'ada', iss: 'https://idp.example.com', roles: ['admin'] } };
+      await server.callTool('register_job', { name: 'owned-job', script: 'return {};' }, { authContext });
+      await server.callTool('register_workflow', { name: 'owned-flow', steps }, { authContext });
+
+      const owner = { ownerSub: 'ada', ownerIss: 'https://idp.example.com', registeredBy: 'ada' };
+      expect(entries().jobs.findByName('owned-job')?.record).toEqual(expect.objectContaining(owner));
+      expect(entries().workflows.findByName('owned-flow')?.record).toEqual(expect.objectContaining(owner));
+    });
+
+    it('lets only the caller who registered a job or workflow change or remove it', async () => {
+      const call = (tool: string, args: Record<string, unknown>, authContext: DirectAuthContext) =>
+        server.callTool(tool, args, { authContext });
+      await call('register_job', { name: 'bobs-job', script: 'return { v: 1 };' }, member);
+      await call('register_workflow', { name: 'bobs-flow', steps }, member);
+      const other = { user: { sub: 'cleo', roles: ['member'] } };
+
+      for (const [tool, args] of [
+        ['update_job', { name: 'bobs-job', script: 'return { v: 2 };' }],
+        ['remove_job', { name: 'bobs-job' }],
+        ['update_workflow', { name: 'bobs-flow', steps: [{ id: 'step', jobName: 'step-only' }] }],
+        ['remove_workflow', { name: 'bobs-flow' }],
+      ] as const) {
+        await expect(call(tool, args, other)).rejects.toThrow(new JobNotAuthorizedError(args.name).message);
+      }
+      expect((entries().jobs.findByName('bobs-job')?.record as JobDynamicRecord).script).toBe('return { v: 1 };');
+      expect(entries().workflows.findByName('bobs-flow')?.metadata.steps).toEqual(steps);
+
+      await expect(call('update_job', { name: 'bobs-job', script: 'return { v: 2 };' }, member)).resolves.toEqual(
+        expect.objectContaining({ structuredContent: { success: true, jobId: 'bobs-job' } }),
+      );
+      await call('remove_job', { name: 'bobs-job' }, member);
+      await call('remove_workflow', { name: 'bobs-flow' }, member);
+      expect(entries().jobs.findByName('bobs-job')).toBeUndefined();
+      expect(entries().workflows.findByName('bobs-flow')).toBeUndefined();
+    });
+
     it('refuses to update an entry declared in code', async () => {
       await expect(server.callTool('update_job', { name: 'open', script: 'return {};' })).rejects.toThrow(
         new InvalidInputError('Job "open" is declared in code and cannot be updated'),

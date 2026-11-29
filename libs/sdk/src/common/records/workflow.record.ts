@@ -34,6 +34,12 @@ export type WorkflowDynamicRecord = {
   metadata: WorkflowMetadata;
   registeredBy?: string;
   registeredAt: number;
+  /** Subject of the caller who registered it; only that caller changes or removes it. */
+  ownerSub?: string;
+  /** Issuer of that caller's token. */
+  ownerIss?: string;
+  /** Session of an anonymous caller who registered it. */
+  ownerSessionId?: string;
 };
 
 export type WorkflowEsmRecord = {

@@ -4,6 +4,7 @@ import { Tool, ToolContext } from '../../common';
 import { type WorkflowDynamicRecord } from '../../common/records/workflow.record';
 import { DynamicJobRegistrationDisabledError, InvalidInputError, JobNotAuthorizedError } from '../../errors';
 import { JobPermissionGuard } from '../../job/job-permission.guard';
+import { mayChangeRuntimeEntry } from '../../job/job-run-access';
 import { MAX_RUNTIME_WORKFLOW_STEPS } from './runtime-workflow.limits';
 
 @Tool({
@@ -81,6 +82,10 @@ export default class UpdateWorkflowTool extends ToolContext {
     }
 
     const record = workflow.record as WorkflowDynamicRecord;
+    const entry = { owner: record, permissions: record.metadata.permissions };
+    if (!(await mayChangeRuntimeEntry(this.scope, entry, 'update', this.authInfo))) {
+      return this.fail(new JobNotAuthorizedError(input.name));
+    }
     const { description, steps, tags } = input;
     workflowRegistry.registerDynamic({
       ...record,
