@@ -121,6 +121,8 @@ export interface BudgetApprovals {
   effectsSoFar?: (starting?: JournaledCall) => readonly string[];
   /** Whether the run can pause at the call at `callIndex`, so `codecall:resume` runs it without the calls before it. */
   canPause?: (callIndex?: number) => boolean;
+  /** Whether the name is a tool this caller may call; a name that is not gets its own refusal, never a budget's. */
+  reachesTool?: (toolName: string) => boolean;
 }
 
 /** Gives a spent grant back. */
@@ -168,7 +170,9 @@ export class BudgetMeter {
 
   /** Early, to stop fast: allow, or a budget's answer when the call has no unspent grant over it. Spends nothing. */
   async check(call: BudgetCall): Promise<BudgetVerdict> {
-    if (isBlockedSelfReference(call.toolName)) return { decision: ALLOW };
+    if (isBlockedSelfReference(call.toolName) || this.approval.reachesTool?.(call.toolName) === false) {
+      return { decision: ALLOW };
+    }
     if (this.countLost) return this.unavailable(call, false);
     try {
       return await this.verdictFor(call, await this.store.exceededOf(this.caller));

@@ -448,15 +448,17 @@ instructions. The API key goes only into the provider request's `authorization` 
 never in a result. The rules answer first, then `reviewer`, then `provider`; the first answer that isn't `allow` is
 the review's.
 
-| Option                         | Default | Description                                                                                                    |
-| ------------------------------ | ------- | -------------------------------------------------------------------------------------------------------------- |
-| `review.rules`                 | all on  | The built-in rules above; `false` turns them all off.                                                          |
-| `review.provider`              |         | `{ provider: 'openai', apiKey, model, baseUrl?, timeoutMs? }`; `baseUrl` is https, or http on a loopback host. |
-| `review.reviewer`              |         | `({ code, analysis, policy, tools }) => ReviewDecision`, your own reviewer.                                    |
-| `review.policy`                |         | Your rules for scripts, as text, for `provider` and `reviewer`.                                                |
-| `review.policyVersion`         |         | Change it to ask again for every approval, for example when `reviewer` changes.                                |
-| `review.timeoutMs`             | `30000` | How long one review may take; a review that takes longer fails.                                                |
-| `review.approvalMaxAgeSeconds` | `3600`  | How long an approval counts after it was granted.                                                              |
+| Option                         | Default                | Description                                                                                                                 |
+| ------------------------------ | ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `review.rules`                 | all on                 | The built-in rules above; `false` turns them all off.                                                                       |
+| `review.provider`              |                        | `{ provider: 'openai', apiKey, model, baseUrl?, timeoutMs? }`; `baseUrl` is https, or http on a loopback host.              |
+| `review.reviewer`              |                        | `({ code, analysis, policy, tools }) => ReviewDecision`, your own reviewer.                                                 |
+| `review.policy`                |                        | Your rules for scripts, as text, for `provider` and `reviewer`.                                                             |
+| `review.policyVersion`         |                        | Change it to ask again for every approval, for example when `reviewer` changes.                                             |
+| `review.timeoutMs`             | `30000`                | How long one review may take; a review that takes longer fails.                                                             |
+| `review.approvalMaxAgeSeconds` | `3600`                 | How long an approval counts after it was granted.                                                                           |
+| `review.storage`               | `{ type: 'auto' }`     | Where the calls the Approval plugin's grants let through are counted, through `createStorage()`. Share it across instances. |
+| `review.namespace`             | `'codecall-approvals'` | The key prefix of those counts in the storage.                                                                              |
 
 With `review` on, `codecall:execute` has four more statuses, and its description lists them (with only
 [`budgets`](#budgets) on, it has `needs_approval` and `denied`, and its description says what a budget stop means):
@@ -488,12 +490,16 @@ in a script of their own. No approval is asked for, by elicitation either.
 
 `approval.id` covers this script (its SHA-256), the call's arguments and the review policy version. The Approval
 plugin's record binds the caller (its session or user) and the expiry, and `review.approvalMaxAgeSeconds` caps the
-expiry. A changed script, other arguments or another policy ask again. `approval.anyArgumentsId` covers any
-arguments of that tool in that script, for as many calls per run as the grant's `metadata.maxCalls` allows; a
-resumed run counts the calls to that tool it made before it paused, as its next call to the tool is made, and leaves
-the approvals of its script to its live calls, which are each checked as they come. When
-`provider` or `reviewer` asks for approval, `approval.id` covers the whole script. Enclave keeps their decisions by
-the script's SHA-256 for 5 minutes, so the same script sent again within that time gets the same answer without a new
+expiry. A changed script, other arguments or another policy ask again. An approval covers one call: a grant lets one
+call with those arguments run, or as many as the grant's `metadata.maxCalls`, in this run or a later one, and the
+next identical call asks again. `approval.anyArgumentsId` covers any arguments of that tool in that script, for as
+many calls as the grant's `metadata.maxCalls` allows. Each grant's calls are counted in `review.storage` as they are
+made, with an atomic increment kept while the grant counts, so runs on one instance or on several sharing the store
+never spend one grant twice; a resumed run's calls before it paused were counted when they ran. A resumed run leaves
+the approvals of its script to its live calls, which are each checked as they come. When `provider` or `reviewer`
+asks for approval, `approval.id` covers one run of the whole script: the first run that finds a grant holds it, for
+itself and its resumes, and another run of the same script asks again. Enclave keeps the reviewers' decisions by the
+script's SHA-256 for 5 minutes, so the same script sent again within that time gets the same answer without a new
 model call.
 
 A person approves through one of two channels:
@@ -510,11 +516,19 @@ A person approves through one of two channels:
   A denial recorded for the id gives `denied`.
 
 - **Elicitation**, with `elicitation: { enabled: true }` on the server and a client that declares it. CodeCall asks
-  the person, showing the tool and its arguments; once they approve, it resumes the run from that call in the same
-  request (up to 5 approvals), or runs the same script again when it could not pause there, and a decline gives
-  `denied`.
+  the person, showing the tool and every argument the approval covers, as canonical JSON with its keys sorted, with
+  the arguments the tool does not declare named, and with control, bidirectional and invisible characters shown as
+  escapes (for an approval of the whole script, the script). Once they approve, it resumes the run from that call in
+  the same request (up to 5 approvals), or runs the same script again when it could not pause there, and a decline
+  gives `denied`. Each approval lets that one call run: a second identical call asks again. Arguments or a script
+  longer than 8192 characters are not asked about: the answer stays `needs_approval` for the Approval plugin when it
+  is installed, and is `denied` otherwise.
 
 Without either, a destructive call is `denied`, and the reason says why.
+
+Up to 1.13, a grant of `approval.id` let every identical call run until it was `review.approvalMaxAgeSeconds` old,
+a grant on `anyArgumentsId` counted its `maxCalls` per run, a grant of a whole script covered every run of it, and a
+question showed the arguments in the order the script wrote them, cut to 500 characters.
 
 `codecall:invoke` is reviewed as the one-call script it stands for, with the same rules, reviewers and approvals; a
 refusal is an error result whose structured content is the same payload. Tools a client calls directly (listed in
@@ -569,12 +583,13 @@ async execute({ ids }: { ids: string[] }) {
   the call doesn't run. It gets the budget's answer at that call, as a review decision there would be, with or without
   `review` (with it, the budgets answer first): `needs_approval` stops the run after the calls before it, and `denied`
   throws in the script, which may catch it, and ends the run with `denied` when it doesn't. The finding
-  (`budget-exceeded`) names the budget and when its window resets. As the tool starts, after the review and any wait
-  for a person, the call is counted at once with an atomic increment of each `toolCalls` budget, and the approvals it
-  needs for the budgets it is then over are spent; when it lacks one, it is taken back off the count and fails there,
-  with `RATE_LIMITED` and the budget's reason in a script, and with the budget's answer from `codecall:invoke`.
-  Budgets count per caller, not per run, so they carry across runs that resume; the calls a resumed run answers from
-  its record are neither checked nor counted again.
+  (`budget-exceeded`) names the budget and when its window resets. A name that is no tool this caller may call gets
+  no budget's answer, so nobody is asked about it: the policy refuses it, as it does without budgets. As the tool
+  starts, after the review and any wait for a person, the call is counted at once with an atomic increment of each
+  `toolCalls` budget, and the approvals it needs for the budgets it is then over are spent; when it lacks one, it is
+  taken back off the count and fails there, with `RATE_LIMITED` and the budget's reason in a script, and with the
+  budget's answer from `codecall:invoke`. Budgets count per caller, not per run, so they carry across runs that
+  resume; the calls a resumed run answers from its record are neither checked nor counted again.
 - **Approving a call over a budget.** A budget's `needs_approval` carries an `approval` whose `id` covers this script,
   this call's tool and arguments, its place in the run, and that budget; it has no `anyArgumentsId`. A person grants it
   as a review approval ([Approvals](#approvals)): through the Approval plugin, or through elicitation, which asks in

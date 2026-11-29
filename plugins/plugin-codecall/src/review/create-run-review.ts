@@ -13,6 +13,7 @@ import {
   toCodeCallPolicyTool,
 } from '../security';
 import { toolsWithheldByAuthorities } from '../security/codecall-discovery-authorities';
+import type { CodeCallApprovalLedger } from './approval-ledger';
 import { ReviewApprovals, type ApprovalServiceView } from './review-approvals';
 import { ReviewRules, type ReviewedTool } from './review-rules';
 import type CodeCallReviewService from './review.service';
@@ -32,8 +33,12 @@ export interface RunReviewCaller {
   approvalService?: ApprovalServiceView;
   /** Whether the client can answer an elicitation that asks a person to approve. */
   canElicit: boolean;
-  /** Approval ids a person approved during this request. */
-  granted: ReadonlySet<string>;
+  /** Approval ids a person approved during this request; a call's is spent by the call it lets run. */
+  granted: Set<string>;
+  /** What the Approval plugin's grants of review approvals let through, while `review` is set. */
+  approvalLedger?: CodeCallApprovalLedger;
+  /** The run reviewed, which holds a grant of its whole script for itself and its resumes. */
+  runId?: string;
   /** The journal of the run, whose calls that reached their tool are the run's effects so far. */
   journal?: RunJournal;
   /** Only the server's reviewers, not the built-in rules: for a call the run's own review checks with the rules. */
@@ -74,7 +79,7 @@ function reviewerToolsOf(caller: RunReviewCaller): ReviewerTool[] {
 
 /** The approvals people granted this caller for this script, which the review and the budgets read. */
 export function approvalsOf(
-  caller: Pick<RunReviewCaller, 'authInfo' | 'approvalService' | 'granted' | 'journal'>,
+  caller: Pick<RunReviewCaller, 'authInfo' | 'approvalService' | 'granted' | 'approvalLedger' | 'runId'>,
   scriptHash: string,
   service?: CodeCallReviewService,
 ): ReviewApprovals {
@@ -85,7 +90,8 @@ export function approvalsOf(
     service: caller.approvalService,
     approvalContext: approvalContextOf(caller.authInfo),
     granted: caller.granted,
-    callsBefore: (toolName) => caller.journal?.replay?.recordedCallsTo(toolName) ?? 0,
+    ledger: caller.approvalLedger,
+    runId: caller.runId,
   });
 }
 
@@ -165,6 +171,7 @@ export async function createRunReview(
     hasApprovalChannel,
     effectsSoFar,
     canPause: caller.canPause,
+    spendsAtScriptReview: caller.directCall === true,
     replaysRecord: caller.journal?.replay?.replaysRun === true,
     reviewers: async () => (service.hasReviewers ? service.reviewersFor(reviewerToolsOf(caller)) : []),
     approvals,

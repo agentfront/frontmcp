@@ -1,8 +1,11 @@
 import type { PreReviewInput, ReviewDecision } from '@enclave-vm/core/worker';
 
+import { createRootStorage, MemoryStorageAdapter } from '@frontmcp/utils';
+
 import { codeCallReviewOptionsSchema } from '../codecall.types';
 import CodeCallConfig from '../providers/code-call.config';
-import { approvalQuestionOf, clientCanElicit } from '../review/approval-elicitation';
+import { approvalQuestionOf, clientCanElicit, MAX_SHOWN_CHARS } from '../review/approval-elicitation';
+import { CodeCallApprovalLedger } from '../review/approval-ledger';
 import { createRunReview, reviewContextOf, type RunReviewCaller } from '../review/create-run-review';
 import { ReviewApprovals, type ApprovalServiceView } from '../review/review-approvals';
 import { invocationScriptOf, reviewInvocation } from '../review/review-invocation';
@@ -33,6 +36,8 @@ describe('codeCallReviewOptionsSchema', () => {
     expect(reviewOptions()).toEqual({
       rules: { inputSchema: true, availability: true, destructive: true, readThenSend: 'needs_changes', fanOut: true },
       approvalMaxAgeSeconds: 3600,
+      storage: { type: 'auto' },
+      namespace: 'codecall-approvals',
     });
     expect(reviewOptions({ rules: false }).rules).toBe(false);
   });
@@ -266,18 +271,61 @@ describe('approval elicitation', () => {
     expect(clientCanElicit(scopeWith(true), context(exchange(false)))).toBe(false);
   });
 
-  it('shows the person the tool and its arguments, cut when long, or asks about the script', () => {
+  describe('approvalQuestionOf', () => {
     const reference = { id: 'codecall:approval:x' };
+    const closeTool = {
+      name: 'users.close',
+      inputSchema: { type: 'object', properties: { id: { type: 'string' }, wipe: { type: 'boolean' } } },
+    };
+    const callOf = (args: unknown) => ({ reference, call: { toolName: 'users.close', args } });
+    const asked = (args: unknown) => approvalQuestionOf('Destructive', callOf(args), { tool: closeTool, script: '' });
 
-    expect(approvalQuestionOf('Needs a person', { reference })).toBe('Needs a person\n\nAllow this script to run?');
-    expect(
-      approvalQuestionOf('Destructive', { reference, call: { toolName: 'users.close', args: { id: 'u1' } } }),
-    ).toBe('Destructive\n\nTool: users.close\nArguments: {"id":"u1"}\n\nAllow this call?');
-    const long = approvalQuestionOf('D', { reference, call: { toolName: 't', args: { text: 'x'.repeat(600) } } });
-    expect(long).toMatch(/Arguments: \{"text":"x+\.\.\.\n/);
-    expect(approvalQuestionOf('D', { reference, call: { toolName: 't', args: undefined } })).toContain(
-      'Arguments: undefined',
-    );
+    it('shows the tool and every argument, keys sorted, and that an approval lets the call run once', () => {
+      expect(asked({ wipe: true, id: 'u1' })).toBe(
+        'Destructive\n\nTool: users.close\nArguments: {"id":"u1","wipe":true}\n\n' +
+          'Allow this call? Approving it lets it run once.',
+      );
+      expect(asked(undefined)).toContain('Arguments: null');
+    });
+
+    it('shows long arguments whole, and asks nothing when they are longer than it shows', () => {
+      const shown = asked({ note: 'n'.repeat(1000), id: 'u1', wipe: true });
+      expect(shown).toContain(`"note":"${'n'.repeat(1000)}"`);
+      expect(shown).toContain('"wipe":true');
+
+      expect(asked({ note: 'n'.repeat(MAX_SHOWN_CHARS), id: 'u1' })).toBeUndefined();
+    });
+
+    it('names the arguments the tool does not declare', () => {
+      expect(asked({ id: 'u1', _: 'x', extra: 1 })).toContain('Not arguments of this tool: "_", "extra"');
+      expect(asked({ id: 'u1' })).not.toContain('Not arguments of this tool');
+    });
+
+    it('shows control, bidirectional and invisible characters as escapes', () => {
+      const shown = approvalQuestionOf('Re\nason', callOf({ id: 'u1\u202e\u200b\u0085' }), {
+        tool: closeTool,
+        script: '',
+      });
+
+      expect(shown).toContain('Re\\nason');
+      expect(shown).toContain('"id":"u1\\u202e\\u200b\\u0085"');
+      expect(shown).not.toMatch(/[\u202e\u200b\u0085]/u);
+    });
+
+    it('asks nothing about a call whose tool is not a tool of the server', () => {
+      expect(approvalQuestionOf('Destructive', callOf({ id: 'u1' }), { script: '' })).toBeUndefined();
+    });
+
+    it('shows the whole script for an approval of the script, and asks nothing about one longer than it shows', () => {
+      const script = "const a = 1;\n\treturn callTool('users.close', { id: 'u1' });";
+
+      expect(approvalQuestionOf('Needs a person', { reference }, { script })).toBe(
+        `Needs a person\n\nScript:\n${script}\n\nAllow this script to run? Approving it lets it run once.`,
+      );
+      expect(approvalQuestionOf('Needs a person', { reference }, { script: 'x'.repeat(MAX_SHOWN_CHARS + 1) })).toBe(
+        undefined,
+      );
+    });
   });
 });
 
@@ -308,12 +356,16 @@ describe('createRunReview', () => {
       queryApprovals: async () => [{ state: 'approved', scope: 'context_specific', grantedAt: Date.now(), context }],
     };
 
+    const adapter = new MemoryStorageAdapter();
+    await adapter.connect();
+    const approvalLedger = new CodeCallApprovalLedger(createRootStorage(adapter).namespace('codecall-approvals'));
+
     const inContext = await createRunReview(
       service,
-      callerWith({ approvalService, authInfo: { extra: { approvalContext: context } } }),
+      callerWith({ approvalService, approvalLedger, authInfo: { extra: { approvalContext: context } } }),
       'h',
     );
-    const elsewhere = await createRunReview(service, callerWith({ approvalService }), 'h');
+    const elsewhere = await createRunReview(service, callerWith({ approvalService, approvalLedger }), 'h');
 
     expect(await inContext.pre(closeInput)).toEqual({ decision: 'allow' });
     expect((await elsewhere.pre(closeInput)).decision).toBe('needs_approval');

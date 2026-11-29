@@ -24,7 +24,10 @@ import {
   approvalQuestionOf,
   clientCanElicit,
   MAX_APPROVALS_ASKED,
+  NOT_SHOWN_REASON,
+  type ApprovalSubject,
 } from '../review/approval-elicitation';
+import { CodeCallApprovalLedgerToken } from '../review/approval-ledger';
 import {
   approvalsOf,
   createRunReview,
@@ -227,7 +230,13 @@ export abstract class CodeCallScriptTool extends ToolContext {
     for (let asked = 0; canElicit && asked < MAX_APPROVALS_ASKED; asked++) {
       const pending = pendingApprovalOf(attempt);
       if (attempt.result.status !== 'needs_approval' || !pending) break;
-      const answer = await this.elicit(approvalQuestionOf(attempt.result.reason, pending), approvalAnswerSchema);
+      const question = approvalQuestionOf(
+        attempt.result.reason,
+        pending,
+        this.approvalSubjectOf(pending, input.script),
+      );
+      if (!question) return this.unaskedApproval(attempt, attempt.result.reason);
+      const answer = await this.elicit(question, approvalAnswerSchema);
       if (answer.status !== 'accept' || answer.content?.approve !== true) {
         return {
           ...attempt,
@@ -251,6 +260,19 @@ export abstract class CodeCallScriptTool extends ToolContext {
     return attempt;
   }
 
+  /** What a question about `pending` shows: the call's tool as the server resolves it, and the script. */
+  private approvalSubjectOf(pending: PendingApproval, script: string): ApprovalSubject {
+    const access = pending.call && this.checkToolPolicy(pending.call.toolName, getCallSurface());
+    if (!access?.allowed) return { script };
+    return { script, tool: { name: access.entry.name, inputSchema: access.entry.getInputJsonSchema?.() ?? null } };
+  }
+
+  /** A stopped run nobody can be asked about: it waits for the Approval plugin where that is installed, else `denied`. */
+  private unaskedApproval(attempt: ReviewedAttempt, reason: string): ReviewedAttempt {
+    if (this.tryGet(ApprovalServiceViewToken)) return attempt;
+    return { ...attempt, result: { status: 'denied', reason: `${reason}; ${NOT_SHOWN_REASON}` } };
+  }
+
   private async attemptRun(
     input: ExecuteToolInput,
     scriptHash: string,
@@ -268,6 +290,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
       approvalService: this.tryGet(ApprovalServiceViewToken),
       canElicit,
       granted: approvedByPerson,
+      approvalLedger: this.tryGet(CodeCallApprovalLedgerToken),
+      runId: this.scriptRunId,
       journal,
       canPause: () => pausableSoFar(journal),
     };
@@ -278,6 +302,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
       canApprove: caller.approvalService !== undefined || canElicit,
       effectsSoFar: effectsSoFarOf(caller),
       canPause: (callIndex?: number) => pausableSoFar(journal, callIndex),
+      reachesTool: (toolName: string) =>
+        this.checkToolPolicy(toolName, caller.surface).allowed && (caller.allowedTools?.has(toolName) ?? true),
     };
     const budgets = budgetMeterOf(this.tryGet(CodeCallBudgetStoreToken), this, approval, this.logger);
     const result = await this.runScript(input, journal, review, budgets);

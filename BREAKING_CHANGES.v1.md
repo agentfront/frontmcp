@@ -1500,3 +1500,23 @@ const auth = { mode: 'remote', provider, clientId, cimd: { trustedClientIds } };
 ```
 
 **Codemod available:** no
+
+## BC-069: 1.14: a CodeCall approval covers one call, and a question shows every argument
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** medium
+
+With `review` (or `budgets`) on, a person's approval of a CodeCall call covers that one call. A grant of `approval.id` in the Approval plugin lets one call with those arguments run, or as many as the grant's `metadata.maxCalls`, in that run or a later one; the next identical call, or the same script sent again, asks again. A grant on `approval.anyArgumentsId` counts its `metadata.maxCalls` across every run instead of per run, and a grant of a whole script (when `provider` or `reviewer` asks) covers one run and its resumes. The calls are counted in the new `review.storage` (`{ type: 'auto' }`, key prefix `review.namespace`, `'codecall-approvals'`); share it across instances. An approval through elicitation lets the one call it was asked for run, so two identical calls are two questions. The question shows the tool and every argument as canonical JSON with its keys sorted, names the arguments the tool does not declare, and shows control, bidirectional and invisible characters as escapes; for an approval of a whole script it shows the script. Arguments or a script longer than 8192 characters are not asked about: the answer stays `needs_approval` for the Approval plugin when it is installed, and is `denied` otherwise. A budget no longer answers a call to a name that is no tool of the server; the policy refuses it, as without budgets. Up to 1.13 a grant let every identical call run until it was `review.approvalMaxAgeSeconds` old, `maxCalls` counted per run, and a question showed the arguments in the script's order, cut to 500 characters. Code that granted one approval for repeated calls grants `metadata.maxCalls` instead.
+
+**Before:**
+
+```typescript
+await this.approval.grantSessionApproval(approval.id); // every identical call runs until the grant is an hour old
+```
+
+**After:**
+
+```typescript
+await this.approval.grantSessionApproval(approval.id, { metadata: { maxCalls: 3 } }); // three calls, then it asks again
+```
+
+**Codemod available:** no

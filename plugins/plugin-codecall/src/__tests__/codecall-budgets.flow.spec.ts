@@ -621,6 +621,25 @@ describe('approving a call over a budget', () => {
     expect(executed).toEqual(['tickets.get:1', 'tickets.get:2', 'tickets.get:3']);
   });
 
+  it.each(RUNTIMES)(
+    'asks nobody about a name that is no tool of the server on %s, which fails as unknown',
+    async (runtime) => {
+      const onElicitation = jest.fn(async () => ({ action: 'accept' as const, content: { approve: true } }));
+      const config = serverConfig(
+        { vm: { preset: 'secure', runtime }, budgets: threeCallsPerHour() },
+        { approvalPlugin: false, elicitation: true },
+      );
+      const ada = await open(config, 'ada', { onElicitation });
+      await execute(ada, THREE_GETS);
+
+      const outcome = await execute(ada, "return await callTool('tickets.missing', {});");
+
+      expect(outcome.status).not.toBe('ok');
+      expect(outcome.status).not.toBe('needs_approval');
+      expect(onElicitation).not.toHaveBeenCalled();
+    },
+  );
+
   it('binds an approval to the call at its place, so a re-run never spends it on an earlier identical call', async () => {
     const twoCallsPerHour = { ...threeCallsPerHour(), limits: [{ ...threeCallsPerHour().limits[0], limit: 2 }] };
     const ada = await open(serverConfig({ budgets: twoCallsPerHour }), 'ada');

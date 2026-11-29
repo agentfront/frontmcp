@@ -87,6 +87,21 @@ describe('CodeCallPlugin', () => {
       );
     });
 
+    it('names a review.storage on Redis among the stores a browser refuses, and registers the approvals store', () => {
+      const review = { storage: { type: 'redis' as const, redis: { url: 'redis://127.0.0.1:6379' } } };
+
+      expect(CodeCallPlugin.browserStores({ runs: { enabled: false }, keep: { enabled: false }, review })).toEqual([
+        {
+          plugin: 'CodeCallPlugin',
+          option: "review.storage: { type: 'redis' }",
+          memory: "review.storage: { type: 'memory' }",
+        },
+      ]);
+      expect(CodeCallPlugin.dynamicProviders({ review }).map((provider) => provider.name)).toEqual(
+        expect.arrayContaining(['codecall:review', 'codecall:approvals']),
+      );
+    });
+
     it('registers no run store with runs.enabled false', () => {
       const providers = CodeCallPlugin.dynamicProviders({ runs: { enabled: false } });
       expect(providers.map((p) => p.name)).not.toContain('codecall:runs');
