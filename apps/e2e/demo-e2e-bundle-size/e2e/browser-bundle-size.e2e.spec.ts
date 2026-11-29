@@ -46,9 +46,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // request providers of a container. Then +54 and +54: a session ended on every instance. Then +142 and +142: detached
   // run limits and event hook state without signing secrets. Then +2,662 and +2,654: limits on resource subscriptions
   // and materialized template keys. Then +410 and +410: callers keyed by issuer and subject, and key prefixes kept in
-  // Redis listings. Then +926 and +929: the JSON content type check and the session limits of the MCP transport
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_365_620 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_372_856 },
+  // Redis listings. Then +926 and +929: the JSON content type check and the session limits of the MCP transport. Then
+  // +396 and +398: owners of runtime-registered jobs, input rules on parsed arguments and ipFilter on /metrics
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_366_016 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_373_254 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -59,8 +60,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // resolved principal. Then +54: remote mode asks before it gives an unlisted client a code. Then +259: the default
 // user-content sandbox, listen streams that end with their token, and per-request providers of a container. Then +383:
 // detached run limits and event hook state without signing secrets. Then +198: limits on resource subscriptions and
-// materialized template keys. Then +490: the JSON content type check and the session limits of the MCP transport
-const VITE_INITIAL_CHUNK_MAX_BYTES = 795_707;
+// materialized template keys. Then +490: the JSON content type check and the session limits of the MCP transport. Then
+// +16: owners of runtime-registered jobs, input rules on parsed arguments and ipFilter on /metrics
+const VITE_INITIAL_CHUNK_MAX_BYTES = 795_723;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
