@@ -105,6 +105,11 @@ const filePath = (message: string) =>
 const absoluteFilePath = (message: string, relative: string) =>
   filePath(message).refine((value) => path.isAbsolute(value), relative);
 
+/** On Windows, a path rooted without a drive or a UNC share, which takes the drive of the process. */
+function isDriveRelative(file: string): boolean {
+  return /^[\\/]$/.test(path.win32.parse(file).root);
+}
+
 const keySchema = z
   .string({ message: KEY_TYPE })
   .regex(KEY_PATTERN, KEY_FORMAT)
@@ -169,6 +174,15 @@ export function validateSharedServerOptions(
     throw new InvalidSharedServerOptionsError(
       "transport: a Unix socket can't be kept owner-only on Windows; use transport 'http'",
     );
+  }
+  if (platform === 'win32') {
+    const driveRelative = [
+      ...(rereadKey && isDriveRelative(rereadKey.file) ? [`rereadKey.file: ${REREAD_ABSOLUTE}, nor to its drive`] : []),
+      ...Object.entries(entries ?? {})
+        .filter(([, file]) => isDriveRelative(file))
+        .map(([name]) => `entries.${name}: ${ENTRY_ABSOLUTE}, nor to its drive`),
+    ];
+    if (driveRelative.length > 0) throw new InvalidSharedServerOptionsError(driveRelative.join('; '));
   }
   if (typeof key === 'string' && rereadKey) {
     throw new InvalidSharedServerOptionsError(`rereadKey: rereadKey ${NEEDS_KEY_FUNCTION}`);

@@ -346,7 +346,7 @@ is left running`).
   port of `127.0.0.1`, so a process another user runs on a port the person's browser opens receives it while the
   server runs. A shared server's session dies with the server (see Pages and HTTP routes).
 - **Start paths** never depend on the folder the MCP client starts the session in: `entries` and `rereadKey.file` must
-  be absolute paths.
+  be absolute paths, and on Windows name their drive or UNC share (`\work\b.js` would take the session's drive).
 - The record is what a session trusts: a server proves it holds the record's secret, not that it is yours. That is
   why the folder checks above matter, and why `FRONTMCP_HOME` must be a folder only you can write to.
 - Endpoints that need no token on any FrontMCP server still answer other users on loopback HTTP: the health routes
