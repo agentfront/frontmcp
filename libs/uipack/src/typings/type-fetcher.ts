@@ -69,6 +69,9 @@ class Semaphore {
 // Type Fetcher Class
 // ============================================
 
+/** How many redirects one request to the CDN may follow. */
+const MAX_REDIRECTS = 5;
+
 /**
  * TypeScript type fetcher for esm.sh CDN.
  *
@@ -553,24 +556,39 @@ export class TypeFetcher {
 
   /**
    * Fetch with timeout support, from the origin of `cdnBaseUrl` only: a URL that a declaration file
-   * or a redirect points elsewhere is refused.
+   * or a redirect points elsewhere is refused before it is requested. Redirects are followed here, up
+   * to `MAX_REDIRECTS`, so each `Location` is checked first. A browser hides the `Location` of a
+   * redirect (`opaqueredirect`); there the browser follows it and the final URL is checked.
    */
   private async fetchWithTimeout(url: string, timeout: number, method: 'GET' | 'HEAD'): Promise<Response> {
     const cdnOrigin = new URL(this.cdnBaseUrl).origin;
-    assertSameOrigin(url, cdnOrigin);
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
-
-    try {
-      const response = await this.fetchFn(url, {
+    const request = (target: string, redirect: RequestRedirect) =>
+      this.fetchFn(target, {
         method,
+        redirect,
         signal: controller.signal,
         headers: {
           Accept: 'application/typescript, text/plain, */*',
         },
       });
-      if (response.url) assertSameOrigin(response.url, cdnOrigin);
-      return response;
+
+    try {
+      let target = url;
+      for (let redirects = 0; ; redirects++) {
+        assertSameOrigin(target, cdnOrigin);
+        let response = await request(target, 'manual');
+        if (response.type === 'opaqueredirect') response = await request(target, 'follow');
+        if (response.url) assertSameOrigin(response.url, cdnOrigin);
+
+        const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null;
+        if (!location) return response;
+        if (redirects === MAX_REDIRECTS) {
+          throw new Error(`${url} redirected more than ${MAX_REDIRECTS} times, so it is not fetched.`);
+        }
+        target = new URL(location, target).toString();
+      }
     } finally {
       clearTimeout(timeoutId);
     }

@@ -150,7 +150,7 @@ const { results, errors } = await fetcher.fetchBatch({ imports: ["import { z } f
 // results[0].files: the .d.ts files, at virtual node_modules/ paths
 ```
 
-It fetches the `.d.ts` files of each import from esm.sh, following their own imports up to `maxDepth` (default 2). Only allowed packages are fetched: `react`, `react-dom`, `react/jsx-runtime`, `zod` and `@frontmcp/*`, plus `allowedPackages`, or any package with `allowedPackages: false`.
+It fetches the `.d.ts` files of each import from esm.sh, following their own imports up to `maxDepth` (default 2). Only allowed packages are fetched: `react`, `react-dom`, `react/jsx-runtime`, `zod` and `@frontmcp/*`, plus `allowedPackages`, or any package with `allowedPackages: false`. Every request stays on the origin of `cdnBaseUrl`: an import, a types header or a redirect to another origin is not requested. Redirects are followed by the fetcher, up to 5 per request, each checked before it is followed.
 
 ## Entry points
 
