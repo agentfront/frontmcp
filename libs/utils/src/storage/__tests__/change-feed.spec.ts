@@ -174,6 +174,35 @@ describe('createChangeFeed()', () => {
       await storage.disconnect();
     });
 
+    it('tells a listener of a publish from another process after the topic counter expired', async () => {
+      const { storage, otherProcessWrote } = pollingStorage();
+      await storage.connect();
+      const here = open(storage);
+      const listener = jest.fn();
+      here.subscribe('board', listener);
+      await jest.advanceTimersByTimeAsync(0);
+      await storage.set('feed:board', '1');
+      otherProcessWrote();
+      await jest.advanceTimersByTimeAsync(POLL_MS + COALESCE_MS);
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      // The counter expires, and another process (a module of its own) publishes the topic again
+      await storage.delete('feed:board');
+      let createElsewhere: typeof createChangeFeed = createChangeFeed;
+      jest.isolateModules(() => {
+        createElsewhere = (jest.requireActual('../change-feed') as { createChangeFeed: typeof createChangeFeed })
+          .createChangeFeed;
+      });
+      const elsewhere = createElsewhere(storage, { pollIntervalMs: POLL_MS, coalesceMs: COALESCE_MS });
+      feeds.push(elsewhere);
+      await elsewhere.publish('board', { ttlSeconds: 30 });
+      otherProcessWrote();
+      await jest.advanceTimersByTimeAsync(POLL_MS + COALESCE_MS);
+
+      expect(listener).toHaveBeenCalledTimes(2);
+      await storage.disconnect();
+    });
+
     it('keeps the counter of a topic published with ttlSeconds for that long, and others for good', async () => {
       const { storage } = pollingStorage();
       await storage.connect();

@@ -9,6 +9,7 @@
  *   reading the counters of its topics only when another process wrote the file;
  * - `local` (no pub/sub and no data version): this process only.
  */
+import { randomBytes } from '../crypto';
 import type { NamespacedStorage, Unsubscribe } from './types';
 
 export type ChangeFeedKind = 'pubsub' | 'poll' | 'local';
@@ -186,7 +187,10 @@ class PollingChangeFeed extends TopicFeed {
   }
 
   async publish(topic: string, options: PublishOptions = {}): Promise<void> {
-    const count = String(await this.storage.incr(TOPIC_PREFIX + topic));
+    let counter = await this.storage.incr(TOPIC_PREFIX + topic);
+    // A counter made again, after it expired, starts at a random number: a listener that last read 1 still sees it move
+    if (counter === 1) counter = await this.storage.incrBy(TOPIC_PREFIX + topic, randomCounterStart());
+    const count = String(counter);
     if (options.ttlSeconds !== undefined) await this.storage.expire(TOPIC_PREFIX + topic, options.ttlSeconds);
     if (this.seen.has(topic)) this.seen.set(topic, count);
     const counterKey = this.storage.prefix + TOPIC_PREFIX + topic;
@@ -261,6 +265,12 @@ class PollingChangeFeed extends TopicFeed {
     this.seen.set(topic, count);
     if (before !== undefined && before !== count) this.changed(topic);
   }
+}
+
+/** Where a new topic counter starts: a random number up to 2^31. */
+function randomCounterStart(): number {
+  const [a, b, c, d] = randomBytes(4);
+  return ((a << 23) | (b << 15) | (c << 7) | (d >> 1)) + 1;
 }
 
 /**
