@@ -13,6 +13,7 @@ export {
 } from './auth-token.utils';
 export {
   detectPrincipal,
+  detectPrincipalForMode,
   isAuthPrincipal,
   resolvePrincipal,
   type AuthPrincipal,

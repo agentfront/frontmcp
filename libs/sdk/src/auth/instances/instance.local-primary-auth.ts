@@ -15,6 +15,7 @@ import {
   JwksService,
   LocalTokenKeys,
   meetsRecordedClientAuth,
+  refreshTokenFamilyOfCode,
   resolveUpstreamClient,
   SessionCredentialVault,
   StorageAuthorizationStore,
@@ -1234,6 +1235,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.logger.warn(`Authorization code already used: ${code.substring(0, 8)}...`);
       // OAuth 2.1 §4.1.2: a code presented again revokes the refresh token family issued from it
       try {
+        // The family the code's refresh token joins is known from the code, before that token is issued
+        await this.authorizationStore.revokeRefreshTokenFamily(refreshTokenFamilyOfCode(code));
         if (codeRecord.refreshTokenFamilyId) {
           await this.authorizationStore.revokeRefreshTokenFamily(codeRecord.refreshTokenFamilyId);
         } else if (codeRecord.issuedRefreshToken) {
@@ -1359,6 +1362,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       skippedProviderIds: codeRecord.skippedProviderIds,
       providerTokensId,
       clientAuthMethod: clientAuthMethodToRecord(codeRecord.clientAuthMethod, declared.authMethod),
+      familyId: refreshTokenFamilyOfCode(code),
     });
     await this.authorizationStore.storeRefreshToken(refreshTokenRecord);
     // Bind the issued refresh token to the (already used-marked) code so a later
@@ -1368,10 +1372,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return { ...tokens, refresh_token: refreshTokenRecord.token };
   }
 
-  /** Revoke the family of a refresh token presented after it was replaced; a failure leaves it as it was. */
-  private async revokeReusedRefreshToken(refreshToken: string, presentedAt: number): Promise<void> {
+  /** Revoke the family of a refresh token that was replaced before it was presented; a failure leaves it as it was. */
+  private async revokeReusedRefreshToken(refreshToken: string): Promise<void> {
     try {
-      await this.authorizationStore.revokeReusedRefreshToken(refreshToken, presentedAt);
+      await this.authorizationStore.revokeReusedRefreshToken(refreshToken);
     } catch (err) {
       this.logger.warn(`Failed to revoke a refresh token family: ${err}`);
     }
@@ -1486,7 +1490,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     /** The client assertion a `private_key_jwt` client authenticates with (RFC 7523). */
     clientAssertion?: ClientAssertionInput,
   ): Promise<TokenResponse | { error: string; error_description: string }> {
-    const presentedAt = Date.now();
+    // Read first: a token not live at this read was replaced before this request, which ends its family below
+    const tokenRecord = await this.authorizationStore.getRefreshToken(refreshToken);
     // Authenticate confidential clients on refresh too (RFC 6749 §6): a stolen
     // refresh token must not be redeemable with just the public client_id.
     // The registration load returns is the one checked: a load for another client can drop it from memory meanwhile
@@ -1498,12 +1503,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const declared = await this.checkDeclaredGrant(clientId, 'refresh_token', clientAssertion, client);
     if ('error' in declared) return declared;
 
-    const tokenRecord = await this.authorizationStore.getRefreshToken(refreshToken);
-
     if (!tokenRecord) {
       this.logger.warn('Refresh token not found or expired');
       // A token presented after a refresh replaced it ends its family (RFC 9700 §4.14.2)
-      await this.revokeReusedRefreshToken(refreshToken, presentedAt);
+      await this.revokeReusedRefreshToken(refreshToken);
       return {
         error: 'invalid_grant',
         error_description: 'Refresh token is invalid or expired',
@@ -2172,6 +2175,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
             };
           }
           this.logger.warn(`userinfo for ${providerId} returned no usable sub`);
+        } else {
+          await response.body?.cancel().catch(() => undefined);
         }
       } catch (err) {
         this.logger.warn(`Failed to get userinfo from ${providerId}: ${err}`);

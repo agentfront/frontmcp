@@ -14,6 +14,7 @@ jest.mock('../transport.local', () => ({
       type: 'streamable-http',
       ready: jest.fn().mockResolvedValue(undefined),
       destroy: jest.fn().mockImplementation(async () => onDispose?.()),
+      markAsInitialized: jest.fn(),
       get hasOpenStreams() {
         return openStreams.get(key.sessionId) ?? false;
       },
@@ -33,7 +34,7 @@ function serviceWith(sessions?: Record<string, unknown>): TransportService {
   const scope = {
     logger: { ...logger, child: () => logger },
     registryFlows: jest.fn().mockResolvedValue(undefined),
-    notifications: { registerServer: jest.fn(), unregisterServer: jest.fn() },
+    notifications: { registerServer: jest.fn(), unregisterServer: jest.fn(), isSessionTerminated: () => false },
     metadata: { transport: { sessions } },
   };
   return new TransportService(scope as never, false);
@@ -41,11 +42,23 @@ function serviceWith(sessions?: Record<string, unknown>): TransportService {
 
 const response = { setHeader: jest.fn(), write: jest.fn(), end: jest.fn() } as never;
 
+const storedSession = (id: string) =>
+  ({
+    session: { id, authorizationId: 'hash', protocol: 'streamable-http', createdAt: Date.now() },
+    authorizationId: 'hash',
+    createdAt: Date.now(),
+    lastAccessedAt: Date.now(),
+    initialized: true,
+  }) as never;
+
 describe('TransportService session limits', () => {
   let service: TransportService;
 
   beforeEach(() => openStreams.clear());
-  afterEach(async () => service?.destroy());
+  afterEach(async () => {
+    jest.useRealTimers();
+    await service?.destroy();
+  });
 
   it('defaults to a 30 minute idle timeout and 10000 sessions', () => {
     expect(DEFAULT_SESSION_IDLE_TIMEOUT_MS).toBe(30 * 60 * 1000);
@@ -95,5 +108,63 @@ describe('TransportService session limits', () => {
       SessionLimitReachedError,
     );
     expect(new SessionLimitReachedError(1).statusCode).toBe(503);
+  });
+
+  it('keeps concurrent new sessions within maxSessions', async () => {
+    service = serviceWith({ maxSessions: 1 });
+
+    const created = await Promise.allSettled([
+      service.createTransporter('streamable-http', 'token', 'first', response),
+      service.createTransporter('streamable-http', 'token', 'second', response),
+    ]);
+
+    expect(created.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
+    expect((created[1] as PromiseRejectedResult).reason).toBeInstanceOf(SessionLimitReachedError);
+    expect(service.sessionCount).toBe(1);
+  });
+
+  it('keeps restored sessions within maxSessions, releasing the one unused the longest', async () => {
+    service = serviceWith({ maxSessions: 1 });
+    await service.recreateTransporter(
+      'streamable-http',
+      'token',
+      'restored-first',
+      storedSession('restored-first'),
+      response,
+    );
+    await service.recreateTransporter(
+      'streamable-http',
+      'token',
+      'restored-second',
+      storedSession('restored-second'),
+      response,
+    );
+
+    expect(service.sessionCount).toBe(1);
+    expect(service.hasLocalTransporter('streamable-http', 'token', 'restored-first')).toBe(false);
+    expect(service.hasLocalTransporter('streamable-http', 'token', 'restored-second')).toBe(true);
+  });
+
+  it('counts the idle timeout from the close of a session stream', async () => {
+    service = serviceWith({ idleTimeoutMs: 1_000 });
+    await service.createTransporter('streamable-http', 'token', 'streamed', response);
+    const now = Date.now();
+    openStreams.set('streamed', true);
+    expect(await service.releaseStaleSessions(now + 5_000)).toBe(0);
+
+    openStreams.set('streamed', false);
+    expect(await service.releaseStaleSessions(now + 5_500)).toBe(0);
+    expect(await service.releaseStaleSessions(now + 6_600)).toBe(1);
+  });
+
+  it('releases a session whose id expired while idleTimeoutMs is off', async () => {
+    jest.useFakeTimers({ now: Date.now() });
+    service = serviceWith({ idleTimeoutMs: false });
+    await service.createTransporter('streamable-http', 'token', 'expiring', response);
+    service.setSessionExpiry('streamable-http', 'token', 'expiring', Date.now() + 1_000);
+
+    await jest.advanceTimersByTimeAsync(61_000);
+
+    expect(service.hasLocalTransporter('streamable-http', 'token', 'expiring')).toBe(false);
   });
 });

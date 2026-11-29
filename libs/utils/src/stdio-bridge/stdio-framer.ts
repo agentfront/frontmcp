@@ -110,7 +110,8 @@ export function createStdioFramer(options: StdioFramerOptions): StdioFramer {
       });
     }
     searchedUpTo = buffer.length;
-    if (buffer.length > maxFrameChars) {
+    // A trailing carriage return may be the first half of a CRLF, so it does not count against the limit yet
+    if (buffer.length - (buffer.endsWith('\r') ? 1 : 0) > maxFrameChars) {
       buffer = '';
       searchedUpTo = 0;
       skippingLongLine = true;

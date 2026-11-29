@@ -28,7 +28,12 @@ import { authorizeSkillHttpRequest } from '../../auth';
 import { getSkillHttpCache } from '../../cache';
 import { fromCachedDocument, toCachedDocument } from '../../cache/skill-http-cache.catalog';
 import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
-import { filterServableSkills, hasToolSwitchSources, SKILLS_HTTP_SURFACE } from '../../skill-filter.helper';
+import {
+  filterServableSkills,
+  hasToolSwitchSources,
+  SKILLS_HTTP_SURFACE,
+  toolsSwitchedOff,
+} from '../../skill-filter.helper';
 import { formatSkillsForLlmFull } from '../../skill-http.utils';
 
 const inputSchema = httpInputSchema;
@@ -146,6 +151,8 @@ export default class LlmFullTxtFlow extends FlowBase<typeof name> {
       return;
     }
 
+    // `enabled` sources read the caller from the context, as they do for an MCP request
+    this.tryGetContext()?.updateAuthInfo(access.authInfo);
     this.state.set({ prefix: options.prefix ?? '', authInfo: access.authInfo });
   }
 
@@ -176,8 +183,9 @@ export default class LlmFullTxtFlow extends FlowBase<typeof name> {
     );
     const cacheable = skills.length === allSkills.length && !hasToolSwitchSources(this.scope);
     const cache = cacheable ? await getSkillHttpCache(this.scope) : undefined;
+    const toolsOff = cache ? toolsSwitchedOff(this.scope) : [];
     if (cache) {
-      const cached = fromCachedDocument(await cache.getLlmFullTxt(), skills);
+      const cached = fromCachedDocument(await cache.getLlmFullTxt(), skills, toolsOff);
       if (cached) {
         this.respond({
           kind: 'text',
@@ -207,7 +215,7 @@ export default class LlmFullTxtFlow extends FlowBase<typeof name> {
 
     // Store in cache
     if (cache) {
-      await cache.setLlmFullTxt(toCachedDocument(content, skills));
+      await cache.setLlmFullTxt(toCachedDocument(content, skills, toolsOff));
     }
 
     this.respond({

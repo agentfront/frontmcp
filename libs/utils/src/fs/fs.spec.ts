@@ -243,6 +243,19 @@ describe('FS Utils', () => {
       expect(findReplaceableDirectorySync(path.join(shared, 'app'))).toMatchObject({ directory: shared });
     });
 
+    onPosix('walks the folders above a relative path too', () => {
+      const shared = path.join(tempDir, 'shared');
+      fs.mkdirSync(path.join(shared, 'app'), { recursive: true });
+      fs.chmodSync(shared, 0o777);
+      const cwd = process.cwd();
+      process.chdir(path.join(shared, 'app'));
+      try {
+        expect(findReplaceableDirectorySync('.')?.directory).toBe(fs.realpathSync(shared));
+      } finally {
+        process.chdir(cwd);
+      }
+    });
+
     onPosix('accepts a directory others can write to with the sticky bit', () => {
       const shared = path.join(tempDir, 'shared');
       fs.mkdirSync(path.join(shared, 'app'), { recursive: true });

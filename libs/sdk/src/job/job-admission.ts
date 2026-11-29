@@ -180,9 +180,6 @@ export interface MachineAdmissionProbes extends JobAdmissionProbes {
 /** How many times a change of a machine's leases is read again after another process swapped them first. */
 const MAX_SWAPS = 20;
 
-/** How far past a full lease a stored end may lie and still count, for a write the store answered late. */
-const LEASE_CLOCK_SLACK_MS = 5_000;
-
 /** A running attempt's lease, in its machine's list. */
 interface HeldClaim {
   id: string;
@@ -400,8 +397,13 @@ export class MachineJobAdmission implements JobAdmissionGate {
     const key = `admission:${this.hostname()}`;
     for (let swaps = 0; swaps < MAX_SWAPS; swaps++) {
       const current = await this.store.readLeases(key);
-      const next = change(liveClaims(current, Date.now(), this.leaseSeconds * 1_000));
-      if (!next) return false;
+      const { claims, cut } = liveClaims(current, Date.now(), this.leaseSeconds * 1_000);
+      const next = change(claims);
+      if (!next) {
+        // A lease cut to a lease's length is written so, so that it runs out from now on
+        if (cut) await this.store.swapLeases(key, current, JSON.stringify(claims), this.leaseSeconds);
+        return false;
+      }
       if (await this.store.swapLeases(key, current, JSON.stringify(next), this.leaseSeconds)) return true;
     }
     throw new Error(`the leases changed under each of ${MAX_SWAPS} swaps`);
@@ -476,26 +478,32 @@ function settledWithin<T>(work: Promise<T>, ms: number, signal?: AbortSignal): P
 }
 
 /**
- * The unexpired leases of a machine's list. A lease lasts `leaseMs` from its last renewal, so an entry that claims to
- * end later than that, or that has no id or end, is not one this machine's processes wrote and holds no slot.
+ * The unexpired leases of a machine's list, and whether one was cut. A lease lasts `leaseMs` from its last renewal, so
+ * an entry that claims to end later than that is cut to that end, which is then written back: it still holds its
+ * slot, as a lease does after the clock stepped back, but no longer than a lease. An entry without an id or an end
+ * holds no slot.
  */
-function liveClaims(raw: string, now: number, leaseMs: number): HeldClaim[] {
+function liveClaims(raw: string, now: number, leaseMs: number): { claims: HeldClaim[]; cut: boolean } {
   let parsed: unknown;
   try {
     parsed = raw ? JSON.parse(raw) : [];
   } catch {
-    return [];
+    return { claims: [], cut: false };
   }
-  if (!Array.isArray(parsed)) return [];
-  const latestEnd = now + leaseMs + LEASE_CLOCK_SLACK_MS;
-  return parsed.flatMap((entry: unknown): HeldClaim[] => {
+  if (!Array.isArray(parsed)) return { claims: [], cut: false };
+  const latestEnd = now + leaseMs;
+  let cut = false;
+  const claims = parsed.flatMap((entry: unknown): HeldClaim[] => {
     if (typeof entry !== 'object' || entry === null) return [];
     const { id, memoryMb, job, pid, expiresAt } = entry as Partial<Record<keyof HeldClaim, unknown>>;
     if (typeof id !== 'string' || id === '' || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return [];
-    if (expiresAt <= now || expiresAt > latestEnd) return [];
+    if (expiresAt <= now) return [];
     const claimedMb = typeof memoryMb === 'number' && Number.isFinite(memoryMb) && memoryMb > 0 ? memoryMb : 0;
-    return [{ id, memoryMb: claimedMb, job: String(job ?? ''), pid: Number(pid) || 0, expiresAt }];
+    if (expiresAt > latestEnd) cut = true;
+    const end = Math.min(expiresAt, latestEnd);
+    return [{ id, memoryMb: claimedMb, job: String(job ?? ''), pid: Number(pid) || 0, expiresAt: end }];
   });
+  return { claims, cut };
 }
 
 function currentPid(): number {

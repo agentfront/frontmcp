@@ -431,6 +431,35 @@ describe('LoopbackTokenAuth with a session store (#1355)', () => {
       expect(await other.findSession(cookieValue)).toBeUndefined();
     });
 
+    it('keeps trying at most 1000 sign-outs of sessions it did not make, and every one it made', async () => {
+      const cookieValue = await keptSignIn();
+      store.delete.mockRejectedValue(new Error('store down'));
+      for (let index = 0; index < 1_100; index++) auth.endSession(`not-a-session-${index}`);
+      auth.endSession(cookieValue);
+      await auth.flush();
+      store.delete.mockClear();
+
+      await auth.flush();
+
+      expect(store.delete).toHaveBeenCalledTimes(1_001);
+      expect(await auth.findSession(cookieValue)).toBeUndefined();
+    });
+
+    it('refuses a real session signed out past the bound whose removal failed, and not one made after', async () => {
+      const cookieValue = await keptSignIn();
+      const other = new LoopbackTokenAuth(DEFAULTS, { store });
+      store.delete.mockRejectedValue(new Error('store down'));
+      for (let index = 0; index < 1_000; index++) other.endSession(`not-a-session-${index}`);
+      other.endSession(cookieValue);
+      await other.flush();
+      store.delete.mockImplementation(async (key: string) => store.entries.delete(key));
+
+      expect(await other.findSession(cookieValue)).toBeUndefined();
+      jest.advanceTimersByTime(1);
+      const later = await keptSignIn();
+      expect(await other.findSession(later)).toEqual({ expiresAt: 1_000_001 + 43_200_000 });
+    });
+
     it('tries the removal again when the cookie comes back', async () => {
       const cookieValue = await keptSignIn();
       store.delete.mockRejectedValueOnce(new Error('store down'));

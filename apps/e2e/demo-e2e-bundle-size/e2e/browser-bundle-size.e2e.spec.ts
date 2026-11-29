@@ -48,9 +48,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // and materialized template keys. Then +410 and +410: callers keyed by issuer and subject, and key prefixes kept in
   // Redis listings. Then +926 and +929: the JSON content type check and the session limits of the MCP transport. Then
   // +396 and +398: owners of runtime-registered jobs, input rules on parsed arguments and ipFilter on /metrics. Then
-  // +414 and +414: a resource read under another spelling of its URI
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_366_430 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_373_668 },
+  // +414 and +414: a resource read under another spelling of its URI. Then +171 and +170: the review follow-ups of the
+  // 1.14 stack. Then +503 and +503: encoded reserved characters kept apart in resource URIs
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_367_104 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_374_341 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -62,8 +63,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // user-content sandbox, listen streams that end with their token, and per-request providers of a container. Then +383:
 // detached run limits and event hook state without signing secrets. Then +198: limits on resource subscriptions and
 // materialized template keys. Then +490: the JSON content type check and the session limits of the MCP transport. Then
-// +16: owners of runtime-registered jobs, input rules on parsed arguments and ipFilter on /metrics
-const VITE_INITIAL_CHUNK_MAX_BYTES = 795_723;
+// +16: owners of runtime-registered jobs, input rules on parsed arguments and ipFilter on /metrics. Then +242: the
+// review follow-ups of the 1.14 stack
+const VITE_INITIAL_CHUNK_MAX_BYTES = 795_965;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

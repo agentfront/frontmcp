@@ -113,7 +113,7 @@ The evaluation context has four top-level namespaces:
 | ---------- | ------------------------------------------------------------------------------------- | ------------------------------------------ |
 | `user.*`   | Resolved user info (`sub`, `roles`, `permissions`, `claims`, `tenantId`, `principal`) | `user.sub`, `user.roles`, `user.principal` |
 | `claims.*` | Raw JWT claims                                                                        | `claims.org_id`, `claims.email`            |
-| `input.*`  | Tool/agent input arguments, as the input schema parses them                           | `input.tenantId`, `input.projectId`        |
+| `input.*`  | Tool, agent and event subscription arguments, as the input schema parses them         | `input.tenantId`, `input.projectId`        |
 | `env.*`    | Runtime environment variables                                                         | `env.NODE_ENV`, `env.REGION`               |
 
 ### Simple Match
@@ -190,14 +190,16 @@ Instead of hardcoding values, reference runtime data from tool input or JWT clai
 
 `input.*` paths and `{ fromInput }` values read the arguments as the entry's input schema parses them, with its defaults, coercions and transforms applied (since 1.14; before, the arguments as sent): a rule `input.tier neq 'restricted'` refuses a call that leaves `tier` out when the schema defaults it to `'restricted'`, and `input.project notIn ['payroll']` refuses `' Payroll '` when the schema trims and lowercases it. Arguments the schema refuses are checked as sent, and the call then fails its input validation. A `null` taken from the input or the claims counts as missing, as an absent value does.
 
-> **`fromInput` is for tools and agents only.** Only **tools** and **agents**
-> pass request input into the authorities evaluation. `@Resource` and `@Prompt`
-> do not receive tool-style input, so a `fromInput` reference (in an ABAC
-> condition or a ReBAC `resourceId`) has nothing to resolve against on those
-> entries — gate resources and prompts with role / permission / `fromClaims`
-> policies instead. (Separately, list-time discovery filtering runs without any
-> input at all, so `fromInput` policies are also excluded from list results for
-> everyone — reserve them for call-time enforcement.)
+> **`fromInput` is for tools, agents and events only.** **Tools**, **agents**
+> and **events** (the arguments of `events/subscribe`, `events/poll` and
+> `events/stream`) pass request input into the authorities evaluation.
+> `@Resource` and `@Prompt` do not receive tool-style input, so a `fromInput`
+> reference (in an ABAC condition or a ReBAC `resourceId`) has nothing to
+> resolve against on those entries — gate resources and prompts with role /
+> permission / `fromClaims` policies instead. (Separately, list-time discovery
+> filtering, `tools/list` and `events/list` alike, runs without any input at
+> all, so entries with `fromInput` policies are also left out of list results
+> for everyone — reserve them for call-time and subscribe-time enforcement.)
 
 ### ABAC Examples
 

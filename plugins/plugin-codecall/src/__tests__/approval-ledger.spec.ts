@@ -42,6 +42,29 @@ describe('CodeCallApprovalLedger', () => {
     expect(await ledger.holdForRun('grant-a', 'run-1', Date.now() - 1)).toBe(false);
   });
 
+  it('lets nothing through when the grant stops counting while the count or the hold is being written', async () => {
+    let now = 1_000_000;
+    const { ledger, storage } = await ledgerAt(() => now);
+    const countsUntil = now + 500;
+    const passDeadline = () => void (now = countsUntil);
+    const incrBy = storage.incrBy.bind(storage);
+    jest.spyOn(storage, 'incrBy').mockImplementation(async (key, by) => {
+      passDeadline();
+      return incrBy(key, by);
+    });
+    const set = storage.set.bind(storage);
+    jest.spyOn(storage, 'set').mockImplementation(async (key, value, options) => {
+      passDeadline();
+      return set(key, value, options);
+    });
+
+    expect(await ledger.spendCall('grant-a', 5, countsUntil)).toBe(false);
+    now = countsUntil - 500;
+    expect(await ledger.holdForRun('grant-a', 'run-1', countsUntil)).toBe(false);
+    const [counter] = await storage.keys('calls:*');
+    expect(await storage.ttl(counter)).toBeGreaterThan(0);
+  });
+
   it('reads a stored value that is not a count as a grant with no call left', async () => {
     const { ledger, storage } = await ledgerAt();
     await ledger.spendCall('grant-a', 5, HOUR_FROM_NOW());

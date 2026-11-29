@@ -294,5 +294,33 @@ describe('stdio-framer (issue #399)', () => {
       expect(frames).toHaveLength(1);
       framer.stop();
     });
+
+    it('reads a line at the limit whose CRLF arrives split across two chunks', async () => {
+      const line = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' });
+      const { input, frames, written, framer } = framerWithLimit(line.length);
+
+      input.write(line + '\r');
+      await new Promise((r) => setImmediate(r));
+      input.write('\n');
+      await new Promise((r) => setImmediate(r));
+
+      expect(frames).toEqual([JSON.parse(line)]);
+      expect(written).toEqual([]);
+      framer.stop();
+    });
+
+    it('refuses a line past the limit that ends in a carriage return and more text', async () => {
+      const line = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' });
+      const { input, frames, written, framer } = framerWithLimit(line.length);
+
+      input.write(line + '\r');
+      await new Promise((r) => setImmediate(r));
+      input.write('x\n');
+      await new Promise((r) => setImmediate(r));
+
+      expect(frames).toEqual([]);
+      expect(written).toHaveLength(1);
+      framer.stop();
+    });
   });
 });

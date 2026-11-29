@@ -395,6 +395,45 @@ describe('ResourceRegistry', () => {
       expect(registry.findResourceForUri('files://my%20report')?.instance.name).toBe('spaced');
     });
 
+    it('keeps an encoded delimiter apart from the delimiter itself', async () => {
+      @Resource({ name: 'nested', uri: 'files://host/a/b' })
+      class Nested {
+        async execute() {
+          return { text: 'nested' };
+        }
+      }
+
+      @Resource({ name: 'slashed', uri: 'files://host/a%2Fb' })
+      class Slashed {
+        async execute() {
+          return { text: 'slashed' };
+        }
+      }
+
+      const registry = new ResourceRegistry(createMockProviderRegistry(), [Nested, Slashed], createMockOwner());
+      await registry.ready;
+
+      expect(registry.findResourceForUri('FILES://host/a%2Fb')?.instance.name).toBe('slashed');
+      expect(registry.findResourceForUri('files://host/a%2fb')?.instance.name).toBe('slashed');
+      expect(registry.findResourceForUri('FILES://host/a/b')?.instance.name).toBe('nested');
+      expect(registry.findResourceForUri('files://host/%61/b')?.instance.name).toBe('nested');
+    });
+
+    it('finds a static resource whose URI has a character outside ASCII under its encoded spelling', async () => {
+      @Resource({ name: 'accented', uri: 'files://caf\u00e9' })
+      class Accented {
+        async execute() {
+          return { text: 'menu' };
+        }
+      }
+
+      const registry = new ResourceRegistry(createMockProviderRegistry(), [Accented], createMockOwner());
+      await registry.ready;
+
+      expect(registry.findResourceForUri('files://caf%C3%A9')?.instance.name).toBe('accented');
+      expect(registry.findResourceForUri('files://caf%C3')).toBeUndefined();
+    });
+
     it('still matches the template for other values', async () => {
       @Resource({ name: 'static', uri: 'items://123' })
       class StaticItem {

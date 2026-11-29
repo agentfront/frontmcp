@@ -61,6 +61,7 @@ import {
   type FlowRunOptions,
 } from '../../common';
 import { InternalMcpError } from '../../errors';
+import { oauthBasePath } from '../../flows/flow.http-path';
 import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
 import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
@@ -994,7 +995,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       clientName: await resolveClientDisplayName(this.scope, session),
       client: clientDetailsOf(this.scope, session),
       csrfToken: session.consentCsrf ?? '',
-      callbackPath: `${this.scope.fullPath}/oauth/provider/_consent/callback`,
+      callbackPath: `${oauthBasePath(this.scope)}/oauth/provider/_consent/callback`,
       userName: session.userInfo.name,
       userEmail: session.userInfo.email,
       hiddenFields: [{ name: 'consent_session', value: session.id }],
@@ -1045,7 +1046,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
      */
     preSelectedTools?: string[],
   ): Promise<string> {
-    const callbackPath = `${this.scope.fullPath}/oauth/provider/_consent/callback`;
+    const callbackPath = `${oauthBasePath(this.scope)}/oauth/provider/_consent/callback`;
     const { toolCards } = projectConsentTools(this.scope, consentConfig.excludedTools);
 
     return buildToolConsentPage({

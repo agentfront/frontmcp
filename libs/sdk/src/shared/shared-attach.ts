@@ -219,6 +219,8 @@ export function attachSharedSession(options: AttachSharedSessionOptions): Shared
   const resends = new WeakMap<JsonRpcFrame, number>();
   /** By the id the client saw, the requests servers sent it that it has not answered yet. */
   const relayed = new Map<string, RelayedRequest>();
+  /** The servers the session left when they went away: a request of theirs has no session to be answered in. */
+  const leftServers = new WeakSet<HttpUpstreamClient>();
   let relayedCount = 0;
   const framer = createStdioFramer({
     input: options.input,
@@ -258,10 +260,15 @@ export function attachSharedSession(options: AttachSharedSessionOptions): Shared
 
   /**
    * Relay what `server` sent: a request of its own goes to the client under an id unique in the session, so the answer
-   * goes back to that server, under its own id, whichever server the session sends its requests to by then.
+   * goes back to that server, under its own id, whichever server the session sends its requests to by then. A request
+   * of a server the session left is dropped: its answer would reach that server without the session.
    */
   async function relayFrom(server: HttpUpstreamClient, frame: JsonRpcFrame): Promise<void> {
     if (frame.method !== undefined && frame.id !== undefined && frame.id !== null) {
+      if (leftServers.has(server)) {
+        log.warn('dropped a request of a shared server the session left', { method: frame.method });
+        return;
+      }
       const id = `${RELAYED_ID_PREFIX}${++relayedCount}`;
       relayed.set(id, { server, id: frame.id });
       return fsm.relayUpstream({ ...frame, id });
@@ -322,6 +329,7 @@ export function attachSharedSession(options: AttachSharedSessionOptions): Shared
     upstream = undefined;
     endSuccessorWatch();
     lost.leaveSession();
+    leftServers.add(lost);
     forgetRequestsOf(lost);
     log.warn('reaching the next shared server', { reason: error.message });
     fsm.onUpstreamLost(error.message);

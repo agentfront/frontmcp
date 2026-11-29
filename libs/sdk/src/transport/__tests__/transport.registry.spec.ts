@@ -1348,6 +1348,23 @@ describe('TransportService', () => {
       expect(mockRedisSessionStore.set).not.toHaveBeenCalled();
     });
 
+    it('does not restore a session a DELETE ended while its record was being read', async () => {
+      let answer: (stored: boolean) => void = () => undefined;
+      mockRedisSessionStore.exists.mockImplementationOnce(() => new Promise<boolean>((resolve) => (answer = resolve)));
+      const { recreation, destroy, ready } = recreateUntilReady();
+      const failed = recreation.catch((error: unknown) => error);
+      await new Promise((resolve) => setImmediate(resolve));
+      ready();
+      await new Promise((resolve) => setImmediate(resolve));
+
+      await expect(service.destroyLocalSession('busy')).resolves.toBe(true);
+      answer(true);
+
+      expect(await failed).toBeInstanceOf(InvalidTransportSessionError);
+      expect(destroy).toHaveBeenCalled();
+      expect(mockRedisSessionStore.set).not.toHaveBeenCalled();
+    });
+
     it('restores a session no DELETE ended while it was recreated, and forgets an end once done', async () => {
       const { recreation, ready } = recreateUntilReady();
       await new Promise((resolve) => setImmediate(resolve));

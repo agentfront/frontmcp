@@ -101,7 +101,7 @@ export class CodeCallBudgetStore implements OnShutdown {
     const key = spentKeyOf(grantKey);
     const claimant = randomUUID();
     await this.storage.set(key, claimant, { ttlSeconds, ifNotExists: true });
-    return (await this.storage.get(key)) === claimant ? claimant : undefined;
+    return (await this.storage.get(key)) === claimant && this.now() < countsUntil ? claimant : undefined;
   }
 
   /** Gives back a grant its claimant spent, while the marker is still that claimant's. */

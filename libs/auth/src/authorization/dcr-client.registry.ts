@@ -354,39 +354,61 @@ export class DcrClientRegistry {
   /**
    * Keep a client this process registered in the token storage, for an hour until a token is issued to it. False,
    * and the client is dropped, when the storage already took as many registrations this hour as the cap allows. A
-   * write that fails leaves it known to this process only.
+   * count that cannot be taken, or a write that fails, leaves it known to this process only, and counts it nowhere.
    */
   async persist(client: RegisteredClient): Promise<boolean> {
     if (!this.store || !isDynamicClient(client)) return true;
-    let counted = true;
+    let reservedHour: number | undefined;
     try {
-      counted = await this.countRegistration();
+      reservedHour = await this.reserveRegistration();
     } catch (error) {
       this.store.onError?.('write', error);
+      return true;
     }
-    if (!counted) {
+    if (reservedHour === undefined) {
       this.forget(client.client_id);
       return false;
     }
-    await this.write(client, Math.min(this.store.ttlSeconds, UNUSED_REGISTRATION_TTL_MS / 1000));
+    const written = await this.write(client, Math.min(this.store.ttlSeconds, UNUSED_REGISTRATION_TTL_MS / 1000));
+    if (!written) await this.releaseRegistration(reservedHour);
     return true;
   }
 
-  /** Count a registration in the token storage: false when this hour's and the last hour's reach the cap. */
-  private async countRegistration(): Promise<boolean> {
+  /**
+   * Count a registration in this hour of the token storage, and answer that hour; undefined, with the count taken
+   * back, when this hour's and the last hour's reach the cap, so a refused registration counts against no later one.
+   */
+  private async reserveRegistration(): Promise<number | undefined> {
     const adapter = this.store!.adapter;
     const hour = Math.floor(Date.now() / UNUSED_REGISTRATION_TTL_MS);
     const counted = await adapter.incr(registrationCountKey(hour));
-    await adapter.expire(registrationCountKey(hour), (2 * UNUSED_REGISTRATION_TTL_MS) / 1000);
-    const previous = Number(await adapter.get(registrationCountKey(hour - 1))) || 0;
-    return counted + previous <= this.dynamicClientCap();
+    let admitted = false;
+    try {
+      await adapter.expire(registrationCountKey(hour), (2 * UNUSED_REGISTRATION_TTL_MS) / 1000);
+      const previous = Number(await adapter.get(registrationCountKey(hour - 1))) || 0;
+      admitted = counted + previous <= this.dynamicClientCap();
+    } finally {
+      if (!admitted) await this.releaseRegistration(hour);
+    }
+    return admitted ? hour : undefined;
   }
 
-  private async write(client: RegisteredClient, ttlSeconds: number): Promise<void> {
+  private async releaseRegistration(hour: number): Promise<void> {
     try {
-      await this.store!.storage.set(storedClientKey(client.client_id), toStoredClient(client), { ttlSeconds });
+      await this.store!.adapter.decr(registrationCountKey(hour));
     } catch (error) {
       this.store!.onError?.('write', error);
+    }
+  }
+
+  /** Write the client's row; whether it was written. */
+  private async write(client: RegisteredClient, ttlSeconds: number): Promise<boolean> {
+    try {
+      await this.store!.storage.set(storedClientKey(client.client_id), toStoredClient(client), { ttlSeconds });
+      return true;
+    } catch (error) {
+      this.store!.onError?.('write', error);
+      return false;
     }
   }
 

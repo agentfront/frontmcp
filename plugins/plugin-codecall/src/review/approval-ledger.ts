@@ -22,7 +22,7 @@ export class CodeCallApprovalLedger implements OnShutdown {
     const key = callsKeyOf(grantKey);
     const calls = await this.storage.incrBy(key, 1);
     await this.storage.extendTtl(key, ttlSeconds);
-    return calls <= maxCalls;
+    return calls <= maxCalls && this.now() < countsUntil;
   }
 
   /** Gives a grant of a whole script to the run `runId`, when no other run has it: whether that run holds it. */
@@ -31,7 +31,7 @@ export class CodeCallApprovalLedger implements OnShutdown {
     if (ttlSeconds <= 0) return false;
     const key = runKeyOf(grantKey);
     await this.storage.set(key, runId, { ttlSeconds, ifNotExists: true });
-    return (await this.storage.get(key)) === runId;
+    return (await this.storage.get(key)) === runId && this.now() < countsUntil;
   }
 
   async onShutdown(): Promise<void> {

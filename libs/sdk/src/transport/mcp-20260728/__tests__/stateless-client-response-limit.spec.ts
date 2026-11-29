@@ -80,4 +80,46 @@ describe('McpStatelessClient — maxResponseBytes', () => {
     await expect(client.request('tools/list')).rejects.toBeInstanceOf(McpStatelessError);
     expect(cancelled()).toBe(true);
   });
+
+  it('stops reading an event stream whose event passes the limit in UTF-8 bytes, though not in characters', async () => {
+    const { fetchImpl, cancelled } = streamingFetch('text/event-stream', [
+      'event: message\ndata: ',
+      '\u20ac'.repeat(200),
+      '\u20ac'.repeat(200),
+      '\n\n',
+    ]);
+    const client = new McpStatelessClient({ url: 'http://remote.test/', fetchImpl, maxResponseBytes: 1024 });
+
+    await expect(client.request('tools/list')).rejects.toBeInstanceOf(McpStatelessError);
+    expect(cancelled()).toBe(true);
+  });
+
+  it('rejects an event past the limit that arrives whole in one chunk', async () => {
+    const event = `event: message\ndata: ${answer({ pad: 'a'.repeat(2048) })}\n\n`;
+    const { fetchImpl, cancelled } = streamingFetch('text/event-stream', [
+      event,
+      `event: message\ndata: ${answer({ tools: [] })}\n\n`,
+    ]);
+    const client = new McpStatelessClient({ url: 'http://remote.test/', fetchImpl, maxResponseBytes: 1024 });
+
+    await expect(client.request('tools/list')).rejects.toBeInstanceOf(McpStatelessError);
+    expect(cancelled()).toBe(true);
+  });
+
+  it('reads events that each fit when several arrive in one chunk', async () => {
+    const notification = `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/progress', params: { pad: 'a'.repeat(600) } })}\n\n`;
+    const { fetchImpl } = streamingFetch('text/event-stream', [
+      notification + notification + `event: message\ndata: ${answer({ tools: [] })}\n\n`,
+    ]);
+    const notifications: string[] = [];
+    const client = new McpStatelessClient({
+      url: 'http://remote.test/',
+      fetchImpl,
+      maxResponseBytes: 1024,
+      onNotification: (message) => notifications.push(message.method),
+    });
+
+    await expect(client.request('tools/list')).resolves.toEqual({ tools: [] });
+    expect(notifications).toHaveLength(2);
+  });
 });

@@ -130,6 +130,36 @@ describe('web-fetch handler: a loopback peer', () => {
   });
 });
 
+describe('web-fetch handler: a loopback peer with the cors option', () => {
+  it('is served from a page of an origin the cors option admits, and answered 403 from any other', async () => {
+    const instance = await FrontMcpInstance.createForGraph({
+      info: { name: 'local-server-test', version: '1.0.0' },
+      apps: [NotesApp],
+      http: { cors: false },
+    } as never);
+    const handler = createWebFetchHandler(instance.getScopes()[0] as Scope, {
+      cors: { origin: 'http://localhost:5173' },
+    });
+    try {
+      const preflight = await handler(
+        new Request('http://localhost:8787/', {
+          method: 'OPTIONS',
+          headers: { origin: 'http://localhost:5173', 'access-control-request-method': 'POST' },
+        }),
+        LOOPBACK_PEER,
+      );
+      const allowed = await handler(call('http://localhost:8787/', { origin: 'http://localhost:5173' }), LOOPBACK_PEER);
+      const other = await handler(call('http://localhost:8787/', { origin: 'http://localhost:3000' }), LOOPBACK_PEER);
+
+      expect(preflight.status).toBeLessThan(300);
+      expect(preflight.headers.get('access-control-allow-origin')).toBe('http://localhost:5173');
+      expect([allowed.status, other.status]).toEqual([200, 403]);
+    } finally {
+      await instance.shutdown();
+    }
+  });
+});
+
 describe('web-fetch handler: a loopback peer with configured hosts', () => {
   it('is checked against allowedHosts instead of the loopback names', async () => {
     const { instance, handler } = await build({

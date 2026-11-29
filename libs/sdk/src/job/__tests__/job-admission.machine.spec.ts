@@ -97,22 +97,43 @@ describe('MachineJobAdmission', () => {
     slot.release();
   });
 
-  it('gives no slot to a stored lease that claims to end later than a lease lasts, or that has no id or end', async () => {
+  it('holds a stored lease that claims to end later than a lease lasts no longer than one, and none without id or end', async () => {
     const store = new MemoryJobStateStore();
     const now = Date.now();
     const stored = [
-      { id: 'far', memoryMb: 0, job: 'report', pid: process.pid, expiresAt: now + 365 * 86_400_000 },
+      { id: 'far', memoryMb: 0, job: 'far', pid: process.pid, expiresAt: now + 365 * 86_400_000 },
       { memoryMb: 0, job: 'report', pid: process.pid, expiresAt: now + 10_000 },
       { id: 'endless', memoryMb: 0, job: 'report', pid: process.pid },
       'not a lease',
     ];
     await store.swapLeases(MACHINE, '', JSON.stringify(stored), 3_600);
-    const admission = new MachineJobAdmission({ concurrency: 1, scope: 'machine' }, store, undefined, FAST);
+    const admission = new MachineJobAdmission({ concurrency: 2, scope: 'machine' }, store, undefined, FAST);
 
     const slot = admission.slot();
     expect(await admitted(slot.acquire('report'), 1_000)).toBe(true);
-    expect((await leasesOf(store)).map((lease) => lease.job)).toEqual(['report']);
+    const leases = (await leasesOf(store)) as Array<{ job: string; expiresAt: number }>;
+    expect(leases.map((lease) => lease.job)).toEqual(['far', 'report']);
+    expect(leases[0].expiresAt).toBeLessThanOrEqual(Date.now() + 30_000);
     slot.release();
+  });
+
+  it('keeps counting a running lease after the clock steps back', async () => {
+    const store = new MemoryJobStateStore();
+    const options = { concurrency: 1, scope: 'machine' as const };
+    const running = new MachineJobAdmission(options, store, undefined, FAST).slot();
+    await running.acquire('report');
+    const now = Date.now();
+    jest.spyOn(Date, 'now').mockReturnValue(now - 60_000);
+    try {
+      const waiting = new MachineJobAdmission(options, store, undefined, FAST).slot();
+      const acquiring = waiting.acquire('report');
+      expect(await admitted(acquiring, 200)).toBe(false);
+      running.release();
+      expect(await admitted(acquiring, 2_000)).toBe(true);
+      waiting.release();
+    } finally {
+      jest.restoreAllMocks();
+    }
   });
 
   it("counts only this machine's attempts", async () => {

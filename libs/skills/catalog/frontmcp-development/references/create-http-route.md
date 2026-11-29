@@ -161,7 +161,8 @@ A token is held to what it was granted on its routes as on its tools. A route of
 leave out (`incrementalAuth`) gets `403`, as the app's tools answer `AuthorizationRequiredError`; so does a route of
 an app none of whose tools the person selected on the consent screen (`consent.selectedTools`). A `throttle.global`
 limit counts every request to a bearer route, one partitioned by `'userId'`, `'session'` or a function under the
-verified caller, checked after the token.
+verified caller, checked after the token; a function-partitioned one also counts a request the token check refuses,
+without a caller.
 
 `authorities` is a tool's `authorities` (a profile name, a list of names, or a policy), checked after the token and
 before `handle()`. Its `input` is the request body's fields and the path's parameters, which win, so
@@ -226,11 +227,12 @@ app) serve one path, the first scope's serves it on every adapter.
 ## People Auth (`'loopback-token'`)
 
 1. **At startup** the server prints, once, to stderr: `[frontmcp] people sign-in token: <token>`, while stderr is a
-   terminal. Where stderr goes to a log, a container's output or the pipe of the MCP client that started the server,
-   the token is not printed (since 1.14; up to 1.13 it was printed whatever stderr was), since that reader would hold it:
-   the server logs `The people sign-in token is not printed, since stderr is not a terminal` instead, and tools make
-   the codes (step 2). `startupToken: 'stderr'` prints it anyway, `'off'` never. Nothing logs it again, and nothing can
-   read it back.
+   terminal. Where stderr goes to a log, a container's output without a terminal or the pipe of the MCP client that
+   started the server, the token is not printed (since 1.14; up to 1.13 it was printed whatever stderr was), since
+   that reader would hold it: the server logs `The people sign-in token is not printed, since stderr is not a terminal`
+   instead, and tools make the codes (step 2). The check is whether stderr is a terminal, so a container given one
+   (`docker run -t`) prints the token, and its logs keep it: set `startupToken: 'off'` wherever the output is kept.
+   `startupToken: 'stderr'` prints it anyway, `'off'` never. Nothing logs it again, and nothing can read it back.
 2. **A one-time code.** A CLI or another local process trades the token for a code:
    `POST /_frontmcp/people/code` with `Authorization: Bearer <token>` answers
    `{ "code", "expiresAt", "loginPath": "/_frontmcp/people/login?code=…" }`. A tool in the server needs no token:
@@ -254,8 +256,11 @@ app) serve one path, the first scope's serves it on every adapter.
 5. **Signing out.** `POST /_frontmcp/people/logout` (from 1.14) ends the session of the request's cookie, on every
    process that shares the store, and clears the cookie; a request without a session gets the same answer. It goes
    through the same-origin check, so a page of another site cannot sign a person out. A form field `next` names where
-   its link goes. Give your pages a sign-out button:
-   `<form method="post" action="/_frontmcp/people/logout"><button>Sign out</button></form>`.
+   its link goes. With a `cookiePath`, it is served under that path, where the browser sends the cookie:
+   `/board/_frontmcp/people/logout` for `cookiePath: '/board'`. Give your pages a sign-out button:
+   `<form method="post" action="/_frontmcp/people/logout"><button>Sign out</button></form>` with the default
+   `cookiePath`, and `<form method="post" action="/board/_frontmcp/people/logout"><button>Sign out</button></form>`
+   with `cookiePath: '/board'`.
 
 | `http.auth.people` field | Default            | Notes                                                                     |
 | ------------------------ | ------------------ | ------------------------------------------------------------------------- |
@@ -386,15 +391,15 @@ with `observability.stalls` on, a stall while it runs names it: `while running h
 
 ## Troubleshooting
 
-| Problem                                      | Cause                                        | Solution                                                                 |
-| -------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------ |
-| `401` with a cookie that just worked         | The server restarted: sessions are in memory | Sign in again with a new code                                            |
-| `403 Cross-origin requests may not change …` | The page posting is on another origin        | Serve it from the server, or list its origin in `http.cors.origin`       |
-| `429` from the sign-in route                 | Too many bad codes from this client          | Wait `lockoutMs`, then use a fresh code                                  |
-| `ReservedRouteCollisionError` at startup     | The path is one the MCP endpoint serves      | Move the route                                                           |
-| `403 Forbidden` on a bearer route            | The route's `authorities` denied the caller  | Check the token's claims and `claimsMapping`; the reason logs at verbose |
-| `401` on a bearer route without a token      | The caller is anonymous                      | Send a token, or set `allowAnonymous: true` on the route                 |
-| SSE events stop behind a proxy               | The proxy buffers or times out idle streams  | Lower `sse.heartbeatMs`; the route already sends `X-Accel-Buffering: no` |
+| Problem                                      | Cause                                        | Solution                                                                                                                                                                    |
+| -------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401` with a cookie that just worked         | The server restarted: sessions are in memory | Sign in again with a new code                                                                                                                                               |
+| `403 Cross-origin requests may not change …` | The page posting is on another origin        | Serve it from the server, or list its origin in `http.cors.origin`                                                                                                          |
+| `429` from the sign-in route                 | Too many bad codes from this client          | Wait `lockoutMs`, then use a fresh code                                                                                                                                     |
+| `ReservedRouteCollisionError` at startup     | The path is one the MCP endpoint serves      | Move the route                                                                                                                                                              |
+| `403 Forbidden` on a bearer route            | The route's `authorities` denied the caller  | Check the token's claims and `claimsMapping`; the reason logs at verbose                                                                                                    |
+| `401` on a bearer route without a token      | The caller is anonymous                      | Send a token; or, when the server's auth also admits callers without one, set `allowAnonymous: true` on the route (the route alone admits nobody the server's auth refuses) |
+| SSE events stop behind a proxy               | The proxy buffers or times out idle streams  | Lower `sse.heartbeatMs`; the route already sends `X-Accel-Buffering: no`                                                                                                    |
 
 ## Reference
 

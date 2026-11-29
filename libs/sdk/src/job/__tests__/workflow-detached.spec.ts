@@ -81,7 +81,21 @@ class GuardedStepJob extends JobContext {
 })
 class TwoStepsFlow {}
 
-@App({ id: 'flows', name: 'Flows', jobs: [FirstStepJob, SecondStepJob, GuardedStepJob], workflows: [TwoStepsFlow] })
+@Workflow({
+  name: 'shouted',
+  runner: 'detached',
+  permissions: OPEN,
+  inputSchema: { tag: z.string().transform((tag) => `${tag}!`) },
+  steps: [{ id: 'second', jobName: 'second_step' }],
+})
+class ShoutedFlow {}
+
+@App({
+  id: 'flows',
+  name: 'Flows',
+  jobs: [FirstStepJob, SecondStepJob, GuardedStepJob],
+  workflows: [TwoStepsFlow, ShoutedFlow],
+})
 class FlowsApp {}
 
 let dir: string;
@@ -115,7 +129,10 @@ function storeOf(server: DirectMcpServer): JobStateStore {
 }
 
 /** A manager on the server's scope whose detached runs start the runner's entry in this process. */
-function starterOn(server: DirectMcpServer): JobExecutionManager {
+function starterOn(
+  server: DirectMcpServer,
+  options: ConstructorParameters<typeof JobExecutionManager>[4] = {},
+): JobExecutionManager {
   const scope = scopeOf(server);
   const jobs = scope.jobs;
   if (!jobs) throw new Error('jobs are not enabled');
@@ -126,6 +143,7 @@ function starterOn(server: DirectMcpServer): JobExecutionManager {
       workers.push(runDetachedJob(config(), runId));
       return { pid: process.pid, once: () => undefined };
     },
+    ...options,
   });
 }
 
@@ -252,7 +270,42 @@ describe('a detached workflow run', () => {
     ).rejects.toThrow(/^Workflow "two_steps" cannot use its runner/);
   });
 
-  it('checks the stored input against the workflow inputSchema again, and fails a run whose input no longer fits', async () => {
+  it("parses the caller's input once, in its runner, so a transforming inputSchema applies once", async () => {
+    const server = await open();
+    const scope = scopeOf(server);
+    const workflow = scope.workflows?.findByName('shouted');
+    if (!workflow || !scope.jobs) throw new Error('the workflow is not registered');
+
+    const handle = await starterOn(server).executeWorkflow(workflow, scope.jobs, {
+      sessionId: 'alice-session',
+      authInfo: { sessionId: 'alice-session', user: { sub: 'alice' } },
+      workflowInput: { tag: 'w5' },
+    });
+
+    await waitFor(async () => (await runOf(server, handle.runId))?.state === 'completed', 'the run to complete');
+    expect(steps).toEqual(['w5!:second']);
+  });
+
+  it('counts two calls that start one run id at once as one detached run, which the declined one leaves held', async () => {
+    closeGate();
+    const server = await open();
+    const scope = scopeOf(server);
+    const workflow = scope.workflows?.findByName('two_steps');
+    if (!workflow || !scope.jobs) throw new Error('the workflow is not registered');
+    const starter = starterOn(server, { detachedLimits: { maxRuns: 2, maxRunsPerCaller: 10 } });
+    const start = (runId: string, tag: string) =>
+      starter.startWorkflowRunOnce(workflow, scope.jobs as never, runId, {
+        sessionId: 'alice-session',
+        authInfo: { sessionId: 'alice-session', user: { sub: 'alice' } },
+        workflowInput: { tag },
+      });
+
+    expect((await Promise.all([start('r1', 'a'), start('r1', 'b')])).sort()).toEqual([false, true]);
+    expect(await start('r2', 'c')).toBe(true);
+    await expect(start('r3', 'd')).rejects.toThrow(/detached runs/);
+  });
+
+  it('checks the stored input against the workflow inputSchema in its runner, and fails a run whose input does not fit', async () => {
     const server = await open();
     const scope = scopeOf(server);
     await storeOf(server).createRun({

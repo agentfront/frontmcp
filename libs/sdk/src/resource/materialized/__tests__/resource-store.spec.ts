@@ -655,6 +655,63 @@ describe('resourceStore()', () => {
         await storage.delete(record);
         await expect(family.key({ id: 'users' }).get()).resolves.toMatchObject({ value: 'users run 2' });
       });
+
+      it('tells a subscriber of the output a record made again after it expired holds, at the same revision', async () => {
+        const memory = {};
+        let version = 1;
+        const family = open({ storage: { type: 'memory', memory } }).family('stats', {
+          produce: ({ id }) => `${id} v${version}`,
+          minIntervalMs: 0,
+        });
+        const key = family.key({ id: 'users' });
+        const seen: string[] = [];
+        const unsubscribe = key.subscribe((snapshot) => seen.push(`${snapshot.value} r${snapshot.revision}`));
+        try {
+          await until(() => seen.length === 1, 1_000);
+          const [record] = await recordsOf(memory);
+          await (await storageOf(memory)).delete(record);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+
+          version = 2;
+          key.markDirty();
+          await until(() => seen.length === 2, 1_000);
+          await (await storageOf(memory)).delete(record);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          key.markDirty();
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        } finally {
+          unsubscribe();
+        }
+
+        expect(seen).toEqual(['users v1 r1', 'users v2 r1']);
+      });
+
+      it('tells subscribers of an output whose expiry could not be set, and sets it at the next read', async () => {
+        const memory = {};
+        let version = 1;
+        const family = open({ storage: { type: 'memory', memory } }).family('stats', {
+          produce: ({ id }) => `${id} v${version}`,
+          minIntervalMs: 0,
+        });
+        const key = family.key({ id: 'users' });
+        await key.get();
+        const storage = await storageOf(memory);
+        const seen: string[] = [];
+        const unsubscribe = key.subscribe((snapshot) => seen.push(snapshot.value));
+        const expire = jest.spyOn(storage.root, 'expire').mockRejectedValueOnce(new Error('store down'));
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          version = 2;
+          key.markDirty();
+          await until(() => seen.length === 1, 1_000);
+        } finally {
+          unsubscribe();
+        }
+
+        expect(seen).toEqual(['users v2']);
+        await key.get();
+        expect(expire.mock.calls.length).toBeGreaterThanOrEqual(2);
+      });
     });
 
     it('refuses a family without a name, and a producer that is not a function', () => {

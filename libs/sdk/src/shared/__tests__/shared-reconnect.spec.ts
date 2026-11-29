@@ -12,6 +12,7 @@ import * as path from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { createSharedServerSecret } from '@frontmcp/auth';
+import { z } from '@frontmcp/lazy-zod';
 
 import { startIdentityStub, type IdentityStub } from '../../__test-utils__/helpers/shared-server-stub';
 import {
@@ -55,6 +56,25 @@ function configOf(label: string, version = '1.0.0', extra: Partial<FrontMcpConfi
 }
 
 const create = (parsed: ConstructorParameters<typeof FrontMcpInstance>[0]) => new FrontMcpInstance(parsed);
+
+/** A tool that asks the person a question once the test lets it, and what the test waits on. */
+const askLater = { started: () => undefined as void, release: () => undefined as void };
+function askingApp() {
+  @Tool({ name: 'ask_later', inputSchema: {} })
+  class AskLaterTool extends ToolContext {
+    async execute() {
+      await new Promise<void>((resolve) => {
+        askLater.release = resolve;
+        askLater.started();
+      });
+      const answer = await this.elicit('Go on?', z.object({ go: z.boolean() }));
+      return { status: answer.status };
+    }
+  }
+  @App({ id: 'asking', name: 'asking', tools: [AskLaterTool] })
+  class AskingApp {}
+  return AskingApp;
+}
 
 const clientCapabilities = { roots: { listChanged: true }, sampling: {} };
 const initializeWithCapabilities: Frame = {
@@ -231,6 +251,27 @@ posixOnly('a shared session across servers', () => {
 
     expect(await whoami(client, 3)).toBe('second');
     expect(started).toBe(2);
+  });
+
+  it('relays no question of a server the session left for the next one, which the client could not answer there', async () => {
+    const asking = configOf('first', '1.0.0', { apps: [askingApp()], elicitation: { enabled: true } });
+    const first = await serve('unix', asking);
+    const { client } = attach('unix', { serves: configOf('second') });
+    const withElicitation = { ...initialize, params: { ...initialize.params, capabilities: { elicitation: {} } } };
+    expect((await client.request(withElicitation)).result).toBeDefined();
+    client.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    const started = new Promise<void>((resolve) => (askLater.started = resolve));
+    client.send(callTool(2, 'ask_later'));
+    await started;
+
+    const closed = first.close();
+    servers.splice(servers.indexOf(first), 1);
+    expect(await whoami(client, 3)).toBe('second');
+    askLater.release();
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+
+    expect(client.received.filter(({ method }) => method === 'elicitation/create')).toEqual([]);
+    await closed;
   });
 
   it('attaches to a newer server, which a session of an older version never makes exit', async () => {

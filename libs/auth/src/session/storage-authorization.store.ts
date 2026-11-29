@@ -28,9 +28,9 @@ import {
   generateAuthorizationCode,
   generateRefreshTokenValue,
   isRedeemableCode,
-  isReusedRefreshToken,
   isRotatableRefreshToken,
   refreshTokenRedeemedError,
+  reusedRefreshTokenFamily,
   REVOKED_FAMILY_TTL_SECONDS,
   type AuthorizationCodeRecord,
   type AuthorizationRowType,
@@ -168,18 +168,23 @@ export class StorageAuthorizationStore implements AuthorizationStore {
     await this.base.set(this.familyKey(familyId), 'revoked', { ttlSeconds: REVOKED_FAMILY_TTL_SECONDS });
   }
 
-  async revokeReusedRefreshToken(token: string, presentedAt: number): Promise<void> {
-    const record = await this.read<RefreshTokenRecord>('refresh', token);
-    if (record && isReusedRefreshToken(record, presentedAt)) await this.revokeRefreshTokenFamily(record.familyId);
+  async revokeReusedRefreshToken(token: string): Promise<void> {
+    const familyId = reusedRefreshTokenFamily(await this.read<RefreshTokenRecord>('refresh', token), token);
+    if (familyId) await this.revokeRefreshTokenFamily(familyId);
   }
 
   async rotateRefreshToken(oldToken: string, newRecord: RefreshTokenRecord): Promise<void> {
+    // The family is checked before the token is spent, so a lookup that fails leaves the token to try again
+    const current = await this.read<RefreshTokenRecord>('refresh', oldToken);
+    if (!isRotatableRefreshToken(current) || (await this.isFamilyRevoked(current.familyId))) {
+      throw refreshTokenRedeemedError();
+    }
     const claimed = await this.claim<RefreshTokenRecord>('refresh', oldToken, isRotatableRefreshToken, (record) => ({
       ...record,
       revoked: true,
       rotatedAt: Date.now(),
     }));
-    if (!claimed || (await this.isFamilyRevoked(claimed.familyId))) throw refreshTokenRedeemedError();
+    if (!claimed || (await this.isFamilySeenRevoked(claimed.familyId))) throw refreshTokenRedeemedError();
     newRecord.familyId = claimed.familyId ?? newRecord.familyId;
     await this.storeRefreshToken(newRecord);
   }
@@ -222,6 +227,15 @@ export class StorageAuthorizationStore implements AuthorizationStore {
 
   private async isFamilyRevoked(familyId: string | undefined): Promise<boolean> {
     return familyId !== undefined && (await this.base.get(this.familyKey(familyId))) !== null;
+  }
+
+  /** Once the token is spent, a failed lookup counts as no revocation: the successor is in the family anyway. */
+  private async isFamilySeenRevoked(familyId: string | undefined): Promise<boolean> {
+    try {
+      return await this.isFamilyRevoked(familyId);
+    } catch {
+      return false;
+    }
   }
 
   /**

@@ -259,8 +259,9 @@ export interface TransportSseOptions {
  */
 export interface TransportSessionsOptions {
   /**
-   * Milliseconds after its last request a session without an open stream is released. `0` or `false` keeps it until
-   * the client deletes it. At most 2147483647 (about 24.8 days).
+   * Milliseconds after its last request, or the close of its last stream, a session without an open stream is
+   * released. `0` or `false` turns idle release off; `maxSessions` and a public-mode `sessionTtl` still release a
+   * session. At most 2147483647 (about 24.8 days).
    * @default 1800000 (30 minutes)
    */
   idleTimeoutMs?: number | false;

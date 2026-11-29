@@ -97,7 +97,10 @@ function positiveOrNone(value: number | false | undefined, fallback: number): nu
 
 interface SessionLife {
   key: TransportKey;
+  /** The last request of the session, or the last look that found its streams closed after they were open. */
   lastActiveAt: number;
+  /** Whether the last look over the session found a request or stream of it open. */
+  streamsOpen?: boolean;
   /** When the session's id stops resuming it, in epoch milliseconds. */
   expiresAt?: number;
 }
@@ -247,6 +250,8 @@ export class TransportService {
   private readonly maxSessions: number | undefined;
   private sessionSweepTimer: ReturnType<typeof setInterval> | undefined;
   private lastSessionSweepAt = 0;
+  /** New sessions that passed the capacity check and are being created, not yet in `sessionLives`. */
+  private reservedSessionPlaces = 0;
 
   /** Sessions this node is recreating from the store, with how many recreations are in flight. */
   private readonly recreatingSessions = new Map<string, number>();
@@ -1067,27 +1072,38 @@ export class TransportService {
     const sessionStore = this.sessionStore;
     const defaultTtlMs = this.getDefaultTtlMs();
 
-    // Create new transport
-    const transporter = await this.newLocalTransporter(key, res, () =>
-      this.onSessionTransportDisposed(key, sessionId, sessionStore),
-    );
+    // Create new transport, within the same session limit as a new session
+    const releasePlace = key.type === 'streamable-http' ? await this.reserveSessionPlace() : undefined;
+    let transporter: LocalTransporter;
+    try {
+      transporter = await this.newLocalTransporter(key, res, () =>
+        this.onSessionTransportDisposed(key, sessionId, sessionStore),
+      );
 
-    await transporter.ready();
+      await transporter.ready();
 
-    // A DELETE ended the session meanwhile, or after its record was read: close what was recreated instead of restoring it
-    if (this.endedWhileRecreating.has(sessionId) || !(await this.mayRestore(sessionId))) {
-      await transporter.destroy();
-      throw new InvalidTransportSessionError('Invalid session: it was ended while this node was recreating it.');
+      // A DELETE ended the session meanwhile or during the store read: checked after it, with no await before insertLocal
+      const restorable = await this.mayRestore(sessionId);
+      if (
+        !restorable ||
+        this.endedWhileRecreating.has(sessionId) ||
+        this.scope.notifications.isSessionTerminated(sessionId)
+      ) {
+        await transporter.destroy();
+        throw new InvalidTransportSessionError('Invalid session: it was ended while this node was recreating it.');
+      }
+
+      // Mark the transport as initialized since we're recreating from an initialized session
+      // This sets the MCP SDK's _initialized flag so subsequent requests are not rejected
+      // For backwards compatibility, treat missing 'initialized' field as true (old sessions were initialized)
+      if (storedSession.initialized !== false) {
+        transporter.markAsInitialized();
+      }
+
+      this.insertLocal(key, transporter);
+    } finally {
+      releasePlace?.();
     }
-
-    // Mark the transport as initialized since we're recreating from an initialized session
-    // This sets the MCP SDK's _initialized flag so subsequent requests are not rejected
-    // For backwards compatibility, treat missing 'initialized' field as true (old sessions were initialized)
-    if (storedSession.initialized !== false) {
-      transporter.markAsInitialized();
-    }
-
-    this.insertLocal(key, transporter);
     if (sessionStore) this.storedLocalSessions.add(sessionId);
 
     // Restore client capabilities from stored session so that
@@ -1168,18 +1184,20 @@ export class TransportService {
     const existing = this.lookupLocal(key);
     if (existing) return existing;
 
-    if (type === 'streamable-http') await this.makeRoomForSession();
-
     const sessionStore = this.sessionStore;
     const defaultTtlMs = this.getDefaultTtlMs();
 
-    const transporter = await this.newLocalTransporter(key, res, () =>
-      this.onSessionTransportDisposed(key, sessionId, sessionStore),
-    );
-
-    await transporter.ready();
-
-    this.insertLocal(key, transporter);
+    const releasePlace = type === 'streamable-http' ? await this.reserveSessionPlace() : undefined;
+    let transporter: LocalTransporter;
+    try {
+      transporter = await this.newLocalTransporter(key, res, () =>
+        this.onSessionTransportDisposed(key, sessionId, sessionStore),
+      );
+      await transporter.ready();
+      this.insertLocal(key, transporter);
+    } finally {
+      releasePlace?.();
+    }
 
     // Persist session to Redis (streamable-http and sse)
     if (sessionStore && (type === 'streamable-http' || type === 'sse')) {
@@ -1513,12 +1531,14 @@ export class TransportService {
    */
   setSessionExpiry(type: TransportType, token: string, sessionId: string, expiresAt: number): void {
     const life = this.sessionLives.get(this.sessionLifeKey(this.keyOf(type, token, sessionId)));
-    if (life) life.expiresAt = expiresAt;
+    if (!life) return;
+    life.expiresAt = expiresAt;
+    this.ensureSessionSweep();
   }
 
   /**
    * Release every session whose id expired, or that had no request and no open stream for
-   * `transport.sessions.idleTimeoutMs`. Returns how many it released.
+   * `transport.sessions.idleTimeoutMs` since its last request or the close of its streams. Returns how many it released.
    */
   async releaseStaleSessions(now = Date.now()): Promise<number> {
     this.lastSessionSweepAt = now;
@@ -1529,11 +1549,12 @@ export class TransportService {
         this.sessionLives.delete(lifeKey);
         continue;
       }
+      const streamsOpen = transporter.hasOpenStreams !== false;
+      if (life.streamsOpen && !streamsOpen) life.lastActiveAt = now;
+      life.streamsOpen = streamsOpen;
       const expired = life.expiresAt !== undefined && life.expiresAt <= now;
       const idle =
-        this.sessionIdleTimeoutMs !== undefined &&
-        now - life.lastActiveAt >= this.sessionIdleTimeoutMs &&
-        transporter.hasOpenStreams === false;
+        this.sessionIdleTimeoutMs !== undefined && !streamsOpen && now - life.lastActiveAt >= this.sessionIdleTimeoutMs;
       if (expired || idle) stale.push(life.key);
     }
     await Promise.all(stale.map((key) => this.releaseSession(key)));
@@ -1556,24 +1577,46 @@ export class TransportService {
     }
   }
 
-  /** Before a new session: release stale ones, and the one unused the longest when the server is full. */
-  private async makeRoomForSession(): Promise<void> {
+  /** Make room for a new or restored session and hold its place until the returned function gives it back. */
+  private async reserveSessionPlace(): Promise<() => void> {
+    // No await before the place is held, so concurrent creations stay within maxSessions
     const now = Date.now();
-    const full = this.maxSessions !== undefined && this.sessionLives.size >= this.maxSessions;
-    if (full || now - this.lastSessionSweepAt >= SESSION_SWEEP_INTERVAL_MS) await this.releaseStaleSessions(now);
-    if (this.maxSessions === undefined || this.sessionLives.size < this.maxSessions) return;
-
-    let oldest: SessionLife | undefined;
-    for (const life of this.sessionLives.values()) {
-      if (this.lookupLocal(life.key)?.hasOpenStreams !== false) continue;
-      if (!oldest || life.lastActiveAt < oldest.lastActiveAt) oldest = life;
+    const occupied = () => this.sessionLives.size + this.reservedSessionPlaces;
+    const releases: Promise<unknown>[] = [];
+    const full = this.maxSessions !== undefined && occupied() >= this.maxSessions;
+    if (full || now - this.lastSessionSweepAt >= SESSION_SWEEP_INTERVAL_MS)
+      releases.push(this.releaseStaleSessions(now));
+    if (this.maxSessions !== undefined && occupied() >= this.maxSessions) {
+      let oldest: SessionLife | undefined;
+      for (const life of this.sessionLives.values()) {
+        if (this.lookupLocal(life.key)?.hasOpenStreams !== false) continue;
+        if (!oldest || life.lastActiveAt < oldest.lastActiveAt) oldest = life;
+      }
+      if (!oldest) {
+        await Promise.all(releases);
+        throw new SessionLimitReachedError(this.maxSessions);
+      }
+      this.scope.logger.info('[TransportService] Releasing the session unused the longest to open a new one', {
+        sessionId: oldest.key.sessionId.slice(0, 20),
+        maxSessions: this.maxSessions,
+      });
+      releases.push(this.releaseSession(oldest.key));
     }
-    if (!oldest) throw new SessionLimitReachedError(this.maxSessions);
-    this.scope.logger.info('[TransportService] Releasing the session unused the longest to open a new one', {
-      sessionId: oldest.key.sessionId.slice(0, 20),
-      maxSessions: this.maxSessions,
-    });
-    await this.releaseSession(oldest.key);
+
+    this.reservedSessionPlaces += 1;
+    let held = true;
+    const releasePlace = () => {
+      if (!held) return;
+      held = false;
+      this.reservedSessionPlaces -= 1;
+    };
+    try {
+      await Promise.all(releases);
+    } catch (error) {
+      releasePlace();
+      throw error;
+    }
+    return releasePlace;
   }
 
   private trackSession(key: TransportKey): void {
@@ -1582,14 +1625,18 @@ export class TransportService {
       key: { type, tokenHash, sessionId, token: '' },
       lastActiveAt: Date.now(),
     });
-    if (!this.sessionSweepTimer && this.sessionIdleTimeoutMs !== undefined && !this.destroyed) {
-      const period = Math.min(
-        MAX_SESSION_SWEEP_PERIOD_MS,
-        Math.max(SESSION_SWEEP_INTERVAL_MS, this.sessionIdleTimeoutMs / 2),
-      );
-      this.sessionSweepTimer = setInterval(() => void this.releaseStaleSessions().catch(() => undefined), period);
-      this.sessionSweepTimer.unref?.();
-    }
+    if (this.sessionIdleTimeoutMs !== undefined) this.ensureSessionSweep();
+  }
+
+  /** Look over the sessions periodically: for idle ones, and for an expiry set while idle release is off. */
+  private ensureSessionSweep(): void {
+    if (this.sessionSweepTimer || this.destroyed) return;
+    const period =
+      this.sessionIdleTimeoutMs === undefined
+        ? MAX_SESSION_SWEEP_PERIOD_MS
+        : Math.min(MAX_SESSION_SWEEP_PERIOD_MS, Math.max(SESSION_SWEEP_INTERVAL_MS, this.sessionIdleTimeoutMs / 2));
+    this.sessionSweepTimer = setInterval(() => void this.releaseStaleSessions().catch(() => undefined), period);
+    this.sessionSweepTimer.unref?.();
   }
 
   private touchSession(key: TransportKey): void {

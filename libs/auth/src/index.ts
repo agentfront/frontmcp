@@ -112,6 +112,9 @@ export {
   isGrantRedeemedError,
   generateAuthorizationCode,
   generateRefreshTokenValue,
+  familyOfRefreshToken,
+  refreshTokenFamilyOfCode,
+  reusedRefreshTokenFamily,
   buildCodeRecord,
   buildPendingRecord,
   buildRefreshTokenRecord,
@@ -163,6 +166,7 @@ export {
   TinyTtlCache,
   // Who a token speaks for: a person, a machine or no one (#1363)
   detectPrincipal,
+  detectPrincipalForMode,
   isAuthPrincipal,
   resolvePrincipal,
   // Transport Session

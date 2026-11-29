@@ -59,8 +59,8 @@ const defaultStore = memoryTokenStore();
 interface TokenLane {
   /** The last operation queued; the next starts once it settles. */
   tail: Promise<unknown>;
-  /** A read, with its refresh, that callers share until a sign-in or sign-out is queued behind it. */
-  reading?: Promise<NativeTokenSet | undefined>;
+  /** By issuer and client, a read with its refresh that their callers share until a sign-in or sign-out is queued. */
+  readings: Map<string, Promise<NativeTokenSet | undefined>>;
   /** Refreshed tokens the store could not save: the server has spent the refresh token they replace. */
   unsaved?: NativeTokenSet;
 }
@@ -71,7 +71,7 @@ function laneOf(store: NativeTokenStore, key: string): TokenLane {
   let byKey = lanes.get(store);
   if (!byKey) lanes.set(store, (byKey = new Map()));
   let lane = byKey.get(key);
-  if (!lane) byKey.set(key, (lane = { tail: Promise.resolve() }));
+  if (!lane) byKey.set(key, (lane = { tail: Promise.resolve(), readings: new Map() }));
   return lane;
 }
 
@@ -85,7 +85,7 @@ function enqueue<T>(lane: TokenLane, operation: () => Promise<T>): Promise<T> {
 function replaceTokens(store: NativeTokenStore, key: string, tokens: NativeTokenSet | undefined): Promise<void> {
   const lane = laneOf(store, key);
   // A read from before this one must not answer for a caller that comes after it.
-  lane.reading = undefined;
+  lane.readings.clear();
   return enqueue(lane, async () => {
     if (tokens) await store.set(key, tokens);
     else await store.delete(key);
@@ -155,20 +155,22 @@ export async function signInNative(options: NativeSignInOptions): Promise<Native
  * token, the access token is returned until it expires. `undefined` when there are none, when they expired and cannot
  * be refreshed, or when the server refused the refresh token, which is then dropped: the app has to sign in again.
  * Kept tokens of another issuer or client than `options` names count as none, and a refresh goes only to a token
- * endpoint on the issuer's origin or the one its metadata names. Callers at the same time share one read and refresh,
- * which waits for a sign-in or sign-out queued before it.
+ * endpoint on the issuer's origin or the one its metadata names. Callers of one issuer and client at the same time
+ * share one read and refresh, which waits for a sign-in or sign-out queued before it.
  */
 export function getNativeTokens(options: NativeTokenOptions): Promise<NativeTokenSet | undefined> {
   const store = storeOf(options);
   const key = storeKeyOf(options);
   const lane = laneOf(store, key);
-  if (lane.reading) return lane.reading;
+  const owner = `${normalizeIssuer(options.issuer)} ${options.clientId}`;
+  const shared = lane.readings.get(owner);
+  if (shared) return shared;
   const reading: Promise<NativeTokenSet | undefined> = enqueue(lane, () =>
     currentTokens(options, store, key, lane),
   ).finally(() => {
-    if (lane.reading === reading) lane.reading = undefined;
+    if (lane.readings.get(owner) === reading) lane.readings.delete(owner);
   });
-  lane.reading = reading;
+  lane.readings.set(owner, reading);
   return reading;
 }
 

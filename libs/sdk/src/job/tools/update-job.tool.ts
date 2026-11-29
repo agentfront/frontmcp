@@ -62,6 +62,10 @@ export default class UpdateJobTool extends ToolContext {
     if (!(await mayChangeRuntimeEntry(this.scope, entry, 'update', this.authInfo))) {
       return this.fail(new JobNotAuthorizedError(input.name));
     }
+    // The checks above await, so the entry they admitted must still be the registered one
+    if (jobRegistry.findByName(input.name) !== job) {
+      return this.fail(new JobNotAuthorizedError(input.name));
+    }
     const { description, inputSchema, outputSchema, tags } = input;
     jobRegistry.registerDynamic({
       ...record,

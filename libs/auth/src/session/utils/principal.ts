@@ -16,7 +16,7 @@ export interface AuthPrincipal {
   readonly sub: string;
   /** The OAuth client the token was issued to: `client_id`, else `azp`, else `cid`. */
   readonly clientId?: string;
-  /** When the person signed in, in epoch seconds: the token's `auth_time`, unless it is later than the token's `iat`. */
+  /** When the person signed in, in epoch seconds: the token's `auth_time`, unless over 60 seconds after its `iat`. */
   readonly authTime?: number;
   /** How the token was obtained, when it says (`client_credentials` from Auth0's `gty`). */
   readonly grantType?: string;
@@ -101,7 +101,7 @@ export function tokenSubject(claims: Readonly<Record<string, unknown>>): string 
   return client !== undefined && clientOwn ? client : '';
 }
 
-/** When the person signed in: the token's `auth_time`, unless it is later than its `iat` (without one, than now). */
+/** When the person signed in: the token's `auth_time`, unless over 60 seconds after its `iat` (without one, now). */
 function authTimeOf(claims: Readonly<Record<string, unknown>>): number | undefined {
   const authTime = numberClaim(claims, 'auth_time');
   const latest = (numberClaim(claims, 'iat') ?? Date.now() / 1000) + AUTH_TIME_SKEW_SECONDS;
@@ -143,6 +143,12 @@ export function detectPrincipal(claims: Readonly<Record<string, unknown>>): Auth
   const subjectIsClient = ['client_id', 'azp', 'cid', 'appid'].some((key) => stringClaim(claims, key) === sub);
   const machine = namesClientToken(claims) || subjectIsClient;
   return { kind: machine ? 'machine' : 'person', ...details };
+}
+
+/** The principal of a caller the server's `mode` admitted: {@link detectPrincipal}'s, but a static key names a machine. */
+export function detectPrincipalForMode(claims: Readonly<Record<string, unknown>>, mode: string): AuthPrincipal {
+  const detected = detectPrincipal(claims);
+  return mode === 'static' ? { ...detected, kind: 'machine' } : detected;
 }
 
 /**

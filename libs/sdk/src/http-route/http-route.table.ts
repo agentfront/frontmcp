@@ -30,7 +30,7 @@ import type { Scope } from '../scope/scope.instance';
 import { assertNotReserved, computeReservedPaths } from '../server/custom-routes.helper';
 import { workflowWebhookRoutes, type WorkflowWebhookRoute } from '../workflow/trigger/workflow-webhook.routes';
 import { openPeopleSessionStore, peopleStoreBackend } from './people-session-store';
-import { PEOPLE_SIGN_IN_ROUTES } from './people-sign-in.routes';
+import { PEOPLE_SIGN_IN_ROUTES, peopleLogoutRoute } from './people-sign-in.routes';
 import type { SseRouteStream } from './sse-route.stream';
 
 export interface HttpRouteEntry {
@@ -216,7 +216,11 @@ export async function attachHttpRoutes(
 
   const people =
     peopleOption === undefined ? undefined : await peopleAuthFor(scope, server, peopleOption, stores.sqlite);
-  const builtInRoutes = [...PEOPLE_SIGN_IN_ROUTES, ...(questions ? questionInboxRoutes(questions.store) : [])];
+  const builtInRoutes = [
+    ...PEOPLE_SIGN_IN_ROUTES,
+    ...(people ? [peopleLogoutRoute(people.options.cookiePath ?? '/')] : []),
+    ...(questions ? questionInboxRoutes(questions.store) : []),
+  ];
   const builtIn = people ? builtInRoutes.map((target) => ({ target, providers: scope.providers })) : [];
   const reserved = computeReservedPaths(scope.entryPath, scope.routeBase, servedHealthPaths(scope.metadata.health));
   const mcpPath = scope.fullPath || '/';

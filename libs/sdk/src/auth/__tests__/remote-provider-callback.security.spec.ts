@@ -98,10 +98,14 @@ afterEach(() => {
   idTokenForNextExchange = undefined;
 });
 
-async function remoteServer(providerJwks: { keys: JWK[] }): Promise<{ server: TestFetchServer; scope: Scope }> {
+async function remoteServer(
+  providerJwks: { keys: JWK[] },
+  http?: { entryPath: string },
+): Promise<{ server: TestFetchServer; scope: Scope }> {
   const server = await createTestFetchServer({
     info: { name: 'remote-desk', version: '1.0.0' },
     apps: [DeskApp],
+    ...(http ? { http } : {}),
     auth: {
       mode: 'remote',
       provider: IDP,
@@ -236,6 +240,16 @@ describe("the provider's identity is checked (#271)", () => {
     );
 
     expect(await subjectFromCallback(server, clientId, callback)).toBe('auth0|nour');
+  });
+
+  it('posts the client approval to the path the provider callback is served on, under an entry path', async () => {
+    const key = await idpKey('idp-1');
+    const { server, scope } = await remoteServer({ keys: [key.jwk] }, { entryPath: '/mcp' });
+    const { clientId, providerState } = await startSignIn(server);
+
+    const approval = await runProviderCallback(scope, 'idp', { code: 'idp-code', state: providerState }, HOST);
+
+    expect(await subjectFromCallback(server, clientId, approval)).toBe('auth0|nour');
   });
 
   it('does not take the identity from an id_token signed by a key the provider does not publish', async () => {

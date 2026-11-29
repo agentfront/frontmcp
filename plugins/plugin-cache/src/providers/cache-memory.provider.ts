@@ -26,13 +26,17 @@ export const DEFAULT_MEMORY_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 
 const MAX_TIMEOUT_MS = 2 ** 31 - 1; // ~24.8 days (Node setTimeout limit)
 
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
 function utf8Length(text: string): number {
   let bytes = 0;
   for (let index = 0; index < text.length; index += 1) {
     const code = text.charCodeAt(index);
     if (code < 0x80) bytes += 1;
     else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+    else if (code >= 0xd800 && code <= 0xdbff && isLowSurrogate(text.charCodeAt(index + 1))) {
       bytes += 4;
       index += 1;
     } else bytes += 3;
@@ -77,6 +81,8 @@ export default class CacheMemoryProvider implements CacheStoreInterface {
 
     // drop any previous entry (and its timeout) on this key
     this.remove(key);
+    // `undefined`, a function or a symbol has no JSON form, and reads back as a miss
+    if (strValue === undefined) return;
 
     const entry: Entry = { value: strValue, bytes: utf8Length(key) + utf8Length(strValue) };
     if (this.maxBytes > 0 && entry.bytes > this.maxBytes) return;

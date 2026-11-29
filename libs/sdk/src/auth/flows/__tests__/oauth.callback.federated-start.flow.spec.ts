@@ -52,7 +52,7 @@ function scopeWith(auth: Record<string, unknown>, configured: string[]) {
   return { scope, createAuthorizationCode };
 }
 
-async function runPicker(scope: any, providerIds: string[], selected: string[]) {
+async function runPicker(scope: any, providerIds: string[], selected: string[] | undefined, stored?: string[]) {
   const store = scope.auth.authorizationStore;
   const pending = store.createPendingRecord({
     clientId: 'local-client',
@@ -60,13 +60,18 @@ async function runPicker(scope: any, providerIds: string[], selected: string[]) 
     scopes: ['openid'],
     pkce: generatePkceChallenge('a'.repeat(64)),
     state: 'xyz',
-    federatedLogin: { providerIds, selectedProviderIds: undefined, skippedProviderIds: undefined },
+    federatedLogin: { providerIds, selectedProviderIds: stored, skippedProviderIds: undefined },
   });
   await store.storePendingAuthorization(bindSignin(pending, pending.id));
   const input = createMockHttpRequest({
     method: 'GET',
     path: '/oauth/callback',
-    query: { pending_auth_id: pending.id, federated: 'true', email: 'user@example.com', providers: selected } as any,
+    query: {
+      pending_auth_id: pending.id,
+      federated: 'true',
+      email: 'user@example.com',
+      ...(selected ? { providers: selected } : {}),
+    } as any,
     headers: { cookie: signinCookie(pending.id) },
   });
   const flow = new OauthCallbackFlow(createCallbackMetadata(), input as any, scope, jest.fn(), new Map());
@@ -114,5 +119,23 @@ describe('OAuth Callback Flow — starting the provider chain', () => {
     expect(output).toBeUndefined();
     expect(state.isFederated).toBe(false);
     expect(createAuthorizationCode).toHaveBeenCalledTimes(1);
+  });
+
+  it('signs in once to each provider of a kept selection that names one twice', async () => {
+    const { scope, createAuthorizationCode } = scopeWith(declaredProviders, ['github', 'slack']);
+    const sessionStore = scope.auth.federatedSessionStore;
+    const storeSession = sessionStore.store.bind(sessionStore);
+    const queues: string[][] = [];
+    jest.spyOn(sessionStore, 'store').mockImplementation(async (session: any) => {
+      queues.push([...session.providerQueue]);
+      return storeSession(session);
+    });
+
+    const { output, state } = await runPicker(scope, ['github', 'slack'], undefined, ['github', 'github', 'slack']);
+
+    expect(output?.location).toBe('https://github.idp.example/authorize');
+    expect(state.selectedProviders).toEqual(['github', 'slack']);
+    expect(queues).toEqual([['github', 'slack']]);
+    expect(createAuthorizationCode).not.toHaveBeenCalled();
   });
 });

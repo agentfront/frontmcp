@@ -30,6 +30,7 @@ import {
   buildUnauthorizedHeader,
   deriveTypedUser,
   detectPrincipal,
+  detectPrincipalForMode,
   encryptJson,
   extractBearerToken,
   isAuthPrincipal,
@@ -231,9 +232,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
   private createAnonymousSession(options: AnonymousSessionOptions): void {
     const { authMode, subject, sessionIdHeader, sessionTtlSeconds } = options;
     this.logger.verbose('createAnonymousSession', { authMode, hasExistingSession: !!sessionIdHeader });
-    // A static key names a client, never a person who signed in
-    const sessionPrincipal = (user: Record<string, unknown>): AuthPrincipal =>
-      authMode === 'static' ? { ...detectPrincipal(user), kind: 'machine' } : detectPrincipal(user);
+    const sessionPrincipal = (user: Record<string, unknown>): AuthPrincipal => detectPrincipalForMode(user, authMode);
 
     // A sessionless request (MCP 2026-07-28) has no session to resume or to start: the caller is
     // identified for this request only, and nothing is encrypted for it (#629).

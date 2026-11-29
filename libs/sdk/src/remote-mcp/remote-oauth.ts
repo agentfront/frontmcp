@@ -119,14 +119,14 @@ export class RemoteOAuthTokenSource {
       );
     }
     const issuer = new URL(configuredIssuer ?? named);
-    const expectedIssuer = configuredIssuer ?? namedByRemote;
+    const expectedIssuer = configuredIssuer ?? named;
     const serverMetadata = await firstJson(
       [
         ...wellKnownUrls(issuer, 'oauth-authorization-server'),
         ...wellKnownUrls(issuer, 'openid-configuration'),
         new URL(`${issuer.href.replace(/\/$/, '')}/.well-known/openid-configuration`),
       ],
-      (metadata) => expectedIssuer === undefined || isSameUrl(metadata['issuer'], expectedIssuer),
+      (metadata) => isSameUrl(metadata['issuer'], expectedIssuer),
     );
     const tokenUrl = serverMetadata?.['token_endpoint'];
     if (typeof tokenUrl !== 'string') {
@@ -194,7 +194,11 @@ async function firstJson(
 ): Promise<Record<string, unknown> | undefined> {
   for (const url of urls) {
     const response = await fetchWithinOrigin(url, { headers: { accept: 'application/json' } }).catch(() => undefined);
-    if (!response?.ok) continue;
+    if (!response) continue;
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      continue;
+    }
     const json: unknown = await response.json().catch(() => undefined);
     if (json && typeof json === 'object' && accept(json as Record<string, unknown>)) {
       return json as Record<string, unknown>;

@@ -64,6 +64,22 @@ describe('MCP Error Handling', () => {
       expect(error.omittedValidationErrors).toBe(41);
     });
 
+    it('counts the nested issues of a union that comes after the limit', () => {
+      const ordinary = Array.from({ length: 20 }, (_, index) => ({
+        path: ['tags', index],
+        message: 'Expected string',
+      }));
+      const branch = Array.from({ length: 30 }, (_, index) => ({ path: [index], message: 'Expected string' }));
+      const error = new InvalidInputError('Invalid tool input', [
+        ...ordinary,
+        { code: 'invalid_union', path: ['labels'], message: 'Invalid input', errors: [branch, branch] },
+      ]);
+
+      expect(error.validationErrors).toEqual(ordinary);
+      expect(error.omittedValidationErrors).toBe(61);
+      expect(error.getPublicMessage()).toContain('(61 more issues not shown)');
+    });
+
     it('bounds the length of the validation details in its message', () => {
       const error = new InvalidInputError('Invalid tool input', [{ path: ['note'], message: 'x'.repeat(100_000) }]);
 

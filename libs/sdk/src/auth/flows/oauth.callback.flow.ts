@@ -549,7 +549,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
       // The login page shown again after a refused authenticate() completes the selection kept then.
       selectedProviders ??= pendingAuth.federatedLogin.selectedProviderIds;
-      const selected = [...new Set(selectedProviders ?? [])];
+      if (selectedProviders) selectedProviders = [...new Set(selectedProviders)];
+      const selected = selectedProviders ?? [];
 
       // Refuse to mint a token until the minimum number of providers is linked.
       if (selected.length < minProviders) {

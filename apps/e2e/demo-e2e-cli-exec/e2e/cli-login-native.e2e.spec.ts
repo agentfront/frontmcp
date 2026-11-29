@@ -10,7 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { MockOAuthServer, TestTokenFactory } from '@frontmcp/testing';
-import { decryptAesGcm, mkdtemp, readFile, rm, sha256 } from '@frontmcp/utils';
+import { decryptAesGcm, mkdtemp, readFile, rm } from '@frontmcp/utils';
 
 import { createScratchProject, removeScratchProject } from './helpers/dev-cli';
 import { runCliBundleAsync, runFrontmcpCliAsync, type CliResult } from './helpers/exec-cli';
@@ -32,11 +32,11 @@ describeWithFileCredentials('login with cli.oauth.nativeSignIn', () => {
 
   const env = () => ({ HOME: homeDir, FRONTMCP_HOME: path.join(homeDir, '.frontmcp') });
 
-  /** The stored credential of the default session, decrypted as the generated file store does. */
+  /** The stored credential of the default session, decrypted with the random key the generated file store keeps. */
   async function storedCredential(): Promise<{ token: string; metadata: { nativeTokens: { refreshToken: string } } }> {
-    const file = path.join(homeDir, '.frontmcp', 'apps', APP_NAME, 'credentials', 'default.enc');
-    const sealed = Buffer.from(await readFile(file), 'base64');
-    const key = sha256(`${APP_NAME}:${os.hostname()}`);
+    const appDir = path.join(homeDir, '.frontmcp', 'apps', APP_NAME);
+    const sealed = Buffer.from(await readFile(path.join(appDir, 'credentials', 'default.enc')), 'base64');
+    const key = Buffer.from((await readFile(path.join(appDir, 'credential.key'))).trim(), 'base64');
     const plain = decryptAesGcm(key, sealed.subarray(28), sealed.subarray(0, 12), sealed.subarray(12, 28));
     return JSON.parse(new TextDecoder().decode(plain));
   }

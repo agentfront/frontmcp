@@ -169,6 +169,20 @@ describe('a function key', () => {
     expect(() => validateSharedServerOptions(input, 'linux', ENTRY)).toThrow(message);
   });
 
+  it('refuses on Windows an entry or a key file rooted without a drive, and takes it on Linux', () => {
+    const input = { key: () => 'a', rereadKey: { file: '/work/key' }, entries: { two: '/work/two.js' } };
+
+    expect(() => validateSharedServerOptions(input, 'win32', ENTRY)).toThrow(
+      'rereadKey.file: rereadKey.file must be an absolute path, not one relative to the folder the MCP client starts ' +
+        'the session in, nor to its drive; entries.two: entries must map keys to absolute paths',
+    );
+    expect(
+      validateSharedServerOptions({ key: () => 'a', entries: { two: '/work/two.js' } }, 'linux', ENTRY).entries,
+    ).toEqual({
+      two: path.resolve('/work/two.js'),
+    });
+  });
+
   it('is not resolved by parseSharedServerOptions, which takes a string key', () => {
     expect(() => parseSharedServerOptions({ key: () => 'a' }, 'linux', ENTRY)).toThrow(
       'key: a function key is read when the session starts',

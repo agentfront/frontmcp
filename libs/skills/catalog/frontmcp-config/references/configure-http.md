@@ -575,7 +575,8 @@ http: {
 ```
 
 The sign-in routes are `POST /_frontmcp/people/code` (with `Authorization: Bearer <token>`),
-`GET`/`POST /_frontmcp/people/login`, and `POST /_frontmcp/people/logout`, which signs the person out. An invalid
+`GET`/`POST /_frontmcp/people/login`, and `POST /_frontmcp/people/logout`, which signs the person out (under the
+`cookiePath` when one is set, such as `/app/_frontmcp/people/logout`, so the browser sends it the cookie). An invalid
 `http.auth.people` fails startup with `InvalidPeopleAuthOptionsError`.
 The token is printed only while stderr is a terminal (`startupToken: 'stderr'` prints it anyway, `'off'` never); tools
 make codes with `this.get(LoopbackTokenAuth).createCode()` either way.
@@ -710,8 +711,9 @@ http: {
   `allow-forms` or `allow-popups` there, never `allow-same-origin`). A report-only `csp` is sent beside the default.
   `csp: false` sends no policy, as up to 1.13. In the sandbox a module script or a font the page loads is a CORS
   request from an opaque origin (`Origin: null`): list `Access-Control-Allow-Origin` in `headers` if a page needs them.
-- An `allowedHosts` hostname the MCP listener answers to as well (its `allowedHosts`, or the loopback names on a
-  loopback bind) logs `http.userContent.allowedHosts names <host>, which the MCP listener answers to as well` at
+- An `allowedHosts` hostname the MCP listener answers to as well (its `allowedHosts`, the loopback names on a
+  loopback bind, or any name when it checks no `Host`: `dnsRebindingProtection.enabled: false`, or a routable bind
+  without `allowedHosts`) logs `http.userContent.allowedHosts names <host>, which the MCP listener answers to as well` at
   startup, since the two share cookies whatever their ports.
 - It starts with the server (`bootstrap()`, `runUnixSocket()`, the `@FrontMcp` decorator on Node) right after the MCP
   listener, and graceful shutdown closes both. A content listener that cannot start (port in use, `root` missing,

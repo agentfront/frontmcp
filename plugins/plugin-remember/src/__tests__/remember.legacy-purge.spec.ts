@@ -347,6 +347,45 @@ describe('legacy remember purge', () => {
       expect(store.data.has('remember:session:session-abc:theme')).toBe(true);
     });
 
+    it('does not record a sweep that left an entry it could not delete, so a later start removes it', async () => {
+      seedLegacyEntries(store);
+      seedLayoutMarker(store, DEFAULT_DELAY_MS + 1);
+      const remove = store.delete.bind(store);
+      jest.spyOn(store, 'delete').mockImplementationOnce(async () => {
+        throw new Error('store down');
+      });
+
+      scheduleLegacyRememberPurge(store, 'remember:');
+      await jest.advanceTimersByTimeAsync(0);
+      expect(JSON.parse(store.data.get(MARKER_KEY) as string).purgedAt).toBeUndefined();
+      jest.spyOn(store, 'delete').mockImplementation(remove);
+
+      resetLegacyPurgeStateForTests(store);
+      scheduleLegacyRememberPurge(store, 'remember:');
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect([...store.data.keys()].sort()).toEqual([MARKER_KEY, 'remember:global:banner'].sort());
+      expect(JSON.parse(store.data.get(MARKER_KEY) as string).purgedAt).toEqual(expect.any(Number));
+    });
+
+    it('keeps the record of a finished sweep for the life of a store with a defaultTTL', async () => {
+      const ttls = new Map<string, number | undefined>();
+      const setValue = store.setValue.bind(store);
+      jest
+        .spyOn(store as RememberStoreInterface, 'setValue')
+        .mockImplementation(async (key: string, value: unknown, ttlSeconds?: number) => {
+          ttls.set(key, ttlSeconds);
+          return setValue(key, value);
+        });
+      seedLayoutMarker(store, DEFAULT_DELAY_MS + 1);
+
+      scheduleLegacyRememberPurge(store, 'remember:', { defaultTTL: 3_600 });
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(JSON.parse(store.data.get(MARKER_KEY) as string).purgedAt).toEqual(expect.any(Number));
+      expect(ttls.get(MARKER_KEY)).toBeGreaterThanOrEqual(100 * 365 * 24 * 60 * 60);
+    });
+
     it('arms at most once per store', async () => {
       seedLegacyEntries(store);
       const keysSpy = jest.spyOn(store, 'keys');

@@ -90,4 +90,76 @@ describe('LocalPrimaryAuth — authorization-code replay revocation', () => {
     const afterReplay = await auth.refreshAccessToken(issuedToken2, clientId);
     expect('error' in afterReplay && afterReplay.error).toBe('invalid_grant');
   });
+
+  async function codeFor(auth: LocalPrimaryAuth, clientId: string) {
+    const verifier = generateCodeVerifier();
+    const code = await auth.createAuthorizationCode({
+      clientId,
+      clientAuthMethod: 'none',
+      redirectUri: REDIRECT,
+      scopes: ['openid'],
+      codeChallenge: sha256Base64url(verifier),
+      userSub: 'user-1',
+    });
+    return { code, verifier };
+  }
+
+  it('ends the refresh token of an exchange a replay of its code overtook before the token was issued', async () => {
+    const auth = await makeAuth();
+    const store = (auth as unknown as { authorizationStore: { storeRefreshToken(record: unknown): Promise<void> } })
+      .authorizationStore;
+    const { code, verifier } = await codeFor(auth, 'client-race');
+    const storeRefreshToken = store.storeRefreshToken.bind(store);
+    let replay: unknown;
+    jest.spyOn(store, 'storeRefreshToken').mockImplementationOnce(async (record) => {
+      replay = await auth.exchangeCode(code, 'client-race', REDIRECT, verifier);
+      return storeRefreshToken(record);
+    });
+
+    const first = await auth.exchangeCode(code, 'client-race', REDIRECT, verifier);
+    if (!('refresh_token' in first) || !first.refresh_token) throw new Error('no refresh token');
+
+    expect(replay).toMatchObject({ error: 'invalid_grant' });
+    expect(await auth.refreshAccessToken(first.refresh_token, 'client-race')).toMatchObject({ error: 'invalid_grant' });
+  });
+
+  it('keeps the family usable for a refresh that read the token alongside the one that replaced it', async () => {
+    const auth = await makeAuth();
+    const { code, verifier } = await codeFor(auth, 'client-pair');
+    const first = await auth.exchangeCode(code, 'client-pair', REDIRECT, verifier);
+    if (!('refresh_token' in first) || !first.refresh_token) throw new Error('no refresh token');
+
+    const pair = await Promise.all([
+      auth.refreshAccessToken(first.refresh_token, 'client-pair'),
+      auth.refreshAccessToken(first.refresh_token, 'client-pair'),
+    ]);
+    const winner = pair.find((answer) => 'refresh_token' in answer) as { refresh_token: string };
+
+    expect(pair.filter((answer) => 'error' in answer)).toHaveLength(1);
+    expect(await auth.refreshAccessToken(winner.refresh_token, 'client-pair')).toHaveProperty('access_token');
+    expect(await auth.refreshAccessToken(first.refresh_token, 'client-pair')).toMatchObject({ error: 'invalid_grant' });
+  });
+
+  it('ends the family of a token presented after it was replaced, on an instance whose clock is behind', async () => {
+    const auth = await makeAuth();
+    const { code, verifier } = await codeFor(auth, 'client-clock');
+    const first = await auth.exchangeCode(code, 'client-clock', REDIRECT, verifier);
+    if (!('refresh_token' in first) || !first.refresh_token) throw new Error('no refresh token');
+    const replaced = await auth.refreshAccessToken(first.refresh_token, 'client-clock');
+    if (!('refresh_token' in replaced) || !replaced.refresh_token) throw new Error('no refresh token');
+
+    const now = Date.now();
+    jest.spyOn(Date, 'now').mockReturnValue(now - 60_000);
+    try {
+      expect(await auth.refreshAccessToken(first.refresh_token, 'client-clock')).toMatchObject({
+        error: 'invalid_grant',
+      });
+    } finally {
+      jest.restoreAllMocks();
+    }
+
+    expect(await auth.refreshAccessToken(replaced.refresh_token, 'client-clock')).toMatchObject({
+      error: 'invalid_grant',
+    });
+  });
 });

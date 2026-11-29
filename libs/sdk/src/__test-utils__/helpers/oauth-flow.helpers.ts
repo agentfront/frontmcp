@@ -14,6 +14,7 @@ import { createSigninBinding } from '@frontmcp/auth';
 import { MCP_20260728_META, PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
 
 import { type HttpOutput } from '../../common';
+import { oauthBasePath } from '../../flows/flow.http-path';
 import { type FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
 import { type WebFetchHandler } from '../../transport/web-fetch-handler';
@@ -264,6 +265,7 @@ export async function approveClient(
   expect(page.status).toBe(200);
   const html = await page.text();
   expect(html).toContain('Approve this app');
+  expect(/<form[^>]*action="([^"]*)"/.exec(html)?.[1]).toBe(`${oauthBasePath(scope)}/oauth/provider/_consent/callback`);
   const form = { csrf: inputValue(html, 'csrf') ?? '', consent_session: inputValue(html, 'consent_session') ?? '' };
   return runProviderCallback(scope, '_consent', {}, host, form, browser);
 }

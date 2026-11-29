@@ -95,6 +95,42 @@ describe('a shared local server that hosts a whole server', () => {
     expect(elsewhere.status).toBe(403);
   }, 240_000);
 
+  it('asks people to sign in again on the next shared server of the key, with sessions kept in a store', async () => {
+    const env = { SHARED_PAGES: '1', SHARED_PEOPLE_STORE: '1' };
+    const signedIn = async (session: StdioJsonRpcProcess): Promise<{ port: number; cookie: string }> => {
+      const { port } = shared.readRecord();
+      if (port === undefined) throw new Error('the record has no port');
+      const origin = `http://127.0.0.1:${port}`;
+      const { loginPath } = (await call(session, 3, 'sign_in_link')) as { loginPath: string };
+      const page = await request(port, 'GET', loginPath);
+      const code = /name="code" value="([^"]+)"/.exec(page.body)?.[1] ?? '';
+      const login = await request(
+        port,
+        'POST',
+        '/_frontmcp/people/login',
+        { origin, referer: `${origin}${loginPath}`, 'content-type': 'application/x-www-form-urlencoded' },
+        new URLSearchParams({ code }).toString(),
+      );
+      return { port, cookie: String(login.headers['set-cookie']?.[0] ?? '').split(';')[0] };
+    };
+    const firstSession = shared.start('http', env);
+    const firstServer = await serverPidOf(firstSession);
+    const first = await signedIn(firstSession);
+    expect((await request(first.port, 'GET', '/board', { cookie: first.cookie })).status).toBe(200);
+    await firstSession.stop();
+    process.kill(firstServer, 'SIGTERM');
+    await waitUntilAsync(async () => !running(firstServer), 'the first server to exit');
+
+    const nextSession = shared.start('http', env);
+    expect(await serverPidOf(nextSession)).not.toBe(firstServer);
+    const { port } = shared.readRecord();
+    if (port === undefined) throw new Error('the record has no port');
+
+    expect((await request(port, 'GET', '/board', { cookie: first.cookie })).status).toBe(401);
+    const again = await signedIn(nextSession);
+    expect((await request(port, 'GET', '/board', { cookie: again.cookie })).status).toBe(200);
+  }, 240_000);
+
   it.each(['unix', 'http'] as const)(
     'runs a detached job in a process of its own, which the server started (%s)',
     async (transport) => {

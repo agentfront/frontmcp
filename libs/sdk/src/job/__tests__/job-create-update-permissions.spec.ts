@@ -288,6 +288,78 @@ describe('create and update permission rules', () => {
         expect.objectContaining({ structuredContent: { success: true, workflowId: 'guarded-flow' } }),
       );
     });
+
+    it('changes nothing when the entry it checked is replaced while its rules are checked', async () => {
+      const { jobs } = entries();
+      const replacement = (script: string): JobDynamicRecord => ({
+        kind: JobKind.DYNAMIC,
+        provide: 'swapped-job',
+        metadata: { name: 'swapped-job', inputSchema: {}, outputSchema: {} },
+        script,
+        ownerSub: 'cleo',
+        registeredAt: Date.now(),
+      });
+      for (const tool of ['update_job', 'remove_job'] as const) {
+        let swapped = false;
+        jobs.registerDynamic({
+          ...replacement('return { v: 1 };'),
+          ownerSub: undefined,
+          metadata: {
+            name: 'swapped-job',
+            inputSchema: {},
+            outputSchema: {},
+            permissions: [
+              {
+                action: tool === 'update_job' ? 'update' : 'delete',
+                custom: async () => {
+                  if (!swapped) {
+                    swapped = true;
+                    jobs.removeDynamic('swapped-job');
+                    jobs.registerDynamic(replacement("return { owner: 'cleo' };"));
+                  }
+                  return true;
+                },
+              },
+            ],
+          },
+        });
+
+        const args =
+          tool === 'update_job' ? { name: 'swapped-job', script: 'return { v: 2 };' } : { name: 'swapped-job' };
+        await expect(server.callTool(tool, args, { authContext: member })).rejects.toThrow(
+          new JobNotAuthorizedError('swapped-job').message,
+        );
+        expect((jobs.findByName('swapped-job')?.record as JobDynamicRecord).script).toBe("return { owner: 'cleo' };");
+        jobs.removeDynamic('swapped-job');
+      }
+    });
+
+    it('keeps the first of two overlapping updates of a workflow and refuses the second', async () => {
+      const { workflows } = entries();
+      workflows.registerDynamic({
+        kind: WorkflowKind.DYNAMIC,
+        provide: 'overlapping-flow',
+        metadata: {
+          name: 'overlapping-flow',
+          description: 'Original',
+          steps,
+          permissions: [
+            {
+              action: 'update',
+              custom: async () => new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 5)),
+            },
+          ],
+        },
+        registeredAt: Date.now(),
+      });
+      const call = (args: Record<string, unknown>) =>
+        server.callTool('update_workflow', { name: 'overlapping-flow', ...args }, { authContext: member });
+
+      const results = await Promise.allSettled([call({ description: 'Renamed' }), call({ tags: ['nightly'] })]);
+
+      expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
+      expect(workflows.findByName('overlapping-flow')?.metadata.description).toBe('Renamed');
+    });
   });
 });
 

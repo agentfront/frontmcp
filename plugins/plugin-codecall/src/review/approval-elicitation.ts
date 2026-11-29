@@ -61,9 +61,9 @@ function argumentsTextOf(args: unknown): string | undefined {
   }
 }
 
-/** The top-level argument names the tool's input schema does not declare. */
+/** The top-level argument names the tool's input schema does not declare; a tool without one declares none. */
 function undeclaredArgumentsOf(args: unknown, inputSchema: Readonly<Record<string, unknown>> | null): string[] {
-  const properties = inputSchema?.['properties'];
+  const properties = inputSchema === null ? {} : inputSchema['properties'];
   if (typeof properties !== 'object' || properties === null) return [];
   if (typeof args !== 'object' || args === null || Array.isArray(args)) return [];
   const record = args as Record<string, unknown>;

@@ -346,7 +346,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     // Check if tool should be cached (via metadata or tools list)
     // Check both fullName (includes app owner) and name (just namespace:tool) for pattern matching
     const shouldCache = this.shouldCacheTool(tool.fullName, cache) || this.shouldCacheTool(tool.name, cache);
-    if (!shouldCache || typeof toolContext.input === 'undefined') {
+    if (!shouldCache || typeof toolContext.input === 'undefined' || toolContext.output === undefined) {
       return;
     }
 

@@ -18,8 +18,10 @@ const skillNamed = (name: string): SkillStub => ({
   getToolNames: () => [],
 });
 
+type ToolStub = { name: string; metadata: { enabled?: boolean } };
+
 /** A scope whose registry holds `catalog.skills`, with the skills HTTP cache on. */
-function scopeWith(catalog: { skills: SkillStub[] }, scopeId: string) {
+function scopeWith(catalog: { skills: SkillStub[]; tools?: ToolStub[] }, scopeId: string) {
   return {
     metadata: { id: scopeId, skillsConfig: { enabled: true, cache: { enabled: true } } },
     logger: { warn: jest.fn(), verbose: jest.fn(), info: jest.fn(), debug: jest.fn(), error: jest.fn() },
@@ -33,7 +35,7 @@ function scopeWith(catalog: { skills: SkillStub[] }, scopeId: string) {
         isComplete: true,
       }),
     },
-    tools: { getTools: () => [] },
+    tools: { getTools: () => catalog.tools ?? [] },
     runFlowForOutput: async (_flow: string, input: { skills: SkillStub[] }) => ({ skills: input.skills }),
   };
 }
@@ -79,5 +81,18 @@ describe('the cached /llm.txt and /llm_full.txt documents', () => {
 
     expect(second).toBe(first);
     expect(loadSkill).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes /llm_full.txt again once a tool is switched off, so its schema is not served from the earlier document', async () => {
+    const catalog = { skills: [skillNamed('public-skill')], tools: [{ name: 'report', metadata: {} } as ToolStub] };
+    const scope = scopeWith(catalog, 'scope-tool-off');
+    const loadSkill = jest.spyOn(scope.skills, 'loadSkill');
+
+    await bodyOf(LlmFullTxtFlow, scope);
+    catalog.tools = [{ name: 'report', metadata: { enabled: false } }];
+    await bodyOf(LlmFullTxtFlow, scope);
+    await bodyOf(LlmFullTxtFlow, scope);
+
+    expect(loadSkill).toHaveBeenCalledTimes(2);
   });
 });
