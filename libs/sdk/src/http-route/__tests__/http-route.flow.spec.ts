@@ -7,7 +7,7 @@ import 'reflect-metadata';
 import * as http from 'node:http';
 import type * as net from 'node:net';
 
-import { LoopbackTokenAuth } from '@frontmcp/auth';
+import { LoopbackTokenAuth, type PeopleAuthOption } from '@frontmcp/auth';
 
 import { createTestFetchServer, rpc20260728 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
@@ -710,10 +710,89 @@ describe('the session cookie over https', () => {
     expect(login.headers.get('set-cookie')).toMatch(/; HttpOnly; Secure; SameSite=Strict$/);
     await instance.shutdown();
   });
+
+  it('is Secure when an https page posts it through a proxy that ends TLS', async () => {
+    const { handler, instance } = await createTestFetchServer(CONFIG);
+    const { code } = (instance.getScopes()[0] as Scope).providers.get(LoopbackTokenAuth).createCode();
+
+    const login = await handler(
+      new Request('http://desk.example.com/_frontmcp/people/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://desk.example.com' },
+        body: JSON.stringify({ code }),
+      }),
+    );
+
+    expect(login.headers.get('set-cookie')).toContain('; Secure');
+    await instance.shutdown();
+  });
+
+  it('is Secure on every sign-in with cookieSecure, and not otherwise over plain http', async () => {
+    const signInOver = async (people: PeopleAuthOption) => {
+      const { handler, instance } = await createTestFetchServer({ ...CONFIG, http: { auth: { people } } });
+      const { code } = (instance.getScopes()[0] as Scope).providers.get(LoopbackTokenAuth).createCode();
+      const login = await handler(
+        new Request('http://127.0.0.1/_frontmcp/people/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code }),
+        }),
+      );
+      await instance.shutdown();
+      return login.headers.get('set-cookie') ?? '';
+    };
+
+    expect(await signInOver({ mode: 'loopback-token', store: false, cookieSecure: true })).toContain('; Secure');
+    expect(await signInOver({ mode: 'loopback-token', store: false })).not.toContain('Secure');
+  });
+});
+
+describe('signing out', () => {
+  it('ends the session of the cookie and clears the cookie', async () => {
+    const before = printed.length;
+    const harness = await startWebFetch(CONFIG);
+    const cookie = await signIn(harness, tokenPrintedAfter(before));
+    expect((await harness.send('/count', { headers: { Cookie: cookie } })).status).toBe(200);
+
+    const signedOut = await harness.send('/_frontmcp/people/logout', {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: harness.origin },
+    });
+
+    expect(signedOut.status).toBe(200);
+    expect(signedOut.headers.get('set-cookie')).toMatch(/^frontmcp_people=; Path=\/; Max-Age=0; HttpOnly/);
+    expect((await harness.send('/count', { headers: { Cookie: cookie } })).status).toBe(401);
+    await harness.instance.shutdown();
+  });
+
+  it('is refused from a page of another site', async () => {
+    const before = printed.length;
+    const harness = await startWebFetch(CONFIG);
+    const cookie = await signIn(harness, tokenPrintedAfter(before));
+
+    const refused = await harness.send('/_frontmcp/people/logout', {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: 'https://other.example.net' },
+    });
+
+    expect(refused.status).toBe(403);
+    expect((await harness.send('/count', { headers: { Cookie: cookie } })).status).toBe(200);
+    await harness.instance.shutdown();
+  });
+
+  it('answers a request without a session too, and clears the cookie', async () => {
+    const harness = await startWebFetch(CONFIG);
+
+    const signedOut = await harness.send('/_frontmcp/people/logout', { method: 'POST' });
+
+    expect(signedOut.status).toBe(200);
+    expect(signedOut.headers.get('set-cookie')).toContain('Max-Age=0');
+    await harness.instance.shutdown();
+  });
 });
 
 describe('bad sign-in codes', () => {
-  it('lock the client out, with 429, even from a good code', async () => {
+  it('lock the client out of wrong codes, with 429, and never keep a good code out', async () => {
     const harness = await startWebFetch(CONFIG);
     const post = (code: string) =>
       harness.send('/_frontmcp/people/login', {
@@ -727,7 +806,8 @@ describe('bad sign-in codes', () => {
     const { code } = (harness.instance.getScopes()[0] as Scope).providers.get(LoopbackTokenAuth).createCode();
 
     expect(statuses).toEqual([401, 401, 401, 401, 429]);
-    expect((await post(code)).status).toBe(429);
+    expect((await post('wrong-5')).status).toBe(429);
+    expect((await post(code)).status).toBe(200);
     await harness.instance.shutdown();
   });
 });

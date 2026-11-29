@@ -237,15 +237,25 @@ app) serve one path, the first scope's serves it on every adapter.
    `this.get(LoopbackTokenAuth).createCode()`. `createCode({ subject })` signs the person in for that MCP subject, on
    `auth: 'subject'` routes only: `this.person.subject` there, which is how the persistent-question inbox shows a
    person only their own caller's questions (`printQuestionInboxLink(this)` prints such a link for the calling user on
-   the server's console). Any code is a credential: send it to the person, never back to the MCP client, and never to
-   a log. Tool code can make one for any subject, so the binding is as strong as the tools that call `createCode`.
+   the server's console). Any code is a credential: send it to the person, never back to the MCP client (a tool
+   result, which the agent reads and could sign in with), and never to a log. Tool code can make one for any subject,
+   so the binding is as strong as the tools that call `createCode`. A `subject` must be a non-empty string:
+   `createCode({ subject: '' })` or `createCode({ subject: undefined })` throws a `TypeError` (from 1.14), so a caller
+   whose subject is missing never gets a code for every people route; leave `subject` out for that kind.
 3. **The sign-in page.** The person opens `/_frontmcp/people/login?code=<code>&next=/board`. The page signs nothing in:
    its form posts the code back from the server's own origin. It is served with `Referrer-Policy: same-origin`, so the
    POST carries the page's `Origin` (up to 1.13.1 it was `no-referrer`, whose form posts send `Origin: null` and were
    refused).
 4. **The cookie.** `POST /_frontmcp/people/login` (a form, or JSON `{ "code", "next" }`) spends the code and sets
-   `frontmcp_people=<session>; Path=/; Max-Age=<s>; HttpOnly; SameSite=Strict`, plus `Secure` over https, then goes to
-   `next` (a path on this server; anything else goes to `/`).
+   `frontmcp_people=<session>; Path=/; Max-Age=<s>; HttpOnly; SameSite=Strict`, then goes to `next` (a path on this
+   server; anything else goes to `/`). The cookie is `Secure` when the sign-in reaches the server over https, or is
+   posted from an https page (its `Origin`), as behind a proxy that ends TLS (from 1.14; before, that needed
+   `FRONTMCP_PUBLIC_URL` or `FRONTMCP_TRUST_PROXY`), and on every sign-in with `cookieSecure: true`.
+5. **Signing out.** `POST /_frontmcp/people/logout` (from 1.14) ends the session of the request's cookie, on every
+   process that shares the store, and clears the cookie; a request without a session gets the same answer. It goes
+   through the same-origin check, so a page of another site cannot sign a person out. A form field `next` names where
+   its link goes. Give your pages a sign-out button:
+   `<form method="post" action="/_frontmcp/people/logout"><button>Sign out</button></form>`.
 
 | `http.auth.people` field | Default            | Notes                                                                     |
 | ------------------------ | ------------------ | ------------------------------------------------------------------------- |
@@ -255,6 +265,7 @@ app) serve one path, the first scope's serves it on every adapter.
 | `maxFailedAttempts`      | `5`                | Bad tokens or codes from one client before it is locked out               |
 | `lockoutMs`              | `60000`            | How long a lockout lasts, and how long a bad attempt counts               |
 | `cookiePath`             | `'/'`              | The cookie's `Path`; set it to the common prefix of your people routes    |
+| `cookieSecure`           | `false`            | `true` marks the cookie `Secure` on every sign-in, over http too          |
 | `store`                  | the server's store | `false` keeps sessions in memory although the server has a store          |
 | `startupToken`           | `'terminal'`       | `'stderr'` prints the token although stderr is no terminal; `'off'` never |
 
@@ -264,10 +275,13 @@ An invalid value fails startup with `InvalidPeopleAuthOptionsError` (`http.auth.
 - The token, codes and sessions are kept as SHA-256 digests and compared in constant time.
 - Sessions are kept in the server's store when it has one (its `redis`, else its `sqlite`, else a Redis or SQLite
   `auth.tokenStorage`), so a restart or an upgrade signs no one out (from 1.13.2). Only the digest of the cookie value
-  is kept, with its expiry and subject, under `mcp:people:<info.name>:`, so two servers sharing a store never share a
-  sign-in. Without a store, or with `store: false`, sessions live in memory and a restart signs everyone out; startup
+  is kept, with its expiry and subject, under `<redis.keyPrefix>people:<info.name>:` on the server's `redis` (`mcp:` by
+  default) and `mcp:people:<info.name>:` on the other stores, so two servers sharing a store never share a sign-in,
+  whether their names or their `keyPrefix`es tell them apart (up to 1.13 the Redis key ignored `keyPrefix`, so a
+  server with a `keyPrefix` of its own signs its people out once on the upgrade to 1.14). Without a store, or with `store: false`, sessions live in memory and a restart signs everyone out; startup
   warns about that unless `store: false` is set. A store that cannot be opened is logged and leaves sessions in memory.
-- `this.get(LoopbackTokenAuth).endSession(cookieValue)` signs a person out. With a store, each people request and each
+- `POST /_frontmcp/people/logout`, or `this.get(LoopbackTokenAuth).endSession(cookieValue)` in a route of your own,
+  signs a person out. With a store, each people request and each
   SSE check reads the store, so a sign-out on one process ends the session on every process that shares the store,
   from its next request (from 1.13.2). The limits, all while the store fails: a process that cannot read the store
   keeps the sessions it made itself signed in, and refuses the others; a session the store could not keep lives only
@@ -280,13 +294,15 @@ An invalid value fails startup with `InvalidPeopleAuthOptionsError` (`http.auth.
 - Cookies are not isolated by port: another server on `localhost` receives `frontmcp_people`, and two FrontMCP servers
   on `localhost` sign each other out unless their `cookiePath`s differ.
 - The lockout is keyed by the client's address (`X-Forwarded-For` only behind `FRONTMCP_TRUST_PROXY`), so clients that
-  share one address share a lockout.
+  share one address share a lockout. It only answers wrong tokens and codes with `429`: the right token and a valid
+  code are always taken, and clear the client's failures (from 1.14; up to 1.13 a locked-out address was refused those
+  too).
 
 | Refusal                                     | Status | Code                   |
 | ------------------------------------------- | ------ | ---------------------- |
 | A people route without a valid session      | `401`  | `PERSON_NOT_SIGNED_IN` |
 | A wrong token, or a wrong, used or old code | `401`  | `SIGN_IN_REFUSED`      |
-| Too many of them from one client            | `429`  | `SIGN_IN_LOCKED`       |
+| Too many wrong ones from one client         | `429`  | `SIGN_IN_LOCKED`       |
 
 ## The Same-Origin Check
 
@@ -296,7 +312,8 @@ included, which makes signing in CSRF-safe. The rules are the loopback Origin ru
 
 - an `Origin` the server lists in `http.cors.origin` (a string or an array) or
   `http.security.dnsRebindingProtection.allowedOrigins` is accepted, and so is another loopback spelling of the same
-  port (`localhost`, `127.0.0.1`, `[::1]`). `cors.origin: true` or `'*'` lists none;
+  port (`localhost`, `127.0.0.1`, `[::1]`) that the server answers under: all three while it holds both loopback
+  addresses of its port (see Network Binding in `configure-http`). `cors.origin: true` or `'*'` lists none;
 - an `Origin` whose host is the request's `Host` (or `X-Forwarded-Host` when `FRONTMCP_TRUST_PROXY` is set) is accepted
   unless `Sec-Fetch-Site` says something other than `same-origin` or `none`; any other `Origin`, `null` included, is
   refused;

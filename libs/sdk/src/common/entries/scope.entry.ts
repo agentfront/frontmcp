@@ -42,6 +42,7 @@ import type {
   ProviderRegistryInterface,
   WorkflowType,
 } from '../interfaces';
+import type { FrontMcpServer } from '../interfaces/server.interface';
 import type { FlowName, ScopeMetadata } from '../metadata';
 import type { ScopeRecord } from '../records';
 import type { HealthProbeDefinition } from '../types/options/health';
@@ -128,6 +129,9 @@ export abstract class ScopeEntry extends BaseEntry<ScopeRecord, unknown, ScopeMe
 
   /** The scope's `@HttpRoute`s, which the `http:route` flow serves; `undefined` when it has none. */
   declare httpRouteTable?: HttpRouteTable;
+
+  /** The HTTP server the scope is served on. */
+  declare readonly server?: FrontMcpServer;
 
   abstract get rateLimitManager(): GuardManager | undefined;
 

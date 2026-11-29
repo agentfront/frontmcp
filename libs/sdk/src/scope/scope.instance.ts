@@ -204,7 +204,7 @@ export class Scope extends ScopeEntry {
   readonly routeBase: string;
   readonly orchestrated: boolean = false;
 
-  readonly server: FrontMcpServer;
+  override readonly server: FrontMcpServer;
 
   /** The HTTP routes this scope registered (`http.routes`, channel webhooks), in order. */
   private readonly registeredHttpRoutes: RegisteredHttpRoute[] = [];

@@ -181,6 +181,11 @@ export class FrontMcpServerInstance extends FrontMcpServer {
     }
   }
 
+  override loopbackNames(): readonly string[] | undefined {
+    // A custom host may predate the method.
+    return this.host.loopbackNames?.();
+  }
+
   override async stop(): Promise<void> {
     // Each in its own async call, so a custom host's stop() that throws at once still lets the content listener stop.
     const results = await Promise.allSettled([

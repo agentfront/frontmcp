@@ -23,7 +23,10 @@ import {
   deriveAllowedHosts,
   deriveAllowedOrigins,
   isLoopbackAddress,
+  loopbackNamesOf,
+  loopbackPartnerOf,
   shouldEnforceDerivedHosts,
+  type LoopbackPartner,
 } from '../security/resolve-allowed-hosts';
 import {
   assertSafeSocketDirectory,
@@ -157,12 +160,16 @@ export class ExpressHostAdapter extends HostServerAdapter {
   private httpServer?: http.Server;
   private readonly headersTimeout: number;
   private readonly requestTimeout: number;
+  /** The listener on the other loopback address of a loopback port, so no other process answers there. */
+  private partnerServer?: http.Server;
+  private listeningLoopbackNames?: readonly string[];
   /** Active host-validation middleware, or undefined while nothing is enforced. */
   private hostValidation?: ReturnType<typeof createHostValidationMiddleware>;
   /** Builds the derived allow-list, once this process commits to listening. */
   private deriveHostValidation?: (
     portOrSocketPath: number | string,
     bindAddress?: string,
+    loopbackNames?: readonly string[],
   ) => ReturnType<typeof createHostValidationMiddleware> | undefined;
 
   constructor(options?: ExpressHostAdapterOptions) {
@@ -284,7 +291,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
       // port clients reach it on. `start()` says so; a serverless handler
       // (`getHandler()`) never calls it, and its public hostname is unknowable
       // here — deriving one there would 403 every real request.
-      this.deriveHostValidation = (portOrSocketPath, bindAddress) => {
+      this.deriveHostValidation = (portOrSocketPath, bindAddress, loopbackNames) => {
         // A Unix socket has no TCP host at all — the socket's filesystem
         // permissions are the boundary and clients send an arbitrary
         // placeholder Host. There is nothing to check and nothing to warn
@@ -302,6 +309,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
           bindAddress: bindAddress ?? '127.0.0.1',
           port: portOrSocketPath,
           issuer: options?.listen?.issuer,
+          loopbackNames,
         };
         if (!shouldEnforceDerivedHosts(derivation)) {
           // A routable bind with no public name to add: enforcing the derived
@@ -326,7 +334,12 @@ export class ExpressHostAdapter extends HostServerAdapter {
         const corsOrigins = corsAllowedOrigins(options?.cors);
         const derivedOrigins =
           isLoopbackAddress(derivation.bindAddress) && corsOrigins
-            ? deriveAllowedOrigins({ port: derivation.port, issuer: derivation.issuer, extraOrigins: corsOrigins })
+            ? deriveAllowedOrigins({
+                port: derivation.port,
+                issuer: derivation.issuer,
+                extraOrigins: corsOrigins,
+                loopbackNames,
+              })
             : undefined;
 
         return createHostValidationMiddleware({
@@ -350,10 +363,18 @@ export class ExpressHostAdapter extends HostServerAdapter {
    * Enable the DERIVED host allow-list. Called from `start()` only — see
    * `installHostValidation`.
    */
-  private enableDerivedHostValidation(portOrSocketPath: number | string, bindAddress?: string): void {
+  private enableDerivedHostValidation(
+    portOrSocketPath: number | string,
+    bindAddress?: string,
+    loopbackNames?: readonly string[],
+  ): void {
     if (!this.deriveHostValidation) return;
-    this.hostValidation = this.deriveHostValidation(portOrSocketPath, bindAddress) ?? this.hostValidation;
-    this.deriveHostValidation = undefined;
+    this.hostValidation =
+      this.deriveHostValidation(portOrSocketPath, bindAddress, loopbackNames) ?? this.hostValidation;
+  }
+
+  override loopbackNames(): readonly string[] | undefined {
+    return this.listeningLoopbackNames;
   }
 
   registerRoute(method: HttpMethod, path: string, handler: ServerRequestHandler) {
@@ -394,13 +415,18 @@ export class ExpressHostAdapter extends HostServerAdapter {
     return this.app;
   }
 
-  async start(portOrSocketPath: number | string, bindAddress?: string) {
-    this.prepare();
+  private createHttpServer(): http.Server {
     const server = http.createServer(this.app);
-    this.httpServer = server;
     server.requestTimeout = this.requestTimeout;
     server.headersTimeout = this.headersTimeout;
     server.keepAliveTimeout = 75_000;
+    return server;
+  }
+
+  async start(portOrSocketPath: number | string, bindAddress?: string) {
+    this.prepare();
+    const server = this.createHttpServer();
+    this.httpServer = server;
 
     if (typeof portOrSocketPath === 'string') {
       const ownerOnly = hasSocketFileMode();
@@ -409,6 +435,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
         await clearStaleSocket(portOrSocketPath);
       }
       this.enableDerivedHostValidation(portOrSocketPath);
+      this.deriveHostValidation = undefined;
       await new Promise<void>((resolve, reject) => {
         server.on('error', reject);
         if (ownerOnly) listenOwnerOnly(server, portOrSocketPath, resolve);
@@ -425,23 +452,53 @@ export class ExpressHostAdapter extends HostServerAdapter {
       console.log(`MCP HTTP (Express) on unix://${portOrSocketPath}`);
     } else {
       const host = bindAddress ?? '127.0.0.1';
-      await new Promise<void>((resolve, reject) => {
-        server.on('error', reject);
-        server.listen(portOrSocketPath, host, () => {
-          // Derive AFTER binding: `port: 0` means "let the OS choose", and the
-          // allow-list has to name the port clients actually dial. Deriving
-          // from the literal 0 yields port-less loopback names and 403s every
-          // request. The assignment is synchronous inside the `listening`
-          // callback, so it lands before any request is dispatched.
-          const bound = server.address();
-          const boundPort = typeof bound === 'object' && bound ? bound.port : portOrSocketPath;
-          const boundAddress = typeof bound === 'object' && bound ? bound.address : host;
-          this.enableDerivedHostValidation(boundPort, boundAddress);
-          console.log(`MCP HTTP (Express) on ${host}:${boundPort}`);
-          resolve();
-        });
-      });
+      const { boundPort, boundAddress } = await new Promise<{ boundPort: number; boundAddress: string }>(
+        (resolve, reject) => {
+          server.on('error', reject);
+          server.listen(portOrSocketPath, host, () => {
+            // Derive AFTER binding: `port: 0` means "let the OS choose", and the
+            // allow-list has to name the port clients actually dial. Deriving
+            // from the literal 0 yields port-less loopback names and 403s every
+            // request. The assignment is synchronous inside the `listening`
+            // callback, so it lands before any request is dispatched.
+            const bound = server.address();
+            const port = typeof bound === 'object' && bound ? bound.port : portOrSocketPath;
+            const address = typeof bound === 'object' && bound ? bound.address : host;
+            // Until the other loopback address is held too, only the bound one is this server's.
+            this.listeningLoopbackNames = loopbackNamesOf(address, 'pending');
+            this.enableDerivedHostValidation(port, address, this.listeningLoopbackNames);
+            resolve({ boundPort: port, boundAddress: address });
+          });
+        },
+      );
+      this.listeningLoopbackNames = loopbackNamesOf(
+        boundAddress,
+        await this.holdLoopbackPartner(boundAddress, boundPort),
+      );
+      this.enableDerivedHostValidation(boundPort, boundAddress, this.listeningLoopbackNames);
+      this.deriveHostValidation = undefined;
+      console.log(`MCP HTTP (Express) on ${host}:${boundPort}`);
     }
+  }
+
+  /** On a loopback port, listen on the other loopback address too: a browser may try either for `localhost`. */
+  private async holdLoopbackPartner(boundAddress: string, port: number): Promise<LoopbackPartner> {
+    const partnerAddress = loopbackPartnerOf(boundAddress);
+    if (!partnerAddress) return 'absent';
+    const partner = this.createHttpServer();
+    const outcome = await new Promise<LoopbackPartner>((resolve) => {
+      partner.on('error', (error: NodeJS.ErrnoException) => resolve(error.code === 'EADDRINUSE' ? 'taken' : 'absent'));
+      partner.listen(port, partnerAddress, () => resolve('held'));
+    });
+    if (outcome === 'held') this.partnerServer = partner;
+    if (outcome === 'taken') {
+      const [own] = loopbackNamesOf(boundAddress, outcome);
+      console.warn(
+        `[frontmcp] another process listens on ${partnerAddress}:${port}, so a browser that opens ` +
+          `http://localhost:${port} may reach it instead: this server answers http://${own}:${port} only.`,
+      );
+    }
+    return outcome;
   }
 
   /**
@@ -449,16 +506,21 @@ export class ExpressHostAdapter extends HostServerAdapter {
    * flight `drainMs` to finish before closing what is left (SSE streams never finish) (#712).
    */
   override async stop(drainMs = SERVER_DRAIN_MS): Promise<void> {
-    const server = this.httpServer;
-    if (!server) return;
+    const servers = [this.httpServer, this.partnerServer].filter((server): server is http.Server => !!server);
     this.httpServer = undefined;
-    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-    server.closeIdleConnections();
-    const forceClose = setTimeout(() => server.closeAllConnections(), drainMs);
-    try {
-      await closed;
-    } finally {
-      clearTimeout(forceClose);
-    }
+    this.partnerServer = undefined;
+    this.listeningLoopbackNames = undefined;
+    await Promise.all(servers.map((server) => drainAndClose(server, drainMs)));
+  }
+}
+
+async function drainAndClose(server: http.Server, drainMs: number): Promise<void> {
+  const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+  server.closeIdleConnections();
+  const forceClose = setTimeout(() => server.closeAllConnections(), drainMs);
+  try {
+    await closed;
+  } finally {
+    clearTimeout(forceClose);
   }
 }

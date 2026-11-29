@@ -74,4 +74,9 @@ export abstract class FrontMcpServer {
   async stop(): Promise<void> {
     return;
   }
+
+  /** The loopback names (`Host` form, no port) its listener answers under; `undefined` when it does not know them. */
+  loopbackNames(): readonly string[] | undefined {
+    return undefined;
+  }
 }

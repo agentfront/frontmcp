@@ -1,4 +1,11 @@
-import { escapeHtml, LoopbackTokenAuth, peopleSessionCookie, type PeopleSignInRefusal } from '@frontmcp/auth';
+import {
+  escapeHtml,
+  LoopbackTokenAuth,
+  PEOPLE_SESSION_COOKIE,
+  peopleSessionCookie,
+  type PeopleSignInRefusal,
+} from '@frontmcp/auth';
+import { getCookie } from '@frontmcp/utils';
 
 import { parseFormBody } from '../auth/flows/form-body.utils';
 import {
@@ -14,6 +21,7 @@ import { SignInLockedError, SignInRefusedError } from '../errors';
 
 export const PEOPLE_CODE_PATH = '/_frontmcp/people/code';
 export const PEOPLE_LOGIN_PATH = '/_frontmcp/people/login';
+export const PEOPLE_LOGOUT_PATH = '/_frontmcp/people/logout';
 
 const CODE = /^[A-Za-z0-9_-]{1,128}$/;
 const SAME_SITE_PATH = /^\/(?![/\\])[^\s]*$/;
@@ -38,6 +46,13 @@ function bearerToken(request: ServerRequest): string | undefined {
 
 function clientOf(route: HttpRouteContext): string {
   return route.tryGetContext()?.metadata.clientIp ?? 'unknown';
+}
+
+/** Whether the person's browser is on https: the request came over https, or from an https page behind a proxy. */
+function isBrowserOnHttps(request: ServerRequest): boolean {
+  return (
+    getRequestBaseUrl(request).startsWith('https:') || first(request.headers['origin'])?.startsWith('https://') === true
+  );
 }
 
 function refusal(result: PeopleSignInRefusal): Error {
@@ -96,7 +111,7 @@ export class PeopleLoginRoute extends HttpRouteContext {
     const next = escapeHtml(nextPath(fields['next']));
     const cookie = peopleSessionCookie(session.cookieValue, {
       path: auth.options.cookiePath,
-      secure: getRequestBaseUrl(this.request).startsWith('https:'),
+      secure: auth.options.cookieSecure === true || isBrowserOnHttps(this.request),
       maxAgeMs: auth.options.sessionTtlMs,
     });
     const signedIn = page(
@@ -108,4 +123,22 @@ export class PeopleLoginRoute extends HttpRouteContext {
   }
 }
 
-export const PEOPLE_SIGN_IN_ROUTES = [PeopleCodeRoute, PeopleLoginPageRoute, PeopleLoginRoute];
+/** Ends the session of the request's cookie, on every server that shares its store, and clears the cookie. */
+@HttpRoute({ method: 'POST', path: PEOPLE_LOGOUT_PATH, auth: 'public' })
+export class PeopleLogoutRoute extends HttpRouteContext {
+  async handle(): Promise<HttpOutput> {
+    const auth = this.get(LoopbackTokenAuth);
+    auth.endSession(getCookie(this.request.headers['cookie'], PEOPLE_SESSION_COOKIE));
+    await auth.flush();
+    const next = escapeHtml(nextPath(parseFormBody(this.request.body)['next']));
+    const cleared = peopleSessionCookie('', {
+      path: auth.options.cookiePath,
+      secure: auth.options.cookieSecure === true || isBrowserOnHttps(this.request),
+      maxAgeMs: 0,
+    });
+    const signedOut = page('Signed out', `<p>Signed out.</p><a href="${next}">Continue</a>`);
+    return { ...httpRespond.html(signedOut, 200, PAGE_HEADERS), cookies: [cleared] };
+  }
+}
+
+export const PEOPLE_SIGN_IN_ROUTES = [PeopleCodeRoute, PeopleLoginPageRoute, PeopleLoginRoute, PeopleLogoutRoute];
