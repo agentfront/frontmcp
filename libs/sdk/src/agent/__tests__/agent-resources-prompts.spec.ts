@@ -545,7 +545,12 @@ describe("authorities on an agent's resource", () => {
     server = await createTestFetchServer({
       info: { name: 'agent-reads-authorities', version: '1.0.0' },
       apps: [KeepApp],
-      auth: { mode: 'transparent', provider: issuer.issuer, providerConfig: { jwks: issuer.jwks } },
+      auth: {
+        mode: 'transparent',
+        provider: issuer.issuer,
+        providerConfig: { jwks: issuer.jwks },
+        requireAudience: false,
+      },
       authorities: { claimsMapping: { roles: 'roles' }, profiles: { admin: { roles: { any: ['admin'] } } } },
     });
   }, 30_000);

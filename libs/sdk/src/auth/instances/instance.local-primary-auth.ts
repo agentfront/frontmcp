@@ -75,6 +75,7 @@ import { installContextExtensions } from '../../context/context-extension';
 import { JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
+import { fetchWithinOrigin } from '../../utils/same-origin-fetch.utils';
 import { CimdService } from '../cimd';
 import { createCredentialsProviders } from '../credentials';
 import { credentialsContextExtension } from '../credentials/credentials.context-extension';
@@ -2076,6 +2077,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
           Accept: 'application/json',
         },
         body: body.toString(),
+        redirect: 'error',
       });
 
       if (!response.ok) {
@@ -2149,7 +2151,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // Try userinfo endpoint if available
     if (config?.userInfoEndpoint) {
       try {
-        const response = await fetch(config.userInfoEndpoint, {
+        const response = await fetchWithinOrigin(config.userInfoEndpoint, {
           headers: {
             Authorization: `Bearer ${accessToken}`,
             Accept: 'application/json',
@@ -2264,6 +2266,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
           Accept: 'application/json',
         },
         body: body.toString(),
+        redirect: 'error',
       });
 
       if (!response.ok) {

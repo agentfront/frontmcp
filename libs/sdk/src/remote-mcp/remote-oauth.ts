@@ -1,6 +1,7 @@
 import { base64Encode } from '@frontmcp/utils';
 
 import { RemoteAuthError } from '../errors/remote.errors';
+import { fetchWithinOrigin } from '../utils/same-origin-fetch.utils';
 
 /** The client credentials a remote app authenticates with (`remoteAuth: { mode: 'oauth', clientId, clientSecret }`). */
 export interface RemoteOAuthClientCredentials {
@@ -29,7 +30,9 @@ interface TokenEndpoint {
  * Access tokens for one remote, from the OAuth 2.0 client credentials grant. The token endpoint is `tokenUrl`, else the
  * one `issuer` publishes (RFC 8414), else the one of the authorization server the remote's protected resource metadata
  * names (RFC 9728), or of the remote's origin, when that server and its token endpoint are on the remote's origin.
- * Each token request names the remote as its `resource` (RFC 8707), a URL on the remote's origin.
+ * The metadata of an issuer is used only when its `issuer` is that issuer (RFC 8414). Each token request names the
+ * remote as its `resource` (RFC 8707): the remote's URL, or its origin when the remote's metadata names that.
+ * Metadata requests follow redirects only within the origin they were sent to.
  */
 export class RemoteOAuthTokenSource {
   private endpoint?: Promise<TokenEndpoint>;
@@ -97,16 +100,17 @@ export class RemoteOAuthTokenSource {
     const remote = new URL(this.remoteUrl);
     const resourceMetadata = await firstJson(wellKnownUrls(remote, 'oauth-protected-resource'));
     const resource = typeof resourceMetadata?.['resource'] === 'string' ? resourceMetadata['resource'] : this.remoteUrl;
-    if (!isOnOrigin(resource, remote.origin)) {
+    if (!isResourceOf(resource, remote)) {
       throw new RemoteAuthError(
         this.appId,
-        `the remote's protected resource metadata names the resource ${resource}, which is not on ${remote.origin}, so no token is asked for it`,
+        `the remote's protected resource metadata names the resource ${resource}, which is not ${this.remoteUrl} or ${remote.origin}, so no token is asked for it`,
       );
     }
     if (this.credentials.tokenUrl) return { url: this.credentials.tokenUrl, resource, postsSecret: false };
 
     const servers = resourceMetadata?.['authorization_servers'];
-    const named = Array.isArray(servers) && typeof servers[0] === 'string' ? servers[0] : remote.origin;
+    const namedByRemote = Array.isArray(servers) && typeof servers[0] === 'string' ? servers[0] : undefined;
+    const named = namedByRemote ?? remote.origin;
     const configuredIssuer = this.credentials.issuer;
     if (!configuredIssuer && !isOnOrigin(named, remote.origin)) {
       throw new RemoteAuthError(
@@ -115,14 +119,21 @@ export class RemoteOAuthTokenSource {
       );
     }
     const issuer = new URL(configuredIssuer ?? named);
-    const serverMetadata = await firstJson([
-      ...wellKnownUrls(issuer, 'oauth-authorization-server'),
-      ...wellKnownUrls(issuer, 'openid-configuration'),
-      new URL(`${issuer.href.replace(/\/$/, '')}/.well-known/openid-configuration`),
-    ]);
+    const expectedIssuer = configuredIssuer ?? namedByRemote;
+    const serverMetadata = await firstJson(
+      [
+        ...wellKnownUrls(issuer, 'oauth-authorization-server'),
+        ...wellKnownUrls(issuer, 'openid-configuration'),
+        new URL(`${issuer.href.replace(/\/$/, '')}/.well-known/openid-configuration`),
+      ],
+      (metadata) => expectedIssuer === undefined || isSameUrl(metadata['issuer'], expectedIssuer),
+    );
     const tokenUrl = serverMetadata?.['token_endpoint'];
     if (typeof tokenUrl !== 'string') {
-      throw new RemoteAuthError(this.appId, `no token endpoint found for ${issuer.href}; set remoteAuth.tokenUrl`);
+      throw new RemoteAuthError(
+        this.appId,
+        `no token endpoint found for ${issuer.href} (metadata whose issuer is another one is not used); set remoteAuth.tokenUrl`,
+      );
     }
     if (!configuredIssuer && !isOnOrigin(tokenUrl, remote.origin)) {
       throw new RemoteAuthError(
@@ -146,6 +157,25 @@ function isOnOrigin(value: string, origin: string): boolean {
   }
 }
 
+/** True when `resource` is the remote's URL, or its origin (the resource of metadata at the origin's root). */
+function isResourceOf(resource: string, remote: URL): boolean {
+  return isSameUrl(resource, remote.href) || isSameUrl(resource, remote.origin);
+}
+
+/** True when `value` and `expected` are the same URL, but for a trailing slash and a fragment. */
+function isSameUrl(value: unknown, expected: string): boolean {
+  if (typeof value !== 'string') return false;
+  const spelling = (url: string) => {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname.replace(/\/$/, '')}${parsed.search}`;
+  };
+  try {
+    return spelling(value) === spelling(expected);
+  } catch {
+    return false;
+  }
+}
+
 function isFresh(token: CachedToken): boolean {
   return token.expiresAt === undefined || token.expiresAt - EXPIRY_MARGIN_MS > Date.now();
 }
@@ -157,13 +187,18 @@ function wellKnownUrls(url: URL, name: string): URL[] {
   return path ? [new URL(`/.well-known/${name}${path}`, url.origin), root] : [root];
 }
 
-/** The JSON object of the first of `urls` that answers with one. */
-async function firstJson(urls: URL[]): Promise<Record<string, unknown> | undefined> {
+/** The JSON object of the first of `urls` that answers with one that `accept` takes. */
+async function firstJson(
+  urls: URL[],
+  accept: (json: Record<string, unknown>) => boolean = () => true,
+): Promise<Record<string, unknown> | undefined> {
   for (const url of urls) {
-    const response = await fetch(url, { headers: { accept: 'application/json' } }).catch(() => undefined);
+    const response = await fetchWithinOrigin(url, { headers: { accept: 'application/json' } }).catch(() => undefined);
     if (!response?.ok) continue;
     const json: unknown = await response.json().catch(() => undefined);
-    if (json && typeof json === 'object') return json as Record<string, unknown>;
+    if (json && typeof json === 'object' && accept(json as Record<string, unknown>)) {
+      return json as Record<string, unknown>;
+    }
   }
   return undefined;
 }

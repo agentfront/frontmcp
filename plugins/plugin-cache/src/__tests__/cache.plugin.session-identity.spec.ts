@@ -131,7 +131,12 @@ describe('CachePlugin over stateless HTTP without mcp-session-id (#597)', () => 
     handler = await FrontMcpInstance.createFetchHandler({
       info: { name: 'cache-stateless-session', version: '1.0.0' },
       apps: [ReportsApp],
-      auth: { mode: 'transparent', provider: issuer, providerConfig: { jwks: { keys: [jwk] } } },
+      auth: {
+        mode: 'transparent',
+        provider: issuer,
+        providerConfig: { jwks: { keys: [jwk] } },
+        requireAudience: false,
+      },
       logging: { level: LogLevel.Off },
     });
   });

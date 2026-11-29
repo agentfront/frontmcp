@@ -49,7 +49,7 @@ beforeAll(async () => {
     info: { name: 'edge-sessions', version: '1.0.0' },
     apps: [DeskApp],
     logging: { level: LogLevel.Off },
-    auth: { mode: 'transparent', provider: ISSUER, providerConfig: { jwks } },
+    auth: { mode: 'transparent', provider: ISSUER, providerConfig: { jwks }, requireAudience: false },
   } as never);
 });
 

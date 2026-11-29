@@ -71,10 +71,11 @@ signing keys, transparent mode also validates two claims:
   check off for a trusted gateway whose re-minted issuer you cannot enumerate,
   set `providerConfig.verifyIssuer: false` — and keep a strict `expectedAudience`
   when you do.
-- **Audience (`aud`)** — when the token carries one, it must match
-  `expectedAudience`. Tokens without an `aud` are accepted for IdP
-  compatibility; set `expectedAudience` and issue audience-bound tokens for the
-  strictest posture.
+- **Audience (`aud`)** — the token must carry one, and it must match
+  `expectedAudience`. A token without an `aud` is refused (401). For an IdP
+  that issues tokens without one, set `requireAudience: false`: such tokens are
+  then accepted, whichever service they were issued for, and the server warns at
+  startup. Up to 1.13 they were accepted by default.
 
 ```typescript
 auth: {

@@ -162,6 +162,7 @@ describe('persistent session ownership', () => {
     mode: 'transparent',
     provider: issuer.issuer,
     providerConfig: { jwks: issuer.jwks },
+    requireAudience: false,
   });
 
   it('serves the caller that opened the session', async () => {

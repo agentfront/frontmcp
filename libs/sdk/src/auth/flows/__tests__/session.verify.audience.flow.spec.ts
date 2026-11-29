@@ -230,7 +230,11 @@ describe('SessionVerifyFlow — transparent audience validation (GHSA-hvvp-67p3-
         });
         expect(loopback.output?.kind).toBe('unauthorized');
 
-        const withoutAudience = await runVerify({ jwt: await mint({ sub: 'user123' }), providerJwks });
+        const withoutAudience = await runVerify({
+          jwt: await mint({ sub: 'user123' }),
+          providerJwks,
+          requireAudience: false,
+        });
         expect(withoutAudience.output).toBeUndefined();
         expect(withoutAudience.error).toBeUndefined();
       });
@@ -257,17 +261,31 @@ describe('SessionVerifyFlow — transparent audience validation (GHSA-hvvp-67p3-
     expect(output?.kind).toBe('unauthorized');
   });
 
-  it('accepts a token with no aud claim (allowNoAudience — IdP compatibility)', async () => {
+  it('rejects a token with no aud claim by default', async () => {
     const jwt = await mint({ sub: 'user123' });
-    const { output, error } = await runVerify({ jwt, providerJwks });
+    const { output } = await runVerify({ jwt, providerJwks });
 
-    expect(output).toBeUndefined();
-    expect(error).toBeUndefined();
+    expect(output?.kind).toBe('unauthorized');
   });
 
   it('rejects a token with no aud claim when requireAudience is true', async () => {
     const jwt = await mint({ sub: 'user123' });
     const { output } = await runVerify({ jwt, providerJwks, requireAudience: true });
+
+    expect(output?.kind).toBe('unauthorized');
+  });
+
+  it('accepts a token with no aud claim when requireAudience is false', async () => {
+    const jwt = await mint({ sub: 'user123' });
+    const { output, error } = await runVerify({ jwt, providerJwks, requireAudience: false });
+
+    expect(output).toBeUndefined();
+    expect(error).toBeUndefined();
+  });
+
+  it('still rejects a token for another audience when requireAudience is false', async () => {
+    const jwt = await mint({ sub: 'user123', aud: 'http://elsewhere.example' });
+    const { output } = await runVerify({ jwt, providerJwks, requireAudience: false, allowedHosts: [VICTIM_HOST] });
 
     expect(output?.kind).toBe('unauthorized');
   });

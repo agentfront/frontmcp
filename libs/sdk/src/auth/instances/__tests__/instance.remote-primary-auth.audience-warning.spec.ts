@@ -14,6 +14,7 @@ function startServer(
     allowedHosts?: string[];
     protectionOff?: boolean;
     audienceFromRequestHost?: boolean;
+    requireAudience?: boolean;
     clientId?: string;
     resourceMetadata?: { clientId?: string | true; audience?: string | true };
   } = {},
@@ -39,11 +40,12 @@ function startServer(
       ...(options.audienceFromRequestHost !== undefined && {
         audienceFromRequestHost: options.audienceFromRequestHost,
       }),
+      ...(options.requireAudience !== undefined && { requireAudience: options.requireAudience }),
       ...(options.clientId && { clientId: options.clientId }),
       ...(options.resourceMetadata && { resourceMetadata: options.resourceMetadata }),
     } as never,
   );
-  return { auth, warn: logger.warn };
+  return { auth, warn: logger.warn, info: logger.info };
 }
 
 describe('RemotePrimaryAuth — warning for a token audience that is not configured', () => {
@@ -169,5 +171,33 @@ describe('RemotePrimaryAuth — warning for a resourceMetadata.clientId with no 
     await auth.ready;
 
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('RemotePrimaryAuth — the startup message about tokens with no aud claim', () => {
+  const audience = 'https://mcp.example.com';
+
+  it('says that such tokens are refused, and how to accept them, when requireAudience is not set', async () => {
+    const { auth, warn, info } = startServer({ expectedAudience: audience });
+    await auth.ready;
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('set auth.requireAudience: false to accept them'));
+  });
+
+  it('warns that such tokens are accepted with requireAudience: false', async () => {
+    const { auth, warn } = startServer({ expectedAudience: audience, requireAudience: false });
+    await auth.ready;
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('auth.requireAudience is false');
+  });
+
+  it('says nothing about it with requireAudience: true', async () => {
+    const { auth, warn, info } = startServer({ expectedAudience: audience, requireAudience: true });
+    await auth.ready;
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(info).not.toHaveBeenCalledWith(expect.stringContaining('requireAudience'));
   });
 });
