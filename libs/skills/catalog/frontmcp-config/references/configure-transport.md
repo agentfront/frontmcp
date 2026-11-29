@@ -178,13 +178,14 @@ A Streamable HTTP session holds a transport and an MCP server in the memory of t
 ```typescript
 transport: {
   sessions: {
-    idleTimeoutMs: 30 * 60 * 1000, // default; 0 or false keeps a session until the client deletes it
+    idleTimeoutMs: 30 * 60 * 1000, // default; 0 or false turns idle release off
     maxSessions: 10_000, // default; 0 or false sets no limit
   },
 }
 ```
 
-- A session with no request and no open request or `GET` stream for `idleTimeoutMs` is released. Its next
+- A session with no request and no open request or `GET` stream for `idleTimeoutMs`, counted from its last
+  request or the close of its last stream, is released. Its next
   request gets `404`, on which an MCP client initializes a new session. A session that listens on its `GET`
   stream, or runs a long tool call, is never idle.
 - A public-mode session is released when its `auth.sessionTtl` ends, as its id stops resuming it then.
@@ -193,7 +194,8 @@ transport: {
   or stream open, the `initialize` is answered `503` (`SESSION_LIMIT_REACHED`).
 - The limit is per server (scope) and per process; sessions are looked over at least once a minute and when a
   session opens. **Since 1.14**; up to 1.13 a session stayed until the client sent `DELETE` or closed its SSE
-  stream. `{ idleTimeoutMs: false, maxSessions: false }` keeps that behaviour.
+  stream. `{ idleTimeoutMs: false, maxSessions: false }` turns idle and capacity release off; a public-mode
+  session is still released when its `auth.sessionTtl` ends.
 
 ## Target-Specific Recommendations
 
