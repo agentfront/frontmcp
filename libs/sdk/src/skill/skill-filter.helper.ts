@@ -212,7 +212,7 @@ export async function skillToolsEnabledFor<T extends LoadedSkillTools>(
 
 /** The names of the tools whose `enabled` is off by a static switch, sorted: what a cached document must still match. */
 export function toolsSwitchedOff(scope: SkillToolSwitchesScope): string[] {
-  const off = (scope.tools?.getTools(true) ?? []).filter((tool) => {
+  const off = [...firstToolsByName(scope.tools?.getTools(true) ?? []).values()].filter((tool) => {
     const switches = switchesOf(scope, 'tools', tool);
     return (Array.isArray(switches) ? switches : [switches]).some((one) => one === false);
   });
