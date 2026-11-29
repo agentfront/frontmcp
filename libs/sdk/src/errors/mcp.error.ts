@@ -524,18 +524,35 @@ export const MAX_REPORTED_VALIDATION_ISSUES = 20;
 /** The most characters of validation details an InvalidInputError message carries. */
 export const MAX_VALIDATION_DETAILS_CHARS = 16 * 1024;
 
+/** The nested issue lists of a union issue, or undefined for any other issue. */
+function nestedIssueLists(issue: unknown): unknown[][] | undefined {
+  const nested = (issue as { errors?: unknown } | null)?.errors;
+  return Array.isArray(nested) && nested.every(Array.isArray) ? (nested as unknown[][]) : undefined;
+}
+
+/** How many issues an issue stands for: itself and every issue nested in it. */
+function countIssues(issue: unknown): number {
+  let count = 0;
+  const pending: unknown[] = [issue];
+  while (pending.length > 0) {
+    count += 1;
+    for (const branch of nestedIssueLists(pending.pop()) ?? []) for (const nested of branch) pending.push(nested);
+  }
+  return count;
+}
+
 /** The first `budget.left` issues of a list, with the nested lists of union issues cut to the same budget. */
 function keepIssues(issues: readonly unknown[], budget: { left: number; omitted: number }): unknown[] {
   const kept: unknown[] = [];
   for (const issue of issues) {
     if (budget.left <= 0) {
-      budget.omitted += 1;
+      budget.omitted += countIssues(issue);
       continue;
     }
     budget.left -= 1;
-    const nested = (issue as { errors?: unknown } | null)?.errors;
-    if (Array.isArray(nested) && nested.every(Array.isArray)) {
-      kept.push({ ...(issue as object), errors: nested.map((branch: unknown[]) => keepIssues(branch, budget)) });
+    const nested = nestedIssueLists(issue);
+    if (nested) {
+      kept.push({ ...(issue as object), errors: nested.map((branch) => keepIssues(branch, budget)) });
     } else {
       kept.push(issue);
     }
