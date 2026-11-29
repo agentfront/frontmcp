@@ -804,6 +804,34 @@ describe('durable jobs', () => {
       }
     });
 
+    it('publishes the completion of a run the store lets go of while its status notification is on its way', async () => {
+      const scope = scopeOf(server);
+      const store = (scope as unknown as { _jobStateStore: JobStateStore })._jobStateStore;
+      const events: JobCompletionEvent[] = [];
+      const unsubscribe = completionEventsOf(scope).jobs.subscribe((event) => events.push(event));
+      const evicted = new Set<string>();
+      const debug = scope.logger.debug.bind(scope.logger);
+      jest.spyOn(scope.logger, 'debug').mockImplementation((message: string, ...rest: unknown[]) => {
+        const data = rest[0] as { state?: string; runId?: string } | undefined;
+        if (message === 'Job notification' && data?.state === 'timed_out' && data.runId && !evicted.size) {
+          evicted.add(data.runId);
+        }
+        return debug(message, ...rest);
+      });
+      const getRun = store.getRun.bind(store);
+      jest.spyOn(store, 'getRun').mockImplementation(async (runId) => (evicted.has(runId) ? null : getRun(runId)));
+      try {
+        const timedOut = await startRun(server, 'signal_job', { tag: 'e0' });
+        await waitFor(() => evicted.has(timedOut.runId), 'the status notification');
+        await waitFor(() => events.length >= 1, 'the completion');
+
+        expect(events.map((event) => [event.jobName, event.status])).toEqual([['signal_job', 'timeout']]);
+      } finally {
+        jest.restoreAllMocks();
+        unsubscribe();
+      }
+    });
+
     it('publishes a run that timed out or was cancelled as a job completion', async () => {
       const events: JobCompletionEvent[] = [];
       const unsubscribe = completionEventsOf(scopeOf(server)).jobs.subscribe((event) => events.push(event));

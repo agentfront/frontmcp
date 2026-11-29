@@ -38,7 +38,7 @@ import { assertRunnersAvailable, assertWorkflowRunnersAvailable } from './runner
 import { createJobDefinitionStore } from './store/job-definition-store.factory';
 import { type JobDefinitionStore } from './store/job-definition.interface';
 import { createJobStateStore } from './store/job-state-store.factory';
-import { type JobStateStore, type WorkflowRunRecord } from './store/job-state.interface';
+import { type JobRunRecord, type JobStateStore, type WorkflowRunRecord } from './store/job-state.interface';
 import CancelJobTool from './tools/cancel-job.tool';
 import ExecuteJobTool from './tools/execute-job.tool';
 import GetJobStatusTool from './tools/get-job-status.tool';
@@ -261,8 +261,10 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
     stateStore,
     logger,
     async (data) => {
+      // Read before the notification is awaited: a store that lets go of finished runs may drop it meanwhile
+      const finished = await finishedRunOf(data, stateStore, logger);
       await notifyFn?.(data);
-      await publishJobCompletion(data, stateStore, completions);
+      if (finished) publishJobCompletion(finished, completions);
     },
     scope,
     {
@@ -480,22 +482,33 @@ function detachedUnavailable(
   return undefined;
 }
 
-/**
- * Publish a finished job or workflow run (the status notification of a run that ended) as a job
- * completion, read from its run record. The event names the session that ran it, if any.
- */
-async function publishJobCompletion(
+/** A finished run's status notification, with its run record. */
+interface FinishedRun {
+  type: 'job:status' | 'workflow:status';
+  status: JobCompletionEvent['status'];
+  run: JobRunRecord | WorkflowRunRecord;
+}
+
+/** The run record of a status notification of a run that ended; one the store no longer has is logged. */
+async function finishedRunOf(
   data: Record<string, unknown>,
   stateStore: JobStateStore,
-  completions: ScopeCompletionEvents,
-): Promise<void> {
+  logger: FrontMcpLogger,
+): Promise<FinishedRun | undefined> {
   const { type, state, runId } = data;
-  if (type !== 'job:status' && type !== 'workflow:status') return;
+  if (type !== 'job:status' && type !== 'workflow:status') return undefined;
   const status = completionStatusOf(state);
-  if (!status || typeof runId !== 'string') return;
-
+  if (!status || typeof runId !== 'string') return undefined;
   const run = await stateStore.getRun(runId);
-  if (!run) return;
+  if (!run) logger.warn(`Run ${runId} ended, but the job store no longer has it: its completion is not published`);
+  return run ? { type, status, run } : undefined;
+}
+
+/**
+ * Publish a finished job or workflow run (the status notification of a run that ended) as a job
+ * completion, from its run record. The event names the session that ran it, if any.
+ */
+function publishJobCompletion({ type, status, run }: FinishedRun, completions: ScopeCompletionEvents): void {
   const workflowName = type === 'workflow:status' ? (run as Partial<WorkflowRunRecord>).workflowName : undefined;
   completions.jobs.emit({
     jobName: workflowName ?? run.jobName,
