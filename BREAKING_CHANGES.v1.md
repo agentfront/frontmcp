@@ -1800,7 +1800,7 @@ await callTool('update_job', { name: 'nightly', script }, { authContext: otherUs
 
 **Package:** `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
 
-An OpenAPI adapter tool or a Skilled OpenAPI operation called with an empty string for a path parameter fails with `INVALID_PATH_PARAMETER` (400, `Path parameter 'id' of operation '…' cannot be empty`) and sends nothing; up to 1.13 the value was substituted as an empty segment (`/tickets//replies`, `/users/`), which many APIs route to another operation. Skilled OpenAPI refuses an operation whose service host name doesn't resolve, or resolves to no address, with `outbound.allowPrivateNetworks: true` too (`DNS resolution failed for "…"`); up to 1.13 that option let the name through to `fetch`, which looked it up again. With `egressProxy` and `egressProxyConnectTo: 'hostname'`, where the proxy resolves the name, and on a runtime with no resolver, it is still sent. `classifyIpAddress` of `@frontmcp/utils` reads 100.100.100.200 (Alibaba Cloud metadata), 192.0.0.192 (Oracle Cloud metadata) and 168.63.129.16 (the Azure platform address) as `cloud-metadata`, so Skilled OpenAPI refuses them whatever `allowPrivateNetworks` says, and `validateOutboundUrl` and the CIMD fetch refuse 168.63.129.16, which they read as public up to 1.13. In a browser runtime, a metadata host name with a trailing dot (`metadata.google.internal.`) is refused like the name itself. Give the path parameter a value, make the service host resolvable from the server, or set `egressProxyConnectTo: 'hostname'` where only the proxy resolves it.
+An OpenAPI adapter tool called with an empty string for a path parameter fails with `INVALID_PATH_PARAMETER` (400, `Path parameter 'id' of operation '…' cannot be empty`) and sends nothing, and a Skilled OpenAPI operation called so answers a failed result whose `error` is `request build failed: Path parameter 'id' of operation '…' cannot be empty` and sends nothing; up to 1.13 the value was substituted as an empty segment (`/tickets//replies`, `/users/`), which many APIs route to another operation. Skilled OpenAPI refuses an operation whose service host name doesn't resolve, or resolves to no address, with `outbound.allowPrivateNetworks: true` too (`DNS resolution failed for "…"`); up to 1.13 that option let the name through to `fetch`, which looked it up again. With `egressProxy` and `egressProxyConnectTo: 'hostname'`, where the proxy resolves the name, and on a runtime with no resolver, it is still sent. `classifyIpAddress` of `@frontmcp/utils` reads 100.100.100.200 (Alibaba Cloud metadata), 192.0.0.192 (Oracle Cloud metadata) and 168.63.129.16 (the Azure platform address) as `cloud-metadata`, so Skilled OpenAPI refuses them whatever `allowPrivateNetworks` says, and `validateOutboundUrl` and the CIMD fetch refuse 168.63.129.16, which they read as public up to 1.13. In a browser runtime, a metadata host name with a trailing dot (`metadata.google.internal.`) is refused like the name itself. Give the path parameter a value, make the service host resolvable from the server, or set `egressProxyConnectTo: 'hostname'` where only the proxy resolves it.
 
 **Before:**
 
@@ -1811,7 +1811,8 @@ await callTool('deleteUser', { id: '' }); // DELETE https://api.example.com/v1/u
 **After:**
 
 ```typescript
-await callTool('deleteUser', { id: '' }); // INVALID_PATH_PARAMETER (400); nothing is sent
+await callTool('deleteUser', { id: '' }); // adapter tool: INVALID_PATH_PARAMETER (400); nothing is sent
+// Skilled OpenAPI operation: { ok: false, error: "request build failed: Path parameter 'id' … cannot be empty" }
 ```
 
 **Codemod available:** no
