@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { ResultOwner } from '@frontmcp/plugin-result-handles';
 import { createMemoryStorage, createStorage, mkdtemp, rm, type StorageConfig } from '@frontmcp/utils';
 
-import { KeptValueStore } from '../kept-values/kept-value.store';
+import { KeptValueStore, type KeptValueStoreOptions } from '../kept-values/kept-value.store';
 import type { KeptValue } from '../kept-values/kept-value.types';
 import { jsonBytes } from '../runs/run-journal';
 
@@ -202,5 +202,64 @@ describe('KeptValueStore limits', () => {
       expect(stored).not.toContain('overdue');
       expect(stored).not.toContain('alice');
     }
+  });
+});
+
+describe('KeptValueStore per owner', () => {
+  async function storeOf(options: Partial<KeptValueStoreOptions> = {}) {
+    const root = createMemoryStorage();
+    await root.connect();
+    const storage = root.namespace('codecall-kept');
+    return { storage, store: new KeptValueStore(storage, { ttlSeconds: 60, maxBytes: 1024, ...options }) };
+  }
+
+  it("counts keep.maxBytes for a signed-in caller across its sessions, and each session's value stays its own", async () => {
+    const { store } = await storeOf();
+    const firstSession = { session: 'session-1', caller: 'alice' };
+    const secondSession = { session: 'session-2', caller: 'alice' };
+    await store.keep(firstSession, 'report', { value: 'a'.repeat(600) });
+
+    await expect(store.keep(secondSession, 'report', { value: 'b'.repeat(600) })).rejects.toBeInstanceOf(RangeError);
+    await expect(
+      store.keep({ session: 'session-3', caller: 'bob' }, 'report', { value: 'c'.repeat(600) }),
+    ).resolves.toBeUndefined();
+    expect(await store.recall(secondSession, 'report')).toBeUndefined();
+    expect(await store.recall(firstSession, 'report')).toEqual({ value: 'a'.repeat(600) });
+  });
+
+  it('keeps no value under a new name past keep.maxValues, and still replaces the names it keeps', async () => {
+    const { store } = await storeOf({ maxValues: 2 });
+    await store.keep(alice, 'first', { value: 1 });
+    await store.keep(alice, 'second', { value: 2 });
+
+    await expect(store.keep(alice, 'third', { value: 3 })).rejects.toThrow('reached its limit of 2 kept values');
+    await expect(store.keep(alice, 'second', { value: 22 })).resolves.toBeUndefined();
+    await expect(store.keep({ session: 'session-9' }, 'third', { value: 3 })).resolves.toBeUndefined();
+    expect(await store.recall(alice, 'second')).toEqual({ value: 22 });
+  });
+
+  it('keeps no value under a new name in a memory store holding maxMemoryEntries, and drops none it has', async () => {
+    const { store } = await storeOf({ maxMemoryEntries: 2 });
+    await store.keep(alice, 'first', { value: 1 });
+
+    await expect(store.keep({ session: 'session-9' }, 'other', { value: 2 })).rejects.toThrow(
+      'the most it keeps in memory',
+    );
+    expect(await store.recall(alice, 'first')).toEqual({ value: 1 });
+  });
+
+  it('recalls a value on another instance with the same secret, and nothing with another secret', async () => {
+    const { storage, store } = await storeOf({ secret: 'one secret for every instance' });
+    await store.keep(alice, 'report', { value: 'kept' });
+
+    const sameSecret = new KeptValueStore(storage, {
+      ttlSeconds: 60,
+      maxBytes: 1024,
+      secret: 'one secret for every instance',
+    });
+    const otherSecret = new KeptValueStore(storage, { ttlSeconds: 60, maxBytes: 1024, secret: 'another secret' });
+
+    expect(await sameSecret.recall(alice, 'report')).toEqual({ value: 'kept' });
+    expect(await otherSecret.recall(alice, 'report')).toBeUndefined();
   });
 });

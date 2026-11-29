@@ -207,12 +207,18 @@ carries `runId`. The record holds the owner (session and caller), the script's S
 return value's size in bytes, and a journal with
 one entry per tool call: `position` (from 1, in the order the host's tool handler was entered, the same on both
 runtimes), `tool`, `argumentsHash` (SHA-256 of the arguments' canonical JSON), `outcome` (`success`, `failure`, or
-`unfinished` when the run ended first), `phase` for a failure (`access`, `input`, `limit` or `execute`), `durationMs`
-and `resultBytes`. A call's result is kept only with `runs.resume: true`.
+`unfinished` when the run ended first), `phase` for a failure (`access`, `input`, `limit` or `execute`; `execute` once
+the call flow entered the tool, whatever its error's code), `durationMs` and `resultBytes`. A call's result is kept
+only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`.
 
 Records live in the result-handle store (`ResultHandleStore` from `@frontmcp/plugin-result-handles`): encrypted under
-keys derived from the run id and the owner, so only the owner reads one, until `runs.ttlSeconds`. A tool reads one with
-`this.get(CodeCallRunStoreToken).read(runId, this)`; another session or caller gets `undefined`.
+keys derived from the run id, the owner and a server secret, so only the owner reads one, until `runs.ttlSeconds`. A
+tool reads one with `this.get(CodeCallRunStoreToken).read(runId, this)`; another session or caller gets `undefined`.
+The secret is `MCP_CODECALL_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`, else one made per process: set
+the same one on every instance that shares a Redis or SQLite store. Each owner (the signed-in subject across its
+sessions, else the session) keeps records of at most `runs.maxRecordsPerOwner` new runs within `runs.ttlSeconds`; a run
+past it runs without a record. In memory the store holds at most `storage.memory.maxEntries` entries (10000) and drops
+none for a new one, so one caller's runs never push out another caller's paused run.
 
 ```typescript
 CodeCallPlugin.init({
@@ -221,6 +227,7 @@ CodeCallPlugin.init({
     ttlSeconds: 600,
     maxRecordBytes: 256 * 1024, // journal entries past it are left out and counted in omittedEntries
     resume: false, // true keeps each call's result in its journal entry
+    maxRecordsPerOwner: 100, // new runs one owner keeps records of within ttlSeconds
     storage: { type: 'auto' }, // createStorage(): memory, redis, vercel-kv, upstash, cloudflare-kv or sqlite
     namespace: 'codecall-runs',
   },
@@ -242,7 +249,9 @@ same script, answers each call that ran from the record (matched by position, to
 script's `Date` and `Math.random()` values, and runs the paused call live, with `arguments` replacing that call's
 only. The answer is a `codecall:execute` result, which may pause again. `codecall:status` reads a run, and
 `codecall:cancel` ends a paused one. A run resumes once (a claim in `runs.storage`), only for its owner, within
-`runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each).
+`runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A resumed run that ends before any call
+(its script review failed or refused it) stays paused, and its answer has `paused` again. Lines the run logged before
+the pause are not written to the server's log again.
 
 ```typescript
 CodeCallPlugin.init({

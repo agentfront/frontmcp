@@ -581,6 +581,7 @@ describe('ExecuteTool', () => {
         },
         ctx: {
           authInfo: undefined,
+          beforeExecute: expect.any(Function),
         },
       });
     });
@@ -1156,6 +1157,7 @@ describe('ExecuteTool', () => {
           journal: [],
         },
         undefined,
+        { newRun: true },
       );
     });
 

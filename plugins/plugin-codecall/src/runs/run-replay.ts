@@ -3,8 +3,8 @@ import type { PostReviewAction, ReviewDecision, ReviewOptions } from '@enclave-v
 import type { CodeCallVmEnvironment } from '../codecall.symbol';
 import type { CodeCallReplayedCall } from '../services/runtime/runtime.types';
 import type { ScriptToolCall } from './call-idempotency-key';
-import { isRefusedBeforeTool } from './call-stage';
-import { argumentsHashOf, journalToolNameOf, type RunJournal } from './run-journal';
+import { isRefusedBeforeTool, markReachedTool } from './call-stage';
+import { argumentsHashOf, journalToolNameOf, reachedTool, type RunJournal } from './run-journal';
 import type { CodeCallJournalEntry, CodeCallPendingCall, CodeCallRunRecord } from './run-record.types';
 
 /** The call a resumed run stopped before, which runs live, with the corrected arguments the agent sent for it. */
@@ -265,7 +265,8 @@ export class RunReplay {
     if (mismatch) return Promise.reject(this.diverge(`call ${call.callIndex + 1} ${mismatch}`));
     if (!entry) return undefined;
     if (entry.outcome === 'success') return Promise.resolve(entry.result);
-    return Promise.reject(Object.freeze({ ...entry.error, toolName: entry.tool }));
+    const error = Object.freeze({ ...entry.error, toolName: entry.tool });
+    return Promise.reject(reachedTool(entry) ? markReachedTool(error) : error);
   }
 
   /** Records that the live call at `callIndex` failed with `error`, and whether it was refused before its tool ran. */

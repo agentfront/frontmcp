@@ -872,7 +872,8 @@ on both runtimes. The code lives in `src/review/`:
   detectors, see `runs/run-pause.ts`), and an approval then resumes it from that call. Calls still running count for
   it: `runs/run-stops.ts` holds the answer that stops a run until the other calls of a `parallel()` settle, so each is
   recorded and a resume answers it from the record; `pendingCallOf` then checks that every call settled. In a run that cannot pause, a call that needs approval after a tool without
-  `readOnlyHint` reached its tool (`effectsSoFar`, from the run's journal) gets `needs_changes`
+  `readOnlyHint` reached its tool (`effectsSoFar`, from the run's journal; a call reached its tool once the call flow
+  called the dispatch context's `beforeExecute`, whatever its error's code says) gets `needs_changes`
   (`approval-after-effects`) instead, since an approval would run the whole script again; a run that could pause at
   the call but was not kept paused (its record did not fit) gets the same answer (`unpausedResultOf`). On a resumed
   run, `runs/run-replay.ts` (`journaledReviewHooks`) gives each replayed call its recorded decision without calling

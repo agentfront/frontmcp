@@ -9,6 +9,7 @@ import { ApprovalPlugin } from '@frontmcp/plugin-approval';
 import {
   App,
   connect,
+  InvalidInputError,
   LogLevel,
   Tool,
   ToolContext,
@@ -71,6 +72,14 @@ class SendMailTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'mail.bounce', description: 'Sends an email, then refuses the address', inputSchema: { to: z.string() } })
+class BounceMailTool extends ToolContext {
+  async execute({ to }: { to: string }): Promise<never> {
+    executed.push(`mail.bounce:${to}`);
+    throw new InvalidInputError(`The mail server refused ${to} after sending`);
+  }
+}
+
 @Tool({ name: 'admin.purge', description: 'Purges everything', inputSchema: {} })
 class PurgeTool extends ToolContext {
   async execute() {
@@ -114,7 +123,7 @@ function serverConfig({ codecall, approvalPlugin = false, elicitation = false }:
   @App({
     id: 'crm',
     name: 'CRM',
-    tools: [ListUsersTool, CloseUserTool, SendMailTool, PurgeTool, GrantApprovalTool, ReadRunTool],
+    tools: [ListUsersTool, CloseUserTool, SendMailTool, BounceMailTool, PurgeTool, GrantApprovalTool, ReadRunTool],
     plugins: [
       CodeCallPlugin.init({
         mode: 'codecall_only',
@@ -441,6 +450,22 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       });
       expect(outcome).not.toHaveProperty('approval');
       expect(executed).toEqual(['mail.send:ops@example.com', 'users.list']);
+    });
+
+    it('counts a tool that ran and then refused its own input as having run, in a run that cannot pause', async () => {
+      const client = await open({ ...setup, codecall: { ...setup.codecall, runs: { resume: false } } });
+      const script =
+        "await callTool('mail.bounce', { to: 'ops@example.com' }, { throwOnError: false });\n" +
+        "const page = await callTool('users.list', { limit: 1 });\n" +
+        "await callTool('users.close', { id: page.items[0].id });\nreturn 'closed';";
+
+      const outcome = await execute(client, script);
+
+      expect(outcome).toMatchObject({
+        status: 'needs_changes',
+        findings: [{ rule: 'approval-after-effects', message: expect.stringContaining('but mail.bounce already ran') }],
+      });
+      expect(executed).toEqual(['mail.bounce:ops@example.com', 'users.list']);
     });
 
     it.each([

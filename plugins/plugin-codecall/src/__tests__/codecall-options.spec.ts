@@ -415,6 +415,7 @@ describe('CodeCall runs options', () => {
       maxRecordBytes: 256 * 1024,
       resume: true,
       pause: { waitSeconds: 1800, lifetimeSeconds: 1800 },
+      maxRecordsPerOwner: 100,
       storage: { type: 'auto', memory: { maxEntries: DEFAULT_RUNS_MEMORY_MAX_ENTRIES } },
       namespace: 'codecall-runs',
     });
@@ -430,6 +431,7 @@ describe('CodeCall runs options', () => {
   it.each([
     ['a ttlSeconds below 1', { ttlSeconds: 0 }],
     ['a maxRecordBytes below 1024', { maxRecordBytes: 512 }],
+    ['a maxRecordsPerOwner below 1', { maxRecordsPerOwner: 0 }],
     ['a storage that is not an object', { storage: 'redis' }],
     ['an empty namespace', { namespace: '' }],
   ])('refuses %s', (_, runs) => {
@@ -443,6 +445,7 @@ describe('CodeCall keep options', () => {
       enabled: true,
       ttlSeconds: 600,
       maxBytes: 1024 * 1024,
+      maxValues: 100,
       storage: { type: 'auto', memory: { maxEntries: DEFAULT_RUNS_MEMORY_MAX_ENTRIES } },
       namespace: 'codecall-kept',
     });
@@ -451,6 +454,7 @@ describe('CodeCall keep options', () => {
   it.each([
     ['a ttlSeconds below 1', { ttlSeconds: 0 }],
     ['a maxBytes below 1024', { maxBytes: 512 }],
+    ['a maxValues below 1', { maxValues: 0 }],
     ['a storage that is not an object', { storage: 'redis' }],
     ['an empty namespace', { namespace: '' }],
   ])('refuses %s', (_, keep) => {

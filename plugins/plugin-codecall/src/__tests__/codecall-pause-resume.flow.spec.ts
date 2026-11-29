@@ -15,12 +15,15 @@ import {
   connect,
   InvalidInputError,
   LogLevel,
+  LogTransport,
+  LogTransportInterface,
   Tool,
   ToolContext,
   z,
   type CallToolResult,
   type ConnectOptions,
   type DirectClient,
+  type LogRecord,
 } from '@frontmcp/sdk';
 import { mkdtemp, rm, type StorageConfig } from '@frontmcp/utils';
 
@@ -417,6 +420,23 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     ).toMatchObject({ status: 'ok', result: { refunded: 1250 } });
     expect([called('orders.get'), called('orders.refund')]).toEqual([1, 1]);
   });
+
+  it('answers a call beside the paused one from the record when its tool ran and then refused its own input', async () => {
+    const client = await open(serverConfig(options()), `beside-${runtime}`);
+    const script =
+      "const done = await parallel(['refund', 'strict'], (which) =>\n" +
+      "  which === 'refund'\n" +
+      "    ? callTool('orders.refund', { id: 'o1', cents: -1 })\n" +
+      "    : callTool('orders.strict', {}, { throwOnError: false }),\n" +
+      ');\nreturn done.length;';
+
+    const paused = await call(client, 'codecall:execute', { script });
+    expect(paused).toMatchObject({ paused: { call: { tool: 'orders.refund' } } });
+    const resumed = await call(client, 'codecall:resume', { runId: paused.runId, arguments: { id: 'o1', cents: 2 } });
+
+    expect(resumed).toMatchObject({ status: 'ok', result: 2 });
+    expect([called('orders.refund'), called('orders.strict')]).toEqual([1, 1]);
+  });
 });
 
 describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on the %s runtime', (runtime) => {
@@ -472,6 +492,52 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     expect(await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
       status: 'ok',
     });
+  });
+
+  it('keeps the run paused when its script review fails on resume, and resumes it once the reviewer answers', async () => {
+    let reviewerDown = false;
+    const reviewer = jest.fn(() => {
+      if (reviewerDown) throw new Error('the reviewer is down');
+      return { decision: 'allow' as const };
+    });
+    const config = serverConfig({ vm, runs: { storage: { type: 'memory' } }, review: { reviewer, policy: 'Any' } });
+    const client = await open(config, `review-down-${runtime}`);
+    const { runId } = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
+    const later = Date.now() + 6 * 60_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => later);
+
+    reviewerDown = true;
+    const failed = await call(client, 'codecall:resume', { runId });
+    reviewerDown = false;
+
+    expect(failed).toMatchObject({ status: 'review_failed', runId, paused: { call: { tool: 'orders.refund' } } });
+    expect(await call(client, 'codecall:status', { runId })).toMatchObject({ status: 'paused' });
+    expect(await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
+      status: 'ok',
+    });
+    expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
+  });
+
+  it('writes a line the paused run logged to the server log once, across the pause and the resume', async () => {
+    const logged: string[] = [];
+    @LogTransport({ name: 'ResumeLogLines', description: 'Keeps the lines a run logs' })
+    class LogLines extends LogTransportInterface {
+      log(record: LogRecord): void {
+        logged.push(record.message);
+      }
+    }
+    const config = {
+      ...serverConfig({ vm, runs: { storage: { type: 'memory' } } }),
+      logging: { level: LogLevel.Info, enableConsole: false, transports: [LogLines] },
+    };
+    const client = await open(config, `log-once-${runtime}`);
+    const script = "mcpLog('info', 'refund asked');\nreturn await callTool('orders.refund', { id: 'o1', cents: -1 });";
+    const { runId } = await call(client, 'codecall:execute', { script });
+
+    expect(await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
+      status: 'ok',
+    });
+    expect(logged.filter((line) => line === 'refund asked')).toHaveLength(1);
   });
 
   it('keeps the run resuming while a resume runs it, so a second resume is refused', async () => {

@@ -173,18 +173,27 @@ none of them in its record, which has the journal's metadata only, unless the ru
 or `recall` is journaled too, under its reserved tool name (`codecall:keep`, `codecall:recall`) with `kind` (`'keep'` or
 `'recall'`) and the `name` it kept or read; it is not a tool call, and its arguments and result never appear in a trace.
 
-Records are kept like result handles: encrypted under keys derived from the run id and the owner, readable only by
-that owner (`this.get(CodeCallRunStoreToken).read(runId, this)`), until they expire.
+Records are kept like result handles: encrypted under keys derived from the run id, the owner and a server secret,
+readable only by that owner (`this.get(CodeCallRunStoreToken).read(runId, this)`), until they expire. The secret is
+`MCP_CODECALL_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`; without one, each process makes its own, so
+instances that share a Redis or SQLite store must set the same one (the server warns at startup when none is set).
 
-| Option                | Default            | Description                                                                                                                                            |
-| --------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `runs.enabled`        | `true`             | `false` keeps no records, and results carry no `runId`.                                                                                                |
-| `runs.ttlSeconds`     | `600`              | How long a record can be read.                                                                                                                         |
-| `runs.maxRecordBytes` | `262144` (256 KiB) | The most one record takes; journal entries past it are left out and counted. A record whose metadata alone is over it isn't kept.                      |
-| `runs.resume`         | `true`             | Make runs replayable: each call's result or error, and the script's clock and random values, in memory while the run runs; pause runs and resume them. |
-| `runs.pause`          | 1800 and 1800      | `{ waitSeconds, lifetimeSeconds }`: how long a paused run waits, and how long a run lives from its first start, across resumes.                        |
-| `runs.storage`        | `{ type: 'auto' }` | Where records are kept, through `createStorage()`; at most 1000 records in memory.                                                                     |
-| `runs.namespace`      | `'codecall-runs'`  | The key prefix of records in the storage.                                                                                                              |
+The store is shared by every caller of the server, and each owner (the signed-in subject across its sessions, else the
+session) keeps records of at most `runs.maxRecordsPerOwner` new runs within `runs.ttlSeconds`, counted with the window
+before. A run past it runs as usual without a record: it has no `runId` and cannot pause. In memory, the store holds at
+most `storage.memory.maxEntries` entries (10000 by default) and drops none of them to make room: past it, new runs keep
+no record until earlier ones expire, so no caller's run pushes out another caller's paused run.
+
+| Option                    | Default            | Description                                                                                                                                            |
+| ------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `runs.enabled`            | `true`             | `false` keeps no records, and results carry no `runId`.                                                                                                |
+| `runs.ttlSeconds`         | `600`              | How long a record can be read.                                                                                                                         |
+| `runs.maxRecordBytes`     | `262144` (256 KiB) | The most one record takes; journal entries past it are left out and counted. A record whose metadata alone is over it isn't kept.                      |
+| `runs.resume`             | `true`             | Make runs replayable: each call's result or error, and the script's clock and random values, in memory while the run runs; pause runs and resume them. |
+| `runs.pause`              | 1800 and 1800      | `{ waitSeconds, lifetimeSeconds }`: how long a paused run waits, and how long a run lives from its first start, across resumes.                        |
+| `runs.maxRecordsPerOwner` | `100`              | The most new runs one owner keeps records of within `runs.ttlSeconds`; a run past it runs without a record.                                            |
+| `runs.storage`            | `{ type: 'auto' }` | Where records are kept, through `createStorage()`; at most 10000 entries in memory, none dropped for a new one.                                        |
+| `runs.namespace`          | `'codecall-runs'`  | The key prefix of records in the storage.                                                                                                              |
 
 A store that fails is logged as a warning, and the result goes out without `runId`.
 
@@ -197,7 +206,7 @@ script that makes another call at a recorded position, or ends before it made ev
 detector, a limit or a timeout) ends with the sandbox's own error instead, and one that caught the sandbox's refusal of
 a call and returned ends with that refusal (`CallRefusedError`). `Date` and `Math.random()` return the
 recorded values in order, then live ones, and the script's output the first run already wrote (console lines and
-`mcpLog`) is not written to the server's log again.
+`mcpLog`) is not written to the server's log again, by `codecall:resume` as by an approval in the same request.
 
 To make a run replayable, a run kept with `runs.resume` gets its tool results in the order its calls were made, not
 as each tool finishes (Enclave's `toolResultOrder: 'call'`): a slow call holds back the results of the calls after it,
@@ -231,11 +240,14 @@ again at a later call. `codecall:status` reads a run's status (`paused` and unti
 runs it, `cancelled`, or how it ended), and `codecall:cancel` ends a paused run.
 
 - **Only before the call ran.** Whether a call reached its tool comes from FrontMCP's call flow (its input
-  validation stage, and the review hooks), never from a tool's error text: a tool that throws a validation error of
-  its own has run, and its run does not pause. A call that may have had an effect never pauses and is never retried.
+  validation stage, the review hooks, and the call flow entering the tool's `execute()`), never from a tool's error
+  text or code: a tool that throws a validation, rate-limit or not-found error of its own has run, its run does not
+  pause there, and a call beside the paused one that failed so is answered from the record on resume. A call that may
+  have had an effect never pauses and is never retried.
   So a run pauses only when every one of its calls settled (a call still running, `unfinished`, may have had an
   effect that nothing recorded), the calls before the paused one are answered again as the script got them, and its
-  record fits whole in `runs.maxRecordBytes`. A run that cannot pause answers as it did before.
+  record fits whole in `runs.maxRecordBytes`; a run whose calls' results pass it stops keeping them as it runs. A run
+  that cannot pause answers as it did before.
 - **Clear of Enclave's detectors.** Enclave's rate limit (100 operations a second) and its sequence detectors (calls
   to one tool, a read then a send, within 5 to 30 seconds) read the real clock, and a replay answers its recorded calls
   at once. A paused record keeps when each call reached the host, and Enclave 2.21.1 and later judge the replayed calls
@@ -249,8 +261,10 @@ runs it, `cancelled`, or how it ended), and `codecall:cancel` ends a paused run.
   instance or another one sharing the storage, one runs the run and the other is told the run is not paused. The run is
   then kept `resuming` until the resumed run ends, and its claim lasts until the pause would have expired plus the
   script's timeout. A storage failure before the resumed run starts releases the claim and leaves the run paused, so
-  it can be resumed again; a resume that crashed after it started leaves the run `resuming`: it is not run again. A storage without conditional
-  writes (Cloudflare KV) cannot claim, and its resumes fail.
+  it can be resumed again, as does a resumed run that ends before any call (its script review failed or refused it,
+  or the runtime refused to replay it): the answer then has `paused` again. A resume that crashed after it started
+  leaves the run `resuming`: it is not run again. A storage without conditional writes (Cloudflare KV) cannot claim,
+  and its resumes fail.
 - **Its owner.** Only the session and caller that started the run can resume, read or cancel it; anyone else is told
   it is not found. A resume checks again that the caller may call each tool whose result it replays, and every live
   call goes through the policy, the review and the call flow as usual. Corrected `arguments` go to the server's
@@ -334,7 +348,9 @@ return overdue.filter((invoice) => invoice.amount > 1000);
   are. A call with neither, a stateless anonymous one, is refused (`ACCESS_DENIED`): nobody could recall what it kept.
   `result_query` refuses such a call the same way.
 - **How long, how much.** A value can be recalled for `keep.ttlSeconds`, and keeping a name again replaces its value
-  and restarts its time. What one owner keeps counts against `keep.maxBytes`; a `keep` past it fails with
+  and restarts its time. What one owner keeps (the signed-in subject across its sessions, else the session) counts
+  against `keep.maxBytes`, and the names it keeps values under within `keep.ttlSeconds` against `keep.maxValues`;
+  each session still recalls only its own values. A `keep` past either fails with
   `RESULT_TOO_LARGE` and keeps nothing. The bytes are reserved in an atomic counter before the value is written, so
   keeps that run at the same time, on any server instance, each count; a value counts for at most twice
   `keep.ttlSeconds`, and a value kept again under its name stops counting the one it replaced. `keep.maxBytes` is a
@@ -352,15 +368,17 @@ return overdue.filter((invoice) => invoice.amount > 1000);
   within 2 seconds), reach no tool and no budget, and an MCP client can't call them. A script that declares its own
   `keep` or `recall` keeps it.
 
-| Option            | Default            | Description                                                                            |
-| ----------------- | ------------------ | -------------------------------------------------------------------------------------- |
-| `keep.enabled`    | `true`             | `false` gives scripts neither function.                                                |
-| `keep.ttlSeconds` | `600`              | How long a kept value can be recalled.                                                 |
-| `keep.maxBytes`   | `1048576` (1 MiB)  | The most one owner's kept values take at once, as UTF-8 JSON.                          |
-| `keep.storage`    | `{ type: 'auto' }` | Where kept values are kept, through `createStorage()`; at most 1000 entries in memory. |
-| `keep.namespace`  | `'codecall-kept'`  | The key prefix of kept values in the storage.                                          |
+| Option            | Default            | Description                                                                                                         |
+| ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `keep.enabled`    | `true`             | `false` gives scripts neither function.                                                                             |
+| `keep.ttlSeconds` | `600`              | How long a kept value can be recalled.                                                                              |
+| `keep.maxBytes`   | `1048576` (1 MiB)  | The most one owner's kept values take at once, as UTF-8 JSON.                                                       |
+| `keep.maxValues`  | `100`              | The most names one owner keeps values under within `keep.ttlSeconds`.                                               |
+| `keep.storage`    | `{ type: 'auto' }` | Where kept values are kept, through `createStorage()`; at most 10000 entries in memory, none dropped for a new one. |
+| `keep.namespace`  | `'codecall-kept'`  | The key prefix of kept values in the storage.                                                                       |
 
-Kept values are stored like run records: each one encrypted under keys derived from its name and its owner. The
+Kept values are stored like run records: each one encrypted under keys derived from its name, its owner and the server
+secret. In memory, a store at `storage.memory.maxEntries` keeps no value under a new name until earlier ones expire. The
 bytes an owner keeps are counted with `incrBy`, which every built-in storage has but Cloudflare KV. A store that fails
 is logged as a warning, and the `keep` or `recall` fails with `EXECUTION`. A `keep` refused before it writes the
 value releases what it reserved. One whose write fails keeps the reservation, since the write may have been applied,

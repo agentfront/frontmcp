@@ -2,16 +2,24 @@ import type { ReferenceEntry } from '@enclave-vm/core/worker';
 
 import { ResultHandleStore, resultOwnerOf, type ResultOwner } from '@frontmcp/plugin-result-handles';
 import type { OnShutdown } from '@frontmcp/sdk';
-import { randomUUID, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
+import { randomUUID, type NamespacedStorage } from '@frontmcp/utils';
 
 import { jsonBytes } from '../runs/run-journal';
 import type { CodeCallRunCaller } from '../runs/run-record.store';
+import { countedOwnerOf, countForOwner, hasRoomFor, sealedHandleOf, storeKeyOf } from '../runs/stored-keys';
 import { KeptValueCalls, type KeptValueCallsOptions } from './kept-value-calls';
 import type { KeptValue } from './kept-value.types';
 
 export interface KeptValueStoreOptions {
   ttlSeconds: number;
+  /** The most bytes one owner keeps: the signed-in subject across its sessions, else the session. */
   maxBytes: number;
+  /** The most names one owner keeps values under, counted like `maxBytes` (`keep.maxValues`); unlimited by default. */
+  maxValues?: number;
+  /** The server secret values are stored under; by default from the environment (see `storeSecretFromEnv`). */
+  secret?: string;
+  /** In a memory store, the most entries it holds: past them a new name keeps nothing, and none is dropped for it. */
+  maxMemoryEntries?: number;
 }
 
 /** A kept value as stored: with the bytes it counts, the window they count in, and the slot that releases them once. */
@@ -25,14 +33,8 @@ interface StoredValue {
 /** The most names one run starts with the large values of. */
 const MAX_PRELOADED_NAMES = 100;
 
-/** A handle the store takes, from a SHA-256 of the name: the storage never sees a name. */
-function handleOf(name: string): string {
-  const hex = sha256Hex(`codecall-kept:name:${name}`);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
-}
-
 function countedKeyOf(owner: ResultOwner, window: number): string {
-  return `bytes:${sha256Hex(JSON.stringify([owner.session ?? null, owner.caller ?? null]))}:${window}`;
+  return `bytes:${countedOwnerOf(owner)}:${window}`;
 }
 
 /**
@@ -45,12 +47,19 @@ function countedKeyOf(owner: ResultOwner, window: number): string {
  */
 export class KeptValueStore implements OnShutdown {
   private readonly handles: ResultHandleStore;
+  private readonly key: Uint8Array;
 
   constructor(
     private readonly storage: NamespacedStorage,
     private readonly options: KeptValueStoreOptions,
   ) {
     this.handles = new ResultHandleStore(storage, options.ttlSeconds);
+    this.key = storeKeyOf(options.secret);
+  }
+
+  /** The handle a name is stored under, sealed with the server secret: the storage never sees a name. */
+  private handleOf(name: string): string {
+    return sealedHandleOf(this.key, 'kept', name);
   }
 
   /** `keep` and `recall` for one run, for the owner of the tool context it runs in. */
@@ -72,16 +81,17 @@ export class KeptValueStore implements OnShutdown {
       const counted = Math.max(reserved, 0) + Math.max(before, 0) - this.creditOf(previous, window);
       if (counted > this.options.maxBytes) {
         throw new RangeError(
-          `Keeping "${name}" (${bytes} bytes) would bring what this session and caller keep to ${counted} bytes, ` +
+          `Keeping "${name}" (${bytes} bytes) would bring what this caller keeps to ${counted} bytes, ` +
             `over the ${this.options.maxBytes}-byte limit. Keep less, or let earlier values expire.`,
         );
       }
+      if (!previous) await this.admitNewName(owner);
     } catch (error: unknown) {
       await this.storage.incrBy(counter, -bytes);
       throw error;
     }
     // A write that fails keeps its reservation: it may have been applied, and counting too much heals with the window.
-    await this.handles.save(handleOf(name), { kept, bytes, window, slot: randomUUID() }, owner);
+    await this.handles.save(this.handleOf(name), { kept, bytes, window, slot: randomUUID() }, owner);
     if (previous) await this.releaseOnce(owner, previous).catch(() => undefined);
   }
 
@@ -102,7 +112,17 @@ export class KeptValueStore implements OnShutdown {
   }
 
   private async storedValueOf(owner: ResultOwner, name: string): Promise<StoredValue | undefined> {
-    return (await this.handles.read(handleOf(name), owner))?.value as StoredValue | undefined;
+    return (await this.handles.read(this.handleOf(name), owner))?.value as StoredValue | undefined;
+  }
+
+  /** Room for a value under a name the owner does not keep yet: under `maxValues`, and in a memory store not full. */
+  private async admitNewName(owner: ResultOwner): Promise<void> {
+    const { maxValues, maxMemoryEntries, ttlSeconds } = this.options;
+    if (maxMemoryEntries !== undefined && !hasRoomFor(this.storage, maxMemoryEntries)) {
+      throw new RangeError(`The kept value store holds ${maxMemoryEntries} entries, the most it keeps in memory`);
+    }
+    if (maxValues === undefined) return;
+    await countForOwner(this.storage, owner, { what: 'kept values', limit: maxValues, windowSeconds: ttlSeconds });
   }
 
   /** The bytes of the value a keep replaces, while the counters it checks in `window` hold them. */

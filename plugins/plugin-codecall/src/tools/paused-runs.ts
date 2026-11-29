@@ -43,19 +43,29 @@ export async function readPausedRun(
 /**
  * Claims the run's pause for this caller, once, and keeps the run `resuming`, so no later read takes it for paused. The
  * claim outlives the pause by `runMs`, the time the resumed run may take; a pause that expired meanwhile is not found.
- * A failure before the resumed run starts releases the claim and keeps the run paused, so it can be resumed again.
+ * A failure before the resumed run starts releases the claim and keeps the run paused, so it can be resumed again; so
+ * does the function it returns, for a resumed run that ended before any call (its script review refused it, or failed).
  */
 export async function claimPausedRun(
   runs: CodeCallRunStore,
   run: CodeCallPausedRunRecord,
   caller: CodeCallRunCaller,
   runMs: number,
-): Promise<void> {
-  const remainingMs = Date.parse(run.pause.expiresAt) - Date.now();
-  const ttlSeconds = Math.max(1, Math.ceil((remainingMs + runMs) / 1000));
+): Promise<() => Promise<boolean>> {
+  const remainingSeconds = () => Math.ceil((Date.parse(run.pause.expiresAt) - Date.now()) / 1000);
+  const ttlSeconds = Math.max(1, remainingSeconds() + Math.ceil(runMs / 1000));
   const token = await runs.claim(run.runId, caller, run.pause.id, ttlSeconds);
   if (!token) throw runNotPausedError(run.runId, 'being resumed or was cancelled');
   const release = () => runs.release(run.runId, caller, run.pause.id, token).catch(() => undefined);
+  const keepPaused = async (): Promise<boolean> => {
+    try {
+      if (remainingSeconds() < 1) return false;
+      await runs.keep(caller, run, remainingSeconds());
+      return true;
+    } finally {
+      await release();
+    }
+  };
   if (!(Date.parse(run.pause.expiresAt) > Date.now())) {
     await release();
     throw runNotFoundError(run.runId);
@@ -64,8 +74,8 @@ export async function claimPausedRun(
   try {
     await runs.keep(caller, { ...resuming, clock: undefined, random: undefined, outputs: undefined }, ttlSeconds);
   } catch (error: unknown) {
-    await runs.keep(caller, run, Math.max(1, Math.ceil(remainingMs / 1000))).catch(() => undefined);
-    await release();
+    await keepPaused().catch(() => undefined);
     throw error;
   }
+  return keepPaused;
 }
