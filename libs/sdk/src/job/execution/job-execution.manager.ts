@@ -355,6 +355,8 @@ export class JobExecutionManager {
     await this.assertMaySubmit(workflow.metadata.permissions, workflow.name, opts);
     // Checked before the run exists, so bad input leaves no run behind
     const workflowInput = parseWorkflowInput(workflow, opts.workflowInput);
+    // A detached run's runner parses the input itself, once, as a detached job's attempt does: it gets the caller's
+    const storedInput = workflow.metadata.runner === 'detached' ? (opts.workflowInput ?? {}) : workflowInput;
     const record: WorkflowRunRecord = {
       runId,
       jobId: workflow.metadata.id ?? workflow.name,
@@ -363,7 +365,7 @@ export class JobExecutionManager {
       sessionId: opts.sessionId,
       ...runOwnerOf(opts.authInfo, opts.authoritiesContextBuilder),
       state: 'pending',
-      input: workflowInput,
+      input: storedInput,
       startedAt: Date.now(),
       attempt: 1,
       maxAttempts: 1,
@@ -538,7 +540,7 @@ export class JobExecutionManager {
     }
     let workflowInput: Record<string, unknown>;
     try {
-      // The stored input is checked again, as a detached job's is, before a step sees it
+      // The caller's input, parsed here once, as a detached job's attempt parses its own
       workflowInput = parseWorkflowInput(workflow, record.input as Record<string, unknown> | undefined);
     } catch (error) {
       await this.endRun(record, toJobError(error));
@@ -648,6 +650,8 @@ export class JobExecutionManager {
     if (unavailable) {
       throw new JobRunnerUnavailableError(workflow.name, unavailable.why, unavailable.remedy, 'Workflow');
     }
+    // Another call is starting a run of this id: it holds the reservation, which this one must not count or release
+    if (this.detachedRuns.has(record.runId)) return undefined;
     this.reserveDetached(workflow.name, record, 'Workflow');
     const runner: JobRunnerInfo = { kind: 'detached', id: randomUUID(), pid: currentPid(), hostname: getHostname() };
     const stored: WorkflowRunRecord = { ...record, background: true, runner };
