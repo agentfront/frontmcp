@@ -74,6 +74,14 @@ const port = parseInt(process.env['PORT'] ?? '3103', 10);
           }
         },
       },
+      // Route whose handler rejects: the host answers 500 without the error.
+      {
+        method: 'GET',
+        path: '/custom/fails',
+        handler: async () => {
+          throw new TypeError('the route failed');
+        },
+      },
     ],
   },
   auth: {

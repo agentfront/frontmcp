@@ -78,4 +78,31 @@ test.describe('Custom HTTP Routes E2E (public mode)', () => {
     const res = await fetch(`${server.info.baseUrl}/custom/does-not-exist`);
     expect(res.status).toBe(404);
   });
+
+  test.each(['/custom/ping', '/custom/whoami'])(
+    'answers %s with 400 when its Mcp-Session-Id is not a session id',
+    async ({ server }, path) => {
+      const res = await fetch(`${server.info.baseUrl}${path}`, { headers: { 'mcp-session-id': 'not a session id' } });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: expect.stringContaining('Session ID') });
+    },
+  );
+
+  test('answers 400 to a session id longer than the request context takes', async ({ server }) => {
+    const res = await fetch(`${server.info.baseUrl}/custom/ping`, { headers: { 'mcp-session-id': 'a'.repeat(2049) } });
+    expect(res.status).toBe(400);
+  });
+
+  test('answers a route whose handler fails with 500, without the error', async ({ server }) => {
+    const res = await fetch(`${server.info.baseUrl}/custom/fails`);
+    expect(res.status).toBe(500);
+    expect(await res.text()).toBe('Internal Server Error');
+  });
+
+  test('keeps answering after a refused request and a failed handler', async ({ server }) => {
+    await fetch(`${server.info.baseUrl}/custom/ping`, { headers: { 'mcp-session-id': 'not a session id' } });
+    await fetch(`${server.info.baseUrl}/custom/fails`);
+    const res = await fetch(`${server.info.baseUrl}/custom/ping`);
+    expect(res.status).toBe(200);
+  });
 });
