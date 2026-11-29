@@ -349,6 +349,76 @@ describe('ResourceRegistry', () => {
       expect(result?.instance.name).toBe('static');
       expect(result?.params).toEqual({});
     });
+
+    it.each(['items://%31%32%33', 'items://12%33', 'ITEMS://123', 'Items://%31%323'])(
+      'finds the static resource under another spelling of its URI: %s',
+      async (uri) => {
+        @Resource({ name: 'static', uri: 'items://123' })
+        class StaticItem {
+          async execute() {
+            return { text: 'static' };
+          }
+        }
+
+        @ResourceTemplate({ name: 'dynamic', uriTemplate: 'items://{id}' })
+        class DynamicItem {
+          async execute(uri: string, params: Record<string, string>) {
+            return { text: 'dynamic' };
+          }
+        }
+
+        const registry = new ResourceRegistry(
+          createMockProviderRegistry(),
+          [StaticItem, DynamicItem],
+          createMockOwner(),
+        );
+        await registry.ready;
+
+        const result = registry.findResourceForUri(uri);
+        expect(result?.instance.name).toBe('static');
+        expect(result?.params).toEqual({});
+      },
+    );
+
+    it('finds a static resource registered with a percent-encoded URI under its decoded spelling', async () => {
+      @Resource({ name: 'spaced', uri: 'files://my%20report' })
+      class Spaced {
+        async execute() {
+          return { text: 'report' };
+        }
+      }
+
+      const registry = new ResourceRegistry(createMockProviderRegistry(), [Spaced], createMockOwner());
+      await registry.ready;
+
+      expect(registry.findResourceForUri('files://my report')?.instance.name).toBe('spaced');
+      expect(registry.findResourceForUri('files://my%20report')?.instance.name).toBe('spaced');
+    });
+
+    it('still matches the template for other values', async () => {
+      @Resource({ name: 'static', uri: 'items://123' })
+      class StaticItem {
+        async execute() {
+          return { text: 'static' };
+        }
+      }
+
+      @ResourceTemplate({ name: 'dynamic', uriTemplate: 'items://{id}' })
+      class DynamicItem {
+        async execute(uri: string, params: Record<string, string>) {
+          return { text: 'dynamic' };
+        }
+      }
+
+      const registry = new ResourceRegistry(createMockProviderRegistry(), [StaticItem, DynamicItem], createMockOwner());
+      await registry.ready;
+
+      expect(registry.findResourceForUri('items://%34%35%36')).toMatchObject({
+        instance: { name: 'dynamic' },
+        params: { id: '456' },
+      });
+      expect(registry.findResourceForUri('items://124')?.instance.name).toBe('dynamic');
+    });
   });
 
   describe('listAllIndexed', () => {

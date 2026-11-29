@@ -253,6 +253,8 @@ The `@ResourceTemplate` decorator accepts:
 - `enabled` (optional) -- as on `@Resource`: a template that is off is left out of `resources/templates/list`, a read of any URI it matches answers `FEATURE_OFF`, and its completers complete nothing
 - `from` (optional) -- a resource store key family, `resourceStore().family(name)`: a URI serves the key of its parameters, and a session subscribed to the URI is told when that key changes. See [Computed values and templates](#computed-values-and-templates)
 
+A `@Resource` whose URI a template also matches answers that URI itself, with its own rules (`authorities`, `enabled`, a feature flag), under any spelling of it: `notes://%73ecret` and `NOTES://secret` read `notes://secret`, not the `notes://{id}` template. Up to 1.13 a percent-encoded spelling was read by the template.
+
 When a template returns a plain value (an object, a string, or an array of items), each content item's `uri` is based on the URI that was read: `users://42/profile`, or `users://42/profile#0`, `#1` for array items without their own `uri`.
 
 ### Class-Based Pattern

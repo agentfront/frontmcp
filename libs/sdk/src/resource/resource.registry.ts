@@ -39,6 +39,16 @@ import {
   resourceDiscoveryDeps,
 } from './resource.utils';
 
+/** A URI with a lower-case scheme and every percent-encoding decoded, or undefined when an encoding is malformed. */
+function decodedUriOf(uri: string): string | undefined {
+  const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:/.exec(uri)?.[0] ?? '';
+  try {
+    return scheme.toLowerCase() + decodeURIComponent(uri.slice(scheme.length));
+  } catch {
+    return undefined;
+  }
+}
+
 export default class ResourceRegistry extends RegistryAbstract<
   ResourceInstance, // instances map holds ResourceInstance
   ResourceRecord | ResourceTemplateRecord,
@@ -60,6 +70,7 @@ export default class ResourceRegistry extends RegistryAbstract<
   private byQualifiedId = new Map<string, IndexedResource>(); // qualifiedId -> row
   private byName = new Map<string, IndexedResource[]>(); // baseName -> rows
   private byUri = new Map<string, IndexedResource>(); // uri -> row (static resources)
+  private byDecodedUri = new Map<string, IndexedResource>(); // decoded uri -> row (static resources)
   private byUriTemplate = new Map<string, IndexedResource>(); // uriTemplate -> row (templates)
   private byOwnerAndName = new Map<string, IndexedResource>(); // "ownerKey:name" -> row
   private byOwner = new Map<string, IndexedResource[]>(); // ownerKey -> rows
@@ -353,6 +364,12 @@ export default class ResourceRegistry extends RegistryAbstract<
     return row?.instance;
   }
 
+  /** Find a resource whose URI is the same as this one once both are decoded. */
+  private findByDecodedUri(uri: string): ResourceEntry | undefined {
+    const decoded = decodedUriOf(uri);
+    return decoded === undefined ? undefined : this.byDecodedUri.get(decoded)?.instance;
+  }
+
   /**
    * Find the resource template that serves a URI template: the first one registered for it
    */
@@ -377,11 +394,12 @@ export default class ResourceRegistry extends RegistryAbstract<
   }
 
   /**
-   * Find a resource by URI - tries exact match first, then template matching
+   * Find a resource by URI - tries exact match first, then template matching.
+   * A URI that spells a resource's own URI another way (percent-encoded, upper-case scheme) finds that resource.
    */
   findResourceForUri(uri: string): { instance: ResourceEntry; params: Record<string, string> } | undefined {
     // Try exact URI match first
-    const exact = this.findByUri(uri);
+    const exact = this.findByUri(uri) ?? this.findByDecodedUri(uri);
     if (exact) {
       return { instance: exact, params: {} };
     }
@@ -418,6 +436,7 @@ export default class ResourceRegistry extends RegistryAbstract<
     this.byQualifiedId.clear();
     this.byName.clear();
     this.byUri.clear();
+    this.byDecodedUri.clear();
     this.byUriTemplate.clear();
     this.byOwnerAndName.clear();
     this.byOwner.clear();
@@ -444,6 +463,8 @@ export default class ResourceRegistry extends RegistryAbstract<
       const served = uriIndex.get(uriKey);
       if (!served) uriIndex.set(uriKey, r);
       else if (served.instance !== r.instance) this.warnDuplicateUri(uriKey, served, r);
+      const decoded = r.isTemplate ? undefined : decodedUriOf(uriKey);
+      if (decoded !== undefined && !this.byDecodedUri.has(decoded)) this.byDecodedUri.set(decoded, served ?? r);
     }
   }
 
