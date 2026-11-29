@@ -431,6 +431,20 @@ describe('LoopbackTokenAuth with a session store (#1355)', () => {
       expect(await other.findSession(cookieValue)).toBeUndefined();
     });
 
+    it('keeps trying at most 1000 sign-outs of sessions it did not make, and every one it made', async () => {
+      const cookieValue = await keptSignIn();
+      store.delete.mockRejectedValue(new Error('store down'));
+      for (let index = 0; index < 1_100; index++) auth.endSession(`not-a-session-${index}`);
+      auth.endSession(cookieValue);
+      await auth.flush();
+      store.delete.mockClear();
+
+      await auth.flush();
+
+      expect(store.delete).toHaveBeenCalledTimes(1_001);
+      expect(await auth.findSession(cookieValue)).toBeUndefined();
+    });
+
     it('tries the removal again when the cookie comes back', async () => {
       const cookieValue = await keptSignIn();
       store.delete.mockRejectedValueOnce(new Error('store down'));

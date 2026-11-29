@@ -40,7 +40,12 @@ interface StoredSecret {
 interface Revocation {
   expiresAt: number;
   removing: boolean;
+  /** Whether this process made the session; the others any cookie can name, so only so many are kept. */
+  madeHere: boolean;
 }
+
+/** The most sign-outs of sessions another process made that this one keeps refusing and trying to remove. */
+const MAX_OTHER_PROCESS_REVOCATIONS = 1000;
 
 interface ClientFailures {
   count: number;
@@ -215,7 +220,8 @@ export class LoopbackTokenAuth {
   /**
    * Signs the person out. With a store, the session is removed from it too, and refused here until that succeeds: a
    * removal that fails is tried again when the cookie comes back and at the next {@link flush}, until the session
-   * would have expired.
+   * would have expired. Of sessions another process made, the first 1000 pending are kept so; one more gets a single
+   * removal.
    */
   endSession(presented: string | undefined): void {
     if (!presented) return;
@@ -226,9 +232,13 @@ export class LoopbackTokenAuth {
     this.forgetExpiredRevocations();
     const key = sessionKey(sha256(presented));
     if (!this.revoked.has(key)) {
+      if (!known && this.otherProcessRevocations() >= MAX_OTHER_PROCESS_REVOCATIONS) {
+        this.track(store.delete(key), 'a kept people session could not be removed');
+        return;
+      }
       // A session from the store has an unknown expiry, which is at most a full session TTL away.
       const expiresAt = known?.expiresAt ?? Date.now() + this.options.sessionTtlMs;
-      this.revoked.set(key, { expiresAt, removing: false });
+      this.revoked.set(key, { expiresAt, removing: false, madeHere: known !== undefined });
     }
     this.removeKept(key);
   }
@@ -286,6 +296,12 @@ export class LoopbackTokenAuth {
     if (revocation.expiresAt > Date.now()) return true;
     this.revoked.delete(key);
     return false;
+  }
+
+  private otherProcessRevocations(): number {
+    let count = 0;
+    for (const revocation of this.revoked.values()) if (!revocation.madeHere) count++;
+    return count;
   }
 
   /** A session past its expiry is gone from the store by its TTL, so its removal is not tried again. */
