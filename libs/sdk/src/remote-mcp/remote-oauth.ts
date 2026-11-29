@@ -194,7 +194,11 @@ async function firstJson(
 ): Promise<Record<string, unknown> | undefined> {
   for (const url of urls) {
     const response = await fetchWithinOrigin(url, { headers: { accept: 'application/json' } }).catch(() => undefined);
-    if (!response?.ok) continue;
+    if (!response) continue;
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      continue;
+    }
     const json: unknown = await response.json().catch(() => undefined);
     if (json && typeof json === 'object' && accept(json as Record<string, unknown>)) {
       return json as Record<string, unknown>;

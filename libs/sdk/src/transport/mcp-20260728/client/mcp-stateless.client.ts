@@ -357,6 +357,8 @@ export class McpStatelessClient {
     );
 
     if (!response.ok || !response.body) {
+      await response.body?.cancel().catch(() => undefined);
+      controller.abort();
       throw new McpStatelessError(-32603, `subscriptions/listen failed with HTTP ${response.status}`);
     }
 

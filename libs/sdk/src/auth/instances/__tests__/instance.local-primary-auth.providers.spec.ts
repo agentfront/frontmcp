@@ -407,6 +407,46 @@ describe('LocalPrimaryAuth — exchangeProviderCode upstream validation', () => 
   });
 });
 
+describe('LocalPrimaryAuth — the userinfo endpoint', () => {
+  const realFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
+  it('releases the answer of a userinfo endpoint that redirects to another origin', async () => {
+    const auth = await makeAuth({
+      mode: 'local',
+      providers: [
+        {
+          id: 'corp',
+          authorizeUrl: 'https://idp.example.com/authorize',
+          tokenUrl: 'https://idp.example.com/token',
+          userInfoEndpoint: 'https://idp.example.com/userinfo',
+          clientId: 'corp-client',
+        },
+      ],
+    });
+    let cancelled = false;
+    global.fetch = jest.fn().mockImplementation(
+      async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('moved'));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { status: 302, headers: { location: 'https://elsewhere.example/userinfo' } },
+        ),
+    ) as never;
+
+    await expect(auth.getProviderUserInfo('corp', 'corp-access-token')).rejects.toThrow(/stable user identity/);
+    expect(cancelled).toBe(true);
+  });
+});
+
 describe('LocalPrimaryAuth — provider token renewals in flight', () => {
   it('does not share a renewal between providers whose id and refresh token read alike joined by a colon', async () => {
     const auth = await makeAuth({ mode: 'local' });

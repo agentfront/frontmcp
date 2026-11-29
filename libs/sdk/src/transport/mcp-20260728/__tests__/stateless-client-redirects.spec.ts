@@ -54,4 +54,24 @@ describe('McpStatelessClient — redirects', () => {
       expect(sent.map((request) => request.url)).toEqual(['http://remote.test/old']);
     },
   );
+
+  it('releases the answer of a subscriptions/listen that redirects to another origin', async () => {
+    let cancelled = false;
+    const fetchImpl = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('moved'));
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+        { status: 307, headers: { location: 'https://moved.test/mcp' } },
+      )) as typeof fetch;
+    const client = new McpStatelessClient({ url: 'http://remote.test/old', fetchImpl });
+
+    await expect(client.listen({ toolsListChanged: true }, () => undefined)).rejects.toBeInstanceOf(McpStatelessError);
+    expect(cancelled).toBe(true);
+  });
 });

@@ -2175,6 +2175,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
             };
           }
           this.logger.warn(`userinfo for ${providerId} returned no usable sub`);
+        } else {
+          await response.body?.cancel().catch(() => undefined);
         }
       } catch (err) {
         this.logger.warn(`Failed to get userinfo from ${providerId}: ${err}`);
