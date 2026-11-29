@@ -47,6 +47,9 @@
  * By default the mock checks PKCE and resource indicators as an OAuth 2.1 server does (since 1.14): an authorization
  * request needs an S256 `code_challenge`, and a `resource` / `audience` value becomes the access token's `aud`. Set
  * `pkce: 'lenient'` or `resourceIndicators: false` for the behaviour up to 1.13.
+ *
+ * The mock listens on `127.0.0.1` unless `host` names another interface (since 1.14; up to 1.13 it listened on every
+ * interface), and does not start when `NODE_ENV` is `production`.
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'http';
@@ -116,6 +119,11 @@ interface RefreshTokenRecord {
 export interface MockOAuthServerOptions {
   /** Port to listen on (default: random available port) */
   port?: number;
+  /**
+   * Interface to listen on (default: `127.0.0.1`, this machine only). Set `'0.0.0.0'` to reach the mock from another
+   * container or machine, which can then get a token for any user from it.
+   */
+  host?: string;
   /** Issuer URL (default: http://localhost:{port}) */
   issuer?: string;
   /** Enable debug logging */
@@ -200,7 +208,6 @@ export class MockOAuthServer {
   /** Refresh token TTL in seconds */
   private readonly refreshTokenTtlSeconds: number;
 
-
   constructor(tokenFactory: TestTokenFactory, options: MockOAuthServerOptions = {}) {
     this.tokenFactory = tokenFactory;
     this.options = options;
@@ -244,14 +251,21 @@ export class MockOAuthServer {
   }
 
   /**
-   * Start the mock OAuth server
+   * Start the mock OAuth server on `host` (this machine only by default). It does not start when `NODE_ENV` is
+   * `production`.
    */
   async start(): Promise<MockOAuthServerInfo> {
     if (this.server) {
       throw new Error('Mock OAuth server is already running');
     }
 
+    if (process.env['NODE_ENV'] === 'production') {
+      throw new Error(
+        'MockOAuthServer issues tokens for any user and is meant for tests: it does not start when NODE_ENV is production.',
+      );
+    }
     const port = this.options.port ?? 0; // 0 = random available port
+    const host = this.options.host ?? '127.0.0.1';
 
     return new Promise((resolve, reject) => {
       const server = createServer(this.handleRequest.bind(this));
@@ -268,7 +282,7 @@ export class MockOAuthServer {
         reject(err);
       });
 
-      server.listen(port, () => {
+      server.listen(port, host, () => {
         const address = server.address();
         if (!address || typeof address === 'string') {
           reject(new Error('Failed to get server address'));

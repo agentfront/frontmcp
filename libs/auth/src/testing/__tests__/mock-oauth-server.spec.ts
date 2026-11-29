@@ -1,3 +1,5 @@
+import { Server, type AddressInfo } from 'node:net';
+
 import { generatePkcePair } from '@frontmcp/utils';
 
 import { MockOAuthServer } from '../mock-oauth-server';
@@ -69,6 +71,46 @@ describe('MockOAuthServer', () => {
       const metadata = await response.json();
       expect(metadata.issuer).toBe(server.info.issuer);
       expect(metadata.grant_types_supported).toContain('authorization_code');
+    });
+  });
+
+  describe('network interface', () => {
+    let server: MockOAuthServer | undefined;
+
+    afterEach(async () => {
+      await server?.stop();
+      server = undefined;
+      jest.restoreAllMocks();
+    });
+
+    it('listens on 127.0.0.1 by default, and answers at its localhost base URL', async () => {
+      const listen = jest.spyOn(Server.prototype, 'listen');
+      server = new MockOAuthServer(tokenFactory);
+      const info = await server.start();
+
+      const listener = listen.mock.instances[0] as unknown as Server;
+      expect((listener.address() as AddressInfo).address).toBe('127.0.0.1');
+      expect((await fetch(info.jwksUrl)).ok).toBe(true);
+    });
+
+    it('listens on the interface the host option names', async () => {
+      const listen = jest.spyOn(Server.prototype, 'listen');
+      server = new MockOAuthServer(tokenFactory, { host: 'localhost' });
+      await server.start();
+
+      expect(listen).toHaveBeenCalledWith(0, 'localhost', expect.any(Function));
+    });
+
+    it('does not start when NODE_ENV is production', async () => {
+      const environment = process.env['NODE_ENV'];
+      process.env['NODE_ENV'] = 'production';
+      try {
+        await expect(new MockOAuthServer(tokenFactory).start()).rejects.toThrow(
+          'does not start when NODE_ENV is production',
+        );
+      } finally {
+        process.env['NODE_ENV'] = environment;
+      }
     });
   });
 
