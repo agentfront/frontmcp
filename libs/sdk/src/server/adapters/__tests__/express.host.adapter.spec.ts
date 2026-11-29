@@ -1107,13 +1107,16 @@ describe('ExpressHostAdapter — both loopback addresses of the port', () => {
   withIpv6('listens on [::1] at its port too, so no other process can, and answers there', async () => {
     const port = await freePort();
     const adapter = await started(port);
+    let competing: http.Server | undefined;
     try {
-      expect(await listenOn('::1', port)).toBeUndefined();
+      competing = await listenOn('::1', port);
+      expect(competing).toBeUndefined();
       const answer = await fetch(`http://[::1]:${port}/`);
       expect(await answer.json()).toEqual({ server: 'this one' });
       expect(adapter.loopbackNames()).toEqual(['localhost', '127.0.0.1', '[::1]']);
       expect(hostStatus(adapter, `localhost:${port}`)).toBe('allowed');
     } finally {
+      competing?.close();
       await adapter.stop(0);
     }
     const other = await listenOn('::1', port);
@@ -1136,5 +1139,64 @@ describe('ExpressHostAdapter — both loopback addresses of the port', () => {
       await adapter.stop(0);
       other?.close();
     }
+  });
+
+  /** An adapter whose listener on the other loopback address fails with `code`, as the OS answers it. */
+  function failingPartner(code: string): ExpressHostAdapter {
+    const adapter = new ExpressHostAdapter();
+    const internals = adapter as unknown as { createHttpServer(): http.Server };
+    const create = internals.createHttpServer.bind(adapter);
+    let created = 0;
+    jest.spyOn(internals, 'createHttpServer').mockImplementation(() => {
+      const server = create();
+      if (++created === 2) {
+        server.listen = (() => {
+          process.nextTick(() => server.emit('error', Object.assign(new Error(code), { code })));
+          return server;
+        }) as never;
+      }
+      return server;
+    });
+    return adapter;
+  }
+
+  it.each([
+    ['EADDRNOTAVAIL', ['localhost', '127.0.0.1', '[::1]']],
+    ['EAFNOSUPPORT', ['localhost', '127.0.0.1', '[::1]']],
+    ['EACCES', ['127.0.0.1']],
+    ['EADDRINUSE', ['127.0.0.1']],
+  ])('answers under every loopback name only when the other address does not exist (%s)', async (code, names) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const adapter = failingPartner(code);
+    await adapter.start(await freePort(), '127.0.0.1');
+
+    expect(adapter.loopbackNames()).toEqual(names);
+    await adapter.stop(0);
+  });
+
+  it('closes the listener on the other address, and publishes no names, when stopped while that one binds', async () => {
+    const adapter = new ExpressHostAdapter();
+    const internals = adapter as unknown as { createHttpServer(): http.Server };
+    const create = internals.createHttpServer.bind(adapter);
+    const servers: http.Server[] = [];
+    let stopping: Promise<void> | undefined;
+    jest.spyOn(internals, 'createHttpServer').mockImplementation(() => {
+      const server = create();
+      servers.push(server);
+      if (servers.length === 2) {
+        const listen = server.listen.bind(server);
+        server.listen = ((...args: unknown[]) => {
+          stopping = adapter.stop(0);
+          return listen(...(args as Parameters<typeof listen>));
+        }) as never;
+      }
+      return server;
+    });
+
+    await adapter.start(await freePort(), '127.0.0.1');
+    await stopping;
+
+    expect(servers.map((server) => server.listening)).toEqual([false, false]);
+    expect(adapter.loopbackNames()).toBeUndefined();
   });
 });

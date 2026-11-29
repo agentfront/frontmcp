@@ -474,10 +474,10 @@ export class ExpressHostAdapter extends HostServerAdapter {
           });
         },
       );
-      this.listeningLoopbackNames = loopbackNamesOf(
-        boundAddress,
-        await this.holdLoopbackPartner(boundAddress, boundPort),
-      );
+      const partner = await this.holdLoopbackPartner(server, boundAddress, boundPort);
+      // A stop() during the partner's bind closed the server: nothing is published for it.
+      if (this.httpServer !== server) return;
+      this.listeningLoopbackNames = loopbackNamesOf(boundAddress, partner);
       this.enableDerivedHostValidation(boundPort, boundAddress, this.listeningLoopbackNames);
       this.deriveHostValidation = undefined;
       console.log(`MCP HTTP (Express) on ${host}:${boundPort}`);
@@ -485,23 +485,29 @@ export class ExpressHostAdapter extends HostServerAdapter {
   }
 
   /** On a loopback port, listen on the other loopback address too: a browser may try either for `localhost`. */
-  private async holdLoopbackPartner(boundAddress: string, port: number): Promise<LoopbackPartner> {
+  private async holdLoopbackPartner(owner: http.Server, boundAddress: string, port: number): Promise<LoopbackPartner> {
     const partnerAddress = loopbackPartnerOf(boundAddress);
     if (!partnerAddress) return 'absent';
     const partner = this.createHttpServer();
-    const outcome = await new Promise<LoopbackPartner>((resolve) => {
-      partner.on('error', (error: NodeJS.ErrnoException) => resolve(error.code === 'EADDRINUSE' ? 'taken' : 'absent'));
-      partner.listen(port, partnerAddress, () => resolve('held'));
+    const failure = await new Promise<string | undefined>((resolve) => {
+      partner.on('error', (error: NodeJS.ErrnoException) => resolve(error.code ?? 'an error'));
+      partner.listen(port, partnerAddress, () => resolve(undefined));
     });
-    if (outcome === 'held') this.partnerServer = partner;
-    if (outcome === 'taken') {
-      const [own] = loopbackNamesOf(boundAddress, outcome);
-      console.warn(
-        `[frontmcp] another process listens on ${partnerAddress}:${port}, so a browser that opens ` +
-          `http://localhost:${port} may reach it instead: this server answers http://${own}:${port} only.`,
-      );
+    if (failure === undefined) {
+      if (this.httpServer === owner) this.partnerServer = partner;
+      else await drainAndClose(partner, 0);
+      return 'held';
     }
-    return outcome;
+    // Only a machine without the other address gets every loopback name; any other failure leaves this server its own.
+    if (NO_SUCH_ADDRESS.has(failure)) return 'absent';
+    const [own] = loopbackNamesOf(boundAddress, 'taken');
+    const partnerUrl = `${partnerAddress}:${port}`;
+    const elsewhere =
+      failure === 'EADDRINUSE'
+        ? `another process listens on ${partnerUrl}, so a browser that opens http://localhost:${port} may reach it instead`
+        : `${partnerUrl} could not be held (${failure}), so a browser that opens http://localhost:${port} may reach another process there`;
+    console.warn(`[frontmcp] ${elsewhere}: this server answers http://${own}:${port} only.`);
+    return 'taken';
   }
 
   /**
@@ -516,6 +522,9 @@ export class ExpressHostAdapter extends HostServerAdapter {
     await Promise.all(servers.map((server) => drainAndClose(server, drainMs)));
   }
 }
+
+/** The listen errors of a machine that has no such address, IPv6 loopback switched off for one. */
+const NO_SUCH_ADDRESS: ReadonlySet<string> = new Set(['EADDRNOTAVAIL', 'EAFNOSUPPORT']);
 
 async function drainAndClose(server: http.Server, drainMs: number): Promise<void> {
   const closed = new Promise<void>((resolve) => server.close(() => resolve()));
