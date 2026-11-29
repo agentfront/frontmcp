@@ -67,7 +67,7 @@ class OrdersApp {}
 On an app, the plugin folds that app's tools; on `@FrontMcp({ plugins })`, every app's. It adds the `result_query`
 tool; on several apps the server lists one, and it reads the handles of every app's copy. `storage` goes to
 `createStorage()` from `@frontmcp/utils`; `{ type: 'sqlite', sqlite: { path } }` needs `@frontmcp/storage-sqlite`. A
-memory store holds 1000 answers at most (`storage.memory.maxEntries`, `0` for no limit). In a
+memory store holds 1000 answers at most (`storage.memory.maxEntries`, `0` for no limit; it limits nothing when `type: 'auto'` picks Redis or SQLite). In a
 browser build, `{ type: 'redis' }` or `{ type: 'sqlite' }` fails startup with `BrowserStoreUnavailableError`, in the
 one error that names the server's own stores too, naming `storage: { type: 'memory' }` (up to 1.10 it threw from
 `init()`); `{ type: 'auto' }` picks memory in a page. A build (`frontmcp build`) reads the server without opening the
@@ -139,7 +139,8 @@ ResultHandlesPlugin.init({
 `maxStoredBytes` counts the stored (encrypted) bytes of the answers one copy of the plugin folded in this process, and
 must be at least `thresholdBytes`. An answer larger than the whole budget is sent whole, with a warning. The limits
 (this budget and the memory store's 1000 answers) are shared fairly: past one, the caller (a session and its signed-in
-user) that holds the most answers or bytes loses its least recently saved or read answer, never another caller's.
+user) that holds the most answers or bytes loses its least recently saved or read answer, never another caller's; an
+answer that alone would make its caller that one is sent whole, with a warning, rather than take another caller's room.
 `maxLifetimeSeconds` must be at least `ttlSeconds`. Up to 1.13 there was no byte limit by default, a sliding handle
 could be renewed for ever, and past a limit the oldest answers went first whoever folded them; answers folded before
 the upgrade are not readable after it.

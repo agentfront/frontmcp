@@ -171,7 +171,12 @@ export class ResultHandleStore implements OnShutdown {
       const overBytes = this.keptBytes > maxStoredBytes;
       if (!overBytes && this.kept.size <= maxStoredAnswers) break;
       const oldest = this.oldestOfLargestShare(key, overBytes);
-      if (oldest === undefined) break;
+      if (oldest === undefined) {
+        // The largest share is this answer alone: it takes no smaller owner's room, and the save fails
+        for (const [droppedKey, entry] of dropped) if (entry.expiresAt > now) this.count(droppedKey, entry);
+        this.forget(key);
+        throw new Error('the store is full, and this answer alone would be its largest share');
+      }
       dropped.push([oldest, this.kept.get(oldest) as KeptAnswer]);
       this.forget(oldest);
     }
@@ -187,17 +192,13 @@ export class ResultHandleStore implements OnShutdown {
 
   /** The least recently used answer, other than `except`, of the owner with the most bytes (or answers). */
   private oldestOfLargestShare(except: string, byBytes: boolean): string | undefined {
-    let largest: { oldest: string; size: number } | undefined;
+    let largest: { keys: Set<string>; size: number } | undefined;
     for (const share of this.shares.values()) {
       const size = byBytes ? share.bytes : share.keys.size;
-      if (largest && size <= largest.size) continue;
-      for (const oldest of share.keys) {
-        if (oldest === except) continue;
-        largest = { oldest, size };
-        break;
-      }
+      if (!largest || size > largest.size) largest = { keys: share.keys, size };
     }
-    return largest?.oldest;
+    for (const oldest of largest?.keys ?? []) if (oldest !== except) return oldest;
+    return undefined;
   }
 
   /** Marks the answer under `key` as just read: last to be dropped, and with `slidingTtl` its TTL started again. */

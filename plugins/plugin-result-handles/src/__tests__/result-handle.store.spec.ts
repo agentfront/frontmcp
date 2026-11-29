@@ -1,7 +1,16 @@
-import { createMemoryStorage } from '@frontmcp/utils';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+import { createMemoryStorage, createStorage, mkdtemp, rm } from '@frontmcp/utils';
 
 import { createResultHandleStore } from '../result-handle-store.factory';
 import { addFoldingStore, foldingStoresOf, ResultHandleStore, type ResultOwner } from '../result-handle.store';
+
+// A test can hand the factory the storage `auto` would pick on a machine with Redis
+jest.mock('@frontmcp/utils', () => {
+  const actual = jest.requireActual<typeof import('@frontmcp/utils')>('@frontmcp/utils');
+  return { ...actual, createStorage: jest.fn(actual.createStorage) };
+});
 
 const alice = { session: 'session-1', caller: 'alice' };
 const answer = { rows: [1, 2, 3] };
@@ -197,6 +206,26 @@ describe('ResultHandleStore', () => {
 
       expect(await store.read(alicesAnswer, alice)).toEqual({ value: answer });
     });
+
+    it('keeps no count of answers on a backend auto picked other than memory, under the memory maxEntries default', async () => {
+      const directory = await mkdtemp(path.join(os.tmpdir(), 'result-handles-auto-'));
+      const sqlite = await createStorage({ type: 'sqlite', sqlite: { path: path.join(directory, 'handles.sqlite') } });
+      jest.mocked(createStorage).mockResolvedValueOnce(sqlite);
+      try {
+        const store = await createResultHandleStore({
+          storage: { type: 'auto', memory: { maxEntries: 2 } },
+          namespace: 'result-handles',
+          ttlSeconds: 60,
+        });
+        const handles: string[] = [];
+        for (let index = 0; index < 3; index++) handles.push(await saved(store, bob));
+
+        expect(await store.read(handles[0], bob)).toEqual({ value: answer });
+      } finally {
+        await sqlite.disconnect();
+        await rm(directory, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('with maxStoredBytes', () => {
@@ -240,6 +269,17 @@ describe('ResultHandleStore', () => {
       expect(await store.read(alicesAnswer, alice)).toEqual({ value: big('alice') });
       expect(await store.read(bobsAnswers[0], bob)).toBeUndefined();
       expect(await store.read(bobsAnswers[3], bob)).toEqual({ value: big('bob-3') });
+    });
+
+    it("refuses an answer that alone would be the largest share, instead of dropping a smaller owner's", async () => {
+      const { store } = await budgetStore(3);
+      const bob = { session: 'session-2', caller: 'bob' };
+      const alicesAnswer = await keep(store, 'alice');
+      const huge = { tag: 'bob', rows: 'x'.repeat(4000 * 3) };
+
+      await expect(store.save(store.newHandle(), huge, bob)).rejects.toThrow('largest share');
+
+      expect(await store.read(alicesAnswer, alice)).toEqual({ value: big('alice') });
     });
 
     it('drops the least recently saved or read answers past the budget', async () => {

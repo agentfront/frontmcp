@@ -227,11 +227,13 @@ throw `BrowserStoreUnavailableError` from `init()`, naming `storage: { type: 'me
 no file. `{ type: 'auto' }` picks memory there.
 
 Each folded answer is kept, encrypted, until its TTL runs out. A memory store holds 1000 answers at most
-(`DEFAULT_MEMORY_MAX_ENTRIES`); set `storage.memory.maxEntries` to change it, or to `0` for no limit.
+(`DEFAULT_MEMORY_MAX_ENTRIES`); set `storage.memory.maxEntries` to change it, or to `0` for no limit. It applies to the
+memory store only, also when `type: 'auto'` picks it, and not when `auto` picks Redis or SQLite.
 
 The limits are shared fairly between callers (a session and its signed-in user): past the answer limit or
 `maxStoredBytes`, the caller that holds the most answers or bytes loses its least recently saved or read answer, so one
-caller that folds many answers drops its own, never another caller's. To keep handles that are in use, turn on
+caller that folds many answers drops its own, never another caller's; an answer that alone would make its caller the
+one that holds the most is sent whole, with a warning, rather than take another caller's room. To keep handles that are in use, turn on
 `slidingTtl`:
 
 ```ts

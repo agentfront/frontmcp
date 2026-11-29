@@ -1,4 +1,4 @@
-import { createStorage, type StorageConfig } from '@frontmcp/utils';
+import { createStorage, MemoryStorageAdapter, type StorageConfig } from '@frontmcp/utils';
 
 import { ResultHandleStore, type ResultHandleRetention } from './result-handle.store';
 
@@ -15,12 +15,12 @@ export async function createResultHandleStore(options: ResultHandleStoreOptions)
   const storage = await createStorage(options.storage);
   const { slidingTtl, maxLifetimeSeconds, maxStoredBytes } = options;
   const memoryEntries = options.storage.memory?.maxEntries;
-  const type = options.storage.type ?? 'auto';
-  const mayBeMemory = type === 'memory' || type === 'auto';
+  // The backend `auto` picked, or a fallback took: only memory holds no more than its maxEntries
+  const onMemory = storage.root instanceof MemoryStorageAdapter;
   return new ResultHandleStore(storage.namespace(options.namespace), options.ttlSeconds, {
     slidingTtl,
     maxLifetimeSeconds,
     maxStoredBytes,
-    maxStoredAnswers: mayBeMemory && memoryEntries ? memoryEntries : options.maxStoredAnswers,
+    maxStoredAnswers: onMemory && memoryEntries ? memoryEntries : options.maxStoredAnswers,
   });
 }
