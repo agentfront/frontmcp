@@ -127,11 +127,19 @@ describe('GrepRegex', () => {
       return `${low}-${String.fromCharCode(low.charCodeAt(0) + 1)}`;
     }).join('');
     const text = 'x'.repeat(20_000);
-    for (const pattern of [`(?:[${members}]?){100}~`, `(?:[${ranges}]?){100}~`, `(?:[${'\\s'.repeat(90)}]?){100}~`]) {
-      for (const ignoreCase of [false, true]) {
-        const started = Date.now();
-        expect(new GrepRegex(pattern, ignoreCase).test(text)).toBe(false);
-        expect(Date.now() - started).toBeLessThan(2000);
+    // The fastest of three runs, so a busy machine slows a pattern and its one-member baseline alike.
+    const fastestRun = (pattern: string, ignoreCase: boolean) =>
+      Math.min(
+        ...[1, 2, 3].map(() => {
+          const started = performance.now();
+          expect(new GrepRegex(pattern, ignoreCase).test(text)).toBe(false);
+          return performance.now() - started;
+        }),
+      );
+    for (const ignoreCase of [false, true]) {
+      const oneMember = fastestRun('(?:[\u4e00]?){100}~', ignoreCase);
+      for (const pattern of [`(?:[${members}]?){100}~`, `(?:[${ranges}]?){100}~`, `(?:[${'\\s'.repeat(90)}]?){100}~`]) {
+        expect(fastestRun(pattern, ignoreCase)).toBeLessThan(10 * oneMember);
       }
     }
   });
