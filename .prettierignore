@@ -20,3 +20,6 @@ apps/poc-lazy-zod/src/schemas/eager.ts
 apps/poc-lazy-zod/src/schemas/lazy.ts
 
 .nx/self-healing
+
+# The private security tests (git submodule): formatted in their own repository
+security-tests/

@@ -2,6 +2,7 @@ module.exports = {
   displayName: 'auth',
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
+  roots: require('../../jest.security-specs')(__dirname, 'auth'),
   transform: {
     '^.+\\.[tj]s$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.spec.json' }],
   },

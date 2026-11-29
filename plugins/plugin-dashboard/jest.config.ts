@@ -2,6 +2,7 @@ module.exports = {
   displayName: 'plugin-dashboard',
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
+  roots: require('../../jest.security-specs')(__dirname, 'plugin-dashboard'),
   transformIgnorePatterns: ['node_modules/(?!(jose)/)'],
   moduleNameMapper: {
     ...require('../../jest.imports-mapper'),

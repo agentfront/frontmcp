@@ -2,6 +2,7 @@ module.exports = {
   displayName: 'plugin-skilled-openapi',
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
+  roots: require('../../jest.security-specs')(__dirname, 'plugin-skilled-openapi'),
   transformIgnorePatterns: ['node_modules/(?!(jose)/)'],
   moduleNameMapper: {
     ...require('../../jest.imports-mapper'),

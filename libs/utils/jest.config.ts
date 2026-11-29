@@ -2,6 +2,7 @@ module.exports = {
   displayName: 'utils',
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
+  roots: require('../../jest.security-specs')(__dirname, 'utils'),
   transformIgnorePatterns: ['/node_modules/(?!(@noble/hashes|@noble/ciphers)/)'],
   transform: {
     '^.+\\.[tj]s$': [

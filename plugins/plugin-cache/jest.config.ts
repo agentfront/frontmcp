@@ -2,6 +2,7 @@ module.exports = {
   displayName: 'plugin-cache',
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
+  roots: require('../../jest.security-specs')(__dirname, 'plugin-cache'),
   transform: {
     '^.+\\.[tj]s$': [
       '@swc/jest',
