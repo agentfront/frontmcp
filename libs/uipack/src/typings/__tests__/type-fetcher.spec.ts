@@ -876,6 +876,43 @@ describe('TypeFetcher', () => {
       expect(result.errors[0].message).toContain('redirected more than 5 times');
     });
 
+    it('does not follow a redirect whose target the runtime hides, as a browser does', async () => {
+      const opaque = { ok: false, status: 0, statusText: '', type: 'opaqueredirect', url: '', headers: new Headers() };
+      const mockFetch = jest.fn(async (url: string, _init?: RequestInit) =>
+        url === 'https://esm.sh/zod' ? respond('') : (opaque as Response),
+      );
+      const fetcher = new TypeFetcher({ fetch: mockFetch as typeof fetch }, new MemoryTypeCache());
+
+      const result = await fetcher.fetchBatch({ imports: ['import { z } from "zod"'] });
+
+      expect(mockFetch.mock.calls.map(([, init]) => init?.redirect)).toEqual(['manual', 'manual']);
+      expect(result.results).toHaveLength(0);
+      expect(result.errors[0].message).toContain('redirects, and this runtime does not say where to');
+    });
+
+    it('releases the body of each redirect it follows, and of the one past the limit', async () => {
+      const cancelled: string[] = [];
+      const redirectWithBody = (url: string, location: string) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            cancel() {
+              cancelled.push(url);
+            },
+          }),
+          { status: 302, headers: { location } },
+        );
+      let hop = 0;
+      const mockFetch = jest.fn(async (url: string) =>
+        url === 'https://esm.sh/zod' ? respond('') : redirectWithBody(url, `/zod@3.23.8/hop-${++hop}.d.ts`),
+      );
+      const fetcher = new TypeFetcher({ fetch: mockFetch as typeof fetch }, new MemoryTypeCache());
+
+      const result = await fetcher.fetchBatch({ imports: ['import { z } from "zod"'] });
+
+      expect(result.errors[0].message).toContain('redirected more than 5 times');
+      expect(cancelled).toHaveLength(6);
+    });
+
     it('does not read a response that a redirect took to another host', async () => {
       const mockFetch = jest.fn(async (url: string) =>
         url === 'https://esm.sh/zod' ? respond('') : respond('internal data', 'https://internal.example/x.d.ts'),

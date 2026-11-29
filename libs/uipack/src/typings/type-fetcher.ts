@@ -558,7 +558,7 @@ export class TypeFetcher {
    * Fetch with timeout support, from the origin of `cdnBaseUrl` only: a URL that a declaration file
    * or a redirect points elsewhere is refused before it is requested. Redirects are followed here, up
    * to `MAX_REDIRECTS`, so each `Location` is checked first. A browser hides the `Location` of a
-   * redirect (`opaqueredirect`); there the browser follows it and the final URL is checked.
+   * redirect (`opaqueredirect`), so there a redirect is refused, as its target can't be checked.
    */
   private async fetchWithTimeout(url: string, timeout: number, method: 'GET' | 'HEAD'): Promise<Response> {
     const cdnOrigin = new URL(this.cdnBaseUrl).origin;
@@ -578,12 +578,17 @@ export class TypeFetcher {
       let target = url;
       for (let redirects = 0; ; redirects++) {
         assertSameOrigin(target, cdnOrigin);
-        let response = await request(target, 'manual');
-        if (response.type === 'opaqueredirect') response = await request(target, 'follow');
+        const response = await request(target, 'manual');
+        if (response.type === 'opaqueredirect') {
+          throw new Error(
+            `${target} redirects, and this runtime does not say where to, so it is not followed; set cdnBaseUrl to the address it redirects to.`,
+          );
+        }
         if (response.url) assertSameOrigin(response.url, cdnOrigin);
 
         const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null;
         if (!location) return response;
+        await response.body?.cancel().catch(() => undefined);
         if (redirects === MAX_REDIRECTS) {
           throw new Error(`${url} redirected more than ${MAX_REDIRECTS} times, so it is not fetched.`);
         }
