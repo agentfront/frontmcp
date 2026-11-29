@@ -97,10 +97,10 @@ describe('signInNative', () => {
     expect(requestsTo('/authorize')[0].params.get('audience')).toBe('notes-api');
   });
 
-  it('refuses a response whose state is not the one it sent', async () => {
+  it('answers 400 to a response whose state is not the one it sent, and keeps waiting for its own', async () => {
     as.redirectExtras = { state: 'forged' };
 
-    expect((await rejection(signInNative(options()))).code).toBe('state_mismatch');
+    expect((await rejection(signInNative(options({ timeoutMs: 2_000 })))).code).toBe('timeout');
     expect((await pages())[0].status).toBe(400);
     expect(requestsTo('/token')).toHaveLength(0);
   });
