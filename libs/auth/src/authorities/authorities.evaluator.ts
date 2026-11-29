@@ -112,11 +112,12 @@ function buildContextEnvelope(ctx: AuthoritiesEvaluationContext): Record<string,
 function resolveValue(value: unknown, ctx: AuthoritiesEvaluationContext): unknown {
   if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
     const obj = value as Record<string, unknown>;
+    // A null taken from the input or the claims is missing, as an absent one is
     if ('fromInput' in obj && typeof obj['fromInput'] === 'string') {
-      return ctx.input[obj['fromInput'] as string];
+      return ctx.input[obj['fromInput'] as string] ?? undefined;
     }
     if ('fromClaims' in obj && typeof obj['fromClaims'] === 'string') {
-      return resolveDotPath(ctx.user.claims, obj['fromClaims'] as string);
+      return resolveDotPath(ctx.user.claims, obj['fromClaims'] as string) ?? undefined;
     }
   }
   return value;

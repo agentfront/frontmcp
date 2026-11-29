@@ -113,7 +113,7 @@ The evaluation context has four top-level namespaces:
 | ---------- | ------------------------------------------------------------------------------------- | ------------------------------------------ |
 | `user.*`   | Resolved user info (`sub`, `roles`, `permissions`, `claims`, `tenantId`, `principal`) | `user.sub`, `user.roles`, `user.principal` |
 | `claims.*` | Raw JWT claims                                                                        | `claims.org_id`, `claims.email`            |
-| `input.*`  | Tool/prompt input arguments                                                           | `input.tenantId`, `input.projectId`        |
+| `input.*`  | Tool/agent input arguments, as the input schema parses them                           | `input.tenantId`, `input.projectId`        |
 | `env.*`    | Runtime environment variables                                                         | `env.NODE_ENV`, `env.REGION`               |
 
 ### Simple Match
@@ -170,7 +170,7 @@ interface AbacCondition {
 | `exists`     | Value exists (not null/undefined) | `{ path: 'user.sub', op: 'exists', value: true }`                           |
 | `matches`    | Regex match                       | `{ path: 'claims.email', op: 'matches', value: '^.*@(acme\|corp)\\.com$' }` |
 
-An anonymous caller (public mode, `allowAnonymous`, or an `anon:` session) has no `user.sub`, even when `claimsMapping.userId` points at another claim, and a subject that is not a string counts as anonymous too, so `{ path: 'user.sub', op: 'exists', value: true }` admits signed-in callers only. A caller whose identity carries no `sub` at all gets the string `claimsMapping.userId` resolves to as its `user.sub`, when there is one, and so passes `exists`. When `claimsMapping.userId` resolves to something other than a string, a signed-in caller keeps its own `sub`. An expected value that resolves to nothing (for example a missing `fromInput` field or `fromClaims` claim) never satisfies `match` or any operator, `neq` and `notIn` included, even when the actual value is missing too, and it doesn't grant under `not` either: `not` around such a check denies, and an `allOf`/`anyOf` that depends on it denies. A denied `tools/call` returns an error result with `_meta.code: 'AUTHORITY_DENIED'`.
+An anonymous caller (public mode, `allowAnonymous`, or an `anon:` session) has no `user.sub`, even when `claimsMapping.userId` points at another claim, and a subject that is not a string counts as anonymous too, so `{ path: 'user.sub', op: 'exists', value: true }` admits signed-in callers only. A caller whose identity carries no `sub` at all gets the string `claimsMapping.userId` resolves to as its `user.sub`, when there is one, and so passes `exists`. When `claimsMapping.userId` resolves to something other than a string, a signed-in caller keeps its own `sub`. An expected value that resolves to nothing (for example a missing or `null` `fromInput` field or `fromClaims` claim) never satisfies `match` or any operator, `neq` and `notIn` included, even when the actual value is missing too, and it doesn't grant under `not` either: `not` around such a check denies, and an `allOf`/`anyOf` that depends on it denies. A denied `tools/call` returns an error result with `_meta.code: 'AUTHORITY_DENIED'`.
 
 Every condition needs a `value` the operator can use: `exists` takes `true` or `false`, `in`/`notIn` a non-empty list, `gt`/`gte`/`lt`/`lte` a number, and `startsWith`/`endsWith`/`matches` a string; a `{ fromInput }` / `{ fromClaims }` reference works for all but `exists`. A condition without one (for example `{ path: 'user.sub', op: 'exists' }`, which would admit every caller without a `sub`) fails startup with `Invalid authorities rule`, and the engine denies it.
 
@@ -187,6 +187,8 @@ Instead of hardcoding values, reference runtime data from tool input or JWT clai
 // Match a value from another claim
 { path: 'claims.department', op: 'eq', value: { fromClaims: 'manager.department' } }
 ```
+
+`input.*` paths and `{ fromInput }` values read the arguments as the entry's input schema parses them, with its defaults, coercions and transforms applied (since 1.14; before, the arguments as sent): a rule `input.tier neq 'restricted'` refuses a call that leaves `tier` out when the schema defaults it to `'restricted'`, and `input.project notIn ['payroll']` refuses `' Payroll '` when the schema trims and lowercases it. Arguments the schema refuses are checked as sent, and the call then fails its input validation. A `null` taken from the input or the claims counts as missing, as an absent value does.
 
 > **`fromInput` is for tools and agents only.** Only **tools** and **agents**
 > pass request input into the authorities evaluation. `@Resource` and `@Prompt`

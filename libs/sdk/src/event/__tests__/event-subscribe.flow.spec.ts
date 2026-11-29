@@ -58,11 +58,26 @@ const tenantUpdated = event({
   payloadSchema,
   authorities: { attributes: { conditions: [{ path: 'user.sub', op: 'eq', value: { fromInput: 'tenant' } }] } },
 });
+const regionReport = event({
+  name: 'region.report',
+  inputSchema: { region: z.string().trim().toLowerCase() },
+  payloadSchema,
+  authorities: { attributes: { conditions: [{ path: 'input.region', op: 'notIn', value: ['eu-restricted'] }] } },
+});
 const agentNote = event({ name: 'agent.note', payloadSchema, availableWhen: { surface: ['agent'] } });
 const pollOnly = event({ name: 'poll.only', payloadSchema, delivery: ['poll'] });
 const shortLived = event({ name: 'short.lived', payloadSchema, ttl: { defaultMs: 120_000, maxMs: 600_000 } });
 
-const allEvents = [orderCreated, orderShipped, auditLogged, tenantUpdated, agentNote, pollOnly, shortLived];
+const allEvents = [
+  orderCreated,
+  orderShipped,
+  auditLogged,
+  tenantUpdated,
+  regionReport,
+  agentNote,
+  pollOnly,
+  shortLived,
+];
 
 interface SubscribeOverrides {
   name?: string;
@@ -384,6 +399,13 @@ describe('events:subscribe', () => {
         EventForbiddenError,
       );
       await expect(subscribe(scope, { name: 'tenant.updated', arguments: { tenant: 'ada' } })).resolves.toBeDefined();
+    });
+
+    it('evaluates the authorities with the arguments as the input schema parses them', async () => {
+      const subscribeTo = (region: string) => subscribe(scope, { name: 'region.report', arguments: { region } });
+
+      await expect(subscribeTo(' EU-Restricted ')).rejects.toThrow(EventForbiddenError);
+      await expect(subscribeTo(' US-East ')).resolves.toBeDefined();
     });
 
     it('answers arguments the input schema refuses with InvalidParams', async () => {

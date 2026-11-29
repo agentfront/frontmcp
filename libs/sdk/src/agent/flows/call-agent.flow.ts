@@ -5,6 +5,7 @@ import { ExecutionTimeoutError, withTimeout, type SemaphoreTicket } from '@front
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { CallToolRequestSchema, CallToolResultSchema, type AuthInfo } from '@frontmcp/protocol';
 
+import { argumentsAsParsed } from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import { completionEventsOf, completionOutputText } from '../../channel/sources/completion-events';
 import {
@@ -327,10 +328,12 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
 
     const authInfo = this.state.authInfo ?? {};
     const stateInput = this.state.input;
-    const input = ((stateInput as Record<string, unknown>)?.['arguments'] ?? stateInput ?? {}) as Record<
+    const sent = ((stateInput as Record<string, unknown>)?.['arguments'] ?? stateInput ?? {}) as Record<
       string,
       unknown
     >;
+    // Rules on `input.*` decide on the arguments the agent receives; sent ones that do not parse fail validateInput
+    const input = argumentsAsParsed(() => agent.parseInput(stateInput as never), sent);
 
     const evalCtx = ctxBuilder.build(authInfo as Record<string, unknown>, input);
     const result = await engine.evaluate(authorities as import('@frontmcp/auth').AuthoritiesMetadata, evalCtx);

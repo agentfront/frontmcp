@@ -145,6 +145,28 @@ describe('a condition whose referenced value is missing', () => {
     expect(result.deniedBy).toBe('relationships: could not resolve resourceId for org');
   });
 
+  it.each<[string, AuthoritiesEvaluationContext, DynamicValueRef, string]>([
+    ['an input', { ...caller, input: { org: null } }, missingInput, "input 'org' is missing"],
+    [
+      'a claim',
+      { ...caller, user: { ...caller.user, claims: { ...caller.user.claims, blocked_org: null } } },
+      missingClaim,
+      "claim 'blocked_org' is missing",
+    ],
+  ])('treats %s that is null as missing', async (_label, ctx, reference, reason) => {
+    const result = await evaluate(condition('claims.org', 'neq', reference), ctx);
+
+    expect(result.granted).toBe(false);
+    expect(result.unresolved).toBe(true);
+    expect(result.deniedBy).toBe(`attributes.conditions: 'claims.org' could not be checked: ${reason}`);
+  });
+
+  it('compares a null the rule itself names as a value', () => {
+    const result = evaluateAbac({ conditions: [{ path: 'claims.org', op: 'neq', value: null }] }, caller);
+
+    expect(result.granted).toBe(true);
+  });
+
   it('keeps an env value out of the denial', () => {
     const result = evaluateAbac({ conditions: [{ path: 'env.SECRET', op: 'neq', value: missingInput }] }, caller);
 
