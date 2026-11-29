@@ -333,8 +333,20 @@ function initialRecordOf<T>(name: string, initial: T | undefined): string {
   }
 }
 
+/**
+ * Whether a subscriber that last saw `last` is told of `snapshot`: another revision, or the same revision of a record
+ * made again (once it expired) with other output; the same output under a new record is not news.
+ */
+function isNewSnapshot<T>(snapshot: ResourceSnapshot<T>, last: ResourceSnapshot<T> | undefined): boolean {
+  if (!last || snapshot.revision !== last.revision) return true;
+  if (snapshot.updatedAt === last.updatedAt) return false;
+  return JSON.stringify(snapshot.value) !== JSON.stringify(last.value);
+}
+
 class StoredResourceKey<T> implements ResourceKey<T> {
   protected readonly recordKey: string;
+  /** A write stored the record, but its expiry could not be set: the next read sets it. */
+  private expiryPending = false;
 
   constructor(
     readonly store: ResourceStore,
@@ -356,7 +368,21 @@ class StoredResourceKey<T> implements ResourceKey<T> {
   protected async stored(): Promise<ResourceSnapshot<T> | undefined> {
     const storage = await this.backend.storage();
     const raw = await storage.get(this.recordKey);
+    if (raw !== null && this.expiryPending) await this.setExpiry(storage);
     return raw === null ? undefined : this.parse(raw);
+  }
+
+  /** Give the record its expiry again; one that cannot be set stays pending for the next read or write. */
+  private async setExpiry(storage: NamespacedStorage): Promise<void> {
+    const { ttlSeconds } = this.retention;
+    if (ttlSeconds === undefined) return;
+    try {
+      await storage.expire(this.recordKey, ttlSeconds);
+      this.expiryPending = false;
+    } catch (error) {
+      this.expiryPending = true;
+      this.backend.reportError(error);
+    }
   }
 
   /** What a subscription reads to learn of a new revision. */
@@ -401,7 +427,8 @@ class StoredResourceKey<T> implements ResourceKey<T> {
         updatedAt: new Date().toISOString(),
       } satisfies StoredRecord<T>);
       if (await storage.setIfEquals(this.recordKey, raw, next)) {
-        if (ttlSeconds !== undefined) await storage.expire(this.recordKey, ttlSeconds);
+        // The write is committed: it is announced whether or not its expiry could be set
+        await this.setExpiry(storage);
         await this.backend
           .publish(this.name, epoch, ttlSeconds === undefined ? undefined : { ttlSeconds })
           .catch((error) => this.backend.reportError(error));
@@ -412,26 +439,26 @@ class StoredResourceKey<T> implements ResourceKey<T> {
 
   subscribe(listener: (snapshot: ResourceSnapshot<T>) => void): () => void {
     let active = true;
-    let seen: Promise<number> = this.current().then(
-      (snapshot) => snapshot.revision,
-      () => -1,
+    let seen: Promise<ResourceSnapshot<T> | undefined> = this.current().then(
+      (snapshot) => snapshot,
+      () => undefined,
     );
-    const check = async (revision: number): Promise<number> => {
-      if (!active) return revision;
+    const check = async (last: ResourceSnapshot<T> | undefined): Promise<ResourceSnapshot<T> | undefined> => {
+      if (!active) return last;
       let snapshot: ResourceSnapshot<T>;
       try {
         snapshot = await this.current();
       } catch (error) {
         this.backend.reportError(error);
-        return revision;
+        return last;
       }
-      if (!active || snapshot.revision === revision) return snapshot.revision;
+      if (!active || !isNewSnapshot(snapshot, last)) return snapshot;
       try {
         listener(snapshot);
       } catch (error) {
         this.backend.reportError(error);
       }
-      return snapshot.revision;
+      return snapshot;
     };
     const stop = this.store.subscribe(this.name, () => {
       seen = seen.then(check);
