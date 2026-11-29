@@ -164,7 +164,17 @@ describeCluster('auth.tokenStorage row names on a Redis Cluster shared by two in
     const keys = await keysOnCluster();
     expect(keys.some((key) => key.startsWith(`${keyPrefix}oauth:refresh:`))).toBe(true);
     expect(keys.filter((key) => [code, refreshToken, latest].some((value) => key.includes(value)))).toEqual([]);
-    expect((await refreshAt(b, CLIENT_ID, latest)).status).toBe(200);
+  });
+
+  it('takes at one instance the refresh token the other rotated to', async () => {
+    const [a, b] = servers.map((server) => server.info.baseUrl);
+    const { refreshToken } = await grantRefreshToken(a, GRANT);
+
+    const rotated = await refreshAt(a, CLIENT_ID, refreshToken);
+    expect(rotated.status).toBe(200);
+    const { refresh_token: next } = (await rotated.json()) as { refresh_token: string };
+
+    expect((await refreshAt(b, CLIENT_ID, next)).status).toBe(200);
   });
 
   it('refuses a refresh token a 1.13 server stored under its old name on both instances', async () => {
