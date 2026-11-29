@@ -214,22 +214,29 @@ export class FrontMcpServerInstance extends FrontMcpServer {
   private warnOfSharedContentHosts(bindAddress: string): void {
     const contentHosts = this.config.userContent?.allowedHosts;
     if (!contentHosts?.length || this.config.userContent?.socketPath) return;
-    const shared = sharedHostnames(contentHosts, this.mcpListenerHosts(bindAddress));
+    const mcpHosts = this.mcpListenerHosts(bindAddress);
+    const shared =
+      mcpHosts === 'any' ? sharedHostnames(contentHosts, contentHosts) : sharedHostnames(contentHosts, mcpHosts);
     if (shared.length === 0) return;
+    const answers =
+      mcpHosts === 'any'
+        ? 'which the MCP listener answers to as well, since it checks no Host (set http.security.dnsRebindingProtection.allowedHosts)'
+        : 'which the MCP listener answers to as well';
     console.warn(
-      `[frontmcp] http.userContent.allowedHosts names ${shared.join(', ')}, which the MCP listener answers to as well. ` +
+      `[frontmcp] http.userContent.allowedHosts names ${shared.join(', ')}, ${answers}. ` +
         'Browsers share cookies between the ports of a host: serve user content from a registrable domain of its own ' +
         'in production, and keep a sandbox directive in http.userContent.csp.',
     );
   }
 
-  /** The Host values the MCP listener accepts, as its host check derives them; none when it checks no Host. */
-  private mcpListenerHosts(bindAddress: string): string[] {
+  /** The Host values the MCP listener accepts, as its host check derives them: `any` when it checks no Host. */
+  private mcpListenerHosts(bindAddress: string): string[] | 'any' {
+    if (this.config.socketPath) return [];
     const protection = this.config.security?.dnsRebindingProtection;
-    if (protection?.enabled === false || this.config.socketPath) return [];
+    if (protection?.enabled === false) return 'any';
     const explicit = protection?.allowedHosts ?? allowedHostsFromEnv();
     if (explicit?.length) return explicit;
-    return isLoopbackAddress(bindAddress) ? deriveAllowedHosts({ bindAddress, port: this.config.port }) : [];
+    return isLoopbackAddress(bindAddress) ? deriveAllowedHosts({ bindAddress, port: this.config.port }) : 'any';
   }
 
   private refuseClient() {

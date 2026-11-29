@@ -326,6 +326,23 @@ describe('FrontMcpServerInstance', () => {
         expect(warnings()).toEqual([expect.stringContaining('names app.example.com')]);
       });
 
+      it.each([
+        ['with its Host check off', { dnsRebindingProtection: { enabled: false, allowedHosts: ['127.0.0.1:3002'] } }],
+        ['on a routable bind without allowed hosts', { bindAddress: 'all' as const }],
+      ])('warns for every content host when the MCP listener checks no Host, %s', async (_, security) => {
+        await new FrontMcpServerInstance({
+          port: 3001,
+          entryPath: '',
+          userContent: { ...userContent, allowedHosts: ['content.example.com'] },
+          security,
+        }).start();
+
+        expect(warnings()).toEqual([
+          expect.stringContaining('names content.example.com, which the MCP listener answers'),
+        ]);
+        expect(warnings()[0]).toContain('since it checks no Host');
+      });
+
       it('does not warn for a content host of its own, or without allowedHosts', async () => {
         await new FrontMcpServerInstance({
           port: 3001,
