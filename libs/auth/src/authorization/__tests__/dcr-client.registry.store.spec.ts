@@ -217,6 +217,53 @@ describe('DcrClientRegistry — clients kept in the token storage', () => {
     }
   });
 
+  it('counts no refused registration against the cap of a later hour', async () => {
+    const storage = await memoryStorage();
+    const registry = registryOn(storage, { maxDynamicClients: 2 });
+    const now = Date.now();
+    const at = (hours: number) => jest.spyOn(Date, 'now').mockReturnValue(now + hours * 60 * 60 * 1000);
+    try {
+      await registerAndPersist(registry, dynamicClient('a'));
+      await registerAndPersist(registry, dynamicClient('b'));
+      at(1);
+      for (const id of ['c', 'd']) {
+        expect(registry.register(dynamicClient(id))).toBe(true);
+        expect(await registry.persist(dynamicClient(id))).toBe(false);
+      }
+
+      at(2);
+      expect(registry.register(dynamicClient('e'))).toBe(true);
+      expect(await registry.persist(dynamicClient('e'))).toBe(true);
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('writes no row into the shared storage when the count cannot be taken, and keeps the client here', async () => {
+    const storage = await memoryStorage();
+    const onError = jest.fn();
+    const registry = new DcrClientRegistry({ maxDynamicClients: 2 });
+    registry.useStore(storage, { onError });
+    jest.spyOn(storage, 'incr').mockRejectedValueOnce(new Error('store down'));
+
+    await registerAndPersist(registry, dynamicClient('c1'));
+
+    expect(registry.get('c1')).toEqual(dynamicClient('c1'));
+    expect(await storage.exists('oauth:client:c1')).toBe(false);
+    expect(onError).toHaveBeenCalledWith('write', expect.objectContaining({ message: 'store down' }));
+  });
+
+  it('takes back the count of a registration whose row could not be written', async () => {
+    const storage = await memoryStorage();
+    const first = registryOn(storage, { maxDynamicClients: 1 });
+    jest.spyOn(storage, 'set').mockRejectedValueOnce(new Error('store down'));
+    await registerAndPersist(first, dynamicClient('a'));
+
+    const second = registryOn(storage, { maxDynamicClients: 1 });
+    expect(second.register(dynamicClient('b'))).toBe(true);
+    expect(await second.persist(dynamicClient('b'))).toBe(true);
+  });
+
   it('holds at most the cap of clients read from the store, and reads a dropped one again', async () => {
     const storage = await memoryStorage();
     const first = registryOn(storage);
