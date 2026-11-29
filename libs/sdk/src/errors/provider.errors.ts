@@ -72,6 +72,20 @@ export class ContainerDisposedError extends InternalMcpError {
 }
 
 /**
+ * A server on a container (`@FrontMcp({ container })`) declares a provider per request (CONTEXT-scoped) whose token
+ * the container built as one instance; using that instance would give every caller the same object.
+ */
+export class ContainerProviderScopeError extends InternalMcpError {
+  constructor(tokenName: string, scope: string) {
+    super(
+      `Provider "${tokenName}" has scope "${scope}" here, but the container built it as one instance for every caller: ` +
+        'give it the same scope in the container, or list it in only one of them',
+      'CONTAINER_PROVIDER_SCOPE',
+    );
+  }
+}
+
+/**
  * Thrown when a provider's `onBootstrap()` fails; the server, or `createContainer()`, does not start.
  */
 export class ProviderBootstrapError extends InternalMcpError {

@@ -207,6 +207,7 @@ export {
   ProviderConstructionError,
   ProviderBootstrapError,
   ContainerDisposedError,
+  ContainerProviderScopeError,
   ProviderDependencyError,
   ProviderScopedAccessError,
   ProviderNotAvailableError,

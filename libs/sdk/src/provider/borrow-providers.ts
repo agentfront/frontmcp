@@ -1,12 +1,14 @@
 import { ProviderScope, tokenName, type Token } from '@frontmcp/di';
 
 import type { ProviderType } from '../common';
+import { ContainerProviderScopeError } from '../errors';
 import type { ContainerHandle } from './container-handle';
 import { normalizeProvider } from './provider.utils';
 
 /**
  * `list`, with each provider whose token the container built replaced by the container's instance; with `addOthers`,
- * the container's other instances are added after them, so a server sees every provider of its container.
+ * the container's other instances are added after them, so a server sees every provider of its container. A provider
+ * `list` declares per request (CONTEXT-scoped) whose token the container built as one instance is refused.
  */
 export function borrowProviders(
   list: readonly ProviderType[],
@@ -24,7 +26,10 @@ export function borrowProviders(
   const providers = list.map((item) => {
     const { provide, metadata } = normalizeProvider(item);
     listed.add(provide);
-    return built.has(provide) ? borrowed(provide, metadata?.name ?? tokenName(provide)) : item;
+    if (!built.has(provide)) return item;
+    const scope = metadata?.scope ?? ProviderScope.GLOBAL;
+    if (scope !== ProviderScope.GLOBAL) throw new ContainerProviderScopeError(tokenName(provide), scope);
+    return borrowed(provide, metadata?.name ?? tokenName(provide));
   });
   if (!addOthers) return providers;
   for (const token of built.keys()) {
