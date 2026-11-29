@@ -208,8 +208,36 @@ function withoutInspector(): { flags: string[]; env: NodeJS.ProcessEnv } {
   const flags = process.execArgv.filter((flag) => !INSPECTOR_FLAG.test(flag));
   const nodeOptions = process.env['NODE_OPTIONS'];
   if (!nodeOptions?.includes('--inspect')) return { flags, env: { ...process.env } };
-  const kept = nodeOptions.split(/\s+/).filter((option) => option && !INSPECTOR_FLAG.test(option));
-  return { flags, env: { ...process.env, NODE_OPTIONS: kept.join(' ') } };
+  const kept = nodeOptionsArguments(nodeOptions).filter((option) => !INSPECTOR_FLAG.test(option));
+  return { flags, env: { ...process.env, NODE_OPTIONS: kept.map(nodeOptionsArgument).join(' ') } };
+}
+
+/** The arguments of `NODE_OPTIONS` as Node reads them: split at spaces, `"` quotes, `\` escaping inside quotes. */
+function nodeOptionsArguments(nodeOptions: string): string[] {
+  const options: string[] = [];
+  let current: string | undefined;
+  let quoted = false;
+  for (let index = 0; index < nodeOptions.length; index++) {
+    let character = nodeOptions[index];
+    if (character === '\\' && quoted && index + 1 < nodeOptions.length) character = nodeOptions[++index];
+    else if (character === ' ' && !quoted) {
+      if (current !== undefined) options.push(current);
+      current = undefined;
+      continue;
+    } else if (character === '"') {
+      quoted = !quoted;
+      current ??= '';
+      continue;
+    }
+    current = (current ?? '') + character;
+  }
+  if (current !== undefined) options.push(current);
+  return options;
+}
+
+/** One argument written for `NODE_OPTIONS`, quoted when it holds a space or a quote. */
+function nodeOptionsArgument(option: string): string {
+  return /[ "]/.test(option) || option === '' ? `"${option.replace(/[\\"]/g, '\\$&')}"` : option;
 }
 
 /**

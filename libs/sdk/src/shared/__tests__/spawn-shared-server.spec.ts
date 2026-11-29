@@ -68,6 +68,18 @@ describe('spawnSharedServer', () => {
       expect(args).toEqual(['--enable-source-maps', '/srv/checkout-b/dist/shared.js']);
       expect(options.env['NODE_OPTIONS']).toBe('--max-old-space-size=256');
     });
+
+    it('keeps each quoted value of NODE_OPTIONS whole, and leaves out a quoted inspector flag', () => {
+      process.env['NODE_OPTIONS'] =
+        '--require "/srv/a  b/preload.cjs" "--inspect-brk=0" --title="say \\"hi\\"" --require C:\\srv\\p.cjs';
+
+      spawnSharedServer('checkout-b', 'holder-4', '/srv/checkout-b/dist/shared.js');
+
+      const [, , options] = spawn.mock.calls[0] as [string, string[], { env: Record<string, string> }];
+      expect(options.env['NODE_OPTIONS']).toBe(
+        '--require "/srv/a  b/preload.cjs" "--title=say \\"hi\\"" --require C:\\srv\\p.cjs',
+      );
+    });
   });
 
   it('reports why the server can no longer come up', () => {
