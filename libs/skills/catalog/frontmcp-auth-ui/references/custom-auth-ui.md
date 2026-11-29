@@ -109,7 +109,7 @@ The handler returns `{ ok, error?, addedItems?, sideEffects? }` (sync or async).
 
 **No PII is in the contract.** Anything the user types (email, name, …) travels in your own form fields, never in `AuthFlowState`.
 
-`clientName` comes from the client itself: a DCR registration (`POST /oauth/register`) needs no sign-in. Render it as text (JSX does), never as HTML. FrontMCP cuts it to 64 characters and drops control and invisible formatting characters. Up to 1.13.2 a DCR client's `clientName` was its `client_id`, and so was every client's on the `consent` slot.
+`clientName` comes from the client itself: a DCR registration (`POST /oauth/register`) needs no sign-in. Render it as text (JSX does), never as HTML, and show the host of `redirectUri` beside it, where the code goes: the built-in pages do. FrontMCP cuts it to 64 characters, drops control and invisible formatting characters, and falls back to the `client_id` for a name with nothing readable left. Up to 1.13.2 a DCR client's `clientName` was its `client_id`, and so was every client's on the `consent` slot.
 
 ## Client: `@frontmcp/ui/auth`
 

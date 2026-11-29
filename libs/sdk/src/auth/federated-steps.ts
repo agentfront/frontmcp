@@ -16,6 +16,7 @@ import {
   type AuthProvider,
   type FederatedStep,
 } from './auth-ui';
+import { clientDetailsOf } from './client-display-name';
 import type { LocalPrimaryAuth } from './instances/instance.local-primary-auth';
 import { requiredProviderIds } from './required-providers.utils';
 
@@ -236,6 +237,7 @@ export function renderFederatedStep(
     },
     step,
     clientName: options.clientName,
+    client: clientDetailsOf(scope, record),
     pendingAuthId: record.id,
     callbackPath: submitUrl,
     csrfToken,

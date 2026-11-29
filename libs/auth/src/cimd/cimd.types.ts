@@ -350,6 +350,14 @@ export const cimdConfigSchema = z.object({
    * Network configuration.
    */
   network: cimdNetworkConfigSchema.optional(),
+
+  /**
+   * Client ID metadata document URLs of the clients this server knows (the `client_id` each one sends, exactly).
+   * Remote mode gets them a code without asking the user to approve them, and the sign-in pages do not mark them as
+   * not listed. Every other metadata-document client is shown as not listed, and remote mode asks the user to approve
+   * it once per account.
+   */
+  trustedClientIds: z.array(z.string().url()).optional(),
 });
 
 export type CimdConfig = z.infer<typeof cimdConfigSchema>;

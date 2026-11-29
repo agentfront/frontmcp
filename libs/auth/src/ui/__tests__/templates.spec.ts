@@ -3,6 +3,7 @@
  */
 import { AUTH_PAGE_CSS } from '../auth-page-styles';
 import {
+  buildClientApprovalPage,
   buildConnectPage,
   buildConnectSuccessPage,
   buildConsentPage,
@@ -15,6 +16,7 @@ import {
   escapeHtml,
   renderToHtml,
   type AppAuthCard,
+  type ClientDetails,
   type ProviderCard,
   type ToolCard,
 } from '../templates';
@@ -1033,6 +1035,7 @@ describe('built-in pages load nothing from a third party (#1480)', () => {
       step: { index: 0, count: 1, last: true, canGoBack: false, canSkip: true },
     }),
     'tool consent': buildToolConsentPage({ ...common, tools: [tool] }),
+    'client approval': buildClientApprovalPage({ ...common, client: { listed: false } }),
     connect: buildConnectPage({ token: 't', field: { name: 'apiKey', type: 'password' }, action: '/oauth/connect' }),
     'connect success': buildConnectSuccessPage({ key: 'jira' }),
     error: buildErrorPage({ error: 'invalid_request', description: 'Bad request' }),
@@ -1047,4 +1050,93 @@ describe('built-in pages load nothing from a third party (#1480)', () => {
       expect(html.replace(/\/\*![^*]*\*\//g, '')).not.toMatch(/https?:\/\//);
     },
   );
+});
+
+describe('pages that name a client show where its code goes', () => {
+  const cimdClient: ClientDetails = {
+    clientId: 'https://client.acme.example/oauth/client.json',
+    redirectUri: 'https://app.acme.example/cb',
+    listed: false,
+  };
+  const registeredClient: ClientDetails = {
+    clientId: 'b1946ac9',
+    redirectUri: 'http://127.0.0.1:5555/cb',
+    listed: true,
+  };
+  const provider: ProviderCard = { providerId: 'github', providerName: 'GitHub', mode: 'remote', appIds: [] };
+  const tool: ToolCard = { toolId: 'create-note', toolName: 'create-note', appId: 'notes', appName: 'Notes' };
+  const common = { clientName: 'Acme Assistant', pendingAuthId: 'pa', callbackPath: '/oauth/callback', csrfToken: 'c' };
+  const pages = (client: ClientDetails): Record<string, string> => ({
+    login: buildLoginPage({ ...common, client, scope: 'read' }),
+    consent: buildConsentPage({ ...common, client, apps: [] }),
+    federated: buildFederatedLoginPage({ ...common, client, providers: [provider] }),
+    'federated step': buildFederatedStepPage({
+      ...common,
+      client,
+      provider,
+      step: { index: 0, count: 1, last: true, canGoBack: false, canSkip: true },
+    }),
+    'tool consent': buildToolConsentPage({ ...common, client, tools: [tool] }),
+    'client approval': buildClientApprovalPage({ ...common, client }),
+  });
+
+  it.each(Object.entries(pages(cimdClient)))(
+    'the %s page names the host of the redirect and of a URL client_id, and marks a client that is not listed',
+    (_name, html) => {
+      expect(html).toContain('<bdi>Acme Assistant</bdi>');
+      expect(html).toContain('Published by:</span> <span class="font-mono">client.acme.example</span>');
+      expect(html).toContain('Returns to:</span> <span class="font-mono">app.acme.example</span>');
+      expect(html).toContain(
+        'Not listed by this server. Continue only if you started this sign-in and trust <span class="font-mono">app.acme.example</span>.',
+      );
+    },
+  );
+
+  it.each(Object.entries(pages(registeredClient)))(
+    'the %s page shows a listed client by its redirect host only, without the mark',
+    (_name, html) => {
+      expect(html).toContain('Returns to:</span> <span class="font-mono">127.0.0.1:5555</span>');
+      expect(html).not.toContain('Published by');
+      expect(html).not.toContain('b1946ac9');
+      expect(html).not.toContain('Not listed by this server');
+    },
+  );
+
+  it('isolates a right-to-left name and escapes it', () => {
+    const html = buildLoginPage({ ...common, clientName: '<b>אב</b>', scope: '' });
+
+    expect(html).toContain('Authorize access to <bdi>&lt;b&gt;אב&lt;/b&gt;</bdi>');
+    expect(html).toContain('Client: <bdi>&lt;b&gt;אב&lt;/b&gt;</bdi>');
+  });
+
+  it('shows no details when the caller gives none', () => {
+    expect(buildLoginPage({ ...common, scope: '' })).not.toContain('Returns to');
+  });
+});
+
+describe('buildClientApprovalPage', () => {
+  const html = buildClientApprovalPage({
+    clientName: 'Acme Assistant',
+    client: { redirectUri: 'https://app.acme.example/cb', listed: false },
+    csrfToken: 'csrf-token',
+    callbackPath: '/oauth/provider/_consent/callback',
+    userName: 'Nour',
+    hiddenFields: [{ name: 'consent_session', value: 'session-1' }],
+  });
+
+  it('posts the CSRF token and the hidden fields to the callback', () => {
+    expect(html).toContain('<form method="POST" action="/oauth/provider/_consent/callback">');
+    expect(html).toContain('<input type="hidden" name="csrf" value="csrf-token">');
+    expect(html).toContain('<input type="hidden" name="consent_session" value="session-1">');
+  });
+
+  it('offers Approve, and Deny as action=deny', () => {
+    expect(html).toMatch(/<button type="submit" class="[^"]*">Approve<\/button>/);
+    expect(html).toMatch(/<button type="submit" name="action" value="deny"[^>]*>\s*Deny\s*<\/button>/);
+  });
+
+  it('says who is signed in', () => {
+    expect(html).toContain('Signed in as: </span>');
+    expect(html).toContain('Nour');
+  });
 });

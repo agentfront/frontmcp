@@ -11,8 +11,14 @@
  * `POST /oauth/register`. It is shown as text only: the built-in pages escape it, and `login.render` must too. For
  * display it is cut to {@link CLIENT_NAME_DISPLAY_MAX} characters, with line breaks, control characters and invisible
  * formatting characters (bidirectional overrides, zero-width spaces) removed, so it can neither reorder nor hide the
- * text around it. The registration itself keeps what the client sent.
+ * text around it. Letters that draw nothing (Hangul fillers, the blank Braille pattern) count as spaces, and a name
+ * with no letter, digit, punctuation or symbol left is no name. The registration itself keeps what the client sent.
+ *
+ * Since a name proves nothing, the pages also show where the client's code goes and whether the operator listed the
+ * client ({@link clientDetailsOf}).
  */
+import { isCimdClientId, isOrchestratedMode, type ClientDetails } from '@frontmcp/auth';
+
 import type { ScopeEntry } from '../common';
 import type { LocalPrimaryAuth } from './instances/instance.local-primary-auth';
 
@@ -31,9 +37,21 @@ const BREAKING_CHARACTERS = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
  */
 const INVISIBLE_CHARACTERS = /(?![\u200C\u200D])\p{Cf}/gu;
 
-/** `name` as the pages show it; empty when nothing visible is left. */
+/** Letters and symbols that draw nothing: the Hangul fillers and the blank Braille pattern. Shown as a space. */
+const BLANK_CHARACTERS = /[\u115F\u1160\u3164\uFFA0\u2800]/gu;
+
+/** A character a person can read: a letter, digit, punctuation mark or symbol. */
+const READABLE_CHARACTER = /[\p{L}\p{N}\p{P}\p{S}]/u;
+
+/** `name` as the pages show it; empty when nothing readable is left. */
 function forDisplay(name: string): string {
-  const visible = name.replace(BREAKING_CHARACTERS, ' ').replace(INVISIBLE_CHARACTERS, '').replace(/\s+/g, ' ').trim();
+  const visible = name
+    .replace(BREAKING_CHARACTERS, ' ')
+    .replace(BLANK_CHARACTERS, ' ')
+    .replace(INVISIBLE_CHARACTERS, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!READABLE_CHARACTER.test(visible)) return '';
   const characters = Array.from(visible);
   if (characters.length <= CLIENT_NAME_DISPLAY_MAX) return visible;
   return `${characters
@@ -98,4 +116,19 @@ export async function resolveClientDisplayName(
   } catch {
     return clientDisplayName(clientId);
   }
+}
+
+/** Whether the operator listed the client: in `dcr.clients`, or a metadata document URL in `cimd.trustedClientIds`. */
+export function isListedClient(scope: ScopeEntry, clientId: string): boolean {
+  const auth = scope.auth as Partial<Pick<LocalPrimaryAuth, 'dcrClientRegistry'>> | undefined;
+  if (auth?.dcrClientRegistry?.get(clientId)?.preRegistered) return true;
+  const options = scope.auth?.options;
+  const cimd = options && isOrchestratedMode(options) ? options.cimd : undefined;
+  if (cimd?.enabled === false || !cimd?.trustedClientIds?.includes(clientId)) return false;
+  return isCimdClientId(clientId, cimd.security?.allowInsecureForTesting);
+}
+
+/** What the pages show about a client beside its name: where its code goes, its id, and whether it is listed. */
+export function clientDetailsOf(scope: ScopeEntry, client: { clientId: string; redirectUri: string }): ClientDetails {
+  return { clientId: client.clientId, redirectUri: client.redirectUri, listed: isListedClient(scope, client.clientId) };
 }

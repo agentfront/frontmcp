@@ -79,7 +79,7 @@ import {
 } from '../auth-ui';
 import { incrementalTicketAudience, initialAuthorizedApps } from '../authorized-apps.utils';
 import { CimdDisabledError, CimdError, CimdService, clientMetadataDocumentSchema } from '../cimd';
-import { clientDisplayName } from '../client-display-name';
+import { clientDetailsOf, clientDisplayName, isListedClient } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
 import {
   getConfiguredProviders,
@@ -1075,6 +1075,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       const federatedLoginHtml = this.renderFederatedLoginPage({
         pendingAuthId,
         detection,
+        clientId: validatedRequest.client_id,
         clientName,
         redirectUri: validatedRequest.redirect_uri,
       });
@@ -1400,6 +1401,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       pendingAuthId,
       callbackPath,
       redirectUri,
+      clientListed: isListedClient(this.scope, clientId),
       formTargets: formActionSources([redirectUri]),
       fields: login?.fields ?? {},
     };
@@ -1441,10 +1443,11 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
   private renderFederatedLoginPage(params: {
     pendingAuthId: string;
     detection: AuthProviderDetectionResult;
+    clientId: string;
     clientName: string;
     redirectUri: string;
   }): string {
-    const { pendingAuthId, detection, clientName } = params;
+    const { pendingAuthId, detection, clientId, clientName, redirectUri } = params;
     const callbackPath = `${oauthBasePath(this.scope)}/oauth/callback`;
     const authOptions = this.scope.auth?.options;
     const required = requiredProviderIds(authOptions, this.scope.apps.getApps());
@@ -1463,6 +1466,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     return buildFederatedLoginPage({
       providers,
       clientName,
+      client: clientDetailsOf(this.scope, { clientId, redirectUri }),
       pendingAuthId,
       callbackPath,
       allowSkip: allowsSkippingApps(authOptions),

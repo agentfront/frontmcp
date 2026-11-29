@@ -28,6 +28,7 @@ export {
   buildFederatedLoginPage,
   buildFederatedStepPage,
   buildToolConsentPage,
+  buildClientApprovalPage,
   buildLoginPage,
   buildConnectPage,
   buildConnectSuccessPage,
@@ -41,6 +42,7 @@ export type {
   ToolCard,
   LoginExtraField,
   ConsentHiddenField,
+  ClientDetails,
 } from './templates';
 
 // Local-login rendering helper (Checkpoint 3a)

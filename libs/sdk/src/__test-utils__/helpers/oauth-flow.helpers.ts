@@ -252,6 +252,23 @@ export async function runProviderCallback(
 }
 
 /**
+ * Approve the client on remote mode's approval page, as the browser that shows it: POST the page's form back to the
+ * provider callback. Returns the answer, a redirect to the client.
+ */
+export async function approveClient(
+  scope: Scope,
+  page: Response,
+  host = 'localhost',
+  browser: CookieJar = defaultBrowser,
+): Promise<Response> {
+  expect(page.status).toBe(200);
+  const html = await page.text();
+  expect(html).toContain('Approve this app');
+  const form = { csrf: inputValue(html, 'csrf') ?? '', consent_session: inputValue(html, 'consent_session') ?? '' };
+  return runProviderCallback(scope, '_consent', {}, host, form, browser);
+}
+
+/**
  * Call a tool over MCP 2026-07-28 with a bearer token, as an MCP client would.
  * Returns the HTTP status and, when the call was served, the tool's
  * `structuredContent`.

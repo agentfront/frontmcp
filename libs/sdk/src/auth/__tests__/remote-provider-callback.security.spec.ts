@@ -15,6 +15,7 @@ import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
+  approveClient,
   authorizePath,
   decodeJwtPayload,
   disposeServers,
@@ -136,8 +137,10 @@ async function startSignIn(server: TestFetchServer): Promise<{ clientId: string;
   return { clientId, providerState };
 }
 
-/** Finish a sign-in whose provider callback redirected back to the client; returns the minted `sub`. */
-async function subjectFromCallback(server: TestFetchServer, clientId: string, callback: Response): Promise<unknown> {
+/** Finish a sign-in whose provider callback asked to approve the client: approve it; returns the minted `sub`. */
+async function subjectFromCallback(server: TestFetchServer, clientId: string, approval: Response): Promise<unknown> {
+  const scope = server.instance.getScopes()[0] as Scope;
+  const callback = await approveClient(scope, approval, HOST);
   expect(callback.status).toBe(302);
   const code = redirectParams(callback).get('code') ?? '';
   const tokens = await exchangeCode(server.handler, { code, clientId, redirectUri: REDIRECT_URI }, HOST);

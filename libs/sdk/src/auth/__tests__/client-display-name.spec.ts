@@ -7,7 +7,9 @@ import 'reflect-metadata';
 import { type ScopeEntry } from '../../common';
 import {
   CLIENT_NAME_DISPLAY_MAX,
+  clientDetailsOf,
   clientDisplayName,
+  isListedClient,
   resolveClientDisplayName,
   UNNAMED_CLIENT,
 } from '../client-display-name';
@@ -21,6 +23,9 @@ const POP_DIRECTIONAL = String.fromCodePoint(0x202c);
 const ZERO_WIDTH_SPACE = String.fromCodePoint(0x200b);
 const ZERO_WIDTH_JOINER = String.fromCodePoint(0x200d);
 const LINE_SEPARATOR = String.fromCodePoint(0x2028);
+/** Letters and symbols that draw nothing: the Hangul fillers and the blank Braille pattern. */
+const BLANK_LETTERS = [0x115f, 0x1160, 0x3164, 0xffa0, 0x2800].map((code) => String.fromCodePoint(code));
+const COMBINING_ACUTE = String.fromCodePoint(0x0301);
 
 function scopeWith(auth: unknown): ScopeEntry {
   return { auth } as unknown as ScopeEntry;
@@ -50,6 +55,18 @@ describe('clientDisplayName', () => {
       'Desk moc.elgoog',
     );
     expect(clientDisplayName(CLIENT_ID, `Desk\n\tcompanion${LINE_SEPARATOR}app\u0000`)).toBe('Desk companion app');
+  });
+
+  it('falls back to the client_id for a name of letters that draw nothing, or of marks with no letter', () => {
+    for (const blank of BLANK_LETTERS) {
+      expect(clientDisplayName(CLIENT_ID, blank.repeat(3))).toBe(CLIENT_ID);
+    }
+    expect(clientDisplayName(CLIENT_ID, COMBINING_ACUTE.repeat(4))).toBe(CLIENT_ID);
+    expect(clientDisplayName(BLANK_LETTERS[2])).toBe(UNNAMED_CLIENT);
+  });
+
+  it('shows a letter that draws nothing inside a name as a space', () => {
+    expect(clientDisplayName(CLIENT_ID, `Desk${BLANK_LETTERS[2]}${BLANK_LETTERS[4]}companion`)).toBe('Desk companion');
   });
 
   it('keeps the zero-width joiner an emoji needs', () => {
@@ -141,5 +158,46 @@ describe('resolveClientDisplayName', () => {
     expect(await resolveClientDisplayName(scopeWith({ dcrClientRegistry: { get } }), { clientId: 'dashboard' })).toBe(
       'Pre-registered Dashboard',
     );
+  });
+});
+
+describe('isListedClient', () => {
+  const remoteWith = (cimd: Record<string, unknown> | undefined) => scopeWith({ options: { mode: 'remote', cimd } });
+
+  it('lists a client the operator registered in dcr.clients, not one that registered itself', () => {
+    const registry = {
+      get: (id: string) =>
+        id === 'desk-companion' ? { preRegistered: true } : id === CLIENT_ID ? { dev: true } : undefined,
+    };
+    const scope = scopeWith({ dcrClientRegistry: registry, options: { mode: 'local' } });
+
+    expect(isListedClient(scope, 'desk-companion')).toBe(true);
+    expect(isListedClient(scope, CLIENT_ID)).toBe(false);
+    expect(isListedClient(scope, 'unknown')).toBe(false);
+  });
+
+  it('lists a metadata-document client named in cimd.trustedClientIds, exactly', () => {
+    const scope = remoteWith({ trustedClientIds: [CIMD_CLIENT] });
+
+    expect(isListedClient(scope, CIMD_CLIENT)).toBe(true);
+    expect(isListedClient(scope, `${CIMD_CLIENT}?v=2`)).toBe(false);
+    expect(isListedClient(remoteWith(undefined), CIMD_CLIENT)).toBe(false);
+  });
+
+  it('lists no client through cimd.trustedClientIds while CIMD is off, or by an id that is no metadata URL', () => {
+    expect(isListedClient(remoteWith({ enabled: false, trustedClientIds: [CIMD_CLIENT] }), CIMD_CLIENT)).toBe(false);
+    expect(
+      isListedClient(remoteWith({ trustedClientIds: ['http://client.example.com/x'] }), 'http://client.example.com/x'),
+    ).toBe(false);
+  });
+
+  it('gives the pages the client id, the redirect and whether it is listed', () => {
+    const scope = remoteWith({ trustedClientIds: [CIMD_CLIENT] });
+
+    expect(clientDetailsOf(scope, { clientId: CIMD_CLIENT, redirectUri: 'https://client.example.com/cb' })).toEqual({
+      clientId: CIMD_CLIENT,
+      redirectUri: 'https://client.example.com/cb',
+      listed: true,
+    });
   });
 });

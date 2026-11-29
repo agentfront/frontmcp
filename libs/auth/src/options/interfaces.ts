@@ -661,6 +661,12 @@ export interface LoginRenderContext {
   /** The client's validated `redirect_uri`, where the callback sends a successful sign-in. Set by FrontMCP. */
   redirectUri?: string;
   /**
+   * Whether the operator listed the client (`dcr.clients`, or `cimd.trustedClientIds`). Show the host of
+   * `redirectUri` beside the name, and say when the client is not listed: its name is whatever it registered.
+   * Set by FrontMCP.
+   */
+  clientListed?: boolean;
+  /**
    * The CSP sources a page with its own `form-action` must allow beside `'self'`
    * (the `redirectUri`'s origin, or a native app's scheme). Browsers apply
    * `form-action` to the callback's redirect too, so `'self'` alone stops the

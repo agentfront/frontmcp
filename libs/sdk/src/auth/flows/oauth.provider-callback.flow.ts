@@ -19,6 +19,7 @@
  */
 
 import {
+  buildClientApprovalPage,
   buildToolConsentPage,
   builtInAuthPageHeaders,
   completeCurrentProvider,
@@ -54,13 +55,14 @@ import {
   HttpRedirectSchema,
   httpRespond,
   isOrchestratedMode,
+  isRemoteMode,
   StageHookOf,
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
 import { InternalMcpError } from '../../errors';
 import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
-import { resolveClientDisplayName } from '../client-display-name';
+import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
 import { LocalPrimaryAuth, validateAuthorizationIssuer } from '../instances/instance.local-primary-auth';
 import { requiredProviderIds } from '../required-providers.utils';
@@ -99,6 +101,8 @@ const stateSchema = z.object({
   consentCsrf: z.string().optional(),
   consentSubmitted: z.boolean().default(false),
   selectedTools: z.array(z.string()).optional(),
+  // The Deny button of the client approval page.
+  clientDenied: z.boolean().default(false),
 });
 
 const outputSchema = z.union([HttpRedirectSchema, HttpHtmlSchema]);
@@ -201,6 +205,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const consentSessionId = firstString(body['consent_session']);
     const consentCsrf = firstString(body['csrf']);
     const consentSubmitted = firstString(body['consent_submitted']) === '1';
+    const clientDenied = firstString(body['action']) === 'deny';
     const toolsParam = body['tools'];
     const selectedTools =
       typeof toolsParam === 'string'
@@ -220,6 +225,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       consentCsrf,
       consentSubmitted,
       selectedTools,
+      clientDenied,
     });
 
     if (providerId) {
@@ -240,7 +246,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
    */
   @Stage('handleConsentSubmission')
   async handleConsentSubmission() {
-    const { consentSessionId, consentCsrf, consentSubmitted, selectedTools } = this.state;
+    const { consentSessionId, consentCsrf, consentSubmitted, selectedTools, clientDenied } = this.state;
     if (!consentSessionId) {
       return; // Not a consent round-trip — fall through to the provider-callback path.
     }
@@ -280,6 +286,16 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     // otherwise a token could be minted before the upstream exchanges finish.
     if (!isSessionComplete(session)) {
       this.respond(this.htmlPage(this.renderErrorPage('invalid_request', 'Authentication is still in progress.'), 400));
+      return;
+    }
+
+    if (clientDenied) {
+      this.logger.info('The user denied the client on the approval page');
+      await this.abandon(session);
+      this.respondToClient(session, {
+        error: 'access_denied',
+        error_description: 'The user did not approve the client',
+      });
       return;
     }
 
@@ -773,6 +789,9 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const consentUserSub = userSub;
     const canRemember = consentEnabled && rememberConsent;
 
+    // Remote mode shows no page before the provider: the client is approved here, or on the consent screen.
+    const approvalNeeded = await this.needsClientApproval(session, userSub, rememberConsent, consent !== undefined);
+
     let selectedToolIds: string[] | undefined;
     if (consentEnabled) {
       const { availableToolIds } = projectConsentTools(this.scope, consentConfig?.excludedTools);
@@ -866,6 +885,13 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       }
     }
 
+    if (approvalNeeded) {
+      this.logger.info('Federated auth: asking the user to approve the client');
+      await this.keepConsentCsrf(session);
+      this.respond(this.htmlPage(await this.renderClientApproval(session)));
+      return;
+    }
+
     const apps = this.scope.apps.getApps();
     const grant = session.authorizedAppIds ?? initialAuthorizedApps(this.scope.auth?.options, apps, undefined);
     const authorizedAppIds = grant && withoutSkippedApps(grant, apps, skippedProviderIds);
@@ -901,9 +927,17 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       await sessionStore.delete(session.id);
     }
 
-    // Build redirect URL with authorization code
+    this.logger.info(
+      `Federated auth complete: ${selectedProviderIds.length} providers authenticated, redirecting to client`,
+    );
+    this.respondToClient(session, { code });
+  }
+
+  /** Redirect to the client with the authorization response `params`, and remove the sign-in binding cookie. */
+  private respondToClient(session: FederatedAuthSession, params: Record<string, string>): void {
+    const localAuth = this.getLocalAuth();
     const url = new URL(session.redirectUri);
-    url.searchParams.set('code', code);
+    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
     if (session.state) {
       url.searchParams.set('state', session.state);
     }
@@ -911,12 +945,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     // on the authorization response so the client can detect an AS mix-up before
     // it redeems the code. The issuer discovery and the tokens name for this
     // request (#629), not the boot-time one.
-    url.searchParams.set('iss', this.getLocalAuth().issuerFor(this.rawInput.request));
-
-    this.logger.info(
-      `Federated auth complete: ${selectedProviderIds.length} providers authenticated, redirecting to client`,
-    );
-    // The sign-in is over: remove its binding cookie.
+    url.searchParams.set('iss', localAuth.issuerFor(this.rawInput.request));
     this.respond(
       withCookie(
         httpRespond.redirect(url.toString()),
@@ -927,6 +956,49 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         ),
       ),
     );
+  }
+
+  /** Whether remote mode asks the user to approve the client; a submitted approval or consent page approves it. */
+  private async needsClientApproval(
+    session: FederatedAuthSession,
+    userSub: string,
+    remember: boolean,
+    submitted: boolean,
+  ): Promise<boolean> {
+    const metadataAuth = this.scope.metadata.auth;
+    if (!metadataAuth || !isRemoteMode(metadataAuth) || isListedClient(this.scope, session.clientId)) return false;
+    const approvals = this.getLocalAuth().clientApprovalStore;
+    try {
+      if (submitted) {
+        if (remember) {
+          await approvals.set({
+            userSub,
+            clientId: session.clientId,
+            selectedToolIds: [],
+            seenToolIds: [],
+            updatedAt: Date.now(),
+          });
+        }
+        return false;
+      }
+      return !remember || !(await approvals.get(userSub, session.clientId));
+    } catch (err) {
+      this.logger.warn('Client approval: the approval store failed', err);
+      return !submitted;
+    }
+  }
+
+  /** The page that asks the user to approve the client; it POSTs back here like the consent screen. */
+  private async renderClientApproval(session: FederatedAuthSession): Promise<string> {
+    return buildClientApprovalPage({
+      clientName: await resolveClientDisplayName(this.scope, session),
+      client: clientDetailsOf(this.scope, session),
+      csrfToken: session.consentCsrf ?? '',
+      callbackPath: `${this.scope.fullPath}/oauth/provider/_consent/callback`,
+      userName: session.userInfo.name,
+      userEmail: session.userInfo.email,
+      hiddenFields: [{ name: 'consent_session', value: session.id }],
+    });
   }
 
   /**
@@ -980,6 +1052,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       tools: toolCards,
       // The name the sign-in page showed (#1505).
       clientName: await resolveClientDisplayName(this.scope, session),
+      client: clientDetailsOf(this.scope, session),
       // The pending_auth_id input is unused on the federated round-trip (we key
       // off `consent_session`), but the builder requires it; reuse the session id.
       pendingAuthId: session.id,

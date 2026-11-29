@@ -9,6 +9,7 @@ features:
   - 'Loading `clientId` and `clientSecret` from environment variables (never hardcoded)'
   - 'Configuring Redis-backed token storage for production persistence'
   - '`GET /oauth/authorize` redirects straight to the upstream IdP (no in-tree login page)'
+  - 'The user approves an MCP client the server does not list once; `cimd.trustedClientIds` lists the known ones'
   - 'Session identity (sub/email/name) is derived from the upstream user'
   - 'Tools read the upstream token via `this.orchestration.getToken(providerId)`'
 ---
@@ -20,7 +21,8 @@ Proxy authentication to one mandatory upstream IdP, mint a FrontMCP session, and
 FrontMCP runs a local OAuth 2.1 server: `GET /oauth/authorize` redirects straight
 to the IdP (no FrontMCP login page), exchanges the returned code, stores the
 upstream tokens encrypted in Redis, derives the session identity from the upstream
-user, and mints its own HS256 session token.
+user, and mints its own HS256 session token. Before the code goes to an MCP client
+it does not list, it asks the user to approve that client once.
 
 ## Code
 
@@ -67,6 +69,8 @@ class QueryDataTool extends ToolContext {
     },
     // Pin a stable provider id (and override endpoints for non-standard IdPs).
     providerConfig: { id: 'enterprise-idp' },
+    // MCP clients the company ships: they get their code without the approval page.
+    cimd: { trustedClientIds: ['https://assistant.example.com/oauth/client.json'] },
   },
 })
 class Server {}
@@ -78,6 +82,7 @@ class Server {}
 - Loading `clientId` and `clientSecret` from environment variables (never hardcoded)
 - Configuring Redis-backed token storage for production persistence
 - `GET /oauth/authorize` redirects straight to the upstream IdP (no in-tree login page)
+- The user approves an MCP client the server does not list once; `cimd.trustedClientIds` lists the known ones
 - Session identity (sub/email/name) is derived from the upstream user
 - Tools read the upstream token via `this.orchestration.getToken(providerId)`
 

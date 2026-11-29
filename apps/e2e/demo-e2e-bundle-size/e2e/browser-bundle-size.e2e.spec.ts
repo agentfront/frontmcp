@@ -40,9 +40,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // shared onReady() runs and the container's CONTEXT providers (review follow-ups). Then +114 and +114: a host-mounted
   // route answers an error when its guard throws. Then +542 and +542: the task runner's in-process mark and enabled
   // switches on agents and discovery. Then +432 and +433: one caller identity on every transport, with the resolved
-  // principal
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_360_776 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_368_019 },
+  // principal. Then +54 and +54: remote mode asks before it gives an unlisted client a code
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_360_830 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_368_073 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -50,8 +50,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // cluster-seed-node and client forms (#1503), then +1,008: the client check names a custom client's missing methods.
 // Then +2,064: the principal a token speaks for (#1363), then +513: its review fixes. Then +131: a server started on an
 // existing container (#1356) and the runtime review fixes. Then +498: one caller identity on every transport, with the
-// resolved principal
-const VITE_INITIAL_CHUNK_MAX_BYTES = 794_323;
+// resolved principal. Then +54: remote mode asks before it gives an unlisted client a code
+const VITE_INITIAL_CHUNK_MAX_BYTES = 794_377;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

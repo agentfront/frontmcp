@@ -16,6 +16,7 @@ import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
+  approveClient,
   authorizePath,
   decodeJwtPayload,
   disposeServers,
@@ -140,7 +141,8 @@ async function signInSubject(server: TestFetchServer, scope: Scope): Promise<unk
   );
   const providerState = redirectParams(authorize).get('state') ?? '';
 
-  const callback = await runProviderCallback(scope, 'idp', { code: 'idp-code', state: providerState }, HOST);
+  const approval = await runProviderCallback(scope, 'idp', { code: 'idp-code', state: providerState }, HOST);
+  const callback = await approveClient(scope, approval, HOST);
   expect(callback.status).toBe(302);
   const code = redirectParams(callback).get('code') ?? '';
   const tokens = await exchangeCode(server.handler, { code, clientId, redirectUri: REDIRECT_URI }, HOST);

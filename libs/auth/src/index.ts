@@ -66,6 +66,7 @@ export {
   buildFederatedLoginPage,
   buildFederatedStepPage,
   buildToolConsentPage,
+  buildClientApprovalPage,
   buildLoginPage,
   buildConnectPage,
   buildConnectSuccessPage,
@@ -87,6 +88,7 @@ export type {
   ToolCard,
   LoginExtraField,
   ConsentHiddenField,
+  ClientDetails,
 } from './ui';
 
 // ============================================
