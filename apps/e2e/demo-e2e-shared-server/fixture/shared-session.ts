@@ -4,7 +4,8 @@
  * Claude Code channel, `build-alerts`, which the `announce_build` tool sends an event on.
  *
  * `SHARED_SPARE` gives the session a spare. With `SHARED_PAGES` the server serves pages too: a plain route, people
- * sign-in and a page for signed-in people; with `SHARED_JOBS`, a detached job.
+ * sign-in and a page for signed-in people, whose sessions the config keeps in a SQLite store with `SHARED_PEOPLE_STORE`;
+ * with `SHARED_JOBS`, a detached job; with `SHARED_QUESTIONS`, a tool that asks the person a question.
  * With `SHARED_KEY_FILE` the key is that file's text, read again on each change; `e2e-two` starts with this entry,
  * unless `SHARED_NO_ENTRIES` names none.
  */
@@ -39,6 +40,8 @@ if (process.env['FRONTMCP_SHARED_SERVE'] && serverPidsFile) void appendFile(serv
 const bootsFile = env['SHARED_BOOTS'];
 const pages = env['SHARED_PAGES'] === '1';
 const jobs = env['SHARED_JOBS'] === '1';
+const questions = env['SHARED_QUESTIONS'] === '1';
+const peopleStore = env['SHARED_PEOPLE_STORE'] === '1';
 
 @Tool({ name: 'server_pid', description: 'The pid of the process that serves this session', inputSchema: {} })
 class ServerPidTool extends ToolContext {
@@ -88,6 +91,15 @@ class SignInLinkTool extends ToolContext {
   }
 }
 
+/** Asks the person whether to delete the branch, and answers what they said. */
+@Tool({ name: 'delete_branch', description: 'Delete the branch once the person confirms', inputSchema: {} })
+class DeleteBranchTool extends ToolContext {
+  async execute() {
+    const answer = await this.elicit('Delete the branch?', z.object({ confirmed: z.boolean() }));
+    return { status: answer.status, confirmed: answer.content?.confirmed ?? null };
+  }
+}
+
 /** A page only a signed-in person sees, naming the process that serves it. */
 @HttpRoute({ method: 'GET', path: '/board', auth: 'people' })
 class BoardRoute extends HttpRouteContext {
@@ -114,7 +126,12 @@ class RunnerPidJob extends JobContext {
 @App({
   id: 'shared',
   name: 'Shared',
-  tools: [ServerPidTool, AnnounceBuildTool, ...(pages ? [SignInLinkTool] : [])],
+  tools: [
+    ServerPidTool,
+    AnnounceBuildTool,
+    ...(pages ? [SignInLinkTool] : []),
+    ...(questions ? [DeleteBranchTool] : []),
+  ],
   channels: [BuildAlertChannel],
   routes: pages ? [BoardRoute] : [],
   jobs: jobs ? [RunnerPidJob] : [],
@@ -138,11 +155,13 @@ const config: FrontMcpConfigInput = {
   providers: bootDelayMs || bootsFile ? [{ name: 'slow-boot', provide: SlowBoot, useFactory: bootSlowly }] : [],
   logging: { level: LogLevel.Verbose },
   channels: { enabled: true },
+  ...(questions ? { elicitation: { enabled: true } } : {}),
+  ...(peopleStore ? { sqlite: { path: path.join(String(env['FRONTMCP_HOME']), 'store.sqlite') } } : {}),
   ...(pages
     ? {
         http: {
           entryPath: '/mcp',
-          auth: { people: { mode: 'loopback-token', store: false } },
+          auth: { people: peopleStore ? 'loopback-token' : { mode: 'loopback-token', store: false } },
           routes: [
             {
               method: 'GET',

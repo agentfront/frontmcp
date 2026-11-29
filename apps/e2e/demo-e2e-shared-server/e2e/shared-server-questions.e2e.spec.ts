@@ -1,23 +1,13 @@
 /**
- * A tool's question to the person (`this.elicit()`) over streamable HTTP, as a shared server's sessions speak it: the
- * client's answer is a JSON-RPC response, which answers the question only under the id the question was sent with.
+ * E2E: a tool's question to the person (`this.elicit()`) over streamable HTTP, as a shared server's sessions speak it:
+ * the client's answer is a JSON-RPC response, which answers the question only under the id the question was sent with.
+ * The test speaks to the shared server itself, with its token, so it can answer under ids no client harness sends.
  */
-import 'reflect-metadata';
-
-import * as fs from 'node:fs';
 import * as http from 'node:http';
-import * as os from 'node:os';
-import * as path from 'node:path';
 
 import { deriveSharedServerKeys } from '@frontmcp/auth';
-import { z } from '@frontmcp/lazy-zod';
 
-import { post } from '../../__test-utils__/helpers/shared-session-client';
-import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput, type FrontMcpConfigType } from '../../common';
-import { FrontMcpInstance } from '../../front-mcp/front-mcp';
-import { readServerRecord, sharedServerFiles, type SharedServerRecord } from '../shared-files';
-import { serveShared, type SharedServerHandle } from '../shared-serve';
-import { parseSharedServerOptions } from '../shared-server.options';
+import { serverPidOf, SharedSessions, type ServerRecord } from './helpers/shared-sessions';
 
 interface Frame {
   jsonrpc: '2.0';
@@ -26,71 +16,58 @@ interface Frame {
   result?: Record<string, unknown>;
 }
 
-@Tool({ name: 'delete_branch', inputSchema: {} })
-class DeleteBranchTool extends ToolContext {
-  async execute() {
-    const answer = await this.elicit('Delete the branch?', z.object({ confirmed: z.boolean() }));
-    return { status: answer.status, confirmed: answer.content?.confirmed ?? null };
-  }
+/** POST a JSON-RPC frame to the shared server on loopback, and read the whole answer. */
+function post(record: ServerRecord, headers: Record<string, string>, body: unknown) {
+  return new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
+    const sent = http.request(
+      {
+        host: '127.0.0.1',
+        port: record.port,
+        path: record.path,
+        method: 'POST',
+        agent: false,
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers },
+      },
+      (response) => {
+        let text = '';
+        response.on('data', (chunk: Buffer) => (text += chunk.toString()));
+        response.on('end', () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body: text }));
+      },
+    );
+    sent.on('error', reject);
+    sent.end(JSON.stringify(body));
+  });
 }
 
-@App({ id: 'repo', name: 'Repo', tools: [DeleteBranchTool] })
-class RepoApp {}
-
-const config = {
-  info: { name: 'questions-spec', version: '1.0.0' },
-  apps: [RepoApp],
-  logging: { level: LogLevel.Off, enableConsole: false },
-  elicitation: { enabled: true },
-} as FrontMcpConfigInput;
-
-const posixOnly = process.platform === 'win32' ? describe.skip : describe;
-
-jest.setTimeout(30_000);
-
-posixOnly("a tool's question on a shared server", () => {
-  let home: string;
-  let previousHome: string | undefined;
-  let server: SharedServerHandle;
-  let record: SharedServerRecord;
+describe("a tool's question on a shared server", () => {
+  let shared: SharedSessions;
+  let record: ServerRecord;
   let headers: Record<string, string>;
   const calls: http.ClientRequest[] = [];
 
   beforeAll(async () => {
-    home = fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-questions-'));
-    previousHome = process.env['FRONTMCP_HOME'];
-    process.env['FRONTMCP_HOME'] = home;
-    jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    server = await serveShared({
-      config,
-      options: parseSharedServerOptions({ key: 'spec', transport: 'http', idleTimeoutMs: false, checkout: false }),
-      create: (parsed: FrontMcpConfigType) => new FrontMcpInstance(parsed),
-      exit: jest.fn(),
-    });
-    record = (await readServerRecord(sharedServerFiles('spec'))) as SharedServerRecord;
+    shared = new SharedSessions();
+    await serverPidOf(shared.start('http', { SHARED_QUESTIONS: '1' }));
+    record = shared.readRecord();
     const credential = { authorization: `Bearer ${deriveSharedServerKeys(record.secret).token}` };
-    const initialize = {
+    const opened = await post(record, credential, {
       jsonrpc: '2.0',
       id: 1,
       method: 'initialize',
       params: {
         protocolVersion: '2025-06-18',
         capabilities: { elicitation: { form: {} } },
-        clientInfo: { name: 'questions-spec', version: '1.0.0' },
+        clientInfo: { name: 'questions-e2e', version: '1.0.0' },
       },
-    };
-    const opened = await post(record, record.path, credential, initialize);
+    });
+    expect(opened.status).toBe(200);
     headers = { ...credential, 'mcp-session-id': String(opened.headers['mcp-session-id']) };
-    await post(record, record.path, headers, { jsonrpc: '2.0', method: 'notifications/initialized' });
-  });
+    await post(record, headers, { jsonrpc: '2.0', method: 'notifications/initialized' });
+  }, 240_000);
 
   afterAll(async () => {
     for (const call of calls) call.destroy();
-    await server.close();
-    jest.restoreAllMocks();
-    if (previousHome === undefined) delete process.env['FRONTMCP_HOME'];
-    else process.env['FRONTMCP_HOME'] = previousHome;
-    fs.rmSync(home, { recursive: true, force: true });
+    await shared.cleanup();
   });
 
   /** Call the tool; resolves with its question, and the result of the call once the question is answered. */
@@ -158,7 +135,7 @@ posixOnly("a tool's question on a shared server", () => {
 
   const answer = (id: Frame['id'], result: Record<string, unknown>) => {
     const frame = id === undefined ? { jsonrpc: '2.0', result } : { jsonrpc: '2.0', id, result };
-    return post(record, record.path, headers, frame);
+    return post(record, headers, frame);
   };
 
   it('takes the answer sent under the id of the question', async () => {
