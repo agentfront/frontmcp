@@ -195,13 +195,17 @@ describe('InMemoryAuthorizationStore', () => {
       expect(isGrantRedeemedError(new Error('already redeemed'))).toBe(false);
     });
 
-    it('should record the refresh token issued from a code marked used', async () => {
+    it('should record the family of the refresh token issued from a code marked used', async () => {
       const record = makeCodeRecord(store);
       await store.storeAuthorizationCode(record);
+      const issued = makeRefreshTokenRecord(store);
+      await store.storeRefreshToken(issued);
       await store.markCodeUsed(record.code);
-      await store.markCodeUsed(record.code, 'issued-refresh-token');
+      await store.markCodeUsed(record.code, issued.token);
 
-      expect((await store.getAuthorizationCode(record.code))?.issuedRefreshToken).toBe('issued-refresh-token');
+      const used = await store.getAuthorizationCode(record.code);
+      expect(used?.refreshTokenFamilyId).toBe(issued.familyId);
+      expect(used?.issuedRefreshToken).toBeUndefined();
     });
 
     it('should delete a code record', async () => {
@@ -302,10 +306,52 @@ describe('InMemoryAuthorizationStore', () => {
       const oldRetrieved = await store.getRefreshToken(oldRecord.token);
       expect(oldRetrieved).toBeNull();
 
-      // New token is available with previousToken set
+      // New token is available, in the family of the old one
       const newRetrieved = await store.getRefreshToken(newRecord.token);
       assertDefined(newRetrieved);
-      expect(newRetrieved.previousToken).toBe(oldRecord.token);
+      expect(newRetrieved.familyId).toBe(oldRecord.familyId);
+      expect(newRetrieved.previousToken).toBeUndefined();
+    });
+
+    it('should refuse the token that replaced a rotated one once the rotated one is revoked', async () => {
+      const oldRecord = makeRefreshTokenRecord(store);
+      await store.storeRefreshToken(oldRecord);
+      const newRecord = makeRefreshTokenRecord(store);
+      await store.rotateRefreshToken(oldRecord.token, newRecord);
+
+      await store.revokeRefreshToken(oldRecord.token);
+
+      expect(await store.getRefreshToken(newRecord.token)).toBeNull();
+      await expect(store.rotateRefreshToken(newRecord.token, makeRefreshTokenRecord(store))).rejects.toThrow(
+        'already rotated',
+      );
+    });
+
+    it('should end the family of a token presented after it was replaced, and not of one replaced meanwhile', async () => {
+      const oldRecord = makeRefreshTokenRecord(store);
+      await store.storeRefreshToken(oldRecord);
+      const presentedBefore = Date.now() - 1;
+      const newRecord = makeRefreshTokenRecord(store);
+      await store.rotateRefreshToken(oldRecord.token, newRecord);
+
+      await store.revokeReusedRefreshToken(oldRecord.token, presentedBefore);
+      expect(await store.getRefreshToken(newRecord.token)).not.toBeNull();
+
+      await store.revokeReusedRefreshToken(oldRecord.token, Date.now());
+      expect(await store.getRefreshToken(newRecord.token)).toBeNull();
+    });
+
+    it('should refuse every token of a revoked family, and keep other families', async () => {
+      const first = makeRefreshTokenRecord(store);
+      const other = makeRefreshTokenRecord(store);
+      await store.storeRefreshToken(first);
+      await store.storeRefreshToken(other);
+
+      assertDefined(first.familyId);
+      await store.revokeRefreshTokenFamily(first.familyId);
+
+      expect(await store.getRefreshToken(first.token)).toBeNull();
+      expect(await store.getRefreshToken(other.token)).not.toBeNull();
     });
 
     it('should let only one of two concurrent rotations of a refresh token succeed', async () => {
@@ -625,78 +671,28 @@ describe('RedisAuthorizationStore', () => {
     });
   });
 
-  describe('a row moved between the two reads', () => {
-    /** A Redis stand-in holding a code under its old name, which moves under its hashed name when that name is first read. */
-    function movingCode() {
-      const redis = fakeRedis();
-      const redisStore = new RedisAuthorizationStore(redis);
-      const record = redisStore.createCodeRecord({
-        clientId: 'client-1',
-        redirectUri: 'https://example.com/cb',
-        scopes: [],
-        pkce: { challenge: 'abc', method: 'S256' },
-        userSub: 'user-1',
-      });
-      const legacyKey = `oauth:code:${record.code}`;
-      const get = redis.get;
-      let moved = false;
-      redis.get = async (key: string) => {
-        if (key === legacyKey && !moved) {
-          moved = true;
-          await redis.set(`oauth:code:${hashed(record.code)}`, JSON.stringify(record));
-          await redis.del(legacyKey);
-        }
-        return get(key);
-      };
-      return { redis, redisStore, record, legacyKey };
-    }
-
-    it('should read a code that moved under its hashed name after that name was read', async () => {
-      const { redis, redisStore, record, legacyKey } = movingCode();
-      await redis.set(legacyKey, JSON.stringify(record));
-
-      expect(await redisStore.getAuthorizationCode(record.code)).toEqual(record);
-    });
-
-    it('should redeem a code that moved under its hashed name after that name was read, once', async () => {
-      const { redis, redisStore, record, legacyKey } = movingCode();
-      await redis.set(legacyKey, JSON.stringify(record));
-
-      await redisStore.markCodeUsed(record.code);
-
-      await expectRefused(redisStore.markCodeUsed(record.code), 'AUTHORIZATION_CODE_REDEEMED');
-      expect((await redisStore.getAuthorizationCode(record.code))?.used).toBe(true);
-    });
-  });
-
   describe('rows named up to 1.13', () => {
-    function legacyRefreshRow() {
+    it('should read, rotate and revoke no refresh token stored under its old name, and leave the row', async () => {
       const redis = fakeRedis();
       const redisStore = new RedisAuthorizationStore(redis);
       const record = redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] });
-      return { redis, redisStore, record, legacyKey: `oauth:refresh:${record.token}` };
-    }
-
-    it('should rotate a refresh token stored under its old name once, and move it under its hashed name', async () => {
-      const { redis, redisStore, record, legacyKey } = legacyRefreshRow();
+      const legacyKey = `oauth:refresh:${record.token}`;
       await redis.set(legacyKey, JSON.stringify(record));
-      const successors = Array.from({ length: 4 }, () =>
-        redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] }),
-      );
 
-      const results = await Promise.allSettled(
-        successors.map((successor) => redisStore.rotateRefreshToken(record.token, successor)),
-      );
-
-      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
-      expect(await redis.get(legacyKey)).toBeNull();
-      expect(JSON.parse((await redis.get(`oauth:refresh:${hashed(record.token)}`)) ?? '{}')).toMatchObject({
-        revoked: true,
-      });
       expect(await redisStore.getRefreshToken(record.token)).toBeNull();
+      await expectRefused(
+        redisStore.rotateRefreshToken(
+          record.token,
+          redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] }),
+        ),
+        'REFRESH_TOKEN_REDEEMED',
+      );
+      await redisStore.revokeRefreshToken(record.token);
+
+      expect(await redis.get(legacyKey)).toBe(JSON.stringify(record));
     });
 
-    it('should redeem a code stored under its old name once', async () => {
+    it('should read and redeem no code stored under its old name', async () => {
       const redis = fakeRedis();
       const redisStore = new RedisAuthorizationStore(redis);
       const record = redisStore.createCodeRecord({
@@ -708,44 +704,86 @@ describe('RedisAuthorizationStore', () => {
       });
       await redis.set(`oauth:code:${record.code}`, JSON.stringify(record));
 
-      const results = await Promise.allSettled([
-        redisStore.markCodeUsed(record.code),
-        redisStore.markCodeUsed(record.code),
-        redisStore.markCodeUsed(record.code),
-      ]);
-      await redisStore.markCodeUsed(record.code, 'issued-refresh-token');
+      expect(await redisStore.getAuthorizationCode(record.code)).toBeNull();
+      await expectRefused(redisStore.markCodeUsed(record.code), 'AUTHORIZATION_CODE_REDEEMED');
+    });
+  });
 
-      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
-      expect(await redis.get(`oauth:code:${record.code}`)).toBeNull();
-      expect(await redisStore.getAuthorizationCode(record.code)).toMatchObject({
-        used: true,
-        issuedRefreshToken: 'issued-refresh-token',
+  describe('values at rest', () => {
+    it('should keep no code or refresh token in a stored value, and read each record back whole', async () => {
+      const redis = fakeRedis();
+      const values = new Map<string, string>();
+      const set = redis.set;
+      redis.set = async (key: string, value: string) => {
+        values.set(key, value);
+        return set(key, value);
+      };
+      const redisStore = new RedisAuthorizationStore(redis);
+      const code = redisStore.createCodeRecord({
+        clientId: 'client-1',
+        redirectUri: 'https://example.com/cb',
+        scopes: [],
+        pkce: { challenge: 'abc', method: 'S256' },
+        userSub: 'user-1',
       });
+      const first = redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] });
+      const second = redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] });
+      await redisStore.storeAuthorizationCode(code);
+      await redisStore.storeRefreshToken(first);
+      await redisStore.markCodeUsed(code.code);
+      await redisStore.markCodeUsed(code.code, first.token);
+      await redisStore.rotateRefreshToken(first.token, second);
+
+      const stored = [...values.values()].join('\n');
+      expect([code.code, first.token, second.token].filter((value) => stored.includes(value))).toEqual([]);
+      expect(await redisStore.getAuthorizationCode(code.code)).toMatchObject({
+        code: code.code,
+        used: true,
+        refreshTokenFamilyId: first.familyId,
+      });
+      expect(await redisStore.getRefreshToken(second.token)).toEqual(second);
     });
+  });
 
-    it('should revoke a refresh token stored under its old name under its hashed name', async () => {
-      const { redis, redisStore, record, legacyKey } = legacyRefreshRow();
-      await redis.set(legacyKey, JSON.stringify(record));
+  describe('refresh token families', () => {
+    it('should keep a rotated token in its family, and refuse the family once a rotated token is revoked', async () => {
+      const redisStore = new RedisAuthorizationStore(fakeRedis());
+      const first = redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] });
+      const second = redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] });
+      await redisStore.storeRefreshToken(first);
+      await redisStore.rotateRefreshToken(first.token, second);
 
-      await redisStore.revokeRefreshToken(record.token);
+      expect(second.familyId).toBe(first.familyId);
+      await redisStore.revokeRefreshToken(first.token);
 
-      expect(await redis.get(legacyKey)).toBeNull();
-      expect(await redisStore.getRefreshToken(record.token)).toBeNull();
-    });
-
-    it('should read only the row under the hashed name when both names hold one', async () => {
-      const { redis, redisStore, record, legacyKey } = legacyRefreshRow();
-      await redis.set(`oauth:refresh:${hashed(record.token)}`, JSON.stringify({ ...record, revoked: true }));
-      await redis.set(legacyKey, JSON.stringify(record));
-
-      expect(await redisStore.getRefreshToken(record.token)).toBeNull();
+      expect(await redisStore.getRefreshToken(second.token)).toBeNull();
       await expectRefused(
         redisStore.rotateRefreshToken(
-          record.token,
+          second.token,
           redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] }),
         ),
         'REFRESH_TOKEN_REDEEMED',
       );
+    });
+
+    it('should end the family of a token presented after it was replaced, and not of one replaced meanwhile', async () => {
+      const redisStore = new RedisAuthorizationStore(fakeRedis());
+      const first = redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] });
+      const second = redisStore.createRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: [] });
+      await redisStore.storeRefreshToken(first);
+      const presentedBefore = Date.now() - 1;
+      await redisStore.rotateRefreshToken(first.token, second);
+
+      await redisStore.revokeReusedRefreshToken(first.token, presentedBefore);
+      expect(await redisStore.getRefreshToken(second.token)).not.toBeNull();
+
+      await redisStore.revokeReusedRefreshToken(first.token, Date.now());
+      expect(await redisStore.getRefreshToken(second.token)).toBeNull();
+    });
+
+    it('should remember a revoked family for a refresh token lifetime', async () => {
+      await store.revokeRefreshTokenFamily('family-1');
+      expect(mockRedis.set).toHaveBeenCalledWith('test:refresh-family:family-1', 'revoked', 'EX', 30 * 24 * 60 * 60);
     });
   });
 
@@ -804,15 +842,11 @@ describe('RedisAuthorizationStore', () => {
       ['code', (id: string) => store.getAuthorizationCode(id)],
       ['pending', (id: string) => store.getPendingAuthorization(id)],
       ['refresh', (id: string) => store.getRefreshToken(id)],
-    ])(
-      'should read a %s row under its hashed name, then under the name up to 1.13, then under the hashed name again',
-      async (type, read) => {
-        mockRedis.get.mockResolvedValue(null);
-        await read('my-value');
-        const hashedKey = `test:${type}:${hashed('my-value')}`;
-        expect(mockRedis.get.mock.calls).toEqual([[hashedKey], [`test:${type}:my-value`], [hashedKey]]);
-      },
-    );
+    ])('should read a %s row under its hashed name only', async (type, read) => {
+      mockRedis.get.mockResolvedValue(null);
+      await read('my-value');
+      expect(mockRedis.get.mock.calls).toEqual([[`test:${type}:${hashed('my-value')}`]]);
+    });
 
     it('should name rows by a hash keyed with keyHashSecret', async () => {
       const keyed = new RedisAuthorizationStore(mockRedis, 'test:', {
@@ -861,7 +895,8 @@ describe('RedisAuthorizationStore', () => {
         expect.any(Number),
       );
       const storedJson = JSON.parse(mockRedis.set.mock.calls[0][1]);
-      expect(storedJson.code).toBe('test-code');
+      expect(storedJson.code).toBeUndefined();
+      expect(storedJson.clientId).toBe('client-1');
     });
   });
 
@@ -918,14 +953,7 @@ describe('RedisAuthorizationStore', () => {
   });
 
   describe('deleteAuthorizationCode', () => {
-    it('should delete the hashed row and the old row of the code', async () => {
-      mockRedis.get.mockResolvedValue(JSON.stringify({ code: 'c1' }));
-      await store.deleteAuthorizationCode('c1');
-      expect(mockRedis.del.mock.calls).toEqual([[`test:code:${hashed('c1')}`], ['test:code:c1']]);
-    });
-
-    it('should keep an old row that holds another code', async () => {
-      mockRedis.get.mockResolvedValue(JSON.stringify({ code: 'another-code' }));
+    it('should delete the hashed row of the code', async () => {
       await store.deleteAuthorizationCode('c1');
       expect(mockRedis.del.mock.calls).toEqual([[`test:code:${hashed('c1')}`]]);
     });
@@ -967,10 +995,9 @@ describe('RedisAuthorizationStore', () => {
   });
 
   describe('deletePendingAuthorization', () => {
-    it('should delete the hashed row and the old row of the pending authorization', async () => {
-      mockRedis.get.mockResolvedValue(JSON.stringify({ id: 'p1' }));
+    it('should delete the hashed row of the pending authorization', async () => {
       await store.deletePendingAuthorization('p1');
-      expect(mockRedis.del.mock.calls).toEqual([[`test:pending:${hashed('p1')}`], ['test:pending:p1']]);
+      expect(mockRedis.del.mock.calls).toEqual([[`test:pending:${hashed('p1')}`]]);
     });
   });
 
@@ -1016,17 +1043,19 @@ describe('RedisAuthorizationStore', () => {
   });
 
   describe('revokeRefreshToken', () => {
-    it('should update record with revoked=true', async () => {
+    it('should update record with revoked=true, and revoke its family', async () => {
       const record = {
         token: 'rt-1',
         revoked: false,
         expiresAt: Date.now() + 86400000,
+        familyId: 'family-1',
       };
       mockRedis.get.mockResolvedValue(JSON.stringify(record));
       await store.revokeRefreshToken('rt-1');
-      expect(mockRedis.set).toHaveBeenCalled();
+      expect(mockRedis.set).toHaveBeenCalledTimes(2);
       const storedJson = JSON.parse(mockRedis.set.mock.calls[0][1]);
       expect(storedJson.revoked).toBe(true);
+      expect(mockRedis.set.mock.calls[1][0]).toBe('test:refresh-family:family-1');
     });
 
     it('should do nothing for non-existent token', async () => {
@@ -1038,13 +1067,16 @@ describe('RedisAuthorizationStore', () => {
   });
 
   describe('rotateRefreshToken', () => {
-    it('should revoke old token and store new one with previousToken', async () => {
+    it('should revoke old token and store new one in its family', async () => {
       const oldRecord = {
         token: 'old-rt',
         revoked: false,
         expiresAt: Date.now() + 86400000,
+        familyId: 'family-1',
       };
-      mockRedis.get.mockResolvedValue(JSON.stringify(oldRecord));
+      mockRedis.get.mockImplementation(async (key: string) =>
+        key.startsWith('test:refresh-family:') ? null : JSON.stringify(oldRecord),
+      );
 
       const newRecord: RefreshTokenRecord = {
         token: 'new-rt',
@@ -1060,7 +1092,8 @@ describe('RedisAuthorizationStore', () => {
 
       // Should have called set twice: once for revoke, once for new
       expect(mockRedis.set).toHaveBeenCalledTimes(2);
-      expect(newRecord.previousToken).toBe('old-rt');
+      expect(newRecord.familyId).toBe('family-1');
+      expect(newRecord.previousToken).toBeUndefined();
     });
   });
 

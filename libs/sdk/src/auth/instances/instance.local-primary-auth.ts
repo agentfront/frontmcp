@@ -1231,16 +1231,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // Verify code hasn't been used (single-use)
     if (codeRecord.used) {
       this.logger.warn(`Authorization code already used: ${code.substring(0, 8)}...`);
-      // OAuth 2.1 §4.1.2 breach handling: re-presenting an already-used code is
-      // a strong signal it leaked, so revoke the refresh token minted from it
-      // (previously the code record was merely deleted, leaving the issued
-      // tokens live).
-      if (codeRecord.issuedRefreshToken) {
-        try {
+      // OAuth 2.1 §4.1.2: a code presented again revokes the refresh token family issued from it
+      try {
+        if (codeRecord.refreshTokenFamilyId) {
+          await this.authorizationStore.revokeRefreshTokenFamily(codeRecord.refreshTokenFamilyId);
+        } else if (codeRecord.issuedRefreshToken) {
           await this.authorizationStore.revokeRefreshToken(codeRecord.issuedRefreshToken);
-        } catch (err) {
-          this.logger.warn(`Failed to revoke refresh token on authorization-code replay: ${err}`);
         }
+      } catch (err) {
+        this.logger.warn(`Failed to revoke refresh token on authorization-code replay: ${err}`);
       }
       await this.authorizationStore.deleteAuthorizationCode(code);
       return {
@@ -1368,6 +1367,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return { ...tokens, refresh_token: refreshTokenRecord.token };
   }
 
+  /** Revoke the family of a refresh token presented after it was replaced; a failure leaves it as it was. */
+  private async revokeReusedRefreshToken(refreshToken: string, presentedAt: number): Promise<void> {
+    try {
+      await this.authorizationStore.revokeReusedRefreshToken(refreshToken, presentedAt);
+    } catch (err) {
+      this.logger.warn(`Failed to revoke a refresh token family: ${err}`);
+    }
+  }
+
   /**
    * Refuse a grant the client did not declare in its `grant_types` (RFC 7591): in its registration, its
    * `dcr.clients` entry or its client ID metadata document. A client that declared nothing (an unregistered
@@ -1477,6 +1485,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     /** The client assertion a `private_key_jwt` client authenticates with (RFC 7523). */
     clientAssertion?: ClientAssertionInput,
   ): Promise<TokenResponse | { error: string; error_description: string }> {
+    const presentedAt = Date.now();
     // Authenticate confidential clients on refresh too (RFC 6749 §6): a stolen
     // refresh token must not be redeemable with just the public client_id.
     // The registration load returns is the one checked: a load for another client can drop it from memory meanwhile
@@ -1492,6 +1501,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     if (!tokenRecord) {
       this.logger.warn('Refresh token not found or expired');
+      // A token presented after a refresh replaced it ends its family (RFC 9700 §4.14.2)
+      await this.revokeReusedRefreshToken(refreshToken, presentedAt);
       return {
         error: 'invalid_grant',
         error_description: 'Refresh token is invalid or expired',

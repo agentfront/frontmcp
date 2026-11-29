@@ -1,7 +1,7 @@
 /**
  * E2E: the rows of codes and refresh tokens in a persistent `auth.tokenStorage` are named by a keyed hash, never by
  * the value (#1504), on an encrypted SQLite file and on a Redis Cluster shared by two instances; and a refresh token
- * a 1.13 server stored under its old name still refreshes after the upgrade, once.
+ * a 1.13 server stored under its old name is refused, so its client signs in again.
  *
  * The Redis Cluster cases run when REDIS_CLUSTER_NODES lists the cluster's nodes (`host:port,...`), as
  * `scripts/redis-cluster-docker.sh up` prints; skipped otherwise.
@@ -95,7 +95,7 @@ describe('auth.tokenStorage row names on an encrypted SQLite file (#1504)', () =
     }
   }, 180000);
 
-  it('refreshes a refresh token a 1.13 server stored under its old name once, and moves its row', async () => {
+  it('refuses a refresh token a 1.13 server stored under its old name', async () => {
     const record = legacyRefreshRecord();
     const tokenStorage = { sqlite: { path: sqlitePath, encryption: { secret: SQLITE_SECRET } } };
     const seed = await createTokenStorageAdapter(tokenStorage);
@@ -107,16 +107,10 @@ describe('auth.tokenStorage row names on an encrypted SQLite file (#1504)', () =
 
     const server = await startServer(env());
     try {
-      const results = await Promise.all([
-        refreshAt(server.info.baseUrl, CLIENT_ID, record.token),
-        refreshAt(server.info.baseUrl, CLIENT_ID, record.token),
-      ]);
-      expect(results.map((response) => response.status).sort()).toEqual([200, 400]);
+      expect((await refreshAt(server.info.baseUrl, CLIENT_ID, record.token)).status).toBe(400);
     } finally {
       await server.stop();
     }
-
-    expect(valuesInFiles([record.token])).toEqual([]);
   }, 180000);
 });
 
@@ -173,13 +167,12 @@ describeCluster('auth.tokenStorage row names on a Redis Cluster shared by two in
     expect((await refreshAt(b, CLIENT_ID, latest)).status).toBe(200);
   });
 
-  it('refreshes a refresh token a 1.13 server stored under its old name on the other instance, and moves it', async () => {
+  it('refuses a refresh token a 1.13 server stored under its old name on both instances', async () => {
     const record = legacyRefreshRecord();
     const legacyKey = `${keyPrefix}oauth:refresh:${record.token}`;
     await cluster.set(legacyKey, JSON.stringify(record), 'EX', 600);
 
-    expect((await refreshAt(servers[1].info.baseUrl, CLIENT_ID, record.token)).status).toBe(200);
+    expect((await refreshAt(servers[1].info.baseUrl, CLIENT_ID, record.token)).status).toBe(400);
     expect((await refreshAt(servers[0].info.baseUrl, CLIENT_ID, record.token)).status).toBe(400);
-    expect(await cluster.exists(legacyKey)).toBe(0);
   });
 });
