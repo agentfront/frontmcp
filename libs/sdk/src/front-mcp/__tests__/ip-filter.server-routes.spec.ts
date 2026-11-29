@@ -5,7 +5,10 @@ import * as http from 'node:http';
 import { type AddressInfo } from 'node:net';
 
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
-import { type FetchHandlerCtx } from '../../transport/web-fetch-handler';
+import { ServerRequestTokens } from '../../common/tokens/server.tokens';
+import { MetricsService } from '../../metrics/metrics.service';
+import { type Scope } from '../../scope/scope.instance';
+import { createWebFetchHandler, type FetchHandlerCtx } from '../../transport/web-fetch-handler';
 import { FrontMcpInstance } from '../front-mcp';
 
 @Tool({ name: 'ping', inputSchema: {} })
@@ -45,6 +48,28 @@ describe('throttle.ipFilter on /metrics', () => {
         body: { error: 'forbidden', message: 'Client IP rejected by ipFilter' },
       });
       expect((await scrape(allowed)).status).toBe(200);
+    });
+
+    it('hands the Worker env to the ip filter of /metrics, as to the other HTTP flows', async () => {
+      const instance = await FrontMcpInstance.createForGraph(config({ denyList: ['203.0.113.0/24'] }));
+      try {
+        const scope = instance.getScopes()[0] as Scope;
+        const runFlow = jest.spyOn(scope, 'runFlow');
+        const env = { METRICS_KV: { name: 'kv' } };
+
+        const metricsConfig = { enabled: true };
+        const metrics = {
+          service: new MetricsService(metricsConfig, undefined, { snapshotSource: () => [] }),
+          config: metricsConfig,
+        };
+        await createWebFetchHandler(scope, { metrics })(new Request('http://localhost/metrics'), allowed, env);
+
+        const ipFilterCall = runFlow.mock.calls.find(([name]) => name === 'http:ip-filter');
+        const request = (ipFilterCall?.[1] as { request: Record<symbol, unknown> }).request;
+        expect(request[ServerRequestTokens.webEnv]).toBe(env);
+      } finally {
+        await instance.shutdown();
+      }
     });
   });
 

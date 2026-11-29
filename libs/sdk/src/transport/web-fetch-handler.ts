@@ -432,7 +432,7 @@ function buildWebFetchHandler(
 
     // After the health probes, which the Express host also registers first.
     if (metrics && metricsEndpoint === normalizePath(url.pathname) && request.method === 'GET') {
-      const refused = await ipFilterRejectionWeb(scope, request, ctx);
+      const refused = await ipFilterRejectionWeb(scope, request, ctx, env);
       if (refused) return withCors(refused, request);
       const scrape = renderMetricsScrape(
         metrics.service,
@@ -668,8 +668,9 @@ async function ipFilterRejectionWeb(
   scope: Scope,
   request: Request,
   ctx: FetchHandlerCtx | undefined,
+  env: unknown,
 ): Promise<Response | undefined> {
-  const serverRequest = await toServerRequest(request, new URL(request.url), ctx);
+  const serverRequest = await toServerRequest(request, new URL(request.url), ctx, undefined, env);
   let output: HttpOutput | undefined;
   try {
     output = (await runRequestExclusive(() =>
