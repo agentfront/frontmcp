@@ -21,8 +21,6 @@ type BodyRequest = {
 type Answer = { status: number; contentType?: string; body: string };
 
 const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
-const ERROR_PAGE = (message: string) =>
-  `<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>${message}</pre>\n</body>\n</html>\n`;
 const TOO_LARGE = (length?: number) =>
   JSON.stringify({
     jsonrpc: '2.0',
@@ -62,13 +60,13 @@ const startServer = async (
   extend?: (app: express.Application) => void,
 ): Promise<{ url: string; close: () => Promise<void> }> => {
   const adapter = new ExpressHostAdapter({ bodyLimit: '1kb' });
+  // Ahead of the routes and of the adapter's own error answer, which `getHandler()` adds.
+  extend?.((adapter as unknown as { app: express.Application }).app);
   adapter.registerRoute('POST', '/echo', (req: unknown, res: unknown) => {
     const body = (req as { body: unknown }).body;
     (res as express.Response).json({ body: body === undefined ? '<undefined>' : body });
   });
   const app = adapter.getHandler();
-  app.set('env', 'production');
-  extend?.(app);
   const server = http.createServer(app as http.RequestListener);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const { port } = server.address() as { port: number };
@@ -151,11 +149,12 @@ const echo = (body: unknown): Answer => ({
   contentType: 'application/json; charset=utf-8',
   body: JSON.stringify({ body }),
 });
-const errorPage = (status: number, message: string): Answer => ({
+const refused = (status: number, code: number, message: string): Answer => ({
   status,
-  contentType: 'text/html; charset=utf-8',
-  body: ERROR_PAGE(message),
+  contentType: 'application/json; charset=utf-8',
+  body: JSON.stringify({ jsonrpc: '2.0', id: null, error: { code, message } }),
 });
+const parseError = refused(400, -32700, 'Parse error');
 const tooLarge = (length?: number): Answer => ({
   status: 413,
   contentType: 'application/json; charset=utf-8',
@@ -169,25 +168,25 @@ const ANSWERS: Record<string, Answer> = {
   'a quoted charset': echo({ a: 1 }),
   'an upper-case type': echo({ a: 1 }),
   'a byte order mark': echo({ a: 1 }),
-  'two byte order marks': errorPage(400, 'Bad Request'),
+  'two byte order marks': parseError,
   'whitespace before an array': echo([1, 2]),
   'an empty body': echo({}),
-  'only whitespace': errorPage(400, 'Bad Request'),
-  'a string literal': errorPage(400, 'Bad Request'),
-  'a number literal': errorPage(400, 'Bad Request'),
-  'a true literal': errorPage(400, 'Bad Request'),
-  'a bare word': errorPage(400, 'Bad Request'),
-  'a truncated object': errorPage(400, 'Bad Request'),
-  'an unquoted key': errorPage(400, 'Bad Request'),
-  'trailing garbage': errorPage(400, 'Bad Request'),
+  'only whitespace': parseError,
+  'a string literal': parseError,
+  'a number literal': parseError,
+  'a true literal': parseError,
+  'a bare word': parseError,
+  'a truncated object': parseError,
+  'an unquoted key': parseError,
+  'trailing garbage': parseError,
   'a __proto__ key': { ...echo({}), body: '{"body":{"__proto__":{"polluted":true}}}' },
   'invalid UTF-8 inside a string': echo({ a: '\ufffd\ufffd' }),
-  'a continuation byte first': errorPage(400, 'Bad Request'),
+  'a continuation byte first': parseError,
   'multibyte characters one byte per chunk': echo({ word: '\u00e9\u20ac\u{1f600}' }),
   'charset=utf-16le': echo({ word: 'caf\u00e9' }),
-  'charset=latin1': errorPage(415, 'Unsupported Media Type'),
-  'charset=utf8': errorPage(415, 'Unsupported Media Type'),
-  'charset=utf-9': errorPage(415, 'Unsupported Media Type'),
+  'charset=latin1': refused(415, -32600, 'unsupported charset "LATIN1"'),
+  'charset=utf8': refused(415, -32600, 'unsupported charset "UTF8"'),
+  'charset=utf-9': refused(415, -32600, 'unsupported charset "UTF-9"'),
   'a parameter other than charset': echo({ a: 1 }),
   'a +json suffix type': echo([1]),
   'a vendor +json type': echo('<undefined>'),
@@ -199,8 +198,8 @@ const ANSWERS: Record<string, Answer> = {
   gzip: echo({ a: 1 }),
   deflate: echo({ a: 1 }),
   brotli: echo({ a: 1 }),
-  'corrupt gzip': errorPage(400, 'Bad Request'),
-  'an unsupported encoding': errorPage(415, 'Unsupported Media Type'),
+  'corrupt gzip': refused(400, -32600, 'Bad Request'),
+  'an unsupported encoding': refused(415, -32600, 'unsupported content encoding "compress"'),
   'a body at the limit': echo({ a: 'x'.repeat(1016) }),
   'a body over the limit': tooLarge(1025),
   'a chunked body over the limit': tooLarge(),

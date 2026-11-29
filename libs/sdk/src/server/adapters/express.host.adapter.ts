@@ -12,8 +12,9 @@ import {
   type ServerResponse,
 } from '../../common';
 import type { SecurityHeadersOptions, SecurityOptions } from '../../common/types/options/http/interfaces';
-import { PayloadTooLargeError } from '../../errors/mcp.error';
+import { MCP_ERROR_CODES, PayloadTooLargeError } from '../../errors/mcp.error';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
+import { flowErrorToHttpOutput } from '../../transport/flow-error-output';
 import { resolveSecurityHeaders } from '../middleware/csp.middleware';
 import { createHostValidationMiddleware } from '../middleware/host-validation.middleware';
 import {
@@ -31,6 +32,7 @@ import {
   hasSocketFileMode,
   listenOwnerOnly,
 } from '../security/unix-socket-guard';
+import { writeHttpResponse } from '../server.validation';
 import { HostServerAdapter } from './base.host.adapter';
 import { keepBodyBytes, utf8JsonParser } from './utf8-json.parser';
 
@@ -42,6 +44,47 @@ const SERVER_DRAIN_MS = 5_000;
  * large HTML inputs before they reached MCP tool handlers (issue #410).
  */
 export const DEFAULT_EXPRESS_BODY_LIMIT = '4mb';
+
+/** How long the listener waits for a request's headers by default, as Node does. */
+export const DEFAULT_HEADERS_TIMEOUT_MS = 60_000;
+
+/** How long the listener waits for a whole request (headers and body) by default, as Node does. */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 300_000;
+
+/** What body-parser and http-errors raise for a request the client got wrong: a 4xx it may be told about. */
+interface ClientRequestError {
+  expose?: unknown;
+  status?: unknown;
+  type?: unknown;
+  message?: unknown;
+  limit?: number;
+  length?: number;
+}
+
+function isClientRequestError(error: unknown): error is ClientRequestError & { status: number } {
+  const { expose, status } = (error ?? {}) as ClientRequestError;
+  return expose === true && typeof status === 'number' && status >= 400 && status < 500;
+}
+
+function clientRequestJsonRpcError(error: ClientRequestError): { code: number; message: string } {
+  if (error.type === 'entity.too.large') return new PayloadTooLargeError(error.limit, error.length).toJsonRpcError();
+  if (error.type === 'entity.parse.failed') return { code: MCP_ERROR_CODES.PARSE_ERROR, message: 'Parse error' };
+  return { code: MCP_ERROR_CODES.INVALID_REQUEST, message: String(error.message) };
+}
+
+const INTERNAL_SERVER_ERROR = { kind: 'text', status: 500, body: 'Internal Server Error' } as const;
+
+/** Answer an error no handler answered, as JSON-RPC for a body the parsers refused, never with its stack. */
+function answerRequestError(error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (res.headersSent) return next(error);
+  if (isClientRequestError(error)) {
+    res.status(error.status).json({ jsonrpc: '2.0', id: null, error: clientRequestJsonRpcError(error) });
+    return;
+  }
+  const output = flowErrorToHttpOutput(error) ?? INTERNAL_SERVER_ERROR;
+  if ((output as { status: number }).status >= 500) console.error('[frontmcp] HTTP request failed:', error);
+  writeHttpResponse(res as unknown as ServerResponse, output).catch(() => res.destroy());
+}
 
 /**
  * Options for ExpressHostAdapter.
@@ -82,6 +125,19 @@ export interface ExpressHostAdapterOptions {
   urlencodedLimit?: number | string;
 
   /**
+   * Milliseconds the listener `start()` opens waits for a request's headers before it answers 408
+   * and closes the connection; `0` waits for ever. Defaults to 60 seconds.
+   */
+  headersTimeout?: number;
+
+  /**
+   * Milliseconds the listener `start()` opens waits for a whole request, headers and body, before
+   * it answers 408 and closes the connection; `0` waits for ever. A response that streams (SSE,
+   * Streamable HTTP) is not cut by it. Defaults to 300 seconds.
+   */
+  requestTimeout?: number;
+
+  /**
    * Supplemental listener metadata for the default DNS-rebinding allow-list.
    *
    * The address and port are NOT read from here — they come from the arguments
@@ -99,6 +155,8 @@ export class ExpressHostAdapter extends HostServerAdapter {
   private router = express.Router();
   private prepared = false;
   private httpServer?: http.Server;
+  private readonly headersTimeout: number;
+  private readonly requestTimeout: number;
   /** Active host-validation middleware, or undefined while nothing is enforced. */
   private hostValidation?: ReturnType<typeof createHostValidationMiddleware>;
   /** Builds the derived allow-list, once this process commits to listening. */
@@ -109,6 +167,8 @@ export class ExpressHostAdapter extends HostServerAdapter {
 
   constructor(options?: ExpressHostAdapterOptions) {
     super();
+    this.headersTimeout = options?.headersTimeout ?? DEFAULT_HEADERS_TIMEOUT_MS;
+    this.requestTimeout = options?.requestTimeout ?? DEFAULT_REQUEST_TIMEOUT_MS;
 
     // Never advertise the framework, and send the security headers on every
     // response — including 4xx/5xx from the middleware below (host validation,
@@ -172,25 +232,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
     this.app.use(express.urlencoded({ extended: true, limit: formLimit, type: isUrlencoded, verify: keepBodyBytes }));
     this.app.use(utf8JsonParser(jsonLimit));
     this.app.use(express.json({ limit: jsonLimit, type: isJson, verify: keepBodyBytes }));
-
-    // Translate body-parser's `entity.too.large` (raised when a request body
-    // exceeds the configured `limit`) into a structured JSON-RPC 413 response
-    // so MCP clients receive a parseable error envelope instead of Express's
-    // default HTML error page. The envelope shape is owned by `PayloadTooLargeError`
-    // so protocol error shape stays centralized in the SDK error layer.
-    this.app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
-      const e = err as { type?: string; limit?: number; length?: number } | undefined;
-      if (e?.type === 'entity.too.large') {
-        const payloadError = new PayloadTooLargeError(e.limit, e.length);
-        res.status(payloadError.statusCode).json({
-          jsonrpc: '2.0',
-          id: null,
-          error: payloadError.toJsonRpcError(),
-        });
-        return;
-      }
-      next(err);
-    });
+    // A body the parsers refuse is answered by `answerRequestError`, which `prepare()` adds after the routes.
 
     // When creating the HTTP(S) server that hosts /mcp:
     this.app.use((req, res, next) => {
@@ -319,15 +361,15 @@ export class ExpressHostAdapter extends HostServerAdapter {
   }
 
   registerMiddleware(entryPath: string, handler: ServerRequestHandler) {
-    this.router.use(entryPath, handler as any);
+    this.router.use(entryPath, this.enhancedHandler(handler));
   }
 
+  /** Hands the rejection of a handler's promise to the error handlers, as Express 5 does and Express 4 does not. */
   private enhancedHandler(handler: ServerRequestHandler) {
-    return (req: express.Request, res: express.Response, next: express.NextFunction) => {
-      // TODO: add request/response enhancements here if needed
-      const request = req as ServerRequest;
-      const response = res as ServerResponse;
-      return handler(request, response, next);
+    return (req: express.Request, res: express.Response, next: express.NextFunction): void => {
+      Promise.resolve(handler(req as ServerRequest, res as ServerResponse, next)).catch((error: unknown) =>
+        next(error || new Error('Rejected promise')),
+      );
     };
   }
 
@@ -340,6 +382,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
     if (this.prepared) return;
     this.prepared = true;
     this.app.use('/', this.router);
+    this.app.use(answerRequestError);
   }
 
   /**
@@ -355,8 +398,8 @@ export class ExpressHostAdapter extends HostServerAdapter {
     this.prepare();
     const server = http.createServer(this.app);
     this.httpServer = server;
-    server.requestTimeout = 0;
-    server.headersTimeout = 0;
+    server.requestTimeout = this.requestTimeout;
+    server.headersTimeout = this.headersTimeout;
     server.keepAliveTimeout = 75_000;
 
     if (typeof portOrSocketPath === 'string') {

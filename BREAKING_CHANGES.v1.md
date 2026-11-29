@@ -1400,3 +1400,26 @@ await callTool('cancel_job', { runId: workflowRunId }); // { runId, state: 'canc
 ```
 
 **Codemod available:** no
+
+## BC-065: 1.14: the Express host waits a bounded time for a request, and answers request errors as JSON
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The listener of the Express host waits at most 60 seconds for the headers of a request (`http.headersTimeout`) and 300 seconds for a whole request (`http.requestTimeout`), Node's own defaults, and then answers `408` and closes the connection; up to 1.13 it set both to `0` and waited for ever. They bound how long a request takes to arrive, not how long its response runs, so SSE and Streamable HTTP streams are not cut. A route that receives slow, large uploads raises `http.requestTimeout`, or sets it to `0` as before. A body the listener cannot read is answered with a JSON-RPC error and its status (`-32700` for a body that is not JSON, `-32600` for an unknown charset or content encoding or too many form fields) instead of Express's HTML error page, whatever `NODE_ENV` says. A route handler (`http.routes`, a channel webhook, a widget page, a health or metrics route) that throws or rejects is answered `500 Internal Server Error`, or with the status of an SDK public error, on Express 4 as on Express 5; on Express 4 its rejection used to go unhandled. Those routes answer `400` to an `Mcp-Session-Id` header that is not a valid session id, as the MCP endpoint does. An error middleware added to the app `getHandler()` returns now sees only the errors of a response that had already started.
+
+**Before:**
+
+```typescript
+@FrontMcp({ http: {} }) // headersTimeout and requestTimeout 0: a request may take for ever to arrive
+// POST / with the body '{"jsonrpc": ' -> 400, Express's HTML error page
+```
+
+**After:**
+
+```typescript
+@FrontMcp({ http: {} }) // headersTimeout 60_000, requestTimeout 300_000, then 408
+// POST / with the body '{"jsonrpc": ' -> 400 { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }
+@FrontMcp({ http: { requestTimeout: 0 } }) // waits for ever, as up to 1.13
+```
+
+**Codemod available:** no

@@ -57,6 +57,8 @@ Configure the HTTP server — port, CORS policy, unix sockets, entry path prefix
     },
     bodyLimit: '4mb', // default: '4mb' — body-parser-compatible string or bytes (number)
     urlencodedLimit: undefined, // default: falls back to bodyLimit
+    headersTimeout: 60_000, // default: 60 s to receive a request's headers; 0 waits for ever
+    requestTimeout: 300_000, // default: 300 s to receive a whole request; responses that stream are not cut
     routes: [
       // First-class custom HTTP routes (see "Custom HTTP Routes" below)
       {
@@ -323,6 +325,13 @@ response — never an Express HTML error page:
 }
 ```
 
+Any other body the listener cannot read is answered the same way, with its
+status and no stack trace, whatever `NODE_ENV` says: a body that is not JSON
+gets `400` with code `-32700` (`Parse error`), an unknown charset or content
+encoding `415`, a form with more than 1000 fields `413`, each with code
+`-32600`. Up to 1.13 these got Express's HTML error page, which outside
+production carried the stack.
+
 > **Security trade-off.** Body-parser buffers the full request body in memory
 > before parsing, so raising `bodyLimit` scales per-request memory with
 > concurrency. Deployments exposed to untrusted networks should set an
@@ -335,6 +344,28 @@ Custom `hostFactory` users build their own Express app and are **not
 affected** by `bodyLimit`/`urlencodedLimit` — those options are consumed only
 by the built-in `ExpressHostAdapter`. Custom-host deployments must configure
 their own body limits.
+
+## Request Timeouts
+
+The Express host waits a bounded time for each request to arrive, as a plain
+Node server does, and then answers `408 Request Timeout` and closes the
+connection. The bound covers receiving the request, not the response: an SSE or
+Streamable HTTP stream stays open as long as it needs.
+
+```typescript
+http: {
+  headersTimeout: 30_000, // the headers of a request
+  requestTimeout: 900_000, // a whole request, for a route that receives slow, large uploads
+}
+```
+
+| Option           | Type     | Default  | Notes                                                           |
+| ---------------- | -------- | -------- | --------------------------------------------------------------- |
+| `headersTimeout` | `number` | `60000`  | Milliseconds to receive the request's headers; `0` turns it off |
+| `requestTimeout` | `number` | `300000` | Milliseconds to receive headers and body; `0` turns it off      |
+
+Up to 1.13 both were `0`: the listener waited for ever. Like the body limits,
+they apply to the built-in `ExpressHostAdapter` only.
 
 A custom host extends `HostServerAdapter` (exported from `@frontmcp/sdk`) and
 implements `registerMiddleware`, `registerRoute`, `prepare`, `getHandler` and
@@ -393,6 +424,13 @@ from `@frontmcp/sdk`, and `ServerRequestHandler` types the handler directly.
 
 Routes share the configured **CORS policy, body limits, and security
 middleware** with the MCP endpoint — they ride the same Express app.
+
+A handler that throws or returns a rejected promise is answered `500 Internal
+Server Error` (an SDK public error, such as `InvalidInputError`, with its own
+status and message), with nothing of the error in the body, and the error is
+logged; on Express 4 and 5 alike. A request whose `Mcp-Session-Id` header is
+not a valid session id gets `400` before the handler runs, as the MCP endpoint
+answers it. The same holds for channel webhooks and widget pages.
 
 Besides the parsed `req.body`, a handler gets `req.bodyBytes`: the bytes of a
 JSON or form body as received (a `Uint8Array`), for a digest or a signature
@@ -705,6 +743,7 @@ curl --unix-socket /tmp/my-mcp-server.sock http://localhost/
 | Routes return 404 after setting `entryPath`                                | Client is still requesting the root path without the prefix                                                                                                                      | Update client base URL to include the entry path (e.g., `http://localhost:3000/api/mcp`)                 |
 | Server binds but external clients cannot connect                           | The default bind address is `127.0.0.1`, which a published container port cannot reach                                                                                           | Set `FRONTMCP_BIND_ADDRESS=all` in the container (or `http.security.bindAddress: 'all'` in the config)   |
 | `413 Payload Too Large` with JSON-RPC envelope                             | Request body exceeded `bodyLimit` (default `'4mb'`)                                                                                                                              | Raise `http.bodyLimit` to fit the payload, or move large blobs to a separate upload endpoint             |
+| `408 Request Timeout` on a slow upload                                     | The request took longer than `requestTimeout` (default 300 s) to arrive                                                                                                          | Raise `http.requestTimeout` for that deployment, or `0` to wait for ever                                 |
 | Server throws at startup mentioning a "reserved" path                      | A custom `http.routes` path collides with the MCP entry path, `/oauth/*`, `/.well-known/*`, `/health`, or `/metrics`                                                             | Rename the custom route to a non-reserved path                                                           |
 | Custom route returns JSON when HTML/bytes expected                         | The Express adapter defaults responses to `application/json`                                                                                                                     | Set `res.setHeader('Content-Type', ...)` (or `res.type(...)`) in the handler before sending the body     |
 | `@FrontMcp invalid metadata for "http"` at startup naming `forwardHeaders` | A `forwardHeaders` name or glob matches `authorization`, `cookie`, `proxy-*`, a hop-by-hop header, `content-length` or a client-address header (`x-*` matches `x-forwarded-for`) | Name the application headers to keep (`x-acme-*`); read the caller's identity from `this.auth`           |

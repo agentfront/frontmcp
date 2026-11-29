@@ -74,6 +74,8 @@ export class FrontMcpServerInstance extends FrontMcpServer {
         ...(this.config.securityHeaders ? { securityHeaders: this.config.securityHeaders } : {}),
         ...(this.config.bodyLimit !== undefined ? { bodyLimit: this.config.bodyLimit } : {}),
         ...(this.config.urlencodedLimit !== undefined ? { urlencodedLimit: this.config.urlencodedLimit } : {}),
+        ...(this.config.headersTimeout !== undefined ? { headersTimeout: this.config.headersTimeout } : {}),
+        ...(this.config.requestTimeout !== undefined ? { requestTimeout: this.config.requestTimeout } : {}),
       });
     }
   }
