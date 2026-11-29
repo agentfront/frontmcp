@@ -227,11 +227,12 @@ app) serve one path, the first scope's serves it on every adapter.
 ## People Auth (`'loopback-token'`)
 
 1. **At startup** the server prints, once, to stderr: `[frontmcp] people sign-in token: <token>`, while stderr is a
-   terminal. Where stderr goes to a log, a container's output or the pipe of the MCP client that started the server,
-   the token is not printed (since 1.14; up to 1.13 it was printed whatever stderr was), since that reader would hold it:
-   the server logs `The people sign-in token is not printed, since stderr is not a terminal` instead, and tools make
-   the codes (step 2). `startupToken: 'stderr'` prints it anyway, `'off'` never. Nothing logs it again, and nothing can
-   read it back.
+   terminal. Where stderr goes to a log, a container's output without a terminal or the pipe of the MCP client that
+   started the server, the token is not printed (since 1.14; up to 1.13 it was printed whatever stderr was), since
+   that reader would hold it: the server logs `The people sign-in token is not printed, since stderr is not a terminal`
+   instead, and tools make the codes (step 2). The check is whether stderr is a terminal, so a container given one
+   (`docker run -t`) prints the token, and its logs keep it: set `startupToken: 'off'` wherever the output is kept.
+   `startupToken: 'stderr'` prints it anyway, `'off'` never. Nothing logs it again, and nothing can read it back.
 2. **A one-time code.** A CLI or another local process trades the token for a code:
    `POST /_frontmcp/people/code` with `Authorization: Bearer <token>` answers
    `{ "code", "expiresAt", "loginPath": "/_frontmcp/people/login?code=…" }`. A tool in the server needs no token:
