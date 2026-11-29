@@ -93,6 +93,24 @@ describe('CacheMemoryProvider limits', () => {
     expect(store.getStats().bytes).toBe(1 + 2 + 3 + 4);
   });
 
+  it('counts an unpaired surrogate as three bytes, and the character after it on its own', async () => {
+    const store = storeWith({ maxBytes: 6 });
+    await store.setValue('k', '\ud800€');
+
+    expect(await store.exists('k')).toBe(false);
+    await store.setValue('k', '\ud800a');
+    expect(store.getStats().bytes).toBe(1 + 3 + 1);
+  });
+
+  it('keeps nothing for a value with no JSON form, and drops the entry it would replace', async () => {
+    const store = storeWith();
+    await store.setValue('k', 'earlier');
+
+    await expect(store.setValue('k', undefined)).resolves.toBeUndefined();
+    expect(await store.getValue('k')).toBeUndefined();
+    expect(store.getStats()).toMatchObject({ entries: 0, bytes: 0 });
+  });
+
   it('does not store a single entry larger than maxBytes, and drops the one it would replace', async () => {
     const store = storeWith({ maxBytes: 16 });
     await store.setValue('big', 'small');

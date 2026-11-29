@@ -55,11 +55,18 @@ class LookupRateTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'refresh_rates', description: 'Returns nothing', inputSchema: {}, cache: true })
+class RefreshRatesTool extends ToolContext {
+  async execute(): Promise<void> {
+    executions += 1;
+  }
+}
+
 @App({
   id: 'rates',
   name: 'Rates',
   plugins: [CachePlugin.init({ type: 'memory' })],
-  tools: [FetchRatesTool, LookupRateTool],
+  tools: [FetchRatesTool, LookupRateTool, RefreshRatesTool],
 })
 class RatesApp {}
 
@@ -100,6 +107,12 @@ describe('CachePlugin — error results (#678)', () => {
     expect(executions).toBe(2);
     expect(hit._meta?.['cache']).toBe('hit');
     expect(hit.content).toEqual([{ type: 'text', text: 'EUR 1.08' }]);
+  });
+
+  it('answers a cached tool that returns nothing as the SDK answers any such tool, and writes nothing', async () => {
+    await expect(server.callTool('refresh_rates', {}, caller)).rejects.toThrow('Flow exited without producing output');
+    await expect(server.callTool('refresh_rates', {}, caller)).rejects.toThrow('Flow exited without producing output');
+    expect(executions).toBe(2);
   });
 
   it('caches a result with isError: false', async () => {
