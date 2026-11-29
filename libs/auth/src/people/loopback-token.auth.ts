@@ -110,6 +110,10 @@ export class LoopbackTokenAuth {
   private readonly writes = new Set<Promise<void>>();
   /** By store key, the signed-out sessions whose removal from the store has not succeeded yet. */
   private readonly revoked = new Map<string, Revocation>();
+  /** Sign-outs past the bound whose one removal is on its way to the store: refused until it settles. */
+  private readonly removingUnkept = new Set<string>();
+  /** When a sign-out past the bound last failed to reach the store: older sessions of other processes are refused. */
+  private unkeptSignOutAt?: number;
 
   constructor(
     readonly options: PeopleAuthOptions,
@@ -198,6 +202,7 @@ export class LoopbackTokenAuth {
       this.removeKept(key);
       return undefined;
     }
+    if (this.removingUnkept.has(key)) return undefined;
     // The session this process made counts only while it still has it: not signed out or expired during the read.
     const stillKnown = () => known !== undefined && known.expiresAt > Date.now() && this.sessions.includes(known);
     let raw: string | null;
@@ -207,10 +212,10 @@ export class LoopbackTokenAuth {
       this.report('a kept people session could not be read', error);
       return known && stillKnown() ? toSession(known) : undefined;
     }
-    if (this.isRevoked(key)) return undefined;
+    if (this.isRevoked(key) || this.removingUnkept.has(key)) return undefined;
     const session = keptSession(raw);
     const signedIn = session !== undefined && session.expiresAt > Date.now();
-    if (!known) return signedIn ? session : undefined;
+    if (!known) return signedIn && !this.mayBeUnkeptSignOut(session) ? session : undefined;
     if (signedIn && stillKnown()) return toSession(known);
     // Signed out, here or by another process on the store, or expired.
     this.sessions = this.sessions.filter((stored) => stored !== known);
@@ -221,7 +226,7 @@ export class LoopbackTokenAuth {
    * Signs the person out. With a store, the session is removed from it too, and refused here until that succeeds: a
    * removal that fails is tried again when the cookie comes back and at the next {@link flush}, until the session
    * would have expired. Of sessions another process made, the first 1000 pending are kept so; one more gets a single
-   * removal.
+   * removal, and should it fail, every session another process made before it is refused here until it expires.
    */
   endSession(presented: string | undefined): void {
     if (!presented) return;
@@ -233,7 +238,7 @@ export class LoopbackTokenAuth {
     const key = sessionKey(sha256(presented));
     if (!this.revoked.has(key)) {
       if (!known && this.otherProcessRevocations() >= MAX_OTHER_PROCESS_REVOCATIONS) {
-        this.track(store.delete(key), 'a kept people session could not be removed');
+        this.removeUnkept(key);
         return;
       }
       // A session from the store has an unknown expiry, which is at most a full session TTL away.
@@ -296,6 +301,28 @@ export class LoopbackTokenAuth {
     if (revocation.expiresAt > Date.now()) return true;
     this.revoked.delete(key);
     return false;
+  }
+
+  /** One removal of a sign-out past the bound, refused while on its way; a failed one refuses what it may miss. */
+  private removeUnkept(key: string): void {
+    const store = this.persistence?.store;
+    if (!store) return;
+    this.removingUnkept.add(key);
+    const removal = store.delete(key).then(
+      () => void this.removingUnkept.delete(key),
+      (error: unknown) => {
+        this.removingUnkept.delete(key);
+        this.unkeptSignOutAt = Date.now();
+        throw error;
+      },
+    );
+    this.track(removal, 'a kept people session could not be removed, so this process refuses the sessions made before');
+  }
+
+  /** Whether a session another process made may be one whose sign-out past the bound did not reach the store. */
+  private mayBeUnkeptSignOut(session: PeopleSession): boolean {
+    const unkeptAt = this.unkeptSignOutAt;
+    return unkeptAt !== undefined && session.expiresAt - this.options.sessionTtlMs <= unkeptAt;
   }
 
   private otherProcessRevocations(): number {
