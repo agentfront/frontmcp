@@ -1,4 +1,4 @@
-import { authInfoFromAuthorization, sessionIdPresentedBy } from '../auth-info.utils';
+import { authInfoFromAuthorization, sessionAuthInfoFromAuthorization, sessionIdPresentedBy } from '../auth-info.utils';
 
 describe('authInfoFromAuthorization', () => {
   const user = {
@@ -61,7 +61,6 @@ describe('authInfoFromAuthorization', () => {
       kind: 'machine',
       sub: 'sync-client',
       clientId: 'sync-client',
-      authTime: 1_800_000_000,
     });
   });
 
@@ -87,5 +86,35 @@ describe('sessionIdPresentedBy', () => {
       sessionIdPresentedBy({ headers: { 'mcp-session-id': '' }, query: {} }),
       sessionIdPresentedBy({ headers: { 'mcp-session-id': ['a', 'b'] } }),
     ]).toEqual([undefined, undefined, undefined]);
+  });
+});
+
+describe('sessionAuthInfoFromAuthorization', () => {
+  const user = { iss: 'https://auth.example.com', sub: 'f81d4fae', scope: 'tickets:read' };
+  const principal = { kind: 'machine' as const, sub: 'f81d4fae', clientId: 'sync-service' };
+  const session = { id: 'session-1', payload: { protocol: 'streamable-http' as const } };
+
+  it('is the projection every other entry point sees, served in the given session', () => {
+    const authorization = { token: 't', user, principal, session: { id: 'session-1' } };
+
+    const authInfo = sessionAuthInfoFromAuthorization(authorization, session, 'session-1');
+
+    expect(authInfo).toEqual({
+      ...authInfoFromAuthorization(authorization, 'session-1'),
+      clientId: 'f81d4fae',
+      sessionId: 'session-1',
+      sessionIdPayload: session.payload,
+    });
+    expect(authInfo.extra.principal).toBe(principal);
+  });
+
+  it('copies the scopes and claims the authorization carries, so the result cannot change them', () => {
+    const authorization = { token: 't', user, scopes: ['read'], claims: { roles: ['viewer'] } };
+
+    const authInfo = sessionAuthInfoFromAuthorization(authorization, session);
+    authInfo.scopes.push('admin');
+    (authInfo.claims as { roles: string[] }).roles.push('admin');
+
+    expect([authorization.scopes, authorization.claims.roles]).toEqual([['read'], ['viewer']]);
   });
 });

@@ -1,6 +1,6 @@
 import { detectPrincipal, scopesFromClaims, type AuthPrincipal } from '@frontmcp/auth';
 
-import type { Authorization } from '../types/auth/session.types';
+import type { Authorization, SessionIdPayload } from '../types/auth/session.types';
 
 /**
  * The MCP `AuthInfo` shape every entry point hands to handlers and tools for a
@@ -84,5 +84,41 @@ export function authInfoFromAuthorization(
       principalIssuer,
       principal: principal ?? detectPrincipal(user ?? {}),
     },
+  };
+}
+
+/** The `AuthInfo` of a request a session serves: the verified caller, and the session it is served in. */
+export interface SessionAuthInfo<Payload = SessionIdPayload> extends AuthorizationAuthInfo {
+  clientId: string;
+  sessionId: string;
+  sessionIdPayload: Payload;
+  claims?: Record<string, unknown>;
+}
+
+/**
+ * Project a verified authorization to the `AuthInfo` of a request a session serves (streamable HTTP, legacy SSE, the
+ * stateless transport, a widget's tool call): the caller {@link authInfoFromAuthorization} projects for every other
+ * entry point, principal included, with the session's id and payload. Scopes and claims the authorization itself
+ * carries are copied, so code that gets the result cannot change the authorization.
+ *
+ * @param authorization - The authorization the auth stage verified
+ * @param session - The session the request is served in
+ * @param presentedSessionId - The session id the request presented (see {@link sessionIdPresentedBy})
+ * @returns The request's auth info
+ */
+export function sessionAuthInfoFromAuthorization<Payload = SessionIdPayload>(
+  authorization: Authorization & { scopes?: unknown; claims?: Record<string, unknown> },
+  session: { id: string; payload: Payload },
+  presentedSessionId?: string,
+): SessionAuthInfo<Payload> {
+  const { scopes, claims } = authorization;
+  const projected = authInfoFromAuthorization(authorization, presentedSessionId);
+  return {
+    ...projected,
+    clientId: projected.clientId ?? '',
+    sessionId: session.id,
+    sessionIdPayload: session.payload,
+    scopes: Array.isArray(scopes) ? [...scopes] : projected.scopes,
+    ...(claims ? { claims: structuredClone(claims) } : {}),
   };
 }

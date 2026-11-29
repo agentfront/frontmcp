@@ -16,11 +16,15 @@
  * 3. Every request keeps its caller on the session, without the token: what is
  *    pushed to the session later (an event with `channel`) is checked against
  *    the caller of its latest request, and not sent once its credentials expired.
+ *
+ * 4. The AuthInfo is the projection every other entry point sees: the principal
+ *    session verification resolved, its issuer, and the token's own scopes.
  */
 import 'reflect-metadata';
 
 import { ServerRequestTokens } from '../../../common';
 import { UnauthorizedError } from '../../../errors';
+import { STATELESS_SESSION_ID } from '../../transport.types';
 import { LocalTransportAdapter } from '../transport.local.adapter';
 
 /**
@@ -98,6 +102,47 @@ describe('LocalTransportAdapter.ensureAuthInfo — missing session → 401 (#471
     expect(authInfo.sessionId).toBe('live-session-id');
     expect(authInfo.token).toBe('verified-token');
     expect(authInfo.transport).toBe(transport);
+  });
+});
+
+describe('LocalTransportAdapter.ensureAuthInfo — one projection of the verified caller', () => {
+  it('carries the principal and the principal issuer session verification resolved', () => {
+    const adapter = makeAdapter();
+    const principal = { kind: 'machine', sub: 'f81d4fae', clientId: 'sync-service' };
+    const req = makeReq(liveSession, { principal, principalIssuer: 'https://tenant-b.example.com' });
+
+    const authInfo = adapter.ensureAuthInfo(req, {});
+
+    expect(authInfo.extra).toMatchObject({ principal, principalIssuer: 'https://tenant-b.example.com' });
+  });
+
+  it("takes the scopes from the token's claims when the authorization carries none", () => {
+    const adapter = makeAdapter();
+    const authInfo = adapter.ensureAuthInfo(
+      makeReq(liveSession, { user: { sub: 'user-123', scope: 'read write' } }),
+      {},
+    );
+
+    expect(authInfo.scopes).toEqual(['read', 'write']);
+  });
+
+  it('records the session as verified only when the request presented it', () => {
+    const adapter = makeAdapter();
+    const presented = { ...makeReq(liveSession), headers: { 'mcp-session-id': 'live-session-id' } };
+
+    expect(adapter.ensureAuthInfo(presented, {}).extra.sessionId).toBe('live-session-id');
+    expect(adapter.ensureAuthInfo(makeReq(liveSession), {}).extra.sessionId).toBeUndefined();
+  });
+
+  it('serves a verified token on the stateless transport, which has no session of its own', () => {
+    const adapter = makeAdapter();
+    adapter.key = { sessionId: STATELESS_SESSION_ID };
+
+    const authInfo = adapter.ensureAuthInfo(makeReq(undefined), {});
+
+    expect(authInfo.sessionId).toBe(STATELESS_SESSION_ID);
+    expect(authInfo.sessionIdPayload).toEqual({ protocol: 'stateless-http' });
+    expect(authInfo.extra.sessionId).toBeUndefined();
   });
 });
 

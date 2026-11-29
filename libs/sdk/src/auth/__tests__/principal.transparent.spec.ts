@@ -2,9 +2,12 @@
  * Who a verified token speaks for (#1363): `this.auth.principal` tells a person from a machine (a client acting for
  * itself), the claims `auth_time`, `azp` and `client_id` are typed on the request's user, the auth options'
  * `principal` resolver decides where the provider marks machines another way, and an authorities rule can allow
- * people only through `user.principal`.
+ * people only through `user.principal`, on every transport.
  */
 import 'reflect-metadata';
+
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
@@ -14,12 +17,13 @@ import {
   type TestFetchServer,
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
-import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
   async execute() {
-    return { principal: this.auth.principal };
+    return { principal: this.auth.principal, mode: this.auth.mode };
   }
 }
 
@@ -50,22 +54,34 @@ afterAll(async () => {
   await disposeServers(servers);
 });
 
-async function serverWith(extra: Record<string, unknown> = {}): Promise<TestFetchServer> {
+const authoritiesConfig = { profiles: { people: { attributes: { match: { 'user.principal': 'person' } } } } };
+
+function transparentAuth(extra: Record<string, unknown> = {}): NonNullable<FrontMcpConfigInput['auth']> {
+  return {
+    mode: 'transparent',
+    provider: IDP,
+    expectedAudience: ORIGIN,
+    providerConfig: { jwks: { keys: [jwk] } },
+    ...extra,
+  } as NonNullable<FrontMcpConfigInput['auth']>;
+}
+
+async function serverWith(
+  extra: Record<string, unknown> = {},
+  auth = transparentAuth(extra),
+): Promise<TestFetchServer> {
   const server = await createTestFetchServer({
     info: { name: 'desk', version: '1.0.0' },
     apps: [DeskApp],
-    auth: {
-      mode: 'transparent',
-      provider: IDP,
-      expectedAudience: ORIGIN,
-      providerConfig: { jwks: { keys: [jwk] } },
-      ...extra,
-    } as NonNullable<FrontMcpConfigInput['auth']>,
-    authorities: { profiles: { people: { attributes: { match: { 'user.principal': 'person' } } } } },
+    auth,
+    authorities: authoritiesConfig,
   });
   servers.push(server);
   return server;
 }
+
+const serviceAccountResolver = (claims: Readonly<Record<string, unknown>>) =>
+  String(claims['preferred_username']).startsWith('service-account-') ? { kind: 'machine' as const } : undefined;
 
 function idpToken(claims: Record<string, unknown>): Promise<string> {
   return new SignJWT(claims)
@@ -98,6 +114,7 @@ describe('the principal of a verified token', () => {
 
     expect(result?.structuredContent).toEqual({
       principal: { kind: 'person', sub: 'user-42', clientId: 'desk-app', authTime: 1_799_999_000 },
+      mode: 'authenticated',
     });
   });
 
@@ -107,15 +124,17 @@ describe('the principal of a verified token', () => {
 
     const { result } = await call(server, 'whoami', token);
 
-    expect(result?.structuredContent).toEqual({
-      principal: {
-        kind: 'machine',
-        sub: 'sync@clients',
-        clientId: 'sync',
-        authTime: 1_800_000_000,
-        grantType: 'client_credentials',
-      },
+    expect(result?.structuredContent).toMatchObject({
+      principal: { kind: 'machine', sub: 'sync@clients', clientId: 'sync', grantType: 'client_credentials' },
     });
+  });
+
+  it('reports when the person signed in only from auth_time, never from when the token was issued', async () => {
+    const server = await serverWith();
+
+    const { result } = await call(server, 'whoami', await idpToken({ sub: 'user-42' }));
+
+    expect(result?.structuredContent).toEqual({ principal: { kind: 'person', sub: 'user-42' }, mode: 'authenticated' });
   });
 
   it("follows the auth options' principal resolver, given the claims and the detected principal", async () => {
@@ -123,31 +142,70 @@ describe('the principal of a verified token', () => {
     const server = await serverWith({
       principal: (claims: Readonly<Record<string, unknown>>, detected: unknown) => {
         seen.push(detected);
-        return String(claims['preferred_username']).startsWith('service-account-') ? { kind: 'machine' } : undefined;
+        return serviceAccountResolver(claims);
       },
     });
     const serviceAccount = await idpToken({ sub: 'f81d4fae', azp: 'sync', preferred_username: 'service-account-sync' });
 
     const { result } = await call(server, 'whoami', serviceAccount);
 
-    expect(result?.structuredContent).toEqual({
-      principal: { kind: 'machine', sub: 'f81d4fae', clientId: 'sync', authTime: 1_800_000_000 },
+    expect(result?.structuredContent).toMatchObject({
+      principal: { kind: 'machine', sub: 'f81d4fae', clientId: 'sync' },
     });
-    expect(seen).toEqual([{ kind: 'person', sub: 'f81d4fae', clientId: 'sync', authTime: 1_800_000_000 }]);
+    expect(seen).toEqual([{ kind: 'person', sub: 'f81d4fae', clientId: 'sync' }]);
   });
 
-  it('serves the detected principal when the resolver throws', async () => {
-    const server = await serverWith({
-      principal: () => {
+  it.each([
+    [
+      'throws',
+      () => {
         throw new Error('directory unreachable');
       },
-    });
+    ],
+    ['rejects', async () => Promise.reject(new Error('directory unreachable'))],
+    ['answers a bare kind', () => 'machine'],
+    ['answers a kind FrontMCP does not know', () => ({ kind: 'service' })],
+  ])(
+    'serves the caller as anonymous when the resolver %s, so a rule for people refuses it',
+    async (_label, principal) => {
+      const server = await serverWith({ principal });
+      const token = await idpToken({ sub: 'user-42' });
 
-    const { result } = await call(server, 'whoami', await idpToken({ sub: 'user-42' }));
+      const whoami = await call(server, 'whoami', token);
+      const peopleOnly = await call(server, 'people_only', token);
 
-    expect(result?.structuredContent).toEqual({
-      principal: { kind: 'person', sub: 'user-42', authTime: 1_800_000_000 },
-    });
+      expect(whoami.result?.structuredContent).toEqual({
+        principal: { kind: 'anonymous', sub: 'user-42' },
+        mode: 'authenticated',
+      });
+      expect(JSON.stringify(peopleOnly)).toContain("'user.principal' expected 'person' but got 'anonymous'");
+    },
+  );
+
+  it('follows a resolver that calls a signed-in caller anonymous', async () => {
+    const server = await serverWith({ principal: () => ({ kind: 'anonymous' }) });
+
+    const { result } = await call(server, 'whoami', await idpToken({ sub: 'guest-7', azp: 'desk-app' }));
+
+    expect(result?.structuredContent).toMatchObject({ principal: { kind: 'anonymous', sub: 'guest-7' } });
+  });
+
+  it('names a static key caller a machine', async () => {
+    const server = await serverWith({}, { mode: 'static', tokens: ['sk-desk-static-key-0001'] } as never);
+
+    const whoami = await call(server, 'whoami', 'sk-desk-static-key-0001');
+    const peopleOnly = await call(server, 'people_only', 'sk-desk-static-key-0001');
+
+    expect(whoami.result?.structuredContent).toMatchObject({ principal: { kind: 'machine' }, mode: 'authenticated' });
+    expect(JSON.stringify(peopleOnly)).toContain("'user.principal' expected 'person' but got 'machine'");
+  });
+
+  it('reads the mode of an anonymous caller as public', async () => {
+    const server = await serverWith({}, { mode: 'public' } as never);
+
+    const { result } = await call(server, 'whoami', '');
+
+    expect(result?.structuredContent).toMatchObject({ principal: { kind: 'anonymous' }, mode: 'public' });
   });
 
   it("lets an authorities profile allow people only, with match: { 'user.principal': 'person' }", async () => {
@@ -162,5 +220,73 @@ describe('the principal of a verified token', () => {
 
   it('refuses a principal option that is not a function', async () => {
     await expect(serverWith({ principal: 'machine' })).rejects.toThrow('auth.principal must be a function');
+  });
+});
+
+describe('the principal on the session transports of the Node server', () => {
+  let node: http.Server;
+  let base: string;
+
+  beforeAll(async () => {
+    const handler = await FrontMcpInstance.createHandler({
+      info: { name: 'desk-node', version: '1.0.0' },
+      logging: { level: LogLevel.Off },
+      apps: [DeskApp],
+      auth: transparentAuth({ principal: serviceAccountResolver }),
+      authorities: authoritiesConfig,
+    });
+    node = http.createServer(handler as http.RequestListener);
+    await new Promise<void>((resolve) => node.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${(node.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => {
+      node.close(() => resolve());
+      node.closeAllConnections();
+    });
+  });
+
+  /** The answers of a streamable HTTP session (2025-06-18) to each request, as JSON-RPC messages. */
+  async function streamableSession(token: string, calls: string[]): Promise<Array<Record<string, unknown>>> {
+    let sessionId = '';
+    const answers: Array<Record<string, unknown>> = [];
+    const requests = [
+      {
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } },
+      },
+      ...calls.map((name) => ({ method: 'tools/call', params: { name, arguments: {} } })),
+    ];
+    for (const [id, request] of requests.entries()) {
+      const response = await fetch(`${base}/`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2025-06-18',
+          authorization: `Bearer ${token}`,
+          ...(sessionId ? { 'mcp-session-id': sessionId } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id, ...request }),
+      });
+      sessionId ||= response.headers.get('mcp-session-id') ?? '';
+      const text = await response.text();
+      const data = text.trimStart().startsWith('{') ? text : text.split('\n').find((line) => line.startsWith('data:'));
+      answers.push(JSON.parse(data?.replace(/^data:/, '') ?? '{}'));
+    }
+    return answers.slice(1);
+  }
+
+  it('follows the resolver in a streamable HTTP session, as under MCP 2026-07-28', async () => {
+    const machine = await idpToken({ sub: 'f81d4fae', azp: 'sync', preferred_username: 'service-account-sync' });
+    const person = await idpToken({ sub: 'user-42', azp: 'desk-app' });
+
+    const [machineWhoami, machinePeopleOnly] = await streamableSession(machine, ['whoami', 'people_only']);
+    const [personPeopleOnly] = await streamableSession(person, ['people_only']);
+
+    expect(machineWhoami['result']).toMatchObject({ structuredContent: { principal: { kind: 'machine' } } });
+    expect(JSON.stringify(machinePeopleOnly)).toContain("'user.principal' expected 'person' but got 'machine'");
+    expect(personPeopleOnly['result']).toMatchObject({ structuredContent: { ran: true } });
   });
 });

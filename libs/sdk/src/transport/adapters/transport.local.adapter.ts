@@ -10,7 +10,13 @@ import {
 import { type SSEServerTransport } from '#sse-transport';
 
 import { channelCapabilitiesOf } from '../../channel/channel.utils';
-import { ServerRequestTokens, type FrontMcpLogger, type ServerResponse } from '../../common';
+import {
+  ServerRequestTokens,
+  sessionAuthInfoFromAuthorization,
+  sessionIdPresentedBy,
+  type FrontMcpLogger,
+  type ServerResponse,
+} from '../../common';
 import {
   type ElicitationStore,
   type ElicitOptions,
@@ -26,7 +32,7 @@ import { composeCallerInstructions } from '../../skill/skill-instructions.helper
 import { computeTaskCapabilities } from '../../task/task-scope.helper';
 import { createMcpHandlers, registerMcpHandler } from '../mcp-handlers';
 import { createMcpServer } from '../mcp-server.factory';
-import { type TransportKey, type TransportType } from '../transport.types';
+import { STATELESS_SESSION_ID, type TransportKey, type TransportType } from '../transport.types';
 import { type RecreateableSSEServerTransport } from './sse-transport';
 import { type RecreateableStreamableHTTPServerTransport } from './streamable-http-transport';
 
@@ -326,7 +332,11 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
   }
 
   protected ensureAuthInfo(req: AuthenticatedServerRequest, transport: LocalTransportAdapter<T>) {
-    const { token, user, session, scopes, claims } = req[ServerRequestTokens.auth];
+    const authorization = req[ServerRequestTokens.auth];
+    // The stateless transport serves a verified token without a session of its own
+    const statelessSession = { id: STATELESS_SESSION_ID, payload: { protocol: 'stateless-http' as const } };
+    const session =
+      authorization.session ?? (this.key.sessionId === STATELESS_SESSION_ID ? statelessSession : undefined);
 
     // Session must always exist at this point — created in session.verify (public mode)
     // or synced from flow state in onInitialize (reconnect). A missing session here
@@ -369,28 +379,18 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
       }
     }
 
-    const verifiedScopes: string[] = Array.isArray(scopes) ? scopes : [];
+    // The caller every other entry point sees (principal included), served in this transport's session
     const authInfo: SdkAuthInfo = {
-      token,
-      user,
-      sessionId,
-      sessionIdPayload: sessionPayload,
-      // Carry the scopes and claims the verified Authorization actually holds.
-      // These used to be dropped (`scopes: []`, no claims), which left every
-      // scope- or claim-based check downstream inert.
-      //
-      // Both are COPIED, not aliased. Tool code receives this object, and a
-      // nested mutation (`authInfo.claims.roles.push('admin')`) on a shared
-      // reference would rewrite the request's own verified authorization — which
-      // the job/workflow permission guard then reads.
-      scopes: [...verifiedScopes],
-      ...(claims ? { claims: structuredClone(claims) } : {}),
-      clientId: user.sub ?? '',
+      ...sessionAuthInfoFromAuthorization(
+        authorization,
+        { id: sessionId, payload: sessionPayload },
+        sessionIdPresentedBy(req),
+      ),
       transport,
     };
     req.auth = authInfo;
     // Pushes to the session are checked against this caller: the verified scopes and claims, never the token
-    const verifiedCaller = sessionCallerOf({ clientId: authInfo.clientId, scopes: verifiedScopes, user, claims });
+    const verifiedCaller = sessionCallerOf({ ...authInfo, scopes: [...authInfo.scopes], claims: authorization.claims });
     this.scope.notifications.setCaller(this.key.sessionId, verifiedCaller);
     return req.auth;
   }

@@ -131,7 +131,7 @@ authorities: {
 }
 ```
 
-`user.principal` is `'person'`, `'machine'` (a client acting for itself, such as a client-credentials token) or `'anonymous'`, as the request's auth decided it (see `frontmcp-config` → `configure-auth-modes`, Person or machine). A tool for people only:
+`user.principal` is `'person'`, `'machine'` (a client acting for itself, such as a client-credentials token) or `'anonymous'`, as the request's auth decided it on every transport, `'anonymous'` when the auth options' `principal` resolver fails (see `frontmcp-config` → `configure-auth-modes`, Person or machine). A tool for people only:
 
 ```typescript
 authorities: { attributes: { match: { 'user.principal': 'person' } } }

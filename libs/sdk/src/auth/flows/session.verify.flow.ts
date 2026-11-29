@@ -221,6 +221,9 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
   private createAnonymousSession(options: AnonymousSessionOptions): void {
     const { authMode, subject, sessionIdHeader, sessionTtlSeconds } = options;
     this.logger.verbose('createAnonymousSession', { authMode, hasExistingSession: !!sessionIdHeader });
+    // A static key names a client, never a person who signed in
+    const sessionPrincipal = (user: Record<string, unknown>): AuthPrincipal =>
+      authMode === 'static' ? { ...detectPrincipal(user), kind: 'machine' } : detectPrincipal(user);
 
     // A sessionless request (MCP 2026-07-28) has no session to resume or to start: the caller is
     // identified for this request only, and nothing is encrypted for it (#629).
@@ -228,7 +231,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       const user = anonymousCallerClaims(options, randomUUID());
       this.respond({
         kind: 'authorized',
-        authorization: { token: '', user, principal: detectPrincipal(user) },
+        authorization: { token: '', user, principal: sessionPrincipal(user) },
       });
       return;
     }
@@ -289,7 +292,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
           authorization: {
             token: '',
             user,
-            principal: detectPrincipal(user),
+            principal: sessionPrincipal(user),
             session: { id: sessionIdHeader, payload: existingPayload },
           },
         });
@@ -332,7 +335,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       authorization: {
         token: '',
         user,
-        principal: detectPrincipal(user),
+        principal: sessionPrincipal(user),
         session: { id: sessionId, payload },
       },
     });
@@ -746,20 +749,20 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * A verified token names its caller (RFC 9068 §2.2 requires `sub`; a client-credentials token may
-   * name the client in `client_id` or `azp`). One with none of them is refused rather than served as
-   * an anonymous caller.
+   * A verified token names its caller (RFC 9068 §2.2 requires `sub`; a client's own token may name the
+   * client in `client_id` or `azp` instead). One that names no one, or a person's token without `sub`,
+   * is refused rather than served as an anonymous caller or as its client.
    */
   @Stage('deriveUser')
   async deriveUser() {
     const user = deriveTypedUser(this.state.required.jwtPayload ?? {});
     if (!user.sub) {
-      this.logger.warn('deriveUser: verified token has no sub, client_id or azp claim, returning 401');
+      this.logger.warn('deriveUser: verified token names no subject, returning 401');
       this.respond({
         kind: 'unauthorized',
         prmMetadataHeader: buildInvalidTokenHeader(
           this.state.required.prmUrl,
-          'Token has no subject: the sub, client_id and azp claims are all missing',
+          'Token names no subject: it has no sub, and it is not a client token with a client_id or azp',
         ),
       });
       return;
@@ -771,7 +774,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
   /** Who the verified token speaks for: as its claims name it, or as the auth options' `principal` resolver decides. */
   private principalOf(claims: Record<string, unknown>): Promise<AuthPrincipal> {
     const resolver = (this.scope.auth?.options as { principal?: PrincipalResolver } | undefined)?.principal;
-    return resolvePrincipal(claims, resolver, (message) => this.logger.warn(`deriveUser: ${message}`));
+    return resolvePrincipal(claims, resolver, (message) => this.logger.error(`deriveUser: ${message}`));
   }
 
   /**
