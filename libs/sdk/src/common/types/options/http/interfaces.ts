@@ -73,10 +73,20 @@ export interface HttpRouteConfig {
    * MCP endpoint uses. Unauthorized/forbidden requests are short-circuited with
    * a `401`/`403` and a `WWW-Authenticate` header; on success the verified
    * authorization is attached to `req.authSession` before the handler runs.
+   * A caller the server's auth admits without signing in (`allowAnonymous`,
+   * `allowDefaultPublic`, public mode) gets `401` unless `allowAnonymous` is set.
    *
    * @default false (public)
    */
   auth?: boolean;
+
+  /**
+   * With `auth: true`, also run the handler for a caller the server's auth admits
+   * without signing in, with an `anon:` subject.
+   *
+   * @default false
+   */
+  allowAnonymous?: boolean;
 }
 
 /**

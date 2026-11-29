@@ -3,10 +3,12 @@ import { ProviderScope } from '@frontmcp/di';
 import type { SqliteAdapterOptions } from '@frontmcp/utils';
 
 import {
+  allowsPublicAccess,
   HTTP_ROUTE_PATH_MESSAGE,
   httpRouteMetadataOf,
   isHttpRoutePath,
   isPublicMode,
+  type AppEntry,
   type HttpRouteAuth,
   type HttpRouteCtorArgs,
   type HttpRouteInterface,
@@ -31,9 +33,13 @@ export interface HttpRouteEntry {
   path: string;
   auth: HttpRouteAuth;
   authorities?: AuthoritiesMetadata;
+  /** A `'bearer'` route that also serves callers the server's auth admits as anonymous. */
+  allowAnonymous: boolean;
   sse?: Required<HttpRouteSseOptions>;
   target: new (args: HttpRouteCtorArgs) => HttpRouteInterface;
   providers: ProviderRegistryInterface;
+  /** The app that declares the route, whose grant a bearer caller needs; undefined for the server's own routes. */
+  app?: AppEntry;
   /** On the MCP endpoint's own path, where a GET asking for an event stream or naming a session stays the endpoint's. */
   sharesMcpPath: boolean;
 }
@@ -178,7 +184,7 @@ export async function attachHttpRoutes(
 ): Promise<void> {
   const declared = scope.apps.getApps().flatMap((app) => {
     const routes = (app.metadata as { routes?: readonly unknown[] }).routes ?? [];
-    return routes.map((target) => ({ target, providers: app.providers }));
+    return routes.map((target) => ({ target, providers: app.providers, app }));
   });
   const webhooks = workflowWebhookRoutes(scope.workflows?.getWorkflows(true) ?? []);
   const peopleOption = scope.metadata.http?.auth?.people;
@@ -202,9 +208,11 @@ export async function attachHttpRoutes(
   const toEntry = ({
     target,
     providers,
+    app,
   }: {
     target: unknown;
     providers: ProviderRegistryInterface;
+    app?: AppEntry;
   }): HttpRouteEntry => {
     const metadata = httpRouteMetadataOf(target);
     if (!metadata) {
@@ -235,15 +243,18 @@ export async function attachHttpRoutes(
       throw new InvalidHttpRouteError(method, path, 'another route already serves this method and path');
     }
     served.add(key);
-    if (auth === 'bearer') checkBearerRoute(scope, `${method} ${path}`, metadata.authorities);
+    const allowAnonymous = auth === 'bearer' && metadata.allowAnonymous === true;
+    if (auth === 'bearer') checkBearerRoute(scope, `${method} ${path}`, metadata.authorities, allowAnonymous);
     return {
       method,
       path,
       auth,
       authorities: metadata.authorities,
+      allowAnonymous,
       sse: metadata.sse,
       target: target as HttpRouteEntry['target'],
       providers,
+      app,
       sharesMcpPath,
     };
   };
@@ -257,21 +268,30 @@ export async function attachHttpRoutes(
   scope.onDispose(() => table.closeStreams());
 }
 
-/**
- * Refuse a bearer route whose `authorities` nothing enforces or that are malformed, and warn about one the server's
- * public mode opens to every caller.
- */
-function checkBearerRoute(scope: Scope, route: string, authorities: AuthoritiesMetadata | undefined): void {
+/** Refuse a bearer route with authorities nothing enforces; warn when it serves anonymous callers or public mode. */
+function checkBearerRoute(
+  scope: Scope,
+  route: string,
+  authorities: AuthoritiesMetadata | undefined,
+  allowAnonymous: boolean,
+): void {
   if (authorities !== undefined) {
     assertEntryAuthorities(scope.authoritiesEngine, scope.authoritiesContextBuilder, [
       { label: `HTTP route "${route}"`, authorities },
     ]);
   }
   const authOptions = scope.auth?.options;
-  if (!authOptions || isPublicMode(authOptions)) {
+  const publicMode = !authOptions || isPublicMode(authOptions);
+  if (allowAnonymous && (!authOptions || allowsPublicAccess(authOptions))) {
     scope.logger.warn(
-      `HTTP route ${route} has auth: 'bearer', but the server's auth is in public mode, so it admits every caller ` +
-        "as anonymous: set auth to the mode that verifies your tokens, or give the route auth: 'public'.",
+      `HTTP route ${route} has allowAnonymous: true, so it serves the callers the server's auth admits without ` +
+        'signing in, and publicAccess does not limit them there.',
+    );
+  } else if (publicMode) {
+    scope.logger.warn(
+      `HTTP route ${route} has auth: 'bearer', but the server's auth is in public mode, so a caller without a token ` +
+        'this server issued is anonymous and gets 401: set auth to the mode that verifies your tokens, or give the ' +
+        "route auth: 'public'.",
     );
   }
 }

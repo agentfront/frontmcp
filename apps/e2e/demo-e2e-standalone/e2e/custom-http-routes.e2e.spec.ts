@@ -39,7 +39,9 @@ test.describe('Custom HTTP Routes E2E (public mode)', () => {
     expect(text).toContain('custom-page');
   });
 
-  test('auth:true route runs handler with an anonymous session in public mode', async ({ server }) => {
+  test('auth:true route with allowAnonymous runs handler with an anonymous session in public mode', async ({
+    server,
+  }) => {
     const res = await fetch(`${server.info.baseUrl}/custom/whoami`);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { ok?: boolean; hasAuthSession?: boolean };

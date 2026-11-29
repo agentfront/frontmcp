@@ -341,7 +341,8 @@ tool, resource, resource template, prompt, agent, or a tool declared inside an a
 
 ### HTTP Route Authorities (`@HttpRoute({ auth: 'bearer', authorities })`)
 
-An `@HttpRoute` with `auth: 'bearer'` admits the callers the MCP endpoint's `auth` admits, and its `authorities` are
+An `@HttpRoute` with `auth: 'bearer'` admits the signed-in callers the MCP endpoint's `auth` admits (an anonymous one
+only with `allowAnonymous: true`), and its `authorities` are
 checked as a tool's, after the token and before `handle()`. Their `input` is the request body's fields and the path's
 parameters (which win), so a profile that reads `{ fromInput: 'tenantId' }` covers a tool that takes `tenantId` and
 `GET /tenants/:tenantId/report` alike. A denied caller gets `403` `{ "error": "Forbidden" }`. `authorities` need

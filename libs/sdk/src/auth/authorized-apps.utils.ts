@@ -99,6 +99,25 @@ export function isIncrementalAuthEnabled(authOptions: AuthOptions | undefined): 
   return authOptions.incrementalAuth !== undefined && authOptions.incrementalAuth.enabled !== false;
 }
 
+/** What a tool call of an app the token was not granted falls back to: `incrementalAuth.skippedAppBehavior`. */
+function skippedAppBehaviorOf(authOptions: AuthOptions | undefined): 'anonymous' | 'require-auth' {
+  if (!authOptions || !isOrchestratedMode(authOptions) || !authOptions.incrementalAuth) return 'anonymous';
+  const { enabled, skippedAppBehavior } = authOptions.incrementalAuth;
+  return enabled === false ? 'require-auth' : (skippedAppBehavior ?? 'anonymous');
+}
+
+/** Whether a verified caller may reach an app's bearer `@HttpRoute`s, by the rule a tool call of the app follows. */
+export function mayReachApp(
+  authOptions: AuthOptions | undefined,
+  authInfo: AuthorizedAppsAuthInfoLike,
+  app: GrantApp,
+): boolean {
+  const granted = getAuthorizedAppIds(authInfo);
+  if (granted ? granted.has(grantAppId(app)) : !(isIncrementalAuthEnabled(authOptions) && authInfo.token)) return true;
+  const appAuth = app.metadata.auth as { mode?: unknown } | undefined;
+  return skippedAppBehaviorOf(authOptions) === 'anonymous' && appAuth?.mode === 'public';
+}
+
 /**
  * The audience of an incremental-authorization ticket: the issuer and path of the scope it is minted for, so a
  * ticket from another server or endpoint that shares the signing secret is refused.

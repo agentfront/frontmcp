@@ -47,12 +47,13 @@ const port = parseInt(process.env['PORT'] ?? '3103', 10);
         },
       },
       // Auth-gated route — runs the MCP session:verify flow. In public-mode auth
-      // (this server) an anonymous session is created, so the handler runs and
-      // can read req.authSession.
+      // (this server) an anonymous session is created; allowAnonymous lets the
+      // handler run for it and read req.authSession.
       {
         method: 'GET',
         path: '/custom/whoami',
         auth: true,
+        allowAnonymous: true,
         handler: (req: ServerRequest, res: ServerResponse) => {
           res.status(200).json({ ok: true, hasAuthSession: !!req.authSession });
         },

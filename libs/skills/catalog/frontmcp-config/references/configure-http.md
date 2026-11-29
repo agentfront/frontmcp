@@ -408,12 +408,13 @@ http: {
 }
 ```
 
-| Field     | Type                   | Default          | Description                                                              |
-| --------- | ---------------------- | ---------------- | ------------------------------------------------------------------------ |
-| `method`  | `HttpMethod`           | —                | `'GET' \| 'POST' \| 'PUT' \| 'PATCH' \| 'DELETE' \| 'OPTIONS' \| 'HEAD'` |
-| `path`    | `string`               | —                | Express-style path (`/files/:id`); must not collide with reserved paths  |
-| `handler` | `ServerRequestHandler` | —                | `(req, res, next) => void \| Promise<void>`                              |
-| `auth`    | `boolean`              | `false` (public) | When `true`, gate behind the MCP `session:verify` flow                   |
+| Field            | Type                   | Default          | Description                                                              |
+| ---------------- | ---------------------- | ---------------- | ------------------------------------------------------------------------ |
+| `method`         | `HttpMethod`           | —                | `'GET' \| 'POST' \| 'PUT' \| 'PATCH' \| 'DELETE' \| 'OPTIONS' \| 'HEAD'` |
+| `path`           | `string`               | —                | Express-style path (`/files/:id`); must not collide with reserved paths  |
+| `handler`        | `ServerRequestHandler` | —                | `(req, res, next) => void \| Promise<void>`                              |
+| `auth`           | `boolean`              | `false` (public) | When `true`, gate behind the MCP `session:verify` flow                   |
+| `allowAnonymous` | `boolean`              | `false`          | With `auth: true`, also run for a caller the auth admits as anonymous    |
 
 ### Handler signature
 
@@ -466,10 +467,12 @@ the exact same `session:verify` flow the MCP endpoint uses:
   and `client_id` typed among them) and, since 1.14, `principal` tells a person
   from a machine (`req.authSession.principal.kind`; see `configure-auth-modes`).
 
-In **public auth mode** (or transparent with `allowAnonymous`), `auth: true`
-routes receive an anonymous session and the handler still runs. Under auth
-modes with no anonymous fallback (e.g. `local` with `allowDefaultPublic: false`),
-unauthenticated requests get the `401`.
+A caller the auth admits without signing in (public mode, transparent with
+`allowAnonymous`, local or remote with `allowDefaultPublic` and its anonymous
+tokens) gets the `401` too, with the endpoint's challenge: the handler runs for
+a signed-in caller only. Set `allowAnonymous: true` on a route that serves
+anonymous callers as well; `req.authSession.user.sub` is then an `anon:`
+subject. Up to 1.13.2 an `auth: true` route ran its handler for them.
 
 ### Reserved-path guard
 
@@ -749,7 +752,7 @@ curl --unix-socket /tmp/my-mcp-server.sock http://localhost/
 | `@FrontMcp invalid metadata for "http"` at startup naming `forwardHeaders` | A `forwardHeaders` name or glob matches `authorization`, `cookie`, `proxy-*`, a hop-by-hop header, `content-length` or a client-address header (`x-*` matches `x-forwarded-for`) | Name the application headers to keep (`x-acme-*`); read the caller's identity from `this.auth`           |
 | `http.userContent: it needs a port or socketPath of its own` at startup    | `userContent.port` or `socketPath` is the MCP listener's                                                                                                                         | Give the content listener a port or socket of its own                                                    |
 | `http.userContent is ignored` at startup                                   | The server runs serverless, on Workers or over stdio, where FrontMCP opens no listener                                                                                           | Serve the files from the platform's static hosting, or run a Node HTTP server                            |
-| Custom `auth: true` route always returns `401`                             | Auth mode has no anonymous fallback and the request carries no valid bearer token                                                                                                | Send a valid `Authorization: Bearer <jwt>`, or use `auth` mode `public`/transparent-anon for open routes |
+| Custom `auth: true` route always returns `401`                             | The request carries no valid bearer token: the caller is missing or anonymous                                                                                                    | Send a valid `Authorization: Bearer <jwt>`, or set `allowAnonymous: true` on a route open to all callers |
 
 ## Examples
 

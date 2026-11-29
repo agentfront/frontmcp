@@ -40,9 +40,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // shared onReady() runs and the container's CONTEXT providers (review follow-ups). Then +114 and +114: a host-mounted
   // route answers an error when its guard throws. Then +542 and +542: the task runner's in-process mark and enabled
   // switches on agents and discovery. Then +432 and +433: one caller identity on every transport, with the resolved
-  // principal. Then +54 and +54: remote mode asks before it gives an unlisted client a code
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_360_830 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_368_073 },
+  // principal. Then +54 and +54: remote mode asks before it gives an unlisted client a code. Then +218 and +216: bearer
+  // routes refuse anonymous callers unless they opt in
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_361_048 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_368_289 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
