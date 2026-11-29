@@ -1074,8 +1074,13 @@ export class TransportService {
 
     await transporter.ready();
 
-    // A DELETE ended the session meanwhile, or after its record was read: close what was recreated instead of restoring it
-    if (this.endedWhileRecreating.has(sessionId) || !(await this.mayRestore(sessionId))) {
+    // A DELETE ended the session meanwhile or during the store read: checked after it, with no await before insertLocal
+    const restorable = await this.mayRestore(sessionId);
+    if (
+      !restorable ||
+      this.endedWhileRecreating.has(sessionId) ||
+      this.scope.notifications.isSessionTerminated(sessionId)
+    ) {
       await transporter.destroy();
       throw new InvalidTransportSessionError('Invalid session: it was ended while this node was recreating it.');
     }
