@@ -160,7 +160,13 @@ async function readLayoutMarker(
   }
 }
 
-/** Record on the layout marker that the purge ran, so later starts do not sweep the store again. */
+/** How long a store with a defaultTTL keeps the marker of a finished purge: no TTL at all falls back to defaultTTL. */
+const PURGED_MARKER_TTL_SECONDS = 100 * 365 * 24 * 60 * 60;
+
+/**
+ * Record on the layout marker that the purge ran, so later starts do not sweep the store again. The record is kept for
+ * the life of the store: without a TTL, or, where an absent TTL means the store's defaultTTL, for a century.
+ */
 async function markPurged(
   store: RememberStoreInterface,
   keyPrefix: string,
@@ -168,7 +174,8 @@ async function markPurged(
   markerTtlSeconds?: number,
 ): Promise<void> {
   const purged: LayoutMarker = { ...marker, purgedAt: Date.now() };
-  await store.setValue(`${keyPrefix}${LAYOUT_MARKER_KEY}`, JSON.stringify(purged), markerTtlSeconds);
+  const ttlSeconds = markerTtlSeconds === undefined ? undefined : PURGED_MARKER_TTL_SECONDS;
+  await store.setValue(`${keyPrefix}${LAYOUT_MARKER_KEY}`, JSON.stringify(purged), ttlSeconds);
 }
 
 /**
@@ -187,10 +194,20 @@ export async function purgeLegacyRememberEntries(
   keyPrefix: string,
   logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
 ): Promise<number> {
+  return (await sweepLegacyRememberEntries(store, keyPrefix, logger)).deleted;
+}
+
+/** {@link purgeLegacyRememberEntries}, and whether every scan and every deletion it tried succeeded. */
+async function sweepLegacyRememberEntries(
+  store: RememberStoreInterface,
+  keyPrefix: string,
+  logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
+): Promise<{ deleted: number; complete: boolean }> {
   let deleted = 0;
+  let complete = true;
   if (keyPrefix === '') {
     logger?.debug?.('remember: legacy purge skipped, the keyPrefix is empty');
-    return deleted;
+    return { deleted, complete };
   }
 
   for (const scope of LEGACY_SCOPES) {
@@ -205,6 +222,7 @@ export async function purgeLegacyRememberEntries(
         pattern,
         error: error instanceof Error ? error.message : String(error),
       });
+      complete = false;
       continue;
     }
 
@@ -214,7 +232,8 @@ export async function purgeLegacyRememberEntries(
         await store.delete(key);
         deleted += 1;
       } catch {
-        // Best effort — one unreadable or undeletable key must not abort the sweep.
+        // Best effort: one unreadable or undeletable key must not abort the sweep, and a later start tries it again
+        complete = false;
       }
     }
   }
@@ -227,7 +246,7 @@ export async function purgeLegacyRememberEntries(
     );
   }
 
-  return deleted;
+  return { deleted, complete };
 }
 
 /**
@@ -281,8 +300,9 @@ export function scheduleLegacyRememberPurge(
       return;
     }
 
-    await purgeLegacyRememberEntries(store, keyPrefix, options.logger);
-    await markPurged(store, keyPrefix, marker, markerTtlSeconds);
+    // A sweep that left an entry it could not list, read or delete is not marked done: a later start finishes it
+    const { complete } = await sweepLegacyRememberEntries(store, keyPrefix, options.logger);
+    if (complete) await markPurged(store, keyPrefix, marker, markerTtlSeconds);
   };
 
   // Stamp the marker now rather than when the timer fires, so the window starts at the moment
