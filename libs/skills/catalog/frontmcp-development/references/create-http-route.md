@@ -387,15 +387,15 @@ with `observability.stalls` on, a stall while it runs names it: `while running h
 
 ## Troubleshooting
 
-| Problem                                      | Cause                                        | Solution                                                                 |
-| -------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------ |
-| `401` with a cookie that just worked         | The server restarted: sessions are in memory | Sign in again with a new code                                            |
-| `403 Cross-origin requests may not change …` | The page posting is on another origin        | Serve it from the server, or list its origin in `http.cors.origin`       |
-| `429` from the sign-in route                 | Too many bad codes from this client          | Wait `lockoutMs`, then use a fresh code                                  |
-| `ReservedRouteCollisionError` at startup     | The path is one the MCP endpoint serves      | Move the route                                                           |
-| `403 Forbidden` on a bearer route            | The route's `authorities` denied the caller  | Check the token's claims and `claimsMapping`; the reason logs at verbose |
-| `401` on a bearer route without a token      | The caller is anonymous                      | Send a token, or set `allowAnonymous: true` on the route                 |
-| SSE events stop behind a proxy               | The proxy buffers or times out idle streams  | Lower `sse.heartbeatMs`; the route already sends `X-Accel-Buffering: no` |
+| Problem                                      | Cause                                        | Solution                                                                                                                                                                    |
+| -------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401` with a cookie that just worked         | The server restarted: sessions are in memory | Sign in again with a new code                                                                                                                                               |
+| `403 Cross-origin requests may not change …` | The page posting is on another origin        | Serve it from the server, or list its origin in `http.cors.origin`                                                                                                          |
+| `429` from the sign-in route                 | Too many bad codes from this client          | Wait `lockoutMs`, then use a fresh code                                                                                                                                     |
+| `ReservedRouteCollisionError` at startup     | The path is one the MCP endpoint serves      | Move the route                                                                                                                                                              |
+| `403 Forbidden` on a bearer route            | The route's `authorities` denied the caller  | Check the token's claims and `claimsMapping`; the reason logs at verbose                                                                                                    |
+| `401` on a bearer route without a token      | The caller is anonymous                      | Send a token; or, when the server's auth also admits callers without one, set `allowAnonymous: true` on the route (the route alone admits nobody the server's auth refuses) |
+| SSE events stop behind a proxy               | The proxy buffers or times out idle streams  | Lower `sse.heartbeatMs`; the route already sends `X-Accel-Buffering: no`                                                                                                    |
 
 ## Reference
 

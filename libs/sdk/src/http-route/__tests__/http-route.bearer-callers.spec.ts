@@ -144,6 +144,12 @@ describe("@HttpRoute({ auth: 'bearer' }) callers", () => {
     });
   });
 
+  it('answers 401 to a request without a token on a route with allowAnonymous when the server requires a token', async () => {
+    const { send } = await serve({ auth: transparent() });
+
+    expect((await send('/api/status')).status).toBe(401);
+  });
+
   describe('with a throttle.global limit per user', () => {
     useMidRateLimitWindow(60_000);
 
