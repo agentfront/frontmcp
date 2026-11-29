@@ -343,6 +343,17 @@ describe('getNativeTokens, signInNative and signOutNative on one store and key',
     expect(idp.refreshRequests()).toHaveLength(1);
   });
 
+  it('shares a read only between callers of one issuer and client, under one explicit storeKey', async () => {
+    const tokens = { ...expiring(), expiresAt: Date.now() + 3_600_000 };
+    kept.entries.set('shared', tokens);
+
+    const own = getNativeTokens({ ...options, storeKey: 'shared' });
+    const otherClient = getNativeTokens({ ...options, clientId: 'tasks-cli', storeKey: 'shared' });
+
+    expect(await own).toEqual(tokens);
+    expect(await otherClient).toBeUndefined();
+  });
+
   it('lets a sign-out during a refresh win: the refresh does not sign the caller back in', async () => {
     kept.entries.set(KEY, expiring());
     const refresh = idp.holdNextRefresh();
