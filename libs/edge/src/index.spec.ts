@@ -7,6 +7,9 @@
  */
 import 'reflect-metadata';
 
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
+
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 
 import { App, Tool, ToolContext, z } from '@frontmcp/sdk';
@@ -440,10 +443,10 @@ describe('a managed edge whose confirm option names an action', () => {
   const JWKS_URL = `${ISSUER}/.well-known/jwks.json`;
   const AUDIENCE = 'billing:prod';
   const KEY_ID = 'edge-confirm';
-  const BILLING_API = 'https://billing.example.dev';
   const PROTOCOL_20260728 = '2026-07-28';
   const sent: string[] = [];
   let fetchMock: jest.SpyInstance;
+  let billingApi: http.Server;
   let pullToken: string;
 
   const invoiceOperation = (operationId: string, httpMethod: string, summary: string) => ({
@@ -465,7 +468,7 @@ describe('a managed edge whose confirm option names an action', () => {
     version: '1.0.0',
     generatedAt: '2026-11-05T12:00:00.000Z',
     sourceDigest: '0'.repeat(64),
-    services: [{ id: 'billing', baseUrl: BILLING_API }],
+    services: [{ id: 'billing', baseUrl: '' }],
     authBindings: { none: { kind: 'none' } },
     skills: [
       {
@@ -490,18 +493,29 @@ describe('a managed edge whose confirm option names an action', () => {
       .setIssuedAt()
       .setExpirationTime('5m')
       .sign(privateKey);
+    // The billing service listens on this machine: the edge sends its requests to the address it checked
+    billingApi = http.createServer((request, response) => {
+      sent.push(`${request.method} ${new URL(request.url ?? '/', 'http://billing').pathname}`);
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ id: 'inv_1', status: request.method === 'DELETE' ? 'void' : 'open' }));
+    });
+    await new Promise<void>((resolve) => billingApi.listen(0, '127.0.0.1', () => resolve()));
+    const billingUrl = `http://127.0.0.1:${(billingApi.address() as AddressInfo).port}`;
+    bundle.services[0].baseUrl = billingUrl;
+    const realFetch = globalThis.fetch;
     fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       if (url === JWKS_URL) return Response.json(jwks);
       if (url === ENDPOINT) return Response.json(bundle);
-      if (!url.startsWith(BILLING_API)) return new Response('not found', { status: 404 });
-      sent.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`);
-      return Response.json({ id: 'inv_1', status: init?.method === 'DELETE' ? 'void' : 'open' });
+      if (!url.startsWith(billingUrl)) return new Response('not found', { status: 404 });
+      return realFetch(input, init);
     });
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     fetchMock.mockRestore();
+    billingApi.closeAllConnections();
+    await new Promise<void>((resolve) => billingApi.close(() => resolve()));
   });
 
   beforeEach(() => {
@@ -522,7 +536,7 @@ describe('a managed edge whose confirm option names an action', () => {
         jwksUrl: JWKS_URL,
         expectedIssuer: ISSUER,
         requireSignature: false,
-        outbound: { allowPrivateNetworks: true },
+        outbound: { allowPrivateNetworks: true, allowHttp: true },
         confirm,
       },
     });
