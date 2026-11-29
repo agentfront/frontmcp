@@ -1038,7 +1038,7 @@ describe('ExpressHostAdapter request timeouts', () => {
     await adapter.stop(0);
   });
 
-  it.each([
+  it.each<[{ headersTimeout?: number; requestTimeout?: number }, number]>([
     [{ requestTimeout: 30_000 }, 30_000],
     [{ headersTimeout: 45_000, requestTimeout: 30_000 }, 30_000],
     [{ headersTimeout: 400_000 }, 300_000],
