@@ -49,11 +49,12 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Redis listings. Then +926 and +929: the JSON content type check and the session limits of the MCP transport. Then
   // +396 and +398: owners of runtime-registered jobs, input rules on parsed arguments and ipFilter on /metrics. Then
   // +414 and +414: a resource read under another spelling of its URI. Then +171 and +170: the review follow-ups of the
-  // 1.14 stack. Then +503 and +503: encoded reserved characters kept apart in resource URIs. Then +257 and +257: the
-  // auth.clientCredentials option and the dcr.clients fields it reads (#1574), whose checks run on the server only. Then
-  // +84 and +84: the mark on FrontMCP's own HTTP handlers, which the node:http host serves without Express (#948)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_367_445 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_374_682 },
+  // 1.14 stack. Then +503 and +503: encoded reserved characters kept apart in resource URIs. Then +84 and +84: the mark
+  // on FrontMCP's own HTTP handlers, which the node:http host serves without Express (#948). Then +6 and +6: the flow
+  // middleware awaits the response it writes
+  // Then +257 and +257: the auth.clientCredentials option and the dcr.clients fields it reads (#1574), checked on the server only
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_367_451 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_374_688 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

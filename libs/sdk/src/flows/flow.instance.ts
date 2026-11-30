@@ -227,7 +227,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
               { request, response, next } as any,
               new Map(),
             );
-            if (result) return writeHttpResponse(response, result);
+            if (result) return await writeHttpResponse(response, result);
           } catch (e) {
             if (e instanceof FlowControl) {
               switch (e.type) {

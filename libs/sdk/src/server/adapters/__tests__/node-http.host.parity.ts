@@ -168,6 +168,13 @@ export const sdkLikeRoutes: Register = (host) => {
   );
   host.registerRoute(
     'GET',
+    '/rejects',
+    mark(async () => {
+      throw new Error('handler rejected');
+    }),
+  );
+  host.registerRoute(
+    'GET',
     '/items/:id',
     mark((req, res) => {
       res.json(describeRequest(req));
@@ -216,6 +223,7 @@ export const EXCHANGES: Exchange[] = [
   { method: 'GET', path: '/nowhere' },
   { method: 'POST', path: '/nowhere', headers: { 'content-type': 'application/json' }, body: json({ a: 1 }) },
   { method: 'GET', path: '/a%20b/<script>' },
+  { method: 'GET', path: '/rejects' },
   { method: 'GET', path: 'http://[/' },
   { method: 'GET', path: 'http://[/echo?a=1' },
   { method: 'OPTIONS', path: '/healthz' },

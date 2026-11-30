@@ -160,7 +160,6 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
   ) {
     super();
     const hooks = {
-      catchRejections: flavor.major >= 5,
       dotEndsMountPath: flavor.major < 5,
       sendOptions: (res: NativeResponse, methods: string[]) => sendOptions(res.req, res, methods, flavor),
     };

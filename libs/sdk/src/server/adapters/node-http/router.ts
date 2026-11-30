@@ -1,7 +1,8 @@
 // The routing of an Express app, for the path syntax the node:http host accepts (#948): literal segments and
 // `:name` segments. It dispatches as Express 4's router does: case-insensitive, an optional trailing slash, a mount
 // path stripped from `req.url` while its middleware runs, HEAD answered by a GET route, OPTIONS answered with the
-// methods of the routes that match, a 4-argument handler for errors only, and a throwing handler passed to `next`.
+// methods of the routes that match, a 4-argument handler for errors only, and a handler that throws or rejects passed
+// to `next`.
 import type * as http from 'node:http';
 
 import { pathnameOf } from './request-url';
@@ -35,10 +36,8 @@ export interface NativeResponse extends http.ServerResponse {
   redirect(statusOrUrl: number | string, url?: string): void;
 }
 
-/** What the router needs from the host: how promises returned by handlers settle, and the OPTIONS answer. */
+/** What the router needs from the host: how a mount path ends, and the OPTIONS answer. */
 export interface RouterHooks {
-  /** Express 5 sends a rejected handler promise to `next`; Express 4 leaves it unhandled. */
-  catchRejections: boolean;
   /** Express 4 also ends a mount path at a `.` (`/a` mounted serves `/a.json`); Express 5 only at a `/`. */
   dotEndsMountPath: boolean;
   /** Writes the automatic OPTIONS response for the methods of the matching routes, in the order they were found. */
@@ -97,7 +96,6 @@ class Layer {
     path: string,
     end: boolean,
     readonly handle: Handler,
-    private readonly hooks: RouterHooks,
   ) {
     ({ regexp: this.regexp, keys: this.keys } = compilePath(path, end));
     this.fastSlash = path === '/' && !end;
@@ -145,8 +143,8 @@ class Layer {
     }
   }
 
+  /** Hands a rejected promise to `next`, as the Express host's handlers do on both Express majors. */
   private settle(result: unknown, next: NextFunction): void {
-    if (!this.hooks.catchRejections) return;
     if (result !== null && typeof result === 'object' && typeof (result as Promise<unknown>).then === 'function') {
       (result as Promise<unknown>).then(undefined, (error: unknown) => next(error || new Error('Rejected promise')));
     }
@@ -157,12 +155,10 @@ export class Route {
   private readonly stack: { method: string; layer: Layer }[] = [];
   private readonly methods: Record<string, boolean> = {};
 
-  constructor(private readonly hooks: RouterHooks) {}
-
   add(method: string, handler: RequestHandler): void {
     const name = method.toLowerCase();
     this.methods[name] = true;
-    this.stack.push({ method: name, layer: new Layer('/', false, handler, this.hooks) });
+    this.stack.push({ method: name, layer: new Layer('/', false, handler) });
   }
 
   handlesMethod(method: string): boolean {
@@ -212,16 +208,13 @@ export class Router {
   constructor(private readonly hooks: RouterHooks) {}
 
   use(path: string, handler: Handler): void {
-    this.stack.push(new Layer(path, false, handler, this.hooks));
+    this.stack.push(new Layer(path, false, handler));
   }
 
   route(method: string, path: string, handler: RequestHandler): void {
-    const route = new Route(this.hooks);
-    const layer = new Layer(
-      path,
-      true,
-      (req: NativeRequest, res: NativeResponse, next: NextFunction) => route.dispatch(req, res, next),
-      this.hooks,
+    const route = new Route();
+    const layer = new Layer(path, true, (req: NativeRequest, res: NativeResponse, next: NextFunction) =>
+      route.dispatch(req, res, next),
     );
     layer.route = route;
     route.add(method, handler);

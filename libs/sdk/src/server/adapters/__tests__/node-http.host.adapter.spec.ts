@@ -175,6 +175,27 @@ describe('NodeHttpHostAdapter', () => {
     errorLog.mockRestore();
   });
 
+  it.each([4, 5] as const)('answers 500 to a handler that rejects, and keeps serving (Express %s)', async (major) => {
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const rejects = sdkHttpHandler(async () => {
+      throw new Error('the handler failed');
+    });
+    const host = await started((h) => {
+      h.registerRoute('GET', '/route', rejects as never);
+      h.registerMiddleware('/middleware', rejects as never);
+    }, major);
+
+    const route = await send(portOf(host), { method: 'GET', path: '/route' });
+    const middleware = await send(portOf(host), { method: 'GET', path: '/middleware' });
+    const next = await send(portOf(host), { method: 'GET', path: '/nowhere' });
+
+    expect({ status: route.status, body: route.body }).toEqual({ status: 500, body: 'Internal Server Error' });
+    expect(middleware.status).toBe(500);
+    expect(errorLog).toHaveBeenCalledWith('[frontmcp] HTTP request failed:', expect.any(Error));
+    expect(next.status).toBe(404);
+    errorLog.mockRestore();
+  });
+
   it('waits 60 seconds for the headers and 300 seconds for a whole request by default', async () => {
     const server = serverOf(await started((h) => h.registerRoute('GET', '/mcp', echo as never)));
 
