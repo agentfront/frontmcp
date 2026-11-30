@@ -568,6 +568,29 @@ describe('events:poll', () => {
       await expect(poll(limited, { ctx: asBob, arguments: { status: 'two' } })).resolves.toBeDefined();
       await limited.dispose();
     });
+
+    it('counts anonymous requests without a verified session as one caller, whatever session id each carries', async () => {
+      const limited = await startScope({ events: { subscriptions: { maxPerPrincipal: 1 } } }, [orderCreated]);
+      const statelessRequest = (sessionId: string) => ({ surface: 'mcp', authInfo: { sessionId } });
+      await poll(limited, { ctx: statelessRequest('request-1'), arguments: { status: 'one' } });
+
+      await expect(
+        poll(limited, { ctx: statelessRequest('request-2'), arguments: { status: 'two' } }),
+      ).rejects.toMatchObject({ jsonRpcCode: -32025, data: { limit: 'pollLeases', max: 1 } });
+      await limited.dispose();
+    });
+
+    it('gives each anonymous session the server verified its own share of poll leases', async () => {
+      const limited = await startScope({ events: { subscriptions: { maxPerPrincipal: 1 } } }, [orderCreated]);
+      const verified = (sessionId: string) => ({ surface: 'mcp', authInfo: { sessionId, extra: { sessionId } } });
+      await poll(limited, { ctx: verified('anon-one'), arguments: { status: 'one' } });
+
+      await expect(poll(limited, { ctx: verified('anon-one'), arguments: { status: 'two' } })).rejects.toThrow(
+        EventResourceExhaustedError,
+      );
+      await expect(poll(limited, { ctx: verified('anon-two'), arguments: { status: 'two' } })).resolves.toBeDefined();
+      await limited.dispose();
+    });
   });
 
   describe('hooks', () => {
