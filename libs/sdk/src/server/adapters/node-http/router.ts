@@ -1,5 +1,5 @@
 // The routing of an Express app, for the path syntax the node:http host accepts (#948): literal segments and
-// `:name` segments. It dispatches as Express 4's router does: case-insensitive, an optional trailing slash, a mount
+// `:name` segments, matched as the installed Express major matches them. It dispatches as Express's router does: a mount
 // path stripped from `req.url` while its middleware runs, HEAD answered by a GET route, OPTIONS answered with the
 // methods of the routes that match, a 4-argument handler for errors only, and a handler that throws or rejects passed
 // to `next`.
@@ -36,15 +36,18 @@ export interface NativeResponse extends http.ServerResponse {
   redirect(statusOrUrl: number | string, url?: string): void;
 }
 
-/** What the router needs from the host: how a mount path ends, and the OPTIONS answer. */
+/** What the router needs from the host: how a path matches, how a mount path ends, and the OPTIONS answer. */
 export interface RouterHooks {
+  /** The path-to-regexp of the installed Express major: `compileExpress4Path` or `compileExpress5Path`. */
+  compilePath: PathCompiler;
   /** Express 4 also ends a mount path at a `.` (`/a` mounted serves `/a.json`); Express 5 only at a `/`. */
   dotEndsMountPath: boolean;
   /** Writes the automatic OPTIONS response for the methods of the matching routes, in the order they were found. */
   sendOptions(res: NativeResponse, methods: string[]): void;
 }
 
-const PARAM_SEGMENT = /^:\w+$/;
+// A name both majors read the same way: Express 4 takes `\w+`, Express 5 an identifier
+const PARAM_SEGMENT = /^:[A-Za-z_]\w*$/;
 const LITERAL_SEGMENT = /^[A-Za-z0-9_~.-]+$/;
 
 /** Whether the node:http router matches `path` exactly as Express does: literal and `:name` segments only. */
@@ -59,8 +62,10 @@ export function isSupportedPath(path: string): boolean {
   );
 }
 
-/** The regular expression path-to-regexp 0.1 builds for a supported path (non-strict, case-insensitive). */
-function compilePath(path: string, end: boolean): { regexp: RegExp; keys: string[] } {
+export type PathCompiler = (path: string, end: boolean) => { regexp: RegExp; keys: string[] };
+
+/** The regular expression path-to-regexp 0.1 (Express 4) builds for a supported path (non-strict, case-insensitive). */
+export const compileExpress4Path: PathCompiler = (path, end) => {
   const keys: string[] = [];
   let source = path.replace(/\/:(\w+)|\./g, (match, key: string | undefined) => {
     if (match === '.') return '\\.';
@@ -71,7 +76,19 @@ function compilePath(path: string, end: boolean): { regexp: RegExp; keys: string
   if (end) source += '$';
   else if (source[source.length - 1] !== '/') source += '(?=/|$)';
   return { regexp: new RegExp(`^${source}`, 'i'), keys };
-}
+};
+
+/** What path-to-regexp 8 (Express 5's router) builds: trailing slashes dropped except on `/`, then one allowed. */
+export const compileExpress5Path: PathCompiler = (path, end) => {
+  const keys: string[] = [];
+  const loose = path === '/' ? path : path.replace(/\/+$/, '');
+  const source = loose.replace(/:(\w+)|\./g, (match, key: string | undefined) => {
+    if (match === '.') return '\\.';
+    keys.push(key as string);
+    return '([^/]+)';
+  });
+  return { regexp: new RegExp(`^(?:${source})(?:/$)?${end ? '$' : '(?=/|$)'}`, 'i'), keys };
+};
 
 function decodeParam(value: string | undefined): string | undefined {
   if (typeof value !== 'string' || value.length === 0) return value;
@@ -96,8 +113,9 @@ class Layer {
     path: string,
     end: boolean,
     readonly handle: Handler,
+    compile: PathCompiler,
   ) {
-    ({ regexp: this.regexp, keys: this.keys } = compilePath(path, end));
+    ({ regexp: this.regexp, keys: this.keys } = compile(path, end));
     this.fastSlash = path === '/' && !end;
   }
 
@@ -158,7 +176,7 @@ export class Route {
   add(method: string, handler: RequestHandler): void {
     const name = method.toLowerCase();
     this.methods[name] = true;
-    this.stack.push({ method: name, layer: new Layer('/', false, handler) });
+    this.stack.push({ method: name, layer: new Layer('/', false, handler, compileExpress4Path) });
   }
 
   handlesMethod(method: string): boolean {
@@ -208,13 +226,16 @@ export class Router {
   constructor(private readonly hooks: RouterHooks) {}
 
   use(path: string, handler: Handler): void {
-    this.stack.push(new Layer(path, false, handler));
+    this.stack.push(new Layer(path, false, handler, this.hooks.compilePath));
   }
 
   route(method: string, path: string, handler: RequestHandler): void {
     const route = new Route();
-    const layer = new Layer(path, true, (req: NativeRequest, res: NativeResponse, next: NextFunction) =>
-      route.dispatch(req, res, next),
+    const layer = new Layer(
+      path,
+      true,
+      (req: NativeRequest, res: NativeResponse, next: NextFunction) => route.dispatch(req, res, next),
+      this.hooks.compilePath,
     );
     layer.route = route;
     route.add(method, handler);

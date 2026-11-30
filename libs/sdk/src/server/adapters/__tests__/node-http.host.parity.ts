@@ -168,6 +168,20 @@ export const sdkLikeRoutes: Register = (host) => {
   );
   host.registerRoute(
     'GET',
+    '/',
+    mark((req, res) => {
+      res.json({ root: describeRequest(req) });
+    }),
+  );
+  host.registerRoute(
+    'GET',
+    '/trailing/',
+    mark((req, res) => {
+      res.json({ trailing: describeRequest(req) });
+    }),
+  );
+  host.registerRoute(
+    'GET',
     '/rejects',
     mark(async () => {
       throw new Error('handler rejected');
@@ -224,6 +238,16 @@ export const EXCHANGES: Exchange[] = [
   { method: 'POST', path: '/nowhere', headers: { 'content-type': 'application/json' }, body: json({ a: 1 }) },
   { method: 'GET', path: '/a%20b/<script>' },
   { method: 'GET', path: '/rejects' },
+  { method: 'GET', path: '/' },
+  { method: 'GET', path: '//' },
+  { method: 'GET', path: '///' },
+  { method: 'GET', path: '/trailing' },
+  { method: 'GET', path: '/trailing/' },
+  { method: 'GET', path: '/trailing//' },
+  { method: 'GET', path: '/healthz//' },
+  { method: 'GET', path: '/items/7//' },
+  { method: 'PUT', path: '/oauth/authorize//next' },
+  { method: 'PATCH', path: '/oauth/provider/x/callback//y' },
   { method: 'GET', path: 'http://[/' },
   { method: 'GET', path: 'http://[/echo?a=1' },
   { method: 'OPTIONS', path: '/healthz' },

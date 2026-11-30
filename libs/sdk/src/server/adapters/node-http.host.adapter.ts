@@ -42,6 +42,8 @@ import {
 } from './node-http/express-compat';
 import { parseRequestUrl } from './node-http/request-url';
 import {
+  compileExpress4Path,
+  compileExpress5Path,
   isSupportedPath,
   Router,
   type ErrorHandler,
@@ -160,6 +162,7 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
   ) {
     super();
     const hooks = {
+      compilePath: flavor.major >= 5 ? compileExpress5Path : compileExpress4Path,
       dotEndsMountPath: flavor.major < 5,
       sendOptions: (res: NativeResponse, methods: string[]) => sendOptions(res.req, res, methods, flavor),
     };

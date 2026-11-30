@@ -117,11 +117,14 @@ describe('NodeHttpHostAdapter', () => {
     expect(expressBuilt(host)).toBe(true);
   });
 
-  it('hands a path its router does not match as Express does to the Express app', async () => {
-    const host = await started((h) => h.registerRoute('GET', '/files/*', echo as never));
+  it.each(['/files/*', '/items/:9', '/items/:a$b'])(
+    'hands a path its router does not match as Express does (%s) to the Express app',
+    async (path) => {
+      const host = await started((h) => h.registerRoute('GET', path, echo as never));
 
-    expect(expressBuilt(host)).toBe(true);
-  });
+      expect(expressBuilt(host)).toBe(true);
+    },
+  );
 
   it('gives the Express app to a serverless platform', () => {
     const host = new NodeHttpHostAdapter(undefined, { major: 4 });
