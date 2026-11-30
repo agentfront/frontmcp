@@ -48,6 +48,46 @@ function accepts(port: number): Promise<boolean> {
   });
 }
 
+/** The JSON-RPC message of a reply, sent as JSON or as the data of an SSE event. */
+async function jsonRpcReply(response: Response): Promise<{ id?: unknown; result?: unknown; error?: unknown }> {
+  const text = await response.text();
+  if (!(response.headers.get('content-type') ?? '').includes('text/event-stream')) return JSON.parse(text);
+  const data = text
+    .split('\n')
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => line.slice('data:'.length).trim());
+  return JSON.parse(data[data.length - 1]);
+}
+
+/** Asks the server for its measurement; fails when it exits or the message can't be sent. */
+function measure(server: ChildProcess): Promise<Measurement> {
+  return new Promise<Measurement>((resolveMeasure, reject) => {
+    const settle = (): void => {
+      server.off('message', onMessage);
+      server.off('exit', onExit);
+      server.off('error', onError);
+    };
+    const onMessage = (message: unknown): void => {
+      settle();
+      resolveMeasure(message as Measurement);
+    };
+    const onExit = (code: number | null, signal: string | null): void => {
+      settle();
+      reject(new Error(`the server exited (${signal ?? code}) before it measured`));
+    };
+    const onError = (error: Error): void => {
+      settle();
+      reject(error);
+    };
+    server.on('message', onMessage);
+    server.on('exit', onExit);
+    server.on('error', onError);
+    server.send('measure', (error) => {
+      if (error) onError(error);
+    });
+  });
+}
+
 async function post(port: number, body: unknown, sessionId?: string | null): Promise<Response> {
   const headers: Record<string, string> = {
     'content-type': 'application/json',
@@ -95,13 +135,12 @@ describe('a one-tool server after its first tools/call', () => {
       { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'add', arguments: { a: 2, b: 3 } } },
       sessionId,
     );
-    expect(await call.text()).toContain('5');
+    const reply = await jsonRpcReply(call);
+    expect(reply).toMatchObject({ id: 2, result: { content: [{ type: 'text', text: '5' }] } });
+    expect((reply.result as { isError?: boolean }).isError).not.toBe(true);
     await new Promise((resolveWait) => setTimeout(resolveWait, 1_000));
 
-    const measured = await new Promise<Measurement>((resolveMeasure) => {
-      server?.once('message', (message) => resolveMeasure(message as Measurement));
-      server?.send('measure');
-    });
+    const measured = await measure(server);
     process.stdout.write(
       `one-tool server after its first tools/call: live heap ${measured.liveHeap.toLocaleString('en-US')} bytes ` +
         `(budget ${LIVE_HEAP_MAX_BYTES.toLocaleString('en-US')}), new space ${measured.newSpace.toLocaleString('en-US')} ` +

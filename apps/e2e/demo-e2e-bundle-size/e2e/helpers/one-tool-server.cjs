@@ -29,7 +29,7 @@ process.on('message', (message) => {
   const packages = new Set();
   for (const file of Object.keys(require.cache)) {
     const match = /.*node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)/.exec(file);
-    if (match) packages.add(match[1].replace('\\', '/'));
+    if (match) packages.add(match[1].replace(/\\/g, '/'));
   }
   process.send({ liveHeap: heapUsed, newSpace: newSpace.space_size, rss, packages: [...packages] });
 });
