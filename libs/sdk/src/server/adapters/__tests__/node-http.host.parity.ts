@@ -216,6 +216,8 @@ export const EXCHANGES: Exchange[] = [
   { method: 'GET', path: '/nowhere' },
   { method: 'POST', path: '/nowhere', headers: { 'content-type': 'application/json' }, body: json({ a: 1 }) },
   { method: 'GET', path: '/a%20b/<script>' },
+  { method: 'GET', path: 'http://[/' },
+  { method: 'GET', path: 'http://[/echo?a=1' },
   { method: 'OPTIONS', path: '/healthz' },
   { method: 'OPTIONS', path: '/items/1' },
   { method: 'OPTIONS', path: '/nowhere' },

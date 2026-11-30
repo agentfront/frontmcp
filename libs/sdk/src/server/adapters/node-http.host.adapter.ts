@@ -334,7 +334,9 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
   private needsExpress(req: http.IncomingMessage): boolean {
     if (!this.serveAll) return true;
     if (this.flavor.major < 5) {
-      const query = parseRequestUrl(req)?.query;
+      const query = queryOf(req);
+      // A target the URL parser can't read goes to this host's router, which answers 404 as Express does
+      if (query === undefined) return false;
       if (typeof query === 'string' && query.length > 0) return true;
     }
     if (!hasBody(req)) return false;
@@ -345,13 +347,17 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
   }
 
   private readonly handleRequest = (req: http.IncomingMessage, res: http.ServerResponse): void => {
-    if (this.needsExpress(req)) {
-      (this.expressHost().getHandler() as http.RequestListener)(req, res);
-      return;
-    }
     const request = req as NativeRequest;
     const response = res as NativeResponse;
-    this.app.handle(request, response, finalHandler(request, response, this.env));
+    try {
+      if (this.needsExpress(req)) {
+        (this.expressHost().getHandler() as http.RequestListener)(req, res);
+        return;
+      }
+      this.app.handle(request, response, finalHandler(request, response, this.env));
+    } catch (error) {
+      answerRequestError(error, request, response, () => response.destroy());
+    }
   };
 
   async start(portOrSocketPath: number | string, bindAddress?: string) {
@@ -375,6 +381,15 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
 
   override async stop(drainMs = SERVER_DRAIN_MS): Promise<void> {
     await this.listener.close(drainMs);
+  }
+}
+
+/** The request's query string, null without one, or undefined when the URL parser can't read its target. */
+function queryOf(req: http.IncomingMessage): string | null | undefined {
+  try {
+    return parseRequestUrl(req)?.query ?? null;
+  } catch {
+    return undefined;
   }
 }
 

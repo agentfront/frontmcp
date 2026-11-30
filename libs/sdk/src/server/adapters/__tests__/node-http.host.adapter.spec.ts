@@ -141,6 +141,40 @@ describe('NodeHttpHostAdapter', () => {
     expect(answer.status).toBe(403);
   });
 
+  it.each([4, 5] as const)(
+    'answers 404 to a target the URL parser cannot read, and keeps serving (Express %s)',
+    async (major) => {
+      const host = await started((h) => h.registerRoute('GET', '/mcp', echo as never), major);
+
+      const unreadable = await send(portOf(host), { method: 'GET', path: 'http://[/mcp?a=1' });
+      const next = await send(portOf(host), { method: 'GET', path: '/mcp' });
+
+      expect(unreadable.status).toBe(404);
+      expect(next.status).toBe(200);
+    },
+  );
+
+  it('answers 500 when it cannot hand a request on, and keeps serving', async () => {
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const host = await started((h) => h.registerRoute('POST', '/mcp', echo as never));
+    jest.spyOn(host as unknown as { expressHost(): never }, 'expressHost').mockImplementation(() => {
+      throw new Error('no Express app');
+    });
+
+    const failed = await send(portOf(host), {
+      method: 'POST',
+      path: '/mcp',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'a=1',
+    });
+    const next = await send(portOf(host), { method: 'GET', path: '/nowhere' });
+
+    expect({ status: failed.status, body: failed.body }).toEqual({ status: 500, body: 'Internal Server Error' });
+    expect(errorLog).toHaveBeenCalledWith('[frontmcp] HTTP request failed:', expect.any(Error));
+    expect(next.status).toBe(404);
+    errorLog.mockRestore();
+  });
+
   it('waits 60 seconds for the headers and 300 seconds for a whole request by default', async () => {
     const server = serverOf(await started((h) => h.registerRoute('GET', '/mcp', echo as never)));
 
