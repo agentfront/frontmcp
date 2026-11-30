@@ -291,7 +291,7 @@ describe('events:stream', () => {
 
     it('gives each anonymous session of a public server its own share of streams', async () => {
       const limited = await startScope({ events: { subscriptions: { maxPerPrincipal: 1 } } });
-      const sessionOf = (sessionId: string) => ({ surface: 'mcp', authInfo: { sessionId } });
+      const sessionOf = (sessionId: string) => ({ surface: 'mcp', authInfo: { sessionId, extra: { sessionId } } });
       const first = await openStream(limited, { ctx: sessionOf('anon-one') });
 
       await expect(openStream(limited, { ctx: sessionOf('anon-one'), arguments: { status: 'two' } })).rejects.toThrow(
@@ -313,6 +313,18 @@ describe('events:stream', () => {
       await expect(openStream(limited, { ctx: anonymous, arguments: { status: 'two' } })).rejects.toThrow(
         EventResourceExhaustedError,
       );
+      first.close();
+      await limited.dispose();
+    });
+
+    it('counts anonymous requests without a verified session as one owner, whatever session id each carries', async () => {
+      const limited = await startScope({ events: { subscriptions: { maxPerPrincipal: 1 } } });
+      const statelessRequest = (sessionId: string) => ({ surface: 'mcp', authInfo: { sessionId } });
+      const first = await openStream(limited, { ctx: statelessRequest('request-1') });
+
+      await expect(
+        openStream(limited, { ctx: statelessRequest('request-2'), arguments: { status: 'two' } }),
+      ).rejects.toThrow(EventResourceExhaustedError);
       first.close();
       await limited.dispose();
     });
