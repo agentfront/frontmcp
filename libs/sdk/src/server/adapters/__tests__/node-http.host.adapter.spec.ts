@@ -196,6 +196,46 @@ describe('NodeHttpHostAdapter', () => {
     errorLog.mockRestore();
   });
 
+  it.each([undefined, 'development'])('never sends a stack trace with NODE_ENV %s', async (nodeEnv) => {
+    const env = process.env['NODE_ENV'];
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    if (nodeEnv === undefined) delete process.env['NODE_ENV'];
+    else process.env['NODE_ENV'] = nodeEnv;
+    try {
+      const host = await started((h) => {
+        h.registerRoute('POST', '/mcp', echo as never);
+        h.registerRoute('GET', '/items/:id', echo as never);
+        h.registerRoute(
+          'GET',
+          '/fails',
+          sdkHttpHandler(async () => {
+            throw new Error('the handler failed');
+          }) as never,
+        );
+      });
+      const port = portOf(host);
+
+      const answers = [
+        await send(port, {
+          method: 'POST',
+          path: '/mcp',
+          headers: { 'content-type': 'application/json' },
+          body: '{not json',
+        }),
+        await send(port, { method: 'GET', path: '/items/%E0%A4%A' }),
+        await send(port, { method: 'GET', path: '/fails' }),
+      ];
+
+      expect(answers.map(({ status }) => status)).toEqual([400, 500, 500]);
+      for (const { body } of answers) {
+        expect(body).not.toMatch(/\bat |node_modules|\.ts:\d|<html/);
+      }
+    } finally {
+      process.env['NODE_ENV'] = env;
+      errorLog.mockRestore();
+    }
+  });
+
   it('waits 60 seconds for the headers and 300 seconds for a whole request by default', async () => {
     const server = serverOf(await started((h) => h.registerRoute('GET', '/mcp', echo as never)));
 

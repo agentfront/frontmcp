@@ -333,13 +333,10 @@ function errorStatusCode(err: { status?: unknown; statusCode?: unknown }): numbe
   return undefined;
 }
 
-function errorMessage(err: { stack?: string; toString?: () => string }, status: number, env: string): string {
-  let message: string | undefined;
-  if (env !== 'production') {
-    message = err.stack;
-    if (!message && typeof err.toString === 'function') message = err.toString();
-  }
-  return message || (http.STATUS_CODES[status] as string);
+/** The status text, or the message of an error marked `expose` below 500; never the stack, whatever the env. */
+function errorMessage(err: { expose?: unknown; message?: unknown }, status: number): string {
+  if (err.expose === true && status < 500 && typeof err.message === 'string' && err.message) return err.message;
+  return http.STATUS_CODES[status] as string;
 }
 
 function resourceName(req: NativeRequest): string {
@@ -351,10 +348,7 @@ function resourceName(req: NativeRequest): string {
   }
 }
 
-/**
- * The end of an Express app's stack: a 404 page when nothing answered, an error page (with the stack outside
- * production) when a handler failed, and the error logged as Express logs it.
- */
+/** The end of the stack: a 404 page when nothing answered, an error page without the stack, and the error logged. */
 export function finalHandler(req: NativeRequest, res: NativeResponse, env: string): NextFunction {
   return (err?: unknown) => {
     let headers: Record<string, unknown> | undefined;
@@ -374,7 +368,7 @@ export function finalHandler(req: NativeRequest, res: NativeResponse, env: strin
         if (error.headers && typeof error.headers === 'object')
           headers = { ...(error.headers as Record<string, unknown>) };
       }
-      message = errorMessage(error as { stack?: string }, statusCode, env);
+      message = errorMessage(error as { expose?: unknown; message?: unknown }, statusCode);
     } else {
       statusCode = 404;
       message = 'Cannot ' + req.method + ' ' + toLocationHeader(resourceName(req));
