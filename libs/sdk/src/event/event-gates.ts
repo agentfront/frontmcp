@@ -21,6 +21,7 @@ import {
   isPublicError,
   type EventErrorCodes,
 } from '../errors';
+import { STATELESS_SESSION_ID } from '../transport/transport.types';
 import { eventSubscriberOf } from './event-subscriber';
 import type EventRegistry from './event.registry';
 
@@ -29,8 +30,9 @@ export interface EventReader {
   /** The owner's key; undefined for anonymous callers, who share one subscription per event and arguments. */
   principalKey: string | undefined;
   /**
-   * Whose share of streams and poll leases the reader uses: an anonymous caller's session's; unset, the owner's
-   * (`principalKey`), and for an anonymous caller without a session one share with the others.
+   * Whose share of streams and poll leases the reader uses: the share of the session the server verified for an
+   * anonymous caller; unset, the owner's (`principalKey`), and for an anonymous caller without a verified session
+   * (a stateless request) one share with the others.
    */
   quotaKey?: string;
   subscriber: EventSubscriber;
@@ -68,9 +70,15 @@ export function eventReaderOf(
   if (authOptions !== undefined && !isPublicMode(authOptions)) {
     throw new EventForbiddenError(codes, eventName, 'this server needs a signed-in caller');
   }
-  const { sessionId } = authInfo;
-  const quotaKey = typeof sessionId === 'string' && sessionId !== '' ? `session:${sessionId}` : undefined;
+  const sessionId = verifiedSessionOf(authInfo);
+  const quotaKey = sessionId ? `session:${sessionId}` : undefined;
   return { principalKey: undefined, ...(quotaKey && { quotaKey }), subscriber: ANONYMOUS_SUBSCRIBER };
+}
+
+/** The session the server verified for the request (`authInfo.extra.sessionId`); a stateless request has none. */
+function verifiedSessionOf(authInfo: Partial<AuthInfo>): string | undefined {
+  const recorded = authInfo.extra?.['sessionId'];
+  return typeof recorded === 'string' && recorded !== '' && recorded !== STATELESS_SESSION_ID ? recorded : undefined;
 }
 
 /** Refuse a caller the event's `authorities` do not allow, with the parsed arguments as the rule's input. */
