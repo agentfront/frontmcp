@@ -2,8 +2,9 @@
 // `res.json()` (weak ETag, 304 on a fresh conditional GET, Content-Length, no body for HEAD), the final 404 and error
 // page (the `finalhandler` package), and the helpers they use. Each follows the Express major version installed, which
 // the host passes in as `flavor`; `res.redirect()` borrows Express's own, loaded the first time a handler redirects.
-import { createHash } from 'node:crypto';
 import * as http from 'node:http';
+
+import { sha1 } from '@frontmcp/utils';
 
 import { toLocationHeader } from '../../../utils/http-location.utils';
 import { parseRequestUrl } from './request-url';
@@ -94,7 +95,7 @@ const EMPTY_BODY_TAG = '"0-2jmj7l5rSw0yVb/vlWAYkK/YBwk"';
 /** Express's default (weak) ETag of a response body. */
 export function weakEntityTag(body: Buffer): string {
   if (body.length === 0) return `W/${EMPTY_BODY_TAG}`;
-  const hash = createHash('sha1').update(body).digest('base64').substring(0, 27);
+  const hash = Buffer.from(sha1(body)).toString('base64').substring(0, 27);
   return `W/"${body.length.toString(16)}-${hash}"`;
 }
 

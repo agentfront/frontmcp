@@ -21,6 +21,7 @@ import {
   isNode,
   randomBytes,
   randomUUID,
+  sha1,
   sha256,
   sha256Base64url,
   sha256Hex,
@@ -1317,5 +1318,15 @@ describe('Crypto Module', () => {
         expect(() => pemToPublicJwk('-----BEGIN PUBLIC KEY-----\nnot-a-key\n-----END PUBLIC KEY-----')).toThrow();
       });
     });
+  });
+});
+
+describe('sha1', () => {
+  it.each([
+    ['', 'da39a3ee5e6b4b0d3255bfef95601890afd80709'],
+    ['abc', 'a9993e364706816aba3e25717850c26c9cd0d89d'],
+  ])('hashes %j to the known digest', (input, digest) => {
+    expect(bytesToHex(sha1(input))).toBe(digest);
+    expect(bytesToHex(sha1(new TextEncoder().encode(input)))).toBe(digest);
   });
 });
