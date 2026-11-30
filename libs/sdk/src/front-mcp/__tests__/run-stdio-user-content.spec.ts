@@ -34,6 +34,9 @@ jest.mock('@frontmcp/protocol', () => {
   return { ...actual, McpServer: IdleMcpServer, StdioServerTransport: IdleStdioServerTransport };
 });
 
+// each test loads the SDK in a module registry of its own, which takes several seconds under coverage
+jest.setTimeout(30_000);
+
 async function until(condition: () => boolean): Promise<void> {
   const deadline = Date.now() + 5_000;
   while (!condition()) {
