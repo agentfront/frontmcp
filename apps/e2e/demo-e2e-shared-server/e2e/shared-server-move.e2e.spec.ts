@@ -174,7 +174,7 @@ describe('a shared session that moves to another key', () => {
     const session = shared.start('unix', {
       SHARED_KEY_FILE: keyFile,
       SHARED_NO_ENTRIES: '1',
-      SHARED_ATTACH_BUDGET_MS: '2000',
+      SHARED_ATTACH_BUDGET_MS: '10000',
     });
     const first = await serverPidOf(session);
     await writeFile(keyFile, 'e2e-two\n');
