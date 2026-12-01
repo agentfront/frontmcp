@@ -52,10 +52,11 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // 1.14 stack. Then +503 and +503: encoded reserved characters kept apart in resource URIs. Then +84 and +84: the mark
   // on FrontMCP's own HTTP handlers, which the node:http host serves without Express (#948). Then -12 and -12: the
   // flow middleware writes its response after its own error handling. Then +699 and +698: the future option, the
-  // server's notices, getRequestListener() and FrontMcpInstance.createRequestListener() (#1539)
+  // server's notices, getRequestListener() and FrontMcpInstance.createRequestListener() (#1539). Then +115 and +115:
+  // createRequestListener() shuts its server down when the host has no request listener
   // Then +257 and +257: the auth.clientCredentials option and the dcr.clients fields it reads (#1574), checked on the server only
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_368_132 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_375_368 },
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_368_247 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_375_483 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

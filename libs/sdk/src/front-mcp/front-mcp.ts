@@ -510,7 +510,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * export default FrontMcpInstance.createHandler(config);
    */
   public static async createHandler(options: FrontMcpConfigInput | FrontMcpConfigType): Promise<unknown> {
-    const server = await FrontMcpInstance.preparedServer(options, 'a serverless handler (createHandler)');
+    const { server } = await FrontMcpInstance.preparedServer(options, 'a serverless handler (createHandler)');
     return server.getHandler();
   }
 
@@ -524,22 +524,31 @@ export class FrontMcpInstance implements FrontMcpInterface {
   public static async createRequestListener(
     options: FrontMcpConfigInput | FrontMcpConfigType,
   ): Promise<RequestListener> {
-    const server = await FrontMcpInstance.preparedServer(options, 'a request listener (createRequestListener)');
-    const listener = server.getRequestListener();
-    if (!listener) {
-      throw new HttpHostFeatureError(
-        'createRequestListener()',
-        'the http.hostFactory host has no getRequestListener()',
-      );
+    const { instance, server } = await FrontMcpInstance.preparedServer(
+      options,
+      'a request listener (createRequestListener)',
+    );
+    try {
+      const listener = server.getRequestListener();
+      if (!listener) {
+        throw new HttpHostFeatureError(
+          'createRequestListener()',
+          'the http.hostFactory host has no getRequestListener()',
+        );
+      }
+      return listener;
+    } catch (error) {
+      // shutdown() logs any step that fails; the caller needs the reason no listener was returned
+      await instance.shutdown().catch(() => undefined);
+      throw error;
     }
-    return listener;
   }
 
   /** A server built and prepared without listening, for a handler a platform calls. */
   private static async preparedServer(
     options: FrontMcpConfigInput | FrontMcpConfigType,
     entry: string,
-  ): Promise<FrontMcpServer> {
+  ): Promise<{ instance: FrontMcpInstance; server: FrontMcpServer }> {
     const parsedConfig = frontMcpMetadataSchema.parse(options);
     const sessionSecretMissing = checkSessionSecret(parsedConfig, 'legacy');
     const frontMcp = new FrontMcpInstance(parsedConfig);
@@ -563,7 +572,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     await frontMcp.emitProvidersReady();
     warnUserContentIgnored(frontMcp.log, frontMcp.config.http, entry);
     frontMcp.log?.info('FrontMCP handler created (serverless mode)');
-    return server;
+    return { instance: frontMcp, server };
   }
 
   /**

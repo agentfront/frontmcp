@@ -4,6 +4,7 @@ import * as http from 'node:http';
 import 'reflect-metadata';
 
 import { App } from '../../common';
+import { HttpHostFeatureError } from '../../errors/transport.errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { installedExpressHost } from '../adapters/express-host-package';
 import { FrontMcpServerInstance } from '../server.instance';
@@ -126,6 +127,28 @@ describe('FrontMcpServerInstance hosts', () => {
     expect(await get(listener, '/health')).toBe(200);
     expect(warn.mock.calls.filter((args) => args.some((arg) => String(arg).includes('Express')))).toEqual([]);
     warn.mockRestore();
+  });
+
+  it('createRequestListener() shuts the server down when its host has no request listener', async () => {
+    const shutdown = jest.spyOn(FrontMcpInstance.prototype, 'shutdown');
+    const host = {
+      prepare: jest.fn(),
+      registerRoute: jest.fn(),
+      registerMiddleware: jest.fn(),
+      start: jest.fn(),
+      stop: jest.fn(),
+      getHandler: jest.fn(),
+    };
+
+    await expect(
+      FrontMcpInstance.createRequestListener({
+        info: { name: 'no-listener', version: '1.0.0' },
+        apps: [EmptyApp],
+        http: { hostFactory: host },
+      }),
+    ).rejects.toBeInstanceOf(HttpHostFeatureError);
+    expect(shutdown).toHaveBeenCalledTimes(1);
+    shutdown.mockRestore();
   });
 
   it('writes its notices through the SDK logger', async () => {
