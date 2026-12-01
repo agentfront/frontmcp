@@ -412,7 +412,15 @@ describe('the surface hash a call sends back', () => {
     const before = await surfaceNow();
     billing.set(false);
 
-    expect(await codeOfCall('always_on', before)).toBeUndefined();
+    const result = await scope.runFlowForOutput('tools:call-tool', {
+      request: {
+        method: 'tools/call',
+        params: { name: 'always_on', arguments: {}, _meta: { [SURFACE_META_KEY]: before } },
+      },
+      ctx: { authInfo: { sessionId: 'elsewhere' } },
+    });
+
+    expect(result).toMatchObject({ structuredContent: { ran: 'always_on' } });
   });
 
   it('wins over what this process remembers of a session that listed again elsewhere', async () => {

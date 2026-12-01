@@ -1,3 +1,4 @@
+import { PublicMcpError } from '../mcp.error';
 import { SessionClaimConflictError, SessionEndUnconfirmedError } from '../transport.errors';
 
 describe('SessionClaimConflictError', () => {
@@ -15,6 +16,8 @@ describe('SessionEndUnconfirmedError', () => {
   it('is a retryable 503 that names no instance to the client', () => {
     const error = new SessionEndUnconfirmedError('node-secret-7', 2.2, 'no answer within 5000ms', 'timed-out');
 
+    expect(error).toBeInstanceOf(SessionEndUnconfirmedError);
+    expect(error).toBeInstanceOf(PublicMcpError);
     expect(error.statusCode).toBe(503);
     expect(error.code).toBe('SESSION_END_UNCONFIRMED');
     expect(error.retryAfterSeconds).toBe(3);
