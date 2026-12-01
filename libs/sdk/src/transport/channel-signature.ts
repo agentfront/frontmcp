@@ -4,7 +4,7 @@
  * an instance acts only on messages whose signature verifies.
  */
 
-import { getKey } from '@frontmcp/auth';
+import { getKey } from '@frontmcp/auth/schemas';
 import { base64urlDecode, base64urlEncode, bytesToHex, hkdfSha256, hmacSha256, timingSafeEqual } from '@frontmcp/utils';
 
 const encoder = new TextEncoder();

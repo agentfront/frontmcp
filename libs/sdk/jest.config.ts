@@ -52,6 +52,7 @@ module.exports = {
     '^@frontmcp/ui$': '<rootDir>/../ui/dist/index.js',
     '^@frontmcp/ui/(.*)$': '<rootDir>/../ui/dist/$1/index.js',
     '^@frontmcp/auth$': '<rootDir>/../auth/src/index.ts',
+    '^@frontmcp/auth/schemas$': '<rootDir>/../auth/src/schemas.ts',
     // Pinned so a spec's jest.mock and the code's lazy require resolve it the same way, built or not.
     '^@frontmcp/storage-sqlite$': '<rootDir>/../storage-sqlite/src/index.ts',
     '^@frontmcp/utils$': '<rootDir>/../utils/src/index.ts',

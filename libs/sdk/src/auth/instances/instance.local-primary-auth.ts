@@ -24,7 +24,6 @@ import {
   StorageConsentStore,
   StorageFederatedAuthSessionStore,
   StorageOrchestratedTokenStore,
-  TokenNotAvailableError,
   tokenStorageKeyHashSecret,
   verifyClientAssertion,
   verifyPkce,
@@ -43,6 +42,7 @@ import {
   type OrchestratedTokenStore as TokenStore,
   type VerifyResult,
 } from '@frontmcp/auth';
+import { TokenNotAvailableError } from '@frontmcp/auth/schemas';
 import {
   getEnv,
   isProduction,

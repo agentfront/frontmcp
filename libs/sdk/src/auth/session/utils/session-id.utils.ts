@@ -5,14 +5,12 @@
 // Crypto utils (encryptJson, decryptSessionJson, etc.) are now in @frontmcp/auth.
 
 import {
-  encryptJson,
   getTokenSignatureFingerprint,
-  safeDecrypt,
-  TinyTtlCache,
   type AIPlatformType,
   type SessionIdPayload,
   type TransportProtocolType,
 } from '@frontmcp/auth';
+import { encryptJson, safeDecrypt, TinyTtlCache } from '@frontmcp/auth/schemas';
 import { getMachineId, randomUUID } from '@frontmcp/utils';
 
 import { type PlatformDetectionConfig } from '../../../common/types/options/session';

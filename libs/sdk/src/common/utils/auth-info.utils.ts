@@ -1,4 +1,5 @@
-import { detectPrincipal, scopesFromClaims, type AuthPrincipal } from '@frontmcp/auth';
+import type { AuthPrincipal } from '@frontmcp/auth';
+import { detectPrincipal, scopesFromClaims } from '@frontmcp/auth/schemas';
 
 import type { Authorization, SessionIdPayload } from '../types/auth/session.types';
 

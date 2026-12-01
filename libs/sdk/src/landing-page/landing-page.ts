@@ -1,4 +1,4 @@
-import { isPublicMode } from '@frontmcp/auth';
+import { isPublicMode } from '@frontmcp/auth/schemas';
 import { base64Encode, escapeHtml, sha256 } from '@frontmcp/utils';
 
 import { httpRespond, type HttpOutput, type ScopeEntry, type ServerRequest } from '../common';

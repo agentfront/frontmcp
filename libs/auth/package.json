@@ -64,6 +64,33 @@
         "default": "./dist/esm/index.mjs"
       }
     },
+    "./schemas": {
+      "development": "./src/schemas.ts",
+      "workerd": {
+        "require": {
+          "types": "./dist/schemas.d.ts",
+          "default": "./dist/schemas.js"
+        },
+        "import": {
+          "types": "./dist/schemas.d.ts",
+          "default": "./dist/esm/schemas.mjs"
+        }
+      },
+      "browser": {
+        "types": "./dist/schemas.d.ts",
+        "import": "./dist/browser/schemas.mjs",
+        "module": "./dist/browser/schemas.mjs",
+        "default": "./dist/schemas.js"
+      },
+      "require": {
+        "types": "./dist/schemas.d.ts",
+        "default": "./dist/schemas.js"
+      },
+      "import": {
+        "types": "./dist/schemas.d.ts",
+        "default": "./dist/esm/schemas.mjs"
+      }
+    },
     "./native": {
       "development": "./src/native/index.ts",
       "require": {

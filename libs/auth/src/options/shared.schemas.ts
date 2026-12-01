@@ -847,7 +847,7 @@ export {
   type CimdNetworkConfig,
   type CimdConfig,
   type CimdConfigInput,
-} from '../cimd';
+} from '../cimd/cimd.types';
 
 // Re-export types used from external modules
 export type { RedisConfig };

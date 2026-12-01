@@ -9,4 +9,4 @@ export {
   isOrchestratedLocal,
   isOrchestratedRemote,
   allowsPublicAccess,
-} from '@frontmcp/auth';
+} from '@frontmcp/auth/schemas';

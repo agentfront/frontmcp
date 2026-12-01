@@ -148,14 +148,14 @@ function assertDisjoint(outputs) {
   const ownerOf = new Map();
   for (const [output, { inputs }] of outputs) {
     for (const input of Object.keys(inputs)) {
-      if (input.startsWith(`${NAMESPACE}:`) || input === '<runtime>') continue;
+      if (/^[\w-]+:/.test(input) || input === '<runtime>') continue;
       if (ownerOf.has(input)) throw new Error(`${input} is bundled into both ${ownerOf.get(input)} and ${output}`);
       ownerOf.set(input, output);
     }
   }
 }
 
-function coldChunks({ entry, chunks, analysisPlugins = [] }) {
+function coldChunks({ entry, chunks, analysisPlugins = [], chunkPlugins = [] }) {
   return {
     name: 'cold-chunks',
     async setup(build) {
@@ -195,6 +195,7 @@ function coldChunks({ entry, chunks, analysisPlugins = [] }) {
                     plan.chunkOf.has(importer) && plan.chunkOf.get(importer) !== plan.chunkOf.get(target),
                 }),
             },
+            ...chunkPlugins,
           ],
         });
         const mainOutputs = Object.entries(result.metafile.outputs).filter(([, output]) => output.entryPoint === entry);

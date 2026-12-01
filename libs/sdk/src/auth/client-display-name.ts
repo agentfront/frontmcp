@@ -17,7 +17,8 @@
  * Since a name proves nothing, the pages also show where the client's code goes and whether the operator listed the
  * client ({@link clientDetailsOf}).
  */
-import { isCimdClientId, isOrchestratedMode, type ClientDetails } from '@frontmcp/auth';
+import { isCimdClientId, type ClientDetails } from '@frontmcp/auth';
+import { isOrchestratedMode } from '@frontmcp/auth/schemas';
 
 import type { ScopeEntry } from '../common';
 import type { LocalPrimaryAuth } from './instances/instance.local-primary-auth';

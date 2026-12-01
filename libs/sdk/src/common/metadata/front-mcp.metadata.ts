@@ -1,4 +1,5 @@
-import { authProvidersVaultOptionsSchema, type AuthProvidersVaultOptions } from '@frontmcp/auth';
+import type { AuthProvidersVaultOptions } from '@frontmcp/auth';
+import { authProvidersVaultOptionsSchema } from '@frontmcp/auth/schemas';
 import { guardConfigSchema, type GuardConfig } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 

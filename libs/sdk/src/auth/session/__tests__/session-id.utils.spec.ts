@@ -28,9 +28,16 @@ jest.mock('@frontmcp/auth', () => {
   const actual = jest.requireActual('@frontmcp/auth');
   return {
     ...actual,
+    getTokenSignatureFingerprint: jest.fn(() => 'default-sig'),
+  };
+});
+
+jest.mock('@frontmcp/auth/schemas', () => {
+  const actual = jest.requireActual('@frontmcp/auth/schemas');
+  return {
+    ...actual,
     encryptJson: jest.fn(() => 'test-iv.test-tag.test-data'),
     safeDecrypt: jest.fn(() => null),
-    getTokenSignatureFingerprint: jest.fn(() => 'default-sig'),
   };
 });
 
@@ -43,11 +50,14 @@ const { randomUUID: mockRandomUUID, getMachineId: mockGetMachineId } = require('
   randomUUID: jest.Mock;
   getMachineId: jest.Mock;
 };
-const {
-  encryptJson: mockEncryptJson,
-  safeDecrypt: mockSafeDecrypt,
-  getTokenSignatureFingerprint: mockGetTokenSignatureFingerprint,
-} = require('@frontmcp/auth') as Record<string, jest.Mock>;
+const { getTokenSignatureFingerprint: mockGetTokenSignatureFingerprint } = require('@frontmcp/auth') as Record<
+  string,
+  jest.Mock
+>;
+const { encryptJson: mockEncryptJson, safeDecrypt: mockSafeDecrypt } = require('@frontmcp/auth/schemas') as Record<
+  string,
+  jest.Mock
+>;
 const { detectPlatformFromUserAgent: mockDetectPlatformFromUserAgent } =
   require('../../../notification/notification.service') as { detectPlatformFromUserAgent: jest.Mock };
 

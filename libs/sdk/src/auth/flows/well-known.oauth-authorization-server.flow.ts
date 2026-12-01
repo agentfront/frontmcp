@@ -1,7 +1,8 @@
 // auth/flows/well-known.oauth-authorization-server.flow.ts
 import 'reflect-metadata';
 
-import { advertisedScopes, CLIENT_ASSERTION_SIGNING_ALGORITHMS, trimSlash } from '@frontmcp/auth';
+import { advertisedScopes, CLIENT_ASSERTION_SIGNING_ALGORITHMS } from '@frontmcp/auth';
+import { trimSlash } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { isProduction } from '@frontmcp/utils';
 

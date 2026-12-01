@@ -19,7 +19,7 @@ export {
   cimdSecurityConfigSchema,
   cimdNetworkConfigSchema,
   cimdConfigSchema,
-} from '@frontmcp/auth';
+} from '@frontmcp/auth/schemas';
 // NOTE: This module is a legacy re-export stub; the active SDK auth surface is
 // ./index.ts (which re-exports directly from @frontmcp/auth).
 export type {

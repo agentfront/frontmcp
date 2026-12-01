@@ -1,6 +1,7 @@
 // The esbuild options of the CommonJS build (build-cjs). Its root takes src/lazy-subsystems.ts for ./subsystems, so a
 // CommonJS process sets up jobs, workflows, channels, remote MCP and the ESM loader when it first reads their exports,
-// and the code of each cold chunk below stays out of index.js until a server first loads it (#948).
+// the code of each cold chunk below stays out of index.js until a server first loads it, and @frontmcp/auth loads the
+// first time the SDK reads a name that @frontmcp/auth/schemas doesn't have (#948).
 const path = require('node:path');
 
 const { coldChunks } = require('./esbuild.cold-chunks');
@@ -47,6 +48,30 @@ const COLD_CHUNKS = {
   'direct-client': sourcePaths('direct/'),
   ha: sourcePaths('ha/', 'transport/bus/', 'transport/relay/'),
   'storage-sqlite': ['libs/storage-sqlite/'],
+};
+
+const LAZY_AUTH = 'lazy-auth';
+// Reading a name of the facade loads @frontmcp/auth and puts it behind the facade; what a server without auth reads is in ./schemas
+const LAZY_AUTH_FACADE = `import*as auth from "${LAZY_AUTH}:facade";
+export*from "${LAZY_AUTH}:names";
+const loadAuth=()=>Object.setPrototypeOf(auth,require("@frontmcp/auth"));
+Object.setPrototypeOf(auth,new Proxy({},{get:(_,name)=>loadAuth()[name],has:(_,name)=>name in loadAuth()}));`;
+
+const lazyAuth = {
+  name: LAZY_AUTH,
+  setup(build) {
+    build.onResolve({ filter: /^@frontmcp\/auth$/ }, (args) =>
+      args.namespace === LAZY_AUTH ? { path: args.path, external: true } : { path: 'facade', namespace: LAZY_AUTH },
+    );
+    build.onResolve({ filter: new RegExp(`^${LAZY_AUTH}:`) }, (args) => ({
+      path: args.path.slice(LAZY_AUTH.length + 1),
+      namespace: LAZY_AUTH,
+    }));
+    build.onLoad({ filter: /.*/, namespace: LAZY_AUTH }, (args) => ({
+      contents: args.path === 'names' ? 'module.exports={};' : LAZY_AUTH_FACADE,
+      loader: 'js',
+    }));
+  },
 };
 
 const lazySubsystems = {
@@ -98,7 +123,13 @@ module.exports = {
     '#import-computed',
   ],
   plugins: [
+    lazyAuth,
     lazySubsystems,
-    coldChunks({ entry: ROOT_ENTRY.split(path.sep).join('/'), chunks: COLD_CHUNKS, analysisPlugins: [lazySubsystems] }),
+    coldChunks({
+      entry: ROOT_ENTRY.split(path.sep).join('/'),
+      chunks: COLD_CHUNKS,
+      analysisPlugins: [lazySubsystems],
+      chunkPlugins: [lazyAuth],
+    }),
   ],
 };

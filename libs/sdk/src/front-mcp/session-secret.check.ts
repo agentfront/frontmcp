@@ -1,6 +1,6 @@
 // file: libs/sdk/src/front-mcp/session-secret.check.ts
 
-import { isSessionSecretConfigured, SessionSecretRequiredError } from '@frontmcp/auth';
+import { isSessionSecretConfigured, SessionSecretRequiredError } from '@frontmcp/auth/schemas';
 import { isProduction } from '@frontmcp/utils';
 
 import { type FrontMcpConfigType } from '../common';
