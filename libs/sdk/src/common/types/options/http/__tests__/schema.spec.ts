@@ -121,4 +121,31 @@ describe('httpOptionsSchema', () => {
       expect(() => httpOptionsSchema.parse({ bodyLimit: value })).toThrow();
     });
   });
+
+  describe('routes (#1583)', () => {
+    const fetchRoute = () => new Response('ok');
+    const handlerRoute = () => undefined;
+
+    it('accepts a fetch route and a handler route', () => {
+      const parsed = httpOptionsSchema.parse({
+        routes: [
+          { method: 'GET', path: '/web', fetch: fetchRoute },
+          { method: 'GET', path: '/legacy', handler: handlerRoute },
+        ],
+      });
+
+      expect(parsed.routes?.map((route) => [route.path, route.fetch ?? route.handler])).toEqual([
+        ['/web', fetchRoute],
+        ['/legacy', handlerRoute],
+      ]);
+    });
+
+    it.each([
+      ['both fetch and handler', { fetch: fetchRoute, handler: handlerRoute }],
+      ['neither fetch nor handler', {}],
+      ['a fetch that is not a function', { fetch: 'nope' }],
+    ])('refuses a route with %s', (_name, route) => {
+      expect(() => httpOptionsSchema.parse({ routes: [{ method: 'GET', path: '/web', ...route }] })).toThrow();
+    });
+  });
 });

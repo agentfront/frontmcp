@@ -20,6 +20,7 @@ import {
   type CheckClientIpFn,
   type VerifyResult,
 } from '../custom-routes.helper';
+import { isSdkHttpHandler } from '../sdk-http-handler';
 
 function makeLogger(): FrontMcpLogger {
   return {
@@ -413,6 +414,30 @@ describe('custom-routes.helper', () => {
       expect({ method, path }).toEqual({ method: 'GET', path: '/ping' });
       expect(handler).toHaveBeenCalledTimes(1);
       expect(verifySession).not.toHaveBeenCalled();
+    });
+
+    it('marks a fetch route, not a handler route, as one the node:http host serves without Express', () => {
+      const server = makeServer();
+      const routes: HttpRouteConfig[] = [
+        { method: 'GET', path: '/web', fetch: () => new Response('web') },
+        { method: 'GET', path: '/legacy', handler: jest.fn() },
+      ];
+
+      registerCustomHttpRoutes({
+        routes,
+        server: server as never,
+        verifySession,
+        checkClientIp,
+        entryPath: '',
+        routeBase: '',
+        logger,
+      });
+
+      const served = server.registerRoute.mock.calls.map(([, path, handler]) => [path, isSdkHttpHandler(handler)]);
+      expect(served).toEqual([
+        ['/web', true],
+        ['/legacy', false],
+      ]);
     });
 
     it('checks the client IP before an auth:true route verifies the session (GHSA-hwfp-xv2f-fr8g)', async () => {
