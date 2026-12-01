@@ -7,7 +7,7 @@ import type { ServerRequest, ServerRequestHandler, ServerResponse } from '../../
 import { sdkHttpHandler } from '../../sdk-http-handler';
 import { ExpressHostAdapter } from '../express.host.adapter';
 import type { ExpressHostAdapterOptions } from '../host-adapter.shared';
-import { NodeHttpHostAdapter, type ExpressFlavor } from '../node-http.host.adapter';
+import { NodeHttpHostAdapter, type ExpressFlavor, type NodeHttpHostSettings } from '../node-http.host.adapter';
 
 export interface Exchange {
   method: string;
@@ -66,7 +66,7 @@ export function describeRequest(req: ServerRequest): Record<string, unknown> {
   };
 }
 
-type Register = (host: {
+export type Register = (host: {
   registerRoute: ExpressHostAdapter['registerRoute'];
   registerMiddleware: ExpressHostAdapter['registerMiddleware'];
 }) => void;
@@ -358,9 +358,10 @@ export async function startPair(
   flavor: ExpressFlavor,
   options: ExpressHostAdapterOptions | undefined,
   register: Register,
+  settings?: NodeHttpHostSettings,
 ): Promise<HostPair> {
   const expressHost = new ExpressHostAdapter(options);
-  const nativeHost = new NodeHttpHostAdapter(options, flavor);
+  const nativeHost = new NodeHttpHostAdapter(options, flavor, settings);
   register(expressHost);
   register(nativeHost);
   try {
