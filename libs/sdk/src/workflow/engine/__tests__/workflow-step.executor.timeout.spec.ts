@@ -254,6 +254,27 @@ describe('WorkflowStepExecutor', () => {
     });
   });
 
+  describe('a run that stops', () => {
+    it("still ends a step at its timeout, with the run's reason, when the attempt's flow hangs before the job", async () => {
+      pipeLoads = [hang];
+      const run = new AbortController();
+      const step = { id: 'step-1', jobName: 'piped', timeout: 50, retry: { maxAttempts: 1 } } as WorkflowStep;
+      const executor = new WorkflowStepExecutor(jobs, logger, { authInfo: {}, signal: run.signal });
+      const reason = new Error('the run was cancelled');
+
+      const ended = executor.executeStep(step, {}).catch((error: unknown) => error);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      run.abort(reason);
+      const outcome = await Promise.race([
+        ended,
+        new Promise((resolve) => setTimeout(() => resolve('pending'), 1_000)),
+      ]);
+
+      expect(outcome).toBe(reason);
+      expect(executions).toEqual([]);
+    });
+  });
+
   describe('the timeout a step takes', () => {
     it('sets no limit for a step whose timeout is 0', async () => {
       const step = { id: 'step-1', jobName: 'started', timeout: 0, retry: { maxAttempts: 1 } } as WorkflowStep;

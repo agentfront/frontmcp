@@ -143,7 +143,8 @@ export class LeaseHolder {
       if (this.handingOver) {
         await this.options.storage.expireIfEquals(this.options.key, this.id, this.leaseSeconds);
       } else if (this.held && (await this.preferredElsewhere())) {
-        this.handOver();
+        if (await this.renew()) this.handOver();
+        else this.lose('lost its lease; another process runs it now');
       } else if (this.held) {
         if (!(await this.renew())) this.lose('lost its lease; another process runs it now');
       } else if (!this.stopped) {

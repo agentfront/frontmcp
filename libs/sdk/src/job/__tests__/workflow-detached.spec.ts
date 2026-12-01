@@ -261,6 +261,67 @@ describe('a detached workflow run', () => {
     );
   });
 
+  it('stays booting under its boot lease while no runner process is recorded, and fails once the lease is gone', async () => {
+    const server = await open();
+    const scope = scopeOf(server);
+    const booting = (runId: string, runnerId: string): WorkflowRunRecord =>
+      ({
+        runId,
+        jobId: 'two_steps',
+        jobName: 'two_steps',
+        workflowName: 'two_steps',
+        state: 'pending',
+        input: { tag: runId },
+        startedAt: Date.now(),
+        attempt: 1,
+        maxAttempts: 1,
+        logs: [],
+        background: true,
+        stepResults: {},
+        scopeId: scope.id,
+        runner: { kind: 'detached', id: runnerId, pid: 0, hostname: os.hostname() },
+      }) as WorkflowRunRecord;
+    await storeOf(server).createRun(booting('leased', 'runner-leased'));
+    await storeOf(server).touchRunner?.('runner-leased', 60);
+    await storeOf(server).createRun(booting('unleased', 'runner-unleased'));
+
+    const reconciler = starterOn(server);
+    await reconciler.reconcile();
+
+    expect((await runOf(server, 'leased'))?.state).toBe('pending');
+    expect(await runOf(server, 'unleased')).toEqual(
+      expect.objectContaining({ state: 'failed', error: expect.objectContaining({ name: 'JobRunnerBootError' }) }),
+    );
+    await reconciler.cancel('leased');
+    await reconciler.dispose();
+  });
+
+  it("is accepted with its run id when its runner's pid cannot be recorded, and names no process until then", async () => {
+    const server = await open();
+    const scope = scopeOf(server);
+    const workflow = scope.workflows?.findByName('two_steps');
+    const jobs = scope.jobs;
+    if (!workflow || !jobs) throw new Error('the workflow is not registered');
+    const store = storeOf(server);
+    const realUpdate = store.updateUnfinishedRun?.bind(store);
+    jest.spyOn(store, 'updateUnfinishedRun').mockImplementation(async (runId, updates) => {
+      if ((updates as WorkflowRunRecord).runner?.pid === 4242) throw new Error('the store is unreachable');
+      return realUpdate ? realUpdate(runId, updates) : false;
+    });
+    const warn = jest.spyOn(scope.logger, 'warn');
+    const starter = starterOn(server, { spawnDetached: () => ({ pid: 4242, once: () => undefined }) });
+
+    const handle = await starter.executeWorkflow(workflow, jobs, { workflowInput: { tag: 'w9' } });
+
+    expect(handle).toEqual({ runId: expect.any(String), state: 'pending' });
+    expect((await runOf(server, handle.runId))?.runner).toEqual(expect.objectContaining({ kind: 'detached', pid: 0 }));
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(`Could not record the runner pid of run ${handle.runId}`),
+    );
+    await starter.cancel(handle.runId);
+    await starter.dispose();
+  });
+
   it('is refused by an in-process server, which has no entry a runner can run again', async () => {
     const server = await open();
     const caller = { authContext: { sessionId: 'alice-session', user: { sub: 'alice' } } };

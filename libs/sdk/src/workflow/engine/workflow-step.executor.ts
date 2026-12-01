@@ -101,7 +101,7 @@ export class WorkflowStepExecutor {
    * not started yet never starts, and a started one sees `this.signal` aborted while its flow ends as
    * failed (its `Did('execute')` hooks don't run). The timer does not stop `execute()` itself. A run
    * that stops aborts the attempt too, and the step ends once the attempt's flow did (its job's
-   * `cleanup` and its admission slot included), with the run's reason.
+   * `cleanup` and its admission slot included), or at the step's timeout at the latest, with the run's reason.
    */
   private executeWithTimeout(
     job: JobEntry,
@@ -120,13 +120,10 @@ export class WorkflowStepExecutor {
         abandon.abort(reason);
         reject(reason);
       };
-      const timer =
-        timeout > 0 ? setTimeout(() => stop(new WorkflowJobTimeoutError(job.name, timeout)), timeout) : undefined;
-      // The run stopped (cancelled or interrupted): its attempt is aborted with that reason, and waited for
-      const stopped = () => {
-        clearTimeout(timer);
-        abandon.abort(run?.reason);
-      };
+      const timedOut = () => stop(run?.aborted ? run.reason : new WorkflowJobTimeoutError(job.name, timeout));
+      const timer = timeout > 0 ? setTimeout(timedOut, timeout) : undefined;
+      // The run stopped (cancelled or interrupted): its attempt is aborted with that reason, and waited for until the timer
+      const stopped = () => abandon.abort(run?.reason);
       run?.addEventListener('abort', stopped, { once: true });
       const settle = () => {
         clearTimeout(timer);
