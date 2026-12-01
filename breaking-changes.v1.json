@@ -914,5 +914,71 @@
     "old": "DashboardPlugin.init({ auth: { enabled: true, token: process.env.DASHBOARD_TOKEN } }) // the token gated the page; the MCP endpoint took the server's own authentication only",
     "new": "DashboardPlugin.init({ enabled: true, auth: { enabled: true, token: process.env.DASHBOARD_TOKEN } }) // MCP clients send it as Bearer or x-frontmcp-dashboard-token",
     "migration": "`enabled` and `auth` now cover the dashboard's MCP endpoint and its tools (`dashboard:graph`, `dashboard:list-tools`, `dashboard:list-resources`), not only the page. With `enabled: false`, or with `NODE_ENV=production` and no `enabled`, the page and the MCP endpoint answer `404` and the tools refuse with `DASHBOARD_DISABLED` on every transport. To keep the dashboard in production, set `enabled: true` together with `auth`.\n\nWith `auth` on, the MCP endpoint needs the token too, in addition to the server's own authentication, which still applies first. An MCP client sends it as `Authorization: Bearer <token>` or, when `Authorization` carries the server's own token, as `x-frontmcp-dashboard-token: <token>`. `?token=` is accepted for the page only. The page, opened with the token, sets an HttpOnly, `SameSite=Strict` cookie (`frontmcp_dashboard`, `Secure` on https) that its own client uses. `createDirect` and stdio have no way to send the token, so with `auth` on the tools refuse there.\n\n`basePath` moves only the page. The MCP endpoint stays at the dashboard app's route (`/dashboard`, after `http.entryPath`), and the page's client now uses it; it used `<basePath>/sse` before.\n\nConsequence to plan for: on a server with non-public auth, the page's client carries the dashboard cookie but no server credential, so its graph and SSE stream get `401` from the server's authentication. Run the dashboard on a public/development server, or front it with a proxy that injects a credential, scoped to the dashboard's own routes (`/dashboard`, `/dashboard/sse` and `/dashboard/message`) and holding no grant beyond the dashboard scope. Injecting a server credential across the MCP endpoint instead would let any page on that origin issue arbitrary authenticated JSON-RPC.\n\nOnly the Node server (`bootstrap`, `createHandler`) serves the dashboard's route. `createFetchHandler`, `createDirect`, `connect()` and stdio serve the server's own apps; up to 1.8.2 they served the dashboard's scope instead whenever `DashboardApp` was in `apps`. They still serve it when `DashboardApp` is the only app.\n\nSignature changes: `generateDashboardHtml(options, mcpPath?)` and `createDashboardAuthValidator(auth, surface = 'page')`."
+  },
+  {
+    "id": "BC-086",
+    "title": "1.15: during a rolling deploy, ending a session that a pod before 1.15 owns can answer 503",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "1.15.0",
+    "old": "// distributed mode, rolling deploy: a 1.14 pod owns the session, and the receiving pod does not listen on its relay channel yet\n// DELETE / with Mcp-Session-Id -> 204 once the session's bus entry is gone",
+    "new": "// the same DELETE on a 1.15 pod -> 503 with Retry-After (SESSION_END_UNCONFIRMED); the stored session is deleted\n// only the owner's session-destroyed answer, or the closedBy tombstone it leaves, confirms the end",
+    "migration": "In distributed mode, a session end that the receiving pod asks the owner for over the bus (when it cannot relay the `DELETE`: its relay channel is not subscribed yet, the owner's heartbeat lapsed, or the session moved meanwhile) is now confirmed only by the owning pod: its `session-destroyed` answer, or the tombstone it leaves on the session's bus entry (`closedBy`, its node id, kept 60 s) when it revokes the session. Up to 1.14 a bus entry that was gone counted as the owner's confirmation, although the entry can go for other reasons while the owner still serves the session. Pods before 1.15 leave no tombstone, so during a rolling deploy such a `DELETE` for a session that a pod before 1.15 owns answers `503` with `Retry-After` (`SESSION_END_UNCONFIRMED`) instead of `204`; the stored session is still deleted, as for any unconfirmed end. Retry the `DELETE` after `Retry-After`, or deploy every pod at once. Steady clusters see no change, and 1.14 pods read the bus entry as before. A `DELETE` whose owner is gone (no pod listens on its channel and its heartbeat expired) still answers `204`. See `frontmcp-production-readiness/references/distributed-ha.md`."
+  },
+  {
+    "id": "BC-087",
+    "title": "1.15: HttpRouteConfig is a union of fetch and handler routes",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "1.15.0",
+    "old": "interface TimedRoute extends HttpRouteConfig { timeoutMs: number } // compiled: HttpRouteConfig was an interface\nroute.handler(req, res, next); // handler was required",
+    "new": "interface TimedRoute extends HttpHandlerRouteConfig { timeoutMs: number }\nif (route.handler) route.handler(req, res, next); // a fetch route has no handler",
+    "migration": "`HttpRouteConfig`, the type of an `http.routes` entry, is now `HttpFetchRouteConfig | HttpHandlerRouteConfig`: a route has exactly one of `fetch`, a web-standard `(request, { params, authSession }) => Response` new in 1.15, or `handler`, the `(req, res, next)` style. Up to 1.14 it was an interface whose `handler` was required. A route written as `{ method, path, handler }` compiles and runs unchanged. An interface that extended `HttpRouteConfig` no longer compiles (TS2312, an interface cannot extend a union): extend `HttpHandlerRouteConfig`, or use an intersection type. Code that reads `route.handler` from an `HttpRouteConfig` gets `ServerRequestHandler | undefined` and checks it first. Nothing changes at runtime."
+  },
+  {
+    "id": "BC-088",
+    "title": "1.15: LocalDcrClient.redirectUris is optional on the type",
+    "package": "@frontmcp/auth",
+    "category": "change",
+    "severity": "low",
+    "since": "1.15.0",
+    "old": "const uris: string[] = client.redirectUris; // compiled: redirectUris was required",
+    "new": "const uris: string[] = client.redirectUris ?? []; // a client_credentials-only client may have none",
+    "migration": "`LocalDcrClient`, the type of an `auth.dcr.clients` entry (exported from `@frontmcp/auth` and `@frontmcp/sdk`), declares `redirectUris?: string[]`, so that a client that uses only the `client_credentials` grant (`auth.clientCredentials`, new in 1.15) needs none. The config still requires at least one redirect URI for a client whose `grantTypes` include `authorization_code` (the default), and refuses it at startup otherwise, as before. The type also adds `'private_key_jwt'` to `tokenEndpointAuthMethod` and `'client_credentials'` to `grantTypes`, so an exhaustive `switch` over either gets a new case. Code that reads `redirectUris` from a `LocalDcrClient` under `strictNullChecks` uses `client.redirectUris ?? []`. Nothing changes at runtime for an existing config."
+  },
+  {
+    "id": "BC-089",
+    "title": "1.15: job and workflow end states follow the stored run record",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "1.15.0",
+    "old": "// a cancel that loses the race to the runner's own cancelled write\n// -> JobRunFinishedError: Run \"<id>\" already finished as cancelled (JOB_RUN_FINISHED)",
+    "new": "// the same cancel succeeds: the run is cancelled\n// an inline workflow whose end write lost answers with the stored state (for example interrupted), not completed",
+    "migration": "A race between two writes of a run's end state now settles by what the store recorded. A cancel that loses to the runner's own `cancelled` write reads the run again and succeeds; up to 1.14 it failed with `JobRunFinishedError` (`JOB_RUN_FINISHED`, 409) although the run ended cancelled. An inline workflow whose final write lost to another (a cancel or an interruption stored first) answers with the stored end, for example `interrupted`, instead of the engine's own `completed`. A detached runner stops when the run ended before it took the run over. A detached workflow's run record names pid `0` as its runner until the process it started is recorded, and its boot lease, not the parent's pid, decides meanwhile whether the runner is gone; a detached job whose process has no pid at spawn ends through the spawn `error` event, not at the next one-second check. Code that caught `JOB_RUN_FINISHED` after a cancel, or that read `completed` from such a workflow run, reads the stored state instead."
+  },
+  {
+    "id": "BC-090",
+    "title": "1.15: a server on a container readies the container's providers in the container's build order",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "1.15.0",
+    "old": "const container = await createContainer({ providers: [Settings, SettingsReader] });\n@FrontMcp({ container, providers: [SettingsReader, Settings] }) // onReady(): SettingsReader, then Settings",
+    "new": "@FrontMcp({ container, providers: [SettingsReader, Settings] }) // onReady(): Settings, then SettingsReader, as the container built them",
+    "migration": "A server started on a container from `createContainer()` takes the providers the container built as instances. It now readies them in the order the container built them, so each provider's `onReady()` runs after those it depends on; up to 1.14 they were readied in the order the server's `providers` lists them. A provider whose `onReady()` relied on that list order, rather than on its dependencies, sees the other order: inject what it needs, so the container builds that first."
+  },
+  {
+    "id": "BC-091",
+    "title": "1.15: with a claimsResolver, AuthoritiesContextBuilder detects the principal from the merged claims",
+    "package": "@frontmcp/auth",
+    "category": "change",
+    "severity": "low",
+    "since": "1.15.0",
+    "old": "new AuthoritiesContextBuilder({ claimsResolver }).build(authInfo).user.principal; // from the user's claims alone",
+    "new": "new AuthoritiesContextBuilder({ claimsResolver }).build(authInfo).user.principal; // from the authorization claims merged with the user's",
+    "migration": "`AuthoritiesContextBuilder` with a `claimsResolver` now detects the caller's kind (`user.principal`) for a caller without a principal from session verification from the server's authorization claims merged with the user's claims, the user's winning on conflict, as it already did without a `claimsResolver`. Up to 1.14 the `claimsResolver` branch read the user's claims alone. Code that builds an authorities context itself this way can now see `'machine'` where it saw `'person'`, when the authorization claims hold a claim FrontMCP reads to tell a machine (`gty`, `client_id` and the others in `PRINCIPAL_KIND_CLAIMS`), so a rule on `user.principal` decides differently for that caller. A caller whose session verification set the principal is unaffected."
   }
 ]

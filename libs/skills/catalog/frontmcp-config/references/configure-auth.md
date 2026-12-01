@@ -614,6 +614,14 @@ the provider; uncaught, the client gets it under the code `AUTH_PROVIDERS_NOT_CO
 so `@Tool({ authProviders })` and `@frontmcp/plugin-skilled-openapi` read the session credential vault's key of
 that name instead.
 
+## Upgrading to 1.15
+
+1.15 changes no auth default. See `configure-http` (Upgrading to 1.15) for the HTTP host and the notices.
+
+- **Verifier claims that tell a person from a machine.** The first time a local `authenticate()` verifier returns `gty`, `idtyp`, `client_id`, `azp`, `cid` or `appid`, the server logs once per process `auth.authenticate returned the claim "client_id". ...`, ending with a link to [BC2-007](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-007-frontmcp-alone-sets-the-claims-that-tell-a-person-from-a-machine). The claims still reach the token. Give such a claim a name of your own (`upstream_client_id`), then set `future: { reservedClaims: true }`, which drops them from the verifier's claims and is the 2.0 default ([#1607](https://github.com/agentfront/frontmcp/pull/1607)).
+- **Machine tokens.** `auth.clientCredentials: true` lets a `dcr.clients` entry that lists `client_credentials` in `grantTypes` get a token without a user; it is off by default ([#1602](https://github.com/agentfront/frontmcp/pull/1602)). `LocalDcrClient.redirectUris` is now optional on the type (BC-088), and still required by the config for an `authorization_code` client.
+- **`AuthoritiesContextBuilder` with a `claimsResolver`** detects the principal of a caller without one from session verification from the merged claims, as without a resolver (BC-091).
+
 ## Upgrading to 1.14
 
 - **Authorization rows are named by a keyed hash, and 1.13 rows are not read.** With a Redis or SQLite `tokenStorage`, the rows of authorization codes, pending authorizations and refresh tokens are named `oauth:<type>:<HMAC-SHA256(k, value)>` (see `tokenStorage` under [Mode 3: Local](#mode-3-local)), and their values hold no code or refresh token; up to 1.13 they were named by the value and held it. A row written by 1.13 is not read: a refresh token it issued is refused (`400 invalid_grant`), and each MCP client signs in again once after the upgrade. A code or pending authorization of 1.13 lasts at most 10 minutes anyway. The old rows expire on their own TTL (within 30 days).

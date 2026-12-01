@@ -13,7 +13,11 @@
         "^default",
         "securitySpecs",
         "{workspaceRoot}/breaking-changes.v1.json",
-        "{workspaceRoot}/BREAKING_CHANGES.v1.md"
+        "{workspaceRoot}/BREAKING_CHANGES.v1.md",
+        "{workspaceRoot}/breaking-changes.v2.json",
+        "{workspaceRoot}/BREAKING_CHANGES.v2.md",
+        "{workspaceRoot}/libs/sdk/src/server/adapters/host-notices.ts",
+        "{workspaceRoot}/libs/auth/src/session/utils/reserved-claims.ts"
       ],
       "options": {
         "jestConfig": "libs/cli/jest.config.ts"

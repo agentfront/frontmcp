@@ -8,6 +8,10 @@ export interface ReservePrincipalClaimsOptions {
   warn: (message: string) => void;
 }
 
+const RESERVED_CLAIMS_IN_2 =
+  'https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md' +
+  '#bc2-007-frontmcp-alone-sets-the-claims-that-tell-a-person-from-a-machine';
+
 /** Whether this process has said which claims an `authenticate()` verifier returned that tell a person from a machine. */
 let principalClaimsNoticeGiven = false;
 
@@ -18,7 +22,8 @@ function principalClaimsNotice(claimNames: string[]): string {
     `auth.authenticate returned the claim${claimNames.length > 1 ? 's' : ''} ${quoted}. ` +
     `FrontMCP reads ${listFormat.format(claimNames)} to tell a person from a machine. ` +
     'From 2.0 it sets them itself and drops them from verifier claims. ' +
-    'Set future: { reservedClaims: true } in @FrontMcp to do that now.'
+    'Set future: { reservedClaims: true } in @FrontMcp to do that now. ' +
+    `See ${RESERVED_CLAIMS_IN_2}`
   );
 }
 

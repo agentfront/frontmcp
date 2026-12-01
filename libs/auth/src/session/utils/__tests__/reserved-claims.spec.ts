@@ -47,7 +47,9 @@ describe('reservePrincipalClaims without reserved', () => {
         'auth.authenticate returned the claims "gty" and "client_id". ' +
           'FrontMCP reads gty and client_id to tell a person from a machine. ' +
           'From 2.0 it sets them itself and drops them from verifier claims. ' +
-          'Set future: { reservedClaims: true } in @FrontMcp to do that now.',
+          'Set future: { reservedClaims: true } in @FrontMcp to do that now. ' +
+          'See https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md' +
+          '#bc2-007-frontmcp-alone-sets-the-claims-that-tell-a-person-from-a-machine',
       ],
     ]);
     expect(laterWarn).not.toHaveBeenCalled();

@@ -1861,3 +1861,136 @@ DashboardPlugin.init({ enabled: true, auth: { enabled: true, token: process.env.
 ```
 
 **Automatic fix:** no
+
+---
+
+## BC-086: 1.15: during a rolling deploy, ending a session that a pod before 1.15 owns can answer 503
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In distributed mode, a session end that the receiving pod asks the owner for over the bus (when it cannot relay the `DELETE`: its relay channel is not subscribed yet, the owner's heartbeat lapsed, or the session moved meanwhile) is now confirmed only by the owning pod: its `session-destroyed` answer, or the tombstone it leaves on the session's bus entry (`closedBy`, its node id, kept 60 s) when it revokes the session. Up to 1.14 a bus entry that was gone counted as the owner's confirmation, although the entry can go for other reasons while the owner still serves the session. Pods before 1.15 leave no tombstone, so during a rolling deploy such a `DELETE` for a session that a pod before 1.15 owns answers `503` with `Retry-After` (`SESSION_END_UNCONFIRMED`) instead of `204`; the stored session is still deleted, as for any unconfirmed end. Retry the `DELETE` after `Retry-After`, or deploy every pod at once. Steady clusters see no change, and 1.14 pods read the bus entry as before. A `DELETE` whose owner is gone (no pod listens on its channel and its heartbeat expired) still answers `204`. See `frontmcp-production-readiness/references/distributed-ha.md`.
+
+**Before:**
+
+```typescript
+// distributed mode, rolling deploy: a 1.14 pod owns the session, and the receiving pod does not listen on its relay channel yet
+// DELETE / with Mcp-Session-Id -> 204 once the session's bus entry is gone
+```
+
+**After:**
+
+```typescript
+// the same DELETE on a 1.15 pod -> 503 with Retry-After (SESSION_END_UNCONFIRMED); the stored session is deleted
+// only the owner's session-destroyed answer, or the closedBy tombstone it leaves, confirms the end
+```
+
+**Automatic fix:** no
+
+## BC-087: 1.15: HttpRouteConfig is a union of fetch and handler routes
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`HttpRouteConfig`, the type of an `http.routes` entry, is now `HttpFetchRouteConfig | HttpHandlerRouteConfig`: a route has exactly one of `fetch`, a web-standard `(request, { params, authSession }) => Response` new in 1.15, or `handler`, the `(req, res, next)` style. Up to 1.14 it was an interface whose `handler` was required. A route written as `{ method, path, handler }` compiles and runs unchanged. An interface that extended `HttpRouteConfig` no longer compiles (TS2312, an interface cannot extend a union): extend `HttpHandlerRouteConfig`, or use an intersection type. Code that reads `route.handler` from an `HttpRouteConfig` gets `ServerRequestHandler | undefined` and checks it first. Nothing changes at runtime.
+
+**Before:**
+
+```typescript
+interface TimedRoute extends HttpRouteConfig {
+  timeoutMs: number;
+} // compiled: HttpRouteConfig was an interface
+route.handler(req, res, next); // handler was required
+```
+
+**After:**
+
+```typescript
+interface TimedRoute extends HttpHandlerRouteConfig {
+  timeoutMs: number;
+}
+if (route.handler) route.handler(req, res, next); // a fetch route has no handler
+```
+
+**Automatic fix:** no
+
+## BC-088: 1.15: LocalDcrClient.redirectUris is optional on the type
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+`LocalDcrClient`, the type of an `auth.dcr.clients` entry (exported from `@frontmcp/auth` and `@frontmcp/sdk`), declares `redirectUris?: string[]`, so that a client that uses only the `client_credentials` grant (`auth.clientCredentials`, new in 1.15) needs none. The config still requires at least one redirect URI for a client whose `grantTypes` include `authorization_code` (the default), and refuses it at startup otherwise, as before. The type also adds `'private_key_jwt'` to `tokenEndpointAuthMethod` and `'client_credentials'` to `grantTypes`, so an exhaustive `switch` over either gets a new case. Code that reads `redirectUris` from a `LocalDcrClient` under `strictNullChecks` uses `client.redirectUris ?? []`. Nothing changes at runtime for an existing config.
+
+**Before:**
+
+```typescript
+const uris: string[] = client.redirectUris; // compiled: redirectUris was required
+```
+
+**After:**
+
+```typescript
+const uris: string[] = client.redirectUris ?? []; // a client_credentials-only client may have none
+```
+
+**Automatic fix:** no
+
+## BC-089: 1.15: job and workflow end states follow the stored run record
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A race between two writes of a run's end state now settles by what the store recorded. A cancel that loses to the runner's own `cancelled` write reads the run again and succeeds; up to 1.14 it failed with `JobRunFinishedError` (`JOB_RUN_FINISHED`, 409) although the run ended cancelled. An inline workflow whose final write lost to another (a cancel or an interruption stored first) answers with the stored end, for example `interrupted`, instead of the engine's own `completed`. A detached runner stops when the run ended before it took the run over. A detached workflow's run record names pid `0` as its runner until the process it started is recorded, and its boot lease, not the parent's pid, decides meanwhile whether the runner is gone; a detached job whose process has no pid at spawn ends through the spawn `error` event, not at the next one-second check. Code that caught `JOB_RUN_FINISHED` after a cancel, or that read `completed` from such a workflow run, reads the stored state instead.
+
+**Before:**
+
+```typescript
+// a cancel that loses the race to the runner's own cancelled write
+// -> JobRunFinishedError: Run "<id>" already finished as cancelled (JOB_RUN_FINISHED)
+```
+
+**After:**
+
+```typescript
+// the same cancel succeeds: the run is cancelled
+// an inline workflow whose end write lost answers with the stored state (for example interrupted), not completed
+```
+
+**Automatic fix:** no
+
+## BC-090: 1.15: a server on a container readies the container's providers in the container's build order
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A server started on a container from `createContainer()` takes the providers the container built as instances. It now readies them in the order the container built them, so each provider's `onReady()` runs after those it depends on; up to 1.14 they were readied in the order the server's `providers` lists them. A provider whose `onReady()` relied on that list order, rather than on its dependencies, sees the other order: inject what it needs, so the container builds that first.
+
+**Before:**
+
+```typescript
+const container = await createContainer({ providers: [Settings, SettingsReader] });
+@FrontMcp({ container, providers: [SettingsReader, Settings] }) // onReady(): SettingsReader, then Settings
+```
+
+**After:**
+
+```typescript
+@FrontMcp({ container, providers: [SettingsReader, Settings] }) // onReady(): Settings, then SettingsReader, as the container built them
+```
+
+**Automatic fix:** no
+
+## BC-091: 1.15: with a claimsResolver, AuthoritiesContextBuilder detects the principal from the merged claims
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+`AuthoritiesContextBuilder` with a `claimsResolver` now detects the caller's kind (`user.principal`) for a caller without a principal from session verification from the server's authorization claims merged with the user's claims, the user's winning on conflict, as it already did without a `claimsResolver`. Up to 1.14 the `claimsResolver` branch read the user's claims alone. Code that builds an authorities context itself this way can now see `'machine'` where it saw `'person'`, when the authorization claims hold a claim FrontMCP reads to tell a machine (`gty`, `client_id` and the others in `PRINCIPAL_KIND_CLAIMS`), so a rule on `user.principal` decides differently for that caller. A caller whose session verification set the principal is unaffected.
+
+**Before:**
+
+```typescript
+new AuthoritiesContextBuilder({ claimsResolver }).build(authInfo).user.principal; // from the user's claims alone
+```
+
+**After:**
+
+```typescript
+new AuthoritiesContextBuilder({ claimsResolver }).build(authInfo).user.principal; // from the authorization claims merged with the user's
+```
+
+**Automatic fix:** no
