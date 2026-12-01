@@ -62,7 +62,10 @@ export function isSupportedPath(path: string): boolean {
   );
 }
 
-export type PathCompiler = (path: string, end: boolean) => { regexp: RegExp; keys: string[] };
+export type PathCompiler = (
+  path: string,
+  end: boolean,
+) => { regexp: RegExp; keys: string[]; nullPrototypeParams: boolean };
 
 /** The regular expression path-to-regexp 0.1 (Express 4) builds for a supported path (non-strict, case-insensitive). */
 export const compileExpress4Path: PathCompiler = (path, end) => {
@@ -75,7 +78,7 @@ export const compileExpress4Path: PathCompiler = (path, end) => {
   source += source[source.length - 1] === '/' ? '?' : '/?';
   if (end) source += '$';
   else if (source[source.length - 1] !== '/') source += '(?=/|$)';
-  return { regexp: new RegExp(`^${source}`, 'i'), keys };
+  return { regexp: new RegExp(`^${source}`, 'i'), keys, nullPrototypeParams: false };
 };
 
 /** What path-to-regexp 8 (Express 5's router) builds: trailing slashes dropped except on `/`, then one allowed. */
@@ -87,7 +90,12 @@ export const compileExpress5Path: PathCompiler = (path, end) => {
     keys.push(key as string);
     return '([^/]+)';
   });
-  return { regexp: new RegExp(`^(?:${source})(?:/$)?${end ? '$' : '(?=/|$)'}`, 'i'), keys };
+  // Its parameters have no prototype, so a `:__proto__` parameter is kept like any other
+  return {
+    regexp: new RegExp(`^(?:${source})(?:/$)?${end ? '$' : '(?=/|$)'}`, 'i'),
+    keys,
+    nullPrototypeParams: true,
+  };
 };
 
 function decodeParam(value: string | undefined): string | undefined {
@@ -106,6 +114,7 @@ function decodeParam(value: string | undefined): string | undefined {
 class Layer {
   readonly regexp: RegExp;
   readonly keys: string[];
+  private readonly nullPrototypeParams: boolean;
   private readonly fastSlash: boolean;
   route?: Route;
 
@@ -115,7 +124,7 @@ class Layer {
     readonly handle: Handler,
     compile: PathCompiler,
   ) {
-    ({ regexp: this.regexp, keys: this.keys } = compile(path, end));
+    ({ regexp: this.regexp, keys: this.keys, nullPrototypeParams: this.nullPrototypeParams } = compile(path, end));
     this.fastSlash = path === '/' && !end;
   }
 
@@ -124,7 +133,7 @@ class Layer {
     if (this.fastSlash) return { path: '', params: {} };
     const match = this.regexp.exec(path);
     if (!match) return undefined;
-    const params: Record<string, string> = {};
+    const params: Record<string, string> = this.nullPrototypeParams ? Object.create(null) : {};
     for (let i = 1; i < match.length; i++) {
       const name = this.keys[i - 1];
       const value = decodeParam(match[i]);

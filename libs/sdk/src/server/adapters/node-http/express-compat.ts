@@ -128,8 +128,11 @@ function parseHttpDate(date: string | undefined): number {
   return typeof timestamp === 'number' ? timestamp : NaN;
 }
 
-/** `req.fresh`: a GET or HEAD whose conditional headers match the response about to be sent (the `fresh` package). */
-export function isFresh(req: NativeRequest, res: http.ServerResponse): boolean {
+/**
+ * `req.fresh`: a GET or HEAD whose conditional headers match the response about to be sent (the `fresh` package).
+ * Express 5's `fresh` 2 decides by `If-None-Match` alone when it is sent; Express 4's `fresh` 0.5 checks both.
+ */
+export function isFresh(req: NativeRequest, res: http.ServerResponse, flavor: ExpressFlavor): boolean {
   const method = req.method;
   const status = res.statusCode;
   if (method !== 'GET' && method !== 'HEAD') return false;
@@ -151,6 +154,7 @@ export function isFresh(req: NativeRequest, res: http.ServerResponse): boolean {
     }
     if (etagStale) return false;
   }
+  if (noneMatch && flavor.major >= 5) return true;
   if (modifiedSince) {
     const lastModified = res.getHeader('Last-Modified') as string | undefined;
     const modifiedStale = !lastModified || !(parseHttpDate(lastModified) <= parseHttpDate(modifiedSince));
@@ -256,7 +260,7 @@ export function send(req: NativeRequest, res: NativeResponse, body: unknown, fla
     res.setHeader('ETag', weakEntityTag(chunk as Buffer));
   }
 
-  if (isFresh(req, res)) res.statusCode = 304;
+  if (isFresh(req, res, flavor)) res.statusCode = 304;
 
   if (res.statusCode === 204 || res.statusCode === 304) {
     res.removeHeader('Content-Type');

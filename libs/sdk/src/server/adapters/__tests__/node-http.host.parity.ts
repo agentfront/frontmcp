@@ -196,6 +196,13 @@ export const sdkLikeRoutes: Register = (host) => {
     }),
   );
   host.registerRoute(
+    'GET',
+    '/proto/:__proto__',
+    mark((req, res) => {
+      res.json({ ownParams: Object.entries(req.params ?? {}) });
+    }),
+  );
+  host.registerRoute(
     'DELETE',
     '/items/:id',
     mark((_req, res) => {
@@ -259,6 +266,20 @@ export const EXCHANGES: Exchange[] = [
   { method: 'GET', path: '/HealthZ/' },
   { method: 'PUT', path: '/healthz' },
   { method: 'GET', path: '/healthz', headers: { 'if-none-match': 'W/"f-VaSQ4oDUiZblZNAEkkN+sX+q3Sg"' } },
+  {
+    method: 'GET',
+    path: '/healthz',
+    headers: {
+      'if-none-match': 'W/"f-VaSQ4oDUiZblZNAEkkN+sX+q3Sg"',
+      'if-modified-since': 'Tue, 01 Dec 2026 00:00:00 GMT',
+    },
+  },
+  {
+    method: 'GET',
+    path: '/healthz',
+    headers: { 'if-none-match': '*', 'if-modified-since': 'Tue, 01 Dec 2026 00:00:00 GMT' },
+  },
+  { method: 'GET', path: '/proto/value' },
   { method: 'GET', path: '/items/a%2Fb' },
   { method: 'GET', path: '/items/%E0%A4%A' },
   { method: 'GET', path: '/items/' },
