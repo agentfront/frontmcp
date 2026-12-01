@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import type { ProjectSdk } from '../../../shared/project-server';
+import type { ManifestInstance, ProjectSdk } from '../../../shared/project-server';
 import { runCheck } from '../check';
 
 const loadProjectServer = jest.fn();
@@ -15,7 +15,9 @@ const widgetTool = {
   metadata: { name: 'forecast', ui: { template: () => "<script>fetch('https://api.example.com')</script>" } },
 };
 
-function fakeSdk(tools: unknown[], declaredTools: unknown[] = [widgetTool, widgetTool]): ProjectSdk {
+type DeclaredTool = ReturnType<ReturnType<ManifestInstance['getScopes']>[number]['tools']['listAllInstances']>[number];
+
+function fakeSdk(tools: unknown[], declaredTools: DeclaredTool[] = [widgetTool, widgetTool]): ProjectSdk {
   return {
     connect: jest.fn().mockResolvedValue({
       listTools: async () => tools,
