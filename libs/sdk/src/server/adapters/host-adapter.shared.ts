@@ -333,8 +333,15 @@ export class HttpListener {
     return this.names;
   }
 
-  /** Listen; `onBound` runs inside the `listening` callback, so what it sets is in place before any request. */
-  async listen(portOrSocketPath: number | string, bindAddress: string | undefined, onBound: OnListenerBound) {
+  /**
+   * Listen; `onBound` runs inside the `listening` callback, so what it sets is in place before any request.
+   * Resolves `true` once listening, or `false` when `close()` cancelled this start before it finished.
+   */
+  async listen(
+    portOrSocketPath: number | string,
+    bindAddress: string | undefined,
+    onBound: OnListenerBound,
+  ): Promise<boolean> {
     const server = this.createServer();
     this.server = server;
 
@@ -344,50 +351,58 @@ export class HttpListener {
         await assertSafeSocketDirectory(portOrSocketPath);
         await clearStaleSocket(portOrSocketPath);
       }
+      if (this.server !== server) return false;
       onBound(portOrSocketPath);
-      await new Promise<void>((resolve, reject) => {
+      const listening = await new Promise<boolean>((resolve, reject) => {
         server.on('error', reject);
-        if (ownerOnly) listenOwnerOnly(server, portOrSocketPath, resolve);
-        else server.listen(portOrSocketPath, resolve);
+        server.once('close', () => resolve(false));
+        if (ownerOnly) listenOwnerOnly(server, portOrSocketPath, () => resolve(true));
+        else server.listen(portOrSocketPath, () => resolve(true));
       });
+      if (!listening) return false;
       if (ownerOnly) {
         try {
           await enforceOwnerOnly(portOrSocketPath);
         } catch (error) {
-          await this.close(0);
+          if (this.server === server) await this.close(0);
+          else await drainAndClose(server, 0);
           throw error;
         }
       }
+      if (this.server !== server) return false;
       console.log(`MCP HTTP (${this.label}) on unix://${portOrSocketPath}`);
-      return;
+      return true;
     }
 
     const host = bindAddress ?? '127.0.0.1';
-    const { boundPort, boundAddress } = await new Promise<{ boundPort: number; boundAddress: string }>(
-      (resolve, reject) => {
-        server.on('error', reject);
-        server.listen(portOrSocketPath, host, () => {
-          // Derive AFTER binding: `port: 0` means "let the OS choose", and the
-          // allow-list has to name the port clients actually dial. Deriving
-          // from the literal 0 yields port-less loopback names and 403s every
-          // request. The assignment is synchronous inside the `listening`
-          // callback, so it lands before any request is dispatched.
-          const bound = server.address();
-          const port = typeof bound === 'object' && bound ? bound.port : portOrSocketPath;
-          const address = typeof bound === 'object' && bound ? bound.address : host;
-          // Until the other loopback address is held too, only the bound one is this server's.
-          this.names = loopbackNamesOf(address, 'pending');
-          onBound(port, address, this.names);
-          resolve({ boundPort: port, boundAddress: address });
-        });
-      },
-    );
+    const binding = await new Promise<{ boundPort: number; boundAddress: string } | undefined>((resolve, reject) => {
+      server.on('error', reject);
+      // A close() before the bind finished emits neither `listening` nor `error`, only `close`.
+      server.once('close', () => resolve(undefined));
+      server.listen(portOrSocketPath, host, () => {
+        // Derive AFTER binding: `port: 0` means "let the OS choose", and the
+        // allow-list has to name the port clients actually dial. Deriving
+        // from the literal 0 yields port-less loopback names and 403s every
+        // request. The assignment is synchronous inside the `listening`
+        // callback, so it lands before any request is dispatched.
+        const bound = server.address();
+        const port = typeof bound === 'object' && bound ? bound.port : portOrSocketPath;
+        const address = typeof bound === 'object' && bound ? bound.address : host;
+        // Until the other loopback address is held too, only the bound one is this server's.
+        this.names = loopbackNamesOf(address, 'pending');
+        onBound(port, address, this.names);
+        resolve({ boundPort: port, boundAddress: address });
+      });
+    });
+    if (!binding) return false;
+    const { boundPort, boundAddress } = binding;
     const partner = await this.holdLoopbackPartner(server, boundAddress, boundPort);
     // A close() during the partner's bind closed the server: nothing is published for it.
-    if (this.server !== server) return;
+    if (this.server !== server) return false;
     this.names = loopbackNamesOf(boundAddress, partner);
     onBound(boundPort, boundAddress, this.names);
     console.log(`MCP HTTP (${this.label}) on ${host}:${boundPort}`);
+    return true;
   }
 
   /** On a loopback port, listen on the other loopback address too: a browser may try either for `localhost`. */

@@ -364,17 +364,20 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
 
   async start(portOrSocketPath: number | string, bindAddress?: string) {
     this.prepare();
-    // A server with routes of its own gets its Express app now, as it did before this host existed
-    if (!this.serveAll) this.expressHost();
-    await this.listener.listen(portOrSocketPath, bindAddress, (boundPortOrSocketPath, boundAddress, loopbackNames) => {
-      if (this.deriveHostValidation) {
-        this.hostValidation =
-          this.deriveHostValidation(boundPortOrSocketPath, boundAddress, loopbackNames) ?? this.hostValidation;
-      }
-      this.listening = true;
-      this.express?.adoptHostValidation(this.hostValidation);
-    });
-    this.deriveHostValidation = undefined;
+    const listening = await this.listener.listen(
+      portOrSocketPath,
+      bindAddress,
+      (boundPortOrSocketPath, boundAddress, loopbackNames) => {
+        if (this.deriveHostValidation) {
+          this.hostValidation =
+            this.deriveHostValidation(boundPortOrSocketPath, boundAddress, loopbackNames) ?? this.hostValidation;
+        }
+        this.listening = true;
+        this.express?.adoptHostValidation(this.hostValidation);
+      },
+    );
+    // A start that stop() cancelled keeps the derivation for the next one.
+    if (listening) this.deriveHostValidation = undefined;
   }
 
   override loopbackNames(): readonly string[] | undefined {

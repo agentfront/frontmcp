@@ -205,10 +205,14 @@ export class ExpressHostAdapter extends HostServerAdapter {
 
   async start(portOrSocketPath: number | string, bindAddress?: string) {
     this.prepare();
-    await this.listener.listen(portOrSocketPath, bindAddress, (boundPortOrSocketPath, boundAddress, loopbackNames) =>
-      this.enableDerivedHostValidation(boundPortOrSocketPath, boundAddress, loopbackNames),
+    const listening = await this.listener.listen(
+      portOrSocketPath,
+      bindAddress,
+      (boundPortOrSocketPath, boundAddress, loopbackNames) =>
+        this.enableDerivedHostValidation(boundPortOrSocketPath, boundAddress, loopbackNames),
     );
-    this.deriveHostValidation = undefined;
+    // A start that stop() cancelled keeps the derivation for the next one.
+    if (listening) this.deriveHostValidation = undefined;
   }
 
   /**
