@@ -235,6 +235,8 @@ const stateSchema = z.object({
     .boolean()
     .describe('No sign-in to run: no auth options, or public mode (the same configuration, written out)'),
   isOrchestrated: z.boolean().describe('If auth mode is orchestrated'),
+  // The request authenticated with HTTP Basic and also sent a client_secret or client_assertion in the body
+  basicAndBodyClientAuth: z.boolean().optional(),
   // Token response data
   tokenResponse: z
     .object({
@@ -329,6 +331,8 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     // params. Merge those credentials into the body so downstream client
     // authentication sees them. Body params take precedence for client_id.
     const basic = parseBasicAuthorization(request.headers?.['authorization'] as string | undefined);
+    const basicAndBodyClientAuth =
+      !!basic && (rawBody['client_secret'] !== undefined || rawBody['client_assertion'] !== undefined);
     if (basic && rawBody && typeof rawBody === 'object') {
       const b = rawBody as Record<string, unknown>;
       if (b['client_id'] === undefined) b['client_id'] = basic.clientId;
@@ -345,6 +349,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       this.state.set({
         isDefaultAuthProvider,
         isOrchestrated,
+        basicAndBodyClientAuth,
         body: parsed.data,
         grantType: parsed.data.grant_type,
       });
@@ -592,7 +597,10 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       return;
     }
     // RFC 6749 §2.3: one client authentication method per request
-    if (body.client_secret !== undefined && body.client_assertion !== undefined) {
+    if (
+      this.state.basicAndBodyClientAuth ||
+      (body.client_secret !== undefined && body.client_assertion !== undefined)
+    ) {
       this.respondWithTokenError('invalid_request', 'Use one client authentication method');
       return;
     }

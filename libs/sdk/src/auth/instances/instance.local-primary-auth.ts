@@ -1612,6 +1612,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     };
   }
 
+  /**
+   * Whether a person's subject takes the `client:` namespace of `client_credentials` tokens, which a sign-in refuses
+   * while the grant is on, so a person never shares an agent's per-user state.
+   */
+  isReservedPersonSubject(sub: string): boolean {
+    return this.isClientCredentialsEnabled() && sub.startsWith('client:');
+  }
+
   /** Whether `/oauth/token` accepts the `client_credentials` grant: `auth.clientCredentials` in local mode. */
   isClientCredentialsEnabled(): boolean {
     return isLocalMode(this.options) && this.options.clientCredentials === true;

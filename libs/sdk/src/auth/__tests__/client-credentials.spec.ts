@@ -14,7 +14,15 @@ import {
   rpc20260728,
   type TestFetchServer,
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
-import { decodeJwtPayload, disposeServers, postForm } from '../../__test-utils__/helpers/oauth-flow.helpers';
+import {
+  authorizePath,
+  CookieJar,
+  decodeJwtPayload,
+  disposeServers,
+  httpGet,
+  inputValue,
+  postForm,
+} from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 
 @Tool({ name: 'whoami', inputSchema: {} })
@@ -251,6 +259,18 @@ describe('client_credentials grant', () => {
     expect([refused.status, refused.body['error']]).toEqual([400, 'invalid_scope']);
   });
 
+  it('refuses HTTP Basic together with a secret in the body with invalid_request', async () => {
+    const server = await serverWith();
+
+    const refused = await token(
+      server,
+      { grant_type: 'client_credentials', client_id: AGENT_ID, client_secret: AGENT_SECRET },
+      { authorization: basic(AGENT_ID, AGENT_SECRET) },
+    );
+
+    expect([refused.status, refused.body['error']]).toEqual([400, 'invalid_request']);
+  });
+
   it('refuses a resource that is not this server with invalid_target', async () => {
     const server = await serverWith();
 
@@ -351,5 +371,43 @@ describe('the machine principal on tools', () => {
     const machine = (await machineToken(server)).body['access_token'] as string;
 
     expect((await call(server, 'run_report', machine)).allowed).toBe(true);
+  });
+});
+
+describe('the client: subject namespace', () => {
+  /** Sign a person in on the local page, the verifier naming `sub`, and return the callback's status. */
+  async function signIn(server: TestFetchServer): Promise<number> {
+    const browser = new CookieJar();
+    const page = await httpGet(
+      server.handler,
+      authorizePath({ client_id: 'desktop-app', redirect_uri: 'http://127.0.0.1:5555/cb', state: 'st' }),
+      HOST,
+      {},
+      browser,
+    );
+    const callback = await postForm(
+      server.handler,
+      '/oauth/callback',
+      { pending_auth_id: inputValue(await page.text(), 'pending_auth_id') ?? '' },
+      HOST,
+      { origin: RESOURCE },
+      browser,
+    );
+    return callback.status;
+  }
+
+  const personNamed = (sub: string) => ({ authenticate: async () => ({ ok: true, sub }) });
+
+  it('refuses a person sign-in whose subject starts with client: while the grant is on', async () => {
+    const server = await serverWith({ extra: personNamed(`client:${AGENT_ID}`) });
+
+    expect(await signIn(server)).toBe(400);
+  });
+
+  it('signs in a person whose subject starts with client: on a server without the grant, and any other subject', async () => {
+    const off = await serverWith({ clientCredentials: false, extra: personNamed(`client:${AGENT_ID}`) });
+    const on = await serverWith({ extra: personNamed(AGENT_ID) });
+
+    expect([await signIn(off), await signIn(on)]).toEqual([302, 302]);
   });
 });

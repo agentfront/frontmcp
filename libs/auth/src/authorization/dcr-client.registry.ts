@@ -24,6 +24,7 @@ import {
 } from '@frontmcp/utils';
 
 import type { JSONWebKeySet } from '../common/jwt.types';
+import { AuthInvalidInputError } from '../errors/auth-internal.errors';
 import { REFRESH_TOKEN_TTL_MS } from '../session/authorization.store';
 import { isLoopbackRedirectUri } from '../utils/redirect-uri.utils';
 import { storedClientSchema } from './dcr-client.metadata';
@@ -264,6 +265,26 @@ function secretDigest(client: RegisteredClient): Uint8Array | undefined {
 }
 
 /**
+ * Refuse a `dcr.clients` entry that would hold the `client_credentials` grant without authenticating, or a
+ * `private_key_jwt` entry without keys or with another grant: the code grant checks no assertion for such a client.
+ */
+function assertClientCredentialsClient(client: PreRegisteredClientInput): void {
+  const grantTypes = client.grantTypes ?? ['authorization_code', 'refresh_token'];
+  const method = client.tokenEndpointAuthMethod ?? 'none';
+  if (grantTypes.includes('client_credentials') && method === 'none') {
+    throw new AuthInvalidInputError(
+      `dcr.clients "${client.clientId}": a client_credentials client must authenticate with client_secret_basic, client_secret_post or private_key_jwt`,
+    );
+  }
+  const machineOnly = grantTypes.length > 0 && grantTypes.every((grantType) => grantType === 'client_credentials');
+  if (method === 'private_key_jwt' && (!machineOnly || !client.jwks?.keys.length)) {
+    throw new AuthInvalidInputError(
+      `dcr.clients "${client.clientId}": a private_key_jwt client needs jwks and grantTypes: ['client_credentials']`,
+    );
+  }
+}
+
+/**
  * Local-AS DCR client registry. Seeded from `dcr.clients` at construction and
  * mutated by `POST /oauth/register` at runtime.
  */
@@ -293,6 +314,7 @@ export class DcrClientRegistry {
     const clients = this.config.clients ?? [];
     const now = Math.floor(Date.now() / 1000);
     for (const c of clients) {
+      assertClientCredentialsClient(c);
       this.clients.set(c.clientId, {
         client_id: c.clientId,
         client_secret: c.clientSecret,

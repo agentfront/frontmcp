@@ -358,24 +358,8 @@ export const localDcrClientSchema = z
     scope: z.string().optional(),
   })
   .superRefine((client, ctx) => {
-    const machineOnly = client.grantTypes.length > 0 && client.grantTypes.every((g) => g === 'client_credentials');
     if (client.grantTypes.includes('authorization_code') && client.redirectUris.length === 0) {
       ctx.addIssue({ code: 'custom', path: ['redirectUris'], message: 'At least one redirect_uri is required' });
-    }
-    if (client.grantTypes.includes('client_credentials') && client.tokenEndpointAuthMethod === 'none') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['tokenEndpointAuthMethod'],
-        message:
-          'A client_credentials client must authenticate: use client_secret_basic, client_secret_post or private_key_jwt',
-      });
-    }
-    if (client.tokenEndpointAuthMethod === 'private_key_jwt' && (!machineOnly || !client.jwks?.keys.length)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['tokenEndpointAuthMethod'],
-        message: "A private_key_jwt client needs jwks and grantTypes: ['client_credentials']",
-      });
     }
   });
 

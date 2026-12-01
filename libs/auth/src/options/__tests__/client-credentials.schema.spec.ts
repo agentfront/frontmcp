@@ -1,6 +1,8 @@
 /**
  * `auth.clientCredentials` and the `dcr.clients` fields of a client that uses the `client_credentials` grant (#1574).
+ * The schema checks the redirect URIs; the registry, which only the server loads, checks how such a client authenticates.
  */
+import { DcrClientRegistry, type PreRegisteredClientInput } from '../../authorization/dcr-client.registry';
 import { localAuthSchema } from '../orchestrated.schema';
 import { localDcrClientSchema } from '../shared.schemas';
 
@@ -42,16 +44,21 @@ describe('client_credentials options', () => {
     expect(issuesOf({ clientId: 'dashboard' })).toEqual(['At least one redirect_uri is required']);
   });
 
-  it('refuses a public client that lists client_credentials', () => {
-    expect(issuesOf({ clientId: 'agent', grantTypes: ['client_credentials'] })[0]).toMatch(/must authenticate/);
-  });
-
   it.each([
-    ['without keys', { grantTypes: ['client_credentials'] }],
-    ['with the authorization_code grant', { jwks: { keys: [key] }, redirectUris: ['http://127.0.0.1:5555/cb'] }],
-  ])('refuses a private_key_jwt client %s', (_label, fields) => {
-    expect(issuesOf({ clientId: 'signing-agent', tokenEndpointAuthMethod: 'private_key_jwt', ...fields })[0]).toMatch(
+    ['a public client that lists client_credentials', { grantTypes: ['client_credentials'] }, /must authenticate/],
+    [
+      'a private_key_jwt client without keys',
+      { tokenEndpointAuthMethod: 'private_key_jwt', grantTypes: ['client_credentials'] },
       /needs jwks/,
-    );
+    ],
+    [
+      'a private_key_jwt client with the authorization_code grant',
+      { tokenEndpointAuthMethod: 'private_key_jwt', jwks: { keys: [key] }, redirectUris: ['http://127.0.0.1:5555/cb'] },
+      /needs jwks/,
+    ],
+  ])('refuses %s when the registry seeds it', (_label, fields, message) => {
+    const clients = [{ clientId: 'agent', ...fields } as PreRegisteredClientInput];
+
+    expect(() => new DcrClientRegistry({ clients })).toThrow(message);
   });
 });
