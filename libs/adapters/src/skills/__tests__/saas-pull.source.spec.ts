@@ -146,6 +146,35 @@ describe('SaasPullSource', () => {
     expect(cached.version).toBe('2.0.0');
   });
 
+  it('keeps the permissions of the cache file it replaces', async () => {
+    const cacheFile = path.join(tmpDir, 'acme_prod.json');
+    await fs.writeFile(cacheFile, '{}', { mode: 0o600 });
+    await fs.chmod(cacheFile, 0o600);
+    const source = new FakeSaasSource(baseOptions(), tmpDir, async () => ({
+      status: 200,
+      body: JSON.stringify(baseBundle),
+    }));
+    source.onChange((bundle) => source.keepBundle(bundle));
+    await source.start();
+    await source.stop();
+
+    expect((await fs.stat(cacheFile)).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(await fs.readFile(cacheFile, 'utf8')).bundleId).toBe('saas:test');
+  });
+
+  it('leaves no temporary file when the cache file cannot be replaced', async () => {
+    await fs.mkdir(path.join(tmpDir, 'acme_prod.json', 'occupied'), { recursive: true });
+    const source = new FakeSaasSource(baseOptions(), tmpDir, async () => ({
+      status: 200,
+      body: JSON.stringify(baseBundle),
+    }));
+    source.onChange((bundle) => source.keepBundle(bundle));
+    await source.start();
+    await source.stop();
+
+    await expect(fs.readdir(tmpDir)).resolves.toEqual(['acme_prod.json']);
+  });
+
   it('reads back the bundle it kept without pulling, and none when nothing valid is kept', async () => {
     const requests: string[] = [];
     const source = new FakeSaasSource(baseOptions(), tmpDir, async (url) => {

@@ -6,15 +6,18 @@
 import { JwksService, type JSONWebKeySet } from '@frontmcp/auth';
 import type { FrontMcpLogger } from '@frontmcp/sdk';
 import {
+  bytesToHex,
   dirname,
   ensureDir,
   isRedirectResponse,
   pathResolve,
-  randomUUID,
+  randomBytes,
   readFile,
   readTextWithLimit,
   rename,
   sha256Base64url,
+  stat,
+  unlink,
   writeFile,
 } from '@frontmcp/utils';
 
@@ -147,6 +150,22 @@ function isUsableSigningKey(key: unknown): boolean {
   if (!members || (jwk['use'] !== undefined && jwk['use'] !== 'sig')) return false;
   if (Array.isArray(jwk['key_ops']) && !jwk['key_ops'].includes('verify')) return false;
   return members.every((m) => typeof jwk[m] === 'string' && jwk[m] !== '');
+}
+
+/** Replaces `filePath` in one step through a short-named file beside it, keeping its permissions. */
+async function replaceFile(filePath: string, content: string): Promise<void> {
+  const pendingPath = pathResolve(dirname(filePath), `.pending-${bytesToHex(randomBytes(6))}.tmp`);
+  const mode = await stat(filePath).then(
+    (stats) => stats.mode & 0o777,
+    () => undefined,
+  );
+  try {
+    await writeFile(pendingPath, content, { mode });
+    await rename(pendingPath, filePath);
+  } catch (error) {
+    await unlink(pendingPath).catch(() => undefined);
+    throw error;
+  }
 }
 
 /**
@@ -581,9 +600,7 @@ export class SaasPullSource implements SkillBundleSource, BundlePushReceiver {
       }
       const filePath = this.cachePath();
       await ensureDir(dirname(filePath));
-      const pendingPath = `${filePath}.${randomUUID()}.tmp`;
-      await writeFile(pendingPath, JSON.stringify(bundle));
-      await rename(pendingPath, filePath);
+      await replaceFile(filePath, JSON.stringify(bundle));
     } catch (e) {
       this.logger.warn(`[saas-source] cache persist failed: ${(e as Error).message}`);
     }
