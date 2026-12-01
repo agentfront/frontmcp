@@ -218,16 +218,11 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
           // Get context storage to wrap entire flow in FrontMcpContext
           const contextStorage = this.getContextStorage();
 
+          let result: FlowOutputOf<Name> | undefined;
           try {
             // Use runWithContext to wrap entire flow execution in AsyncLocalStorage context
             // This ensures all stages have access to FrontMcpContext
-            const result = await this.runWithContext(
-              contextStorage,
-              request,
-              { request, response, next } as any,
-              new Map(),
-            );
-            if (result) return await writeHttpResponse(response, result);
+            result = await this.runWithContext(contextStorage, request, { request, response, next } as any, new Map());
           } catch (e) {
             if (e instanceof FlowControl) {
               switch (e.type) {
@@ -290,6 +285,8 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
             });
           }
 
+          // A write that fails goes to the host's error handler, not to the flow's own handling above
+          if (result) return writeHttpResponse(response, result);
           return next();
         }),
       );
