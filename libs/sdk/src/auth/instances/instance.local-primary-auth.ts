@@ -1619,8 +1619,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /**
    * Issue a token to a client acting for itself (RFC 6749 §4.4): a `dcr.clients` entry that lists the grant and
-   * authenticates with its secret or a `private_key_jwt` assertion. The client is the token's subject, so it is a
-   * `machine` principal. It carries the requested scopes, or all the client's when none is requested, each within the
+   * authenticates with its secret or a `private_key_jwt` assertion. Its subject is `client:<client id>`, which no
+   * person's subject equals, and with `gty` it makes the caller a `machine` principal. It carries the requested scopes, or all the client's when none is requested, each within the
    * client's `scope` and `allowedScopes`. No refresh token is issued (RFC 6749 §4.4.3).
    */
   async issueClientCredentialsToken(request: {
@@ -1662,7 +1662,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     const { SignJWT } = await loadJose();
     const accessToken = await new SignJWT({
-      sub: client.client_id,
+      sub: `client:${client.client_id}`,
       client_id: client.client_id,
       gty: 'client_credentials',
       scope: scopes.join(' '),

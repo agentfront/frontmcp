@@ -433,7 +433,7 @@ describe('#1574 client_credentials for a pre-registered agent', () => {
       expect(result).toBeSuccessful();
       expect(result.json<{ principal: unknown }>().principal).toEqual({
         kind: 'machine',
-        sub: 'reporting-agent',
+        sub: 'client:reporting-agent',
         clientId: 'reporting-agent',
         grantType: 'client_credentials',
       });

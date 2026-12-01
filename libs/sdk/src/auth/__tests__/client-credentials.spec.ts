@@ -20,7 +20,7 @@ import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
   async execute() {
-    return { principal: this.auth.principal, scopes: this.auth.scopes };
+    return { principal: this.auth.principal, scopes: this.auth.scopes, callerKey: this.authInfo.clientId };
   }
 }
 
@@ -165,7 +165,7 @@ describe('client_credentials grant', () => {
       scope: 'reports:read reports:write',
     });
     expect(decodeJwtPayload(issued.body['access_token'] as string)).toMatchObject({
-      sub: AGENT_ID,
+      sub: `client:${AGENT_ID}`,
       client_id: AGENT_ID,
       gty: 'client_credentials',
       aud: RESOURCE,
@@ -173,8 +173,9 @@ describe('client_credentials grant', () => {
     });
     const { result } = await call(server, 'whoami', issued.body['access_token'] as string);
     expect(result).toEqual({
-      principal: { kind: 'machine', sub: AGENT_ID, clientId: AGENT_ID, grantType: 'client_credentials' },
+      principal: { kind: 'machine', sub: `client:${AGENT_ID}`, clientId: AGENT_ID, grantType: 'client_credentials' },
       scopes: ['reports:read', 'reports:write'],
+      callerKey: `client:${AGENT_ID}`,
     });
   });
 
@@ -297,7 +298,8 @@ describe('client_credentials with private_key_jwt', () => {
 
     expect(issued.status).toBe(200);
     expect(decodeJwtPayload(issued.body['access_token'] as string)).toMatchObject({
-      sub: KEY_AGENT_ID,
+      sub: `client:${KEY_AGENT_ID}`,
+      client_id: KEY_AGENT_ID,
       scope: 'reports:read',
     });
   });
