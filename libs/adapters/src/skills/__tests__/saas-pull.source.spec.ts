@@ -129,6 +129,23 @@ describe('SaasPullSource', () => {
     expect(cached.bundleId).toBe('saas:test');
   });
 
+  it('replaces the kept bundle whole, leaving no partly written file behind', async () => {
+    const updated = { ...baseBundle, version: '2.0.0' };
+    let pulls = 0;
+    const source = new FakeSaasSource(baseOptions(), tmpDir, async () => ({
+      status: 200,
+      body: JSON.stringify(pulls++ === 0 ? baseBundle : updated),
+    }));
+    source.onChange((bundle) => source.keepBundle(bundle));
+    await source.start();
+    await source.refresh();
+    await source.stop();
+
+    await expect(fs.readdir(tmpDir)).resolves.toEqual(['acme_prod.json']);
+    const cached = JSON.parse(await fs.readFile(path.join(tmpDir, 'acme_prod.json'), 'utf8'));
+    expect(cached.version).toBe('2.0.0');
+  });
+
   it('reads back the bundle it kept without pulling, and none when nothing valid is kept', async () => {
     const requests: string[] = [];
     const source = new FakeSaasSource(baseOptions(), tmpDir, async (url) => {

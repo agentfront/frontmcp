@@ -10,8 +10,10 @@ import {
   ensureDir,
   isRedirectResponse,
   pathResolve,
+  randomUUID,
   readFile,
   readTextWithLimit,
+  rename,
   sha256Base64url,
   writeFile,
 } from '@frontmcp/utils';
@@ -579,7 +581,9 @@ export class SaasPullSource implements SkillBundleSource, BundlePushReceiver {
       }
       const filePath = this.cachePath();
       await ensureDir(dirname(filePath));
-      await writeFile(filePath, JSON.stringify(bundle));
+      const pendingPath = `${filePath}.${randomUUID()}.tmp`;
+      await writeFile(pendingPath, JSON.stringify(bundle));
+      await rename(pendingPath, filePath);
     } catch (e) {
       this.logger.warn(`[saas-source] cache persist failed: ${(e as Error).message}`);
     }
