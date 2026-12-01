@@ -15,7 +15,7 @@ const widgetTool = {
   metadata: { name: 'forecast', ui: { template: () => "<script>fetch('https://api.example.com')</script>" } },
 };
 
-function fakeSdk(tools: unknown[]): ProjectSdk {
+function fakeSdk(tools: unknown[], declaredTools: unknown[] = [widgetTool, widgetTool]): ProjectSdk {
   return {
     connect: jest.fn().mockResolvedValue({
       listTools: async () => tools,
@@ -29,9 +29,7 @@ function fakeSdk(tools: unknown[]): ProjectSdk {
     getDecoratorConfig: () => ({ info: { name: 'Weather', version: '1.0.0' } }),
     FrontMcpInstance: {
       createForManifest: async () => ({
-        getScopes: () => [
-          { tools: { listAllInstances: () => [widgetTool, widgetTool] }, dispose: async () => undefined },
-        ],
+        getScopes: () => [{ tools: { listAllInstances: () => declaredTools }, dispose: async () => undefined }],
       }),
     },
   };
@@ -44,8 +42,10 @@ describe('frontmcp check', () => {
   let errorSpy: jest.SpyInstance;
   let writeSpy: jest.SpyInstance;
   const { log, info, debug } = console;
+  const noColorBefore = process.env['NO_COLOR'];
 
   beforeEach(() => {
+    process.env['NO_COLOR'] = '1';
     projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-check-'));
     fs.mkdirSync(path.join(projectDir, 'src'));
     fs.writeFileSync(path.join(projectDir, 'src', 'main.ts'), 'export default {};\n');
@@ -65,13 +65,15 @@ describe('frontmcp check', () => {
 
   afterEach(() => {
     Object.assign(console, { log, info, debug });
+    if (noColorBefore === undefined) delete process.env['NO_COLOR'];
+    else process.env['NO_COLOR'] = noColorBefore;
     jest.restoreAllMocks();
     fs.rmSync(projectDir, { recursive: true, force: true });
     process.exitCode = undefined;
   });
 
-  function writeConfig(check: Record<string, unknown>): void {
-    const config = { name: 'weather', deployments: [{ target: 'node' }], check };
+  function writeConfig(check: Record<string, unknown>, env?: Record<string, unknown>): void {
+    const config = { name: 'weather', deployments: [{ target: 'node' }], check, env };
     fs.writeFileSync(path.join(projectDir, 'frontmcp.config.json'), JSON.stringify(config));
   }
 
@@ -116,5 +118,38 @@ describe('frontmcp check', () => {
       target: 'tool forecast',
       message: 'has no description',
     });
+  });
+
+  it('loads the server with env.shared from frontmcp.config under the real environment, then removes it', async () => {
+    writeConfig({}, { shared: { CHECK_SERVICE_URL: 'https://service.example.com', HOME_FROM_CONFIG: 'x' } });
+    process.env['HOME_FROM_CONFIG'] = 'real';
+    const seen: Array<string | undefined> = [];
+    loadProjectServer.mockImplementation(async () => {
+      seen.push(process.env['CHECK_SERVICE_URL'], process.env['HOME_FROM_CONFIG']);
+      return { sdk: fakeSdk([]), serverConfig: {} };
+    });
+    try {
+      await runCheck({});
+      expect(seen).toEqual(['https://service.example.com', 'real']);
+      expect(process.env['CHECK_SERVICE_URL']).toBeUndefined();
+      expect(process.env['HOME_FROM_CONFIG']).toBe('real');
+    } finally {
+      delete process.env['HOME_FROM_CONFIG'];
+    }
+  });
+
+  it('scans a { file } widget template and reports an output schema tools/list leaves out', async () => {
+    fs.writeFileSync(path.join(projectDir, 'src', 'map.widget.tsx'), "export default () => fetch('/api/pins');\n");
+    const fileWidget = { metadata: { name: 'map', ui: { template: { file: 'src/map.widget.tsx' } } } };
+    const listOutput = {
+      metadata: { name: 'list' },
+      getUnlistedOutputSchemaReason: () => 'it is not an object schema or a union of object schemas',
+    };
+    loadProjectServer.mockResolvedValue({ sdk: fakeSdk([], [fileWidget, listOutput]), serverConfig: {} });
+    const report = await runCheck({});
+    expect(report.findings.map((finding) => `${finding.check} ${finding.target}: ${finding.message}`)).toEqual([
+      'output-schema tool list: outputSchema: tools/list leaves it out, as it is not an object schema or a union of object schemas',
+      'ui-csp widget of tool map: makes network requests but declares no ui.csp.connectDomains',
+    ]);
   });
 });

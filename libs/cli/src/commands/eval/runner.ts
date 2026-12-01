@@ -142,6 +142,7 @@ async function driveModel(evalCase: EvalCase, options: EvalRunOptions, signal: A
     messages.push({ role: 'assistant', content: completion.content, toolCalls });
     if (toolCalls.length === 0) break;
     for (const toolCall of toolCalls) {
+      if (signal.aborted) break;
       let outcome: { text: string; isError: boolean };
       try {
         outcome = resultText(await options.client.callTool(toolCall.name, toolCall.arguments));

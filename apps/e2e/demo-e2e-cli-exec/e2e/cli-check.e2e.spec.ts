@@ -10,8 +10,9 @@ import { getFixtureDir, runFrontmcpCli } from './helpers/exec-cli';
 
 const SCRATCH_ROOT = path.resolve(__dirname, '..');
 
+/** CI forces color on, which splits each finding's line with escape codes; the assertions read plain text. */
 function check(cwd: string, ...extra: string[]) {
-  return runFrontmcpCli(['check', ...extra], undefined, cwd, 90_000);
+  return runFrontmcpCli(['check', ...extra], { NO_COLOR: '1' }, cwd, 90_000);
 }
 
 describe('frontmcp check', () => {

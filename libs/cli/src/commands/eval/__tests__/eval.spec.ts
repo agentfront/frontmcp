@@ -49,9 +49,11 @@ describe('frontmcp eval', () => {
   let logSpy: jest.SpyInstance;
   let writeSpy: jest.SpyInstance;
   const { log, info, debug } = console;
+  const noColorBefore = process.env['NO_COLOR'];
   const createModel = jest.fn<EvalModel, Parameters<CreateEvalModel>>(() => scriptedModel);
 
   beforeEach(() => {
+    process.env['NO_COLOR'] = '1';
     projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-eval-'));
     fs.mkdirSync(path.join(projectDir, 'src'));
     fs.writeFileSync(path.join(projectDir, 'src', 'main.ts'), 'export default {};\n');
@@ -70,6 +72,8 @@ describe('frontmcp eval', () => {
 
   afterEach(() => {
     Object.assign(console, { log, info, debug });
+    if (noColorBefore === undefined) delete process.env['NO_COLOR'];
+    else process.env['NO_COLOR'] = noColorBefore;
     jest.restoreAllMocks();
     createModel.mockClear();
     fs.rmSync(projectDir, { recursive: true, force: true });
@@ -109,6 +113,23 @@ describe('frontmcp eval', () => {
       passRate: 0.5,
       cases: [{ name: 'adds', passRate: 1 }, { name: 'no numbers' }],
     });
+  });
+
+  it('runs the server with env.shared from frontmcp.config, then removes it', async () => {
+    const config = {
+      name: 'calc',
+      deployments: [{ target: 'node' }],
+      env: { shared: { EVAL_SERVICE_URL: 'https://calc.example.com' } },
+    };
+    fs.writeFileSync(path.join(projectDir, 'frontmcp.config.json'), JSON.stringify(config));
+    let seen: string | undefined;
+    callTool.mockImplementationOnce(async () => {
+      seen = process.env['EVAL_SERVICE_URL'];
+      return { content: [{ type: 'text', text: '5' }] };
+    });
+    await runEval({ file: 'suite.yaml' }, createModel);
+    expect(seen).toBe('https://calc.example.com');
+    expect(process.env['EVAL_SERVICE_URL']).toBeUndefined();
   });
 
   it('needs a provider and a model', async () => {

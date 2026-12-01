@@ -15,6 +15,7 @@ function snapshotWith(overrides: Partial<CheckSnapshot> = {}): CheckSnapshot {
     prompts: [{ name: 'summarize', description: 'Summarize a text' }],
     declaredTools: [{ name: 'get_weather', app: 'weather', owner: 'app:weather' }],
     widgets: [],
+    unlistedOutputSchemas: [],
     serverConfig: { info: { name: 'Weather', version: '1.0.0' } },
     packageJson: {},
     ...overrides,
@@ -98,6 +99,26 @@ describe('frontmcp check catalog', () => {
     ]);
   });
 
+  it('looks inside anyOf, oneOf and allOf alternatives for input fields', () => {
+    const inputSchema = {
+      type: 'object',
+      properties: {
+        destination: {
+          description: 'Where to send it',
+          anyOf: [
+            { type: 'object', properties: { email: { type: 'string' } } },
+            { type: 'object', properties: { phone: { type: 'string' }, email: { type: 'string' } } },
+          ],
+        },
+        when: { description: 'When', oneOf: [{ type: 'object', properties: { at: { type: 'string' } } }] },
+      },
+      allOf: [{ type: 'object', properties: { note: { type: 'string', description: 'A note' } } }],
+    };
+    expect(findingsOf(snapshotWith({ tools: [{ ...describedTool, inputSchema }] }), 'input-descriptions')).toEqual([
+      'tool get_weather: input fields without a description: destination.email, destination.phone, when.at',
+    ]);
+  });
+
   it('validates a declared output schema without calling the tool', () => {
     const declaredTools = [
       { name: 'ok', owner: 'app:a', outputSchema: { type: 'object', properties: { temp: { type: 'number' } } } },
@@ -112,7 +133,9 @@ describe('frontmcp check catalog', () => {
         },
       },
     ];
-    expect(findingsOf(snapshotWith({ declaredTools }), 'output-schema')).toEqual([
+    const unlistedOutputSchemas = [{ tool: 'rows', reason: 'it is not an object schema or a union of object schemas' }];
+    expect(findingsOf(snapshotWith({ declaredTools, unlistedOutputSchemas }), 'output-schema')).toEqual([
+      'tool rows: outputSchema: tools/list leaves it out, as it is not an object schema or a union of object schemas',
       'tool not_object: outputSchema: the outputSchema is not of type object',
       'tool broken: outputSchema: the schema requires "unit", which is not in its properties',
       'tool broken: outputSchema: temp has type "float"',

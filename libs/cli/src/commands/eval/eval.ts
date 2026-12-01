@@ -2,9 +2,9 @@ import * as path from 'path';
 
 import { readFile } from '@frontmcp/utils';
 
-import { resolveConfig } from '../../config';
+import { envOverlayFor, resolveConfig, type ResolvedFrontMcpConfig } from '../../config';
 import { c } from '../../core/colors';
-import { loadCommandEnv } from '../../shared/env';
+import { applyEnvOverlay, loadCommandEnv } from '../../shared/env';
 import { resolveEntry } from '../../shared/fs';
 import { listToolsOf, loadProjectServer, withoutLogFiles, type ProjectSdk } from '../../shared/project-server';
 import { parseEvalSuite, type EvalProvider } from './eval-file';
@@ -49,6 +49,20 @@ export async function runEval(
   if (options.json) console.log = console.info = console.debug = console.error;
   loadCommandEnv(cwd, 'eval', (message) => console.error(message));
   const resolved = await resolveConfig({ cwd, mode: 'eval', configPath: options.configPath });
+  const restoreEnv = applyEnvOverlay(envOverlayFor(resolved.config, 'eval'));
+  try {
+    return await evalProject(options, resolved, createModel);
+  } finally {
+    restoreEnv();
+  }
+}
+
+async function evalProject(
+  options: EvalOptions,
+  resolved: ResolvedFrontMcpConfig,
+  createModel: CreateEvalModel,
+): Promise<EvalReport> {
+  const cwd = process.cwd();
   const projectDir = resolved.configSource === 'search' && resolved.configDir ? resolved.configDir : cwd;
   const entry = options.entry
     ? await resolveEntry(cwd, options.entry)

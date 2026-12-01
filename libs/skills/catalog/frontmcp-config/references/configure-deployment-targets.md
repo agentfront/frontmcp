@@ -110,6 +110,7 @@ frontmcp build --target vercel
 | `setup`       | object | No       | `{ steps: [...] }` install-time questionnaire: `frontmcp install` / `configure` for `node` and `cli`, MCPB `user_config` for `mcpb` |
 | `build`       | object | No       | Bundler and packaging options for every target that bundles with esbuild (see [Build Options](#build-options-build))                |
 | `registry`    | object | No       | `frontmcp registry publish` defaults: `url` (remotes[0]), `packages: ['npm']`, `registryUrl` (see `list-in-mcp-registry`)           |
+| `check`       | object | No       | `frontmcp check` defaults: `disable` (check ids to skip), `failOn` (`'error'` or `'warning'`; `--fail-on` wins)                     |
 
 ### Available Targets
 
@@ -296,15 +297,16 @@ There are no per-field `FRONTMCP_<NAME>` environment overrides. The only environ
 
 The config is consumed by every `frontmcp` command, not just `build`:
 
-| Command                           | Config fields consumed                                                                                              |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `build`                           | `name`, `version`, `entry`, `deployments` (incl. `server`, `env`), `build`, `nodeVersion`, `transport.http.path`    |
-| `dev`                             | `entry`, `transport.http.port`, `env.shared` ⊕ `env.dev`, first deployment's `server.csp` / `headers` / `http.cors` |
-| `test`                            | `test.timeoutMs` / `test.runInBand` / `test.coverage` / `test.testMatch`, `env.shared` ⊕ `env.test`                 |
-| `inspector`                       | `transport.default`, `transport.http.port`, `transport.stdio`                                                       |
-| `pm start` / `socket` / `service` | `env.shared` ⊕ `env.ship` (config found from the entry's folder upwards; the real env wins)                         |
-| `skills install` / `export`       | `skills.provider`, `skills.install` (else `skills.bundle`; `'none'` = nothing), `skills.exportTarget` — flags win   |
-| `eject-mcp-config <client>`       | `clients.<client>`, `name`, `transport`, `env.shared` ⊕ `env.ship` (stdio `env`, under the client's own `env`)      |
+| Command                           | Config fields consumed                                                                                                |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `build`                           | `name`, `version`, `entry`, `deployments` (incl. `server`, `env`), `build`, `nodeVersion`, `transport.http.path`      |
+| `dev`                             | `entry`, `transport.http.port`, `env.shared` ⊕ `env.dev`, first deployment's `server.csp` / `headers` / `http.cors`   |
+| `test`                            | `test.timeoutMs` / `test.runInBand` / `test.coverage` / `test.testMatch`, `env.shared` ⊕ `env.test`                   |
+| `inspector`                       | `transport.default`, `transport.http.port`, `transport.stdio`                                                         |
+| `pm start` / `socket` / `service` | `env.shared` ⊕ `env.ship` (config found from the entry's folder upwards; the real env wins)                           |
+| `skills install` / `export`       | `skills.provider`, `skills.install` (else `skills.bundle`; `'none'` = nothing), `skills.exportTarget` — flags win     |
+| `check` / `eval`                  | `entry`, `env.shared` (the real environment wins); `check` also reads `check.disable` / `check.failOn` and `registry` |
+| `eject-mcp-config <client>`       | `clients.<client>`, `name`, `transport`, `env.shared` ⊕ `env.ship` (stdio `env`, under the client's own `env`)        |
 
 See `transport`, `env`, `clients`, `test`, `skills` field reference in [`frontmcp.config`](https://frontmcp.dev/reference/server/config-files#frontmcpconfig).
 

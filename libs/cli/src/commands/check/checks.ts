@@ -16,6 +16,8 @@ export interface CheckSnapshot {
   declaredTools: DeclaredTool[];
   /** Each tool with a UI, by the name it declares. */
   widgets: DeclaredWidget[];
+  /** Each tool whose declared output schema tools/list leaves out, with the SDK's reason. */
+  unlistedOutputSchemas: Array<{ tool: string; reason: string }>;
   /** The parsed `@FrontMcp()` config. */
   serverConfig: Record<string, unknown>;
   packageJson: PackageJsonFields;
@@ -77,13 +79,18 @@ function undescribedProperties(schema: Record<string, unknown>, prefix = ''): st
   const properties = asRecord(schema['properties']);
   const items = asRecord(schema['items']);
   const nested = Object.keys(items).length > 0 ? undescribedProperties(items, prefix ? `${prefix}[]` : '[]') : [];
+  const alternatives = ['anyOf', 'oneOf', 'allOf'].flatMap((key) =>
+    Array.isArray(schema[key])
+      ? (schema[key] as unknown[]).flatMap((option) => undescribedProperties(asRecord(option), prefix))
+      : [],
+  );
   return Object.entries(properties)
     .flatMap(([name, property]) => {
       const propertyPath = prefix ? `${prefix}.${name}` : name;
       const own = hasText(asRecord(property)['description']) ? [] : [propertyPath];
       return [...own, ...undescribedProperties(asRecord(property), propertyPath)];
     })
-    .concat(nested);
+    .concat(nested, alternatives);
 }
 
 function outputSchemaProblems(schema: Record<string, unknown>, at = ''): string[] {
@@ -147,7 +154,7 @@ export const CHECKS: CheckDefinition[] = [
     fix: 'Describe each input field (.describe() on a zod field): models fill arguments from these descriptions.',
     run: (snapshot) =>
       snapshot.tools.flatMap((tool) => {
-        const undescribed = undescribedProperties(asRecord(tool.inputSchema));
+        const undescribed = [...new Set(undescribedProperties(asRecord(tool.inputSchema)))];
         return undescribed.length > 0
           ? [{ target: `tool ${tool.name}`, message: `input fields without a description: ${undescribed.join(', ')}` }]
           : [];
@@ -157,14 +164,19 @@ export const CHECKS: CheckDefinition[] = [
     id: 'output-schema',
     severity: 'error',
     fix: 'Declare outputSchema as an object schema whose required fields are all among its properties.',
-    run: (snapshot) =>
-      snapshot.declaredTools.flatMap((tool) => {
+    run: (snapshot) => [
+      ...snapshot.unlistedOutputSchemas.map(({ tool, reason }) => ({
+        target: `tool ${tool}`,
+        message: `outputSchema: tools/list leaves it out, as ${reason}`,
+      })),
+      ...snapshot.declaredTools.flatMap((tool) => {
         if (tool.outputSchema === undefined) return [];
         const schema = asRecord(tool.outputSchema);
         const problems =
           schema['type'] === 'object' ? outputSchemaProblems(schema) : ['the outputSchema is not of type object'];
         return problems.map((message) => ({ target: `tool ${tool.name}`, message: `outputSchema: ${message}` }));
       }),
+    ],
   },
   {
     id: 'ui-csp',

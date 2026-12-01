@@ -1,6 +1,6 @@
 import * as path from 'path';
 
-import { mkdtemp, rm } from '@frontmcp/utils';
+import { fileExists, mkdtemp, rm } from '@frontmcp/utils';
 
 import { setBuildExtractFlags } from '../commands/build/build-extract-flags';
 
@@ -50,6 +50,7 @@ export interface ManifestInstance {
     tools: {
       listAllInstances(): Array<{
         metadata: { id?: string; name: string; ui?: { template?: unknown; csp?: Record<string, unknown> } };
+        getUnlistedOutputSchemaReason?(): string | undefined;
       }>;
     };
     dispose(): Promise<void>;
@@ -64,9 +65,18 @@ export interface ProjectServer {
   requireFromSdk(id: string): unknown;
 }
 
+/** The folder of the package.json nearest above `entry`, whose node_modules the entry's imports resolve from. */
+async function packageDirOf(entry: string, fallback: string): Promise<string> {
+  for (let dir = path.dirname(entry); ; dir = path.dirname(dir)) {
+    if (await fileExists(path.join(dir, 'package.json'))) return dir;
+    if (path.dirname(dir) === dir) return fallback;
+  }
+}
+
 /** Bundle `entry` the way `frontmcp build` reads it and load it without starting the server. */
 export async function loadProjectServer(entry: string, cwd: string): Promise<ProjectServer> {
-  const tempDir = await mkdtemp(path.join(cwd, '.frontmcp-load-'));
+  const packageDir = await packageDirOf(entry, cwd);
+  const tempDir = await mkdtemp(path.join(packageDir, '.frontmcp-load-'));
   const bundlePath = path.join(tempDir, 'entry.cjs');
   try {
     const esbuild = require('esbuild') as typeof import('esbuild');
@@ -80,7 +90,7 @@ export async function loadProjectServer(entry: string, cwd: string): Promise<Pro
       packages: 'external',
       sourcemap: 'inline',
       logLevel: 'silent',
-      absWorkingDir: cwd,
+      absWorkingDir: packageDir,
     });
     const restoreFlags = setBuildExtractFlags();
     try {

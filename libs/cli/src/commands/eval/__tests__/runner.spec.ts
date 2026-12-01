@@ -141,6 +141,33 @@ describe('runEvalSuite', () => {
     });
   });
 
+  it('dispatches no tool call after the run timed out', async () => {
+    const dispatched: string[] = [];
+    const slowClient = {
+      async callTool(name: string) {
+        dispatched.push(name);
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        return { content: [{ type: 'text', text: 'ok' }] };
+      },
+    };
+    const twoCalls: EvalModel = {
+      completion: async () => ({
+        content: null,
+        toolCalls: [
+          { id: 'first', name: 'slow', arguments: {} },
+          { id: 'second', name: 'write', arguments: {} },
+        ],
+      }),
+    };
+    const report = await runEvalSuite(
+      [{ name: 'slow', prompt: 'Go', expect: { tool: 'slow' } }],
+      optionsWith(twoCalls, { client: slowClient, timeoutMs: 20 }),
+    );
+    expect(report.cases[0].results[0].failures).toEqual(['timed out after 20 ms']);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(dispatched).toEqual(['slow']);
+  });
+
   it('fails a run that takes longer than the timeout, and goes on with the next case', async () => {
     let aborted = false;
     const stuck: EvalModel = {

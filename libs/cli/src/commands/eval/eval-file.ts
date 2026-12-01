@@ -57,8 +57,10 @@ export function parseEvalSuite(text: string, fileName: string, parseYaml: (text:
 
 /** A pass rate from 0 to 1, or a percentage such as `80%`. */
 export function parsePassRate(value: string): number {
-  const rate = value.trim().endsWith('%') ? Number(value.trim().slice(0, -1)) / 100 : Number(value);
-  if (!Number.isFinite(rate) || rate < 0 || rate > 1) {
+  const text = value.trim();
+  const numeric = text.endsWith('%') ? text.slice(0, -1).trim() : text;
+  const rate = text.endsWith('%') ? Number(numeric) / 100 : Number(numeric);
+  if (numeric === '' || !Number.isFinite(rate) || rate < 0 || rate > 1) {
     throw new Error(`--min-pass-rate takes a rate from 0 to 1 or a percentage such as 80%, not ${value}`);
   }
   return rate;

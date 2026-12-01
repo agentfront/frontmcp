@@ -65,5 +65,8 @@ describe('parsePassRate', () => {
     expect(parsePassRate('1')).toBe(1);
     expect(() => parsePassRate('80')).toThrow('--min-pass-rate takes a rate from 0 to 1');
     expect(() => parsePassRate('abc')).toThrow('--min-pass-rate');
+    expect(parsePassRate('0')).toBe(0);
+    expect(parsePassRate('0%')).toBe(0);
+    for (const empty of ['', '  ', '%', ' % ']) expect(() => parsePassRate(empty)).toThrow('--min-pass-rate');
   });
 });
