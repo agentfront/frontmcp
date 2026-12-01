@@ -22,7 +22,7 @@ import { CachePlugin } from '@frontmcp/plugins';
 import { CachePlugin } from '@frontmcp/plugin-cache';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -44,7 +44,7 @@ import { LoadSkillTool } from '@frontmcp/sdk';
 import { LoadSkillsTool } from '@frontmcp/sdk';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -66,7 +66,7 @@ import { ContextStorage } from '@frontmcp/sdk';
 import { FrontMcpContextStorage } from '@frontmcp/sdk';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -88,7 +88,7 @@ this.authInfo;
 this.getAuthInfo();
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -132,7 +132,7 @@ views.session or views.request
 views.context;
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -154,7 +154,7 @@ import { createTemplateHelpersLocal } from '@frontmcp/sdk';
 import { createTemplateHelpers } from '@frontmcp/uipack/runtime';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -176,7 +176,7 @@ import { SSEServerTransport } from '@frontmcp/sdk';
 import { RecreateableSSEServerTransport } from '@frontmcp/sdk';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -198,7 +198,7 @@ import { CimdCache } from '@frontmcp/auth';
 import { InMemoryCimdCache } from '@frontmcp/auth';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -242,7 +242,7 @@ TransportIdGenerator.createId('jwt');
 TransportIdGenerator.createId();
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -264,7 +264,7 @@ WidgetServingModeLegacy;
 WidgetServingMode;
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -374,7 +374,7 @@ FrontMCPMetaFields interface
 Use ui/* prefixed meta keys.
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -418,7 +418,7 @@ import { DataTransformOptions } from '@frontmcp/adapters';
 import { ResponseTransformOptions } from '@frontmcp/adapters';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -440,7 +440,7 @@ dataTransforms: { ... }
 responseTransforms: { ... }
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -462,7 +462,7 @@ import { reservePort } from '@frontmcp/testing';
 import { acquirePort } from '@frontmcp/testing';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -506,7 +506,7 @@ scope: ProviderScope.SESSION or scope: ProviderScope.REQUEST
 scope: ProviderScope.CONTEXT;
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -528,7 +528,7 @@ auth: { mode: 'orchestrated', type: 'remote', remote: { provider: '...' } }
 auth: { mode: 'remote', provider: '...' }
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -550,7 +550,7 @@ auth: { mode: 'transparent', remote: { provider: '...', scopes: ['read'] } }
 auth: { mode: 'transparent', provider: '...', scopes: ['read'] }
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -594,7 +594,7 @@ Auth schemas duplicated in libs/sdk/src/common/types/options/auth/ and libs/auth
 Auth schemas only in libs/auth/src/options/, imported via @frontmcp/auth
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -616,7 +616,7 @@ tokenStorage: { type: 'redis', config: { host: '...' } }
 tokenStorage: 'memory' | { redis: { host: '...' } };
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -640,7 +640,7 @@ inputSchema: {
 }
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -662,7 +662,7 @@ Remove rawInputSchema and rawOutputSchema from @Tool() decorator options. Use in
 Use inputSchema with ZodRawShape instead.
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -1292,7 +1292,7 @@ new MockOAuthServer(factory, { autoApprove: true, testUser });
 new MockOAuthServer(factory, { autoApprove: true, testUser, pkce: 'lenient', resourceIndicators: false });
 ```
 
-**Codemod available:** no
+**Codemod available:** yes (`frontmcp upgrade`)
 
 ## BC-060: 1.14: better-sqlite3 is an optional peer of @frontmcp/storage-sqlite, and node:sqlite the default
 
@@ -1313,7 +1313,7 @@ npm install @frontmcp/storage-sqlite # no native build; the stores run on node:s
 npm install @frontmcp/storage-sqlite better-sqlite3 # the stores run on better-sqlite3
 ```
 
-**Codemod available:** no
+**Codemod available:** yes (`frontmcp upgrade`)
 
 ## BC-061: 1.14: DirectMcpServer.scope is required on the type
 
@@ -1335,7 +1335,7 @@ const double: DirectMcpServer = { ready, listTools, callTool, /* ... */ dispose,
 server.scope.events?.listSubscriptions();
 ```
 
-**Codemod available:** no
+**Codemod available:** yes (`frontmcp upgrade`)
 
 ## BC-062: 1.14: a stall names the HTTP routes, duties and workers in flight
 
