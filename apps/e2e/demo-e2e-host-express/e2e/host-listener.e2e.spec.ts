@@ -1,13 +1,12 @@
 // A start of the listener both HTTP hosts share settles when stop() cancels it, and never touches a newer start.
-import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
 import * as utils from '@frontmcp/utils';
 
-import { SocketPermissionError } from '../../../errors/transport.errors';
-import { HttpListener } from '../host-adapter.shared';
+import { SocketPermissionError } from '../../../../libs/sdk/src/errors/transport.errors';
+import { HttpListener } from '../../../../libs/sdk/src/server/adapters/host-adapter.shared';
 
 jest.mock('@frontmcp/utils', () => {
   const actual = jest.requireActual('@frontmcp/utils');
@@ -26,8 +25,8 @@ describe('HttpListener', () => {
   let listener: HttpListener;
   let log: jest.SpyInstance;
 
-  beforeEach(() => {
-    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fmcp-'));
+  beforeEach(async () => {
+    directory = await utils.mkdtemp(path.join(os.tmpdir(), 'fmcp-'));
     socketPath = path.join(directory, 's.sock');
     listener = new HttpListener(() => http.createServer(), 'test');
     log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -37,7 +36,7 @@ describe('HttpListener', () => {
     await listener.close(0);
     log.mockRestore();
     chmodMock.mockImplementation(actualChmod);
-    fs.rmSync(directory, { recursive: true, force: true });
+    await utils.rm(directory, { recursive: true, force: true });
   });
 
   it('settles a TCP start that close() cancels during the bind', async () => {
@@ -58,7 +57,7 @@ describe('HttpListener', () => {
 
     await expect(started).resolves.toBe(false);
     expect(onBound).not.toHaveBeenCalled();
-    expect(fs.existsSync(socketPath)).toBe(false);
+    expect(await utils.fileExists(socketPath)).toBe(false);
   });
 
   posixIt('closes only its own server when the socket mode check fails after a newer start', async () => {
