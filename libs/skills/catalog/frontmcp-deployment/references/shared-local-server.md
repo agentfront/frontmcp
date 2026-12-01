@@ -218,7 +218,9 @@ signs people in to them (see `create-http-route` in `frontmcp-development`). Giv
 takes `/`:
 
 ```typescript
-export const serverConfig = {
+import { FrontMcpInstance, type FrontMcpConfigInput } from '@frontmcp/sdk';
+
+export const serverConfig: FrontMcpConfigInput = {
   info: { name: 'my-server', version: '1.4.0' },
   apps: [DashboardApp],
   http: { entryPath: '/mcp', auth: { people: 'loopback-token' } },
