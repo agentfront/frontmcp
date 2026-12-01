@@ -10,10 +10,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { createSharedServerNonce, deriveSharedServerKeys } from '@frontmcp/auth';
-
-import { openStream, post } from '../../__test-utils__/helpers/shared-session-client';
 import {
   App,
+  FrontMcpInstance,
   HttpRoute,
   HttpRouteContext,
   LogLevel,
@@ -21,8 +20,9 @@ import {
   ToolContext,
   type FrontMcpConfigInput,
   type HttpOutput,
-} from '../../common';
-import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+} from '@frontmcp/sdk';
+
+import { openStream, post } from '../../../../libs/sdk/src/__test-utils__/helpers/shared-session-client';
 import {
   httpEndpoint,
   identifySharedServer,
@@ -30,10 +30,18 @@ import {
   SHARED_IDENTIFY_PATH,
   SHARED_STATE_HEADER,
   unixEndpoint,
-} from '../shared-endpoint';
-import { readServerRecord, sharedServerFiles, type SharedServerRecord } from '../shared-files';
-import { serveShared, type ServeSharedOptions, type SharedServerHandle } from '../shared-serve';
-import { parseSharedServerOptions } from '../shared-server.options';
+} from '../../../../libs/sdk/src/shared/shared-endpoint';
+import {
+  readServerRecord,
+  sharedServerFiles,
+  type SharedServerRecord,
+} from '../../../../libs/sdk/src/shared/shared-files';
+import {
+  serveShared,
+  type ServeSharedOptions,
+  type SharedServerHandle,
+} from '../../../../libs/sdk/src/shared/shared-serve';
+import { parseSharedServerOptions } from '../../../../libs/sdk/src/shared/shared-server.options';
 
 @Tool({ name: 'slow', inputSchema: {} })
 class SlowTool extends ToolContext {
