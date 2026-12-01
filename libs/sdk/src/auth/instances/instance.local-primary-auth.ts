@@ -16,8 +16,8 @@ import {
   JwksService,
   LocalTokenKeys,
   meetsRecordedClientAuth,
-  PRINCIPAL_KIND_CLAIMS,
   refreshTokenFamilyOfCode,
+  reservePrincipalClaims,
   resolveUpstreamClient,
   SessionCredentialVault,
   StorageAuthorizationStore,
@@ -194,23 +194,6 @@ const RESERVED_JWT_CLAIMS = new Set<string>([
   'federated',
   'authorized_apps',
 ]);
-
-/** Whether this process has said which claims an `authenticate()` verifier returned that tell a person from a machine. */
-let principalClaimsNoticeGiven = false;
-
-/** The 1.x notice for verifier claims FrontMCP reads to tell a person from a machine, given once per process. */
-function principalClaimsNotice(claimNames: string[]): string | undefined {
-  if (principalClaimsNoticeGiven || claimNames.length === 0) return undefined;
-  principalClaimsNoticeGiven = true;
-  const listFormat = new Intl.ListFormat('en', { type: 'conjunction' });
-  const quoted = listFormat.format(claimNames.map((name) => `"${name}"`));
-  return (
-    `auth.authenticate returned the claim${claimNames.length > 1 ? 's' : ''} ${quoted}. ` +
-    `FrontMCP reads ${listFormat.format(claimNames)} to tell a person from a machine. ` +
-    'From 2.0 it sets them itself and drops them from verifier claims. ' +
-    'Set future: { reservedClaims: true } in @FrontMcp to do that now.'
-  );
-}
 
 /**
  * Extended token response from upstream providers (includes id_token)
@@ -1188,17 +1171,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       // Reserved claims (sub/iss/exp/scope/…) are dropped so a verifier can never
       // forge identity/lifetime/scope claims; everything else is merged in.
       if (consentMetadata.customClaims) {
-        const principalClaimNames = Object.keys(consentMetadata.customClaims).filter((key) =>
-          PRINCIPAL_KIND_CLAIMS.has(key),
-        );
-        const notice = this.reservedClaims ? undefined : principalClaimsNotice(principalClaimNames);
-        if (notice) this.logger.warn(notice);
-        for (const [key, value] of Object.entries(consentMetadata.customClaims)) {
+        const verifierClaims = reservePrincipalClaims(consentMetadata.customClaims, {
+          reserved: this.reservedClaims,
+          warn: (message) => this.logger.warn(message),
+        });
+        for (const [key, value] of Object.entries(verifierClaims)) {
           if (RESERVED_JWT_CLAIMS.has(key)) {
             this.logger.warn(`Dropping reserved claim "${key}" from authenticate() custom claims`);
             continue;
           }
-          if (this.reservedClaims && PRINCIPAL_KIND_CLAIMS.has(key)) continue;
           claims[key] = value;
         }
       }

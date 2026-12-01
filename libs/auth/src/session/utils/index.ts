@@ -21,6 +21,7 @@ export {
   type PrincipalKind,
   type PrincipalResolver,
 } from './principal';
+export { reservePrincipalClaims, type ReservePrincipalClaimsOptions } from './reserved-claims';
 export {
   getKey,
   encryptJson,
