@@ -51,6 +51,7 @@ const PARAM_SEGMENT = /^:[A-Za-z_]\w*$/;
 const LITERAL_SEGMENT = /^[A-Za-z0-9_~.-]+$/;
 
 /** Whether the node:http router matches `path` exactly as Express does: literal and `:name` segments only. */
+// By design: regex and wildcard routes, like static files and nested query syntax, stay with @frontmcp/host-express
 export function isSupportedPath(path: string): boolean {
   if (path === '' || path === '/') return true;
   if (!path.startsWith('/')) return false;

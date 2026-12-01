@@ -798,8 +798,9 @@ export interface FutureOptions {
   /**
    * The 2.0 HTTP host (#1582). The built-in node:http host serves every request, with no fallback to Express:
    * installing `@frontmcp/host-express` is the opt-in to Express. A JSON body in a charset other than UTF-8 gets
-   * 415, a form body is parsed as flat fields, `getHandler()` returns a Node request listener, and an Express-only
-   * request or response member (`res.sendFile()`, `req.ip`, ...) throws, naming the member.
+   * 415, a gzip, deflate or br body is decoded with the body limit on its decoded size, a form body is parsed as flat
+   * fields, `getHandler()` returns a Node request listener, and an Express-only request or response member
+   * (`res.sendFile()`, `req.ip`, ...) throws, naming the member.
    * @default false
    */
   builtInHost?: boolean;
