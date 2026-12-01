@@ -252,6 +252,14 @@ describe('a server started on an existing container', () => {
     expect(phases).toEqual(['bootstrap:settings', 'bootstrap:ledger', 'ready:settings']);
   });
 
+  it("readies the container's providers in the order it built them, whatever order the server lists them in", async () => {
+    const made = await container({ providers: [Settings, SettingsReader] });
+
+    await serve(serverConfig(made, { providers: [SettingsReader, Settings] }));
+
+    expect(phases).toEqual(['bootstrap:settings', 'bootstrap:ledger', 'ready:settings', 'ready:settings-reader']);
+  });
+
   it("starts two servers on one container at once, each once the container's providers are ready", async () => {
     const made = await container({ providers: [Settings, OnlyInContainer, SlowReady] });
     const config = serverConfig(made, { providers: [Settings, SlowReady] });
