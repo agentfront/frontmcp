@@ -1,5 +1,6 @@
 // Runs the same handlers on ExpressHostAdapter and NodeHttpHostAdapter and compares every response (#948).
-// Shared by the parity specs of Express 4 and Express 5.
+// Shared by the parity specs of Express 4 and Express 5; the host conformance kit of @frontmcp/testing states the
+// answers each host must give, these runs that the 1.x node:http host gives Express's own.
 import * as http from 'node:http';
 import { gzipSync } from 'node:zlib';
 
@@ -386,4 +387,72 @@ export async function startPair(
 export function normalized(answer: Answer, port: number): Answer {
   const text = JSON.stringify(answer).split(String(port)).join('<port>');
   return JSON.parse(text) as Answer;
+}
+
+// A stack trace names the framework's own files, which differ; its first line is the error.
+function withoutStackFrames(answer: Answer): Answer {
+  if (!String(answer.headers['content-type']).startsWith('text/html')) return answer;
+  const body = answer.body.replace(/(<br> &nbsp; &nbsp;at [^<]*)+/g, '<br>[frames]');
+  const { 'content-length': _length, ...headers } = answer.headers;
+  return { ...answer, headers, body };
+}
+
+const exchangeLabel = (exchange: Exchange) =>
+  `${exchange.method} ${exchange.path} ${JSON.stringify(exchange.headers ?? {})}`;
+
+/** Every exchange answers the same on the node:http host and the Express host of the installed Express `major`. */
+export function describeParityWithExpress(major: ExpressFlavor['major']): void {
+  describe.each([
+    ['default options', undefined],
+    ['CORS on and a 1kb body limit', { cors: { origin: ['http://127.0.0.1'], credentials: true }, bodyLimit: '1kb' }],
+    ['explicit allowed hosts', { security: { dnsRebindingProtection: { allowedHosts: ['127.0.0.1'] } } }],
+  ])(`the node:http host and the Express ${major} host, with %s`, (_name, options) => {
+    let pair: HostPair;
+
+    beforeAll(async () => {
+      jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      pair = await startPair({ major }, options as never, sdkLikeRoutes);
+    });
+
+    afterAll(async () => {
+      await pair.close();
+      jest.restoreAllMocks();
+    });
+
+    it.each(EXCHANGES.map((exchange) => [exchangeLabel(exchange), exchange]))(
+      'answer %s the same',
+      async (_label, exchange) => {
+        const viaExpress = normalized(await send(pair.express, exchange), pair.express);
+        const viaNative = normalized(await send(pair.native, exchange), pair.native);
+        expect(withoutStackFrames(viaNative)).toEqual(withoutStackFrames(viaExpress));
+      },
+    );
+  });
+
+  describe(`the node:http host and the Express ${major} host in production`, () => {
+    let pair: HostPair;
+    const env = process.env['NODE_ENV'];
+
+    beforeAll(async () => {
+      process.env['NODE_ENV'] = 'production';
+      jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      pair = await startPair({ major }, undefined, sdkLikeRoutes);
+    });
+
+    afterAll(async () => {
+      process.env['NODE_ENV'] = env;
+      await pair.close();
+      jest.restoreAllMocks();
+    });
+
+    it.each(EXCHANGES.map((exchange) => [`${exchange.method} ${exchange.path}`, exchange]))(
+      'answer %s byte for byte',
+      async (_label, exchange) => {
+        const viaExpress = normalized(await send(pair.express, exchange), pair.express);
+        const viaNative = normalized(await send(pair.native, exchange), pair.native);
+        expect(viaNative).toEqual(viaExpress);
+      },
+    );
+  });
 }

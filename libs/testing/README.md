@@ -110,6 +110,22 @@ A tool's progress and log messages reach `mcp.notifications` by the time `mcp.to
 
 The client speaks MCP `2025-06-18` by default, and any revision up to `2025-11-25` opens a session with `initialize`. With `protocolVersion: '2026-07-28'` it's stateless: it connects with `server/discover`, sends each request with its `_meta` and mirrored headers (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*`), answers a tool's `this.elicit()` through `input_required` with your `mcp.onElicitation()` handler, and listens for changes with `subscriptions/listen`. `mcp.discover()` sends `server/discover` from a client on any version.
 
+## Testing an HTTP host
+
+A host of your own for `http.hostFactory` (Fastify, Koa, ...) proves it serves FrontMCP correctly with `describeHostConformance`. It serves a FrontMCP server on the host and checks each answer against the one required: routes and params, the query string, JSON and form bodies with the body limit (413), the Host and Origin check (403), CORS, security headers, ETags, 404 and 500 without a stack, `initialize` and `tools/call` over Streamable HTTP and a 2026-07-28 request, an SSE stream that stays open, `fetch` routes, `getRequestListener()` and `stop()`.
+
+```ts
+// fastify-host.spec.ts
+import { describeHostConformance } from '@frontmcp/testing';
+
+describeHostConformance('fastify', {
+  host: (options) => createFastifyHost(options),
+  unsupported: { 'compressed-bodies': 'the proxy in front decodes bodies' },
+});
+```
+
+`host` gets the options FrontMCP resolved for its built-in host (CORS, security, security headers, body limit, timeouts), as the second argument of `http.hostFactory` does. A host may leave out the optional groups `form-bodies`, `compressed-bodies`, `conditional-requests` and `request-listener`: their cases are reported as skipped with the reason, never passed. `deviations: { '<case id>': 'reason' }` skips a case the host answers differently on purpose. `hostConformanceSuite(options)` returns the cases with `start()` and `stop()` for a runner other than Jest.
+
 ## Other exports
 
 | Export                                                  | Use it to                                                                           |
