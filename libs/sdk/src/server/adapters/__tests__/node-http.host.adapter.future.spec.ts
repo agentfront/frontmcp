@@ -131,6 +131,24 @@ describe('the node:http host', () => {
       expect(expressBuilt(host)).toBe(false);
     });
 
+    it('keeps form fields named like the members of an object', async () => {
+      const fieldsOf = (req: ServerRequest, res: ServerResponse) => res.json(Object.entries(req.body as object));
+      const host = await started(native(), (h) => h.registerRoute('POST', '/form', fieldsOf as never));
+
+      const answer = await send(portOf(host), {
+        method: 'POST',
+        path: '/form',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'constructor=abc&__proto__=x&toString=1&toString=2',
+      });
+
+      expect(JSON.parse(answer.body)).toEqual([
+        ['constructor', 'abc'],
+        ['__proto__', 'x'],
+        ['toString', ['1', '2']],
+      ]);
+    });
+
     it.each<[string, Record<string, string>, Buffer | string]>([
       [
         'JSON in another charset',

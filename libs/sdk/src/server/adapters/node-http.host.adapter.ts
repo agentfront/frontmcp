@@ -149,7 +149,8 @@ function nativeFormParser(limit: number | string): BodyReader {
         request.body = unparsed;
         return next(clientError(413, 'too many parameters', { type: 'parameters.too.many' }));
       }
-      const fields: Record<string, string | string[]> = {};
+      // Without a prototype, a field such as `constructor` or `__proto__` is a field like any other
+      const fields: Record<string, string | string[]> = Object.create(null);
       for (const [name, value] of params) {
         const seen = fields[name];
         fields[name] = seen === undefined ? value : Array.isArray(seen) ? [...seen, value] : [seen, value];
