@@ -15,11 +15,13 @@ export {
   detectPrincipal,
   detectPrincipalForMode,
   isAuthPrincipal,
+  PRINCIPAL_KIND_CLAIMS,
   resolvePrincipal,
   type AuthPrincipal,
   type PrincipalKind,
   type PrincipalResolver,
 } from './principal';
+export { reservePrincipalClaims, type ReservePrincipalClaimsOptions } from './reserved-claims';
 export {
   getKey,
   encryptJson,

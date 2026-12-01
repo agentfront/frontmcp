@@ -168,6 +168,8 @@ export {
   detectPrincipal,
   detectPrincipalForMode,
   isAuthPrincipal,
+  PRINCIPAL_KIND_CLAIMS,
+  reservePrincipalClaims,
   resolvePrincipal,
   // Transport Session
   transportProtocolSchema,
@@ -269,6 +271,7 @@ export type {
   AuthPrincipal,
   PrincipalKind,
   PrincipalResolver,
+  ReservePrincipalClaimsOptions,
   // OAuth Authorization Store types
   AuthorizationStore,
   PkceChallenge,
