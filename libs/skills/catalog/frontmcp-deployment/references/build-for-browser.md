@@ -54,7 +54,7 @@ Not all FrontMCP features are available in browser environments:
 | Redis                       | No              | Use in-memory or connect to server                                     |
 | SQLite                      | No              | No filesystem access                                                   |
 | File system utilities       | No              | `@frontmcp/utils` fs ops throw in browser                              |
-| Crypto (`@frontmcp/utils`)  | Yes             | Uses WebCrypto API                                                     |
+| Crypto (`@frontmcp/utils`)  | Yes             | Uses WebCrypto API; `sha1()` is Node-only and throws in a browser      |
 | Direct client (`connect()`) | Yes             | In-memory connection                                                   |
 | `ConfigPlugin`              | Yes             | No `.env` / `config.yml` files: schema defaults and `process.env` only |
 | Shared server, Unix socket  | No              | `runShared()` and `runUnixSocket()` reject in a page                   |
