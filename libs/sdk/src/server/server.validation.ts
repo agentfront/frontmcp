@@ -50,7 +50,8 @@ async function writeSseChunks(res: ServerResponse, iterator: AsyncIterator<Uint8
     if (clientLeft) return;
     clientLeft = true;
     resume?.();
-    void iterator.return?.();
+    // The client has left, so a stream that fails to stop has no one left to tell
+    iterator.return?.()?.catch(() => undefined);
   };
   const drained = () => resume?.();
   res.on?.('close', stop);
