@@ -804,9 +804,20 @@ export interface FutureOptions {
    * @default false
    */
   builtInHost?: boolean;
+  /**
+   * The 2.0 token claims (#1574). FrontMCP alone sets the claims it reads to tell a person from a machine (`gty`,
+   * `idtyp`, `client_id`, `azp`, `cid`, `appid`): a local `auth.authenticate()` verifier's `claims` lose them before
+   * the token is issued, so a person's token never reads as a machine's. FrontMCP's own `client_credentials` tokens
+   * keep their `gty` and `client:<id>` subject.
+   * @default false
+   */
+  reservedClaims?: boolean;
 }
 
-const futureOptionsSchema = z.object({ builtInHost: z.boolean().optional() });
+const futureOptionsSchema = z.object({
+  builtInHost: z.boolean().optional(),
+  reservedClaims: z.boolean().optional(),
+});
 
 export const frontMcpBaseSchema = z.object({
   info: serverInfoOptionsSchema,

@@ -39,6 +39,12 @@ const PRINCIPAL_KINDS: ReadonlySet<string> = new Set(['person', 'machine', 'anon
 /** `gty` values (Auth0) that name the client-credentials grant. */
 const CLIENT_CREDENTIALS_GRANTS: ReadonlySet<string> = new Set(['client-credentials', 'client_credentials']);
 
+/**
+ * Besides `sub`, the claims {@link detectPrincipal} reads to tell a person from a machine: the grant (`gty`), the
+ * token type (`idtyp`), and the client a subject equal to it names (`client_id`, `azp`, `cid`, `appid`).
+ */
+export const PRINCIPAL_KIND_CLAIMS: ReadonlySet<string> = new Set(['gty', 'idtyp', 'client_id', 'azp', 'cid', 'appid']);
+
 /** Claims a token carries when a person signed in for it: the sign-in session and time, the person's address or name. */
 const PERSON_SIGN_IN_CLAIMS = ['sid', 'auth_time', 'email', 'preferred_username'] as const;
 

@@ -254,6 +254,7 @@ export {
   detectPrincipal,
   detectPrincipalForMode,
   isAuthPrincipal,
+  PRINCIPAL_KIND_CLAIMS,
   resolvePrincipal,
 } from './utils';
 export type { AnonymousCallerClaimsOptions, AuthPrincipal, PrincipalKind, PrincipalResolver } from './utils';

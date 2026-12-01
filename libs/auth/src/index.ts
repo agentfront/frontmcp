@@ -168,6 +168,7 @@ export {
   detectPrincipal,
   detectPrincipalForMode,
   isAuthPrincipal,
+  PRINCIPAL_KIND_CLAIMS,
   resolvePrincipal,
   // Transport Session
   transportProtocolSchema,

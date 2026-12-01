@@ -15,6 +15,7 @@ export {
   detectPrincipal,
   detectPrincipalForMode,
   isAuthPrincipal,
+  PRINCIPAL_KIND_CLAIMS,
   resolvePrincipal,
   type AuthPrincipal,
   type PrincipalKind,

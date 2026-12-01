@@ -19,9 +19,11 @@ import {
   CookieJar,
   decodeJwtPayload,
   disposeServers,
+  exchangeCode,
   httpGet,
   inputValue,
   postForm,
+  redirectParams,
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 
@@ -77,7 +79,13 @@ afterAll(async () => {
   await disposeServers(servers);
 });
 
-async function serverWith(options: { clientCredentials?: boolean; extra?: Record<string, unknown> } = {}) {
+async function serverWith(
+  options: {
+    clientCredentials?: boolean;
+    extra?: Record<string, unknown>;
+    future?: FrontMcpConfigInput['future'];
+  } = {},
+) {
   const auth = {
     mode: 'local',
     clientCredentials: options.clientCredentials ?? true,
@@ -115,6 +123,7 @@ async function serverWith(options: { clientCredentials?: boolean; extra?: Record
     apps: [DeskApp],
     auth,
     authorities: authoritiesConfig,
+    future: options.future,
   });
   servers.push(server);
   return server;
@@ -184,6 +193,26 @@ describe('client_credentials grant', () => {
       principal: { kind: 'machine', sub: `client:${AGENT_ID}`, clientId: AGENT_ID, grantType: 'client_credentials' },
       scopes: ['reports:read', 'reports:write'],
       callerKey: `client:${AGENT_ID}`,
+    });
+  });
+
+  it('keeps the machine token and its principal with future.reservedClaims', async () => {
+    const server = await serverWith({ future: { reservedClaims: true } });
+
+    const issued = await machineToken(server);
+    const accessToken = issued.body['access_token'] as string;
+
+    expect(decodeJwtPayload(accessToken)).toMatchObject({
+      sub: `client:${AGENT_ID}`,
+      client_id: AGENT_ID,
+      gty: 'client_credentials',
+    });
+    const { result } = await call(server, 'whoami', accessToken);
+    expect(result?.['principal']).toEqual({
+      kind: 'machine',
+      sub: `client:${AGENT_ID}`,
+      clientId: AGENT_ID,
+      grantType: 'client_credentials',
     });
   });
 
@@ -375,8 +404,8 @@ describe('the machine principal on tools', () => {
 });
 
 describe('the client: subject namespace', () => {
-  /** Sign a person in on the local page, the verifier naming `sub`, and return the callback's status. */
-  async function signIn(server: TestFetchServer): Promise<number> {
+  /** Sign a person in on the local page, the verifier naming `sub`, and return the callback's response. */
+  async function signIn(server: TestFetchServer): Promise<Response> {
     const browser = new CookieJar();
     const page = await httpGet(
       server.handler,
@@ -393,21 +422,43 @@ describe('the client: subject namespace', () => {
       { origin: RESOURCE },
       browser,
     );
-    return callback.status;
+    return callback;
   }
 
-  const personNamed = (sub: string) => ({ authenticate: async () => ({ ok: true, sub }) });
+  const personNamed = (sub: string, claims?: Record<string, unknown>) => ({
+    authenticate: async () => ({ ok: true, sub, claims }),
+  });
 
   it('refuses a person sign-in whose subject starts with client: while the grant is on', async () => {
     const server = await serverWith({ extra: personNamed(`client:${AGENT_ID}`) });
 
-    expect(await signIn(server)).toBe(400);
+    expect((await signIn(server)).status).toBe(400);
   });
 
   it('signs in a person whose subject starts with client: on a server without the grant, and any other subject', async () => {
     const off = await serverWith({ clientCredentials: false, extra: personNamed(`client:${AGENT_ID}`) });
     const on = await serverWith({ extra: personNamed(AGENT_ID) });
 
-    expect([await signIn(off), await signIn(on)]).toEqual([302, 302]);
+    expect([(await signIn(off)).status, (await signIn(on)).status]).toEqual([302, 302]);
+  });
+
+  it('keeps a person a person with future.reservedClaims when the verifier returns gty and client_id', async () => {
+    const machineLooking = { gty: 'client_credentials', client_id: 'person-1' };
+    const server = await serverWith({
+      future: { reservedClaims: true },
+      extra: personNamed('person-1', machineLooking),
+    });
+
+    const code = redirectParams(await signIn(server)).get('code') ?? '';
+    const issued = await exchangeCode(
+      server.handler,
+      { code, clientId: 'desktop-app', redirectUri: 'http://127.0.0.1:5555/cb' },
+      HOST,
+    );
+    const accessToken = issued.body['access_token'] as string;
+
+    expect(decodeJwtPayload(accessToken)).not.toHaveProperty('gty');
+    const { result } = await call(server, 'whoami', accessToken);
+    expect(result?.['principal']).toMatchObject({ kind: 'person', sub: 'person-1' });
   });
 });
