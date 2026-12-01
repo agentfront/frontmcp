@@ -34,4 +34,23 @@ describe('FrontMcpModule', () => {
     await app.close();
     expect(onShutdown).toHaveBeenCalledTimes(1);
   });
+
+  it('refuses an application context without an HTTP server', async () => {
+    @Module({
+      imports: [
+        FrontMcpModule.forRoot({
+          server: {
+            info: { name: 'nest-no-http', version: '1.0.0' },
+            apps: [EmptyApp],
+            logging: { level: LogLevel.Warn },
+          },
+        }),
+      ],
+    })
+    class ContextModule {}
+
+    await expect(
+      NestFactory.createApplicationContext(ContextModule, { logger: false, abortOnError: false }),
+    ).rejects.toThrow('FrontMcpModule serves HTTP: create the application with NestFactory.create().');
+  });
 });
