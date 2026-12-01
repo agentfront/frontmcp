@@ -21,7 +21,17 @@ class CfWorkerApp {}
   apps: [CfWorkerApp],
   // Config-driven worker endpoint: serve MCP at /mcp (default is the worker
   // root `/`). The same `http` block drives the Express host and the worker.
-  http: { entryPath: '/mcp' },
+  // A web-standard route (#1583) runs on the worker as it does on the Node host.
+  http: {
+    entryPath: '/mcp',
+    routes: [
+      {
+        method: 'POST',
+        path: '/web/echo/:name',
+        fetch: async (request, { params }) => Response.json({ name: params['name'], body: await request.text() }),
+      },
+    ],
+  },
   // Background tasks need distributed storage (Redis/Upstash) on edge runtimes;
   // this fixture has none, so disable them. (A real worker would configure
   // tasks.redis or leave them off.)
