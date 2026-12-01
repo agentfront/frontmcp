@@ -43,7 +43,7 @@ import {
   status,
   type ExpressFlavor,
 } from './node-http/express-compat';
-import { clientError, readBody, type BodyError } from './node-http/read-body';
+import { bodyStream, clientError, readBody, type BodyError } from './node-http/read-body';
 import { parseRequestUrl } from './node-http/request-url';
 import {
   compileExpress4Path,
@@ -94,8 +94,8 @@ function charsetOf(req: http.IncomingMessage): string {
 }
 
 /**
- * body-parser 2's `raw()` read, for the bodies this host parses (`matches`), with body-parser's limit, errors and
- * draining; the others go to Express, or get 415 on a native host.
+ * body-parser 2's `raw()` read, for the bodies this host parses (`matches`), with body-parser's limit, errors,
+ * draining and decoding of gzip, deflate and br; the others go to Express, or get 415 on a native host.
  */
 function readBodyOf(limit: number | string, matches: (req: http.IncomingMessage) => boolean): BodyReader {
   const byteLimit = bodyParserLimit(limit);
@@ -110,12 +110,27 @@ function readBodyOf(limit: number | string, matches: (req: http.IncomingMessage)
       next();
       return;
     }
-    const length = req.headers['content-length'];
+    let stream: ReturnType<typeof bodyStream>;
+    try {
+      stream = bodyStream(req);
+    } catch (error) {
+      next(error);
+      return;
+    }
+    const decoded = stream !== req;
+    const length = decoded ? undefined : req.headers['content-length'];
     // body-parser's contentstream() sets the length on the request, and read() clears it again
-    request.length = length;
-    request.length = undefined;
-    readBody(req, byteLimit, length, (error, body) => {
+    if (!decoded) {
+      request.length = length;
+      request.length = undefined;
+    }
+    readBody(stream, byteLimit, length, (error, body) => {
       if (error) {
+        // Stop decoding at once: a body over the limit is not decoded any further
+        if (decoded) {
+          req.unpipe();
+          stream.destroy();
+        }
         const readError = asReadError(error);
         if (isRequestFinished(req)) {
           next(readError);
@@ -161,13 +176,9 @@ function nativeFormParser(limit: number | string): BodyReader {
   };
 }
 
-/** The native host's answer to a body it cannot read: 415 for a content encoding, or a charset other than UTF-8. */
+/** The native host's answer to a body in a charset other than UTF-8: 415. */
 const nativeBodyGate: RequestHandler = (req, _res, next) => {
   if (isRequestFinished(req) || !hasBody(req) || !(isJson(req) || isUrlencoded(req))) return next();
-  const encoding = (req.headers['content-encoding'] || 'identity').toLowerCase();
-  if (encoding !== 'identity') {
-    return next(clientError(415, `unsupported content encoding "${encoding}"`, { type: 'encoding.unsupported' }));
-  }
   const charset = charsetOf(req);
   if (charset !== 'utf-8') {
     return next(

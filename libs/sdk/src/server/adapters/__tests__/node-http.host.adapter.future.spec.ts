@@ -96,7 +96,7 @@ describe('the node:http host', () => {
       expect(warnings()).toEqual([expect.stringMatching(notice)]);
     });
 
-    it('says nothing about a compressed body, which 2.0 serves too', async () => {
+    it('hands a compressed body to Express and says nothing, since 2.0 decodes it too', async () => {
       const served = await started(host(), (h) => h.registerRoute('POST', '/mcp', sdkHttpHandler(echo) as never));
 
       await send(portOf(served), {
@@ -107,6 +107,7 @@ describe('the node:http host', () => {
       });
 
       expect(warnings()).toEqual([]);
+      expect(expressBuilt(served)).toBe(true);
     });
   });
 
@@ -149,17 +150,15 @@ describe('the node:http host', () => {
       ]);
     });
 
-    it.each<[string, Record<string, string>, Buffer | string]>([
-      [
-        'JSON in another charset',
-        { 'content-type': 'application/json; charset=utf-16le' },
-        Buffer.from('{}', 'utf16le'),
-      ],
-      ['a compressed body', { 'content-type': 'application/json', 'content-encoding': 'gzip' }, gzipSync('{}')],
-    ])('answers 415 to %s', async (_name, headers, body) => {
+    it('answers 415 to JSON in another charset', async () => {
       const host = await started(native(), (h) => h.registerRoute('POST', '/mcp', sdkHttpHandler(echo) as never));
 
-      const answer = await send(portOf(host), { method: 'POST', path: '/mcp', headers, body });
+      const answer = await send(portOf(host), {
+        method: 'POST',
+        path: '/mcp',
+        headers: { 'content-type': 'application/json; charset=utf-16le' },
+        body: Buffer.from('{}', 'utf16le'),
+      });
 
       expect(answer.status).toBe(415);
       expect(JSON.parse(answer.body)).toMatchObject({ error: { code: -32600 } });

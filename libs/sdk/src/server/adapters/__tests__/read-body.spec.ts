@@ -1,27 +1,37 @@
 // The node:http host reads a body itself when raw-body is missing, as 2.0 runs without it (#1539).
 import * as http from 'node:http';
+import { gzipSync } from 'node:zlib';
 
-import { readBody, type BodyError } from '../node-http/read-body';
+import { bodyStream, readBody, type BodyError } from '../node-http/read-body';
 
 jest.mock('raw-body', () => {
   throw Object.assign(new Error("Cannot find module 'raw-body'"), { code: 'MODULE_NOT_FOUND' });
 });
 
-async function read(limit: number, body: string, length = String(Buffer.byteLength(body))) {
+async function read(
+  limit: number,
+  body: string | Buffer,
+  length = String(Buffer.byteLength(body)),
+  headers: Record<string, string> = {},
+) {
   let outcome: { error: BodyError | null; body: string } | undefined;
-  const server = http.createServer((req, res) =>
-    readBody(req, limit, req.headers['content-length'], (error, bytes) => {
+  const server = http.createServer((req, res) => {
+    const stream = bodyStream(req);
+    readBody(stream, limit, stream === req ? req.headers['content-length'] : undefined, (error, bytes) => {
       outcome = { error, body: bytes.toString() };
       res.end();
-    }),
-  );
+    });
+  });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as { port: number };
   await new Promise<void>((resolve) => {
-    const req = http.request({ port, method: 'POST', agent: false, headers: { 'content-length': length } }, (res) => {
-      res.resume();
-      res.on('end', resolve);
-    });
+    const req = http.request(
+      { port, method: 'POST', agent: false, headers: { 'content-length': length, ...headers } },
+      (res) => {
+        res.resume();
+        res.on('end', resolve);
+      },
+    );
     req.on('error', () => resolve());
     req.end(body);
   });
@@ -38,5 +48,15 @@ describe('readBody without raw-body', () => {
     const outcome = await read(4, '{"a":1}');
 
     expect(outcome?.error).toMatchObject({ status: 413, expose: true, type: 'entity.too.large', limit: 4, length: 7 });
+  });
+
+  it('reads a gzip body decoded, with the limit on the decoded bytes', async () => {
+    const gzip = { 'content-encoding': 'gzip' };
+
+    expect(await read(100, gzipSync('{"a":1}'), undefined, gzip)).toEqual({ error: null, body: '{"a":1}' });
+    expect((await read(100, gzipSync('x'.repeat(1000)), undefined, gzip))?.error).toMatchObject({
+      status: 413,
+      type: 'entity.too.large',
+    });
   });
 });
