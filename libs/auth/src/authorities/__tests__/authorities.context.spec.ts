@@ -291,6 +291,19 @@ describe('AuthoritiesContextBuilder', () => {
       expect(resolving.build({ user: { sub: 'svc', client_id: 'svc' } }).user.principal).toBe('machine');
     });
 
+    it('is detected from the authorization claims with a claimsResolver too, as without one', () => {
+      const resolving = new AuthoritiesContextBuilder({
+        claimsResolver: () => ({ roles: [], permissions: [], claims: {} }),
+      });
+      const clientToken = {
+        user: { sub: 'svc@clients' },
+        extra: { authorization: { claims: { gty: 'client-credentials' } } },
+      };
+
+      expect(resolving.build(clientToken).user.principal).toBe('machine');
+      expect(builder.build(clientToken).user.principal).toBe('machine');
+    });
+
     it("lets a rule allow people only with match: { 'user.principal': 'person' }", () => {
       const person = evaluateAbac(peopleOnly, builder.build({ user: { sub: 'user-1' } }));
       const machine = evaluateAbac(peopleOnly, builder.build({ user: { sub: 'svc', client_id: 'svc' } }));
