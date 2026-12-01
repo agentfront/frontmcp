@@ -47,7 +47,6 @@ export interface UpgradeResult {
   typescriptMissing: boolean;
   changedFiles: string[];
   dryRun: boolean;
-  cliVersion: string;
 }
 
 export function defaultUpgradeServices(cwd: string): UpgradeServices {
@@ -80,6 +79,13 @@ export async function runUpgrade(options: UpgradeOptions, services: UpgradeServi
     throw new UpgradeError(`No @frontmcp/* or frontmcp package in ${describeFiles(root, manifests)}.`);
   }
   const toVersion = await resolveTargetVersion(options.to, services.lookupVersion);
+  if (compareVersions(toVersion, services.cliVersion) > 0) {
+    const command = `npx frontmcp@${toVersion} upgrade --to ${toVersion}${options.dryRun ? ' --dry-run' : ''}`;
+    throw new UpgradeError(
+      `This frontmcp CLI is ${services.cliVersion} and knows the breaking changes up to it, so it changed nothing.\n` +
+        `Run the ${toVersion} CLI instead:\n  ${command}`,
+    );
+  }
   const plan = planBumps(dependencies, toVersion);
   if (!plan.currentVersion) {
     throw new UpgradeError('No FrontMCP package names a version to move from (such as ^1.13.2).');
@@ -111,7 +117,6 @@ export async function runUpgrade(options: UpgradeOptions, services: UpgradeServi
     typescriptMissing: !ts && entries.some((entry) => entry.codemod),
     changedFiles: overlay.changedFiles(),
     dryRun: options.dryRun === true,
-    cliVersion: services.cliVersion,
   };
   for (const line of formatUpgradeSummary(result, root)) services.log(line);
   if (result.dryRun || plan.bumps.length === 0) return result;
@@ -133,8 +138,13 @@ export async function runUpgrade(options: UpgradeOptions, services: UpgradeServi
 export function formatUpgradeSummary(result: UpgradeResult, root: string): string[] {
   const relative = (file: string): string => path.relative(root, file) || '.';
   const { plan } = result;
+  const skippedLines = plan.skipped.map((skipped) =>
+    c('gray', `  left as is: ${relative(skipped.manifest)}  ${skipped.name} ${skipped.spec}`),
+  );
   if (plan.bumps.length === 0) {
-    return [`Every FrontMCP package is already at ${result.toVersion}; nothing to upgrade.`];
+    if (skippedLines.length === 0)
+      return [`Every FrontMCP package is already at ${result.toVersion}; nothing to upgrade.`];
+    return [`Every FrontMCP package with a version to move is already at ${result.toVersion}.`, ...skippedLines];
   }
 
   const lines = [
@@ -146,9 +156,7 @@ export function formatUpgradeSummary(result: UpgradeResult, root: string): strin
   for (const bump of plan.bumps) {
     lines.push(`  ${relative(bump.manifest)}  ${bump.name} ${bump.from} -> ${bump.to}`);
   }
-  for (const skipped of plan.skipped) {
-    lines.push(c('gray', `  left as is: ${relative(skipped.manifest)}  ${skipped.name} ${skipped.spec}`));
-  }
+  lines.push(...skippedLines);
 
   if (result.codemods.length > 0) {
     lines.push('', c('bold', 'Codemods'));
@@ -171,13 +179,6 @@ export function formatUpgradeSummary(result: UpgradeResult, root: string): strin
     for (const entry of result.manualEntries) {
       lines.push(`  ${entry.id} ${entry.title}`, c('gray', `    ${entryLink(entry)}`));
     }
-  }
-  if (compareVersions(result.toVersion, result.cliVersion) > 0) {
-    lines.push(
-      '',
-      c('yellow', `This CLI is ${result.cliVersion} and knows the breaking changes up to it.`),
-      c('yellow', `Run \`npx frontmcp@${result.toVersion} upgrade\` to include those of later versions.`),
-    );
   }
 
   if (result.dryRun) {

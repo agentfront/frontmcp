@@ -108,12 +108,16 @@ export function npmViewVersion(cwd: string): VersionLookup {
     });
 }
 
-/** npm prints one version as a JSON string, and a range's matches as an array in ascending order. */
+/** npm prints one version as a JSON string, and a range's matches as an array in the registry's order. */
 export function highestVersionIn(npmJsonOutput: string): string {
   const trimmed = npmJsonOutput.trim();
   if (!trimmed) return '';
   const parsed = JSON.parse(trimmed) as unknown;
   if (typeof parsed === 'string') return parsed;
-  if (Array.isArray(parsed) && parsed.length > 0) return String(parsed[parsed.length - 1]);
-  return '';
+  if (!Array.isArray(parsed)) return '';
+  const versions = parsed.map(String).filter((version) => parseVersion(version));
+  return versions.reduce(
+    (highest, version) => (compareVersions(version, highest) > 0 ? version : highest),
+    versions[0] ?? '',
+  );
 }

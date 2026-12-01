@@ -70,8 +70,8 @@ Requires Node.js 24 or later. To add FrontMCP to a project you already have, see
 included) to one version: `--to <version>`, or the npm `latest` tag. It then applies the codemods of the
 [breaking changes](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v1.md) released in between, runs
 the install of the project's package manager, and lists the entries to read by hand. `--dry-run` prints all of it and
-changes nothing. Run the version you move to (`npx frontmcp@latest upgrade`), since a CLI knows the breaking changes
-up to its own version.
+changes nothing. A CLI knows the breaking changes up to its own version, so one older than the target changes nothing
+and prints the command that runs the target's CLI (`npx frontmcp@<version> upgrade --to <version>`).
 
 ### Process Manager
 

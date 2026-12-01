@@ -70,13 +70,14 @@ describe('mock-oauth-server-lenient codemod (BC-059)', () => {
       "import { MockOAuthServer } from '@frontmcp/testing';",
       'const fromVariable = new MockOAuthServer(factory, options);',
       'const spread = new MockOAuthServer(factory, { ...options });',
+      'const spreadArguments = new MockOAuthServer(...args);',
       '',
     ].join('\n');
 
     const { output, report } = transform(source);
 
     expect(output).toBe(source);
-    expect(report.notes.map((note) => note.line)).toEqual([2, 3]);
+    expect(report.notes.map((note) => note.line)).toEqual([2, 3, 4]);
   });
 
   it('changes nothing in unrelated code', () => {

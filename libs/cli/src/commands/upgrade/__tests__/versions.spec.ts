@@ -94,4 +94,8 @@ describe('npmViewVersion', () => {
     expect(highestVersionIn('"1.15.0"\n')).toBe('1.15.0');
     expect(highestVersionIn('')).toBe('');
   });
+
+  it('takes the highest version whatever order the registry lists them in', () => {
+    expect(highestVersionIn('["1.15.0", "1.14.9", "1.15.0-rc.1"]')).toBe('1.15.0');
+  });
 });

@@ -8,6 +8,13 @@
     "test": {
       "executor": "@nx/jest:jest",
       "outputs": ["{workspaceRoot}/coverage/{projectRoot}"],
+      "inputs": [
+        "default",
+        "^default",
+        "securitySpecs",
+        "{workspaceRoot}/breaking-changes.v1.json",
+        "{workspaceRoot}/BREAKING_CHANGES.v1.md"
+      ],
       "options": {
         "jestConfig": "libs/cli/jest.config.ts"
       }
@@ -23,6 +30,7 @@
     "build-tsc": {
       "executor": "@nx/js:tsc",
       "outputs": ["{options.outputPath}"],
+      "inputs": ["production", "^production", "{workspaceRoot}/breaking-changes.v1.json"],
       "options": {
         "outputPath": "libs/cli/dist",
         "main": "libs/cli/src/index.ts",

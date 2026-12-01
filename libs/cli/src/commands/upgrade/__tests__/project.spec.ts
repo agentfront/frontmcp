@@ -4,6 +4,7 @@ import * as path from 'path';
 
 import {
   applyBumps,
+  expandBraces,
   FileOverlay,
   findFrontMcpDependencies,
   findManifests,
@@ -53,6 +54,44 @@ describe('upgrade project detection', () => {
   it('reads the packages of pnpm-workspace.yaml', () => {
     const yaml = 'packages:\n  - \'packages/*\'\n  # a comment\n  - "tools/cli"\n  - apps/*\ncatalog:\n  zod: ^4\n';
     expect(readPnpmWorkspacePatterns(yaml)).toEqual(['packages/*', 'tools/cli', 'apps/*']);
+  });
+
+  it('reads pnpm-workspace.yaml with comments after keys and items, and flow lists', () => {
+    const commented = "packages: # workspace packages\n  - 'packages/*' # applications\n  - tools/cli\n";
+    expect(readPnpmWorkspacePatterns(commented)).toEqual(['packages/*', 'tools/cli']);
+    expect(readPnpmWorkspacePatterns("packages: ['apps/*', 'libs/**']\n")).toEqual(['apps/*', 'libs/**']);
+    expect(() => readPnpmWorkspacePatterns('packages: [unclosed\n')).toThrow(UpgradeError);
+  });
+
+  it('expands braces in workspace patterns, inclusions and exclusions alike', () => {
+    expect(expandBraces('packages/{api,web}')).toEqual(['packages/api', 'packages/web']);
+    expect(expandBraces('{apps,libs}/{a,b{1,2}}')).toEqual([
+      'apps/a',
+      'apps/b1',
+      'apps/b2',
+      'libs/a',
+      'libs/b1',
+      'libs/b2',
+    ]);
+    expect(expandBraces('packages/{api}')).toEqual(['packages/{api}']);
+    writeFiles(root, {
+      'package.json': JSON.stringify({
+        workspaces: ['packages/{api,web,admin}', '!packages/{admin,none}', 'tools/cl?'],
+      }),
+      'packages/api/package.json': '{}',
+      'packages/web/package.json': '{}',
+      'packages/admin/package.json': '{}',
+      'tools/cli/package.json': '{}',
+    });
+
+    const relative = findManifests(root).map((manifest) => path.relative(root, manifest));
+
+    expect(relative).toEqual([
+      'package.json',
+      path.join('packages', 'api', 'package.json'),
+      path.join('packages', 'web', 'package.json'),
+      path.join('tools', 'cli', 'package.json'),
+    ]);
   });
 
   it('fails without a package.json', () => {

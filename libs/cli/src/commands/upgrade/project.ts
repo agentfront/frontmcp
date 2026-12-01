@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import * as path from 'path';
 
+import { load as loadYaml } from 'js-yaml';
+
 import { compareVersions, parseRange, UpgradeError } from './versions';
 
 export const DEPENDENCY_FIELDS = [
@@ -101,25 +103,22 @@ export function readWorkspacePatterns(root: string, rootJson: ManifestJson): str
   return patterns;
 }
 
-/** The `packages:` list of a pnpm-workspace.yaml, without a YAML parser. */
+/** The `packages:` list of a pnpm-workspace.yaml. */
 export function readPnpmWorkspacePatterns(yaml: string): string[] {
-  const patterns: string[] = [];
-  let inPackages = false;
-  for (const line of yaml.split(/\r?\n/)) {
-    if (/^packages:\s*$/.test(line)) {
-      inPackages = true;
-      continue;
-    }
-    if (!inPackages || line.trim() === '' || line.trim().startsWith('#')) continue;
-    const item = /^\s*-\s*(.+?)\s*$/.exec(line);
-    if (!item) break;
-    patterns.push(item[1].replace(/^['"]|['"]$/g, ''));
+  let parsed: unknown;
+  try {
+    parsed = loadYaml(yaml);
+  } catch (error) {
+    throw new UpgradeError(`pnpm-workspace.yaml is not valid YAML: ${(error as Error).message}`);
   }
-  return patterns;
+  const packages = (parsed as { packages?: unknown } | null)?.packages;
+  if (!Array.isArray(packages)) return [];
+  return packages.filter((pattern): pattern is string => typeof pattern === 'string');
 }
 
-/** Directories matching workspace globs (`packages/*`, `apps/**`, `libs/core`); `!` patterns exclude. */
-export function expandWorkspacePatterns(root: string, patterns: string[]): string[] {
+/** Directories matching workspace globs (`packages/*`, `apps/**`, `packages/{api,web}`, `libs/core`); `!` patterns exclude. */
+export function expandWorkspacePatterns(root: string, workspacePatterns: string[]): string[] {
+  const patterns = workspacePatterns.flatMap(expandBraces);
   const excluded = new Set(
     patterns
       .filter((pattern) => pattern.startsWith('!'))
@@ -140,18 +139,43 @@ function matchDirectories(root: string, pattern: string): string[] {
   return current.map((dir) => path.resolve(dir));
 }
 
+/** `packages/{api,web}` as `packages/api` and `packages/web`, nested braces included, as npm, yarn and pnpm read it. */
+export function expandBraces(pattern: string): string[] {
+  const open = pattern.indexOf('{');
+  if (open === -1) return [pattern];
+  const separators = [open];
+  let depth = 0;
+  for (let index = open; index < pattern.length; index++) {
+    const char = pattern[index];
+    if (char === '{') depth++;
+    if (char === '}') depth--;
+    if (char === ',' && depth === 1) separators.push(index);
+    if (depth > 0) continue;
+    if (separators.length === 1) return [pattern];
+    separators.push(index);
+    const prefix = pattern.slice(0, open);
+    const suffix = pattern.slice(index + 1);
+    return separators
+      .slice(1)
+      .flatMap((end, position) => expandBraces(prefix + pattern.slice(separators[position] + 1, end) + suffix));
+  }
+  return [pattern];
+}
+
 function matchSegment(dir: string, segment: string): string[] {
   if (segment === '**') return [dir, ...descendantDirectories(dir)];
-  if (!segment.includes('*')) {
+  if (!/[*?]/.test(segment)) {
     const next = path.join(dir, segment);
     return existsSync(next) ? [next] : [];
   }
-  const segmentPattern = new RegExp(`^${segment.split('*').map(escapeRegExp).join('[^/]*')}$`);
+  const segmentPattern = new RegExp(`^${[...segment].map(segmentCharacterPattern).join('')}$`);
   return childDirectories(dir).filter((child) => segmentPattern.test(path.basename(child)));
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+function segmentCharacterPattern(char: string): string {
+  if (char === '*') return '[^/]*';
+  if (char === '?') return '[^/]';
+  return char.replace(/[.+?^${}()|[\]\\*]/g, '\\$&');
 }
 
 function childDirectories(dir: string): string[] {

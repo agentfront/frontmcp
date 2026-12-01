@@ -54,6 +54,10 @@ function keepLenientDefaults(
 ): TextEdit | undefined {
   const ts = context.ts;
   const args = construction.arguments ?? [];
+  if (args.some((argument) => ts.isSpreadElement(argument))) {
+    context.note(file, lineOf(parsed.sourceFile, construction), UNRECOGNISED_OPTIONS);
+    return undefined;
+  }
   if (args.length === 1) {
     const lenientOptions = LENIENT_OPTIONS.map(([, source]) => source).join(', ');
     return { start: args[0].end, end: args[0].end, text: `, { ${lenientOptions} }` };

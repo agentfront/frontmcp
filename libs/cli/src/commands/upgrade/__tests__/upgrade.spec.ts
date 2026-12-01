@@ -155,11 +155,28 @@ describe('frontmcp upgrade', () => {
     expect(JSON.parse(readProject(root)['package.json']).dependencies['@frontmcp/sdk']).toBe('^1.14.0');
   });
 
-  it('tells a CLI older than the target to run the target version', async () => {
-    const { value, lines } = services({ cliVersion: '1.14.0', lookupVersion: async () => '1.16.0' });
+  it('changes nothing when the CLI is older than the target, and prints the command for the target CLI', async () => {
+    const { value, lines, install } = services({ cliVersion: '1.14.0', lookupVersion: async () => '1.16.0' });
 
-    await runUpgrade({ cwd: root, dryRun: true }, value);
+    await expect(runUpgrade({ cwd: root }, value)).rejects.toThrow('\n  npx frontmcp@1.16.0 upgrade --to 1.16.0');
+    await expect(runUpgrade({ cwd: root, dryRun: true }, value)).rejects.toThrow(
+      'npx frontmcp@1.16.0 upgrade --to 1.16.0 --dry-run',
+    );
+    expect(readProject(root)).toEqual(FIXTURE);
+    expect(lines).toEqual([]);
+    expect(install).not.toHaveBeenCalled();
+  });
 
-    expect(lines.join('\n')).toContain('Run `npx frontmcp@1.16.0 upgrade`');
+  it('lists the packages it leaves as they are when nothing else moves', async () => {
+    const manifest = { dependencies: { '@frontmcp/sdk': '1.14.0', '@frontmcp/testing': '>=1.13.0' } };
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(manifest));
+    const { value, lines } = services();
+
+    await runUpgrade({ cwd: root, to: '1.14.0' }, value);
+
+    expect(lines).toEqual([
+      'Every FrontMCP package with a version to move is already at 1.14.0.',
+      '  left as is: package.json  @frontmcp/testing >=1.13.0',
+    ]);
   });
 });
