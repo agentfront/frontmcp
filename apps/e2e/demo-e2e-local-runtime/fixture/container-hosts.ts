@@ -16,6 +16,7 @@ import {
   ToolContext,
   type OnShutdown,
 } from '@frontmcp/sdk';
+import { McpTestClient } from '@frontmcp/testing';
 
 import { report, requiredEnv, runWorker } from './worker-protocol';
 
@@ -60,43 +61,16 @@ class BeatDuty {
 @App({ name: 'Tally', tools: [BumpTool], providers: [BeatDuty] })
 class TallyApp {}
 
-/** One JSON-RPC message to the HTTP server, and its answer, plain or the last event of a stream. */
-async function post(port: number, body: unknown, session?: string): Promise<{ session?: string; answer?: unknown }> {
-  const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-      ...(session ? { 'mcp-session-id': session } : {}),
-    },
-    body: JSON.stringify(body),
-  });
-  const text = await response.text();
-  const data = text.includes('data:')
-    ? text
-        .split('\n')
-        .filter((line) => line.startsWith('data:'))
-        .map((line) => line.slice('data:'.length).trim())
-        .pop()
-    : text;
-  return { session: response.headers.get('mcp-session-id') ?? session, answer: data ? JSON.parse(data) : undefined };
-}
-
 async function bumpOverHttp(port: number): Promise<{ count: number; pid: number }> {
-  const clientInfo = { name: 'container-hosts', version: '1.0.0' };
-  const { session } = await post(port, {
-    jsonrpc: '2.0',
-    id: 1,
-    method: 'initialize',
-    params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo },
-  });
-  await post(port, { jsonrpc: '2.0', method: 'notifications/initialized' }, session);
-  const { answer } = await post(
-    port,
-    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'bump', arguments: {} } },
-    session,
-  );
-  return (answer as { result: { structuredContent: { count: number; pid: number } } }).result.structuredContent;
+  const client = await McpTestClient.create({ baseUrl: `http://127.0.0.1:${port}`, entryPath: '/mcp' })
+    .withPublicMode()
+    .withClientInfo({ name: 'container-hosts', version: '1.0.0' })
+    .buildAndConnect();
+  try {
+    return (await client.tools.call('bump', {})).raw.structuredContent as { count: number; pid: number };
+  } finally {
+    await client.disconnect();
+  }
 }
 
 async function until(condition: () => boolean, what: string): Promise<void> {
