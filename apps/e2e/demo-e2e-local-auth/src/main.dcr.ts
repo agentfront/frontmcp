@@ -18,6 +18,8 @@
  *                                         registered clients across a restart
  *   - REQUIRE_REGISTERED_CLIENTS=true   → refuse unregistered client ids, the
  *                                         framework default
+ *   - DCR_MACHINE_CLIENT_SECRET=value   → enable the client_credentials grant
+ *                                         for `reporting-agent` (#1574)
  *
  * No PII is configured or stored — only OAuth client metadata.
  */
@@ -61,6 +63,20 @@ if (process.env['DCR_PREREGISTERED'] === '1') {
   ];
 }
 
+const machineClientSecret = process.env['DCR_MACHINE_CLIENT_SECRET'];
+if (machineClientSecret) {
+  dcr.clients = [
+    ...(dcr.clients ?? []),
+    {
+      clientId: 'reporting-agent',
+      clientSecret: machineClientSecret,
+      tokenEndpointAuthMethod: 'client_secret_basic',
+      grantTypes: ['client_credentials'],
+      scope: 'read',
+    },
+  ];
+}
+
 @FrontMcp({
   info: { name: 'Demo E2E Local Auth DCR', version: '0.1.0' },
   apps: [NotesApp],
@@ -76,6 +92,8 @@ if (process.env['DCR_PREREGISTERED'] === '1') {
     requireEmail: false,
     anonymousSubject: 'local-operator',
     dcr,
+    clientCredentials: !!machineClientSecret,
+    ...(machineClientSecret ? { allowedScopes: ['read', 'write'] } : {}),
   },
   transport: {
     sessionMode: 'stateful',
