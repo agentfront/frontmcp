@@ -68,34 +68,36 @@ async function writeSseChunks(res: ServerResponse, iterator: AsyncIterator<Uint8
   }
 }
 
-/** The content codings every supported Node's `fetch()` decodes, keeping their Content-Encoding and Content-Length. */
-const CODINGS_FETCH_DECODES = new Set(['gzip', 'x-gzip', 'deflate', 'br']);
-
-/** The four bytes a Zstandard frame starts with; only some Node versions' `fetch()` decode `zstd`. */
-const ZSTD_FRAME_START = [0x28, 0xb5, 0x2f, 0xfd];
-
-/** The content codings of a body `fetch()` returned, or `undefined` for a Response built by the route. */
-function fetchedCodings(response: Response): string[] | undefined {
-  const contentEncoding = response.headers.get('content-encoding');
-  if (!response.url || !response.body || !contentEncoding) return undefined;
-  return contentEncoding.split(',').map((coding) => coding.trim().toLowerCase());
+/** The codings `fetch()` decodes: gzip, deflate and br, plus zstd from undici 7.11.0 when zlib has Zstandard. */
+export function codingsFetchDecodes(undiciVersion: string | undefined, zlibHasZstd: boolean): ReadonlySet<string> {
+  const [major = 0, minor = 0] = (undiciVersion ?? '').split('.').map(Number);
+  const undiciDecodesZstd = major > 7 || (major === 7 && minor >= 11);
+  const codings = ['gzip', 'x-gzip', 'deflate', 'br'];
+  return new Set(undiciDecodesZstd && zlibHasZstd ? [...codings, 'zstd'] : codings);
 }
 
-function startsZstdFrame(chunk: Uint8Array | undefined): boolean {
-  return chunk !== undefined && ZSTD_FRAME_START.every((byte, index) => chunk[index] === byte);
+let runtimeCodings: ReadonlySet<string> | undefined;
+
+function codingsThisRuntimeDecodes(): ReadonlySet<string> {
+  if (runtimeCodings) return runtimeCodings;
+  const runtime = (globalThis as { process?: NodeJS.Process }).process;
+  const zlib = runtime?.getBuiltinModule?.('node:zlib');
+  runtimeCodings = codingsFetchDecodes(runtime?.versions?.['undici'], typeof zlib?.createZstdDecompress === 'function');
+  return runtimeCodings;
+}
+
+/** Whether `response` came from `fetch()` with a body it decoded, so its encoding and length headers no longer fit. */
+function isDecodedByFetch(response: Response): boolean {
+  const contentEncoding = response.headers.get('content-encoding');
+  if (!response.url || !response.body || !contentEncoding) return false;
+  const decodable = codingsThisRuntimeDecodes();
+  return contentEncoding.split(',').every((coding) => decodable.has(coding.trim().toLowerCase()));
 }
 
 /** Write a Web `Response`, each `Set-Cookie` on its own and each chunk once the socket drained. */
 export async function writeWebResponse(res: ServerResponse, response: Response): Promise<void> {
-  const reader = response.body?.getReader();
-  const codings = fetchedCodings(response);
-  const firstRead = reader && codings?.includes('zstd') ? await reader.read() : undefined;
-  const decodedByFetch =
-    codings !== undefined &&
-    codings.every(
-      (coding) => CODINGS_FETCH_DECODES.has(coding) || (coding === 'zstd' && !startsZstdFrame(firstRead?.value)),
-    );
   const cookies = response.headers.getSetCookie?.();
+  const decodedByFetch = isDecodedByFetch(response);
   response.headers.forEach((value, name) => {
     if (decodedByFetch && (name === 'content-encoding' || name === 'content-length')) return;
     if (!cookies || name !== 'set-cookie') res.setHeader(name, value);
@@ -103,15 +105,11 @@ export async function writeWebResponse(res: ServerResponse, response: Response):
   if (cookies?.length) res.setHeader('Set-Cookie', cookies);
   res.status(response.status);
   if (response.statusText) res.statusMessage = response.statusText;
-  if (reader) {
+  if (response.body) {
     if ('flushHeaders' in res && typeof res.flushHeaders === 'function') res.flushHeaders();
-    let pendingRead = firstRead;
+    const reader = response.body.getReader();
     const chunks: AsyncIterator<Uint8Array> = {
-      next: () => {
-        const read = pendingRead;
-        pendingRead = undefined;
-        return read ? Promise.resolve(read) : (reader.read() as Promise<IteratorResult<Uint8Array>>);
-      },
+      next: () => reader.read() as Promise<IteratorResult<Uint8Array>>,
       return: async () => {
         await reader.cancel();
         return { done: true, value: undefined };

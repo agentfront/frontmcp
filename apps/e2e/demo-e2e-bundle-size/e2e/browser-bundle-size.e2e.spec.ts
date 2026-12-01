@@ -60,9 +60,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +256 and +254: measured once the 1.15 branches were stacked on one another. Then +298 and +294: future.reservedClaims
   // and the notice naming verifier claims that tell a person from a machine (#1574)
   // Then +272 and +272: a fetched Response without the encoding headers fetch decoded, and a failed cancel handled. Then
-  // +231 and +231: a fetched zstd body keeps its encoding headers unless fetch() decoded it
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_370_228 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_377_457 },
+  // +298 and +297: zstd counted as decoded only where the runtime's fetch() decodes it
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_370_295 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_377_523 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
