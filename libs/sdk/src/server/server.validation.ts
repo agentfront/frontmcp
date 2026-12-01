@@ -67,6 +67,30 @@ async function writeSseChunks(res: ServerResponse, iterator: AsyncIterator<Uint8
   }
 }
 
+/** Write a Web `Response`, each `Set-Cookie` on its own and each chunk once the socket drained. */
+export async function writeWebResponse(res: ServerResponse, response: Response): Promise<void> {
+  const cookies = response.headers.getSetCookie?.();
+  response.headers.forEach((value, name) => {
+    if (!cookies || name !== 'set-cookie') res.setHeader(name, value);
+  });
+  if (cookies?.length) res.setHeader('Set-Cookie', cookies);
+  res.status(response.status);
+  if (response.statusText) res.statusMessage = response.statusText;
+  if (response.body) {
+    if ('flushHeaders' in res && typeof res.flushHeaders === 'function') res.flushHeaders();
+    const reader = response.body.getReader();
+    const chunks: AsyncIterator<Uint8Array> = {
+      next: () => reader.read() as Promise<IteratorResult<Uint8Array>>,
+      return: async () => {
+        await reader.cancel();
+        return { done: true, value: undefined };
+      },
+    };
+    await writeSseChunks(res, chunks);
+  }
+  res.end();
+}
+
 /* ----------------------- writer ------------------------ */
 
 export async function writeHttpResponse(res: ServerResponse, value: any): Promise<void> {
@@ -217,17 +241,8 @@ export async function writeHttpResponse(res: ServerResponse, value: any): Promis
 
     case 'web-response': {
       // A pre-built Web `Response` — normally produced + rendered only on the
-      // web-fetch (worker) path. If it reaches the Node renderer, stream it
-      // best-effort so the response isn't silently dropped.
-      const r = out.response;
-      r.headers.forEach((v, k) => res.setHeader(k, v));
-      res.status(r.status);
-      if (r.body) {
-        for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
-          res.write(chunk);
-        }
-      }
-      res.end();
+      // web-fetch (worker) path. If it reaches the Node renderer, stream it.
+      await writeWebResponse(res, out.response);
       return;
     }
   }
