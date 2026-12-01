@@ -92,7 +92,7 @@ describe('NodeHttpHostAdapter', () => {
     expect(expressBuilt(host)).toBe(false);
   });
 
-  it('builds the Express app at start for a server with a handler of its own', async () => {
+  it('builds the Express app once a handler of its own is registered', async () => {
     const host = await started((h) => {
       h.registerRoute('POST', '/mcp', echo as never);
       h.registerRoute('GET', '/custom', ((_req: unknown, res: { json(body: unknown): void }) =>
@@ -115,6 +115,21 @@ describe('NodeHttpHostAdapter', () => {
     });
 
     expect(expressBuilt(host)).toBe(true);
+  });
+
+  it('refuses a path Express refuses when it is registered after start, and keeps serving', async () => {
+    const host = await started((h) => h.registerRoute('POST', '/mcp', echo as never));
+
+    expect(() => host.registerRoute('GET', '/items/(', echo as never)).toThrow(SyntaxError);
+    const answer = await send(portOf(host), {
+      method: 'POST',
+      path: '/mcp',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+
+    expect(answer.status).toBe(200);
+    expect(expressBuilt(host)).toBe(false);
   });
 
   it.each(['/files/*', '/items/:9', '/items/:a$b'])(

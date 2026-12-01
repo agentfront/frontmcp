@@ -292,30 +292,36 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
     this.record({ kind: 'middleware', path: entryPath, handler });
   }
 
+  /** Records a registration once Express accepts it: a path Express refuses throws here, as it does on Express. */
   private record(registration: Registration): void {
-    this.registrations.push(registration);
-    if (this.serveAll && !servesNatively(registration)) this.serveAll = false;
-    if (this.serveAll) {
-      const handler = registration.handler as unknown as RequestHandler;
-      // The Express host wraps each handler in a three-argument one (enhancedHandler)
-      const enhanced: RequestHandler = (req, res, next) => handler(req, res, next);
-      if (registration.kind === 'route') this.router.route(registration.method, registration.path, enhanced);
-      else this.router.use(registration.path, enhanced);
-    }
+    const native = this.serveAll && servesNatively(registration);
     if (this.express) replay(this.express, registration);
+    else if (!native) this.express = this.createExpressHost([...this.registrations, registration]);
+    this.registrations.push(registration);
+    if (!native) {
+      this.serveAll = false;
+      return;
+    }
+    const handler = registration.handler as unknown as RequestHandler;
+    // The Express host wraps each handler in a three-argument one (enhancedHandler)
+    const enhanced: RequestHandler = (req, res, next) => handler(req, res, next);
+    if (registration.kind === 'route') this.router.route(registration.method, registration.path, enhanced);
+    else this.router.use(registration.path, enhanced);
   }
 
   /** The Express host serving what this one does not, built on first use with every registration so far. */
   private expressHost(): ExpressHostAdapter {
-    if (!this.express) {
-      const { ExpressHostAdapter } = require('#express-host') as typeof import('#express-host');
-      const host = new ExpressHostAdapter(this.options);
-      for (const registration of this.registrations) replay(host, registration);
-      if (this.listening) host.adoptHostValidation(this.hostValidation);
-      if (this.prepared) host.prepare();
-      this.express = host;
-    }
+    this.express ??= this.createExpressHost(this.registrations);
     return this.express;
+  }
+
+  private createExpressHost(registrations: readonly Registration[]): ExpressHostAdapter {
+    const { ExpressHostAdapter } = require('#express-host') as typeof import('#express-host');
+    const host = new ExpressHostAdapter(this.options);
+    for (const registration of registrations) replay(host, registration);
+    if (this.listening) host.adoptHostValidation(this.hostValidation);
+    if (this.prepared) host.prepare();
+    return host;
   }
 
   prepare(): void {
