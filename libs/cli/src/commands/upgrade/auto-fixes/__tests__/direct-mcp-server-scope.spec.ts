@@ -8,7 +8,7 @@ function transform(source: string) {
   return { output: files[FILE], report };
 }
 
-describe('direct-mcp-server-scope codemod (BC-061)', () => {
+describe('direct-mcp-server-scope automatic fix (BC-061)', () => {
   it('adds a scope stub to a multi-line test double typed DirectMcpServer', () => {
     const before = [
       "import type { DirectMcpServer } from '@frontmcp/sdk';",

@@ -8,7 +8,7 @@ function transform(source: string) {
   return { output: files[FILE], report };
 }
 
-describe('mock-oauth-server-lenient codemod (BC-059)', () => {
+describe('mock-oauth-server-lenient automatic fix (BC-059)', () => {
   it('keeps the 1.13 defaults on a multi-line options object', () => {
     const before = [
       "import { MockOAuthServer, TestTokenFactory } from '@frontmcp/testing';",

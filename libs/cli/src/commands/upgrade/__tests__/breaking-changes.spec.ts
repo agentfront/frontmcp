@@ -1,8 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { AUTO_FIXES } from '../auto-fixes';
 import { entriesBetween, entryAnchor, entryLink, findCatalogFile, loadBreakingChanges } from '../breaking-changes';
-import { CODEMODS } from '../codemods';
 import { parseVersion } from '../versions';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../../..');
@@ -23,18 +23,18 @@ describe('breaking-changes catalog', () => {
     }
   });
 
-  it('names only codemods the CLI has, each for one entry', () => {
-    const named = entries.flatMap((entry) => (entry.codemod ? [entry.codemod] : []));
-    expect([...named].sort()).toEqual(CODEMODS.map((codemod) => codemod.id).sort());
+  it('names only automatic fixes the CLI has, each for one entry', () => {
+    const named = entries.flatMap((entry) => (entry.autoFix ? [entry.autoFix] : []));
+    expect([...named].sort()).toEqual(AUTO_FIXES.map((autoFix) => autoFix.id).sort());
   });
 
-  it('says in BREAKING_CHANGES.v1.md which entries a codemod covers', () => {
+  it('says in BREAKING_CHANGES.v1.md which entries an automatic fix covers', () => {
     const markdown = fs.readFileSync(path.join(REPO_ROOT, 'BREAKING_CHANGES.v1.md'), 'utf8');
     const sections = markdown.split(/^## /m).slice(1);
     expect(sections.map((section) => section.slice(0, section.indexOf(':')))).toEqual(entries.map((entry) => entry.id));
     sections.forEach((section, index) => {
-      const expected = entries[index].codemod ? 'yes (`frontmcp upgrade`)' : 'no';
-      expect(`${entries[index].id} ${/\*\*Codemod available:\*\* (.*)/.exec(section)?.[1]}`).toBe(
+      const expected = entries[index].autoFix ? 'yes (`frontmcp upgrade`)' : 'no';
+      expect(`${entries[index].id} ${/\*\*Automatic fix:\*\* (.*)/.exec(section)?.[1]}`).toBe(
         `${entries[index].id} ${expected}`,
       );
     });

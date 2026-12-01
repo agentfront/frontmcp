@@ -625,7 +625,7 @@
     "old": "new MockOAuthServer(factory, { autoApprove: true, testUser });\n// /oauth/authorize without code_challenge -> code; resource ignored, aud = factory audience",
     "new": "new MockOAuthServer(factory, { autoApprove: true, testUser });\n// /oauth/authorize without code_challenge -> error=invalid_request; aud = the request's resource\n// keep 1.13's behaviour:\nnew MockOAuthServer(factory, { autoApprove: true, testUser, pkce: 'lenient', resourceIndicators: false });",
     "migration": "`MockOAuthServer` (from `@frontmcp/auth/testing` and `@frontmcp/testing`) uses `pkce: 'strict'` and `resourceIndicators: true` by default, so tests exercise what a real authorization server requires. An authorization request (or the manual sign-in form) without an S256 `code_challenge`, or with `plain`, is redirected back with `error=invalid_request`, a code needs a valid `code_verifier`, and the metadata lists `code_challenge_methods_supported: ['S256']`. A `resource` or `audience` on the authorization or token request becomes the access token's `aud`, and a token request naming a value the authorization request didn't name gets `invalid_target`; when the authorization request named none, the token request may name them instead. Up to 1.13 the mock accepted such a request and ignored `resource` and `audience` (1.13.2 warned once for each). Send S256 PKCE (`generatePkcePair()` from `@frontmcp/utils`), or opt out with `pkce: 'lenient'` and `resourceIndicators: false`. Neither default warns any more.",
-    "codemod": "mock-oauth-server-lenient"
+    "autoFix": "mock-oauth-server-lenient"
   },
   {
     "id": "BC-060",
@@ -637,7 +637,7 @@
     "old": "npm install @frontmcp/storage-sqlite # also builds better-sqlite3; the stores run on it",
     "new": "npm install @frontmcp/storage-sqlite # no native build; the stores run on node:sqlite\nnpm install @frontmcp/storage-sqlite better-sqlite3 # the stores run on better-sqlite3",
     "migration": "`better-sqlite3` moved from the `optionalDependencies` of `@frontmcp/storage-sqlite` to its `peerDependencies`, marked optional in `peerDependenciesMeta`. Installing the package no longer builds the native module, and the stores open their files with Node's built-in `node:sqlite` by default. An installed `better-sqlite3` is still selected, and `FRONTMCP_SQLITE_DRIVER` (`node:sqlite` or `better-sqlite3`) still chooses; with `better-sqlite3` asked for but missing, opening a store fails with an error that says to install it. Both libraries write the same file, so no data moves. To keep `better-sqlite3`, add it to your own dependencies; code that calls `better-sqlite3`-only methods (`pluck()`, `iterate()`, `backup()`) on `getDatabase()` or `openDatabase()` needs it. `frontmcp install` installs it next to an installed app when the project lists it in `dependencies` or `optionalDependencies` (as optional there), or the build lists it in `build.dependencies.nativeAddons`, so such an app keeps running on it; otherwise the installed app runs on `node:sqlite`.",
-    "codemod": "better-sqlite3-dependency"
+    "autoFix": "better-sqlite3-dependency"
   },
   {
     "id": "BC-061",
@@ -649,7 +649,7 @@
     "old": "const double: DirectMcpServer = { ready, listTools, callTool, /* ... */ dispose }; // compiled: scope was optional\nserver.scope?.events?.listSubscriptions();",
     "new": "const double: DirectMcpServer = { ready, listTools, callTool, /* ... */ dispose, scope };\nserver.scope.events?.listSubscriptions();",
     "migration": "`DirectMcpServer.scope`, the read-only `ScopeEntry` a server from `create()` serves, is required on the type; 1.13.2 declared it optional so that test doubles implementing `DirectMcpServer` kept compiling. An object typed as `DirectMcpServer` without one no longer compiles (TS2741). Give a test double a `scope` (a stub such as `{} as unknown as DirectMcpServer['scope']` when the test never reads it), and have a wrapper return its base server's (`get scope() { return base.scope; }`). A double built with a cast (`as unknown as DirectMcpServer`) is unaffected, and `server.scope?.` can become `server.scope.`. `createWrappedServer()` in `@frontmcp/react` now forwards the base server's `scope`; up to 1.13 a wrapped server had none. Every server `create()` returns already had a scope, so nothing changes at runtime for it.",
-    "codemod": "direct-mcp-server-scope"
+    "autoFix": "direct-mcp-server-scope"
   },
   {
     "id": "BC-062",
