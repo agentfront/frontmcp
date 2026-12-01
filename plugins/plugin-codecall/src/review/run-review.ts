@@ -69,15 +69,23 @@ function refusalMessageOf(record: ReviewRecord): string {
   return `Review denied ${subject}: ${record.reason ?? ''}`;
 }
 
+/** The call refusals whose message no other refusal of the run shares, so an error's message tells them apart. */
+function distinctRefusalsOf(decisions: readonly ReviewRecord[]): ReviewRecord[] {
+  const refusals = decisions.filter(isCallRefusal);
+  const messages = refusals.map(refusalMessageOf);
+  return refusals.filter((_, index) => messages.indexOf(messages[index]) === messages.lastIndexOf(messages[index]));
+}
+
 /**
  * The call refusals a run ended with, uncaught, in call order: those whose message is the ReviewError's it threw, or
- * those a failed `parallel()` it threw listed. A refusal whose message the error does not carry whole is not one.
+ * those a failed `parallel()` it threw listed. A refusal whose message the error does not carry whole is not one, nor
+ * one whose message another refusal shares: the error does not tell which of them the run ended with.
  */
 export function refusalsEndedWith(
   decisions: readonly ReviewRecord[],
   runError?: { name?: string; message?: string },
 ): ReviewRecord[] {
-  const refusals = decisions.filter(isCallRefusal);
+  const refusals = distinctRefusalsOf(decisions);
   const listed = parallelFailuresOf(runError?.message);
   const ended =
     runError?.name === REVIEW_ERROR_NAME
@@ -88,7 +96,7 @@ export function refusalsEndedWith(
 
 /**
  * The call refusal a run ended with, uncaught: the first it threw or a failed `parallel()` listed, else, for a
- * ReviewError whose message names none of them, the last refusal.
+ * ReviewError whose message names none of them, the last refusal, without its call when several share the message.
  */
 function uncaughtRefusalOf(
   decisions: readonly ReviewRecord[],
@@ -96,7 +104,10 @@ function uncaughtRefusalOf(
 ): ReviewRecord | undefined {
   const [first] = refusalsEndedWith(decisions, runError);
   if (first || runError?.name !== REVIEW_ERROR_NAME) return first;
-  return decisions.filter(isCallRefusal).at(-1);
+  const refusals = decisions.filter(isCallRefusal);
+  const last = refusals.at(-1);
+  const shared = refusals.filter((record) => refusalMessageOf(record) === runError.message).length > 1;
+  return last && shared ? { ...last, callIndex: undefined } : last;
 }
 
 /**
