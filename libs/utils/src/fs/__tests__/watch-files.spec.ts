@@ -15,6 +15,8 @@ jest.mock('../../crypto/runtime', () => ({
 
 const DEBOUNCE_MS = 20;
 
+const realSetTimeout = setTimeout;
+
 /** A running watch whose events a test waits for. */
 interface Watch {
   events: FileWatchEvent[];
@@ -22,52 +24,134 @@ interface Watch {
   until(count: number): Promise<FileWatchEvent[]>;
   /** Waits long enough for an event that should not come to have come. */
   quiet(): Promise<FileWatchEvent[]>;
+  /** Resolves once the newest watcher of `directory` reports a touch of it, and the look that follows finished. */
+  listening(directory: string): Promise<void>;
+  /** How many changes the watchers open when the watch started reported. */
+  signals(): number;
   stop(): Promise<void>;
 }
 
+interface WatchingOptions {
+  /** How many watchers to wait for: one per path, unless a path has no directory to watch yet. */
+  watchers?: number;
+  /** The test holds the timers with fake ones, so the watch looks only when the test runs them. */
+  frozenClock?: boolean;
+}
+
+/** Waits on the real clock, also while a test holds the timers. */
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => realSetTimeout(resolve, ms));
+}
+
 /** Waits until a condition holds. */
-async function untilTrue(condition: () => boolean): Promise<void> {
+async function untilTrue(condition: () => boolean, failure = 'condition not met in time'): Promise<void> {
   const deadline = Date.now() + 5000;
   while (!condition()) {
-    if (Date.now() > deadline) throw new Error('condition not met in time');
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (Date.now() > deadline) throw new Error(failure);
+    await pause(5);
+  }
+}
+
+/** Writes a file without yielding to the event loop, so no look of the watch sees it half written. */
+function writeWhole(file: string, content: string): void {
+  fs.writeFileSync(file, content);
+}
+
+/** The watchers `fs.watch` returned, oldest first, each with the directory it watches. */
+function watchersOpened(opened: jest.SpyInstance): Array<{ directory: string; watcher: fs.FSWatcher }> {
+  return opened.mock.results.flatMap((result, call) =>
+    result.type === 'return' ? [{ directory: String(opened.mock.calls[call][0]), watcher: result.value }] : [],
+  );
+}
+
+/** Touches a directory, again every 100 ms, until `heard` says its watcher reported it. */
+async function touchUntil(directory: string, heard: () => boolean): Promise<void> {
+  let touchedAt = 0;
+  const deadline = Date.now() + 5000;
+  while (!heard()) {
+    if (Date.now() > deadline) throw new Error(`the watcher of ${directory} reported no change`);
+    if (Date.now() - touchedAt >= 100) {
+      touchedAt = Date.now();
+      const now = new Date();
+      await fs.promises.utimes(directory, now, now);
+    }
+    await pause(5);
   }
 }
 
 /**
- * Starts a watch and collects what it yields. Resolves once it took its first look and opened `watchers` watchers
- * (one per path, unless a test says a path has no directory to watch yet), and they had a moment to attach.
+ * Starts a watch and collects what it yields. Resolves once it took its first look, its watchers listen, and the looks
+ * that followed finished, so what a test does next is all the watch sees.
  */
 async function watching(
   paths: string | string[],
   options: WatchFilesOptions = {},
-  watchers = Array.isArray(paths) ? paths.length : 1,
+  { watchers = Array.isArray(paths) ? paths.length : 1, frozenClock = false }: WatchingOptions = {},
 ): Promise<Watch> {
   const nodeFs = jest.requireActual<typeof import('fs')>('fs');
   const opened = jest.spyOn(nodeFs, 'watch');
   const looked = jest.spyOn(nodeFs.promises, 'stat');
+  const listed = jest.spyOn(nodeFs.promises, 'readdir');
   const controller = new AbortController();
   const events: FileWatchEvent[] = [];
   const iterator = watchFiles(paths, { debounceMs: DEBOUNCE_MS, signal: controller.signal, ...options });
   const done = (async () => {
     for await (const event of iterator) events.push(event);
   })();
-  await untilTrue(() => looked.mock.calls.length > 0 && opened.mock.calls.length >= watchers);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  const fileOperations = () => looked.mock.calls.length + listed.mock.calls.length;
+  const untilLooksFinished = async () => {
+    let operationsBefore = -1;
+    while (operationsBefore !== fileOperations()) {
+      operationsBefore = fileOperations();
+      await Promise.allSettled([...looked.mock.results, ...listed.mock.results].map((result) => result.value));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const untilListening = async (watcher: fs.FSWatcher, directory: string) => {
+    let looksWhenHeard: number | undefined;
+    watcher.once('change', () => {
+      looksWhenHeard = looked.mock.calls.length;
+    });
+    await touchUntil(directory, () => looksWhenHeard !== undefined);
+    if (frozenClock) jest.runOnlyPendingTimers();
+    await untilTrue(
+      () => looked.mock.calls.length > Number(looksWhenHeard),
+      `the watch did not look after ${directory}`,
+    );
+    await untilLooksFinished();
+  };
+
+  await untilTrue(() => looked.mock.calls.length > 0 && watchersOpened(opened).length >= watchers);
+  for (const { watcher, directory } of watchersOpened(opened)) await untilListening(watcher, directory);
+  await untilLooksFinished();
+  let signalCount = 0;
+  for (const { watcher } of watchersOpened(opened)) {
+    watcher.on('change', () => {
+      signalCount++;
+    });
+  }
   return {
     events,
     async until(count) {
       const deadline = Date.now() + 5000;
       while (events.length < count) {
         if (Date.now() > deadline) throw new Error(`${events.length} of ${count} events arrived`);
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await pause(10);
       }
       return events;
     },
     async quiet() {
-      await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 150));
+      await pause(DEBOUNCE_MS + 150);
       return events;
     },
+    async listening(directory) {
+      const watchersOfDirectory = () => watchersOpened(opened).filter((opening) => opening.directory === directory);
+      await untilTrue(() => watchersOfDirectory().length > 0, `no watcher of ${directory} opened`);
+      const newest = watchersOfDirectory()[watchersOfDirectory().length - 1];
+      await untilListening(newest.watcher, directory);
+    },
+    signals: () => signalCount,
     async stop() {
       controller.abort();
       await done;
@@ -108,6 +192,7 @@ describe('watchFiles', () => {
   afterEach(async () => {
     await watch?.stop();
     watch = undefined;
+    jest.useRealTimers();
     jest.restoreAllMocks();
     await fs.promises.rm(root, { recursive: true, force: true });
   });
@@ -116,7 +201,7 @@ describe('watchFiles', () => {
     it('yields add for a file created in it', async () => {
       watch = await watching(root);
 
-      await fs.promises.writeFile(path.join(root, 'new.txt'), 'hello');
+      writeWhole(path.join(root, 'new.txt'), 'hello');
 
       expect(await watch.until(1)).toEqual([{ type: 'add', path: path.join(root, 'new.txt') }]);
     });
@@ -126,7 +211,7 @@ describe('watchFiles', () => {
       await fs.promises.writeFile(file, 'one');
       watch = await watching(root);
 
-      await fs.promises.writeFile(file, 'one and two');
+      writeWhole(file, 'one and two');
 
       expect(await watch.until(1)).toEqual([{ type: 'change', path: file }]);
     });
@@ -150,25 +235,32 @@ describe('watchFiles', () => {
     });
 
     it('yields one change for several writes within the debounce time', async () => {
+      const debounceMs = 150;
       const file = path.join(root, 'draft.txt');
       await fs.promises.writeFile(file, '1');
-      watch = await watching(root, { debounceMs: 150 });
+      jest.useFakeTimers({
+        doNotFake: ['Date', 'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate'],
+      });
+      watch = await watching(root, { debounceMs }, { frozenClock: true });
 
-      await fs.promises.writeFile(file, '12');
-      await fs.promises.writeFile(file, '123');
-      await fs.promises.writeFile(file, '1234');
+      for (const content of ['12', '123', '1234']) {
+        const signalsBefore = watch.signals();
+        await fs.promises.writeFile(file, content);
+        await untilTrue(() => watch?.signals() !== signalsBefore, 'the watcher did not report the write');
+      }
+      jest.advanceTimersByTime(debounceMs - 1);
+      expect(jest.getTimerCount()).toBe(1);
+      jest.advanceTimersByTime(1);
 
-      await watch.until(1);
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(watch.events).toEqual([{ type: 'change', path: file }]);
+      expect(await watch.until(1)).toEqual([{ type: 'change', path: file }]);
     });
 
     it('leaves out its subdirectories and what they hold', async () => {
       watch = await watching(root);
 
       await fs.promises.mkdir(path.join(root, 'nested'));
-      await fs.promises.writeFile(path.join(root, 'nested', 'deep.txt'), 'deep');
-      await fs.promises.writeFile(path.join(root, 'top.txt'), 'top');
+      writeWhole(path.join(root, 'nested', 'deep.txt'), 'deep');
+      writeWhole(path.join(root, 'top.txt'), 'top');
 
       expect(await watch.until(1)).toEqual([{ type: 'add', path: path.join(root, 'top.txt') }]);
       expect(await watch.quiet()).toHaveLength(1);
@@ -178,7 +270,7 @@ describe('watchFiles', () => {
       await fs.promises.symlink('loop', path.join(root, 'loop'));
       watch = await watching(root);
 
-      await fs.promises.writeFile(path.join(root, 'next.txt'), 'next');
+      writeWhole(path.join(root, 'next.txt'), 'next');
 
       expect(await watch.until(1)).toEqual([{ type: 'add', path: path.join(root, 'next.txt') }]);
     });
@@ -188,9 +280,9 @@ describe('watchFiles', () => {
       await fs.promises.writeFile(file, 'kept');
       watch = await watching(root, { events: ['add'] });
 
-      await fs.promises.writeFile(file, 'changed');
+      writeWhole(file, 'changed');
       await fs.promises.rm(file);
-      await fs.promises.writeFile(path.join(root, 'fresh.txt'), 'fresh');
+      writeWhole(path.join(root, 'fresh.txt'), 'fresh');
 
       expect(await watch.until(1)).toEqual([{ type: 'add', path: path.join(root, 'fresh.txt') }]);
       expect(await watch.quiet()).toHaveLength(1);
@@ -206,22 +298,14 @@ describe('watchFiles', () => {
       await fs.promises.rm(inbox, { recursive: true });
       expect(await watch.until(1)).toEqual([{ type: 'unlink', path: file }]);
 
-      const nodeFs = jest.requireActual<typeof import('fs')>('fs');
-      const looksAtInbox = () => jest.mocked(nodeFs.promises.stat).mock.calls.filter(([at]) => at === inbox).length;
       const staging = path.join(root, 'staging');
       await fs.promises.mkdir(staging);
       await fs.promises.writeFile(path.join(staging, 'mail.txt'), 'more mail');
-      // A new watcher can miss the first changes: change the parent until its watch looks at the inbox again
-      const looksBefore = looksAtInbox();
-      const deadline = Date.now() + 5000;
-      for (let nudge = 1; looksAtInbox() === looksBefore; nudge++) {
-        if (Date.now() > deadline) throw new Error('the watch of the parent directory did not look again');
-        await fs.promises.writeFile(path.join(root, 'nudge.txt'), String(nudge));
-        await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS * 2));
-      }
+      await watch.listening(root);
       await fs.promises.rename(staging, inbox);
 
       expect((await watch.until(2))[1]).toEqual({ type: 'add', path: file });
+      const nodeFs = jest.requireActual<typeof import('fs')>('fs');
       const inboxWatchers = () => jest.mocked(nodeFs.watch).mock.calls.filter(([at]) => at === inbox).length;
       await untilTrue(() => inboxWatchers() === 2);
     });
@@ -233,12 +317,12 @@ describe('watchFiles', () => {
       await fs.promises.writeFile(file, '{}');
       watch = await watching(file);
 
-      await fs.promises.writeFile(path.join(root, 'sibling.txt'), 'ignored');
-      await fs.promises.writeFile(file, '{"a":1}');
+      writeWhole(path.join(root, 'sibling.txt'), 'ignored');
+      writeWhole(file, '{"a":1}');
       await watch.until(1);
       await fs.promises.rm(file);
       await watch.until(2);
-      await fs.promises.writeFile(file, '{"b":2}');
+      writeWhole(file, '{"b":2}');
 
       expect(await watch.until(3)).toEqual([
         { type: 'change', path: file },
@@ -253,7 +337,7 @@ describe('watchFiles', () => {
       const file = path.join(root, 'later.txt');
       watch = await watching(file);
 
-      await fs.promises.writeFile(file, 'now');
+      writeWhole(file, 'now');
 
       expect(await watch.until(1)).toEqual([{ type: 'add', path: file }]);
     });
@@ -263,21 +347,36 @@ describe('watchFiles', () => {
       watch = await watching(inbox);
 
       await fs.promises.mkdir(inbox);
-      await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 100));
-      await fs.promises.writeFile(path.join(inbox, 'first.txt'), 'first');
+      await watch.listening(inbox);
+      writeWhole(path.join(inbox, 'first.txt'), 'first');
 
       expect(await watch.until(1)).toEqual([{ type: 'add', path: path.join(inbox, 'first.txt') }]);
     });
 
+    it('yields a file written after it appeared as a directory and before its watcher opened', async () => {
+      const inbox = path.join(root, 'inbox');
+      const early = path.join(inbox, 'early.txt');
+      const nodeFs = jest.requireActual<typeof import('fs')>('fs');
+      const openWatcher = nodeFs.watch.bind(nodeFs) as (...args: unknown[]) => fs.FSWatcher;
+      jest.spyOn(nodeFs, 'watch').mockImplementation(((...args: unknown[]) => {
+        if (args[0] === inbox) writeWhole(early, 'early');
+        return openWatcher(...args);
+      }) as never);
+      watch = await watching(inbox);
+
+      await fs.promises.mkdir(inbox);
+
+      expect(await watch.until(1)).toEqual([{ type: 'add', path: early }]);
+    });
+
     it('is looked for again while its parent directory is missing too', async () => {
       const file = path.join(root, 'missing', 'deeper', 'file.txt');
-      watch = await watching(file, {}, 0);
+      watch = await watching(file, {}, { watchers: 0 });
 
       await fs.promises.mkdir(path.dirname(file), { recursive: true });
-      await fs.promises.writeFile(file, 'found');
+      writeWhole(file, 'found');
 
-      const [event] = await watch.until(1);
-      expect(event).toEqual({ type: 'add', path: file });
+      expect(await watch.until(1)).toEqual([{ type: 'add', path: file }]);
       expect(WATCH_FILES_RETRY_MS).toBe(500);
     });
   });
@@ -289,9 +388,9 @@ describe('watchFiles', () => {
     await fs.promises.mkdir(second);
     watch = await watching([path.relative(process.cwd(), first), second]);
 
-    await fs.promises.writeFile(path.join(first, 'a.txt'), 'a');
+    writeWhole(path.join(first, 'a.txt'), 'a');
     await watch.until(1);
-    await fs.promises.writeFile(path.join(second, 'b.txt'), 'b');
+    writeWhole(path.join(second, 'b.txt'), 'b');
 
     expect(await watch.until(2)).toEqual([
       { type: 'add', path: path.join(first, 'a.txt') },
@@ -305,7 +404,7 @@ describe('watchFiles', () => {
       const controller = new AbortController();
       const iterator = watchFiles(root, { signal: controller.signal });
       const next = iterator.next();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await untilTrue(() => watchers.opened() === 1);
 
       controller.abort();
 
@@ -320,7 +419,7 @@ describe('watchFiles', () => {
       const iterator = watchFiles(root, { debounceMs: DEBOUNCE_MS, signal: controller.signal });
       const first = iterator.next();
       await untilTrue(() => watchers.opened() === 1);
-      await fs.promises.writeFile(path.join(root, 'busy.txt'), 'x');
+      writeWhole(path.join(root, 'busy.txt'), 'x');
       expect((await first).value).toEqual({ type: 'add', path: path.join(root, 'busy.txt') });
 
       controller.abort();
@@ -343,26 +442,29 @@ describe('watchFiles', () => {
 
     it('closes its watchers when the loop is left', async () => {
       const watchers = countWatchers();
-      const writing = setTimeout(() => void fs.promises.writeFile(path.join(root, 'one.txt'), '1'), 60);
+      const writingOnceWatched = (async () => {
+        await untilTrue(() => watchers.opened() === 1);
+        writeWhole(path.join(root, 'one.txt'), '1');
+      })();
 
       for await (const event of watchFiles(root, { debounceMs: DEBOUNCE_MS })) {
         expect(event.type).toBe('add');
         break;
       }
 
-      clearTimeout(writing);
+      await writingOnceWatched;
       expect(watchers.opened()).toBe(1);
       expect(watchers.closed()).toBe(1);
     });
 
     it('stops looking for a missing path once the signal aborts', async () => {
       const looked = jest.spyOn(fs.promises, 'stat');
-      watch = await watching(path.join(root, 'never', 'there.txt'), {}, 0);
+      watch = await watching(path.join(root, 'never', 'there.txt'), {}, { watchers: 0 });
       await watch.stop();
       watch = undefined;
       const looksAtStop = looked.mock.calls.length;
 
-      await new Promise((resolve) => setTimeout(resolve, WATCH_FILES_RETRY_MS + 100));
+      await pause(WATCH_FILES_RETRY_MS + 100);
 
       expect(looked.mock.calls.length).toBe(looksAtStop);
     });
@@ -379,8 +481,7 @@ describe('watchFiles', () => {
       }) as never);
       watch = await watching(root);
 
-      await new Promise((resolve) => setTimeout(resolve, WATCH_FILES_RETRY_MS + 100));
-      await fs.promises.writeFile(path.join(root, 'late.txt'), 'late');
+      writeWhole(path.join(root, 'late.txt'), 'late');
 
       expect(await watch.until(1)).toEqual([{ type: 'add', path: path.join(root, 'late.txt') }]);
     });
@@ -391,7 +492,7 @@ describe('watchFiles', () => {
       watch = await watching(root);
       jest.spyOn(fs.promises, 'readdir').mockRejectedValueOnce(fsError('ENOENT', 'no such file or directory'));
 
-      await fs.promises.writeFile(path.join(root, 'trigger.txt'), 'trigger');
+      writeWhole(path.join(root, 'trigger.txt'), 'trigger');
 
       expect(await watch.until(1)).toEqual([{ type: 'unlink', path: file }]);
     });
@@ -409,13 +510,13 @@ describe('watchFiles', () => {
       watchers[0].close();
       watchers[0].emit('error', fsError('EPERM', 'operation not permitted'));
       await untilTrue(() => watchers.length === 2);
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      await fs.promises.writeFile(path.join(root, 'a.txt'), 'a');
+      await watch.listening(root);
+      writeWhole(path.join(root, 'a.txt'), 'a');
       await watch.until(1);
       const closeNewer = jest.spyOn(watchers[1], 'close');
       watchers[0].emit('error', fsError('EPERM', 'operation not permitted'));
-      await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 100));
-      await fs.promises.writeFile(path.join(root, 'b.txt'), 'b');
+      await pause(DEBOUNCE_MS + 100);
+      writeWhole(path.join(root, 'b.txt'), 'b');
 
       expect(await watch.until(2)).toEqual([
         { type: 'add', path: path.join(root, 'a.txt') },
@@ -438,7 +539,7 @@ describe('watchFiles', () => {
       const looksBefore = looked.mock.calls.length;
 
       watchers[0].emit('error', new Error('EMFILE: too many open files'));
-      await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 100));
+      await untilTrue(() => watchers.length === 2, 'the watch did not look again and open a new watcher');
 
       expect(looked.mock.calls.length).toBeGreaterThan(looksBefore);
       expect(watch.events).toEqual([]);
@@ -452,7 +553,7 @@ describe('watchFiles', () => {
       watch = await watching(root);
       jest.spyOn(fs.promises, 'readdir').mockRejectedValueOnce(fsError('EMFILE', 'too many open files'));
 
-      await fs.promises.writeFile(path.join(root, 'trigger.txt'), 'trigger');
+      writeWhole(path.join(root, 'trigger.txt'), 'trigger');
 
       expect(await watch.until(1)).toEqual([{ type: 'add', path: path.join(root, 'trigger.txt') }]);
       expect(await watch.quiet()).toHaveLength(1);
@@ -471,8 +572,8 @@ describe('watchFiles', () => {
             ? Promise.reject(fsError('EACCES', 'permission denied'))
             : statPath(target)) as never);
 
-      await fs.promises.writeFile(sealed, 'sealed');
-      await fs.promises.writeFile(path.join(root, 'next.txt'), 'next');
+      writeWhole(sealed, 'sealed');
+      writeWhole(path.join(root, 'next.txt'), 'next');
 
       expect(await watch.until(1)).toEqual([{ type: 'add', path: path.join(root, 'next.txt') }]);
       expect(await watch.quiet()).toHaveLength(1);
@@ -483,7 +584,7 @@ describe('watchFiles', () => {
       jest.spyOn(fs.promises, 'readdir').mockRejectedValueOnce(fsError('EMFILE', 'too many open files'));
       watch = await watching(root);
 
-      await fs.promises.writeFile(path.join(root, 'trigger.txt'), 'trigger');
+      writeWhole(path.join(root, 'trigger.txt'), 'trigger');
 
       expect(await watch.until(1)).toEqual([{ type: 'add', path: path.join(root, 'trigger.txt') }]);
       expect(await watch.quiet()).toHaveLength(1);

@@ -157,11 +157,15 @@ class WatchedPath {
     this.follow(sighting.directory);
   }
 
-  /** Watch the directory that shows the path's changes; while there is none, look again after a wait. */
+  /**
+   * Watch the directory that shows the path's changes; while there is none, look again after a wait. A new watcher
+   * misses what changed between the look and its opening, so another look follows it.
+   */
   private follow(directory: string | undefined): void {
     if (this.watched?.directory !== directory) {
       this.watched?.handle.close();
       this.watched = directory === undefined ? undefined : this.watch(directory);
+      if (this.watched) this.lookLater(this.debounceMs);
     }
     if (!this.watched) this.lookLater(WATCH_FILES_RETRY_MS);
   }
