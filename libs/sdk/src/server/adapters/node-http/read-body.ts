@@ -40,6 +40,8 @@ export function bodyStream(req: http.IncomingMessage): BodyStream {
     throw clientError(415, `unsupported content encoding "${encoding}"`, { encoding, type: 'encoding.unsupported' });
   }
   const decoder = createDecoder();
+  // Errors after the read has finished, such as the abort below, have no reader left to answer
+  decoder.on('error', () => undefined);
   const abortDecoding = () => {
     if (req.complete) return;
     decoder.destroy(clientError(400, 'request aborted', { code: 'ECONNABORTED', type: 'request.aborted' }));

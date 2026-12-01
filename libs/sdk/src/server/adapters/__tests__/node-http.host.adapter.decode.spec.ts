@@ -1,5 +1,6 @@
 // The built-in host decodes gzip, deflate and br bodies, with the body limit on the decoded bytes (#1584).
 import type * as http from 'node:http';
+import * as net from 'node:net';
 import * as zlib from 'node:zlib';
 
 import type { ServerRequest, ServerResponse } from '../../../common';
@@ -107,6 +108,48 @@ describe('the built-in host with a compressed body', () => {
       error: { ...JSON.parse(plain.body).error, data: { limit: 1024 } },
     });
   });
+
+  it.each(['deflate', 'br'])(
+    'keeps running when a chunked %s body ends early and the connection closes before its final chunk',
+    async (encoding) => {
+      const host = createBuiltInHost() as NodeHttpHostAdapter;
+      let receiveBody: (body: unknown) => void = () => undefined;
+      const bodyReceived = new Promise<unknown>((resolve) => (receiveBody = resolve));
+      host.registerRoute('POST', '/mcp', ((
+        req: http.IncomingMessage & { body?: unknown },
+        res: http.ServerResponse,
+      ) => {
+        receiveBody(req.body);
+        req.on('close', () => res.end());
+      }) as never);
+      await host.start(0, '127.0.0.1');
+      hosts.push(host);
+      const port = portOf(host);
+      const uncaught: unknown[] = [];
+      const recordUncaught = (error: unknown) => uncaught.push(error);
+      process.on('uncaughtException', recordUncaught);
+      const chunk = Buffer.concat([ENCODERS[encoding](Buffer.from('{}')), Buffer.from('x')]);
+      const head = [
+        'POST /mcp HTTP/1.1',
+        `Host: 127.0.0.1:${port}`,
+        'Content-Type: application/json',
+        `Content-Encoding: ${encoding}`,
+        'Transfer-Encoding: chunked',
+        '',
+        `${chunk.length.toString(16)}`,
+        '',
+      ].join('\r\n');
+
+      const socket = net.connect(port, '127.0.0.1', () => socket.write(Buffer.concat([Buffer.from(head), chunk])));
+      const body = await bodyReceived;
+      await new Promise((resolve) => socket.destroy().on('close', resolve));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      process.off('uncaughtException', recordUncaught);
+
+      expect(body).toEqual({});
+      expect(uncaught).toEqual([]);
+    },
+  );
 
   it('stops decoding a small body that decodes to 50 MB as soon as it passes the limit', async () => {
     const port = await started();
