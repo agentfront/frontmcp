@@ -1,13 +1,13 @@
 // The host check, the IP filter, auth and the router see one path on the node:http host, however it is written (#1584).
 import type * as http from 'node:http';
 
-import type { HttpOutput, ServerRequest } from '../../../common';
-import { wrapWithIpFilter, type CheckClientIpFn } from '../../custom-routes.helper';
-import { sdkHttpHandler } from '../../sdk-http-handler';
-import type { HostServerAdapter } from '../base.host.adapter';
-import { ExpressHostAdapter } from '../express.host.adapter';
-import { NodeHttpHostAdapter } from '../node-http.host.adapter';
-import { send, type Exchange } from './node-http.host.parity';
+import type { HttpOutput, ServerRequest } from '../../../../libs/sdk/src/common';
+import { send, type Exchange } from '../../../../libs/sdk/src/server/adapters/__tests__/node-http.host.parity';
+import type { HostServerAdapter } from '../../../../libs/sdk/src/server/adapters/base.host.adapter';
+import { ExpressHostAdapter } from '../../../../libs/sdk/src/server/adapters/express.host.adapter';
+import { NodeHttpHostAdapter } from '../../../../libs/sdk/src/server/adapters/node-http.host.adapter';
+import { wrapWithIpFilter, type CheckClientIpFn } from '../../../../libs/sdk/src/server/custom-routes.helper';
+import { sdkHttpHandler } from '../../../../libs/sdk/src/server/sdk-http-handler';
 
 /** Where each guard and the route saw the request: the full path, with the mount path in front. */
 interface Seen {

@@ -8,8 +8,8 @@ import {
   differencesBetween,
   generatedExchanges,
   wholeAnswerDifference,
-} from './node-http.host.comparison';
-import { startPair, type HostPair } from './node-http.host.parity';
+} from '../../../../libs/sdk/src/server/adapters/__tests__/node-http.host.comparison';
+import { startPair, type HostPair } from '../../../../libs/sdk/src/server/adapters/__tests__/node-http.host.parity';
 
 describe(`generated requests on Express 4 (seed ${COMPARISON_SEED}, ${COMPARISON_CASES} requests)`, () => {
   let pair: HostPair;
