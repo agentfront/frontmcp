@@ -91,6 +91,10 @@ export const E2E_PORT_RANGES = {
   'demo-e2e-events-daemon': { start: 50550, size: 10 },
   'demo-e2e-events-mail-triage': { start: 50560, size: 10 },
 
+  // HTTP host E2E tests (50570-50589)
+  'demo-e2e-host-express': { start: 50570, size: 10 },
+  'demo-e2e-builtin-host': { start: 50580, size: 10 },
+
   // Mock servers and utilities (50900-50999)
   'mock-oauth': { start: 50900, size: 10 },
   'mock-api': { start: 50910, size: 10 },
