@@ -1,8 +1,10 @@
 import { Command } from 'commander';
 
 import { registerBuildCommands } from '../commands/build/register';
+import { registerCheckCommands } from '../commands/check/register';
 import { registerDevCommands } from '../commands/dev/register';
 import { registerEjectCommands } from '../commands/eject/register';
+import { registerEvalCommands } from '../commands/eval/register';
 import { registerInboxCommands } from '../commands/inbox/register';
 import { registerInstallCommands } from '../commands/install/register';
 import { registerMcpbCommands } from '../commands/mcpb/register';
@@ -72,6 +74,8 @@ export async function createProgram(cwd: string = process.cwd(), argv: string[] 
 
   registerDevCommands(program);
   registerBuildCommands(program);
+  registerCheckCommands(program);
+  registerEvalCommands(program);
   registerScaffoldCommands(program);
   registerPmCommands(program);
   registerPackageCommands(program);

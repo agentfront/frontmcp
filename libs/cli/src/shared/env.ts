@@ -110,6 +110,15 @@ export function populateProcessEnv(env: Record<string, string>, override = false
   }
 }
 
+/** Set the overlay's variables the environment does not already have, and return what removes them again. */
+export function applyEnvOverlay(overlay: Record<string, string>): () => void {
+  const added = Object.keys(overlay).filter((key) => process.env[key] === undefined);
+  for (const key of added) process.env[key] = overlay[key];
+  return () => {
+    for (const key of added) delete process.env[key];
+  };
+}
+
 /**
  * Load `.env` / `.env.local` into `process.env` for a CLI command, without
  * overriding anything the real environment already set (so CI secrets win).

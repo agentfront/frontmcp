@@ -117,10 +117,11 @@ After completing both common and target-specific checklists:
 
 1. Run `frontmcp doctor` to check project configuration
 2. Run `frontmcp test` to ensure all tests pass
-3. Run `frontmcp build` to verify production build succeeds
-4. Deploy to staging and run E2E tests against it
-5. Review logs for any warnings or errors during startup
-6. Update README for the deployment target (see `frontmcp-setup` → `references/readme-guide.md`)
+3. Run `frontmcp check` (in CI, `frontmcp check --json`) and fix every error it reports before publishing
+4. Run `frontmcp build` to verify production build succeeds
+5. Deploy to staging and run E2E tests against it
+6. Review logs for any warnings or errors during startup
+7. Update README for the deployment target (see `frontmcp-setup` → `references/readme-guide.md`)
 
 ## Examples
 

@@ -690,6 +690,22 @@ export const registryCliConfigSchema = z
   .strict();
 
 // ============================================
+// Publishing checks
+// ============================================
+//
+// `frontmcp check` defaults; `--fail-on` overrides `failOn`.
+
+export const checkCliConfigSchema = z
+  .object({
+    disable: z.array(z.string()).optional().describe('Ids of the frontmcp check checks to skip.'),
+    failOn: z
+      .enum(['error', 'warning'])
+      .optional()
+      .describe('Lowest severity that fails frontmcp check (default error).'),
+  })
+  .strict();
+
+// ============================================
 // Setup questionnaire
 // ============================================
 //
@@ -766,6 +782,7 @@ export const frontmcpConfigSchema = z
     test: testConfigSchema.optional().describe('frontmcp test defaults.'),
     skills: skillsCliConfigSchema.optional().describe('frontmcp skills install / export defaults.'),
     registry: registryCliConfigSchema.optional().describe('frontmcp registry publish defaults.'),
+    check: checkCliConfigSchema.optional().describe('frontmcp check defaults.'),
   })
   .strict();
 

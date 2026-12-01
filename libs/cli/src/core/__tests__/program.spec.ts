@@ -16,12 +16,14 @@ describe('createProgram', () => {
     const names = program.commands.map((c) => c.name()).sort();
     expect(names).toEqual([
       'build',
+      'check',
       'configure',
       'create',
       'dev',
       'doctor',
       // Issue #400 — `eject-mcp-config <client>` emits MCP-client snippets
       'eject-mcp-config',
+      'eval',
       'inbox',
       'init',
       'inspector',

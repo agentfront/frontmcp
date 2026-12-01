@@ -1251,6 +1251,23 @@
         }
       },
       "additionalProperties": false
+    },
+    "check": {
+      "description": "frontmcp check defaults.",
+      "type": "object",
+      "properties": {
+        "disable": {
+          "description": "Ids of the frontmcp check checks to skip.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "failOn": {
+          "description": "Lowest severity that fails frontmcp check (default error).",
+          "type": "string",
+          "enum": ["error", "warning"]
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": ["name", "deployments"],
