@@ -394,6 +394,36 @@ class CancelledMidWriteStore extends MemoryJobStateStore {
   }
 }
 
+/** A store on which the runner reads a cancel the moment it is requested, and writes `cancelled` itself first. */
+class RunnerCancelsFirstStore extends MemoryJobStateStore {
+  override async requestCancel(runId: string): Promise<void> {
+    await super.requestCancel(runId);
+    await super.updateRun(runId, { state: 'cancelled', completedAt: Date.now() });
+  }
+}
+
+/** A store on which another process ends a run `interrupted` (its runner taken for gone) just before it completes. */
+class InterruptedAtEndStore extends MemoryJobStateStore {
+  override async updateUnfinishedRun(
+    runId: string,
+    updates: Partial<JobRunRecord | WorkflowRunRecord>,
+  ): Promise<boolean> {
+    if (updates.state === 'completed') await super.updateRun(runId, { state: 'interrupted', completedAt: Date.now() });
+    return super.updateUnfinishedRun(runId, updates);
+  }
+}
+
+/** A store on which another process ends a run as its detached runner records itself on it. */
+class EndedAtTakeoverStore extends MemoryJobStateStore {
+  override async updateUnfinishedRun(
+    runId: string,
+    updates: Partial<JobRunRecord | WorkflowRunRecord>,
+  ): Promise<boolean> {
+    if (updates.runner) await super.updateRun(runId, { state: 'failed', completedAt: Date.now() });
+    return super.updateUnfinishedRun(runId, updates);
+  }
+}
+
 /** A JobStateStore written before cancel requests existed: it has none of their methods. */
 function withoutCancelRequests(store: MemoryJobStateStore): JobStateStore {
   return {
@@ -574,6 +604,73 @@ describe('durable jobs', () => {
 
       await waitFor(() => cleanups.includes('c6:cancel'), 'the cleanup');
       expect((await store.getRun(started.runId))?.state).toBe('cancelled');
+    });
+
+    it('answers a cancel its runner applied first as done, and aborts the run here', async () => {
+      const store = new RunnerCancelsFirstStore();
+      const scope = scopeOf(server);
+      const manager = new JobExecutionManager(store, scope.logger, undefined, scope);
+      const started = await manager.executeJob(jobOf(server, 'hang_job'), { tag: 'c7' }, { background: true });
+      await waitFor(() => entered.includes('c7'), 'the job to start');
+
+      await expect(manager.cancel(started.runId)).resolves.toBeUndefined();
+
+      await waitFor(() => cleanups.includes('c7:cancel'), 'the cleanup');
+      expect((await store.getRun(started.runId))?.state).toBe('cancelled');
+      await manager.dispose();
+    });
+
+    it('answers an inline workflow run with the end the store kept when another process ended it first', async () => {
+      const store = new InterruptedAtEndStore();
+      const scope = scopeOf(server);
+      const manager = new JobExecutionManager(store, scope.logger, undefined, scope);
+      const workflow = scope.workflows?.findByName('quick_flow');
+      const jobs = scope.jobs;
+      if (!workflow || !jobs) throw new Error('the workflow is not registered');
+
+      const answer = await manager.executeWorkflow(workflow, jobs, {});
+
+      expect(answer).toEqual(expect.objectContaining({ state: 'interrupted', result: undefined }));
+      expect((await store.getRun(answer.runId))?.state).toBe('interrupted');
+      await manager.dispose();
+    });
+
+    it.each([
+      ['a job run', 'quick_job'],
+      ['a workflow run', 'quick_flow'],
+    ])('leaves %s alone when another process ends it as its detached runner takes it over', async (_, name) => {
+      const store = new EndedAtTakeoverStore();
+      const scope = scopeOf(server);
+      const jobs = scope.jobs;
+      if (!jobs) throw new Error('jobs are not enabled');
+      const notify = jest.fn().mockResolvedValue(undefined);
+      const manager = new JobExecutionManager(store, scope.logger, notify, scope, {
+        findJob: (jobName) => jobs.findByName(jobName),
+        workflows: { find: (workflowName) => scope.workflows?.findByName(workflowName), jobs },
+      });
+      const isWorkflow = name.endsWith('_flow');
+      await store.createRun({
+        runId: `taken-${name}`,
+        jobId: name,
+        jobName: name,
+        ...(isWorkflow ? { workflowName: name, stepResults: {} } : {}),
+        state: 'pending',
+        input: { tag: `taken-${name}` },
+        startedAt: Date.now(),
+        attempt: 1,
+        maxAttempts: 1,
+        logs: [],
+        background: true,
+        runner: { kind: 'detached', id: `runner-${name}`, pid: process.pid },
+        scopeId: scope.id,
+      } as JobRunRecord);
+
+      await manager.runDetached(`taken-${name}`);
+
+      expect(notify).not.toHaveBeenCalled();
+      expect(entered).not.toContain(`taken-${name}`);
+      expect((await store.getRun(`taken-${name}`))?.state).toBe('failed');
+      await manager.dispose();
     });
 
     it('cancels a workflow run: its running step is aborted, no later step starts, and it ends cancelled', async () => {

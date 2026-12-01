@@ -59,6 +59,9 @@ export const DETACHED_FLUSH_MS = 500;
 /** How long a detached runner may take to boot before a missing heartbeat means it is gone. */
 const DETACHED_BOOT_TTL_SECONDS = 60;
 
+/** The pid of a detached runner whose process has not been recorded yet: its boot lease tells whether it lives. */
+const BOOTING_PID = 0;
+
 /** How often a server reads a detached run it watches. */
 const DETACHED_WATCH_MS = 1_000;
 
@@ -450,8 +453,9 @@ export class JobExecutionManager {
       if (FINISHED_JOB_STATES.has(record.state)) throw new JobRunFinishedError(runId, record.state);
       await this.stateStore.requestCancel?.(runId);
       if (!(await this.write(runId, cancelledUpdate(reason)))) {
+        // The runner may have read this cancel and written `cancelled` itself first
         const ended = await this.stateStore.getRun(runId);
-        throw new JobRunFinishedError(runId, ended?.state ?? 'completed');
+        if (ended?.state !== 'cancelled') throw new JobRunFinishedError(runId, ended?.state ?? 'completed');
       }
     });
     this.activeRuns.get(runId)?.controller.abort(reason);
@@ -518,7 +522,8 @@ export class JobExecutionManager {
     );
     this.progressFlushers.set(runId, flusher);
     try {
-      await this.updateState(runId, { runner: { ...record.runner, pid: currentPid(), hostname: getHostname() } });
+      const runner = { ...record.runner, pid: currentPid(), hostname: getHostname() };
+      if (!(await this.updateState(runId, { runner }))) return;
       const scopeId = this.scope?.id ?? job.providers.getActiveScope().id;
       const opts = withBackgroundContext<ExecuteJobOptions>({ sessionId: record.sessionId, authInfo: {} }, scopeId);
       await this.executeJobInline(job, record.input, runId, opts).catch(() => undefined);
@@ -549,7 +554,8 @@ export class JobExecutionManager {
     const warn = (error: unknown) => this.logger.warn(`Detached run ${runId}: ${toJobError(error).message}`);
     const release = await new RunnerHeartbeat(this.stateStore, runner.id, warn).hold();
     try {
-      await this.updateState(runId, { runner: { ...runner, pid: currentPid(), hostname: getHostname() } });
+      if (!(await this.updateState(runId, { runner: { ...runner, pid: currentPid(), hostname: getHostname() } })))
+        return;
       const scopeId = this.scope?.id ?? workflow.providers.getActiveScope().id;
       const opts = withBackgroundContext<ExecuteWorkflowOptions>(
         { sessionId: record.sessionId, authInfo: {}, workflowInput },
@@ -637,8 +643,8 @@ export class JobExecutionManager {
 
   /**
    * Start a detached workflow run. The run is stored first, through `create`, which may decline it (a run another
-   * process started already), with this server as its runner until the process it then starts takes the run over;
-   * a process that can't be started ends the run with `JobRunnerBootError`. Answers at once; this server watches the
+   * process started already), with no process of its own, under its boot lease, until the process it then starts is
+   * recorded or takes the run over; a process that can't be started ends the run with `JobRunnerBootError`. Answers at once; this server watches the
    * run until it ends. Answers undefined when `create` declined.
    */
   private async startDetachedWorkflow(
@@ -653,7 +659,7 @@ export class JobExecutionManager {
     // Another call is starting a run of this id: it holds the reservation, which this one must not count or release
     if (this.detachedRuns.has(record.runId)) return undefined;
     this.reserveDetached(workflow.name, record, 'Workflow');
-    const runner: JobRunnerInfo = { kind: 'detached', id: randomUUID(), pid: currentPid(), hostname: getHostname() };
+    const runner: JobRunnerInfo = { kind: 'detached', id: randomUUID(), pid: BOOTING_PID, hostname: getHostname() };
     const stored: WorkflowRunRecord = { ...record, background: true, runner };
     let child: DetachedRunnerProcess;
     try {
@@ -674,7 +680,12 @@ export class JobExecutionManager {
       throw error;
     }
     child.once('error', (error) => void this.failToBoot(stored, error.message));
-    if (child.pid) await this.updateState(record.runId, { runner: { ...runner, pid: child.pid } });
+    if (child.pid) {
+      // The run is accepted: until the pid lands, the boot lease keeps it alive
+      await this.updateState(record.runId, { runner: { ...runner, pid: child.pid } }).catch((error: unknown) => {
+        this.logger.warn(`Could not record the runner pid of run ${record.runId}: ${toJobError(error).message}`);
+      });
+    }
     this.watch(record.runId);
     return { runId: record.runId, state: 'pending' };
   }
@@ -717,12 +728,17 @@ export class JobExecutionManager {
   }
 
   /**
-   * Whether the runner of a run started at `startedAt` is gone. On this host its pid decides: a runner whose event
+   * Whether the runner of a run started at `startedAt` is gone. A detached runner with no process recorded yet is
+   * booting, and its boot lease in the store decides. On this host its pid decides: a runner whose event
    * loop is busy misses heartbeats but is alive, and this process's own pid on a run older than this process was an
    * earlier process's (a restarted container's). On another host the store's TTL does, and without heartbeats in
    * the store it counts as alive.
    */
   private async runnerGone(runner: JobRunnerInfo, startedAt: number): Promise<boolean> {
+    if (runner.kind === 'detached' && runner.pid === BOOTING_PID) {
+      if (!this.stateStore.isRunnerAlive) return Date.now() - startedAt > DETACHED_BOOT_TTL_SECONDS * 1_000;
+      return !(await this.stateStore.isRunnerAlive(runner.id));
+    }
     if (runner.hostname !== undefined && runner.hostname === getHostname()) {
       return runner.pid === currentPid() ? startedAt < performance.timeOrigin : !isAlive(runner.pid);
     }
@@ -1037,7 +1053,10 @@ export class JobExecutionManager {
       const ended = result.state === 'completed' ? 'completed' : 'failed';
       const state = await this.withRunLock(runId, () => this.writeWorkflowEnd(runId, { state: ended, result }));
       if (state) await status(state);
-      return { runId, result, state: state ?? ended, logs: [] };
+      if (state === ended) return { runId, result, state, logs: [] };
+      // Another end won the write: answer what the store keeps
+      const stored = await this.stateStore.getRun(runId);
+      return { runId, result: stored?.result, state: stored?.state ?? state ?? ended, logs: [] };
     } finally {
       end();
     }
