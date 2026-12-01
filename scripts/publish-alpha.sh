@@ -4,7 +4,7 @@
 #
 # Environment variables:
 #   VERDACCIO_REGISTRY - Registry URL (default: https://verdaccio.ngrok.app)
-#   ALPHA_TS - Timestamp for alpha version (default: current epoch seconds)
+#   ALPHA_TS - Timestamp for alpha version (default: the commit time, so every package of one run gets the same version)
 
 set -euo pipefail
 
@@ -28,7 +28,7 @@ fi
 
 # Use environment variable or default
 REGISTRY="${VERDACCIO_REGISTRY:-https://verdaccio.ngrok.app}"
-TIMESTAMP="${ALPHA_TS:-$(date +%s)}"
+TIMESTAMP="${ALPHA_TS:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 
 # Copy .npmrc if it exists
 if [ -f ".npmrc.verdaccio" ]; then
@@ -42,9 +42,15 @@ if [ -z "$BASE_VERSION" ] || [ "$BASE_VERSION" = "null" ]; then
   exit 1
 fi
 
-# Update version in package.json
+# Update the version, and the exact @frontmcp/* pins of the same release, so they resolve to the alpha packages
 ALPHA_VERSION="$BASE_VERSION-alpha.$TIMESTAMP"
-jq --arg v "$ALPHA_VERSION" '.version=$v' "$PROJECT_DIST/package.json" > "$PROJECT_DIST/package.tmp.json"
+jq --arg v "$ALPHA_VERSION" --arg base "$BASE_VERSION" '
+  .version = $v
+  | reduce ("dependencies", "peerDependencies", "optionalDependencies") as $section (.;
+      if .[$section] then
+        .[$section] |= with_entries(if (.key | startswith("@frontmcp/")) and .value == $base then .value = $v else . end)
+      else . end)
+' "$PROJECT_DIST/package.json" > "$PROJECT_DIST/package.tmp.json"
 mv "$PROJECT_DIST/package.tmp.json" "$PROJECT_DIST/package.json"
 
 echo "Publishing $ALPHA_VERSION to $REGISTRY..."

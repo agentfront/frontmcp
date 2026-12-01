@@ -12,7 +12,11 @@
       "options": {
         "outputPath": "libs/auth/dist",
         "main": "libs/auth/src/index.ts",
-        "additionalEntryPoints": ["libs/auth/src/native/index.ts", "libs/auth/src/testing/index.ts"],
+        "additionalEntryPoints": [
+          "libs/auth/src/native/index.ts",
+          "libs/auth/src/testing/index.ts",
+          "libs/auth/src/schemas.ts"
+        ],
         "tsConfig": "libs/auth/tsconfig.lib.json",
         "format": ["cjs"],
         "declaration": true,
@@ -21,13 +25,7 @@
         "thirdParty": false,
         "platform": "node",
         "assets": ["libs/auth/README.md", "LICENSE", "libs/auth/package.json"],
-        "esbuildOptions": {
-          "minifyWhitespace": true,
-          "outExtension": {
-            ".js": ".js"
-          },
-          "external": ["@frontmcp/lazy-zod", "@frontmcp/storage-sqlite", "@frontmcp/utils", "jose", "zod"]
-        }
+        "esbuildConfig": "libs/auth/esbuild.cjs.config.js"
       }
     },
     "build-esm": {
@@ -37,7 +35,11 @@
       "options": {
         "outputPath": "libs/auth/dist/esm",
         "main": "libs/auth/src/index.ts",
-        "additionalEntryPoints": ["libs/auth/src/native/index.ts", "libs/auth/src/testing/index.ts"],
+        "additionalEntryPoints": [
+          "libs/auth/src/native/index.ts",
+          "libs/auth/src/testing/index.ts",
+          "libs/auth/src/schemas.ts"
+        ],
         "tsConfig": "libs/auth/tsconfig.lib.json",
         "format": ["esm"],
         "declaration": false,
@@ -45,13 +47,7 @@
         "thirdParty": false,
         "platform": "node",
         "skipTypeCheck": true,
-        "esbuildOptions": {
-          "minifyWhitespace": true,
-          "outExtension": {
-            ".js": ".mjs"
-          },
-          "external": ["@frontmcp/lazy-zod", "@frontmcp/storage-sqlite", "@frontmcp/utils", "jose", "zod"]
-        }
+        "esbuildConfig": "libs/auth/esbuild.esm.config.js"
       }
     },
     "build-browser-esm": {
@@ -61,7 +57,11 @@
       "inputs": ["production", "^production", "{workspaceRoot}/scripts/build-browser-modules.mjs"],
       "outputs": ["{projectRoot}/dist/browser/**/*.mjs"],
       "options": {
-        "command": "node scripts/build-browser-modules.mjs libs/auth/src/index.ts libs/auth/dist/browser libs/auth/tsconfig.lib.json"
+        "commands": [
+          "node scripts/build-browser-modules.mjs libs/auth/src/index.ts libs/auth/dist/browser libs/auth/tsconfig.lib.json",
+          "node scripts/build-browser-modules.mjs libs/auth/src/schemas.ts libs/auth/dist/browser libs/auth/tsconfig.lib.json"
+        ],
+        "parallel": false
       }
     },
     "build": {

@@ -15,8 +15,9 @@ import { workspaceRoot } from './helpers/browser-bundle';
 const LIVE_HEAP_MAX_BYTES = 33_800_000;
 // 32 MiB: still twice the official SDK's 16 MiB (#948), but another doubling fails
 const NEW_SPACE_MAX_BYTES = 33_554_432;
-// require('@frontmcp/sdk') alone: 24.7 MB, plus 1.5 MB of headroom. New space doubles to 32 MiB while it runs.
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 26_200_000;
+// require('@frontmcp/sdk') alone: 22.9 MB, its cold chunks and @frontmcp/auth unread (#948), plus 1.5 MB of headroom.
+// New space doubles to 32 MiB while it runs.
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 24_400_000;
 
 interface Measurement {
   liveHeap: number;

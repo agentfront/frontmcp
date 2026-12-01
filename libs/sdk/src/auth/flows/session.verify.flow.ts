@@ -29,22 +29,24 @@ import {
   buildInvalidTokenHeader,
   buildUnauthorizedHeader,
   deriveTypedUser,
-  detectPrincipal,
-  detectPrincipalForMode,
-  encryptJson,
   extractBearerToken,
-  isAuthPrincipal,
   isJwt,
   JwksService,
-  normalizeIssuer,
-  resolvePrincipal,
-  scopesFromClaims,
   validateAudience,
   type AuthPrincipal,
   type PrincipalResolver,
   type ProviderVerifyRef,
   type VerifyResult,
 } from '@frontmcp/auth';
+import {
+  detectPrincipal,
+  detectPrincipalForMode,
+  encryptJson,
+  isAuthPrincipal,
+  normalizeIssuer,
+  resolvePrincipal,
+  scopesFromClaims,
+} from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { getMachineId, randomUUID, sha256, sha256Hex, timingSafeEqual } from '@frontmcp/utils';
 

@@ -3,7 +3,7 @@
  * @description Service for managing connections to remote MCP servers
  */
 
-import { decodeJwtPayloadSafe } from '@frontmcp/auth';
+import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
 import {
   type AuthInfo,
   type CallToolResult,

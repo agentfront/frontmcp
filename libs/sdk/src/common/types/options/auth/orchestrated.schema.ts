@@ -6,7 +6,7 @@ export {
   authenticateFnSchema,
   orchestratedLocalSchema,
   orchestratedRemoteSchema,
-} from '@frontmcp/auth';
+} from '@frontmcp/auth/schemas';
 
 export type {
   LocalAuthOptions,

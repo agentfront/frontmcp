@@ -2,7 +2,75 @@
 // CommonJS process sets up jobs, workflows, channels, remote MCP and the ESM loader when it first reads their exports.
 const path = require('node:path');
 
+const { coldChunks } = require('./esbuild.cold-chunks');
+
 const ROOT_ENTRY = path.join('libs', 'sdk', 'src', 'index.ts');
+
+const sourcePaths = (...paths) => paths.map((sourcePath) => `libs/sdk/src/${sourcePath}`);
+
+// Subsystems a server may never use, by the source paths each chunk takes (what index.js imports statically stays in it)
+const COLD_CHUNKS = {
+  events: sourcePaths('event/'),
+  jobs: sourcePaths('job/', 'workflow/', 'duty/', 'worker/', 'offload/'),
+  channels: sourcePaths('channel/'),
+  remote: sourcePaths('remote-mcp/', 'esm-loader/', 'app/'),
+  oauth: sourcePaths(
+    'auth/flows/oauth.',
+    'auth/flows/signin-binding.utils.ts',
+    'auth/auth-ui/',
+    'auth/vault/',
+    'auth/federated-steps.ts',
+    'auth/client-display-name.ts',
+    'auth/consent-tools.helper.ts',
+    'auth/required-providers.utils.ts',
+  ),
+  http: sourcePaths(
+    'transport/',
+    'server/',
+    'scope/flows/',
+    'scope/http-scope.helper.ts',
+    'http-route/',
+    'health/',
+    'metrics/',
+    'landing-page/',
+    'auth/',
+    'tool/ui/',
+    'mcp-registry/',
+    'workflow/trigger/workflow-webhook.',
+    'workflow/trigger/workflow-triggers.ts',
+    'job/job-run-access.ts',
+    'job/job-permission.guard.ts',
+  ),
+  'shared-server': sourcePaths('shared/'),
+  elicitation: sourcePaths('elicitation/'),
+  'direct-client': sourcePaths('direct/'),
+  ha: sourcePaths('ha/', 'transport/bus/', 'transport/relay/'),
+  'storage-sqlite': ['libs/storage-sqlite/'],
+};
+
+const LAZY_AUTH = 'lazy-auth';
+// The facade loads @frontmcp/auth on its first read, which a server without auth never makes: it reads ./schemas (#948)
+const LAZY_AUTH_FACADE = `import*as auth from "${LAZY_AUTH}:facade";
+export*from "${LAZY_AUTH}:names";
+const loadAuth=()=>Object.setPrototypeOf(auth,require("@frontmcp/auth"));
+Object.setPrototypeOf(auth,new Proxy({},{get:(_,name)=>loadAuth()[name],has:(_,name)=>name in loadAuth()}));`;
+
+const lazyAuth = {
+  name: LAZY_AUTH,
+  setup(build) {
+    build.onResolve({ filter: /^@frontmcp\/auth$/ }, (args) =>
+      args.namespace === LAZY_AUTH ? { path: args.path, external: true } : { path: 'facade', namespace: LAZY_AUTH },
+    );
+    build.onResolve({ filter: new RegExp(`^${LAZY_AUTH}:`) }, (args) => ({
+      path: args.path.slice(LAZY_AUTH.length + 1),
+      namespace: LAZY_AUTH,
+    }));
+    build.onLoad({ filter: /.*/, namespace: LAZY_AUTH }, (args) => ({
+      contents: args.path === 'names' ? 'module.exports={};' : LAZY_AUTH_FACADE,
+      loader: 'js',
+    }));
+  },
+};
 
 const lazySubsystems = {
   name: 'lazy-subsystems',
@@ -52,5 +120,14 @@ module.exports = {
     '@vercel/kv',
     '#import-computed',
   ],
-  plugins: [lazySubsystems],
+  plugins: [
+    lazyAuth,
+    lazySubsystems,
+    coldChunks({
+      entry: ROOT_ENTRY.split(path.sep).join('/'),
+      chunks: COLD_CHUNKS,
+      analysisPlugins: [lazySubsystems],
+      chunkPlugins: [lazyAuth],
+    }),
+  ],
 };

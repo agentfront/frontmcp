@@ -59,6 +59,56 @@ describe('the subsystems of the SDK under require()', () => {
   });
 });
 
+describe('the cold chunks of the CommonJS build (#948)', () => {
+  it('are read the first time a server needs one, not when the SDK loads', () => {
+    const script = [
+      `const { basename, dirname, join } = require('node:path');`,
+      `const entry = ${JSON.stringify(resolve(workspaceRoot, 'libs/sdk/dist/index.js'))};`,
+      `const chunksDir = join(dirname(require.resolve(entry)), 'chunks');`,
+      `const loadedChunks = () => Object.keys(require.cache).filter((file) => dirname(file) === chunksDir).map((file) => basename(file));`,
+      `const sdk = require(entry);`,
+      `const atLoad = loadedChunks();`,
+      `void sdk.JobRegistry;`,
+      `process.stdout.write(JSON.stringify({ atLoad, afterRead: loadedChunks() }));`,
+    ].join('\n');
+    const { atLoad, afterRead } = JSON.parse(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }));
+
+    expect(atLoad).toEqual([]);
+    expect(afterRead).toContain('jobs.js');
+  });
+});
+
+describe('@frontmcp/auth under require() (#948)', () => {
+  it('loads with the first name the SDK reads that @frontmcp/auth/schemas does not have', async () => {
+    const script = [
+      `const sdk = require(${JSON.stringify(resolve(workspaceRoot, 'libs/sdk/dist/index.js'))});`,
+      `const authLoaded = () => Object.keys(require.cache).some((file) => file.endsWith(require('node:path').join('auth', 'dist', 'index.js')));`,
+      `class AddTool extends sdk.ToolContext { async execute({ a, b }) { return String(a + b); } }`,
+      `sdk.Tool({ name: 'add', description: 'Add', inputSchema: { a: sdk.z.number(), b: sdk.z.number() } })(AddTool);`,
+      `(async () => {`,
+      `  const server = await sdk.create({ info: { name: 'lazy-auth', version: '1.0.0' }, tools: [AddTool] });`,
+      `  await server.callTool('add', { a: 2, b: 3 });`,
+      `  const afterCall = authLoaded();`,
+      `  const isAnonymousSubject = sdk.isAnonymousSubject;`,
+      `  const auth = require('@frontmcp/auth');`,
+      `  const schemas = require('@frontmcp/auth/schemas');`,
+      `  process.stdout.write(JSON.stringify({`,
+      `    afterCall,`,
+      `    afterRead: authLoaded(),`,
+      `    sameFunction: isAnonymousSubject === auth.isAnonymousSubject,`,
+      `    sameSchema: sdk.authOptionsSchema === schemas.authOptionsSchema && auth.authOptionsSchema === schemas.authOptionsSchema,`,
+      `  }));`,
+      `  await server.dispose();`,
+      `})();`,
+    ].join('\n');
+    const result = JSON.parse(
+      execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', env: { ...process.env, NODE_ENV: 'test' } }),
+    );
+
+    expect(result).toEqual({ afterCall: false, afterRead: true, sameFunction: true, sameSchema: true });
+  });
+});
+
 describe('the OAuth flows of a public-mode server', () => {
   it('load with the first request that reaches each one', () => {
     const [, start, authorize, token] = initializedModules(

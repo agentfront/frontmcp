@@ -1,12 +1,11 @@
 import {
   deriveAuthorizationId,
-  ORCHESTRATED_AUTH_ACCESSOR,
-  OrchestratedAuthAccessorAdapter,
   OrchestratedAuthorization,
   type OrchestratedProviderState,
   type OrchestratedTokenStore,
   type TokenRefreshCallback,
 } from '@frontmcp/auth';
+import { ORCHESTRATED_AUTH_ACCESSOR, OrchestratedAuthAccessorAdapter } from '@frontmcp/auth/schemas';
 import { GuardStorageUnavailableError, type GuardManager } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { randomUUID } from '@frontmcp/utils';

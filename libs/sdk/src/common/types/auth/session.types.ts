@@ -1,17 +1,10 @@
 // SDK-specific Authorization types (not in @frontmcp/auth barrel due to name conflict)
-import {
-  isAuthPrincipal,
-  sessionIdPayloadSchema,
-  userClaimSchema,
-  type AuthPrincipal,
-  type RawZodShape,
-  type SessionIdPayload,
-  type UserClaim,
-} from '@frontmcp/auth';
+import type { AuthPrincipal, RawZodShape, SessionIdPayload, UserClaim } from '@frontmcp/auth';
+import { isAuthPrincipal, sessionIdPayloadSchema, userClaimSchema } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 // Re-export non-conflicting session types from @frontmcp/auth
-export { aiPlatformTypeSchema, userClaimSchema, sessionIdPayloadSchema } from '@frontmcp/auth';
+export { aiPlatformTypeSchema, userClaimSchema, sessionIdPayloadSchema } from '@frontmcp/auth/schemas';
 export type { TransportProtocolType, AIPlatformType, UserClaim, SessionIdPayload } from '@frontmcp/auth';
 export type { AuthPrincipal, PrincipalKind, PrincipalResolver } from '@frontmcp/auth';
 

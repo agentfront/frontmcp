@@ -1,5 +1,6 @@
 // errors/mcp.error.ts
-import { AuthInternalError, AuthorityDeniedError } from '@frontmcp/auth';
+import { AuthorityDeniedError } from '@frontmcp/auth';
+import { AuthInternalError } from '@frontmcp/auth/schemas';
 import { GuardError, GuardStorageUnavailableError } from '@frontmcp/guard';
 import { brandClass, bytesToHex, isBrandedInstance, isProduction, randomBytes } from '@frontmcp/utils';
 

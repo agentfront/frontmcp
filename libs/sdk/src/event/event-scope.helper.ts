@@ -1,4 +1,4 @@
-import { isPublicMode } from '@frontmcp/auth';
+import { isPublicMode } from '@frontmcp/auth/schemas';
 import { type Token } from '@frontmcp/di';
 import { getRuntimeContext, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 

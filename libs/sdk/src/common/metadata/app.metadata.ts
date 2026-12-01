@@ -1,4 +1,4 @@
-import { authOptionsSchema } from '@frontmcp/auth';
+import { authOptionsSchema } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { AuthInfo } from '@frontmcp/protocol';
 import { isValidMcpUri } from '@frontmcp/utils';

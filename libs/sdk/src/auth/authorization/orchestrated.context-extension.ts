@@ -8,11 +8,8 @@
  * in orchestrated authentication mode.
  */
 
-import {
-  NullOrchestratedAuthAccessor,
-  ORCHESTRATED_AUTH_ACCESSOR,
-  type OrchestratedAuthAccessor,
-} from '@frontmcp/auth';
+import type { OrchestratedAuthAccessor } from '@frontmcp/auth';
+import { NullOrchestratedAuthAccessor, ORCHESTRATED_AUTH_ACCESSOR } from '@frontmcp/auth/schemas';
 
 import type { ContextExtension } from '../../common/metadata/plugin.metadata';
 

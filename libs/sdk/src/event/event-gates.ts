@@ -1,4 +1,4 @@
-import { isPublicMode } from '@frontmcp/auth';
+import { isPublicMode } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { AuthInfo, EventDeliveryMode } from '@frontmcp/protocol';
 import { canonicalJson, sha256Hex } from '@frontmcp/utils';

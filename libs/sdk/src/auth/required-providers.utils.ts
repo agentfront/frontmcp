@@ -1,4 +1,5 @@
-import { isOrchestratedMode, type AuthOptions } from '@frontmcp/auth';
+import type { AuthOptions } from '@frontmcp/auth';
+import { isOrchestratedMode } from '@frontmcp/auth/schemas';
 
 /** An app as the provider picker reads it. */
 interface PickerApp {

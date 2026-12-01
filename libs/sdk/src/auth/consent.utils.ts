@@ -1,5 +1,5 @@
 // auth/consent.utils.ts
-import { decodeJwtPayloadSafe } from '@frontmcp/auth';
+import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
 
 /**
  * Shape of the `consent` claim embedded in a FrontMCP-minted access token by

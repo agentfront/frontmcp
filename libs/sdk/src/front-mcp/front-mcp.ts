@@ -46,6 +46,7 @@ import { markDirectOnly } from './direct-only.flag';
 import { createMcpGlobalProviders } from './front-mcp.providers';
 import { markManifestMode } from './manifest-mode.flag';
 import { checkSessionSecret, MISSING_SESSION_SECRET_WARNING, missingSessionSecretProbe } from './session-secret.check';
+import { parseSetConfigKeys } from './set-config-keys.parse';
 import {
   DEFAULT_SHUTDOWN_DEADLINE_MS,
   exitOnShutdownSignals,
@@ -782,7 +783,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     // `workerEnv` is the direct server's default bindings (#706), held by the server, not config
     const { workerEnv, ...config } = options;
     // Parse config through Zod to apply defaults, then disable HTTP server
-    const parsedConfig = frontMcpMetadataSchema.parse({
+    const parsedConfig = parseSetConfigKeys({
       ...config,
       // Direct access never listens: no HTTP host (a browser build has no Express), so of `http` only the
       // headers in-process calls keep apply (#1052)

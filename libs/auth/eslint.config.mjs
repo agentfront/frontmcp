@@ -20,7 +20,11 @@ export default [
       '@nx/dependency-checks': [
         'error',
         {
-          ignoredFiles: ['{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}'],
+          ignoredFiles: [
+            '{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}',
+            // The esbuild configs run at build time, so their imports aren't runtime dependencies.
+            '{projectRoot}/esbuild.*.js',
+          ],
           ignoredDependencies: [
             '@vercel/kv', // Optional: lazy-required in vercel-kv-session.store.ts
             '@frontmcp/storage-sqlite', // Optional: lazy-required in session-store.factory

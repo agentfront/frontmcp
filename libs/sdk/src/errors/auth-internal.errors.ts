@@ -20,4 +20,4 @@ export {
   ScopeDeniedError,
   InMemoryStoreRequiredError,
   OrchestratorJwksNotAvailableError,
-} from '@frontmcp/auth';
+} from '@frontmcp/auth/schemas';

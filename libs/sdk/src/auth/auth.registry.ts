@@ -1,7 +1,8 @@
 // auth/auth.registry.ts
 import 'reflect-metadata';
 
-import { detectAuthProviders, type AppAuthInfo, type AuthProviderDetectionResult } from '@frontmcp/auth';
+import type { AppAuthInfo, AuthProviderDetectionResult } from '@frontmcp/auth';
+import { detectAuthProviders } from '@frontmcp/auth/schemas';
 import { tokenName, type Token } from '@frontmcp/di';
 
 import { collectAppMetadata } from '../app/app.utils';

@@ -1,6 +1,7 @@
 import * as net from 'node:net';
 
-import { createSharedServerSecret, deriveSharedServerKeys, isStaticMode } from '@frontmcp/auth';
+import { createSharedServerSecret, deriveSharedServerKeys } from '@frontmcp/auth';
+import { isStaticMode } from '@frontmcp/auth/schemas';
 import { ProviderScope } from '@frontmcp/di';
 import { watchPath } from '@frontmcp/utils';
 

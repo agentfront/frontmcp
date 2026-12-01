@@ -31,7 +31,6 @@ import {
   llmSafeAuthContextSchema,
   OrchestratedAuthorization,
   PublicAuthorization,
-  scopesFromClaims,
   TransparentAuthorization,
   validateAudience,
   type Authorization,
@@ -41,6 +40,7 @@ import {
   type TransparentVerifiedPayload,
   type VerifyResult,
 } from '@frontmcp/auth';
+import { scopesFromClaims } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';

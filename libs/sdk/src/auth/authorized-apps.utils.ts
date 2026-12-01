@@ -1,5 +1,6 @@
 // auth/authorized-apps.utils.ts
-import { decodeJwtPayloadSafe, isOrchestratedMode, type AuthOptions } from '@frontmcp/auth';
+import type { AuthOptions } from '@frontmcp/auth';
+import { decodeJwtPayloadSafe, isOrchestratedMode } from '@frontmcp/auth/schemas';
 
 /**
  * Progressive/Incremental authorization support.

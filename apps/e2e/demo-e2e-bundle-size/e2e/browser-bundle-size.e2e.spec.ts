@@ -61,8 +61,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // and the notice naming verifier claims that tell a person from a machine (#1574)
   // Then +272 and +272: a fetched Response without the encoding headers fetch decoded, and a failed cancel handled. Then
   // +298 and +297: zstd counted as decoded only where the runtime's fetch() decodes it
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_370_295 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_377_523 },
+  // Then -123 and -160: auth's schemas from @frontmcp/auth/schemas, and createDirect parsing only the options given (#948)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_370_172 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_377_363 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -77,8 +78,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // +16: owners of runtime-registered jobs, input rules on parsed arguments and ipFilter on /metrics. Then +242: the
 // review follow-ups of the 1.14 stack. Then +256: the auth.clientCredentials option and its dcr.clients fields (#1574). Then
 // +41: measured once the 1.15 branches were stacked on one another. Then +102: future.reservedClaims and the notice naming
-// verifier claims that tell a person from a machine (#1574)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 796_364;
+// verifier claims that tell a person from a machine (#1574). Then -41: auth's schemas from @frontmcp/auth/schemas (#948)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 796_323;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

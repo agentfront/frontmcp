@@ -38,6 +38,7 @@ export default defineConfig({
       { find: '@frontmcp/uipack', replacement: resolve(root, 'libs/uipack/src/index.ts') },
       { find: '@frontmcp/sdk', replacement: resolve(root, 'libs/sdk/src/index.ts') },
       { find: '@frontmcp/utils', replacement: resolve(root, 'libs/utils/src/index.ts') },
+      { find: '@frontmcp/auth/schemas', replacement: resolve(root, 'libs/auth/src/schemas.ts') },
       { find: '@frontmcp/auth', replacement: resolve(root, 'libs/auth/src/index.ts') },
       { find: '@frontmcp/di', replacement: resolve(root, 'libs/di/src/index.ts') },
     ],

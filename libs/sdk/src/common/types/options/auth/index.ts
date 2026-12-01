@@ -84,7 +84,7 @@ export {
   upstreamProviderSchema,
   localDcrClientSchema,
   localDcrConfigSchema,
-} from '@frontmcp/auth';
+} from '@frontmcp/auth/schemas';
 
 export type {
   PublicAccessConfigZod,
@@ -123,17 +123,17 @@ export type {
 // ============================================
 // PUBLIC MODE SCHEMA
 // ============================================
-export { publicAuthOptionsSchema } from '@frontmcp/auth';
+export { publicAuthOptionsSchema } from '@frontmcp/auth/schemas';
 export type { PublicAuthOptions, PublicAuthOptionsInput } from '@frontmcp/auth';
 
 // Static mode — access token / API key (#544)
-export { staticAuthOptionsSchema } from '@frontmcp/auth';
+export { staticAuthOptionsSchema } from '@frontmcp/auth/schemas';
 export type { StaticAuthOptions, StaticAuthOptionsInput } from '@frontmcp/auth';
 
 // ============================================
 // TRANSPARENT MODE SCHEMA
 // ============================================
-export { transparentAuthOptionsSchema } from '@frontmcp/auth';
+export { transparentAuthOptionsSchema } from '@frontmcp/auth/schemas';
 export type { TransparentAuthOptions, TransparentAuthOptionsInput } from '@frontmcp/auth';
 
 // ============================================
@@ -146,7 +146,7 @@ export {
   authenticateFnSchema,
   orchestratedLocalSchema,
   orchestratedRemoteSchema,
-} from '@frontmcp/auth';
+} from '@frontmcp/auth/schemas';
 export type {
   LocalAuthOptions,
   LocalAuthOptionsInput,
@@ -165,7 +165,7 @@ export type {
 // ============================================
 // UNIFIED AUTH SCHEMA
 // ============================================
-export { authOptionsSchema } from '@frontmcp/auth';
+export { authOptionsSchema } from '@frontmcp/auth/schemas';
 export type { AuthOptions, AuthOptionsInput, AuthModeZod } from '@frontmcp/auth';
 
 // ============================================
@@ -188,4 +188,4 @@ export {
   isOrchestratedLocal,
   isOrchestratedRemote,
   allowsPublicAccess,
-} from '@frontmcp/auth';
+} from '@frontmcp/auth/schemas';

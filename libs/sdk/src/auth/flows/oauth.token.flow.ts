@@ -58,7 +58,8 @@
  * That's it. No pages with complex consent screens are required; reuse your normal /oauth/authorize
  */
 
-import { decodeJwtPayloadSafe, type ClientAssertionInput } from '@frontmcp/auth';
+import type { ClientAssertionInput } from '@frontmcp/auth';
+import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { randomUUID } from '@frontmcp/utils';
 

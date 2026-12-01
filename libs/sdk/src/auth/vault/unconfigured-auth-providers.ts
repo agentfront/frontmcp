@@ -1,4 +1,5 @@
-import { AuthProvidersNotConfiguredError, type AuthProvidersAccessor } from '@frontmcp/auth';
+import type { AuthProvidersAccessor } from '@frontmcp/auth';
+import { AuthProvidersNotConfiguredError } from '@frontmcp/auth/schemas';
 
 function notConfigured(providerName: string | undefined): never {
   throw new AuthProvidersNotConfiguredError(providerName);
