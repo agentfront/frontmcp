@@ -28,6 +28,9 @@ import { parseSharedServerOptions, type ResolvedSharedServerOptions } from '../s
 
 let openGate: () => void = () => undefined;
 let gate: Promise<void> = Promise.resolve();
+/** The servers a `until_cancelled` call started on, and those whose call was cancelled. */
+const startedOn: string[] = [];
+const cancelledOn: string[] = [];
 
 /** An app whose `whoami` tool names the server that answers, and whose `slow` tool waits for the gate first. */
 function labelledApp(label: string) {
@@ -51,7 +54,16 @@ function labelledApp(label: string) {
       return { server: label, status: answer.status, note: answer.content?.note ?? null };
     }
   }
-  @App({ id: label, name: label, tools: [WhoAmITool, SlowTool, AskTool] })
+  @Tool({ name: 'until_cancelled', inputSchema: {} })
+  class UntilCancelledTool extends ToolContext {
+    async execute() {
+      startedOn.push(label);
+      const cancelled = new Promise<void>((resolve) => this.signal?.addEventListener('abort', () => resolve()));
+      await Promise.race([gate, cancelled.then(() => void cancelledOn.push(label))]);
+      return { server: label };
+    }
+  }
+  @App({ id: label, name: label, tools: [WhoAmITool, SlowTool, AskTool, UntilCancelledTool] })
   class LabelledApp {}
   return LabelledApp;
 }
@@ -104,6 +116,8 @@ posixOnly('a shared session that moves to another key', () => {
     servers = [];
     sessions = [];
     gate = Promise.resolve();
+    startedOn.length = 0;
+    cancelledOn.length = 0;
     stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
   });
 
@@ -201,6 +215,26 @@ posixOnly('a shared session that moves to another key', () => {
     openGate();
 
     expect(structuredOf(await slow)).toEqual({ server: 'one' });
+  });
+
+  it("sends a client's cancel of a request still running on the server it moved from to that server", async () => {
+    await serve('unix', 'one');
+    await serve('unix', 'two');
+    const client = attach('unix');
+    await client.request(initialize);
+    client.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    gate = new Promise((resolve) => (openGate = resolve));
+    client.send(callTool(2, 'until_cancelled'));
+    await waitFor(() => startedOn.includes('one'), 'the call to start on server one');
+
+    await writeKey('two');
+    await waitFor(moved('two'), 'the move');
+    client.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2, reason: 'not needed' } });
+
+    await waitFor(() => cancelledOn.length > 0, 'the call to be cancelled', 3_000);
+    expect(cancelledOn).toEqual(['one']);
+    expect(await whoami(client, 3)).toBe('two');
+    expect(client.received.some((frame) => frame.id === 2)).toBe(false);
   });
 
   describe("a server's question to the client", () => {
