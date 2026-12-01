@@ -40,25 +40,32 @@ const DEFAULT_RETRY_AFTER_SECONDS = 30;
 const RELEASE_TIMEOUT_MS = 5_000;
 const RELEASE_POLL_MS = 25;
 
+/** How long the tombstone an owner leaves when it revokes a session stays readable (seconds). */
+const TOMBSTONE_TTL_SECONDS = 60;
+
 /**
  * Lua script for atomic advertise: the entry never exists without its TTL.
  * KEYS[1] = bus key, ARGV = nodeId, channel, type, tokenHash, TTL (seconds)
  */
 const ADVERTISE_LUA = `
+redis.call('HDEL', KEYS[1], 'closedBy')
 redis.call('HSET', KEYS[1], 'nodeId', ARGV[1], 'channel', ARGV[2], 'type', ARGV[3], 'tokenHash', ARGV[4])
 redis.call('EXPIRE', KEYS[1], ARGV[5])
 return 1
 `;
 
 /**
- * Lua CAS script for atomic revoke: only delete if nodeId still matches.
- * KEYS[1] = bus key, ARGV[1] = expected nodeId
- * Returns 1 if deleted, 0 if owned by another node or not found.
+ * Lua CAS script for atomic revoke: only if nodeId still matches, replace the entry with a tombstone naming
+ * the revoking node, which confirms a pending remote destroy.
+ * KEYS[1] = bus key, ARGV[1] = expected nodeId, ARGV[2] = tombstone TTL (seconds)
+ * Returns 1 if revoked, 0 if owned by another node or not found.
  */
 const REVOKE_LUA = `
 local nodeId = redis.call('HGET', KEYS[1], 'nodeId')
 if nodeId == ARGV[1] then
   redis.call('DEL', KEYS[1])
+  redis.call('HSET', KEYS[1], 'closedBy', ARGV[1])
+  redis.call('EXPIRE', KEYS[1], ARGV[2])
   return 1
 end
 return 0
@@ -170,7 +177,7 @@ export class RedisTransportBus implements TransportBus {
     const redisKey = this.busKey(key.sessionId);
 
     // Atomic CAS: only delete if we still own this session
-    const result = await this.redis.eval(REVOKE_LUA, 1, redisKey, this.machineId);
+    const result = await this.redis.eval(REVOKE_LUA, 1, redisKey, this.machineId, TOMBSTONE_TTL_SECONDS);
 
     this.logger?.debug('[TransportBus] Revoked session', {
       sessionId: key.sessionId.slice(0, 20),
@@ -235,9 +242,9 @@ export class RedisTransportBus implements TransportBus {
   /**
    * Ask the node that owns a session to close it, and resolve once it did (#1446): closing the session's
    * transport stops its calls in flight. The owner confirms with a `session-destroyed` answer on this
-   * node's channel; when this node does not listen on its channel, or the owner runs a version before 1.14,
-   * the confirmation is its bus entry gone, which the owner revokes after it closed the transport. An entry
-   * another node took over does not confirm anything: the owner's calls may still run.
+   * node's channel, or with the tombstone naming it that it leaves on the bus entry when it revokes the session
+   * after closing the transport. An entry that is merely gone, or that another node took over, confirms nothing:
+   * the owner's calls may still run.
    *
    * @throws SessionEndUnconfirmedError `not-listening` when no node listens on the owner's channel, so it
    *   cannot be asked (it stopped, or it cannot hear yet); `timed-out` when the owner did not confirm within
@@ -279,7 +286,7 @@ export class RedisTransportBus implements TransportBus {
           'not-listening',
         );
       }
-      if (await this.untilClosed(key.sessionId, confirmed)) return;
+      if (await this.untilClosed(key.sessionId, entry.nodeId, confirmed)) return;
       this.logger?.warn('[TransportBus] The session owner did not confirm in time that it closed the session', {
         sessionId: key.sessionId.slice(0, 20),
         ownerNodeId: entry.nodeId,
@@ -303,18 +310,18 @@ export class RedisTransportBus implements TransportBus {
 
   /** Revoke this node's entry for a session it holds no transport for, so no node waits on it. */
   async revokeSession(sessionId: string): Promise<void> {
-    await this.redis.eval(REVOKE_LUA, 1, this.busKey(sessionId), this.machineId);
+    await this.redis.eval(REVOKE_LUA, 1, this.busKey(sessionId), this.machineId, TOMBSTONE_TTL_SECONDS);
   }
 
-  /** Whether the owner confirmed, or revoked the session's entry, within the bounded wait. */
-  private async untilClosed(sessionId: string, confirmed: Promise<void>): Promise<boolean> {
+  /** Whether the owner confirmed, or left its tombstone on the session's entry, within the bounded wait. */
+  private async untilClosed(sessionId: string, ownerNodeId: string, confirmed: Promise<void>): Promise<boolean> {
     let waiting = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const revoked = (async () => {
       while (waiting) {
         await new Promise((resolve) => setTimeout(resolve, RELEASE_POLL_MS));
         try {
-          if (waiting && !(await this.readEntry(sessionId))) return true;
+          if (waiting && (await this.isClosedBy(sessionId, ownerNodeId))) return true;
         } catch {
           // A failed read decides nothing: the answer or the deadline does
         }
@@ -327,6 +334,11 @@ export class RedisTransportBus implements TransportBus {
       waiting = false;
       clearTimeout(timer);
     });
+  }
+
+  private async isClosedBy(sessionId: string, ownerNodeId: string): Promise<boolean> {
+    const fields = await this.redis.hgetall(this.busKey(sessionId));
+    return !fields?.['nodeId'] && fields?.['closedBy'] === ownerNodeId;
   }
 
   private async readEntry(sessionId: string): Promise<BusEntry | null> {

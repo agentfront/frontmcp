@@ -50,7 +50,7 @@ describe('RedisTransportBus', () => {
 
       expect(redis.eval).toHaveBeenCalledTimes(1);
       const [script, numKeys, ...args] = redis.eval.mock.calls[0];
-      expect(script).toMatch(/HSET[\s\S]*EXPIRE/);
+      expect(script).toMatch(/HDEL[^\n]*'closedBy'[\s\S]*HSET[\s\S]*EXPIRE/);
       expect(numKeys).toBe(1);
       expect(args).toEqual([
         'mcp:bus:session:session-001',
@@ -93,14 +93,15 @@ describe('RedisTransportBus', () => {
   });
 
   describe('revoke()', () => {
-    it('uses atomic CAS to delete only if we own the key', async () => {
+    it('uses atomic CAS to replace the entry with a tombstone naming this node, only if we own the key', async () => {
       await bus.revoke(createKey());
 
       expect(redis.eval).toHaveBeenCalledWith(
-        expect.stringContaining('HGET'),
+        expect.stringContaining("'closedBy', ARGV[1]"),
         1,
         'mcp:bus:session:session-001',
         'node-1',
+        60,
       );
     });
   });
@@ -222,6 +223,11 @@ describe('RedisTransportBus', () => {
       return JSON.parse(redis.publish.mock.calls[n][1] as string);
     }
 
+    /** The owner holds the session on the first read and has left its tombstone on the next ones. */
+    function ownerClosesAfterOneRead(): void {
+      redis.hgetall.mockResolvedValueOnce(entry({ nodeId: 'node-2' })).mockResolvedValue({ closedBy: 'node-2' });
+    }
+
     /** Run `body` on fake timers and give it a bus with a logger. */
     async function withFakeTimers(
       body: (logger: { info: jest.Mock; warn: jest.Mock; debug: jest.Mock }) => Promise<void>,
@@ -237,7 +243,7 @@ describe('RedisTransportBus', () => {
     }
 
     it('publishes destroy command to the owning pod channel, with the id its answer names', async () => {
-      redis.hgetall.mockResolvedValueOnce(entry({ nodeId: 'node-2' }));
+      ownerClosesAfterOneRead();
 
       await bus.destroyRemote(createKey(), 'session expired');
 
@@ -256,7 +262,7 @@ describe('RedisTransportBus', () => {
     it('signs the destroy command with the key the nodes share', async () => {
       const signingKey = new Uint8Array(32).fill(5);
       bus = new RedisTransportBus(redis, 'node-1', { signingKey });
-      redis.hgetall.mockResolvedValueOnce(entry({ nodeId: 'node-2' }));
+      ownerClosesAfterOneRead();
 
       await bus.destroyRemote(createKey());
 
@@ -320,9 +326,11 @@ describe('RedisTransportBus', () => {
       });
     });
 
-    it("resolves once the owner revoked the session's entry, which it does after closing the transport", async () => {
+    it("resolves once the owner left its tombstone on the session's entry, which it does after closing the transport", async () => {
       let ownerClosed = false;
-      redis.hgetall.mockImplementation(async () => (ownerClosed ? {} : entry({ nodeId: 'node-2' })));
+      redis.hgetall.mockImplementation(async () =>
+        ownerClosed ? { closedBy: 'node-2' } : entry({ nodeId: 'node-2' }),
+      );
       redis.publish.mockImplementation(async () => {
         setTimeout(() => (ownerClosed = true), 100);
         return 1;
@@ -331,6 +339,19 @@ describe('RedisTransportBus', () => {
       await bus.destroyRemote(createKey());
 
       expect(ownerClosed).toBe(true);
+    });
+
+    it('keeps waiting when the entry is merely gone, or another node left the tombstone: the owner may still run its calls', async () => {
+      await withFakeTimers(async () => {
+        redis.hgetall
+          .mockResolvedValueOnce(entry({ nodeId: 'node-2' }))
+          .mockResolvedValueOnce({})
+          .mockResolvedValue({ closedBy: 'node-3' });
+        const destroyed = bus.destroyRemote(createKey()).catch((error: unknown) => error);
+
+        await jest.advanceTimersByTimeAsync(5_000);
+        expect(await destroyed).toEqual(expect.objectContaining({ kind: 'timed-out', holder: 'node-2' }));
+      });
     });
 
     it('keeps waiting when another node took the session over: the owner may still run its calls', async () => {
@@ -402,20 +423,21 @@ describe('RedisTransportBus', () => {
     it('logs the destroy request when a logger is given', async () => {
       const logger = { info: jest.fn(), warn: jest.fn(), debug: jest.fn() };
       bus = new RedisTransportBus(redis, 'node-1', { logger });
-      redis.hgetall.mockResolvedValueOnce(entry({ nodeId: 'node-2' }));
+      ownerClosesAfterOneRead();
       await bus.destroyRemote(createKey());
       expect(logger.info).toHaveBeenCalledWith('[TransportBus] Sent destroy-remote', expect.any(Object));
     });
   });
 
   describe('revokeSession()', () => {
-    it("removes this node's entry for a session, only while it names this node", async () => {
+    it("replaces this node's entry for a session with its tombstone, only while it names this node", async () => {
       await bus.revokeSession('session-001');
       expect(redis.eval).toHaveBeenCalledWith(
-        expect.stringContaining('HGET'),
+        expect.stringContaining("'closedBy', ARGV[1]"),
         1,
         'mcp:bus:session:session-001',
         'node-1',
+        60,
       );
     });
   });
