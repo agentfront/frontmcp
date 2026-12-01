@@ -68,21 +68,34 @@ async function writeSseChunks(res: ServerResponse, iterator: AsyncIterator<Uint8
   }
 }
 
-/** The content codings Node's `fetch()` decodes, keeping their Content-Encoding and Content-Length headers. */
-const CODINGS_FETCH_DECODES = new Set(['gzip', 'x-gzip', 'deflate', 'br', 'zstd']);
+/** The content codings every supported Node's `fetch()` decodes, keeping their Content-Encoding and Content-Length. */
+const CODINGS_FETCH_DECODES = new Set(['gzip', 'x-gzip', 'deflate', 'br']);
 
-/** Whether `response` came from `fetch()` with a body it decoded, so its encoding and length headers no longer fit. */
-function isDecodedByFetch(response: Response): boolean {
+/** The four bytes a Zstandard frame starts with; only some Node versions' `fetch()` decode `zstd`. */
+const ZSTD_FRAME_START = [0x28, 0xb5, 0x2f, 0xfd];
+
+/** The content codings of a body `fetch()` returned, or `undefined` for a Response built by the route. */
+function fetchedCodings(response: Response): string[] | undefined {
   const contentEncoding = response.headers.get('content-encoding');
-  if (!response.url || !response.body || !contentEncoding) return false;
-  const codings = contentEncoding.toLowerCase().split(',');
-  return codings.every((coding) => CODINGS_FETCH_DECODES.has(coding.trim()));
+  if (!response.url || !response.body || !contentEncoding) return undefined;
+  return contentEncoding.split(',').map((coding) => coding.trim().toLowerCase());
+}
+
+function startsZstdFrame(chunk: Uint8Array | undefined): boolean {
+  return chunk !== undefined && ZSTD_FRAME_START.every((byte, index) => chunk[index] === byte);
 }
 
 /** Write a Web `Response`, each `Set-Cookie` on its own and each chunk once the socket drained. */
 export async function writeWebResponse(res: ServerResponse, response: Response): Promise<void> {
+  const reader = response.body?.getReader();
+  const codings = fetchedCodings(response);
+  const firstRead = reader && codings?.includes('zstd') ? await reader.read() : undefined;
+  const decodedByFetch =
+    codings !== undefined &&
+    codings.every(
+      (coding) => CODINGS_FETCH_DECODES.has(coding) || (coding === 'zstd' && !startsZstdFrame(firstRead?.value)),
+    );
   const cookies = response.headers.getSetCookie?.();
-  const decodedByFetch = isDecodedByFetch(response);
   response.headers.forEach((value, name) => {
     if (decodedByFetch && (name === 'content-encoding' || name === 'content-length')) return;
     if (!cookies || name !== 'set-cookie') res.setHeader(name, value);
@@ -90,11 +103,15 @@ export async function writeWebResponse(res: ServerResponse, response: Response):
   if (cookies?.length) res.setHeader('Set-Cookie', cookies);
   res.status(response.status);
   if (response.statusText) res.statusMessage = response.statusText;
-  if (response.body) {
+  if (reader) {
     if ('flushHeaders' in res && typeof res.flushHeaders === 'function') res.flushHeaders();
-    const reader = response.body.getReader();
+    let pendingRead = firstRead;
     const chunks: AsyncIterator<Uint8Array> = {
-      next: () => reader.read() as Promise<IteratorResult<Uint8Array>>,
+      next: () => {
+        const read = pendingRead;
+        pendingRead = undefined;
+        return read ? Promise.resolve(read) : (reader.read() as Promise<IteratorResult<Uint8Array>>);
+      },
       return: async () => {
         await reader.cancel();
         return { done: true, value: undefined };

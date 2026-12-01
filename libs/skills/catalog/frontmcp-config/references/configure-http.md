@@ -454,7 +454,7 @@ streams out. Path parameters and, with `auth: true`, the verified authorization
 come in the second argument. A server whose routes are all `fetch` routes runs
 on the built-in host without loading Express.
 
-A route can return the `Response` of `fetch()` as it is: on the Node hosts, a body that `fetch()` decoded (gzip, deflate, br, zstd) goes out without its `Content-Encoding` and `Content-Length`, while a `Response` the route builds keeps the headers it sets.
+A route can return the `Response` of `fetch()` as it is: on the Node hosts, a body that `fetch()` decoded (gzip, deflate, br, and zstd on the Node versions whose `fetch()` decodes it) goes out without its `Content-Encoding` and `Content-Length`, while a `Response` the route builds keeps the headers it sets.
 
 ### Handler signature (the older style)
 
