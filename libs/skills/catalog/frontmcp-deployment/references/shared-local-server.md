@@ -288,7 +288,9 @@ FrontMcpInstance.runShared(serverConfig, {
   challenge and its proof, the `info.name` and version checks, the token. It replays the client's `initialize` there,
   sends the client `notifications/tools/list_changed` (and the resources and prompts ones the server advertises),
   and sends every request from then on to the new server, whose notification stream, channel events included, it
-  relays. The requests in flight finish on the old server, which then gets the session's `DELETE`.
+  relays. The requests in flight finish on the old server, which then gets the session's `DELETE`. A client's
+  `notifications/cancelled` for one of them goes to the old server, which stops it, and the `DELETE` no longer waits
+  for it; up to 1.14 the cancel went to the new server, which knew no such request, and the old one ran it to the end.
 - **Answers go to the server that asked.** A request a server sends the client (a question for the person, a sampling
   request) reaches the client under an id of the session's own (`frontmcp-shared:<n>`), so two servers that number
   their requests alike never collide. The client's answer goes back to the server that sent the request, under that

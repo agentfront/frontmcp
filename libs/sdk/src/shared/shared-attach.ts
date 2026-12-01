@@ -98,9 +98,22 @@ interface RelayedRequest {
   id: string | number;
 }
 
+/** A request of the client in flight: the server it was sent to, and what stops a move waiting for it. */
+interface ClientRequest {
+  server: HttpUpstreamClient;
+  frame: JsonRpcFrame;
+  letGo: () => void;
+}
+
 /** Whether a client frame answers a request: it has an id and no method. */
 function isResponse(frame: JsonRpcFrame): boolean {
   return frame.method === undefined && frame.id !== undefined;
+}
+
+/** The id of the request a client frame starts, or undefined for a notification or an answer. */
+function requestIdOf(frame: JsonRpcFrame): string | number | undefined {
+  if (frame.method === undefined) return undefined;
+  return typeof frame.id === 'string' || typeof frame.id === 'number' ? frame.id : undefined;
 }
 
 /** Warnings and errors go to stderr: stdout carries the session's frames. */
@@ -196,7 +209,8 @@ async function connect(
  * client over the session's notification stream, a Claude Code channel event included. A session that lost that
  * stream follows a server that took its key over, without waiting for a request of its client. A request a server
  * sends the client goes out under an id of the session's own, and the client's answer goes back to that server alone,
- * also after the session moved to another; an answer for a server the session left is dropped.
+ * also after the session moved to another; an answer for a server the session left is dropped. A client's cancel of a
+ * request still running on the server the session moved from goes to that server.
  */
 export function attachSharedSession(options: AttachSharedSessionOptions): SharedSession {
   const log = stderrLogger();
@@ -204,6 +218,10 @@ export function attachSharedSession(options: AttachSharedSessionOptions): Shared
   let currentKey = options.key;
   /** The requests each server has in flight, which a server the session moves from finishes. */
   const sending = new Map<HttpUpstreamClient, Set<Promise<void>>>();
+  /** By the client's id, the client's requests in flight. */
+  const clientRequests = new Map<string | number, ClientRequest>();
+  /** The requests the client cancelled on a server the session moved from: neither their end nor their error is waited for. */
+  const cancelledByClient = new WeakSet<JsonRpcFrame>();
   let reaching: Promise<void> | undefined;
   let keyWatch: NodeJS.Timeout | undefined;
   let upstream: HttpUpstreamClient | undefined;
@@ -226,7 +244,11 @@ export function attachSharedSession(options: AttachSharedSessionOptions): Shared
     input: options.input,
     output: options.output,
     log,
-    onFrame: (frame) => (isResponse(frame) ? answerServer(frame) : fsm.enqueue(frame)),
+    onFrame: (frame) => {
+      if (isResponse(frame)) return answerServer(frame);
+      const runningElsewhere = requestCancelledElsewhere(frame);
+      return runningElsewhere ? cancelOn(runningElsewhere, frame) : fsm.enqueue(frame);
+    },
   });
   const fsm = createBridgeStateMachine({
     log,
@@ -248,6 +270,7 @@ export function attachSharedSession(options: AttachSharedSessionOptions): Shared
     try {
       await sendTracked(current, frame);
     } catch (error) {
+      if (cancelledByClient.has(frame)) return;
       if (!(error instanceof SharedServerLostError)) throw error;
       lose(current, error);
       if (frame === clientInitialize) clientInitialize = undefined;
@@ -304,22 +327,50 @@ export function attachSharedSession(options: AttachSharedSessionOptions): Shared
     }
   }
 
+  /** The request a client's cancel names when it runs on a server other than the current one. */
+  function requestCancelledElsewhere(frame: JsonRpcFrame): ClientRequest | undefined {
+    if (frame.method !== 'notifications/cancelled') return undefined;
+    const requestId = (frame.params as { requestId?: unknown } | undefined)?.requestId;
+    if (typeof requestId !== 'string' && typeof requestId !== 'number') return undefined;
+    const request = clientRequests.get(requestId);
+    return request?.server === upstream ? undefined : request;
+  }
+
+  /** Send a client's cancel to the server running the request, which a move then no longer waits for. */
+  async function cancelOn(request: ClientRequest, cancel: JsonRpcFrame): Promise<void> {
+    cancelledByClient.add(request.frame);
+    try {
+      await sendTracked(request.server, cancel);
+    } catch (error) {
+      log.warn('a cancel did not reach the shared server running the request', { error: messageOf(error) });
+    }
+    request.letGo();
+  }
+
   /** Forget the requests `server` sent that the client has not answered: an answer to one of them is dropped. */
   function forgetRequestsOf(server: HttpUpstreamClient): void {
     for (const [id, request] of relayed) if (request.server === server) relayed.delete(id);
   }
 
-  /** Send `frame` to `server`, counted among its requests in flight until it is answered. */
+  /** Send `frame` to `server`, counted among its requests in flight until it is answered, or the client cancels it there. */
   async function sendTracked(server: HttpUpstreamClient, frame: JsonRpcFrame): Promise<void> {
     const sent = server.send(frame);
+    let letGo: () => void = () => undefined;
+    const settled = new Promise<void>((resolve) => {
+      letGo = resolve;
+      sent.then(resolve, resolve);
+    });
+    const requestId = requestIdOf(frame);
+    if (requestId !== undefined) clientRequests.set(requestId, { server, frame, letGo });
     let inFlight = sending.get(server);
     if (!inFlight) sending.set(server, (inFlight = new Set()));
-    inFlight.add(sent);
+    inFlight.add(settled);
     try {
       await sent;
     } finally {
-      inFlight.delete(sent);
+      inFlight.delete(settled);
       if (inFlight.size === 0 && sending.get(server) === inFlight) sending.delete(server);
+      if (requestId !== undefined && clientRequests.get(requestId)?.server === server) clientRequests.delete(requestId);
     }
   }
 
