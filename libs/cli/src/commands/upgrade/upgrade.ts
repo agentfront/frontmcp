@@ -4,8 +4,8 @@ import { c } from '../../core/colors';
 import { getSelfVersion } from '../../core/version';
 import { packageManagerCommand, runTool } from '../../shared/tool-command';
 import { detectPackageManager, type DetectedPackageManager } from '../../shared/tsc';
+import { findAutoFix, loadTypeScript, runAutoFix, type AutoFixReport } from './auto-fixes';
 import { entriesBetween, entryLink, loadBreakingChanges, type BreakingChangeEntry } from './breaking-changes';
-import { findCodemod, loadTypeScript, runCodemod, type CodemodReport } from './codemods';
 import {
   applyBumps,
   FileOverlay,
@@ -32,7 +32,7 @@ export interface UpgradeServices {
   cliVersion: string;
 }
 
-export interface AppliedCodemod extends CodemodReport {
+export interface AppliedAutoFix extends AutoFixReport {
   entry: BreakingChangeEntry;
 }
 
@@ -41,8 +41,8 @@ export interface UpgradeResult {
   toVersion: string;
   packageManager: DetectedPackageManager;
   plan: BumpPlan;
-  codemods: AppliedCodemod[];
-  /** Entries no codemod covered: those without one, and all of them when TypeScript is missing. */
+  autoFixes: AppliedAutoFix[];
+  /** Entries no automatic fix covered: those without one, and all of them when TypeScript is missing. */
   manualEntries: BreakingChangeEntry[];
   typescriptMissing: boolean;
   changedFiles: string[];
@@ -98,12 +98,12 @@ export async function runUpgrade(options: UpgradeOptions, services: UpgradeServi
   const entries = entriesBetween(services.catalog, plan.currentVersion, toVersion);
   applyBumps(plan.bumps, overlay);
   const ts = loadTypeScript(root);
-  const codemods: AppliedCodemod[] = [];
+  const autoFixes: AppliedAutoFix[] = [];
   if (ts) {
     const project = { ts, sourceFiles: listSourceFiles(root), manifests, files: overlay };
     for (const entry of entries) {
-      const codemod = entry.codemod ? findCodemod(entry.codemod) : undefined;
-      if (codemod) codemods.push({ ...runCodemod(codemod, project), entry });
+      const autoFix = entry.autoFix ? findAutoFix(entry.autoFix) : undefined;
+      if (autoFix) autoFixes.push({ ...runAutoFix(autoFix, project), entry });
     }
   }
 
@@ -112,9 +112,9 @@ export async function runUpgrade(options: UpgradeOptions, services: UpgradeServi
     toVersion,
     packageManager: detectPackageManager(root),
     plan,
-    codemods,
-    manualEntries: entries.filter((entry) => !codemods.some((applied) => applied.entry === entry)),
-    typescriptMissing: !ts && entries.some((entry) => entry.codemod),
+    autoFixes,
+    manualEntries: entries.filter((entry) => !autoFixes.some((applied) => applied.entry === entry)),
+    typescriptMissing: !ts && entries.some((entry) => entry.autoFix),
     changedFiles: overlay.changedFiles(),
     dryRun: options.dryRun === true,
   };
@@ -158,24 +158,25 @@ export function formatUpgradeSummary(result: UpgradeResult, root: string): strin
   }
   lines.push(...skippedLines);
 
-  if (result.codemods.length > 0) {
-    lines.push('', c('bold', 'Codemods'));
-    for (const applied of result.codemods) {
-      const count = applied.changedFiles.length;
-      lines.push(`  ${applied.entry.id} ${applied.id}: ${count === 1 ? '1 file' : `${count} files`}`);
+  if (result.autoFixes.length > 0) {
+    const appliedFixes = countOf(result.autoFixes.length, 'automatic fix', 'automatic fixes');
+    lines.push('', c('bold', `${result.dryRun ? 'Would apply' : 'Applied'} ${appliedFixes}:`));
+    for (const applied of result.autoFixes) {
+      lines.push(`  ${applied.entry.id} ${applied.id}: ${countOf(applied.changedFiles.length, 'file', 'files')}`);
       for (const file of applied.changedFiles) lines.push(c('gray', `    ${relative(file)}`));
     }
-    const notes = result.codemods.flatMap((applied) =>
+    const notes = result.autoFixes.flatMap((applied) =>
       applied.notes.map((note) => `    ${relative(note.file)}:${note.line}  ${applied.entry.id}: ${note.message}`),
     );
     if (notes.length > 0) lines.push(c('yellow', '  Left for you to change:'), ...notes);
   }
   if (result.typescriptMissing) {
-    lines.push('', c('yellow', 'No codemod ran: TypeScript is not installed in the project.'));
+    lines.push('', c('yellow', 'No automatic fix ran: TypeScript is not installed in the project.'));
   }
 
   if (result.manualEntries.length > 0) {
-    lines.push('', c('bold', `Read by hand (${result.manualEntries.length})`));
+    const manualChanges = countOf(result.manualEntries.length, 'change', 'changes');
+    lines.push('', c('bold', `${manualChanges} to read by hand:`));
     for (const entry of result.manualEntries) {
       lines.push(`  ${entry.id} ${entry.title}`, c('gray', `    ${entryLink(entry)}`));
     }
@@ -185,6 +186,10 @@ export function formatUpgradeSummary(result: UpgradeResult, root: string): strin
     lines.push('', `Would write ${result.changedFiles.length} files and run \`${result.packageManager} install\`.`);
   }
   return lines;
+}
+
+function countOf(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
 }
 
 function describeFiles(root: string, files: string[]): string {

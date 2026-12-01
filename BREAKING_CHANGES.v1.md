@@ -2,6 +2,9 @@
 
 > This document is generated from `breaking-changes.v1.json`. Do not edit manually.
 
+An entry with **Automatic fix: yes** is one `frontmcp upgrade` changes in your code for you; it lists every other entry for
+you to change by hand.
+
 ---
 
 ## BC-001: Remove @frontmcp/plugins meta-package
@@ -22,7 +25,7 @@ import { CachePlugin } from '@frontmcp/plugins';
 import { CachePlugin } from '@frontmcp/plugin-cache';
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -44,7 +47,7 @@ import { LoadSkillTool } from '@frontmcp/sdk';
 import { LoadSkillsTool } from '@frontmcp/sdk';
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -66,7 +69,7 @@ import { ContextStorage } from '@frontmcp/sdk';
 import { FrontMcpContextStorage } from '@frontmcp/sdk';
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -88,7 +91,7 @@ this.authInfo;
 this.getAuthInfo();
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -110,7 +113,7 @@ FrontMcpTokens.session;
 No replacement - session token was unused.
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -132,7 +135,7 @@ views.session or views.request
 views.context;
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -154,7 +157,7 @@ import { createTemplateHelpersLocal } from '@frontmcp/sdk';
 import { createTemplateHelpers } from '@frontmcp/uipack/runtime';
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -176,7 +179,7 @@ import { SSEServerTransport } from '@frontmcp/sdk';
 import { RecreateableSSEServerTransport } from '@frontmcp/sdk';
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -198,7 +201,7 @@ import { CimdCache } from '@frontmcp/auth';
 import { InMemoryCimdCache } from '@frontmcp/auth';
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -220,7 +223,7 @@ import { loadDevKey, saveDevKey } from '@frontmcp/auth';
 import { createKeyPersistence } from '@frontmcp/utils';
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -242,7 +245,7 @@ TransportIdGenerator.createId('jwt');
 TransportIdGenerator.createId();
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -264,7 +267,7 @@ WidgetServingModeLegacy;
 WidgetServingMode;
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -286,7 +289,7 @@ import { RuntimePayload } from '@frontmcp/uipack';
 Use the specific runtime types instead.
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -308,7 +311,7 @@ Remove legacy asset fields from renderer configuration. Use the CDN resource sys
 Use the CDN resource system instead.
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -330,7 +333,7 @@ Remove deprecated build options: sampleInput, sampleOutput, injectAdapters, mini
 Use the updated build API.
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -352,7 +355,7 @@ import { BuildTargetPlatform, buildToolUIMulti } from '@frontmcp/uipack';
 Use buildToolUI with individual targets.
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -374,7 +377,7 @@ FrontMCPMetaFields interface
 Use ui/* prefixed meta keys.
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -396,7 +399,7 @@ import { executeTranspiledCode, transpileAndExecute } from '@frontmcp/uipack';
 Use the bundler API instead.
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -418,7 +421,7 @@ import { DataTransformOptions } from '@frontmcp/adapters';
 import { ResponseTransformOptions } from '@frontmcp/adapters';
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -440,7 +443,7 @@ dataTransforms: { ... }
 responseTransforms: { ... }
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -462,7 +465,7 @@ import { reservePort } from '@frontmcp/testing';
 import { acquirePort } from '@frontmcp/testing';
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -484,7 +487,7 @@ Remove references to EXPECTED_FRONTMCP_TOOLS_LIST_META_KEYS and EXPECTED_FRONTMC
 No replacement - these constants are no longer needed.
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -506,7 +509,7 @@ scope: ProviderScope.SESSION or scope: ProviderScope.REQUEST
 scope: ProviderScope.CONTEXT;
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -528,7 +531,7 @@ auth: { mode: 'orchestrated', type: 'remote', remote: { provider: '...' } }
 auth: { mode: 'remote', provider: '...' }
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -550,7 +553,7 @@ auth: { mode: 'transparent', remote: { provider: '...', scopes: ['read'] } }
 auth: { mode: 'transparent', provider: '...', scopes: ['read'] }
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -572,7 +575,7 @@ splitByApp: true with auth?: never
 splitByApp: true with server-level auth allowed
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -594,7 +597,7 @@ Auth schemas duplicated in libs/sdk/src/common/types/options/auth/ and libs/auth
 Auth schemas only in libs/auth/src/options/, imported via @frontmcp/auth
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -616,7 +619,7 @@ tokenStorage: { type: 'redis', config: { host: '...' } }
 tokenStorage: 'memory' | { redis: { host: '...' } };
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -640,7 +643,7 @@ inputSchema: {
 }
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -662,7 +665,7 @@ Remove rawInputSchema and rawOutputSchema from @Tool() decorator options. Use in
 Use inputSchema with ZodRawShape instead.
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -688,7 +691,7 @@ http: {
 } // or FRONTMCP_BIND_ADDRESS=all
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -714,7 +717,7 @@ http: {
 }
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-035: DNS-rebinding protection (Host validation) is on by default
 
@@ -746,7 +749,7 @@ http: {
 }
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-036: Dashboard auth.enabled requires auth.token
 
@@ -768,7 +771,7 @@ DashboardPlugin.init({ auth: { enabled: true } }); // parsed, and served the das
 DashboardPlugin.init({ auth: { enabled: true, token: process.env.DASHBOARD_TOKEN } });
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-037: register_job / register_workflow are no longer registered by default
 
@@ -792,7 +795,7 @@ The other management tools (`list_jobs`, `execute_job`, `get_job_status`, `remov
 @FrontMcp({ jobs: { enabled: true, allowDynamicRegistration: true } })
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-038: approval and featureFlag without a plugin that enforces them stop the server
 
@@ -818,7 +821,7 @@ Install the plugin that enforces the field, or remove the field. A custom plugin
 @FrontMcp({ apps: [OpsApp], plugins: [ApprovalPlugin.init()] }) // or remove `approval` from the tool
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-039: createFetchHandler() rejects a misconfigured server when it's called
 
@@ -842,7 +845,7 @@ const handler = await FrontMcpInstance.createFetchHandler(config); // misconfigu
 const handler = await FrontMcpInstance.createFetchHandler(config); // misconfigured: rejects here, like createDirect()
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-040: availableWhen.surface holds for agents, jobs and HTTP triggers
 
@@ -864,7 +867,7 @@ List every surface that should reach an entry, for example `surface: ['mcp', 'ag
 @Tool({ name: 'lookup', availableWhen: { surface: ['mcp', 'agent'] } }) // reachable by MCP clients and agents
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-041: An authorities rule that names an unknown profile stops the server
 
@@ -886,7 +889,7 @@ Fix the name, or define the profile.
 @Tool({ name: 'purge', authorities: 'admin' }) // an unknown name now stops the server at startup
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-042: OAuth: tokens name the server's real address; public-mode and allowlist fixes
 
@@ -909,7 +912,7 @@ Fix the name, or define the profile.
 // createFetchHandler: aud and iss from the request URL, unless issuer/local.issuer or FRONTMCP_PUBLIC_URL is set
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-043: OpenAPI adapter: a secured call needs a credential for its scheme on the request as sent
 
@@ -933,7 +936,7 @@ OpenapiAdapter.init({ ..., passthroughCallerToken: true }) // an API-key operati
 OpenapiAdapter.init({ ..., authProviderMapper: { ApiKeyAuth: (ctx) => keyFor(ctx) } }) // refused without a key
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-044: CodeCall reports syntax_error and tool_error
 
@@ -963,7 +966,7 @@ switch (result.status) {
 }
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-045: A request is in a session only if it presented one
 
@@ -987,7 +990,7 @@ For state that must outlive a request under 2026-07-28, sign callers in or use `
 // 2026-07-28: no session; session-scoped memory belongs to the signed-in caller (or refuses anonymous ones)
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-046: Durable Object sessions serve only the caller that opened them
 
@@ -1009,7 +1012,7 @@ A client that shares one session between users, or signs in as a different user 
 // only the caller that opened the session; anyone else gets 404 Session not found
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-047: OAuth: one issuer for every entry point, and on every authorization response
 
@@ -1031,7 +1034,7 @@ Tokens minted by 1.8.4 on a Node server reached at another host than `localhost:
 // one order everywhere: issuer/local.issuer > FRONTMCP_PUBLIC_URL > FRONTMCP_PUBLIC_HOST > request origin; iss on every authorization response
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-048: Protected resource metadata lists the scopes each auth mode grants
 
@@ -1051,7 +1054,7 @@ Tokens minted by 1.8.4 on a Node server reached at another host than `localhost:
 // scopes_supported: what the mode grants (anonymousScopes / scopes / requiredScopes + scopes / allowedScopes)
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-049: MCP 2026-07-28 anonymous and static-key callers get no session
 
@@ -1071,7 +1074,7 @@ Tokens minted by 1.8.4 on a Node server reached at another host than `localhost:
 // served; no session is minted for 2026-07-28 requests or skills HTTP requests
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-050: `invoke_<agent>` runs the `agents:call-agent` flow
 
@@ -1091,7 +1094,7 @@ Calling `invoke_<agent>` now runs the `agents:call-agent` flow after `tools:call
 // invoke_<agent> runs tools:call-tool, then agents:call-agent (hooks run; gates applied once)
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-051: Channel sources: webhooks are served, completions are delivered
 
@@ -1111,7 +1114,7 @@ Channel `webhook` sources are served as `POST` routes on the HTTP server, guarde
 // webhook: POST route (ipFilter-guarded); completions: delivered to the originating session
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-052: Elicitation on a server-defaulted 2026-07-28 call without the capability
 
@@ -1131,7 +1134,7 @@ An unversioned call that is served as MCP 2026-07-28 only by default (`transport
 // ElicitationNotSupportedError, as for a legacy-protocol call
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-053: Edge isolates answer a failed server build instead of throwing
 
@@ -1151,7 +1154,7 @@ On an edge isolate (`createEdgeMcp()`, `createFetchHandler()` / `@FrontMcp`, ses
 // 500 server_misconfigured or 503 server_unavailable (Retry-After); rebuilds back off from 1 s to 60 s
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-054: Browser builds run a workflow's ready steps one at a time
 
@@ -1171,7 +1174,7 @@ In a browser build without `AsyncContext`, a workflow runs its ready steps one a
 // browser, no AsyncContext: ready steps run one at a time
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-055: skills/load reports tools the caller's surface hides as missing
 
@@ -1191,7 +1194,7 @@ A skill's tool that `availableWhen.surface` doesn't offer the caller is reported
 // listed in missingTools, available: false, no schema
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-056: OpenAPI adapter: includeSecurityInInput as a list sends the listed credentials
 
@@ -1211,7 +1214,7 @@ A skill's tool that `availableWhen.surface` doesn't offer the caller is reported
 // the listed schemes' input values are sent; the others need a credential source
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-057: CodeCall reports the script's own lines, and tool_error has no toolInput
 
@@ -1231,7 +1234,7 @@ A skill's tool that `availableWhen.surface` doesn't offer the caller is reported
 // illegal_access at the script's own line; no toolInput
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-058: 1.14: baseLayout styles inline, and builtInAuthPageHeaders() sends the inline CSP, by default
 
@@ -1256,7 +1259,7 @@ baseLayout(html, { title, inlineStyles: false });
 builtInAuthPageHeaders({ csp: 'cdn' });
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-059: 1.14: MockOAuthServer requires S256 PKCE and honours resource indicators by default
 
@@ -1280,7 +1283,7 @@ new MockOAuthServer(factory, { autoApprove: true, testUser });
 new MockOAuthServer(factory, { autoApprove: true, testUser, pkce: 'lenient', resourceIndicators: false });
 ```
 
-**Codemod available:** yes (`frontmcp upgrade`)
+**Automatic fix:** yes (`frontmcp upgrade`)
 
 ## BC-060: 1.14: better-sqlite3 is an optional peer of @frontmcp/storage-sqlite, and node:sqlite the default
 
@@ -1301,7 +1304,7 @@ npm install @frontmcp/storage-sqlite # no native build; the stores run on node:s
 npm install @frontmcp/storage-sqlite better-sqlite3 # the stores run on better-sqlite3
 ```
 
-**Codemod available:** yes (`frontmcp upgrade`)
+**Automatic fix:** yes (`frontmcp upgrade`)
 
 ## BC-061: 1.14: DirectMcpServer.scope is required on the type
 
@@ -1323,7 +1326,7 @@ const double: DirectMcpServer = { ready, listTools, callTool, /* ... */ dispose,
 server.scope.events?.listSubscriptions();
 ```
 
-**Codemod available:** yes (`frontmcp upgrade`)
+**Automatic fix:** yes (`frontmcp upgrade`)
 
 ## BC-062: 1.14: a stall names the HTTP routes, duties and workers in flight
 
@@ -1345,7 +1348,7 @@ With `observability.stalls` on, a stall names the `@HttpRoute` requests (`http G
 // frontmcp_event_loop_stall_seconds_total{cause="duty",entry="nightly-ingest"} 0.45
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-063: 1.14: runShared() serves the config's HTTP routes and people pages, and its fallback listens
 
@@ -1367,7 +1370,7 @@ const http = { entryPath: '/mcp', routes, auth: { people: 'loopback-token' } };
 FrontMcpInstance.runShared({ ...config, http }, { key }); // MCP at /mcp, routes and people pages served
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-064: 1.14: cancel_job cancels workflow runs, and a shutdown interrupts them
 
@@ -1387,7 +1390,7 @@ await callTool('cancel_job', { runId: workflowRunId }); // JOB_RUN_NOT_CANCELLAB
 await callTool('cancel_job', { runId: workflowRunId }); // { runId, state: 'cancelled' }; no step starts after it
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-065: 1.14: the Express host waits a bounded time for a request, and answers request errors as JSON
 
@@ -1410,7 +1413,7 @@ The listener of the Express host waits at most 60 seconds for the headers of a r
 @FrontMcp({ http: { requestTimeout: 0 } }) // waits for ever, as up to 1.13
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-066: 1.14: agents, CodeCall discovery, skill loads and widget pages honour `enabled`
 
@@ -1432,7 +1435,7 @@ await callTool('codecall:describe', { toolNames: ['pro_report'] }); // its schem
 await callTool('codecall:describe', { toolNames: ['pro_report'] }); // { tools: [], notFound: ['pro_report'] }
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-067: 1.14: every transport carries the resolved principal, which fails closed; a person's token needs sub
 
@@ -1466,7 +1469,7 @@ this.auth.principal.authTime; // undefined
 this.auth.mode; // 'public'
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-068: 1.14: remote mode asks the user to approve a client the operator did not list, and the sign-in pages show where the code goes
 
@@ -1487,7 +1490,7 @@ const trustedClientIds = ['https://app.example.com/oauth/client.json']; // these
 const auth = { mode: 'remote', provider, clientId, cimd: { trustedClientIds } }; // each user approves any other client once
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-069: 1.14: a CodeCall approval covers one call, and a question shows every argument
 
@@ -1507,7 +1510,7 @@ await this.approval.grantSessionApproval(approval.id); // every identical call r
 await this.approval.grantSessionApproval(approval.id, { metadata: { maxCalls: 3 } }); // three calls, then it asks again
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-070: 1.14: CodeCall bounds the runs and kept values each owner stores, under a server secret
 
@@ -1527,7 +1530,7 @@ CodeCallPlugin.init({ runs: { storage: { type: 'redis', redis: { url } } } }); /
 CodeCallPlugin.init({ runs: { storage: { type: 'redis', redis: { url } }, maxRecordsPerOwner: 500 } }); // and MCP_CODECALL_SECRET, the same on every instance
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-071: 1.14: a bearer route refuses anonymous callers unless it opts in
 
@@ -1549,7 +1552,7 @@ An `@HttpRoute({ auth: 'bearer' })` and an `http.routes` entry with `auth: true`
 @HttpRoute({ method: 'GET', path: '/api/status', auth: 'bearer', allowAnonymous: true }) // -> 200, as before
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-072: 1.14: people auth prints its sign-in token only to a terminal, a shared server's process gets no inspector flags, and a question takes only the answer under its id
 
@@ -1571,7 +1574,7 @@ const http = { auth: { people: 'loopback-token' } };
 const http = { auth: { people: { mode: 'loopback-token', startupToken: 'stderr' } } };
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-073: 1.14: people sessions follow redis.keyPrefix, a loopback server holds [::1] too, and the CLI build checks cli.oauth
 
@@ -1591,7 +1594,7 @@ redis: { host: 'redis', keyPrefix: 'staging:' } // people sessions under mcp:peo
 redis: { host: 'redis', keyPrefix: 'staging:' } // people sessions under staging:people:desk:, so sign in once again
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-074: 1.14: user content is sent with a sandbox policy by default, and a listen stream ends with its token
 
@@ -1612,7 +1615,7 @@ http: { userContent: { port: 3001, root: './var/frames' } } // files sent with C
 http: { userContent: { port: 3001, root: './var/frames', csp: false } } // no policy, as up to 1.13
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-075: 1.14: pods sign the messages they relay to each other, and a session ends on every instance
 
@@ -1632,7 +1635,7 @@ The messages on the relay channel of distributed mode (`mcp:ha:notify:{nodeId}`:
 // 1.14: a pod acts only on messages signed under MCP_SESSION_SECRET; set the same secret on every pod
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-076: 1.14: client registrations are bounded, a reused refresh token ends its family, and 1.13 token rows are not read
 
@@ -1652,7 +1655,7 @@ await refresh(oldRefreshToken); // invalid_grant, and the token that replaced it
 await refresh(oldRefreshToken); // invalid_grant, and the token that replaced it is refused too: the client signs in again
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-077: 1.14: detached runs are bounded before their process starts, the memory job store lets go of finished runs, and event hook state carries no signing secrets
 
@@ -1672,7 +1675,7 @@ const run = await callTool('execute_job', { name: 'export', input }); // one mor
 const run = await callTool('execute_job', { name: 'export', input }); // past jobs.detached.maxRuns or maxRunsPerCaller: JOB_RUNNER_BUSY, no process
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-078: 1.14: limits on resource subscriptions, materialized template keys, result handles and grep work
 
@@ -1694,7 +1697,7 @@ await client.subscribeResource(`tables://t${i}/stats`); // INVALID_INPUT past 10
 ResultHandlesPlugin.init({ slidingTtl: true }); // maxStoredBytes 64 MiB and maxLifetimeSeconds a day by default
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-079: 1.14: SQLite files are created owner-only, Remember keys user memory by issuer and subject, and listings follow a Redis client's keyPrefix
 
@@ -1716,7 +1719,7 @@ const store = new SqliteSessionStore({ path: '/var/lib/app/sessions.sqlite' }); 
 await remember.get('api_key', { scope: 'user' }); // remember:v2:user:<issuer>%3A1001:api_key
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-080: 1.14: MCP POSTs need a JSON content type, idle sessions are released and capped, and the fetch handler serves a loopback peer under loopback names
 
@@ -1742,7 +1745,7 @@ Deno.serve(await FrontMcpInstance.createFetchHandler(config)) // a loopback peer
 @FrontMcp({ http: { security: { dnsRebindingProtection: { allowedHosts: ['mcp.example.com'] } } } })
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-081: 1.14: transparent mode requires a token audience by default, and outbound OAuth requests stay on their origin
 
@@ -1762,7 +1765,7 @@ auth: { mode: 'transparent', provider: 'https://idp.example.com' } // a provider
 auth: { mode: 'transparent', provider: 'https://idp.example.com' } // 401 for a token with no aud claim; requireAudience: false serves it
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-082: 1.14: runtime-registered jobs have an owner, input rules see validated arguments, and ipFilter covers /metrics and user content
 
@@ -1782,7 +1785,7 @@ await callTool('update_job', { name: 'nightly', script }, { authContext: otherUs
 await callTool('update_job', { name: 'nightly', script }, { authContext: otherUser }); // JobNotAuthorizedError, as for an unknown job
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-083: 1.14: an empty path parameter is refused, and Skilled OpenAPI refuses host names that don't resolve
 
@@ -1803,7 +1806,7 @@ await callTool('deleteUser', { id: '' }); // adapter tool: INVALID_PATH_PARAMETE
 // Skilled OpenAPI operation: { ok: false, error: "request build failed: Path parameter 'id' … cannot be empty" }
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ## BC-084: 1.14: CachePlugin's memory store keeps at most 10,000 entries and 64 MiB
 
@@ -1825,7 +1828,7 @@ CachePlugin.init({ type: 'memory', maxEntries: 50_000, maxBytes: 256 * 1024 * 10
 CachePlugin.init({ type: 'memory', maxEntries: 0, maxBytes: 0 }); // no limit, as before
 ```
 
-**Codemod available:** no
+**Automatic fix:** no
 
 ---
 
@@ -1857,4 +1860,4 @@ DashboardPlugin.init({ auth: { enabled: true, token: process.env.DASHBOARD_TOKEN
 DashboardPlugin.init({ enabled: true, auth: { enabled: true, token: process.env.DASHBOARD_TOKEN } }); // MCP clients send it as Bearer or x-frontmcp-dashboard-token
 ```
 
-**Codemod available:** no
+**Automatic fix:** no

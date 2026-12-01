@@ -1,30 +1,30 @@
 import type { TypeScript } from './typescript';
 
-export interface CodemodNote {
+export interface AutoFixNote {
   file: string;
   line: number;
   message: string;
 }
 
-export interface CodemodContext {
+export interface AutoFixContext {
   ts: TypeScript;
   sourceFiles: string[];
   manifests: string[];
   read(file: string): string;
   write(file: string, text: string): void;
-  /** Code the codemod recognised but left alone, for a person to look at. */
+  /** Code the automatic fix recognised but left alone, for a person to look at. */
   note(file: string, line: number, message: string): void;
 }
 
-export interface Codemod {
+export interface AutoFix {
   id: string;
-  run(context: CodemodContext): void;
+  run(context: AutoFixContext): void;
 }
 
-export interface CodemodReport {
+export interface AutoFixReport {
   id: string;
   changedFiles: string[];
-  notes: CodemodNote[];
+  notes: AutoFixNote[];
 }
 
 export interface FileStore {
@@ -32,17 +32,17 @@ export interface FileStore {
   write(file: string, text: string): void;
 }
 
-export interface CodemodProject {
+export interface AutoFixProject {
   ts: TypeScript;
   sourceFiles: string[];
   manifests: string[];
   files: FileStore;
 }
 
-export function runCodemod(codemod: Codemod, project: CodemodProject): CodemodReport {
+export function runAutoFix(autoFix: AutoFix, project: AutoFixProject): AutoFixReport {
   const changedFiles = new Set<string>();
-  const notes: CodemodNote[] = [];
-  codemod.run({
+  const notes: AutoFixNote[] = [];
+  autoFix.run({
     ts: project.ts,
     sourceFiles: project.sourceFiles,
     manifests: project.manifests,
@@ -54,5 +54,5 @@ export function runCodemod(codemod: Codemod, project: CodemodProject): CodemodRe
     },
     note: (file, line, message) => notes.push({ file, line, message }),
   });
-  return { id: codemod.id, changedFiles: [...changedFiles].sort(), notes };
+  return { id: autoFix.id, changedFiles: [...changedFiles].sort(), notes };
 }

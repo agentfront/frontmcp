@@ -1,6 +1,6 @@
 import type { NewExpression } from 'typescript';
 
-import type { Codemod, CodemodContext } from './codemod';
+import type { AutoFix, AutoFixContext } from './auto-fix';
 import {
   appendToLiteral,
   applyEdits,
@@ -25,9 +25,9 @@ const UNRECOGNISED_OPTIONS =
  * BC-059: `MockOAuthServer` requires S256 PKCE and honours resource indicators by default.
  * Each `new MockOAuthServer(...)` that sets neither option keeps the 1.13 behaviour its tests were written for.
  */
-export const mockOAuthServerLenient: Codemod = {
+export const mockOAuthServerLenient: AutoFix = {
   id: 'mock-oauth-server-lenient',
-  run(context: CodemodContext): void {
+  run(context: AutoFixContext): void {
     for (const file of context.sourceFiles) {
       const text = context.read(file);
       if (!text.includes('MockOAuthServer')) continue;
@@ -47,7 +47,7 @@ export const mockOAuthServerLenient: Codemod = {
 };
 
 function keepLenientDefaults(
-  context: CodemodContext,
+  context: AutoFixContext,
   parsed: ParsedSource,
   file: string,
   construction: NewExpression,

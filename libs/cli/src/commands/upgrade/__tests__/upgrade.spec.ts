@@ -84,7 +84,7 @@ describe('frontmcp upgrade', () => {
       `${path.join('packages', 'tools', 'package.json')} @frontmcp/sdk ~1.14.0`,
     ]);
     expect(
-      result.codemods.map((applied) => [
+      result.autoFixes.map((applied) => [
         applied.entry.id,
         applied.changedFiles.map((file) => path.relative(root, file)),
       ]),
@@ -101,12 +101,13 @@ describe('frontmcp upgrade', () => {
     const output = lines.join('\n');
     expect(output).toContain('FrontMCP 1.13.2 -> 1.14.0 (yarn)  dry run: nothing is changed');
     expect(output).toContain('BC-061 direct-mcp-server-scope: 1 file');
-    expect(output).toContain('Read by hand (24)');
+    expect(output).toContain('Would apply 3 automatic fixes:');
+    expect(output).toContain('24 changes to read by hand:');
     expect(output).toContain('BREAKING_CHANGES.v1.md#bc-058-114-baselayout-styles-inline');
     expect(output).toContain('Would write 4 files and run `yarn install`.');
   });
 
-  it('writes the bumps and codemods, then installs with the project package manager', async () => {
+  it('writes the bumps and automatic fixes, then installs with the project package manager', async () => {
     const { value, install } = services();
 
     await runUpgrade({ cwd: root, to: '1.14.0' }, value);

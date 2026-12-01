@@ -14,8 +14,8 @@ export interface BreakingChangeEntry {
   old: string;
   new: string;
   migration: string;
-  /** The id of the codemod `frontmcp upgrade` applies for it, when there is one. */
-  codemod?: string;
+  /** The id of the automatic fix `frontmcp upgrade` applies for it, when there is one. */
+  autoFix?: string;
 }
 
 export const CATALOG_FILE = 'breaking-changes.v1.json';

@@ -1,0 +1,15 @@
+import type { AutoFix } from './auto-fix';
+import { betterSqlite3Dependency } from './better-sqlite3-dependency';
+import { directMcpServerScope } from './direct-mcp-server-scope';
+import { mockOAuthServerLenient } from './mock-oauth-server-lenient';
+
+/** Every automatic fix `frontmcp upgrade` can apply; a breaking-change entry names one by its id. */
+export const AUTO_FIXES: readonly AutoFix[] = [mockOAuthServerLenient, betterSqlite3Dependency, directMcpServerScope];
+
+export function findAutoFix(id: string): AutoFix | undefined {
+  return AUTO_FIXES.find((autoFix) => autoFix.id === id);
+}
+
+export { runAutoFix } from './auto-fix';
+export type { AutoFix, AutoFixNote, AutoFixReport, FileStore } from './auto-fix';
+export { loadTypeScript } from './typescript';

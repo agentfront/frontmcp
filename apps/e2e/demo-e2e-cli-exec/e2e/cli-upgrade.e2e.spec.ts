@@ -33,7 +33,7 @@ describe('frontmcp upgrade --dry-run (issue #1577)', () => {
     fs.rmSync(projectDir, { recursive: true, force: true });
   });
 
-  it('prints the bumps, the codemod changes and the entries to read, and writes nothing', () => {
+  it('prints the bumps, the automatic fixes and the changes to read by hand, and writes nothing', () => {
     const { stdout, stderr, exitCode } = runFrontmcpCli(
       ['upgrade', '--dry-run', '--to', '1.14.0'],
       { NO_COLOR: '1' },

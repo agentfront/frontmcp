@@ -7,7 +7,7 @@ function manifest(dependencies: Record<string, string>): string {
   return JSON.stringify({ name: 'app', dependencies }, null, 2) + '\n';
 }
 
-describe('better-sqlite3-dependency codemod (BC-060)', () => {
+describe('better-sqlite3-dependency automatic fix (BC-060)', () => {
   it('adds better-sqlite3 to a package whose code imports it', () => {
     const { files, report } = runOnFiles(betterSqlite3Dependency, {
       [MANIFEST]: manifest({ '@frontmcp/storage-sqlite': '^1.13.2' }),

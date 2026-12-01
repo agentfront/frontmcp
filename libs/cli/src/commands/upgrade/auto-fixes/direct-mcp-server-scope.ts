@@ -1,6 +1,6 @@
 import type { ClassLikeDeclaration, Identifier, Node, ObjectLiteralExpression } from 'typescript';
 
-import type { Codemod, CodemodContext } from './codemod';
+import type { AutoFix, AutoFixContext } from './auto-fix';
 import {
   appendToLiteral,
   applyEdits,
@@ -22,9 +22,9 @@ const MODULES = ['@frontmcp/sdk', '@frontmcp/react'];
  * BC-061: `DirectMcpServer.scope` is required. An object literal typed `DirectMcpServer`
  * (a test double) gets the stub the entry suggests; a class implementing it is reported.
  */
-export const directMcpServerScope: Codemod = {
+export const directMcpServerScope: AutoFix = {
   id: 'direct-mcp-server-scope',
-  run(context: CodemodContext): void {
+  run(context: AutoFixContext): void {
     for (const file of context.sourceFiles) {
       if (!TYPESCRIPT_FILE_PATTERN.test(file)) continue;
       const text = context.read(file);
@@ -43,7 +43,7 @@ export const directMcpServerScope: Codemod = {
 };
 
 function fixReference(
-  context: CodemodContext,
+  context: AutoFixContext,
   parsed: ParsedSource,
   file: string,
   binding: Identifier,

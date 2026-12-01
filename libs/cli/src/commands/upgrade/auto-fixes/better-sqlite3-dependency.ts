@@ -3,7 +3,7 @@ import * as path from 'path';
 import type { CallExpression, Node, SourceFile } from 'typescript';
 
 import { DEPENDENCY_FIELDS, readManifest, stringifyManifest } from '../project';
-import type { Codemod, CodemodContext } from './codemod';
+import type { AutoFix, AutoFixContext } from './auto-fix';
 import { parseSource, type TypeScript } from './typescript';
 
 const STORAGE_PACKAGE = '@frontmcp/storage-sqlite';
@@ -15,9 +15,9 @@ const DRIVER_RANGE = '^12.6.2';
  * BC-060: `better-sqlite3` is an optional peer of `@frontmcp/storage-sqlite`. A package whose
  * own code imports `better-sqlite3` without depending on it gets it added to its `dependencies`.
  */
-export const betterSqlite3Dependency: Codemod = {
+export const betterSqlite3Dependency: AutoFix = {
   id: 'better-sqlite3-dependency',
-  run(context: CodemodContext): void {
+  run(context: AutoFixContext): void {
     const manifestDirs = context.manifests.map((manifest) => path.dirname(manifest));
     const importingDirs = new Set(
       context.sourceFiles
@@ -37,7 +37,7 @@ export const betterSqlite3Dependency: Codemod = {
   },
 };
 
-function importsDriverAtRuntime(context: CodemodContext, file: string): boolean {
+function importsDriverAtRuntime(context: AutoFixContext, file: string): boolean {
   const text = context.read(file);
   if (!text.includes(DRIVER_PACKAGE)) return false;
   const { sourceFile } = parseSource(context.ts, file, text);
