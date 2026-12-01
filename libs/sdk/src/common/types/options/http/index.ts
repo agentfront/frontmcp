@@ -16,6 +16,8 @@ export type {
   HttpAuthOptions,
   UserContentOptions,
   UserContentCspOptions,
+  LandingPageOptions,
+  LandingPageInfo,
 } from './interfaces';
 export { defaultHttpPort, httpOptionsSchema } from './schema';
 export type { HttpOptions, HttpOptionsInput } from './schema';

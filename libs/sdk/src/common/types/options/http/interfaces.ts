@@ -296,6 +296,21 @@ export interface HttpOptionsInterface {
   forwardHeaders?: string[];
 
   /**
+   * A small HTML page served when a browser opens the MCP URL: a `GET` on the MCP path whose `Accept` names
+   * `text/html` and not `text/event-stream`. It shows the server's name, version and description, the tools an
+   * anonymous caller may list, how to add the server to Claude Code, Cursor, VS Code and ChatGPT, and, when the
+   * server has auth, that signing in happens in the client. An MCP client's requests are answered as before.
+   *
+   * The page runs no scripts: it is sent with `Content-Security-Policy: default-src 'none'` and a hash for its one
+   * style sheet, and every value from the server's metadata is escaped. `render` replaces the page.
+   *
+   * Off in 1.x, where a browser `GET` on the MCP path gets an error; on by default in 2.0, where `false` turns it off.
+   *
+   * @default false
+   */
+  landingPage?: boolean | LandingPageOptions;
+
+  /**
    * A second listener that serves static user content from its own origin, apart from the MCP
    * and API routes, which it never answers. It starts and stops with the server. Only a Node HTTP
    * server opens it: serverless, fetch (Workers) and stdio servers ignore it with a startup warning.
@@ -304,6 +319,35 @@ export interface HttpOptionsInterface {
    * See {@link UserContentOptions}.
    */
   userContent?: UserContentOptions;
+}
+
+/** The landing page; see {@link HttpOptionsInterface.landingPage}. */
+export interface LandingPageOptions {
+  /**
+   * Builds the page in place of the built-in one. A string is sent as HTML with the same headers, with a policy that
+   * allows inline styles and `https:` images but no scripts; a `Response` is sent as it is. Escape what you take
+   * from `info`: names and descriptions come from the server's code and its tools.
+   */
+  render?: (info: LandingPageInfo) => string | Response | Promise<string | Response>;
+}
+
+/** What the landing page shows, from the server card's fields and the tools an anonymous caller may list. */
+export interface LandingPageInfo {
+  /** The server's name: the registry name when `registry.name` is set, else `info.name`. */
+  name: string;
+  title?: string;
+  version: string;
+  /** `registry.description`. */
+  description?: string;
+  websiteUrl?: string;
+  /** The MCP endpoint's URL, as the server card names it. */
+  url: string;
+  /** The name the install snippets give the server: `info.name` with only letters, digits, `-` and `_`. */
+  installName: string;
+  /** Whether the server has auth; a client then signs in when it connects. */
+  hasAuth: boolean;
+  /** The tools `tools/list` gives an anonymous caller, so none when the server needs sign-in to list. */
+  tools: Array<{ name: string; title?: string; description?: string }>;
 }
 
 /** The user-content listener; see {@link HttpOptionsInterface.userContent}. */
