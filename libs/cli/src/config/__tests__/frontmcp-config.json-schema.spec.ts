@@ -37,6 +37,7 @@ describe('libs/cli/frontmcp.schema.json', () => {
     expect(Object.keys(committed.properties ?? {}).sort()).toEqual([
       '$schema',
       'build',
+      'check',
       'cli',
       'clients',
       'deployments',

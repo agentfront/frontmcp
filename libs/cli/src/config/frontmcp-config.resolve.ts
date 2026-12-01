@@ -43,7 +43,8 @@ export type ResolveMode =
   | 'pm:start'
   | 'pm:socket'
   | 'skills'
-  | 'registry';
+  | 'registry'
+  | 'check';
 
 export interface ResolveConfigOptions {
   /** Working directory the command was invoked from. */
@@ -99,6 +100,7 @@ function modeToEnvKey(mode: ResolveMode): 'dev' | 'test' | 'ship' | undefined {
     case 'build:cli':
     case 'skills':
     case 'registry':
+    case 'check':
       return undefined;
   }
 }

@@ -64,6 +64,7 @@ Requires Node.js 24 or later. To add FrontMCP to a project you already have, see
 | `frontmcp build`                   | Build every deployment in `frontmcp.config`, or the `node` target without a config                           |
 | `frontmcp build --target <target>` | Build one target: `node`, `cli`, `sdk`, `browser`, `vercel`, `lambda`, `cloudflare`, `distributed` or `mcpb` |
 | `frontmcp test [patterns...]`      | Run E2E tests with an injected Jest configuration                                                            |
+| `frontmcp check`                   | Run publishing checks on the server; exits 1 on a failure (`--fail-on warning`, `--json` for CI)             |
 | `frontmcp inspector`               | Launch the MCP Inspector                                                                                     |
 
 `frontmcp upgrade` moves every `@frontmcp/*` package and `frontmcp` in the project's `package.json` files (workspaces

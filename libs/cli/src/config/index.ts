@@ -10,6 +10,7 @@ export {
 export { frontmcpConfigSchema } from './frontmcp-config.schema';
 export type { FrontMcpConfigParsed } from './frontmcp-config.schema';
 export type {
+  CheckCliConfig,
   ClientConnection,
   ClientsConfig,
   EnvOverlays,

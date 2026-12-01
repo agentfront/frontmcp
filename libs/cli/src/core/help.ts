@@ -22,7 +22,7 @@ function getArgs(cmd: Command): CommanderArgument[] {
  */
 const GROUPS: [label: string, commands: string[]][] = [
   ['Getting Started', ['create', 'init', 'doctor', 'upgrade']],
-  ['Development', ['dev', 'build', 'test', 'inspector', 'inbox']],
+  ['Development', ['dev', 'build', 'test', 'check', 'inspector', 'inbox']],
   ['Process Manager', ['start', 'stop', 'restart', 'status', 'list', 'logs', 'socket', 'service']],
   ['Package Manager', ['install', 'uninstall', 'configure']],
 ];

@@ -555,6 +555,18 @@ export interface RegistryCliConfig {
 }
 
 // ============================================
+// Publishing checks
+// ============================================
+
+/** `frontmcp check` defaults; `--fail-on` overrides `failOn`. */
+export interface CheckCliConfig {
+  /** Ids of the checks to skip, such as `'tool-annotations'`. */
+  disable?: string[];
+  /** Lowest severity that fails the run. @default 'error' */
+  failOn?: 'error' | 'warning';
+}
+
+// ============================================
 // Top-level config
 // ============================================
 
@@ -591,4 +603,6 @@ export interface FrontMcpConfig {
   skills?: SkillsCliConfig;
   /** `frontmcp registry publish` defaults. */
   registry?: RegistryCliConfig;
+  /** `frontmcp check` defaults. */
+  check?: CheckCliConfig;
 }
