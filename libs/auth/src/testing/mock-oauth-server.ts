@@ -1219,7 +1219,7 @@ export class MockOAuthServer {
   private checkTargets(targets: string[]): string | undefined {
     const allowed = this.options.resourceIndicators;
     const refused = Array.isArray(allowed) ? targets.find((target) => !allowed.includes(target)) : undefined;
-    return refused ? `${refused} is not a resource this server issues tokens for` : undefined;
+    return refused !== undefined ? `${refused} is not a resource this server issues tokens for` : undefined;
   }
 
   /**
@@ -1231,7 +1231,7 @@ export class MockOAuthServer {
     const requested = this.requestedTargets(params);
     if (requested.length === 0) return kept;
     const outside = granted.length > 0 ? requested.find((target) => !granted.includes(target)) : undefined;
-    if (outside) return `${outside} was not granted by the authorization`;
+    if (outside !== undefined) return `${outside} was not granted by the authorization`;
     return this.checkTargets(requested) ?? requested;
   }
 

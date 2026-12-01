@@ -5,10 +5,14 @@ import { ContainerProviderScopeError } from '../errors';
 import type { ContainerHandle } from './container-handle';
 import { normalizeProvider } from './provider.utils';
 
+/** Where a borrowed instance goes in a provider list, before the instances are put in the container's build order. */
+const BORROWED_SLOT = Symbol('borrowed-slot');
+
 /**
  * `list`, with each provider whose token the container built replaced by the container's instance; with `addOthers`,
- * the container's other instances are added after them, so a server sees every provider of its container. A provider
- * `list` declares per request (CONTEXT-scoped) whose token the container built as one instance is refused.
+ * the container's other instances are added after them, so a server sees every provider of its container. The borrowed
+ * instances take their places in the container's build order, so each is readied after those it depends on. A
+ * provider `list` declares per request (CONTEXT-scoped) whose token the container built as one instance is refused.
  */
 export function borrowProviders(
   list: readonly ProviderType[],
@@ -16,26 +20,34 @@ export function borrowProviders(
   addOthers: boolean,
 ): ProviderType[] {
   if (!built || built.size === 0) return [...list];
-  const borrowed = (token: Token, name: string): ProviderType => ({
-    name,
-    provide: token,
-    scope: ProviderScope.GLOBAL,
-    useValue: built.get(token),
-  });
-  const listed = new Set<Token>();
-  const providers = list.map((item) => {
+  const borrowedNames = new Map<Token, string>();
+  const slotTokens: Token[] = [];
+  const providers: Array<ProviderType | typeof BORROWED_SLOT> = list.map((item) => {
     const { provide, metadata } = normalizeProvider(item);
-    listed.add(provide);
     if (!built.has(provide)) return item;
     const scope = metadata?.scope ?? ProviderScope.GLOBAL;
     if (scope !== ProviderScope.GLOBAL) throw new ContainerProviderScopeError(tokenName(provide), scope);
-    return borrowed(provide, metadata?.name ?? tokenName(provide));
+    borrowedNames.set(provide, metadata?.name ?? tokenName(provide));
+    slotTokens.push(provide);
+    return BORROWED_SLOT;
   });
-  if (!addOthers) return providers;
-  for (const token of built.keys()) {
-    if (!listed.has(token)) providers.push(borrowed(token, tokenName(token)));
+  if (addOthers) {
+    for (const token of built.keys()) {
+      if (borrowedNames.has(token)) continue;
+      borrowedNames.set(token, tokenName(token));
+      slotTokens.push(token);
+      providers.push(BORROWED_SLOT);
+    }
   }
-  return providers;
+  const buildIndex = new Map([...built.keys()].map((token, index) => [token, index]));
+  slotTokens.sort((first, second) => (buildIndex.get(first) ?? 0) - (buildIndex.get(second) ?? 0));
+  let nextSlot = 0;
+  return providers.map((item) => {
+    if (item !== BORROWED_SLOT) return item;
+    const token = slotTokens[nextSlot++];
+    const name = borrowedNames.get(token) ?? tokenName(token);
+    return { name, provide: token, scope: ProviderScope.GLOBAL, useValue: built.get(token) };
+  });
 }
 
 /**

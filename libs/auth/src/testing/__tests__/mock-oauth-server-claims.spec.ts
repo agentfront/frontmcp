@@ -147,6 +147,17 @@ describe('MockOAuthServer tokens: auth_time, resource indicators and several use
       expect(refreshOutside).toMatchObject({ status: 400, body: { error: 'invalid_target' } });
     });
 
+    it('refuses an empty resource the authorization did not grant, or the list does not hold', async () => {
+      await start({ testUser: { sub: 'u' }, resourceIndicators: [NOTES] });
+
+      const notGranted = await signIn({ resource: NOTES }, { resource: '' });
+      const notListed = await authorize({ resource: '' });
+
+      expect(notGranted).toMatchObject({ status: 400, body: { error: 'invalid_target' } });
+      expect(notListed.get('error')).toBe('invalid_target');
+      expect(notListed.get('code')).toBeNull();
+    });
+
     it('keeps across a refresh the audience the code exchange chose', async () => {
       await start({ testUser: { sub: 'u' }, resourceIndicators: true });
 

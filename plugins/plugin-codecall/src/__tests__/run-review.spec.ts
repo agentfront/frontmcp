@@ -145,6 +145,19 @@ describe('refusalsEndedWith', () => {
     ).toEqual([3]);
   });
 
+  it('names none of several refusals that share the error message, as it does not tell which one the run ended with', () => {
+    const sameText = [
+      record({ phase: 'call', toolName: 'orders.void', callIndex: 1, decision: 'denied', reason: 'no' }),
+      record({ phase: 'call', toolName: 'orders.void', callIndex: 4, decision: 'denied', reason: 'no' }),
+    ];
+    const thrown = { name: 'ReviewError', message: 'Review denied the call to orders.void: no' };
+    const listed = '1 of 2 parallel operations failed:\nReview denied the call to orders.void: no';
+
+    expect(refusalsEndedWith(sameText, thrown)).toEqual([]);
+    expect(refusalsEndedWith(sameText, { name: 'Error', message: listed })).toEqual([]);
+    expect(reviewOutcomeOf(sameText, thrown)).toEqual({ status: 'denied', reason: 'no' });
+  });
+
   it('names none for a ReviewError whose message is no refusal of the run, or any other error', () => {
     expect(refusalsEndedWith(refusals, { name: 'ReviewError', message: 'Review denied the call to x: no' })).toEqual(
       [],

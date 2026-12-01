@@ -126,6 +126,16 @@ export function principalKindOf(
   return detected.kind !== 'anonymous' ? detected.kind : detectPrincipal({ ...claims, sub: subject }).kind;
 }
 
+/**
+ * The server's authorization claims merged with the user's, the user's winning on conflict, so IdP-provided user
+ * properties (sub, name, email) take precedence over server-side authorization claims when keys collide.
+ */
+function mergedClaimsOf(authInfo: Partial<AuthInfoLike>, user: object): Record<string, unknown> {
+  const authorization = authInfo?.extra?.['authorization'] as Record<string, unknown> | undefined;
+  const authorizationClaims = (authorization?.['claims'] as Record<string, unknown>) ?? {};
+  return { ...authorizationClaims, ...user };
+}
+
 /** The `env.*` of an evaluation context: the runtime's environment variables, read when a rule names one. */
 const runtimeEnv: Record<string, unknown> = new Proxy(
   {},
@@ -171,14 +181,15 @@ export class AuthoritiesContextBuilder {
     // If a custom claimsResolver is provided, use it directly
     if (this.claimsResolver) {
       const resolved = this.claimsResolver(authInfo);
-      const sub = signedInSubject(resolveAuthUser(authInfo).sub);
+      const user = resolveAuthUser(authInfo);
+      const sub = signedInSubject(user.sub);
       return {
         user: {
           sub,
           roles: resolved.roles,
           permissions: resolved.permissions,
           claims: resolved.claims,
-          principal: principalKindOf(authInfo, resolveAuthUser(authInfo), sub),
+          principal: principalKindOf(authInfo, mergedClaimsOf(authInfo, user), sub),
         },
         input,
         env,
@@ -189,14 +200,7 @@ export class AuthoritiesContextBuilder {
     // Extract raw claims from various sources
     const user = resolveAuthUser(authInfo);
     const authorization = authInfo?.extra?.['authorization'] as Record<string, unknown> | undefined;
-    const authorizationClaims = (authorization?.['claims'] as Record<string, unknown>) ?? {};
-    // Merge precedence: user fields override authorizationClaims on conflict.
-    // This ensures IdP-provided user properties (sub, name, email) take precedence
-    // over server-side authorization claims when keys collide.
-    const rawClaims: Record<string, unknown> = {
-      ...authorizationClaims,
-      ...user,
-    };
+    const rawClaims = mergedClaimsOf(authInfo, user);
 
     // Resolve roles via claimsMapping or fallback
     let roles: string[];
