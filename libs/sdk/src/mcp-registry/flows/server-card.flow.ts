@@ -8,7 +8,6 @@ import {
   enforceIpFilter,
   Flow,
   FlowBase,
-  getRequestBaseUrl,
   HttpEmptySchema,
   httpInputSchema,
   HttpJsonSchema,
@@ -22,10 +21,9 @@ import {
   type ServerRequest,
 } from '../../common';
 import { FRONTMCP_SUPPORTED_PROTOCOL_VERSIONS } from '../../transport/mcp-20260728/protocol-20260728.constants';
-import { mcpEndpointPath, SERVER_CARD_MEDIA_TYPE, serverCardPath } from '../mcp-registry.utils';
+import { isHttpsUrl, SERVER_CARD_MEDIA_TYPE, serverCardFields, serverCardPath } from '../mcp-registry.utils';
 
 const SERVER_CARD_SCHEMA_URL = 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json';
-const MAX_TITLE_LENGTH = 100;
 const MAX_ICON_SRC_LENGTH = 255;
 
 const SERVER_CARD_CORS_HEADERS = {
@@ -34,8 +32,6 @@ const SERVER_CARD_CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'Content-Type, If-None-Match',
   'Access-Control-Expose-Headers': 'ETag',
 };
-
-const isHttpsUrl = (url: string): boolean => url.startsWith('https://');
 
 function ifNoneMatchIncludes(ifNoneMatch: string | undefined, etag: string): boolean {
   const candidates = (ifNoneMatch ?? '').split(',').map((candidate) => candidate.trim().replace(/^W\//, ''));
@@ -107,16 +103,16 @@ export default class ServerCardFlow extends FlowBase<typeof name> {
       this.respond(httpRespond.notFound());
       return;
     }
+    const { title, websiteUrl, endpointUrl } = serverCardFields(this.scope, this.rawInput.request);
     const icons = (info.icons ?? []).filter((icon) => isHttpsUrl(icon.src) && icon.src.length <= MAX_ICON_SRC_LENGTH);
-    const endpointUrl = getRequestBaseUrl(this.rawInput.request, mcpEndpointPath(this.scope) || '/');
     this.state.set({
       card: {
         $schema: SERVER_CARD_SCHEMA_URL,
         name: registry.name,
         version: info.version,
         description: registry.description,
-        ...(info.title && info.title.length <= MAX_TITLE_LENGTH ? { title: info.title } : {}),
-        ...(info.websiteUrl && isHttpsUrl(info.websiteUrl) ? { websiteUrl: info.websiteUrl } : {}),
+        ...(title ? { title } : {}),
+        ...(websiteUrl ? { websiteUrl } : {}),
         ...(icons.length > 0 ? { icons } : {}),
         ...(registry.repository ? { repository: registry.repository } : {}),
         remotes: [
