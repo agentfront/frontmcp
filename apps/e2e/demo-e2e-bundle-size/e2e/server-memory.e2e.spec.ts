@@ -109,30 +109,36 @@ async function startAndCall(execArgv: string[] = []): Promise<ChildProcess> {
       stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
     },
   );
-  const deadline = Date.now() + 30_000;
-  while (!(await accepts(port))) {
-    if (Date.now() > deadline) throw new Error('the server never listened');
-    await new Promise((resolveWait) => setTimeout(resolveWait, 20));
-  }
+  try {
+    const deadline = Date.now() + 30_000;
+    while (!(await accepts(port))) {
+      if (Date.now() > deadline) throw new Error('the server never listened');
+      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    }
 
-  const initialize = await post(port, {
-    jsonrpc: '2.0',
-    id: 1,
-    method: 'initialize',
-    params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'memory', version: '1' } },
-  });
-  const sessionId = initialize.headers.get('mcp-session-id');
-  await initialize.text();
-  await (await post(port, { jsonrpc: '2.0', method: 'notifications/initialized' }, sessionId)).text();
-  const call = await post(
-    port,
-    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'add', arguments: { a: 2, b: 3 } } },
-    sessionId,
-  );
-  const reply = await jsonRpcReply(call);
-  expect(reply).toMatchObject({ id: 2, result: { content: [{ type: 'text', text: '5' }] } });
-  expect((reply.result as { isError?: boolean }).isError).not.toBe(true);
-  return server;
+    const initialize = await post(port, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'memory', version: '1' } },
+    });
+    const sessionId = initialize.headers.get('mcp-session-id');
+    await initialize.text();
+    await (await post(port, { jsonrpc: '2.0', method: 'notifications/initialized' }, sessionId)).text();
+    const call = await post(
+      port,
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'add', arguments: { a: 2, b: 3 } } },
+      sessionId,
+    );
+    const reply = await jsonRpcReply(call);
+    expect(reply).toMatchObject({ id: 2, result: { content: [{ type: 'text', text: '5' }] } });
+    expect((reply.result as { isError?: boolean }).isError).not.toBe(true);
+    return server;
+  } catch (error) {
+    // The caller gets no child to stop when the first call fails
+    server.kill('SIGKILL');
+    throw error;
+  }
 }
 
 describe('a one-tool server after its first tools/call', () => {
