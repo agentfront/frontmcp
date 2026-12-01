@@ -129,6 +129,19 @@ describe('FrontMcpServerInstance hosts', () => {
     warn.mockRestore();
   });
 
+  it("createRequestListener()'s close() shuts the server down once, running its providers' onShutdown()", async () => {
+    const onShutdown = jest.fn();
+    const listener = await FrontMcpInstance.createRequestListener({
+      info: { name: 'closing', version: '1.0.0' },
+      apps: [EmptyApp],
+      providers: [{ provide: Symbol('ShutdownProbe'), useValue: { onShutdown } }],
+    });
+
+    await Promise.all([listener.close(), listener.close()]);
+
+    expect(onShutdown).toHaveBeenCalledTimes(1);
+  });
+
   it('createRequestListener() shuts the server down when its host has no request listener', async () => {
     const shutdown = jest.spyOn(FrontMcpInstance.prototype, 'shutdown');
     const host = {

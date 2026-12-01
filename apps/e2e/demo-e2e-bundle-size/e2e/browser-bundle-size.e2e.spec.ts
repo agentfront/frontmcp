@@ -54,10 +54,11 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // flow middleware writes its response after its own error handling. Then +699 and +698: the future option, the
   // server's notices, getRequestListener() and FrontMcpInstance.createRequestListener() (#1539). Then +115 and +115:
   // createRequestListener() shuts its server down when the host has no request listener. Then +710 and +709: web-
-  // standard http.routes, fetch: (request) => Response, and the Response writer they share with the Node renderer (#1583)
+  // standard http.routes, fetch: (request) => Response, and the Response writer they share with the Node renderer (#1583).
+  // Then +52 and +52: close() on the createRequestListener() listener (#1573)
   // Then +257 and +257: the auth.clientCredentials option and the dcr.clients fields it reads (#1574), checked on the server only
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_368_957 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_376_192 },
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_369_009 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_376_244 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

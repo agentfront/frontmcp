@@ -83,6 +83,9 @@ export const E2E_PORT_RANGES = {
   // Answer shaping E2E tests (50500-50509)
   'demo-e2e-answer-shaping': { start: 50500, size: 10 },
 
+  // NestJS host E2E tests (50510-50519)
+  'demo-e2e-nestjs': { start: 50510, size: 10 },
+
   // MCP Events E2E tests (50530-50539)
   'demo-e2e-events': { start: 50530, size: 10 },
 

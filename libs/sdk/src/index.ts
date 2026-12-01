@@ -20,7 +20,7 @@ import { FlowHooksOf } from './common';
 })();
 
 export { FrontMcpInstance, FrontMcpConfig } from './front-mcp';
-export type { ConfigOrServerClass } from './front-mcp';
+export type { ConfigOrServerClass, FrontMcpRequestListener } from './front-mcp';
 export type {
   SharedServerKeyFunction,
   SharedServerKeyReread,

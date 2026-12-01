@@ -1,0 +1,56 @@
+{
+  "name": "@frontmcp/nestjs",
+  "version": "1.14.0",
+  "description": "Run a FrontMCP server inside a NestJS application, on the Express or the Fastify platform",
+  "author": "AgentFront <info@agentfront.dev>",
+  "homepage": "https://frontmcp.dev",
+  "license": "Apache-2.0",
+  "keywords": [
+    "frontmcp",
+    "mcp",
+    "model-context-protocol",
+    "nestjs",
+    "nest",
+    "agentfront"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agentfront/frontmcp.git",
+    "directory": "libs/nestjs"
+  },
+  "bugs": {
+    "url": "https://github.com/agentfront/frontmcp/issues"
+  },
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "module": "./dist/esm/index.mjs",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "development": "./src/index.ts",
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/esm/index.mjs"
+      }
+    },
+    "./esm": null
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "peerDependencies": {
+    "@frontmcp/sdk": "1.14.0",
+    "@nestjs/common": "^11.0.0 || ^12.0.0",
+    "@nestjs/core": "^11.0.0 || ^12.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.0.0"
+  }
+}
