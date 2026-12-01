@@ -1,8 +1,8 @@
-// Loads the SDK's CommonJS build with esbuild's module-init helper wrapped, so the source modules it initializes are
-// recorded, then prints, as JSON, the ones initialized by loading it and by each step after:
+// Loads the SDK's CommonJS build, index.js and the chunks it requires, with esbuild's module-init helper wrapped, so the
+// source modules it initializes are recorded, then prints, as JSON, the ones initialized by loading it and by each step after:
 // node initialized-modules.cjs <dist/index.js> [read:<export>,...] [fetch:<METHOD> <path>]...
 const Module = require('node:module');
-const { readFileSync, realpathSync } = require('node:fs');
+const { realpathSync } = require('node:fs');
 const path = require('node:path');
 
 const ESM_INIT_HELPER =
@@ -12,17 +12,16 @@ const RECORD_INITS =
 
 const [entryArg, ...steps] = process.argv.slice(2);
 const entry = realpathSync(path.resolve(entryArg));
-const code = readFileSync(entry, 'utf8');
-if (!code.includes(ESM_INIT_HELPER)) throw new Error(`esbuild's __esm helper not found in ${entry}`);
+const chunksDir = path.join(path.dirname(entry), 'chunks') + path.sep;
 
 const initialized = (globalThis.__sdkInitialized = new Set());
-const sdkModule = new Module(entry, module);
-sdkModule.filename = entry;
-sdkModule.paths = Module._nodeModulePaths(path.dirname(entry));
-require.cache[entry] = sdkModule;
-sdkModule._compile(code.replace(ESM_INIT_HELPER, ESM_INIT_HELPER + RECORD_INITS), entry);
-sdkModule.loaded = true;
-const sdk = sdkModule.exports;
+const compile = Module.prototype._compile;
+Module.prototype._compile = function compileRecordingInits(code, filename) {
+  if (filename !== entry && !filename.startsWith(chunksDir)) return compile.call(this, code, filename);
+  if (!code.includes(ESM_INIT_HELPER)) throw new Error(`esbuild's __esm helper not found in ${filename}`);
+  return compile.call(this, code.replace(ESM_INIT_HELPER, ESM_INIT_HELPER + RECORD_INITS), filename);
+};
+const sdk = require(entry);
 
 let seen = new Set();
 function initializedSince() {
