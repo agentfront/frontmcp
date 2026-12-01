@@ -148,4 +148,23 @@ describe('httpOptionsSchema', () => {
       expect(() => httpOptionsSchema.parse({ routes: [{ method: 'GET', path: '/web', ...route }] })).toThrow();
     });
   });
+
+  describe('landingPage (#1579)', () => {
+    const render = () => '<p>page</p>';
+
+    it('is off when omitted, and takes true, false or a render function', () => {
+      const values = [undefined, true, false, { render }].map(
+        (landingPage) => httpOptionsSchema.parse(landingPage === undefined ? {} : { landingPage }).landingPage,
+      );
+
+      expect(values).toEqual([undefined, true, false, { render }]);
+    });
+
+    it.each([
+      ['a render that is not a function', { render: '<p>page</p>' }],
+      ['an unknown option', { title: 'Page' }],
+    ])('refuses %s', (_name, landingPage) => {
+      expect(() => httpOptionsSchema.parse({ landingPage })).toThrow();
+    });
+  });
 });
