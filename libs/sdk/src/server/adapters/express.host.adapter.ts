@@ -1,10 +1,10 @@
 // server/adapters/express.host.adapter.ts
 import * as http from 'node:http';
 
-import cors from 'cors';
 import express from 'express';
 
 import { type HttpMethod, type ServerRequest, type ServerRequestHandler, type ServerResponse } from '../../common';
+import { HttpHostFeatureError } from '../../errors/transport.errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
 import { resolveSecurityHeaders } from '../middleware/csp.middleware';
 import { HostServerAdapter } from './base.host.adapter';
@@ -23,6 +23,7 @@ import {
   type HostValidation,
   type RequestTimeouts,
 } from './host-adapter.shared';
+import { optionalPackage } from './optional-package';
 import { keepBodyBytes, utf8JsonParser } from './utf8-json.parser';
 
 export {
@@ -70,6 +71,9 @@ export class ExpressHostAdapter extends HostServerAdapter {
     const corsOptions = options?.cors;
     const corsEnabled = corsOptions?.origin !== undefined && corsOptions.origin !== false;
     if (corsEnabled) {
+      // A peer of the SDK, loaded only with CORS on
+      const cors = optionalPackage(() => require('cors') as typeof import('cors'));
+      if (!cors) throw new HttpHostFeatureError('http.cors', 'install the cors package (npm i cors)');
       const configuredCors = cors({
         origin: corsOptions.origin,
         credentials: corsOptions.credentials ?? false,
@@ -197,6 +201,11 @@ export class ExpressHostAdapter extends HostServerAdapter {
   getHandler(): express.Application {
     this.prepare();
     return this.app;
+  }
+
+  /** The Express app, which is a Node request listener. */
+  override getRequestListener(): http.RequestListener {
+    return this.getHandler();
   }
 
   private createHttpServer(): http.Server {

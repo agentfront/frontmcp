@@ -7,6 +7,7 @@ import * as http from 'node:http';
 import { sha1 } from '@frontmcp/utils';
 
 import { toLocationHeader } from '../../../utils/http-location.utils';
+import { optionalPackage } from '../optional-package';
 import { parseRequestUrl } from './request-url';
 import type { NativeRequest, NativeResponse, NextFunction } from './router';
 
@@ -187,8 +188,12 @@ const SEND_TYPES = { html: 'text/html', bin: 'application/octet-stream', txt: 't
 
 /** Express's `setCharset(type, 'utf-8')`: the type with its charset parameter replaced. */
 function withUtf8Charset(type: string): string {
-  // A peer dependency of the SDK, loaded on first use
-  const contentType = require('content-type') as typeof import('content-type');
+  const contentType = optionalPackage(() => require('content-type') as typeof import('content-type'));
+  if (!contentType) {
+    const [media, ...params] = type.split(';').map((part) => part.trim());
+    const kept = params.filter((param) => param && !/^charset\s*=/i.test(param));
+    return [media.toLowerCase(), ...kept, 'charset=utf-8'].join('; ');
+  }
   const parsed = contentType.parse(type);
   parsed.parameters['charset'] = 'utf-8';
   return contentType.format(parsed);
@@ -291,13 +296,35 @@ export function json(req: NativeRequest, res: NativeResponse, value: unknown, fl
  * `res.redirect()`: Express negotiates the body with the request's Accept header, so the first redirect loads Express
  * and runs its own `res.redirect()` on the request, as an Express app's response would.
  */
-export function redirect(req: NativeRequest, res: NativeResponse, args: [number | string, string?]): void {
+export function redirect(
+  req: NativeRequest,
+  res: NativeResponse,
+  args: [number | string, string?],
+  native: boolean,
+): void {
   // Loaded only when a handler redirects
-  const express = require('express') as typeof import('express');
+  const express = native ? undefined : optionalPackage(() => require('express') as typeof import('express'));
+  if (!express) {
+    redirectNatively(req, res, args);
+    return;
+  }
   const app = expressRedirectApp(express);
   Object.setPrototypeOf(req, app.request);
   Object.setPrototypeOf(res, app.response);
   (res.redirect as (...redirectArgs: unknown[]) => void)(...args);
+}
+
+/** The built-in host's `res.redirect()`: the status (302 by default), the Location, and a plain-text body. */
+function redirectNatively(req: NativeRequest, res: NativeResponse, args: [number | string, string?]): void {
+  const [code, url] = args.length > 1 && args[1] !== undefined ? [Number(args[0]), args[1]] : [302, String(args[0])];
+  const location = toLocationHeader(url);
+  const body = `${http.STATUS_CODES[code] ?? 'Redirecting'}. Redirecting to ${location}`;
+  res.statusCode = code;
+  res.setHeader('Location', location);
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Content-Length', Buffer.byteLength(body));
+  if (req.method === 'HEAD') res.end();
+  else res.end(body);
 }
 
 let redirectApp: import('express').Express | undefined;

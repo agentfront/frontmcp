@@ -37,6 +37,7 @@ const REQUIRED_PACKAGES = ['@frontmcp/sdk', 'reflect-metadata'] as const;
 export const OPTIONAL_RUNTIME_PEERS = [
   '@anthropic-ai/sdk',
   '@enclave-vm/core',
+  '@frontmcp/host-express',
   '@frontmcp/observability',
   '@frontmcp/storage-sqlite',
   '@opentelemetry/api',

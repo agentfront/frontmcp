@@ -405,9 +405,15 @@ describe('FrontMcpServerInstance', () => {
         cors: { origin: 'https://example.com' },
       });
 
-      expect(factory).toHaveBeenCalledWith(expect.objectContaining({ port: 3001, entryPath: '' }));
-      // hostFactory args should not include hostFactory itself
-      expect(factory).toHaveBeenCalledWith(expect.not.objectContaining({ hostFactory: expect.anything() }));
+      // The HTTP options without hostFactory itself, then the options the built-in host would get
+      expect(factory).toHaveBeenCalledWith(
+        expect.objectContaining({ port: 3001, entryPath: '' }),
+        expect.objectContaining({ cors: { origin: 'https://example.com' }, publicCorsPaths: ['/server-card'] }),
+      );
+      expect(factory).toHaveBeenCalledWith(
+        expect.not.objectContaining({ hostFactory: expect.anything() }),
+        expect.anything(),
+      );
       // ExpressHostAdapter should not have been instantiated
       expect(capturedAdapterArgs).toHaveLength(0);
       expect(instance.host).toBe(mockHost);
@@ -508,6 +514,16 @@ describe('FrontMcpServerInstance', () => {
 
       expect(instance.host.constructor.name).toBe('MockExpressHostAdapter');
       expect(capturedAdapterArgs).toEqual([mockCreateNodeHttpHost.mock.calls[0][0]]);
+    });
+
+    it('says once that Express serves every request, naming the future flag', () => {
+      const log = { warn: jest.fn(), info: jest.fn() };
+      const instance = new FrontMcpServerInstance({ port: 3001 } as never);
+      instance.setLogger(log);
+
+      expect(log.warn.mock.calls).toEqual([
+        [expect.stringMatching(/^The installed Express is one the node:http host cannot stand in for .*builtInHost/)],
+      ]);
     });
   });
 });

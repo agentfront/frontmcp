@@ -1,0 +1,42 @@
+// The node:http host reads a body itself when raw-body is missing, as 2.0 runs without it (#1539).
+import * as http from 'node:http';
+
+import { readBody, type BodyError } from '../node-http/read-body';
+
+jest.mock('raw-body', () => {
+  throw Object.assign(new Error("Cannot find module 'raw-body'"), { code: 'MODULE_NOT_FOUND' });
+});
+
+async function read(limit: number, body: string, length = String(Buffer.byteLength(body))) {
+  let outcome: { error: BodyError | null; body: string } | undefined;
+  const server = http.createServer((req, res) =>
+    readBody(req, limit, req.headers['content-length'], (error, bytes) => {
+      outcome = { error, body: bytes.toString() };
+      res.end();
+    }),
+  );
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  await new Promise<void>((resolve) => {
+    const req = http.request({ port, method: 'POST', agent: false, headers: { 'content-length': length } }, (res) => {
+      res.resume();
+      res.on('end', resolve);
+    });
+    req.on('error', () => resolve());
+    req.end(body);
+  });
+  await new Promise((resolve) => server.close(resolve));
+  return outcome;
+}
+
+describe('readBody without raw-body', () => {
+  it('reads the whole body', async () => {
+    expect(await read(100, '{"a":1}')).toEqual({ error: null, body: '{"a":1}' });
+  });
+
+  it('refuses a declared length over the limit before reading', async () => {
+    const outcome = await read(4, '{"a":1}');
+
+    expect(outcome?.error).toMatchObject({ status: 413, expose: true, type: 'entity.too.large', limit: 4, length: 7 });
+  });
+});

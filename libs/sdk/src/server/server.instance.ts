@@ -1,3 +1,5 @@
+import type * as http from 'node:http';
+
 import { getRuntimeContext, isProduction } from '@frontmcp/utils';
 
 import {
@@ -12,10 +14,14 @@ import {
 import { type HealthOptionsInterface } from '../common/types/options/health';
 import { type MetricsOptionsInterface } from '../common/types/options/metrics';
 import { resolveEntryPath } from '../common/utils/path.utils';
+import { HttpHostFeatureError } from '../errors/transport.errors';
 import { registerHealthRoutes, type HealthService } from '../health';
 import { serverCardPath } from '../mcp-registry/mcp-registry.utils';
 import { registerMetricsRoutes, type MetricsService } from '../metrics';
 import { type HostServerAdapter } from './adapters/base.host.adapter';
+import { installedExpressHost } from './adapters/express-host-package';
+import { EXPRESS_ROUTES_IN_2, HostNotices, type HostNoticeLog } from './adapters/host-notices';
+import { optionalPackage } from './adapters/optional-package';
 import { type UserContentListener } from './adapters/user-content.listener';
 import { wrapWithIpFilter, type CheckClientIpFn } from './custom-routes.helper';
 import { resolveHttpCors } from './middleware/cors-env';
@@ -52,42 +58,53 @@ export class FrontMcpServerInstance extends FrontMcpServer {
   private _metricsConfig?: MetricsOptionsInterface;
   private userContent?: UserContentListener;
   private checkClientIp?: CheckClientIpFn;
+  /** The one-time notices of the 1.x host behaviours 2.0 changes, written to the SDK's logger once it is set. */
+  private readonly notices = new HostNotices(true);
+  /** The server chose its host: a `hostFactory`, or `@frontmcp/host-express` under `future.builtInHost`. */
+  private chosenHost = false;
+  /** Express serves every request because the node:http host cannot stand in for the installed Express. */
+  private expressForAll = false;
+  private readonly future: boolean;
 
-  constructor(httpConfig: HttpServerOptions) {
+  constructor(httpConfig: HttpServerOptions, settings: { future?: { builtInHost?: boolean } } = {}) {
     super();
     this.config = httpConfig;
+    this.future = settings.future?.builtInHost === true;
     this.setupDefaults();
   }
 
+  /** Write the host's notices to the SDK's logger, those given before it included. */
+  setLogger(log: HostNoticeLog): void {
+    this.notices.attach(log);
+  }
+
   private setupDefaults() {
+    if (this.config.hostFactory !== undefined) this.chosenHost = true;
     if (typeof this.config.hostFactory === 'function') {
       // Forward `security` to a custom host too — it used to be dropped here, so
       // a hostFactory server silently ran with no host validation at all
-      // (GHSA-mc9g-v2cp-vfff).
+      // (GHSA-mc9g-v2cp-vfff). The second argument is what the built-in host would get.
       const { hostFactory, ...config } = this.config;
-      this.host = this.config.hostFactory(config);
+      this.host = this.config.hostFactory(config, this.hostOptions());
     } else if (this.config.hostFactory !== undefined) {
       this.host = this.config.hostFactory;
     } else {
-      // `server.http.cors` from frontmcp.config reaches the server as FRONTMCP_CORS_* defaults
-      const cors = resolveHttpCors(this.config.cors);
-      const corsConfig = cors === false ? undefined : (cors ?? DEFAULT_CORS);
-      const hostOptions = {
-        ...(corsConfig ? { cors: corsConfig } : {}),
-        publicCorsPaths: [serverCardPath({ entryPath: resolveEntryPath(this.config.entryPath), routeBase: '' })],
-        ...(this.config.security ? { security: this.config.security } : {}),
-        ...(this.config.securityHeaders ? { securityHeaders: this.config.securityHeaders } : {}),
-        ...(this.config.bodyLimit !== undefined ? { bodyLimit: this.config.bodyLimit } : {}),
-        ...(this.config.urlencodedLimit !== undefined ? { urlencodedLimit: this.config.urlencodedLimit } : {}),
-        ...(this.config.headersTimeout !== undefined ? { headersTimeout: this.config.headersTimeout } : {}),
-        ...(this.config.requestTimeout !== undefined ? { requestTimeout: this.config.requestTimeout } : {}),
-      };
+      const hostOptions = this.hostOptions();
+      const expressHost = this.future ? installedExpressHost() : undefined;
+      if (expressHost) {
+        this.chosenHost = true;
+        this.host = new expressHost.ExpressHostAdapter(hostOptions);
+        this.notices.info(
+          'host-express',
+          'Serving HTTP on the Express host of @frontmcp/host-express, which is installed.',
+        );
+        return;
+      }
       // The node:http host serves a server whose routes are all FrontMCP's own without loading Express, and
-      // hands everything else to the same Express app as below (#948). It stands in only for an installed
-      // Express it can read, so a server without Express (or cors) fails here, as it always has.
+      // hands everything else to the same Express app as below (#948); it serves everything itself without Express.
       // eslint-disable-next-line @nx/enforce-module-boundaries -- a package import with a browser stub, like #express-host
       const { createNodeHttpHost } = require('#node-http-host') as typeof import('#node-http-host');
-      const nodeHttpHost = createNodeHttpHost(hostOptions);
+      const nodeHttpHost = createNodeHttpHost(hostOptions, { future: this.future, notices: this.notices });
       if (nodeHttpHost) {
         this.host = nodeHttpHost;
       } else {
@@ -99,8 +116,31 @@ export class FrontMcpServerInstance extends FrontMcpServer {
         // conditional still yields the browser stub under a worker-conditioned build.
         const { ExpressHostAdapter } = require('#express-host') as typeof import('#express-host');
         this.host = new ExpressHostAdapter(hostOptions);
+        this.expressForAll = true;
+        this.notices.deprecated(
+          'express-for-all',
+          'The installed Express is one the node:http host cannot stand in for (Express 4 with body-parser 1, or ' +
+            `raw-body or content-type not installed), so Express serves every request. ${EXPRESS_ROUTES_IN_2}`,
+        );
       }
     }
+  }
+
+  /** The options the built-in host is built with, which a `hostFactory` gets as its second argument. */
+  private hostOptions() {
+    // `server.http.cors` from frontmcp.config reaches the server as FRONTMCP_CORS_* defaults
+    const cors = resolveHttpCors(this.config.cors);
+    const corsConfig = cors === false ? undefined : (cors ?? DEFAULT_CORS);
+    return {
+      ...(corsConfig ? { cors: corsConfig } : {}),
+      publicCorsPaths: [serverCardPath({ entryPath: resolveEntryPath(this.config.entryPath), routeBase: '' })],
+      ...(this.config.security ? { security: this.config.security } : {}),
+      ...(this.config.securityHeaders ? { securityHeaders: this.config.securityHeaders } : {}),
+      ...(this.config.bodyLimit !== undefined ? { bodyLimit: this.config.bodyLimit } : {}),
+      ...(this.config.urlencodedLimit !== undefined ? { urlencodedLimit: this.config.urlencodedLimit } : {}),
+      ...(this.config.headersTimeout !== undefined ? { headersTimeout: this.config.headersTimeout } : {}),
+      ...(this.config.requestTimeout !== undefined ? { requestTimeout: this.config.requestTimeout } : {}),
+    };
   }
 
   registerMiddleware(entryPath: string, handler: ServerRequestHandler) {
@@ -192,7 +232,19 @@ export class FrontMcpServerInstance extends FrontMcpServer {
   }
 
   getHandler(): unknown {
-    return this.host.getHandler();
+    const handler = this.host.getHandler();
+    if (!this.chosenHost && (this.expressForAll || handler !== this.host.getRequestListener?.())) {
+      this.notices.deprecated(
+        'getHandler',
+        'getHandler() and FrontMcpInstance.createHandler() return the Express app. In 2.0 they return a Node request ' +
+          'listener; getRequestListener() and FrontMcpInstance.createRequestListener() return one now.',
+      );
+    }
+    return handler;
+  }
+
+  override getRequestListener(): http.RequestListener | undefined {
+    return this.host.getRequestListener?.();
   }
 
   async start() {
@@ -217,7 +269,13 @@ export class FrontMcpServerInstance extends FrontMcpServer {
     const mainListener = this.config.socketPath ?? this.config.port;
     await this.host.start(mainListener, bindAddress);
     if (this.config.userContent) {
-      const { UserContentListener } = require('#express-host') as typeof import('#express-host');
+      const expressHost = optionalPackage(() => require('#express-host') as typeof import('#express-host'), 'express');
+      if (!expressHost)
+        throw new HttpHostFeatureError(
+          'http.userContent',
+          'it serves files through Express; install express (npm i express)',
+        );
+      const { UserContentListener } = expressHost;
       this.userContent = new UserContentListener(this.config.userContent, this.refuseClient());
       await this.userContent.start(mainListener, bindAddress);
       this.warnOfSharedContentHosts(bindAddress);

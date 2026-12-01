@@ -294,6 +294,7 @@ export {
   SocketPathConflictError,
   SocketPermissionError,
   UserContentConfigurationError,
+  HttpHostFeatureError,
 } from './transport.errors';
 
 // Export auth internal errors

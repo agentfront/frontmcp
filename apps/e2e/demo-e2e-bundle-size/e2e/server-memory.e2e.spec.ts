@@ -97,24 +97,19 @@ async function post(port: number, body: unknown, sessionId?: string | null): Pro
   return fetch(`http://127.0.0.1:${port}/`, { method: 'POST', headers, body: JSON.stringify(body) });
 }
 
-describe('a one-tool server after its first tools/call', () => {
-  let server: ChildProcess | undefined;
-
-  afterEach(() => {
-    server?.kill('SIGKILL');
-  });
-
-  it('keeps its live heap and new space within their budgets', async () => {
-    const port = await freePort();
-    server = fork(
-      resolve(__dirname, 'helpers', 'one-tool-server.cjs'),
-      [resolve(workspaceRoot, 'libs/sdk/dist/index.js'), String(port)],
-      {
-        execArgv: ['--expose-gc'],
-        env: { ...process.env, NODE_ENV: 'production', MCP_SESSION_SECRET: 'a'.repeat(64) },
-        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
-      },
-    );
+/** Starts the one-tool server and makes its first `tools/call`, which must answer 5. */
+async function startAndCall(execArgv: string[] = []): Promise<ChildProcess> {
+  const port = await freePort();
+  const server = fork(
+    resolve(__dirname, 'helpers', 'one-tool-server.cjs'),
+    [resolve(workspaceRoot, 'libs/sdk/dist/index.js'), String(port)],
+    {
+      execArgv: ['--expose-gc', ...execArgv],
+      env: { ...process.env, NODE_ENV: 'production', MCP_SESSION_SECRET: 'a'.repeat(64) },
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+    },
+  );
+  try {
     const deadline = Date.now() + 30_000;
     while (!(await accepts(port))) {
       if (Date.now() > deadline) throw new Error('the server never listened');
@@ -138,6 +133,23 @@ describe('a one-tool server after its first tools/call', () => {
     const reply = await jsonRpcReply(call);
     expect(reply).toMatchObject({ id: 2, result: { content: [{ type: 'text', text: '5' }] } });
     expect((reply.result as { isError?: boolean }).isError).not.toBe(true);
+    return server;
+  } catch (error) {
+    // The caller gets no child to stop when the first call fails
+    server.kill('SIGKILL');
+    throw error;
+  }
+}
+
+describe('a one-tool server after its first tools/call', () => {
+  let server: ChildProcess | undefined;
+
+  afterEach(() => {
+    server?.kill('SIGKILL');
+  });
+
+  it('keeps its live heap and new space within their budgets', async () => {
+    server = await startAndCall();
     await new Promise((resolveWait) => setTimeout(resolveWait, 1_000));
 
     const measured = await measure(server);
@@ -151,6 +163,15 @@ describe('a one-tool server after its first tools/call', () => {
     // A server whose routes are all FrontMCP's own runs on the node:http host
     expect(measured.packages).not.toContain('express');
     expect(measured.packages).not.toContain('body-parser');
+  });
+
+  it('serves on the built-in host with express, cors, raw-body and content-type missing (#1539)', async () => {
+    server = await startAndCall(['--require', resolve(__dirname, 'helpers', 'without-http-packages.cjs')]);
+
+    const { packages } = await measure(server);
+    for (const name of ['express', 'cors', 'body-parser']) {
+      expect(packages).not.toContain(name);
+    }
   });
 });
 

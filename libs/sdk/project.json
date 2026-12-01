@@ -4,7 +4,7 @@
   "sourceRoot": "libs/sdk/src",
   "projectType": "library",
   "tags": ["scope:libs", "scope:publishable", "versioning:synchronized"],
-  "implicitDependencies": ["!observability"],
+  "implicitDependencies": ["!observability", "!host-express"],
   "targets": {
     "build-cjs": {
       "executor": "@nx/esbuild:esbuild",
@@ -63,6 +63,7 @@
             "@frontmcp/protocol",
             "@frontmcp/protocol/*",
             "@frontmcp/observability",
+            "@frontmcp/host-express",
             "@opentelemetry/api",
             "@opentelemetry/sdk-trace-base",
             "ioredis",
@@ -108,6 +109,7 @@
             "@frontmcp/protocol",
             "@frontmcp/protocol/*",
             "@frontmcp/observability",
+            "@frontmcp/host-express",
             "@frontmcp/storage-sqlite",
             "@opentelemetry/api",
             "@opentelemetry/sdk-trace-base",

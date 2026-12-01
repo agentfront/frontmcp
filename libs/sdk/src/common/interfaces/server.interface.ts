@@ -1,3 +1,5 @@
+import type { RequestListener } from 'node:http';
+
 import { HttpServerResponse, IncomingMessage } from '@frontmcp/protocol';
 
 import { type Authorization } from '../types'; // TODO: move to internal
@@ -69,6 +71,11 @@ export abstract class FrontMcpServer {
   abstract start(port: number, bindAddress?: string): Promise<void> | void;
   abstract start(socketPath: string): Promise<void> | void;
   abstract start(portOrSocketPath?: number | string, bindAddress?: string): Promise<void> | void;
+
+  /** A Node request listener serving every route, for `http.createServer()`; undefined on a host without one. */
+  getRequestListener(): RequestListener | undefined {
+    return undefined;
+  }
 
   /** Stop accepting connections and close the open ones; a server that never listened has nothing to stop. */
   async stop(): Promise<void> {

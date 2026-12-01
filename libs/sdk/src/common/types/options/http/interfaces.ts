@@ -3,6 +3,7 @@
 
 import { type PeopleAuthOption } from '@frontmcp/auth';
 
+import type { ExpressHostAdapterOptions } from '../../../../server/adapters/host-adapter.shared';
 import { type FrontMcpServer, type HttpMethod, type ServerRequestHandler } from '../../../interfaces';
 
 /**
@@ -108,9 +109,13 @@ export interface HttpOptionsInterface {
 
   /**
    * Custom host factory to provide HTTP server implementation.
-   * Can be a FrontMcpServer instance or a factory function.
+   * Can be a FrontMcpServer instance or a factory function. A function gets the HTTP options and, second, the
+   * options the built-in host is built with (CORS, security, limits, timeouts), as `expressHost()` of
+   * `@frontmcp/host-express` uses them.
    */
-  hostFactory?: FrontMcpServer | ((config: HttpOptionsInterface) => FrontMcpServer);
+  hostFactory?:
+    | FrontMcpServer
+    | ((config: HttpOptionsInterface, hostOptions: ExpressHostAdapterOptions) => FrontMcpServer);
 
   /**
    * Unix socket path for local-only server mode.
