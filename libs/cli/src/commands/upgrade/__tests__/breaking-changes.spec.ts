@@ -47,6 +47,9 @@ describe('breaking-changes catalog', () => {
     expect(entriesBetween(entries, '1.14.0', '1.14.0')).toEqual([]);
     expect(entriesBetween(entries, '1.14.0-rc.2', '1.14.0').length).toBe(ids.length);
     expect(entriesBetween(entries, '1.13.2', '1.14.0-rc.1').length).toBe(ids.length);
+    const fromDashboardToken = entriesBetween(entries, '1.8.2', '1.14.0').map((entry) => entry.id);
+    expect(fromDashboardToken).toContain('BC-085');
+    expect(fromDashboardToken).not.toContain('BC-036');
   });
 
   it('links each entry to the anchor GitHub gives its heading', () => {
