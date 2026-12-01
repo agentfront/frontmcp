@@ -778,6 +778,78 @@ The optional groups are `form-bodies`, `compressed-bodies`, `conditional-request
 other group is required. `deviations: { '<case id>': 'reason' }` skips a case the host answers differently on
 purpose. `hostConformanceSuite(options)` returns the same cases for another test runner.
 
+## Upgrading to 1.15
+
+1.15 changes no default: a 1.14 server is served as before. What is new is opt-in, and each 1.x behaviour that 2.0
+changes gives a one-time notice at startup or on first use. `frontmcp upgrade --to 1.15.0` moves the packages and lists
+the [1.15 entries](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v1.md#bc-086-115-during-a-rolling-deploy-ending-a-session-that-a-pod-before-115-owns-can-answer-503)
+(BC-086 to BC-091) to read; none has an automatic fix.
+
+**What 1.15 adds:**
+
+- The built-in `node:http` host serves a server whose routes and middleware are all FrontMCP's own, without loading
+  Express; everything else is served by the same Express app as before
+  ([#1536](https://github.com/agentfront/frontmcp/pull/1536)).
+- `@frontmcp/host-express` with `expressHost()`, the second argument of `hostFactory` (the resolved host options),
+  `getRequestListener()`, `FrontMcpInstance.createRequestListener(config)`, `hostKit()` and
+  `future: { builtInHost: true }` ([#1585](https://github.com/agentfront/frontmcp/pull/1585),
+  [#1587](https://github.com/agentfront/frontmcp/pull/1587)).
+- Web-standard `fetch` routes in `http.routes` ([#1593](https://github.com/agentfront/frontmcp/pull/1593)), the host
+  conformance kit in `@frontmcp/testing` ([#1595](https://github.com/agentfront/frontmcp/pull/1595)),
+  `@frontmcp/nestjs` ([#1596](https://github.com/agentfront/frontmcp/pull/1596)) and the
+  `mount-in-web-frameworks` recipes ([#1597](https://github.com/agentfront/frontmcp/pull/1597)).
+- `http.landingPage` ([#1600](https://github.com/agentfront/frontmcp/pull/1600)), `auth.clientCredentials`
+  ([#1602](https://github.com/agentfront/frontmcp/pull/1602)) and `future: { reservedClaims: true }`
+  ([#1607](https://github.com/agentfront/frontmcp/pull/1607)).
+- `frontmcp upgrade` ([#1594](https://github.com/agentfront/frontmcp/pull/1594)), `frontmcp check` and
+  `frontmcp eval` ([#1601](https://github.com/agentfront/frontmcp/pull/1601)).
+
+**Notices a 1.14 server may now give.** Each one is logged once per process. Each warning names the `future` flag
+that turns the 2.0 behaviour on (`Set future: { builtInHost: true } in @FrontMcp to switch now.`) and ends with a link
+to its entry in [`BREAKING_CHANGES.v2.md`](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md).
+
+| Notice starts with                                                                                                                                            | What it asks                                                                                                   | What to do                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /report is the server's own, so Express serves every request.` (or `Middleware on /x ...`, or `... has a path syntax only Express's router matches ...`) | A route or middleware of your own makes Express serve the server; in 2.0 the built-in host serves it (BC2-001) | Write the route as a `fetch` route, or keep Express with `@frontmcp/host-express` and `hostFactory: expressHost()`                                                                     |
+| `The installed Express is one the node:http host cannot stand in for ...`                                                                                     | Express 4 with body-parser 1, or a missing `raw-body` or `content-type`, keeps the server on Express (BC2-001) | Install Express 5, `raw-body` and `content-type`, or keep Express with `hostFactory: expressHost()`                                                                                    |
+| `A form body (application/x-www-form-urlencoded) is parsed by Express (qs).`                                                                                  | 2.0 parses form fields as flat fields (BC2-004)                                                                | Read nested keys yourself (`"b[c]"`)                                                                                                                                                   |
+| `A query string is parsed by Express 4 (qs).`                                                                                                                 | 2.0 parses query strings as flat fields (BC2-004)                                                              | Read nested keys yourself, or move to Express 5                                                                                                                                        |
+| `A JSON body in a charset other than UTF-8 is decoded by Express.`                                                                                            | 2.0 answers it `415` (BC2-004)                                                                                 | Have the client send UTF-8 JSON                                                                                                                                                        |
+| `getHandler() and FrontMcpInstance.createHandler() return the Express app.`                                                                                   | 2.0 returns a Node request listener (BC2-003)                                                                  | Use `FrontMcpInstance.createRequestListener(config)` or `getRequestListener()`. The `frontmcp build` entries for Vercel and Lambda call `createHandler()`, so those builds give it too |
+| `auth.authenticate returned the claim "client_id". ...`                                                                                                       | 2.0 drops the claims that tell a person from a machine from verifier claims (BC2-007)                          | Rename the claim (`upstream_client_id`), then set `future: { reservedClaims: true }`; see `configure-auth`                                                                             |
+
+Under `future: { builtInHost: true }` with `@frontmcp/host-express` installed, the server logs
+`Serving HTTP on the Express host of @frontmcp/host-express, which is installed.` instead; nothing to do.
+
+**Opt in early.**
+
+```typescript
+@FrontMcp({
+  future: { builtInHost: true, reservedClaims: true }, // the 2.0 host and token claims, now
+  http: { landingPage: true }, // the 2.0 default
+})
+
+// or keep Express, explicitly and with no notice
+import { expressHost } from '@frontmcp/host-express'; // npm i @frontmcp/host-express express cors
+@FrontMcp({ http: { hostFactory: expressHost() } })
+```
+
+Under `future.builtInHost` the built-in host serves every request with no fallback to Express: a form body is parsed
+as flat fields, JSON in a charset other than UTF-8 gets `415`, a gzip, deflate or br body is decoded with the body
+limit on its decoded size, `getHandler()` returns the request listener, a route path whose syntax only Express's
+router matches is refused when it is registered, and an Express-only request or response member throws
+`HttpHostFeatureError`, naming it. Those members include `res.type()`, `res.set()`, `res.cookie()`, `res.sendFile()`,
+`req.ip` and `req.app`: set headers with `res.setHeader()`. When `@frontmcp/host-express` is installed, the server
+uses it instead.
+
+**Prepare for 2.0.** [`BREAKING_CHANGES.v2.md`](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md)
+lists what 2.0 makes the default (#1582): the built-in host for every Node server, with Express only through
+`@frontmcp/host-express`; `express`, `cors`, `raw-body` and `content-type` no longer peers of `@frontmcp/sdk`;
+`getHandler()` returning a request listener; flat form fields and UTF-8 JSON; `fetch` routes as the default style;
+the landing page on; and `future.reservedClaims` on. Clear the notices above, run your tests with both `future`
+flags set, and add the packages your server uses (`cors` for `http.cors`, Express for the Express host) to your own
+dependencies.
+
 ## Verification
 
 ```bash

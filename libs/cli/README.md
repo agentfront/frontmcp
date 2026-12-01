@@ -75,6 +75,9 @@ edits it can make in your code for an entry), runs the install of the project's 
 changes to read and make by hand. `--dry-run` prints all of it and
 changes nothing. A CLI knows the breaking changes up to its own version, so one older than the target changes nothing
 and prints the command that runs the target's CLI (`npx frontmcp@<version> upgrade --to <version>`).
+The changes planned for 2.0 are in
+[`BREAKING_CHANGES.v2.md`](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md). 1.x keeps its
+behaviour; each entry names the one-time notice that points to it, if any, and the option that switches early.
 
 ### Process Manager
 
