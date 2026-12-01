@@ -101,4 +101,31 @@ describe('writeHttpResponse — an sse output', () => {
     expect(res.listenerCount('close')).toBe(0);
     expect(res.listenerCount('drain')).toBe(0);
   });
+
+  it('keeps cancelling a Response body when the client leaves, though its cancel rejects', async () => {
+    const res = new FakeResponse();
+    res.socketFull = true;
+    let cancelled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: 1\n\n'));
+      },
+      cancel() {
+        cancelled++;
+        return Promise.reject(new Error('the upstream is gone'));
+      },
+    });
+    const unhandled: unknown[] = [];
+    const recordUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', recordUnhandled);
+
+    const writing = writeHttpResponse(res as never, { kind: 'web-response', response: new Response(body) });
+    await settle();
+    res.emit('close');
+    await writing;
+    await settle();
+    process.off('unhandledRejection', recordUnhandled);
+
+    expect({ cancelled, unhandled }).toEqual({ cancelled: 1, unhandled: [] });
+  });
 });

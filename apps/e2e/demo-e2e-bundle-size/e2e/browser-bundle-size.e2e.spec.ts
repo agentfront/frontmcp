@@ -59,8 +59,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +257 and +257: the auth.clientCredentials option and the dcr.clients fields it reads (#1574), checked on the server only.
   // Then +256 and +254: measured once the 1.15 branches were stacked on one another. Then +298 and +294: future.reservedClaims
   // and the notice naming verifier claims that tell a person from a machine (#1574)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_369_725 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_376_954 },
+  // Then +272 and +272: a fetched Response without the encoding headers fetch decoded, and a failed cancel handled. Then
+  // +298 and +297: zstd counted as decoded only where the runtime's fetch() decodes it
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_370_295 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_377_523 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

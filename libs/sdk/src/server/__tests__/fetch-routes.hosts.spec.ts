@@ -1,6 +1,7 @@
 // A web-standard route (`fetch: (request) => Response`, #1583) answers the same on the node:http host, the Express
 // app and the fetch handler, behind the same Host check, CORS, security headers, auth and IP filter.
 import * as http from 'node:http';
+import { gzipSync } from 'node:zlib';
 
 import 'reflect-metadata';
 
@@ -363,6 +364,65 @@ describe('http.routes with fetch on every host (#1583)', () => {
     } finally {
       await denied.close();
     }
+  });
+});
+
+describe('a fetch route that answers with a compressed body', () => {
+  const text = 'hello from upstream '.repeat(20);
+  const compressed = gzipSync(text);
+  const upstream = http.createServer((_req, res) => {
+    res.writeHead(200, {
+      'content-type': 'text/plain',
+      'content-encoding': 'gzip',
+      'content-length': compressed.length,
+    });
+    res.end(compressed);
+  });
+  let targets: Array<[string, Target]>;
+  let close: () => Promise<unknown>;
+
+  beforeAll(async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    const upstreamUrl = `http://127.0.0.1:${(upstream.address() as { port: number }).port}/`;
+    const compressedRoutes: HttpRouteConfig[] = [
+      { method: 'GET', path: '/web/upstream', fetch: () => globalThis.fetch(upstreamUrl) },
+      {
+        method: 'GET',
+        path: '/web/compressed',
+        fetch: () => new Response(compressed, { headers: { 'content-encoding': 'gzip' } }),
+      },
+    ];
+    const config = configWith();
+    ({ targets, close } = await targetsFor({ ...config, http: { ...config.http, routes: compressedRoutes } }));
+  });
+
+  afterAll(async () => {
+    await close();
+    await new Promise((resolve) => upstream.close(resolve));
+    jest.restoreAllMocks();
+  });
+
+  const NODE_HOSTS = HOST_NAMES.filter((name) => name !== 'the fetch handler');
+
+  it.each(NODE_HOSTS)('on %s, sends a fetched Response as fetch decoded it, without its encoding', async (hostName) => {
+    const send = targets.find(([target]) => target === hostName)![1];
+
+    const answer = await send({ path: '/web/upstream' });
+
+    expect({
+      encoding: answer.headers['content-encoding'],
+      length: answer.headers['content-length'],
+      body: answer.body,
+    }).toEqual({ encoding: undefined, length: undefined, body: text });
+  });
+
+  it.each(NODE_HOSTS)('on %s, keeps the encoding of a Response the route compressed', async (hostName) => {
+    const send = targets.find(([target]) => target === hostName)![1];
+
+    const answer = await send({ path: '/web/compressed', headers: { 'accept-encoding': 'identity' } });
+
+    expect(answer.headers['content-encoding']).toBe('gzip');
   });
 });
 
