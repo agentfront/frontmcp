@@ -35,6 +35,7 @@ export function send(port: number, exchange: Exchange): Promise<Answer> {
       { host: '127.0.0.1', port, method: exchange.method, path: exchange.path, headers, agent: false },
       (res) => {
         const chunks: Buffer[] = [];
+        res.on('error', reject);
         res.on('data', (chunk: Buffer) => chunks.push(chunk));
         res.on('end', () => {
           const kept: Answer['headers'] = {};
@@ -339,8 +340,13 @@ export async function startPair(
   const nativeHost = new NodeHttpHostAdapter(options, flavor);
   register(expressHost);
   register(nativeHost);
-  await expressHost.start(0, '127.0.0.1');
-  await nativeHost.start(0, '127.0.0.1');
+  try {
+    await expressHost.start(0, '127.0.0.1');
+    await nativeHost.start(0, '127.0.0.1');
+  } catch (error) {
+    await Promise.all([expressHost.stop(0), nativeHost.stop(0)]);
+    throw error;
+  }
   const portOf = (host: object) =>
     ((host as unknown as { listener: { server: http.Server } }).listener.server.address() as { port: number }).port;
   return {
