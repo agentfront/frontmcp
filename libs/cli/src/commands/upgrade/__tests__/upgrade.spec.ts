@@ -113,9 +113,11 @@ describe('frontmcp upgrade', () => {
 
     const result = await runUpgrade({ cwd: root, dryRun: true }, value);
 
-    expect(result.manualEntries.map((entry) => entry.id)).not.toContain('BC-061');
+    expect(result.manualEntries.map((entry) => entry.id)).toContain('BC-061');
+    expect(result.manualEntries).toHaveLength(25);
     const output = lines.join('\n');
     expect(output).toContain('Would apply 2 automatic fixes:');
+    expect(output).toContain('25 changes to read by hand:');
     expect(output).toContain('BC-059 mock-oauth-server-lenient: 1 file');
     expect(output).not.toContain('direct-mcp-server-scope');
   });

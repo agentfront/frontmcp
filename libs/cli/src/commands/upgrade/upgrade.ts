@@ -113,7 +113,9 @@ export async function runUpgrade(options: UpgradeOptions, services: UpgradeServi
     packageManager: detectPackageManager(root),
     plan,
     autoFixes,
-    manualEntries: entries.filter((entry) => !autoFixes.some((applied) => applied.entry === entry)),
+    manualEntries: entries.filter(
+      (entry) => !autoFixes.some((applied) => applied.entry === entry && applied.changedFiles.length > 0),
+    ),
     typescriptMissing: !ts && entries.some((entry) => entry.autoFix),
     changedFiles: overlay.changedFiles(),
     dryRun: options.dryRun === true,
