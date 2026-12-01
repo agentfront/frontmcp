@@ -67,10 +67,23 @@ async function writeSseChunks(res: ServerResponse, iterator: AsyncIterator<Uint8
   }
 }
 
+/** The content codings Node's `fetch()` decodes, keeping their Content-Encoding and Content-Length headers. */
+const CODINGS_FETCH_DECODES = new Set(['gzip', 'x-gzip', 'deflate', 'br', 'zstd']);
+
+/** Whether `response` came from `fetch()` with a body it decoded, so its encoding and length headers no longer fit. */
+function isDecodedByFetch(response: Response): boolean {
+  const contentEncoding = response.headers.get('content-encoding');
+  if (!response.url || !response.body || !contentEncoding) return false;
+  const codings = contentEncoding.toLowerCase().split(',');
+  return codings.every((coding) => CODINGS_FETCH_DECODES.has(coding.trim()));
+}
+
 /** Write a Web `Response`, each `Set-Cookie` on its own and each chunk once the socket drained. */
 export async function writeWebResponse(res: ServerResponse, response: Response): Promise<void> {
   const cookies = response.headers.getSetCookie?.();
+  const decodedByFetch = isDecodedByFetch(response);
   response.headers.forEach((value, name) => {
+    if (decodedByFetch && (name === 'content-encoding' || name === 'content-length')) return;
     if (!cookies || name !== 'set-cookie') res.setHeader(name, value);
   });
   if (cookies?.length) res.setHeader('Set-Cookie', cookies);
