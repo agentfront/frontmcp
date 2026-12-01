@@ -1,7 +1,5 @@
 // The esbuild options of the CommonJS build (build-cjs). Its root takes src/lazy-subsystems.ts for ./subsystems, so a
-// CommonJS process sets up jobs, workflows, channels, remote MCP and the ESM loader when it first reads their exports,
-// the code of each cold chunk below stays out of index.js until a server first loads it, and @frontmcp/auth loads the
-// first time the SDK reads a name that @frontmcp/auth/schemas doesn't have (#948).
+// CommonJS process sets up jobs, workflows, channels, remote MCP and the ESM loader when it first reads their exports.
 const path = require('node:path');
 
 const { coldChunks } = require('./esbuild.cold-chunks');
@@ -51,7 +49,7 @@ const COLD_CHUNKS = {
 };
 
 const LAZY_AUTH = 'lazy-auth';
-// Reading a name of the facade loads @frontmcp/auth and puts it behind the facade; what a server without auth reads is in ./schemas
+// The facade loads @frontmcp/auth on its first read, which a server without auth never makes: it reads ./schemas (#948)
 const LAZY_AUTH_FACADE = `import*as auth from "${LAZY_AUTH}:facade";
 export*from "${LAZY_AUTH}:names";
 const loadAuth=()=>Object.setPrototypeOf(auth,require("@frontmcp/auth"));
