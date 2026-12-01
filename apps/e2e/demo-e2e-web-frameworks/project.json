@@ -1,0 +1,17 @@
+{
+  "name": "demo-e2e-web-frameworks",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "apps/e2e/demo-e2e-web-frameworks/src",
+  "projectType": "application",
+  "tags": ["scope:demo", "type:e2e", "feature:web-frameworks"],
+  "targets": {
+    "test": {
+      "executor": "@nx/jest:jest",
+      "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-web-frameworks"],
+      "options": {
+        "jestConfig": "apps/e2e/demo-e2e-web-frameworks/jest.e2e.config.ts",
+        "passWithNoTests": false
+      }
+    }
+  }
+}

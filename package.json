@@ -101,6 +101,8 @@
     "eslint": "^10.5.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-unused-imports": "^4.4.1",
+    "h3": "^1.15.11",
+    "hono": "^4.13.23",
     "husky": "^9.1.7",
     "identity-obj-proxy": "^3.0.0",
     "jest": "~30.2.0",
