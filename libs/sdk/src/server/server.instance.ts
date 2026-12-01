@@ -20,7 +20,7 @@ import { serverCardPath } from '../mcp-registry/mcp-registry.utils';
 import { registerMetricsRoutes, type MetricsService } from '../metrics';
 import { type HostServerAdapter } from './adapters/base.host.adapter';
 import { installedExpressHost } from './adapters/express-host-package';
-import { EXPRESS_ROUTES_IN_2, HostNotices, type HostNoticeLog } from './adapters/host-notices';
+import { ENTRIES_IN_2, EXPRESS_ROUTES_IN_2, HostNotices, type HostNoticeLog } from './adapters/host-notices';
 import { optionalPackage } from './adapters/optional-package';
 import { type UserContentListener } from './adapters/user-content.listener';
 import { wrapWithIpFilter, type CheckClientIpFn } from './custom-routes.helper';
@@ -121,6 +121,7 @@ export class FrontMcpServerInstance extends FrontMcpServer {
           'express-for-all',
           'The installed Express is one the node:http host cannot stand in for (Express 4 with body-parser 1, or ' +
             `raw-body or content-type not installed), so Express serves every request. ${EXPRESS_ROUTES_IN_2}`,
+          ENTRIES_IN_2.builtInHost,
         );
       }
     }
@@ -238,6 +239,7 @@ export class FrontMcpServerInstance extends FrontMcpServer {
         'getHandler',
         'getHandler() and FrontMcpInstance.createHandler() return the Express app. In 2.0 they return a Node request ' +
           'listener; getRequestListener() and FrontMcpInstance.createRequestListener() return one now.',
+        ENTRIES_IN_2.requestListener,
       );
     }
     return handler;

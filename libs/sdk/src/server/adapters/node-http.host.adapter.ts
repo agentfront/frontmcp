@@ -30,7 +30,7 @@ import {
   type ExpressHostAdapterOptions,
   type HostValidation,
 } from './host-adapter.shared';
-import { EXPRESS_ROUTES_IN_2, HostNotices } from './host-notices';
+import { ENTRIES_IN_2, EXPRESS_ROUTES_IN_2, HostNotices } from './host-notices';
 import {
   bodyParserLimit,
   finalHandler,
@@ -483,6 +483,7 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
     this.notices.deprecated(
       'express-routes',
       `${what} ${why}, so Express serves every request. ${EXPRESS_ROUTES_IN_2}`,
+      ENTRIES_IN_2.builtInHost,
     );
   }
 
@@ -550,7 +551,7 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
       if (reason) {
         if (reason in EXPRESS_REQUESTS) {
           const key = reason as keyof typeof EXPRESS_REQUESTS;
-          this.notices.deprecated(key, EXPRESS_REQUESTS[key]);
+          this.notices.deprecated(key, EXPRESS_REQUESTS[key], ENTRIES_IN_2.requestBodies);
         }
         (this.expressHost().getHandler() as http.RequestListener)(req, res);
         return;

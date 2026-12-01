@@ -9,6 +9,7 @@ const REPO_ROOT = path.resolve(__dirname, '../../../../../..');
 
 describe('breaking-changes catalog', () => {
   const entries = loadBreakingChanges();
+  const entriesInTwo = loadBreakingChanges(path.join(REPO_ROOT, 'breaking-changes.v2.json'));
 
   it('is the repository root catalog', () => {
     expect(findCatalogFile()).toBe(path.join(REPO_ROOT, 'breaking-changes.v1.json'));
@@ -28,16 +29,38 @@ describe('breaking-changes catalog', () => {
     expect([...named].sort()).toEqual(AUTO_FIXES.map((autoFix) => autoFix.id).sort());
   });
 
-  it('says in BREAKING_CHANGES.v1.md which entries an automatic fix covers', () => {
-    const markdown = fs.readFileSync(path.join(REPO_ROOT, 'BREAKING_CHANGES.v1.md'), 'utf8');
+  it.each([
+    ['BREAKING_CHANGES.v1.md', entries],
+    ['BREAKING_CHANGES.v2.md', entriesInTwo],
+  ])('says in %s which entries an automatic fix covers', (markdownFile, catalog) => {
+    const markdown = fs.readFileSync(path.join(REPO_ROOT, markdownFile), 'utf8');
     const sections = markdown.split(/^## /m).slice(1);
-    expect(sections.map((section) => section.slice(0, section.indexOf(':')))).toEqual(entries.map((entry) => entry.id));
+    expect(sections.map((section) => section.slice(0, section.indexOf(':')))).toEqual(catalog.map((entry) => entry.id));
     sections.forEach((section, index) => {
-      const expected = entries[index].autoFix ? 'yes (`frontmcp upgrade`)' : 'no';
-      expect(`${entries[index].id} ${/\*\*Automatic fix:\*\* (.*)/.exec(section)?.[1]}`).toBe(
-        `${entries[index].id} ${expected}`,
+      const expected = catalog[index].autoFix ? 'yes (`frontmcp upgrade`)' : 'no';
+      expect(`${catalog[index].id} ${/\*\*Automatic fix:\*\* (.*)/.exec(section)?.[1]}`).toBe(
+        `${catalog[index].id} ${expected}`,
       );
     });
+  });
+
+  it('plans every 2.0 entry for 2.0.0, with no automatic fix yet', () => {
+    expect(entriesInTwo.map((entry) => `${entry.id} ${entry.since} ${entry.autoFix ?? 'by hand'}`)).toEqual(
+      entriesInTwo.map((entry) => `${entry.id} 2.0.0 by hand`),
+    );
+  });
+
+  it('points each 2.0 notice of the SDK and auth at an entry of BREAKING_CHANGES.v2.md', () => {
+    const anchors = new Set(entriesInTwo.map(entryAnchor));
+    const noticeFiles = [
+      'libs/sdk/src/server/adapters/host-notices.ts',
+      'libs/auth/src/session/utils/reserved-claims.ts',
+    ];
+    const linked = noticeFiles.flatMap((file) =>
+      [...fs.readFileSync(path.join(REPO_ROOT, file), 'utf8').matchAll(/#(bc2-[\w-]+)/g)].map((match) => match[1]),
+    );
+    expect(linked.length).toBeGreaterThanOrEqual(4);
+    expect(linked.filter((anchor) => !anchors.has(anchor))).toEqual([]);
   });
 
   it('selects the entries after the current version, up to and including the target', () => {
@@ -50,6 +73,14 @@ describe('breaking-changes catalog', () => {
     const fromDashboardToken = entriesBetween(entries, '1.8.2', '1.14.0').map((entry) => entry.id);
     expect(fromDashboardToken).toContain('BC-085');
     expect(fromDashboardToken).not.toContain('BC-036');
+    expect(entriesBetween(entries, '1.14.0', '1.15.0').map((entry) => entry.id)).toEqual([
+      'BC-086',
+      'BC-087',
+      'BC-088',
+      'BC-089',
+      'BC-090',
+      'BC-091',
+    ]);
   });
 
   it('links each entry to the anchor GitHub gives its heading', () => {
