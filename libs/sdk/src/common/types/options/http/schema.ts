@@ -9,9 +9,10 @@ import { getEnv } from '@frontmcp/utils';
 import type { HttpMethod, ServerRequestHandler } from '../../../interfaces';
 import { HEADER_GLOB_PATTERN, refusedHeadersMatchedBy } from '../../../utils/forward-headers.utils';
 import type { RawZodShape } from '../../common.types';
-import type { CorsOptions, HttpFetchRouteHandler, HttpOptionsInterface } from './interfaces';
+import type { CorsOptions, HttpFetchRouteHandler, HttpOptionsInterface, LandingPageOptions } from './interfaces';
 
 type CorsOriginCallback = Extract<CorsOptions['origin'], Function>;
+type LandingPageRender = NonNullable<LandingPageOptions['render']>;
 
 /** HTTP methods accepted by custom routes — mirrors the `HttpMethod` union. */
 const HTTP_METHODS = [
@@ -154,6 +155,16 @@ const userContentSchema = z
     message: 'http.userContent needs a port or a socketPath of its own',
   });
 
+const landingPageOptionsSchema = z
+  .object({
+    render: z
+      .custom<LandingPageRender>((value) => typeof value === 'function', {
+        message: 'http.landingPage.render must be a function (info) => string | Response',
+      })
+      .optional(),
+  })
+  .strict();
+
 /** The port the HTTP server listens on when `http.port` is not set: `PORT`, else 3000. */
 export const defaultHttpPort = (): number => Number(getEnv('PORT')) || 3000;
 
@@ -235,6 +246,8 @@ export const httpOptionsSchema = z.object({
   securityHeaders: securityHeadersSchema.optional(),
   /** More request headers to keep in `customHeaders`, besides `x-frontmcp-*`; see `HttpOptionsInterface`. */
   forwardHeaders: z.array(forwardHeaderGlobSchema).optional(),
+  /** The page a browser gets at the MCP URL; see `HttpOptionsInterface.landingPage`. */
+  landingPage: z.union([z.boolean(), landingPageOptionsSchema]).optional(),
   /** A second listener for static user content; see `UserContentOptions`. */
   userContent: userContentSchema.optional(),
 } satisfies RawZodShape<HttpOptionsInterface>);

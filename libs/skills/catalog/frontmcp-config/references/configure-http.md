@@ -70,6 +70,7 @@ Configure the HTTP server — port, CORS policy, unix sockets, entry path prefix
       },
     ],
     forwardHeaders: ['x-acme-*'], // default: none — only x-frontmcp-* headers reach customHeaders
+    landingPage: true, // default: false in 1.x — a browser opening the MCP URL gets a page with install snippets
     userContent: { port: 3001, root: './var/frames' }, // default: none — a second listener for static user content
   },
 })
@@ -614,6 +615,27 @@ class WhoAmITool extends ToolContext {
 - An in-process call keeps the same headers from `DirectCallOptions.metadata.customHeaders`: a `FrontMcpInstance.createDirect()` server built from the same config, and `create({ http: { forwardHeaders } })`, whose `http` takes only `forwardHeaders`. Both never listen, so they ignore the rest of `http`.
 - The debug request log still redacts credential-looking headers (`x-acme-api-key`, `x-acme-token`).
 - `this.fetch()` sends the kept headers upstream only to the origins `fetch.forwardCustomHeadersTo` lists; other origins get none of them.
+
+## Landing Page
+
+`http.landingPage: true` answers a browser that opens the MCP URL (a `GET` on the MCP path whose `Accept` names
+`text/html` and not `text/event-stream`) with a small HTML page instead of an error. It shows the server's name, version
+and `registry.description`, the tools an anonymous caller may list (the same `tools/list` an anonymous MCP client gets,
+with `publicAccess` and `authorities` applied), and how to add the server to Claude Code, Cursor, VS Code and ChatGPT.
+A server with auth says that signing in happens in the client. MCP clients' requests are answered as before, on the
+built-in host, the Express host and `createFetchHandler()`.
+
+```typescript
+http: {
+  landingPage: true,
+  // or build your own page; a string gets a no-scripts policy, a Response is sent as it is
+  // landingPage: { render: (info) => `<h1>${escapeHtml(info.name)}</h1>` }, // escapeHtml from @frontmcp/utils
+}
+```
+
+The built-in page runs no scripts: it is sent with `Content-Security-Policy: default-src 'none'` and a hash for its
+style sheet, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. Escape what `render` takes from `info`.
+Off by default in 1.x; on by default in 2.0.
 
 ## Entry Path Prefix
 

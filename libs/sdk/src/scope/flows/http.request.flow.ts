@@ -44,6 +44,7 @@ import {
 import { toLegacyProtocolFlags } from '../../common/types/options/transport/schema';
 import { SessionEndUnconfirmedError, SessionOwnerUnreachableError, SessionVerificationFailedError } from '../../errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
+import { isLandingPageRequest, landingPageOptionsOf } from '../../landing-page/landing-page.request';
 import { detectSkillsOnlyMode, SKILLS_ONLY_REQUEST } from '../../skill/skill-mode.utils';
 import { isProtocol20260728Request } from '../../transport/mcp-20260728';
 import { type PersistentSessionOwnerStore } from '../../transport/persistent-session-owner';
@@ -69,6 +70,8 @@ const plan = {
     // rate limiting / concurrency
     'acquireQuota',
     'acquireSemaphore',
+    // `http.landingPage`: a browser opening the MCP URL gets a page, before auth
+    'serveLandingPage',
     // route request to the correct flow
     'checkAuthorization',
     // rate limits keyed on the caller's verified identity
@@ -339,6 +342,15 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
   private jsonRpcRequestId(): string | number | null {
     const requestBody = this.rawInput.request.body as { id?: string | number | null } | undefined;
     return requestBody?.id ?? null;
+  }
+
+  @Stage('serveLandingPage')
+  async serveLandingPage() {
+    const { request } = this.rawInput;
+    const accept = request.headers?.['accept'];
+    if (!isLandingPageRequest(this.scope, { method: request.method, path: request.path, accept })) return;
+    const { landingPageOutput } = await import('../../landing-page/landing-page.js');
+    this.respond(await landingPageOutput(this.scope, request, landingPageOptionsOf(this.scope) ?? {}));
   }
 
   @Stage('checkAuthorization')

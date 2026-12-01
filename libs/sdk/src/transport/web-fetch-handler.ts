@@ -24,6 +24,7 @@ import { PayloadTooLargeError } from '../errors';
 import { findStartupMisconfiguration, misconfigurationBody } from '../errors/misconfiguration';
 import { machineIdHeader } from '../ha/ha-headers';
 import { isReadyzEnabled } from '../health/health.routes';
+import { isLandingPageRequest } from '../landing-page/landing-page.request';
 import { serverCardPath } from '../mcp-registry/mcp-registry.utils';
 import { MetricsPathConflictError } from '../metrics/metrics.errors';
 import { metricsPath, renderMetricsScrape, type MetricsHttpResult } from '../metrics/metrics.routes';
@@ -470,8 +471,13 @@ function buildWebFetchHandler(
     // the auth stage, the MCP response, etc.) to a Web `Response`.
     // Stateful sessions: offer the request to the Durable Object session router
     // first. If it routed (returned a Response), use it; otherwise fall through
-    // to stateless handling.
-    if (options.sessionRouter) {
+    // to stateless handling. A browser opening the MCP URL needs no session of its own.
+    const opensLandingPage = isLandingPageRequest(scope, {
+      method: request.method,
+      path: url.pathname,
+      accept: request.headers.get('accept'),
+    });
+    if (options.sessionRouter && !opensLandingPage) {
       const routed = await options.sessionRouter(request, env, ctx);
       if (routed) return withCors(routed, request);
     }

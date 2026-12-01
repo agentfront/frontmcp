@@ -55,10 +55,11 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // server's notices, getRequestListener() and FrontMcpInstance.createRequestListener() (#1539). Then +115 and +115:
   // createRequestListener() shuts its server down when the host has no request listener. Then +710 and +709: web-
   // standard http.routes, fetch: (request) => Response, and the Response writer they share with the Node renderer (#1583).
-  // Then +52 and +52: close() on the createRequestListener() listener (#1573)
-  // Then +257 and +257: the auth.clientCredentials option and the dcr.clients fields it reads (#1574), checked on the server only
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_369_009 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_376_244 },
+  // Then +214 and +214: the http.landingPage option and the check for a browser opening the MCP URL (#1579)
+  // Then +257 and +257: the auth.clientCredentials option and the dcr.clients fields it reads (#1574), checked on the server only.
+  // Then +256 and +254: measured once the 1.15 branches were stacked on one another
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_369_427 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_376_660 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -71,8 +72,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // detached run limits and event hook state without signing secrets. Then +198: limits on resource subscriptions and
 // materialized template keys. Then +490: the JSON content type check and the session limits of the MCP transport. Then
 // +16: owners of runtime-registered jobs, input rules on parsed arguments and ipFilter on /metrics. Then +242: the
-// review follow-ups of the 1.14 stack. Then +256: the auth.clientCredentials option and its dcr.clients fields (#1574)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 796_221;
+// review follow-ups of the 1.14 stack. Then +256: the auth.clientCredentials option and its dcr.clients fields (#1574). Then
+// +41: measured once the 1.15 branches were stacked on one another
+const VITE_INITIAL_CHUNK_MAX_BYTES = 796_262;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
