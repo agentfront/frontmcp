@@ -4,6 +4,11 @@
 export type {
   HttpOptionsInterface,
   HttpRouteConfig,
+  HttpRouteBaseConfig,
+  HttpFetchRouteConfig,
+  HttpHandlerRouteConfig,
+  HttpFetchRouteHandler,
+  HttpFetchRouteContext,
   CorsOptions,
   SecurityOptions,
   SecurityHeadersOptions,
