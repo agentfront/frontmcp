@@ -104,6 +104,24 @@ export { TestServer } from './server/test-server';
 export type { TestServerOptions, TestServerInfo } from './server/test-server';
 
 // ═══════════════════════════════════════════════════════════════════
+// HOST CONFORMANCE (http.hostFactory)
+// ═══════════════════════════════════════════════════════════════════
+
+export {
+  describeHostConformance,
+  hostConformanceSuite,
+  HOST_CONFORMANCE_GROUPS,
+  HostConformanceError,
+} from './host-conformance';
+export type {
+  HostCapability,
+  HostConformanceCase,
+  HostConformanceGroup,
+  HostConformanceOptions,
+  HostConformanceSuite,
+} from './host-conformance';
+
+// ═══════════════════════════════════════════════════════════════════
 // WEBHOOK RECEIVER (MCP Events)
 // ═══════════════════════════════════════════════════════════════════
 
