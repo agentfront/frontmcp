@@ -673,6 +673,30 @@ describe('ExpressHostAdapter — derived host allow-list scope', () => {
     }
   });
 
+  it('derives for the port of the next start when stop() cancels one', async () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const adapter = new ExpressHostAdapter();
+    const internals = adapter as unknown as {
+      enableDerivedHostValidation(...args: unknown[]): void;
+      listener: { server?: http.Server };
+    };
+    const enable = internals.enableDerivedHostValidation.bind(adapter);
+    jest.spyOn(internals, 'enableDerivedHostValidation').mockImplementationOnce((...args: unknown[]) => {
+      enable(...args);
+      void adapter.stop(0);
+    });
+    try {
+      await adapter.start(0, '127.0.0.1');
+      await adapter.start(0, '127.0.0.1');
+
+      const { port } = internals.listener.server?.address() as import('node:net').AddressInfo;
+      expect(checkHost(adapter, `127.0.0.1:${port}`)).toBe('allowed');
+    } finally {
+      await adapter.stop(0);
+      log.mockRestore();
+    }
+  });
+
   it('warns and does not enforce when start() binds a routable address', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {

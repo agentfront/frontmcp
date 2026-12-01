@@ -109,6 +109,14 @@ export function pemToPublicJwk(pem: string): JsonWebKey {
   return platformCrypto.pemToPublicJwk(pem);
 }
 
+/** A SHA-1 digest (Node-only), for formats that name it (an HTTP entity tag), never for security. */
+export function sha1(data: string | Uint8Array): Uint8Array {
+  if (!isNode()) {
+    throw new Error('sha1 is only available in Node.js runtimes');
+  }
+  return platformCrypto.sha1(data);
+}
+
 /**
  * Generate an RSA key pair (Node-only). Re-exported here so test code and
  * host bootstrap don't have to reach into `node:crypto` directly.

@@ -223,6 +223,7 @@ export {
   isRsaPssAlg,
   randomUUID,
   randomBytes,
+  sha1,
   sha256,
   sha256Hex,
   sha256Base64url,

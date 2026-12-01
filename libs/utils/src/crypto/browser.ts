@@ -163,6 +163,10 @@ export function generateRsaKeyPair(): never {
   return nodeOnly('generateRsaKeyPair');
 }
 
+export function sha1(): Uint8Array {
+  return nodeOnly('sha1');
+}
+
 // ═══════════════════════════════════════════════════════════════════
 // RSA VERIFICATION (Browser-compatible via WebCrypto)
 // ═══════════════════════════════════════════════════════════════════

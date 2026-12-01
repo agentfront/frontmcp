@@ -295,6 +295,11 @@ export function pemToPublicJwk(pem: string): JsonWebKey {
   return key.export({ format: 'jwk' }) as JsonWebKey;
 }
 
+/** A SHA-1 digest, for formats that name it (an HTTP entity tag), never for security. */
+export function sha1(data: string | Uint8Array): Uint8Array {
+  return toUint8Array(crypto.createHash('sha1').update(data).digest());
+}
+
 /**
  * Create a JWT signed with an RSA key
  *
