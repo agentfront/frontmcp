@@ -38,7 +38,12 @@ export interface ProjectSdk {
   }>;
   getDecoratorConfig?(config: unknown): Record<string, unknown> | undefined;
   FrontMcpInstance?: { createForManifest?(config: unknown): Promise<ManifestInstance> };
+  OpenAIAdapter?: ProviderAdapterClass;
+  AnthropicAdapter?: ProviderAdapterClass;
 }
+
+/** The SDK's `OpenAIAdapter` and `AnthropicAdapter`, which load the provider's own package on first use. */
+export type ProviderAdapterClass = new (config: { model: string; apiKey: string }) => unknown;
 
 export interface ManifestInstance {
   getScopes(): Array<{
@@ -55,6 +60,8 @@ export interface ProjectServer {
   sdk: ProjectSdk;
   /** The entry's default export: the `@FrontMcp()` class or its config object. */
   serverConfig: unknown;
+  /** Loads a package the project's `@frontmcp/sdk` depends on, such as `js-yaml`. */
+  requireFromSdk(id: string): unknown;
 }
 
 /** Bundle `entry` the way `frontmcp build` reads it and load it without starting the server. */
@@ -79,7 +86,12 @@ export async function loadProjectServer(entry: string, cwd: string): Promise<Pro
     try {
       const entryModule = require(bundlePath) as { default?: unknown };
       const bundleRequire = createRequire(bundlePath);
-      return { sdk: bundleRequire('@frontmcp/sdk') as ProjectSdk, serverConfig: entryModule.default ?? entryModule };
+      const sdkPath = bundleRequire.resolve('@frontmcp/sdk');
+      return {
+        sdk: bundleRequire(sdkPath) as ProjectSdk,
+        serverConfig: entryModule.default ?? entryModule,
+        requireFromSdk: (id) => createRequire(sdkPath)(id),
+      };
     } finally {
       restoreFlags();
     }
