@@ -277,10 +277,19 @@ class SlowCleanupFlow {}
 })
 class GatedThenQuickFlow {}
 
+@Workflow({
+  name: 'signalled_then_quick_flow',
+  steps: [
+    { id: 'wait', jobName: 'signal_job', timeout: 60_000, input: { tag: 'signalled-step' } },
+    { id: 'after', jobName: 'quick_job', dependsOn: ['wait'], input: { tag: 'after-the-gate' } },
+  ],
+})
+class SignalledThenQuickFlow {}
+
 @App({
   id: 'durable',
   name: 'Durable',
-  workflows: [GatedFlow, GatedThenQuickFlow, SlowCleanupFlow, QuickFlow],
+  workflows: [GatedFlow, GatedThenQuickFlow, SignalledThenQuickFlow, SlowCleanupFlow, QuickFlow],
   jobs: [
     HangJob,
     DefaultTimeoutJob,
@@ -674,18 +683,17 @@ describe('durable jobs', () => {
     });
 
     it('cancels a workflow run: its running step is aborted, no later step starts, and it ends cancelled', async () => {
-      closeGate();
       const response = await server.callTool(
         'execute_workflow',
-        { name: 'gated_then_quick_flow', background: true },
+        { name: 'signalled_then_quick_flow', background: true },
         { authContext: alice },
       );
       const { runId } = response.structuredContent as unknown as StartedRun;
-      await waitFor(async () => (await managerOf(server).getStatus(runId))?.state === 'running', 'the run to start');
+      await waitFor(() => entered.includes('signalled-step'), 'the step to start');
 
       const cancelled = await server.callTool('cancel_job', { runId }, { authContext: alice });
+      await waitFor(() => cleanups.includes('signalled-step:reason=JobCancelledError'), 'the step to be aborted');
       const run = await finished(server, runId);
-      openGate();
       await new Promise((resolve) => setTimeout(resolve, 50));
 
       expect(cancelled.structuredContent).toEqual({ runId, state: 'cancelled' });

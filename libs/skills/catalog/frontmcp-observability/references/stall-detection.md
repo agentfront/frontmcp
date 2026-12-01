@@ -95,7 +95,10 @@ setInterval(async () => {
 - Keep labels to a fixed set (`ingest:batch`, not `ingest:batch:${id}`): each one is an `entry` label value of the stall
   counter.
 - A worker's span lasts its whole `run()`, so a worker that loops forever is named in every stall while it runs, with its
-  running time. Open a `trackWork()` span around each unit of work inside it to see which unit was running.
+  running time, once the detector follows spans. The detector follows only the spans opened after it starts (as the
+  server becomes ready): a `run()` that began before, such as a worker's first run as the server starts, is not named.
+  Open a `trackWork()` span around each unit of work inside it to see which unit was running; those spans are named
+  from the detector's start on.
 - With stall detection off, `trackWork()` and the spans the server opens cost a check and nothing more.
 - `registerWorkTracker({ begin(span) { ...; return end; } })` from `@frontmcp/sdk` follows every work span of the
   process, for a tool of your own; it returns the function that stops following them. The stall detector uses it.
@@ -147,8 +150,8 @@ each call, with the same fields as the report (`type: "stall"`, `stallMs`, `gcMs
 - A stall is reported on the sample after the one that measured it, so the GC pauses of the stall have been delivered.
 - Node.js only: where `perf_hooks` is missing (edge runtimes) the detector does nothing, and keeps no calls in flight.
 
-The detector names the calls and work in flight; it does not profile them. When several run during a stall, all are
-named.
+The detector names the calls and work in flight; it does not profile them. When several run during a stall, the
+first five are named and the rest are counted.
 
 ## New in 1.14
 

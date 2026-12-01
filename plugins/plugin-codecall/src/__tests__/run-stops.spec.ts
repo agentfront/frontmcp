@@ -125,4 +125,21 @@ describe('RunStops', () => {
     expect(await stops.hold(2, true)).toBe('moot');
     await expect(stops.afterHalt()).resolves.toBeUndefined();
   });
+
+  it('lets a call allowed after a needs_approval went out wait until the next turn, when the halt took effect', async () => {
+    const journal = journalOf();
+    const stops = new RunStops(journal);
+    const lead = stops.hold(1, true);
+    const other = stops.hold(2, false);
+
+    expect(await lead).toBe('released');
+    let halted = false;
+    const waited = stops.afterHalt().then(() => (halted = true));
+    for (let microtask = 0; microtask < 5; microtask++) await Promise.resolve();
+    expect(halted).toBe(false);
+
+    await waited;
+    expect(halted).toBe(true);
+    expect(await other).toBe('moot');
+  });
 });

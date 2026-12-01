@@ -324,7 +324,7 @@ describe('pausing inside a parallel()', () => {
     return journal;
   }
 
-  it('pauses at the call that needs approval with the calls after it recorded, which a resume answers from the record', () => {
+  it('pauses at the call that needs approval with the calls after it recorded, which a resume answers from the record', async () => {
     const journal = parallelOfFive(2);
 
     const pending = pendingCallOf('needs_approval', journal) as CodeCallJournalEntry;
@@ -339,7 +339,7 @@ describe('pausing inside a parallel()', () => {
     ]);
     const resumed = new RunReplay(source);
     expect(resumed.answerOf({ callIndex: 2 }, 'orders.note', { index: 2 })).toBeUndefined();
-    void expect(resumed.answerOf({ callIndex: 3 }, 'orders.note', { index: 3 })).resolves.toEqual({ noted: 3 });
+    await expect(resumed.answerOf({ callIndex: 3 }, 'orders.note', { index: 3 })).resolves.toEqual({ noted: 3 });
   });
 
   it('does not pause while a call beside it is still running: it may have run, and nothing records what it did', () => {
