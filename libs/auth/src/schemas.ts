@@ -1,6 +1,12 @@
 // What a server without auth configured needs from @frontmcp/auth: the auth option, session and claim schemas, and the
 // helpers that read them. The root entry imports these modules from here, so both share one instance of each.
 export * from './options/schema';
+export type {
+  AuthenticateFn,
+  AuthExtraHandler,
+  LoginRenderContext,
+  SecureStoreCustomBackend,
+} from './options/interfaces';
 export * from './options/utils';
 export * from './options/shared.schemas';
 export * from './options/public.schema';
