@@ -225,6 +225,26 @@ const requestOf = (exchange: Exchange) =>
 const charsetOf = (exchange: Exchange) =>
   /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(exchange.headers?.['content-type'] ?? '')?.[1].toLowerCase() ?? 'utf-8';
 
+const DECODERS: Record<string, (input: Buffer) => Buffer> = {
+  gzip: (input) => zlib.gunzipSync(input),
+  deflate: (input) => zlib.inflateSync(input),
+  br: (input) => zlib.brotliDecompressSync(input),
+  identity: (input) => input,
+};
+
+/** The flat fields of an exchange's form body, as the native host parses them: a repeated field as an array. */
+export function flatFormFields(exchange: Exchange): Record<string, string | string[]> {
+  const encoding = (exchange.headers?.['content-encoding'] ?? 'identity').toLowerCase();
+  const bytes = DECODERS[encoding](Buffer.from(exchange.body ?? ''));
+  const fields: Record<string, string | string[]> = Object.create(null);
+  for (const [name, value] of new URLSearchParams(bytes.toString('utf8'))) {
+    const seen = fields[name];
+    fields[name] = seen === undefined ? value : Array.isArray(seen) ? [...seen, value] : [seen, value];
+  }
+  // Through JSON, as the answers are, so a field such as `__proto__` is an own key
+  return JSON.parse(JSON.stringify(fields)) as Record<string, string | string[]>;
+}
+
 /**
  * What the native host (`future.builtInHost`, 2.0) does differently from the Express 5 host, on purpose. Each entry
  * names the requests it covers and the answer it allows for them besides Express's own.
@@ -232,17 +252,19 @@ const charsetOf = (exchange: Exchange) =>
 export const NATIVE_HOST_DIFFERENCES: Array<{
   difference: string;
   covers: (exchange: Exchange) => boolean;
-  check: (native: Outcome, express: Outcome) => boolean;
+  check: (native: Outcome, express: Outcome, exchange: Exchange) => boolean;
 }> = [
   {
     difference: 'JSON in a charset other than UTF-8 gets 415 (Express decodes it with iconv-lite)',
     covers: (exchange) => exchange.body !== undefined && isJson(requestOf(exchange)) && charsetOf(exchange) !== 'utf-8',
-    check: (native) => native.status === 415,
+    check: (native, express) => native.status === 415 || isDeepStrictEqual(native, express),
   },
   {
     difference: 'a form body is parsed as flat fields: a[b]=1 stays the key "a[b]" (Express parses it with qs)',
     covers: (exchange) => exchange.body !== undefined && isUrlencoded(requestOf(exchange)),
-    check: (native, express) => native.status === express.status && native.route === express.route,
+    check: (native, express, exchange) =>
+      isDeepStrictEqual({ ...native, body: undefined }, { ...express, body: undefined }) &&
+      (native.route === undefined || isDeepStrictEqual(native.body, flatFormFields(exchange))),
   },
 ];
 
@@ -279,7 +301,7 @@ export function nativeOutcomeDifference(exchange: Exchange, viaNodeHttp: Answer,
   const native = outcomeOf(viaNodeHttp);
   const express = outcomeOf(viaExpress);
   const listed = NATIVE_HOST_DIFFERENCES.find((entry) => entry.covers(exchange));
-  const same = isDeepStrictEqual(native, express) || listed?.check(native, express) === true;
+  const same = listed ? listed.check(native, express, exchange) : isDeepStrictEqual(native, express);
   return same ? undefined : { exchange, express, nodeHttp: native };
 }
 
