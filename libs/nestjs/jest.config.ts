@@ -30,7 +30,7 @@ module.exports = {
       },
     ],
   },
-  transformIgnorePatterns: ['node_modules/(?!(jose)/)'],
+  transformIgnorePatterns: ['node_modules/(?!(jose|@nestjs)/)'],
   moduleNameMapper: {
     ...require('../../jest.imports-mapper'),
     '^@frontmcp/sdk$': '<rootDir>/../sdk/src/index.ts',

@@ -73,8 +73,9 @@ MCP endpoint is `http://localhost:3000/mcp`.
   `http.securityHeaders`, `throttle`, `auth`, and `http.entryPath` for the prefix.
 - On Express, Nest's app adds `X-Powered-By: Express` before FrontMCP answers; turn it off with
   `app.getHttpAdapter().getInstance().disable('x-powered-by')`.
-- `app.close()` does not shut the FrontMCP server down, as with `createHandler()`: its providers' `onShutdown()` hooks
-  don't run.
+- `app.close()` shuts the FrontMCP server down in `beforeApplicationShutdown`, before Nest closes the HTTP server: its
+  providers' `onShutdown()` hooks run. Call `app.enableShutdownHooks()` for Nest to close on SIGTERM. Outside Nest,
+  the listener `FrontMcpInstance.createRequestListener()` returns has `close()`, which does the same.
 - Sessions live in memory by default. Behind several instances, keep them in Redis (see `configure-session`).
 - Supported: `@nestjs/common` and `@nestjs/core` 11 and 12; the e2e suite runs on 12 with Express and Fastify.
 

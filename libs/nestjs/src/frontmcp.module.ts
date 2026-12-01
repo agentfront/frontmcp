@@ -1,13 +1,18 @@
-import type { RequestListener } from 'node:http';
-
-import { Module, type DynamicModule, type FactoryProvider, type ModuleMetadata } from '@nestjs/common';
+import {
+  Inject,
+  Module,
+  type BeforeApplicationShutdown,
+  type DynamicModule,
+  type FactoryProvider,
+  type ModuleMetadata,
+} from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 
-import { FrontMcpInstance, type FrontMcpConfigInput } from '@frontmcp/sdk';
+import { FrontMcpInstance, type FrontMcpConfigInput, type FrontMcpRequestListener } from '@frontmcp/sdk';
 
 import { createFrontMcpMiddleware, frontMcpPaths } from './frontmcp-middleware';
 
-/** The Node request listener of the FrontMCP server the module mounted. */
+/** The Node request listener of the FrontMCP server the module mounted; `close()` shuts that server down. */
 export const FRONTMCP_REQUEST_LISTENER = Symbol('FRONTMCP_REQUEST_LISTENER');
 
 const FRONTMCP_MODULE_OPTIONS = Symbol('FRONTMCP_MODULE_OPTIONS');
@@ -26,7 +31,10 @@ export interface FrontMcpModuleAsyncOptions extends Pick<ModuleMetadata, 'import
 }
 
 /** Mounts while `NestFactory.create()` builds the providers: ahead of Nest's body parser, middleware and routes. */
-async function mountFrontMcp(options: FrontMcpModuleOptions, adapterHost: HttpAdapterHost): Promise<RequestListener> {
+async function mountFrontMcp(
+  options: FrontMcpModuleOptions,
+  adapterHost: HttpAdapterHost,
+): Promise<FrontMcpRequestListener> {
   const { httpAdapter } = adapterHost;
   if (!httpAdapter) {
     throw new Error('FrontMcpModule serves HTTP: create the application with NestFactory.create().');
@@ -39,7 +47,14 @@ async function mountFrontMcp(options: FrontMcpModuleOptions, adapterHost: HttpAd
 
 /** Serves a FrontMCP server from the Nest application's HTTP server, on the Express or the Fastify platform. */
 @Module({})
-export class FrontMcpModule {
+export class FrontMcpModule implements BeforeApplicationShutdown {
+  constructor(@Inject(FRONTMCP_REQUEST_LISTENER) private readonly listener: FrontMcpRequestListener) {}
+
+  /** Shuts the FrontMCP server down on `app.close()`, before Nest closes the HTTP server. */
+  beforeApplicationShutdown(): Promise<void> {
+    return this.listener.close();
+  }
+
   static forRoot(options: FrontMcpModuleOptions): DynamicModule {
     return FrontMcpModule.forRootAsync({ useFactory: () => options });
   }

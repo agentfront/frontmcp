@@ -20,6 +20,12 @@ async function main() {
           logger: NEST_LOG_LEVELS,
         })
       : await NestFactory.create(AppModule, { logger: NEST_LOG_LEVELS });
+  // app.close() on SIGTERM without exiting (tsx relays the signal twice): the process ends once nothing is left open
+  let closing: Promise<void> | undefined;
+  process.on('SIGTERM', () => {
+    closing ??= app.close();
+  });
+  process.once('beforeExit', () => console.log('[demo-e2e-nestjs] closed with nothing left open'));
   await app.listen(port);
 }
 
