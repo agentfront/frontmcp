@@ -374,10 +374,8 @@ production carried the stack.
 > succeeded before still succeeds), but the implicit DoS guard is gone
 > unless you set the option yourself.
 
-Custom `hostFactory` users build their own Express app and are **not
-affected** by `bodyLimit`/`urlencodedLimit` — those options are consumed only
-by the built-in `ExpressHostAdapter`. Custom-host deployments must configure
-their own body limits.
+A custom `hostFactory` gets `bodyLimit` and `urlencodedLimit` in its second argument and must apply them itself; see
+[Custom HTTP Host](#custom-http-host-hostfactory).
 
 ## Request Timeouts
 
@@ -726,6 +724,35 @@ http: {
 - A serverless handler (`createHandler`), a fetch handler for Workers and edge runtimes (`createFetchHandler`) and
   a stdio server (`runStdio`) open no listener of their own: they ignore the option and log
   `http.userContent is ignored: ...` at startup. Serve the files from your platform's static hosting there.
+
+## Custom HTTP Host (`hostFactory`)
+
+`http.hostFactory` serves the server on a host of your own (Fastify, Koa, ...). It is called with the `http` options
+and the options FrontMCP resolved for its built-in host: `cors`, `security` (the Host and Origin check),
+`securityHeaders`, `bodyLimit`, `urlencodedLimit` and the timeouts. The host must apply each of them; `hostKit()` from
+`@frontmcp/sdk` has the pieces the built-in hosts are made of (`createHostValidationMiddleware`,
+`resolveSecurityHeaders`, `answerRequestError`, ...), and `hostKit().createBuiltInHost(options)` is the built-in host
+itself.
+
+Prove the host with the conformance kit of `@frontmcp/testing`: it serves a FrontMCP server on the host and checks
+each answer (routes and params, the query string, JSON and form bodies and the body limit, the Host and Origin
+check, CORS, security headers, ETags, error answers without a stack, `initialize` and `tools/call`, a 2026-07-28
+request, SSE, `fetch` routes, `getRequestListener()` and `stop()`):
+
+```typescript
+// fastify-host.spec.ts
+import { describeHostConformance } from '@frontmcp/testing';
+
+describeHostConformance('fastify', {
+  host: (options) => createFastifyHost(options),
+  // Optional groups the host leaves out: their cases are reported as skipped with the reason
+  unsupported: { 'compressed-bodies': 'the proxy in front decodes bodies' },
+});
+```
+
+The optional groups are `form-bodies`, `compressed-bodies`, `conditional-requests` and `request-listener`; every
+other group is required. `deviations: { '<case id>': 'reason' }` skips a case the host answers differently on
+purpose. `hostConformanceSuite(options)` returns the same cases for another test runner.
 
 ## Verification
 
