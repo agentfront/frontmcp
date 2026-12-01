@@ -4,6 +4,7 @@ import {
   createTokenStorageAdapter,
   DcrClientRegistry,
   deriveAuthorizationId,
+  grantScopes,
   InMemoryAuthorizationStore,
   InMemoryConsentStore,
   InMemoryFederatedAuthSessionStore,
@@ -24,6 +25,7 @@ import {
   StorageOrchestratedTokenStore,
   TokenNotAvailableError,
   tokenStorageKeyHashSecret,
+  verifyClientAssertion,
   verifyPkce,
   type AuthorizationStore,
   type ClientAssertionInput,
@@ -1608,6 +1610,113 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       refresh_token: newRefreshRecord.token,
       scope: tokenRecord.scopes.join(' '),
     };
+  }
+
+  /** Whether `/oauth/token` accepts the `client_credentials` grant: `auth.clientCredentials` in local mode. */
+  isClientCredentialsEnabled(): boolean {
+    return isLocalMode(this.options) && this.options.clientCredentials === true;
+  }
+
+  /**
+   * Issue a token to a client acting for itself (RFC 6749 §4.4): a `dcr.clients` entry that lists the grant and
+   * authenticates with its secret or a `private_key_jwt` assertion. The client is the token's subject, so it is a
+   * `machine` principal. It carries the requested scopes, or all the client's when none is requested, each within the
+   * client's `scope` and `allowedScopes`. No refresh token is issued (RFC 6749 §4.4.3).
+   */
+  async issueClientCredentialsToken(request: {
+    clientId: string;
+    clientSecret?: string;
+    clientAssertion: ClientAssertionInput;
+    requestedScopes: string[];
+    audience: string;
+    issuer: string;
+  }): Promise<TokenResponse | { error: string; error_description: string }> {
+    const invalidClient = { error: 'invalid_client', error_description: 'Client authentication failed' };
+    const client = this.dcrClientRegistryImpl.get(request.clientId);
+    if (!client?.preRegistered) {
+      this.logger.warn('Client authentication failed at token endpoint (client_credentials): unknown client');
+      return invalidClient;
+    }
+    if (client.token_endpoint_auth_method === 'none') {
+      this.logger.warn('A public client asked for the client_credentials grant');
+      return {
+        error: 'unauthorized_client',
+        error_description: 'A public client may not use the client_credentials grant',
+      };
+    }
+    if (!(await this.authenticatesClient(client, request))) {
+      this.logger.warn('Client authentication failed at token endpoint (client_credentials)');
+      return invalidClient;
+    }
+    if (!client.grant_types.includes('client_credentials')) {
+      this.logger.warn('Client did not declare the client_credentials grant');
+      return {
+        error: 'unauthorized_client',
+        error_description: 'This client may not use the client_credentials grant',
+      };
+    }
+    const scopes = this.clientCredentialsScopes(client, request.requestedScopes);
+    if (!scopes) {
+      return { error: 'invalid_scope', error_description: 'A requested scope is not allowed for this client' };
+    }
+
+    const { SignJWT } = await loadJose();
+    const accessToken = await new SignJWT({
+      sub: client.client_id,
+      client_id: client.client_id,
+      gty: 'client_credentials',
+      scope: scopes.join(' '),
+    })
+      .setProtectedHeader(this.tokenKeys.protectedHeader())
+      .setIssuedAt()
+      .setIssuer(request.issuer)
+      .setAudience(request.audience)
+      .setExpirationTime(`${this.accessTokenTtlSeconds}s`)
+      .setJti(randomUUID())
+      .sign(await this.tokenKeys.signingKey());
+    this.logger.info(`Machine token issued to client: ${client.client_id}`);
+    return {
+      access_token: accessToken,
+      token_type: 'Bearer',
+      expires_in: this.accessTokenTtlSeconds,
+      ...(scopes.length > 0 ? { scope: scopes.join(' ') } : {}),
+    };
+  }
+
+  /** Whether the request authenticates the client by the method it was registered with: its secret, or its key. */
+  private async authenticatesClient(
+    client: RegisteredClient,
+    presented: { clientSecret?: string; clientAssertion: ClientAssertionInput },
+  ): Promise<boolean> {
+    const method = client.token_endpoint_auth_method;
+    if (method === 'client_secret_basic' || method === 'client_secret_post') {
+      return this.dcrClientRegistryImpl.verifyClientSecret(client.client_id, presented.clientSecret, client) === 'ok';
+    }
+    const keys = client.jwks;
+    if (method !== 'private_key_jwt' || !keys) return false;
+    try {
+      await verifyClientAssertion({
+        ...presented.clientAssertion,
+        clientId: client.client_id,
+        keys: async () => keys,
+        claimOnce: (key, ttlMs) => this.claimOnce(key, ttlMs),
+      });
+      return true;
+    } catch (err) {
+      this.logger.warn(`Client assertion refused at token endpoint (client_credentials): ${(err as Error).message}`);
+      return false;
+    }
+  }
+
+  /**
+   * The scopes of a `client_credentials` token: the client's `scope` within `allowedScopes` when none is requested,
+   * else the requested ones, or undefined when one of them is outside that set.
+   */
+  private clientCredentialsScopes(client: RegisteredClient, requested: readonly string[]): string[] | undefined {
+    const allowedScopes = (this.options as { allowedScopes?: string[] }).allowedScopes;
+    const clientScopes = grantScopes(client.scope?.split(' ') ?? [], allowedScopes);
+    if (requested.length === 0) return clientScopes;
+    return requested.every((scope) => clientScopes.includes(scope)) ? [...new Set(requested)] : undefined;
   }
 
   /**

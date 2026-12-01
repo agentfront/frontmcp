@@ -15,6 +15,8 @@
  * For code exchange: grant_type=authorization_code, code, redirect_uri, client_id (and auth), code_verifier
  *
  * For refresh: grant_type=refresh_token, refresh_token, client_id (and auth)
+ *
+ * For a client acting for itself (`auth.clientCredentials`): grant_type=client_credentials, client auth, scope, resource
  */
 /**
  * Quick checklist (security & correctness)
@@ -205,17 +207,30 @@ const anonymousGrant = z.object({
   resource: z.string().url().optional(),
 });
 
+const clientCredentialsGrant = z.object({
+  grant_type: z.literal('client_credentials'),
+  client_id: z.string().min(1),
+  client_secret: z.string().optional(),
+  client_assertion_type: z.string().optional(),
+  client_assertion: z.string().optional(),
+  /** Space-delimited scopes; without it the token carries every scope the client may hold */
+  scope: z.string().optional(),
+  /** The protected resource the token is for (RFC 8707) */
+  resource: z.string().url().optional(),
+});
+
 const tokenRequestSchema = z.discriminatedUnion('grant_type', [
   anonymousGrant,
   authorizationCodeGrant,
   refreshTokenGrant,
+  clientCredentialsGrant,
 ]);
 
 type TokenRequest = z.infer<typeof tokenRequestSchema>;
 
 const stateSchema = z.object({
   body: tokenRequestSchema.optional(),
-  grantType: z.enum(['authorization_code', 'refresh_token', 'anonymous']).optional(),
+  grantType: z.enum(['authorization_code', 'refresh_token', 'anonymous', 'client_credentials']).optional(),
   isDefaultAuthProvider: z
     .boolean()
     .describe('No sign-in to run: no auth options, or public mode (the same configuration, written out)'),
@@ -239,7 +254,13 @@ const outputSchema = HttpJsonSchema;
 
 const plan = {
   pre: ['checkIpFilter', 'acquireQuota', 'parseInput', 'validateInput'],
-  execute: ['handleAuthorizationCodeGrant', 'handleRefreshTokenGrant', 'handleAnonymousGrant', 'buildTokenResponse'],
+  execute: [
+    'handleAuthorizationCodeGrant',
+    'handleRefreshTokenGrant',
+    'handleAnonymousGrant',
+    'handleClientCredentialsGrant',
+    'buildTokenResponse',
+  ],
   post: ['validateOutput'],
 } as const satisfies FlowPlan<string>;
 
@@ -553,6 +574,65 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       expires_in: localAuth.anonymousTokenTtlSeconds(),
       refresh_token: randomUUID(),
     });
+  }
+
+  @Stage('handleClientCredentialsGrant', {
+    filter: ({ state }) => state.grantType === 'client_credentials',
+  })
+  async handleClientCredentialsGrant() {
+    const { body } = this.state.required;
+    if (body?.grant_type !== 'client_credentials') return;
+
+    const localAuth = this.scope.auth as LocalPrimaryAuth | undefined;
+    if (!localAuth?.isClientCredentialsEnabled?.()) {
+      this.respondWithTokenError(
+        'unsupported_grant_type',
+        'The client_credentials grant is not enabled on this server',
+      );
+      return;
+    }
+    // RFC 6749 §2.3: one client authentication method per request
+    if (body.client_secret !== undefined && body.client_assertion !== undefined) {
+      this.respondWithTokenError('invalid_request', 'Use one client authentication method');
+      return;
+    }
+    const canonicalResource = this.canonicalResource();
+    if (body.resource && !resourceUriMatches(body.resource, canonicalResource)) {
+      this.respondWithTokenError('invalid_target', 'Resource parameter does not match server URI');
+      return;
+    }
+
+    const result = await localAuth.issueClientCredentialsToken({
+      clientId: body.client_id,
+      clientSecret: body.client_secret,
+      clientAssertion: this.clientAssertion(body, localAuth),
+      requestedScopes: body.scope ? body.scope.split(' ').filter(Boolean) : [],
+      audience: canonicalResource,
+      issuer: localAuth.issuerFor(this.rawInput.request),
+    });
+    if ('error' in result) {
+      this.respondWithTokenError(result.error, result.error_description);
+      return;
+    }
+    this.state.set('tokenResponse', result);
+  }
+
+  /**
+   * An OAuth error response (RFC 6749 §5.2): 401 for `invalid_client`, with a `Basic` challenge when the client
+   * authenticated with the Authorization header, 400 otherwise.
+   */
+  private respondWithTokenError(error: string, errorDescription: string): void {
+    const usedBasic = /^Basic\s/i.test(String(this.rawInput.request.headers?.['authorization'] ?? ''));
+    const unauthorized = error === 'invalid_client';
+    this.respond(
+      httpRespond.json(
+        { error, error_description: errorDescription },
+        {
+          status: unauthorized ? 401 : 400,
+          ...(unauthorized && usedBasic ? { headers: { 'WWW-Authenticate': 'Basic realm="oauth"' } } : {}),
+        },
+      ),
+    );
   }
 
   @Stage('buildTokenResponse')

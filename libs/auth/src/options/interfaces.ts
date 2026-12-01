@@ -443,20 +443,24 @@ export interface LocalDcrClient {
   clientId: string;
   /** Confidential-client secret. Omit for public (PKCE) clients. */
   clientSecret?: string;
-  /** Exact redirect URIs this client may use (at least one). */
-  redirectUris: string[];
+  /** Exact redirect URIs this client may use: at least one for the `authorization_code` grant. */
+  redirectUris?: string[];
   /** Human-readable client name for consent/login screens. */
   clientName?: string;
   /**
-   * Token-endpoint auth method.
+   * Token-endpoint auth method. `private_key_jwt` needs {@link jwks} and is for a `client_credentials`-only client.
    * @default 'none'
    */
-  tokenEndpointAuthMethod?: 'none' | 'client_secret_basic' | 'client_secret_post';
+  tokenEndpointAuthMethod?: 'none' | 'client_secret_basic' | 'client_secret_post' | 'private_key_jwt';
+  /** The public keys a `private_key_jwt` client signs its client assertions with (RFC 7523). */
+  jwks?: JSONWebKeySet;
   /**
    * Allowed grant types, enforced at the token endpoint: without `refresh_token`, the client gets no refresh token.
+   * `client_credentials` (RFC 6749 §4.4) also needs {@link LocalAuthOptionsInterface.clientCredentials}, and a client
+   * that authenticates.
    * @default ['authorization_code', 'refresh_token']
    */
-  grantTypes?: Array<'authorization_code' | 'refresh_token'>;
+  grantTypes?: Array<'authorization_code' | 'refresh_token' | 'client_credentials'>;
   /**
    * Allowed response types.
    * @default ['code']
@@ -1109,6 +1113,14 @@ export interface LocalAuthOptionsInterface {
    * @see LocalDcrConfig
    */
   dcr?: LocalDcrConfig;
+  /**
+   * Accept the `client_credentials` grant (RFC 6749 §4.4) at `/oauth/token`, for an agent acting for itself with no
+   * user. Only a `dcr.clients` entry that lists `client_credentials` in its `grantTypes` and authenticates (a client
+   * secret, or `private_key_jwt`) may use it. The token names the client as its subject, so it is a `machine`
+   * principal, carries the client's `scope` at most, and comes without a refresh token.
+   * @default false
+   */
+  clientCredentials?: boolean;
   /**
    * Custom authorization-UI slots (#469): a slot → relative `.tsx`/`.jsx` path
    * map. Each component replaces the built-in login / consent / incremental /

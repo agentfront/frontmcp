@@ -676,6 +676,7 @@ export {
   CLIENT_ASSERTION_TYPE_JWT_BEARER,
   CLIENT_ASSERTION_SIGNING_ALGORITHMS,
   MAX_CLIENT_ASSERTION_LIFETIME_SECONDS,
+  verifyClientAssertion,
   type ClientAssertionInput,
   type ClientAssertionCheck,
   // Validator
