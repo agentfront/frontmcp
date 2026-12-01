@@ -206,10 +206,24 @@ describe('watchFiles', () => {
       await fs.promises.rm(inbox, { recursive: true });
       expect(await watch.until(1)).toEqual([{ type: 'unlink', path: file }]);
 
-      await fs.promises.mkdir(inbox);
-      await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 100));
-      await fs.promises.writeFile(file, 'more mail');
+      const nodeFs = jest.requireActual<typeof import('fs')>('fs');
+      const looksAtInbox = () => jest.mocked(nodeFs.promises.stat).mock.calls.filter(([at]) => at === inbox).length;
+      const staging = path.join(root, 'staging');
+      await fs.promises.mkdir(staging);
+      await fs.promises.writeFile(path.join(staging, 'mail.txt'), 'more mail');
+      // A new watcher can miss the first changes: change the parent until its watch looks at the inbox again
+      const looksBefore = looksAtInbox();
+      const deadline = Date.now() + 5000;
+      for (let nudge = 1; looksAtInbox() === looksBefore; nudge++) {
+        if (Date.now() > deadline) throw new Error('the watch of the parent directory did not look again');
+        await fs.promises.writeFile(path.join(root, 'nudge.txt'), String(nudge));
+        await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS * 2));
+      }
+      await fs.promises.rename(staging, inbox);
+
       expect((await watch.until(2))[1]).toEqual({ type: 'add', path: file });
+      const inboxWatchers = () => jest.mocked(nodeFs.watch).mock.calls.filter(([at]) => at === inbox).length;
+      await untilTrue(() => inboxWatchers() === 2);
     });
   });
 
