@@ -31,6 +31,7 @@ describe('frontMcpPaths', () => {
 
   it('takes the given paths instead of the defaults', () => {
     expect(frontMcpPaths(configWith(), ['/mcp/', 'oauth'])).toEqual(['/mcp', '/oauth']);
+    expect(frontMcpPaths(configWith(), [`${'/'.repeat(50_000)}mcp${'/'.repeat(50_000)}`])).toEqual(['/mcp']);
   });
 
   it.each([

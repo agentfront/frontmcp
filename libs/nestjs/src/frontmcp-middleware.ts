@@ -10,7 +10,11 @@ export type FrontMcpMiddleware = (request: IncomingMessage, response: ServerResp
 const ROUTE_PARAMETER = /[:*(]/;
 
 function normalizePath(path: string): string {
-  const segments = path.replace(/^\/+|\/+$/g, '');
+  let start = 0;
+  let end = path.length;
+  while (start < end && path[start] === '/') start++;
+  while (end > start && path[end - 1] === '/') end--;
+  const segments = path.slice(start, end);
   return segments ? `/${segments}` : '';
 }
 
