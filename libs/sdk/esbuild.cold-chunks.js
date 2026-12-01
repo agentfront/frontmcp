@@ -7,9 +7,13 @@ const NAMESPACE = 'cold-chunks';
 const LOADED_KINDS = new Set(['import-statement', 'require-call', 'dynamic-import']);
 const EXPORT_STAR = /^export \* from ['"]([^'"]+)['"]/gm;
 
-const specifier = (modulePath) => JSON.stringify(`${NAMESPACE}:${modulePath}`);
+const UNSAFE_IN_SOURCE = /[<>/\u2028\u2029]/g;
+const unicodeEscape = (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`;
+// A string literal for generated code: JSON quoting, with characters that could end a literal or a script escaped
+const sourceLiteral = (value) => JSON.stringify(String(value)).replace(UNSAFE_IN_SOURCE, unicodeEscape);
+const specifier = (modulePath) => sourceLiteral(`${NAMESPACE}:${modulePath}`);
 const metafileKey = (absolutePath) => path.relative(process.cwd(), absolutePath).split(path.sep).join('/');
-const moduleKey = (plan, file) => JSON.stringify(path.posix.relative(plan.sourceRoot, file));
+const moduleKey = (plan, file) => sourceLiteral(path.posix.relative(plan.sourceRoot, file));
 
 function reachable(inputs, roots, followsKind) {
   const reached = new Set(roots);
@@ -82,7 +86,7 @@ const namespaceTable = (plan, files) =>
 
 function hostSource(plan) {
   const chunkFiles = [...plan.exposedByChunk.keys()].map(
-    (name) => `${JSON.stringify(name)}:()=>require(${JSON.stringify(`./chunks/${name}.js`)})`,
+    (name) => `${sourceLiteral(name)}:()=>require(${sourceLiteral(`./chunks/${name}.js`)})`,
   );
   return `const mainModules=${namespaceTable(plan, plan.sharedMainModules)};
 const chunkFiles={${chunkFiles.join(',')}};
@@ -109,7 +113,7 @@ function namespaceOf(plan, file, inChunk) {
   const host = inChunk ? `require(${specifier('link')}).host` : `require(${specifier('host')})`;
   const chunkName = plan.chunkOf.get(file);
   return chunkName
-    ? `${host}.chunk(${JSON.stringify(chunkName)},${moduleKey(plan, file)})`
+    ? `${host}.chunk(${sourceLiteral(chunkName)},${moduleKey(plan, file)})`
     : `${host}.main(${moduleKey(plan, file)})`;
 }
 
@@ -119,7 +123,7 @@ function moduleSource(plan, modulePath, inChunk) {
   if (modulePath === 'link') return 'exports.host=undefined;';
   if (modulePath === 'dynamic') return 'module.exports={};';
   if (kind === 'entry') return chunkEntrySource(plan, file);
-  if (kind === 'namespace') return `import*as namespace from ${JSON.stringify(path.resolve(file))};export{namespace};`;
+  if (kind === 'namespace') return `import*as namespace from ${sourceLiteral(path.resolve(file))};export{namespace};`;
   if (kind === 'exports') return `module.exports=${namespaceOf(plan, file, inChunk)};`;
   // Names imported from a facade resolve at run time through its prototype, the namespace in the other file
   return `import*as facade from ${specifier(modulePath)};export*from ${specifier('dynamic')};Object.setPrototypeOf(facade,${namespaceOf(plan, file, inChunk)});`;
