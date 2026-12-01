@@ -159,9 +159,14 @@ export function formatUpgradeSummary(result: UpgradeResult, root: string): strin
   lines.push(...skippedLines);
 
   if (result.autoFixes.length > 0) {
-    const appliedFixes = countOf(result.autoFixes.length, 'automatic fix', 'automatic fixes');
-    lines.push('', c('bold', `${result.dryRun ? 'Would apply' : 'Applied'} ${appliedFixes}:`));
-    for (const applied of result.autoFixes) {
+    const changingFixes = result.autoFixes.filter((applied) => applied.changedFiles.length > 0);
+    if (changingFixes.length === 0) {
+      lines.push('', 'No automatic fix changed any file.');
+    } else {
+      const appliedFixes = countOf(changingFixes.length, 'automatic fix', 'automatic fixes');
+      lines.push('', c('bold', `${result.dryRun ? 'Would apply' : 'Applied'} ${appliedFixes}:`));
+    }
+    for (const applied of changingFixes) {
       lines.push(`  ${applied.entry.id} ${applied.id}: ${countOf(applied.changedFiles.length, 'file', 'files')}`);
       for (const file of applied.changedFiles) lines.push(c('gray', `    ${relative(file)}`));
     }

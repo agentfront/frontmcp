@@ -107,6 +107,32 @@ describe('frontmcp upgrade', () => {
     expect(output).toContain('Would write 4 files and run `yarn install`.');
   });
 
+  it('counts and lists only the automatic fixes that change a file', async () => {
+    fs.writeFileSync(path.join(root, 'test', 'double.ts'), FIXTURE['src/unrelated.ts']);
+    const { value, lines } = services();
+
+    const result = await runUpgrade({ cwd: root, dryRun: true }, value);
+
+    expect(result.manualEntries.map((entry) => entry.id)).not.toContain('BC-061');
+    const output = lines.join('\n');
+    expect(output).toContain('Would apply 2 automatic fixes:');
+    expect(output).toContain('BC-059 mock-oauth-server-lenient: 1 file');
+    expect(output).not.toContain('direct-mcp-server-scope');
+  });
+
+  it('says so when no automatic fix changes a file', async () => {
+    for (const file of ['src/db.ts', 'test/auth.spec.ts', 'test/double.ts']) {
+      fs.writeFileSync(path.join(root, file), FIXTURE['src/unrelated.ts']);
+    }
+    const { value, lines } = services();
+
+    await runUpgrade({ cwd: root, to: '1.14.0', dryRun: true }, value);
+
+    const output = lines.join('\n');
+    expect(output).toContain('No automatic fix changed any file.');
+    expect(output).not.toContain('automatic fixes:');
+  });
+
   it('writes the bumps and automatic fixes, then installs with the project package manager', async () => {
     const { value, install } = services();
 
