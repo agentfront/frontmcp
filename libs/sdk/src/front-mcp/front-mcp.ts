@@ -61,6 +61,9 @@ import { redirectConsoleToStderr } from './stdio-console';
  */
 export type ConfigOrServerClass = FrontMcpConfigInput | (abstract new (...args: never[]) => unknown);
 
+/** A Node request listener whose `close()` shuts its server down, as `shutdown()` does. */
+export type FrontMcpRequestListener = RequestListener & { close(): Promise<void> };
+
 /**
  * Tracks whether a stdio server has already connected in this process. stdio
  * owns the single stdin/stdout pair, so only one connection can exist — a
@@ -516,14 +519,14 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /**
    * Like {@link createHandler}, but returns a Node request listener `(req, res)` on any host, with no notice: what
-   * `getHandler()` returns in 2.0.
+   * `getHandler()` returns in 2.0. Its `close()` shuts the server down, as `shutdown()` does.
    *
    * @example
    * http.createServer(await FrontMcpInstance.createRequestListener(config)).listen(3000);
    */
   public static async createRequestListener(
     options: FrontMcpConfigInput | FrontMcpConfigType,
-  ): Promise<RequestListener> {
+  ): Promise<FrontMcpRequestListener> {
     const { instance, server } = await FrontMcpInstance.preparedServer(
       options,
       'a request listener (createRequestListener)',
@@ -536,7 +539,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
           'the http.hostFactory host has no getRequestListener()',
         );
       }
-      return listener;
+      const requestListener: RequestListener = (request, response) => listener(request, response);
+      return Object.assign(requestListener, { close: () => instance.shutdown() });
     } catch (error) {
       // shutdown() logs any step that fails; the caller needs the reason no listener was returned
       await instance.shutdown().catch(() => undefined);
