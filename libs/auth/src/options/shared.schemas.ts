@@ -323,29 +323,45 @@ export type UpstreamProviderOptionsInput = z.input<typeof upstreamProviderSchema
  * No PII: only OAuth client metadata (ids, redirect URIs, grant/response types)
  * is stored — never end-user identity.
  */
-export const localDcrClientSchema = z.object({
-  /** Stable, pre-assigned client identifier the client authenticates with. */
-  clientId: z.string().min(1),
-  /**
-   * Confidential-client secret. Omit for public clients
-   * (`token_endpoint_auth_method: 'none'`, the default).
-   */
-  clientSecret: z.string().min(1).optional(),
-  /** Exact redirect URIs this client is allowed to use (at least one). */
-  redirectUris: z.array(z.string().url()).min(1, 'At least one redirect_uri is required'),
-  /** Human-readable name shown on consent/login screens. */
-  clientName: z.string().optional(),
-  /**
-   * Token-endpoint auth method. Defaults to `'none'` (public PKCE client).
-   */
-  tokenEndpointAuthMethod: z.enum(['none', 'client_secret_basic', 'client_secret_post']).default('none'),
-  /** Allowed grant types; without `refresh_token`, the client gets no refresh token. Defaults to both. */
-  grantTypes: z.array(z.enum(['authorization_code', 'refresh_token'])).default(['authorization_code', 'refresh_token']),
-  /** Allowed response types. Defaults to `['code']`. */
-  responseTypes: z.array(z.enum(['code'])).default(['code']),
-  /** Space-delimited scopes this client may be granted; a request for others is narrowed to these. */
-  scope: z.string().optional(),
-});
+export const localDcrClientSchema = z
+  .object({
+    /** Stable, pre-assigned client identifier the client authenticates with. */
+    clientId: z.string().min(1),
+    /**
+     * Confidential-client secret. Omit for public clients
+     * (`token_endpoint_auth_method: 'none'`, the default).
+     */
+    clientSecret: z.string().min(1).optional(),
+    /** Exact redirect URIs this client is allowed to use: at least one for the `authorization_code` grant. */
+    redirectUris: z.array(z.string().url()).default([]),
+    /** Human-readable name shown on consent/login screens. */
+    clientName: z.string().optional(),
+    /**
+     * Token-endpoint auth method. Defaults to `'none'` (public PKCE client). `private_key_jwt` needs `jwks` and is
+     * for a `client_credentials`-only client.
+     */
+    tokenEndpointAuthMethod: z
+      .enum(['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt'])
+      .default('none'),
+    /** The public keys a `private_key_jwt` client signs its client assertions with (RFC 7523). */
+    jwks: jsonWebKeySetSchema.optional(),
+    /**
+     * Allowed grant types; without `refresh_token`, the client gets no refresh token. Defaults to
+     * `authorization_code` and `refresh_token`. `client_credentials` also needs `auth.clientCredentials: true`.
+     */
+    grantTypes: z
+      .array(z.enum(['authorization_code', 'refresh_token', 'client_credentials']))
+      .default(['authorization_code', 'refresh_token']),
+    /** Allowed response types. Defaults to `['code']`. */
+    responseTypes: z.array(z.enum(['code'])).default(['code']),
+    /** Space-delimited scopes this client may be granted; a request for others is narrowed to these. */
+    scope: z.string().optional(),
+  })
+  .superRefine((client, ctx) => {
+    if (client.grantTypes.includes('authorization_code') && client.redirectUris.length === 0) {
+      ctx.addIssue({ code: 'custom', path: ['redirectUris'], message: 'At least one redirect_uri is required' });
+    }
+  });
 
 export type LocalDcrClientConfig = z.infer<typeof localDcrClientSchema>;
 export type LocalDcrClientConfigInput = z.input<typeof localDcrClientSchema>;

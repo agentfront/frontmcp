@@ -181,6 +181,8 @@ export const localAuthSchema = z.object({
   // omitting it preserves today's behavior exactly (DCR on in dev, off in prod;
   // no allowlist; no initial access token).
   dcr: localDcrConfigSchema.optional(),
+  // Opt-in client_credentials grant for the dcr.clients that list it (#1574)
+  clientCredentials: z.boolean().default(false),
 } satisfies RawZodShape<LocalAuthOptionsInterface>);
 
 // ============================================

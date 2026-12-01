@@ -49,9 +49,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Redis listings. Then +926 and +929: the JSON content type check and the session limits of the MCP transport. Then
   // +396 and +398: owners of runtime-registered jobs, input rules on parsed arguments and ipFilter on /metrics. Then
   // +414 and +414: a resource read under another spelling of its URI. Then +171 and +170: the review follow-ups of the
-  // 1.14 stack. Then +503 and +503: encoded reserved characters kept apart in resource URIs
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_367_104 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_374_341 },
+  // 1.14 stack. Then +503 and +503: encoded reserved characters kept apart in resource URIs. Then +257 and +257: the
+  // auth.clientCredentials option and the dcr.clients fields it reads (#1574), whose checks run on the server only
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_367_361 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_374_598 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -64,8 +65,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // detached run limits and event hook state without signing secrets. Then +198: limits on resource subscriptions and
 // materialized template keys. Then +490: the JSON content type check and the session limits of the MCP transport. Then
 // +16: owners of runtime-registered jobs, input rules on parsed arguments and ipFilter on /metrics. Then +242: the
-// review follow-ups of the 1.14 stack
-const VITE_INITIAL_CHUNK_MAX_BYTES = 795_965;
+// review follow-ups of the 1.14 stack. Then +256: the auth.clientCredentials option and its dcr.clients fields (#1574)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 796_221;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

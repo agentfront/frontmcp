@@ -13,12 +13,13 @@
  *   - pre-registered client   → authorize accepts it WITHOUT a DCR round-trip
  *   - default (no dcr)        → register still works (control)
  *   - SQLite tokenStorage     → a registered client is known after a restart (#1478)
+ *   - client_credentials      → a pre-registered agent gets a machine token (#1574)
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { expect, TestServer } from '@frontmcp/testing';
+import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
 import { generateCodeVerifier, sha256Base64url } from '@frontmcp/utils';
 
 import { browserFetch } from './browser-fetch';
@@ -381,4 +382,69 @@ describe('#1478 local-AS DCR — registered clients survive a restart on a SQLit
       await second.stop();
     }
   }, 180000);
+});
+
+describe('#1574 client_credentials for a pre-registered agent', () => {
+  let server: TestServer;
+  let baseUrl: string;
+  const MACHINE_SECRET = 'e2e-reporting-agent-value';
+
+  beforeAll(async () => {
+    server = await TestServer.start({
+      command: `npx tsx ${SERVER_ENTRY}`,
+      project: 'demo-e2e-local-auth',
+      startupTimeout: 60000,
+      env: { DCR_MACHINE_CLIENT_SECRET: MACHINE_SECRET },
+      debug: process.env['DEBUG'] === '1',
+    });
+    baseUrl = server.info.baseUrl;
+  }, 90000);
+
+  afterAll(async () => {
+    if (server) await server.stop();
+  });
+
+  const requestToken = (secret: string) =>
+    fetch(`${baseUrl}/oauth/token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Authorization: `Basic ${Buffer.from(`reporting-agent:${secret}`).toString('base64')}`,
+      },
+      body: 'grant_type=client_credentials',
+    });
+
+  it('issues a machine token that calls a tool as the agent', async () => {
+    expect((await asMetadata(baseUrl))['grant_types_supported']).toContain('client_credentials');
+
+    const res = await requestToken(MACHINE_SECRET);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { access_token: string; refresh_token?: string; scope?: string };
+    expect(body.refresh_token).toBeUndefined();
+    expect(body.scope).toBe('read');
+
+    const client = await McpTestClient.create({
+      baseUrl,
+      transport: 'streamable-http',
+      auth: { token: body.access_token },
+    }).buildAndConnect();
+    try {
+      const result = await client.tools.call('whoami', {});
+      expect(result).toBeSuccessful();
+      expect(result.json<{ principal: unknown }>().principal).toEqual({
+        kind: 'machine',
+        sub: 'client:reporting-agent',
+        clientId: 'reporting-agent',
+        grantType: 'client_credentials',
+      });
+    } finally {
+      await client.disconnect();
+    }
+  });
+
+  it('refuses a wrong secret with 401 invalid_client', async () => {
+    const res = await requestToken('not-the-secret');
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { error: string }).error).toBe('invalid_client');
+  });
 });

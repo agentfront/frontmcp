@@ -45,6 +45,20 @@ function resolveDcrEnabled(auth: unknown): boolean {
   return !isProduction();
 }
 
+/** Whether the token endpoint takes the `client_credentials` grant, and whether a client of it signs assertions. */
+function resolveClientCredentials(auth: unknown): { enabled: boolean; keyClients: boolean } {
+  if (!auth || !isLocalMode(auth as never)) return { enabled: false, keyClients: false };
+  const local = auth as {
+    clientCredentials?: boolean;
+    dcr?: { clients?: Array<{ tokenEndpointAuthMethod?: string }> };
+  };
+  const enabled = local.clientCredentials === true;
+  const keyClients = (local.dcr?.clients ?? []).some((client) => client.tokenEndpointAuthMethod === 'private_key_jwt');
+  return { enabled, keyClients: enabled && keyClients };
+}
+
+const grantTypeSchema = z.enum(['authorization_code', 'refresh_token', 'client_credentials']);
+
 const inputSchema = httpInputSchema;
 
 const tokenEndpointAuthMethodSchema = z.enum(['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt']);
@@ -69,9 +83,7 @@ const AuthServerMetadataSchema = z.object({
       token_endpoint_auth_methods_supported: z.array(tokenEndpointAuthMethodSchema).optional(),
       token_endpoint_auth_signing_alg_values_supported: z.array(z.string()).optional(),
       response_types_supported: z.array(z.enum(['code'])).default(['code']),
-      grant_types_supported: z
-        .array(z.enum(['authorization_code', 'refresh_token']))
-        .default(['authorization_code', 'refresh_token']),
+      grant_types_supported: z.array(grantTypeSchema).default(['authorization_code', 'refresh_token']),
       scopes_supported: z.array(z.string()).default(['openid', 'profile', 'email']),
       code_challenge_methods_supported: z.array(z.enum(['S256'])).default(['S256']),
     })
@@ -96,6 +108,7 @@ export const wellKnownAsStateSchema = z.object({
   tokenEndpointAuthMethods: z
     .array(tokenEndpointAuthMethodSchema)
     .default(['none', 'client_secret_basic', 'client_secret_post']),
+  grantTypes: z.array(grantTypeSchema).default(['authorization_code', 'refresh_token']),
   dcrEnabled: z.boolean().default(true),
   isOrchestrated: z.boolean(),
   // CIMD support
@@ -171,6 +184,8 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
       cimdEnabled = metadata.auth.cimd?.enabled ?? true;
     }
 
+    const clientCredentials = resolveClientCredentials(metadata.auth);
+
     this.state.set(
       wellKnownAsStateSchema.parse({
         baseUrl,
@@ -180,9 +195,13 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
         // entries; a `*` glob names no scope a client could ask for.
         scopesSupported:
           metadata.auth && isOrchestratedMode(metadata.auth) ? advertisedScopes(metadata.auth.allowedScopes) : [],
-        tokenEndpointAuthMethods: cimdEnabled
-          ? ['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt']
-          : ['none', 'client_secret_basic', 'client_secret_post'],
+        tokenEndpointAuthMethods:
+          cimdEnabled || clientCredentials.keyClients
+            ? ['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt']
+            : ['none', 'client_secret_basic', 'client_secret_post'],
+        grantTypes: clientCredentials.enabled
+          ? ['authorization_code', 'refresh_token', 'client_credentials']
+          : ['authorization_code', 'refresh_token'],
         // #462 — advertise registration_endpoint only when local-AS DCR is
         // actually active (explicit auth.dcr.enabled, else dev/prod default).
         dcrEnabled: resolveDcrEnabled(metadata.auth),
@@ -200,6 +219,7 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
       oauthBaseUrl,
       scopesSupported,
       tokenEndpointAuthMethods,
+      grantTypes,
       dcrEnabled,
       isOrchestrated,
       cimdEnabled,
@@ -237,7 +257,7 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
             ? { token_endpoint_auth_signing_alg_values_supported: CLIENT_ASSERTION_SIGNING_ALGORITHMS }
             : {}),
           response_types_supported: ['code'],
-          grant_types_supported: ['authorization_code', 'refresh_token'],
+          grant_types_supported: grantTypes,
           scopes_supported: scopesSupported,
           code_challenge_methods_supported: ['S256'],
           // Every authorization response, error responses included, carries `iss` (RFC 9207 §2, §3).

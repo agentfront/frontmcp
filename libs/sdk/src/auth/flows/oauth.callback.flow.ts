@@ -526,6 +526,12 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       }
     }
 
+    if (userSub && localAuth.isReservedPersonSubject?.(userSub)) {
+      this.logger.warn('Sign-in refused: the subject takes the client: namespace of client_credentials tokens');
+      this.respond(this.htmlPage(this.renderErrorPage('access_denied', 'This account cannot sign in here'), 400));
+      return;
+    }
+
     // Validate federated login is enabled for this authorization request
     if (isFederated && !pendingAuth.federatedLogin) {
       this.logger.warn('Federated login not enabled for this authorization request');

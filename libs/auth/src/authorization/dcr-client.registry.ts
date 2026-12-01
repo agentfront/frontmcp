@@ -23,6 +23,8 @@ import {
   type StorageAdapter,
 } from '@frontmcp/utils';
 
+import type { JSONWebKeySet } from '../common/jwt.types';
+import { AuthInvalidInputError } from '../errors/auth-internal.errors';
 import { REFRESH_TOKEN_TTL_MS } from '../session/authorization.store';
 import { isLoopbackRedirectUri } from '../utils/redirect-uri.utils';
 import { storedClientSchema } from './dcr-client.metadata';
@@ -44,6 +46,8 @@ export interface RegisteredClient {
   redirect_uris: string[];
   client_name?: string;
   scope?: string;
+  /** The public keys of a pre-registered `private_key_jwt` client. */
+  jwks?: JSONWebKeySet;
   /** Seconds since epoch when the client was registered/seeded. */
   created_at: number;
   /** True for clients minted by DCR (vs pre-registered trusted clients). */
@@ -56,10 +60,11 @@ export interface RegisteredClient {
 export interface PreRegisteredClientInput {
   clientId: string;
   clientSecret?: string;
-  redirectUris: string[];
+  redirectUris?: string[];
   clientName?: string;
-  tokenEndpointAuthMethod?: 'none' | 'client_secret_basic' | 'client_secret_post';
-  grantTypes?: Array<'authorization_code' | 'refresh_token'>;
+  tokenEndpointAuthMethod?: 'none' | 'client_secret_basic' | 'client_secret_post' | 'private_key_jwt';
+  jwks?: JSONWebKeySet;
+  grantTypes?: Array<'authorization_code' | 'refresh_token' | 'client_credentials'>;
   responseTypes?: Array<'code'>;
   scope?: string;
 }
@@ -260,6 +265,26 @@ function secretDigest(client: RegisteredClient): Uint8Array | undefined {
 }
 
 /**
+ * Refuse a `dcr.clients` entry that would hold the `client_credentials` grant without authenticating, or a
+ * `private_key_jwt` entry without keys or with another grant: the code grant checks no assertion for such a client.
+ */
+function assertClientCredentialsClient(client: PreRegisteredClientInput): void {
+  const grantTypes = client.grantTypes ?? ['authorization_code', 'refresh_token'];
+  const method = client.tokenEndpointAuthMethod ?? 'none';
+  if (grantTypes.includes('client_credentials') && method === 'none') {
+    throw new AuthInvalidInputError(
+      `dcr.clients "${client.clientId}": a client_credentials client must authenticate with client_secret_basic, client_secret_post or private_key_jwt`,
+    );
+  }
+  const machineOnly = grantTypes.length > 0 && grantTypes.every((grantType) => grantType === 'client_credentials');
+  if (method === 'private_key_jwt' && (!machineOnly || !client.jwks?.keys.length)) {
+    throw new AuthInvalidInputError(
+      `dcr.clients "${client.clientId}": a private_key_jwt client needs jwks and grantTypes: ['client_credentials']`,
+    );
+  }
+}
+
+/**
  * Local-AS DCR client registry. Seeded from `dcr.clients` at construction and
  * mutated by `POST /oauth/register` at runtime.
  */
@@ -289,15 +314,17 @@ export class DcrClientRegistry {
     const clients = this.config.clients ?? [];
     const now = Math.floor(Date.now() / 1000);
     for (const c of clients) {
+      assertClientCredentialsClient(c);
       this.clients.set(c.clientId, {
         client_id: c.clientId,
         client_secret: c.clientSecret,
         token_endpoint_auth_method: c.tokenEndpointAuthMethod ?? 'none',
         grant_types: c.grantTypes ?? ['authorization_code', 'refresh_token'],
         response_types: c.responseTypes ?? ['code'],
-        redirect_uris: c.redirectUris,
+        redirect_uris: c.redirectUris ?? [],
         client_name: c.clientName,
         scope: c.scope,
+        jwks: c.jwks,
         created_at: now,
         dev: false,
         preRegistered: true,
