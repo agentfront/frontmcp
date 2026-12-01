@@ -84,6 +84,35 @@ describe('LeaseHolder with prefer', () => {
     expect(await storage.get(KEY)).toBe(preferred.holder.id);
   });
 
+  it('renews the lease before it hands it over, and reports it lost when another process holds it already', async () => {
+    const other = probe(false, () => new Promise(() => undefined));
+    const preferred = probe(true);
+    await start(other, preferred);
+    await storage.set(KEY, 'a-third-process', { ttlSeconds: 60 });
+
+    await jest.advanceTimersByTimeAsync(LEASE_MS / 3);
+
+    expect(other.holder.holding).toBe(false);
+    expect(other.events).toContain(`stopped at ${LEASE_MS / 3}`);
+    expect(other.logger.warn).toHaveBeenCalledWith('Duty "sweep" lost its lease; another process runs it now');
+    expect(await storage.get(KEY)).toBe('a-third-process');
+  });
+
+  it('extends the lease at the check that starts the hand-over', async () => {
+    let finishWork: () => void = () => undefined;
+    const work = new Promise<void>((resolve) => (finishWork = resolve));
+    const other = probe(false, () => work);
+    const preferred = probe(true);
+    await start(other, preferred);
+    const renewals = jest.spyOn(storage, 'expireIfEquals');
+
+    await jest.advanceTimersByTimeAsync(LEASE_MS / 3);
+
+    expect(other.events).toContain(`stopped at ${LEASE_MS / 3}`);
+    expect(renewals).toHaveBeenCalledWith(KEY, other.holder.id, LEASE_MS / 1_000);
+    finishWork();
+  });
+
   it('keeps renewing the lease while the work it hands over outlasts the lease, and starts no new work meanwhile', async () => {
     let finishWork: () => void = () => undefined;
     const work = new Promise<void>((resolve) => (finishWork = resolve));
