@@ -52,15 +52,26 @@ const config: FrontMcpConfigInput = {
   logging: { level: LogLevel.Off, enableConsole: false },
 };
 
-/** The paths whose slow route handlers ran to their end. */
+/** The paths whose slow route handlers started, and those that ran to their end. */
+const startedRoutes: string[] = [];
 const finishedRoutes: string[] = [];
+
+/** What a slow route handler waits for once started: one second, unless a test holds it until it releases it. */
+const ONE_SECOND = () => new Promise<void>((resolve) => setTimeout(resolve, 1_000));
+let routeHold: () => Promise<void> = ONE_SECOND;
+
+/** Run a slow route handler for `routePath`: it starts, waits for the hold, and ends. */
+async function slowRoute(routePath: string): Promise<void> {
+  startedRoutes.push(routePath);
+  await routeHold();
+  finishedRoutes.push(routePath);
+}
 
 /** A page for holders of the server's token that takes longer to answer than the server's idle time. */
 @HttpRoute({ method: 'GET', path: '/slow-page', auth: 'bearer' })
 class SlowPageRoute extends HttpRouteContext {
   async handle(): Promise<HttpOutput> {
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-    finishedRoutes.push('/slow-page');
+    await slowRoute('/slow-page');
     return { kind: 'text', status: 200, body: 'the page', contentType: 'text/plain; charset=utf-8' };
   }
 }
@@ -69,8 +80,7 @@ class SlowPageRoute extends HttpRouteContext {
 @HttpRoute({ method: 'GET', path: '/slow-public', auth: 'public' })
 class SlowPublicPageRoute extends HttpRouteContext {
   async handle(): Promise<HttpOutput> {
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-    finishedRoutes.push('/slow-public');
+    await slowRoute('/slow-public');
     return { kind: 'text', status: 200, body: 'the public page', contentType: 'text/plain; charset=utf-8' };
   }
 }
@@ -89,8 +99,7 @@ const routesConfig: FrontMcpConfigInput = {
         path: '/slow-plain',
         auth: true,
         handler: async (_request, response) => {
-          await new Promise((resolve) => setTimeout(resolve, 1_000));
-          finishedRoutes.push('/slow-plain');
+          await slowRoute('/slow-plain');
           response.status(200).json({ plain: true });
         },
       },
@@ -148,6 +157,9 @@ posixOnly('a shared local server exiting on its own', () => {
     process.env['FRONTMCP_HOME'] = home;
     servers = [];
     exit = jest.fn();
+    routeHold = ONE_SECOND;
+    startedRoutes.length = 0;
+    finishedRoutes.length = 0;
   });
 
   afterEach(async () => {
@@ -322,7 +334,6 @@ posixOnly('a shared local server exiting on its own', () => {
 
   it('exits idle while a public page answers a request, and waits for it when it exits', async () => {
     const record = await serve('http', { idleTimeoutMs: 300 }, { config: routesConfig });
-    finishedRoutes.length = 0;
     const pending = get(record, '/slow-public');
 
     await waitUntil(() => exit.mock.calls.length > 0, 'the idle server to exit');
@@ -348,18 +359,35 @@ posixOnly('a shared local server exiting on its own', () => {
       servers.pop();
     });
 
+    /** Hold the slow handlers until the returned function releases them. */
+    function holdRoutes(): () => void {
+      let release: () => void = () => undefined;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      routeHold = () => released;
+      return release;
+    }
+
+    /** Start closing the last server, and tell when the close settled. */
+    function startClosing(): { closed: Promise<void>; settled: () => boolean } {
+      let settled = false;
+      const closed = (servers.pop() as SharedServerHandle).close().finally(() => (settled = true));
+      return { closed, settled: () => settled };
+    }
+
     it('lets it finish when stopped, and refuses a new one as exiting', async () => {
+      const release = holdRoutes();
       const record = await serve('http', {}, { config: routesConfig });
       const pending = get(record, routePath);
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await waitUntil(() => startedRoutes.includes(routePath), 'the handler to start');
 
-      const closed = (servers.pop() as SharedServerHandle).close();
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      const closing = startClosing();
       const refused = await get(record, routePath);
-      const answer = await pending;
-      await closed;
-
       expect(refused.status).toBe(503);
+      expect(closing.settled()).toBe(false);
+      release();
+      const answer = await pending;
+      await closing.closed;
+
       expect({ status: answer.status, answered: answer.body.includes(answered) }).toEqual({
         status: 200,
         answered: true,
@@ -367,16 +395,22 @@ posixOnly('a shared local server exiting on its own', () => {
     });
 
     it('waits when stopped for the handler of a request whose client went away', async () => {
+      const release = holdRoutes();
       const record = await serve('http', {}, { config: routesConfig });
       const headers = { authorization: `Bearer ${deriveSharedServerKeys(record.secret).token}` };
       const request = http.get({ host: '127.0.0.1', port: record.port, path: routePath, headers, agent: false });
       request.on('error', () => undefined);
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await waitUntil(() => startedRoutes.includes(routePath), 'the handler to start');
+      const gone = new Promise((resolve) => request.once('close', resolve));
       request.destroy();
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      finishedRoutes.length = 0;
+      await gone;
 
-      await (servers.pop() as SharedServerHandle).close();
+      const closing = startClosing();
+      expect((await get(record, routePath)).status).toBe(503);
+      expect(closing.settled()).toBe(false);
+      expect(finishedRoutes).toEqual([]);
+      release();
+      await closing.closed;
 
       expect(finishedRoutes).toEqual([routePath]);
     });
