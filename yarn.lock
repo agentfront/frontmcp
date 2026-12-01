@@ -2474,6 +2474,19 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@frontmcp/host-express@workspace:libs/host-express":
+  version: 0.0.0-use.local
+  resolution: "@frontmcp/host-express@workspace:libs/host-express"
+  dependencies:
+    "@types/node": "npm:^24.0.0"
+    typescript: "npm:^5.0.0"
+  peerDependencies:
+    "@frontmcp/sdk": 1.14.0
+    cors: ^2.8.5
+    express: ^4.18.0 || ^5.0.0
+  languageName: unknown
+  linkType: soft
+
 "@frontmcp/lazy-zod@npm:1.14.0, @frontmcp/lazy-zod@workspace:libs/lazy-zod":
   version: 0.0.0-use.local
   resolution: "@frontmcp/lazy-zod@workspace:libs/lazy-zod"
@@ -2759,6 +2772,7 @@ __metadata:
   peerDependencies:
     "@anthropic-ai/sdk": ^0.30.0 || ^0.78.0
     "@enclave-vm/core": ^2.16.0
+    "@frontmcp/host-express": 1.14.0
     "@frontmcp/observability": 1.14.0
     "@frontmcp/storage-sqlite": 1.14.0
     "@opentelemetry/api": ^1.9.0
@@ -2772,6 +2786,8 @@ __metadata:
     "@anthropic-ai/sdk":
       optional: true
     "@enclave-vm/core":
+      optional: true
+    "@frontmcp/host-express":
       optional: true
     "@frontmcp/observability":
       optional: true

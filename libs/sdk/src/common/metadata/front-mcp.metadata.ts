@@ -196,6 +196,9 @@ export interface FrontMcpBaseMetadata {
    */
   lifecycle?: LifecycleOptionsInput;
 
+  /** 2.0 behaviours to turn on now. Each 1.x warning about one names its flag here. */
+  future?: FutureOptions;
+
   /**
    * A container `createContainer()` made, which the server starts on: each provider the container built (its
    * server-level providers, and the own providers of its apps) is used as it is instead of being built again, and the
@@ -790,6 +793,20 @@ function jobsStoreError(issue: { code?: string; errors?: Array<Array<{ path: Pro
   return 'jobs.store must be false (runs kept in memory) or an object with redis or sqlite';
 }
 
+/** 2.0 behaviours to turn on now; see `FrontMcpBaseMetadata.future`. */
+export interface FutureOptions {
+  /**
+   * The 2.0 HTTP host (#1582). The built-in node:http host serves every request, with no fallback to Express:
+   * installing `@frontmcp/host-express` is the opt-in to Express. A JSON body in a charset other than UTF-8 gets
+   * 415, a form body is parsed as flat fields, `getHandler()` returns a Node request listener, and an Express-only
+   * request or response member (`res.sendFile()`, `req.ip`, ...) throws, naming the member.
+   * @default false
+   */
+  builtInHost?: boolean;
+}
+
+const futureOptionsSchema = z.object({ builtInHost: z.boolean().optional() });
+
 export const frontMcpBaseSchema = z.object({
   info: serverInfoOptionsSchema,
   // Captured call-site dir (#469 — anchors auth.ui relative paths). Passthrough
@@ -802,6 +819,7 @@ export const frontMcpBaseSchema = z.object({
   providers: z.array(annotatedFrontMcpProvidersSchema).optional().default([]),
   authProvidersVault: authProvidersVaultOptionsSchema.optional(),
   lifecycle: lifecycleOptionsSchema.optional(),
+  future: futureOptionsSchema.optional(),
   container: containerOptionSchema.optional(),
   offload: offloadOptionsSchema.optional(),
   devtools: devtoolsOptionsSchema.optional(),
@@ -1098,6 +1116,7 @@ const frontMcpLiteSchema = z.object({
   providers: z.array(annotatedFrontMcpProvidersSchema).optional().default([]),
   authProvidersVault: authProvidersVaultOptionsSchema.optional(),
   lifecycle: lifecycleOptionsSchema.optional(),
+  future: futureOptionsSchema.optional(),
   container: containerOptionSchema.optional(),
   offload: offloadOptionsSchema.optional(),
   devtools: devtoolsOptionsSchema.optional(),

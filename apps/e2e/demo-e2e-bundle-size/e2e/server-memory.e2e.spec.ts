@@ -97,6 +97,44 @@ async function post(port: number, body: unknown, sessionId?: string | null): Pro
   return fetch(`http://127.0.0.1:${port}/`, { method: 'POST', headers, body: JSON.stringify(body) });
 }
 
+/** Starts the one-tool server and makes its first `tools/call`, which must answer 5. */
+async function startAndCall(execArgv: string[] = []): Promise<ChildProcess> {
+  const port = await freePort();
+  const server = fork(
+    resolve(__dirname, 'helpers', 'one-tool-server.cjs'),
+    [resolve(workspaceRoot, 'libs/sdk/dist/index.js'), String(port)],
+    {
+      execArgv: ['--expose-gc', ...execArgv],
+      env: { ...process.env, NODE_ENV: 'production', MCP_SESSION_SECRET: 'a'.repeat(64) },
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+    },
+  );
+  const deadline = Date.now() + 30_000;
+  while (!(await accepts(port))) {
+    if (Date.now() > deadline) throw new Error('the server never listened');
+    await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+  }
+
+  const initialize = await post(port, {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'memory', version: '1' } },
+  });
+  const sessionId = initialize.headers.get('mcp-session-id');
+  await initialize.text();
+  await (await post(port, { jsonrpc: '2.0', method: 'notifications/initialized' }, sessionId)).text();
+  const call = await post(
+    port,
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'add', arguments: { a: 2, b: 3 } } },
+    sessionId,
+  );
+  const reply = await jsonRpcReply(call);
+  expect(reply).toMatchObject({ id: 2, result: { content: [{ type: 'text', text: '5' }] } });
+  expect((reply.result as { isError?: boolean }).isError).not.toBe(true);
+  return server;
+}
+
 describe('a one-tool server after its first tools/call', () => {
   let server: ChildProcess | undefined;
 
@@ -105,39 +143,7 @@ describe('a one-tool server after its first tools/call', () => {
   });
 
   it('keeps its live heap and new space within their budgets', async () => {
-    const port = await freePort();
-    server = fork(
-      resolve(__dirname, 'helpers', 'one-tool-server.cjs'),
-      [resolve(workspaceRoot, 'libs/sdk/dist/index.js'), String(port)],
-      {
-        execArgv: ['--expose-gc'],
-        env: { ...process.env, NODE_ENV: 'production', MCP_SESSION_SECRET: 'a'.repeat(64) },
-        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
-      },
-    );
-    const deadline = Date.now() + 30_000;
-    while (!(await accepts(port))) {
-      if (Date.now() > deadline) throw new Error('the server never listened');
-      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
-    }
-
-    const initialize = await post(port, {
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'initialize',
-      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'memory', version: '1' } },
-    });
-    const sessionId = initialize.headers.get('mcp-session-id');
-    await initialize.text();
-    await (await post(port, { jsonrpc: '2.0', method: 'notifications/initialized' }, sessionId)).text();
-    const call = await post(
-      port,
-      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'add', arguments: { a: 2, b: 3 } } },
-      sessionId,
-    );
-    const reply = await jsonRpcReply(call);
-    expect(reply).toMatchObject({ id: 2, result: { content: [{ type: 'text', text: '5' }] } });
-    expect((reply.result as { isError?: boolean }).isError).not.toBe(true);
+    server = await startAndCall();
     await new Promise((resolveWait) => setTimeout(resolveWait, 1_000));
 
     const measured = await measure(server);
@@ -151,6 +157,15 @@ describe('a one-tool server after its first tools/call', () => {
     // A server whose routes are all FrontMCP's own runs on the node:http host
     expect(measured.packages).not.toContain('express');
     expect(measured.packages).not.toContain('body-parser');
+  });
+
+  it('serves on the built-in host with express, cors, raw-body and content-type missing (#1539)', async () => {
+    server = await startAndCall(['--require', resolve(__dirname, 'helpers', 'without-http-packages.cjs')]);
+
+    const { packages } = await measure(server);
+    for (const name of ['express', 'cors', 'body-parser']) {
+      expect(packages).not.toContain(name);
+    }
   });
 });
 

@@ -892,7 +892,15 @@ export type {
 } from './manifest';
 
 // A custom HTTP host (`http.hostFactory`) extends HostServerAdapter; the web-fetch helpers take a Scope
-export { HostServerAdapter } from './server/adapters/base.host.adapter';
+export { HostServerAdapter, hostKit, type HostKit } from './server/adapters/base.host.adapter';
+export type {
+  DeriveHostValidation,
+  ExpressHostAdapterOptions as HostAdapterOptions,
+  HostValidation,
+  RequestTimeouts,
+} from './server/adapters/host-adapter.shared';
+export type { ExpressHostModule, UserContentServer } from './server/adapters/host-kit';
+export type { BodyReader } from './server/adapters/utf8-json.body';
 export type { Scope } from './scope/scope.instance';
 
 // In-memory server for MCP SDK Client integration

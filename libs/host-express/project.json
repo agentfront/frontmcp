@@ -1,0 +1,89 @@
+{
+  "name": "host-express",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/host-express/src",
+  "projectType": "library",
+  "tags": ["scope:libs", "scope:publishable", "versioning:synchronized"],
+  "targets": {
+    "build-cjs": {
+      "executor": "@nx/esbuild:esbuild",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "libs/host-express/dist",
+        "main": "libs/host-express/src/index.ts",
+        "tsConfig": "libs/host-express/tsconfig.lib.json",
+        "format": ["cjs"],
+        "declaration": true,
+        "declarationRootDir": "libs/host-express/src",
+        "bundle": true,
+        "thirdParty": false,
+        "platform": "node",
+        "assets": ["libs/host-express/README.md", "LICENSE", "libs/host-express/package.json"],
+        "esbuildOptions": {
+          "minifyWhitespace": true,
+          "outExtension": {
+            ".js": ".js"
+          },
+          "external": ["@frontmcp/sdk"]
+        }
+      },
+      "dependsOn": ["^build"]
+    },
+    "build-esm": {
+      "executor": "@nx/esbuild:esbuild",
+      "dependsOn": ["build-cjs"],
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "libs/host-express/dist/esm",
+        "main": "libs/host-express/src/index.ts",
+        "tsConfig": "libs/host-express/tsconfig.lib.json",
+        "format": ["esm"],
+        "declaration": false,
+        "bundle": true,
+        "thirdParty": false,
+        "platform": "node",
+        "esbuildOptions": {
+          "minifyWhitespace": true,
+          "outExtension": {
+            ".js": ".mjs"
+          },
+          "external": ["@frontmcp/sdk"]
+        }
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build-cjs", "build-esm"],
+      "options": {
+        "commands": [
+          "node scripts/strip-dist-from-pkg.js libs/host-express/dist/package.json",
+          "node scripts/inject-esm-require-banner.js libs/host-express/dist/esm",
+          "node scripts/escape-non-ascii.mjs libs/host-express/dist"
+        ],
+        "parallel": false
+      }
+    },
+    "test": {
+      "executor": "@nx/jest:jest",
+      "outputs": ["{workspaceRoot}/coverage/unit/host-express"],
+      "options": {
+        "jestConfig": "libs/host-express/jest.config.ts"
+      }
+    },
+    "publish": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "npm publish libs/host-express/dist --access public --registry=https://registry.npmjs.org/"
+      }
+    },
+    "publish-alpha": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "bash scripts/publish-alpha.sh {projectRoot}/dist",
+        "cwd": "{workspaceRoot}"
+      }
+    }
+  }
+}

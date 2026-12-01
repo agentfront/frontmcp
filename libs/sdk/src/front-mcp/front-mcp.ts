@@ -1,3 +1,5 @@
+import type { RequestListener } from 'node:http';
+
 import { StdioServerTransport } from '@frontmcp/protocol';
 import { getEnv, getEnvFlag, getRuntimeContext, isEdgeRuntime, randomUUID } from '@frontmcp/utils';
 
@@ -20,6 +22,7 @@ import { DirectMcpServerImpl, type DirectMcpServer, type DirectServerOptions } f
 import {
   ContainerDisposedError,
   describeConfigIssues,
+  HttpHostFeatureError,
   InternalMcpError,
   ScopeConfigurationError,
   ServerNotFoundError,
@@ -202,6 +205,9 @@ export class FrontMcpInstance implements FrontMcpInterface {
     await this.logger.ready;
 
     this.log = this.providers.get(FrontMcpLogger);
+    const log = this.log;
+    const server = this.providers.get(FrontMcpServer) as Partial<FrontMcpServerInstance> | undefined;
+    if (log) server?.setLogger?.({ warn: (message) => log.warn(message), info: (message) => log.info(message) });
     const name = this.config.info?.name;
     const version = this.config.info?.version;
     const tag = [name, version].filter(Boolean).join(' v');
@@ -504,6 +510,36 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * export default FrontMcpInstance.createHandler(config);
    */
   public static async createHandler(options: FrontMcpConfigInput | FrontMcpConfigType): Promise<unknown> {
+    const server = await FrontMcpInstance.preparedServer(options, 'a serverless handler (createHandler)');
+    return server.getHandler();
+  }
+
+  /**
+   * Like {@link createHandler}, but returns a Node request listener `(req, res)` on any host, with no notice: what
+   * `getHandler()` returns in 2.0.
+   *
+   * @example
+   * http.createServer(await FrontMcpInstance.createRequestListener(config)).listen(3000);
+   */
+  public static async createRequestListener(
+    options: FrontMcpConfigInput | FrontMcpConfigType,
+  ): Promise<RequestListener> {
+    const server = await FrontMcpInstance.preparedServer(options, 'a request listener (createRequestListener)');
+    const listener = server.getRequestListener();
+    if (!listener) {
+      throw new HttpHostFeatureError(
+        'createRequestListener()',
+        'the http.hostFactory host has no getRequestListener()',
+      );
+    }
+    return listener;
+  }
+
+  /** A server built and prepared without listening, for a handler a platform calls. */
+  private static async preparedServer(
+    options: FrontMcpConfigInput | FrontMcpConfigType,
+    entry: string,
+  ): Promise<FrontMcpServer> {
     const parsedConfig = frontMcpMetadataSchema.parse(options);
     const sessionSecretMissing = checkSessionSecret(parsedConfig, 'legacy');
     const frontMcp = new FrontMcpInstance(parsedConfig);
@@ -525,9 +561,9 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
     server.prepare();
     await frontMcp.emitProvidersReady();
-    warnUserContentIgnored(frontMcp.log, frontMcp.config.http, 'a serverless handler (createHandler)');
+    warnUserContentIgnored(frontMcp.log, frontMcp.config.http, entry);
     frontMcp.log?.info('FrontMCP handler created (serverless mode)');
-    return server.getHandler();
+    return server;
   }
 
   /**

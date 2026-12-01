@@ -1,0 +1,56 @@
+{
+  "name": "@frontmcp/host-express",
+  "version": "1.14.0",
+  "description": "The Express HTTP host for FrontMCP servers: Express middleware and routes, and an Express app for serverless platforms",
+  "author": "AgentFront <info@agentfront.dev>",
+  "homepage": "https://frontmcp.dev",
+  "license": "Apache-2.0",
+  "keywords": [
+    "frontmcp",
+    "mcp",
+    "model-context-protocol",
+    "express",
+    "http",
+    "agentfront"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agentfront/frontmcp.git",
+    "directory": "libs/host-express"
+  },
+  "bugs": {
+    "url": "https://github.com/agentfront/frontmcp/issues"
+  },
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "module": "./dist/esm/index.mjs",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "development": "./src/index.ts",
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/esm/index.mjs"
+      }
+    },
+    "./esm": null
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "peerDependencies": {
+    "@frontmcp/sdk": "1.14.0",
+    "cors": "^2.8.5",
+    "express": "^4.18.0 || ^5.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.0.0"
+  }
+}

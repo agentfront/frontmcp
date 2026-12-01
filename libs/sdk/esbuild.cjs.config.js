@@ -38,6 +38,7 @@ module.exports = {
     '@frontmcp/protocol',
     '@frontmcp/protocol/*',
     '@frontmcp/observability',
+    '@frontmcp/host-express',
     '@opentelemetry/api',
     '@opentelemetry/sdk-trace-base',
     'ioredis',

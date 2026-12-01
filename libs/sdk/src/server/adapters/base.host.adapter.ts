@@ -22,3 +22,11 @@ export abstract class HostServerAdapter extends FrontMcpServer {
    */
   abstract override start(portOrSocketPath: number | string, bindAddress?: string): Promise<void> | void;
 }
+
+export type HostKit = typeof import('./host-kit');
+
+/** The pieces FrontMCP's HTTP hosts are built from, for a host of your own (`http.hostFactory`); Node only. */
+export function hostKit(): HostKit {
+  // eslint-disable-next-line @nx/enforce-module-boundaries -- a package import with a browser stub, like #express-host
+  return require('#host-kit') as HostKit;
+}

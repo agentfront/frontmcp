@@ -220,3 +220,10 @@ export class UserContentConfigurationError extends InternalMcpError {
     super(`http.userContent: ${detail}`, 'USER_CONTENT_CONFIGURATION');
   }
 }
+
+/** An Express feature used where the built-in HTTP host serves the server without Express. */
+export class HttpHostFeatureError extends InternalMcpError {
+  constructor(feature: string, remedy: string) {
+    super(`${feature} is not available on the built-in HTTP host: ${remedy}`, 'HTTP_HOST_FEATURE_UNAVAILABLE');
+  }
+}
