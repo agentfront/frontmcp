@@ -371,6 +371,14 @@ function errorMessage(err: { expose?: unknown; message?: unknown }, status: numb
   return http.STATUS_CODES[status] as string;
 }
 
+// encodeurl 2, which finalhandler uses: unlike `toLocationHeader`, it keeps a `%` and one hex digit at the end
+const ENCODE_CHARS = /(?:[^\x21\x23-\x3B\x3D\x3F-\x5F\x61-\x7A\x7C\x7E]|%(?:[^0-9A-Fa-f]|[0-9A-Fa-f][^0-9A-Fa-f]|$))+/g;
+const UNMATCHED_SURROGATE_PAIR = /(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF]([^\uDC00-\uDFFF]|$)/g;
+
+function encodeUrl(url: string): string {
+  return url.replace(UNMATCHED_SURROGATE_PAIR, '$1\uFFFD$2').replace(ENCODE_CHARS, encodeURI);
+}
+
 function resourceName(req: NativeRequest): string {
   try {
     const original = typeof req.originalUrl === 'string' ? req.originalUrl : req.url;
@@ -403,7 +411,7 @@ export function finalHandler(req: NativeRequest, res: NativeResponse, env: strin
       message = errorMessage(error as { expose?: unknown; message?: unknown }, statusCode);
     } else {
       statusCode = 404;
-      message = 'Cannot ' + req.method + ' ' + toLocationHeader(resourceName(req));
+      message = 'Cannot ' + req.method + ' ' + encodeUrl(resourceName(req));
     }
 
     if (err && env !== 'test') {
