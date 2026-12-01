@@ -9,7 +9,7 @@ import { getEnv } from '@frontmcp/utils';
 import type { HttpMethod, ServerRequestHandler } from '../../../interfaces';
 import { HEADER_GLOB_PATTERN, refusedHeadersMatchedBy } from '../../../utils/forward-headers.utils';
 import type { RawZodShape } from '../../common.types';
-import type { CorsOptions, HttpOptionsInterface } from './interfaces';
+import type { CorsOptions, HttpFetchRouteHandler, HttpOptionsInterface } from './interfaces';
 
 type CorsOriginCallback = Extract<CorsOptions['origin'], Function>;
 
@@ -24,21 +24,34 @@ const HTTP_METHODS = [
   'HEAD',
 ] as const satisfies readonly HttpMethod[];
 
-/**
- * Custom HTTP route schema (issue #465). `handler` is a function, which Zod
- * cannot introspect, so we validate it with `z.custom` — the same pattern used
- * for `hostFactory` (`z.any()`) and the CORS origin callback. Type safety for
- * the handler signature is enforced via the `HttpRouteConfig` TS interface.
- */
-const httpRouteSchema = z.object({
+const httpRouteBaseShape = {
   method: z.enum(HTTP_METHODS),
   path: z.string().min(1),
-  handler: z.custom<ServerRequestHandler>((v) => typeof v === 'function', {
-    message: 'route.handler must be a function (req, res, next) => void | Promise<void>',
-  }),
   auth: z.boolean().optional(),
   allowAnonymous: z.boolean().optional(),
-});
+};
+
+/**
+ * Custom HTTP route schema (issue #465): a `fetch` route or a `handler` route, never both. Both are functions,
+ * which Zod cannot introspect, so we validate them with `z.custom` — the same pattern used for `hostFactory`
+ * (`z.any()`) and the CORS origin callback. Their signatures are enforced via the `HttpRouteConfig` TS type.
+ */
+const httpRouteSchema = z.union([
+  z.object({
+    ...httpRouteBaseShape,
+    fetch: z.custom<HttpFetchRouteHandler>((v) => typeof v === 'function', {
+      message: 'route.fetch must be a function (request, context) => Response | Promise<Response>',
+    }),
+    handler: z.undefined({ message: 'A route has fetch or handler, not both' }).optional(),
+  }),
+  z.object({
+    ...httpRouteBaseShape,
+    handler: z.custom<ServerRequestHandler>((v) => typeof v === 'function', {
+      message: 'route.handler must be a function (req, res, next) => void | Promise<void>',
+    }),
+    fetch: z.undefined({ message: 'A route has fetch or handler, not both' }).optional(),
+  }),
+]);
 
 /**
  * Body-parser-compatible size limit. Accepts:

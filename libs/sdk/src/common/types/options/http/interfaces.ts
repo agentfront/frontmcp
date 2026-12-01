@@ -4,7 +4,12 @@
 import { type PeopleAuthOption } from '@frontmcp/auth';
 
 import type { ExpressHostAdapterOptions } from '../../../../server/adapters/host-adapter.shared';
-import { type FrontMcpServer, type HttpMethod, type ServerRequestHandler } from '../../../interfaces';
+import {
+  type FrontMcpServer,
+  type HttpMethod,
+  type ServerRequest,
+  type ServerRequestHandler,
+} from '../../../interfaces';
 
 /**
  * Framework-agnostic CORS configuration options.
@@ -35,17 +40,66 @@ export interface CorsOptions {
   maxAge?: number;
 }
 
+/** What a web-standard route's `fetch` handler gets besides the `Request`. */
+export interface HttpFetchRouteContext {
+  /** The path parameters the route's path captured: `{ id: '42' }` for `/files/:id` and `/files/42`. */
+  params: Record<string, string>;
+  /** With `auth: true`, the caller's verified authorization (as `req.authSession` on a `handler` route). */
+  authSession?: ServerRequest['authSession'];
+}
+
 /**
- * A single first-class custom HTTP route mounted alongside the MCP endpoint.
+ * A web-standard route handler: it takes a web `Request` and returns a `Response`, the same on the built-in
+ * `node:http` host, the Express host, `createFetchHandler()` (Workers, Vercel Edge, Deno, Bun) and the serverless
+ * builds. The `Request` carries the absolute URL, the headers and the body; the body streams in and is cut at
+ * `http.bodyLimit` (reading past it rejects with a 413 error), and the `Response` body streams out.
+ */
+export type HttpFetchRouteHandler = (request: Request, context: HttpFetchRouteContext) => Response | Promise<Response>;
+
+/**
+ * A single first-class custom HTTP route mounted alongside the MCP endpoint, written in one of two styles:
  *
- * Handlers run on the same Express app as the MCP JSON-RPC entry, so they share
- * the configured CORS policy, body limits, and security middleware. The handler
- * uses the framework-agnostic `(req, res, next)` signature; respond with
- * `res.status(...).send(...)` / `res.json(...)` or call `next()` to fall through.
+ * - `fetch: (request, { params }) => Response`, the web-standard style, which runs the same on every runtime;
+ * - `handler: (req, res, next) => void`, the older style, with the host's `ServerRequest` and `ServerResponse`.
+ *
+ * Either way the route shares the configured Host check, CORS policy, security headers, body limit, IP filter and,
+ * with `auth: true`, the MCP endpoint's auth.
+ *
+ * @example
+ * ```ts
+ * routes: [{ method: 'GET', path: '/files/:id', fetch: (request, { params }) => Response.json({ id: params.id }) }]
+ * ```
  *
  * @see HttpOptionsInterface.routes
  */
-export interface HttpRouteConfig {
+export type HttpRouteConfig = HttpFetchRouteConfig | HttpHandlerRouteConfig;
+
+/** A web-standard route: {@link HttpRouteConfig} with `fetch`. */
+export interface HttpFetchRouteConfig extends HttpRouteBaseConfig {
+  /** Answers the request with a `Response`; see {@link HttpFetchRouteHandler}. */
+  fetch: HttpFetchRouteHandler;
+  handler?: never;
+}
+
+/** A route in the older `(req, res, next)` style: {@link HttpRouteConfig} with `handler`. */
+export interface HttpHandlerRouteConfig extends HttpRouteBaseConfig {
+  /**
+   * Route handler. `(req, res, next) => void | Promise<void>`. The older style: prefer `fetch`, which runs the same
+   * on every runtime. A server with a `handler` route is served by Express when Express is installed.
+   *
+   * Respond with `res.status(...).send(...)` / `res.json(...)` or call `next()` to fall through.
+   *
+   * **Content-Type gotcha:** the built-in Express adapter defaults every
+   * response to `application/json; charset=utf-8`. HTML, binary, or streaming
+   * handlers MUST set their own content type via `res.type(...)` /
+   * `res.setHeader('Content-Type', ...)` before sending the body.
+   */
+  handler: ServerRequestHandler;
+  fetch?: never;
+}
+
+/** What both styles of {@link HttpRouteConfig} share. */
+export interface HttpRouteBaseConfig {
   /** HTTP method to match (e.g. `'GET'`, `'POST'`). */
   method: HttpMethod;
 
@@ -60,20 +114,11 @@ export interface HttpRouteConfig {
   path: string;
 
   /**
-   * Route handler. `(req, res, next) => void | Promise<void>`.
-   *
-   * **Content-Type gotcha:** the built-in Express adapter defaults every
-   * response to `application/json; charset=utf-8`. HTML, binary, or streaming
-   * handlers MUST set their own content type via `res.type(...)` /
-   * `res.setHeader('Content-Type', ...)` before sending the body.
-   */
-  handler: ServerRequestHandler;
-
-  /**
    * When `true`, the request is run through the same `session:verify` flow the
    * MCP endpoint uses. Unauthorized/forbidden requests are short-circuited with
    * a `401`/`403` and a `WWW-Authenticate` header; on success the verified
-   * authorization is attached to `req.authSession` before the handler runs.
+   * authorization is attached to `req.authSession` (a `fetch` route's
+   * `context.authSession`) before the handler runs.
    * A caller the server's auth admits without signing in (`allowAnonymous`,
    * `allowDefaultPublic`, public mode) gets `401` unless `allowAnonymous` is set.
    *
@@ -204,11 +249,12 @@ export interface HttpOptionsInterface {
   requestTimeout?: number;
 
   /**
-   * First-class custom HTTP routes mounted on the same Express app as the MCP
-   * endpoint. Each route shares the configured CORS, body limits, and security
-   * middleware. Use these for out-of-band byte delivery (file/stream/binary
-   * downloads), health probes beyond `/health`, webhooks, or any non-JSON-RPC
-   * surface the MCP channel cannot serve.
+   * First-class custom HTTP routes served beside the MCP endpoint. Each route
+   * shares the configured CORS, body limits, and security middleware. Use these
+   * for out-of-band byte delivery (file/stream/binary downloads), health probes
+   * beyond `/health`, webhooks, or any non-JSON-RPC surface the MCP channel
+   * cannot serve. A `fetch` route runs the same on every runtime; a `handler`
+   * route is the older style.
    *
    * Routes are public by default; set `auth: true` to gate a route behind the
    * MCP `session:verify` flow. Paths that collide with reserved FrontMCP

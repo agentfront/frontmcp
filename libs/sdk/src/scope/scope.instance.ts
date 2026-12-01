@@ -1116,6 +1116,7 @@ export class Scope extends ScopeEntry {
         entryPath: this.entryPath,
         routeBase: this.routeBase,
         healthPaths: httpServing.servedHealthPaths(this.metadata.health),
+        bodyLimit: this.metadata.http?.bodyLimit,
         logger: this.logger,
       });
     }

@@ -33,7 +33,10 @@ import {
   type ServerRequestHandler,
   type ServerResponse,
 } from '../common';
+import { parseByteLimit } from '../transport/body-limit';
 import { flowErrorToHttpOutput } from '../transport/flow-error-output';
+import { fetchRouteHandler } from './fetch-route.bridge';
+import { sdkHttpHandler } from './sdk-http-handler';
 import { writeHttpResponse } from './server.validation';
 
 /** Shape of the `session:verify` flow output we care about here. */
@@ -77,6 +80,8 @@ export interface RegisterCustomHttpRoutesArgs {
   routeBase: string;
   /** The health probe paths the server answers (`/healthz`, `/readyz` or the configured ones). */
   healthPaths?: readonly string[];
+  /** `http.bodyLimit`, which a `fetch` route's streamed body is cut at. @default '4mb' */
+  bodyLimit?: number | string;
   logger: FrontMcpLogger;
 }
 
@@ -307,19 +312,23 @@ export function registerCustomHttpRoutes(args: RegisterCustomHttpRoutesArgs): vo
   if (!routes || routes.length === 0) return;
 
   const reserved = computeReservedPaths(entryPath, routeBase, healthPaths);
+  const bodyLimit = parseByteLimit(args.bodyLimit);
 
   for (const route of routes) {
     assertNotReserved(route.method, route.path, reserved);
 
+    const routeHandler = route.fetch ? fetchRouteHandler(route.fetch, bodyLimit) : route.handler;
     const handler =
       route.auth === true
-        ? wrapWithAuth(route.handler, verifySession, logger, {
+        ? wrapWithAuth(routeHandler, verifySession, logger, {
             allowAnonymous: route.allowAnonymous,
             entryPath,
             routeBase,
           })
-        : route.handler;
-    server.registerRoute(route.method, route.path, wrapWithIpFilter(handler, checkClientIp));
+        : routeHandler;
+    const guarded = wrapWithIpFilter(handler, checkClientIp);
+    // A fetch route is FrontMCP's own: the node:http host serves it without falling back to Express
+    server.registerRoute(route.method, route.path, route.fetch ? sdkHttpHandler(guarded) : guarded);
     logger.info(`Registered custom http route: ${route.method} ${route.path}${route.auth ? ' (auth)' : ''}`);
   }
 }

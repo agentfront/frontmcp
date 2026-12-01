@@ -415,44 +415,49 @@ downloads), webhooks, health probes beyond `/health`, or any non-JSON-RPC
 surface — the MCP channel cannot serve those.
 
 ```typescript
-import type { ServerRequest, ServerResponse } from '@frontmcp/sdk';
-
 http: {
   routes: [
-    // Public route (default) — no auth.
+    // Public route (default) — no auth. Takes a web Request, returns a Response.
     {
       method: 'GET',
       path: '/download/:id',
-      handler: (req: ServerRequest, res: ServerResponse) => {
-        res.setHeader('Content-Type', 'application/pdf'); // see Content-Type note
-        res.status(200).send(loadPdfBytes(req.params.id));
-      },
+      fetch: async (request, { params }) =>
+        new Response(await loadPdfBytes(params.id), { headers: { 'Content-Type': 'application/pdf' } }),
     },
     // Auth-gated route — runs the MCP `session:verify` flow first.
     {
       method: 'POST',
       path: '/webhooks/billing',
       auth: true,
-      handler: (req: ServerRequest, res: ServerResponse) => {
-        // req.authSession is populated when auth: true and verification passed
-        res.status(202).json({ accepted: true, user: req.authSession?.user?.sub });
-      },
+      fetch: (request, { authSession }) => Response.json({ accepted: true, user: authSession?.user?.sub }, { status: 202 }),
     },
   ],
 }
 ```
 
-| Field            | Type                   | Default          | Description                                                              |
-| ---------------- | ---------------------- | ---------------- | ------------------------------------------------------------------------ |
-| `method`         | `HttpMethod`           | —                | `'GET' \| 'POST' \| 'PUT' \| 'PATCH' \| 'DELETE' \| 'OPTIONS' \| 'HEAD'` |
-| `path`           | `string`               | —                | Express-style path (`/files/:id`); must not collide with reserved paths  |
-| `handler`        | `ServerRequestHandler` | —                | `(req, res, next) => void \| Promise<void>`                              |
-| `auth`           | `boolean`              | `false` (public) | When `true`, gate behind the MCP `session:verify` flow                   |
-| `allowAnonymous` | `boolean`              | `false`          | With `auth: true`, also run for a caller the auth admits as anonymous    |
+| Field            | Type                    | Default          | Description                                                              |
+| ---------------- | ----------------------- | ---------------- | ------------------------------------------------------------------------ |
+| `method`         | `HttpMethod`            | —                | `'GET' \| 'POST' \| 'PUT' \| 'PATCH' \| 'DELETE' \| 'OPTIONS' \| 'HEAD'` |
+| `path`           | `string`                | —                | Express-style path (`/files/:id`); must not collide with reserved paths  |
+| `fetch`          | `HttpFetchRouteHandler` | —                | `(request, { params, authSession }) => Response \| Promise<Response>`    |
+| `handler`        | `ServerRequestHandler`  | —                | The older style, instead of `fetch`: `(req, res, next) => void`          |
+| `auth`           | `boolean`               | `false` (public) | When `true`, gate behind the MCP `session:verify` flow                   |
+| `allowAnonymous` | `boolean`               | `false`          | With `auth: true`, also run for a caller the auth admits as anonymous    |
 
-### Handler signature
+### Web-standard routes (`fetch`)
 
-The handler uses the framework-agnostic `(req, res, next)` signature. Respond
+A `fetch` route takes a web `Request` and returns a `Response`, and runs the
+same on the built-in `node:http` host, the Express host, `createFetchHandler()`
+(Workers, Vercel Edge, Deno, Bun) and the serverless builds. The `Request` has
+the absolute URL, the headers and the body; the body streams in and is cut at
+`http.bodyLimit` (reading past it answers `413`), and the `Response` body
+streams out. Path parameters and, with `auth: true`, the verified authorization
+come in the second argument. A server whose routes are all `fetch` routes runs
+on the built-in host without loading Express.
+
+### Handler signature (the older style)
+
+A `handler` route uses the `(req, res, next)` signature; prefer `fetch`. Respond
 with `res.status(...).json(...)` / `res.send(...)`, or call `next()` to fall
 through. `req` and `res` are exported as `ServerRequest` / `ServerResponse`
 from `@frontmcp/sdk`, and `ServerRequestHandler` types the handler directly.

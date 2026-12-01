@@ -177,6 +177,17 @@ describe('FrontMCP on Cloudflare Workers (workerd)', () => {
     expect(await res.text()).not.toContain('frontmcp_process_');
   });
 
+  it('answers a web-standard route with its path parameters and body (#1583)', async () => {
+    const res = await fetch(`${BASE_URL}/web/echo/worker`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: 'sent to the worker',
+      signal: AbortSignal.timeout(5000),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ name: 'worker', body: 'sent to the worker' });
+  });
+
   it('completes an MCP initialize handshake', async () => {
     const { status, json } = await mcp({
       jsonrpc: '2.0',
