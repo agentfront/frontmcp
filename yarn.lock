@@ -13199,6 +13199,7 @@ __metadata:
     "@types/yazl": "npm:^2.4.5"
     commander: "npm:^13.0.0"
     esbuild: "npm:^0.27.3"
+    js-yaml: "npm:^4.1.1"
     jsonc-parser: "npm:^3.2.0"
     tslib: "npm:^2.3.0"
     tsx: "npm:^4.20.6"

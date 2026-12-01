@@ -1,0 +1,182 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import { loadBreakingChanges } from '../breaking-changes';
+import { runUpgrade, type UpgradeServices } from '../upgrade';
+import { UpgradeError } from '../versions';
+
+const ROOT_MANIFEST = {
+  name: 'sample-app',
+  workspaces: ['packages/*'],
+  dependencies: { '@frontmcp/sdk': '^1.13.2', '@frontmcp/storage-sqlite': '^1.13.2', zod: '^4.0.0' },
+  devDependencies: { frontmcp: '1.13.2', '@frontmcp/testing': '^1.13.2' },
+};
+
+const FIXTURE: Record<string, string> = {
+  'package.json': JSON.stringify(ROOT_MANIFEST, null, 2) + '\n',
+  'yarn.lock': '',
+  'packages/tools/package.json':
+    JSON.stringify({ name: 'tools', dependencies: { '@frontmcp/sdk': '~1.13.2' } }, null, 2) + '\n',
+  'src/db.ts': "import Database from 'better-sqlite3';\nexport const db = new Database(':memory:');\n",
+  'test/auth.spec.ts':
+    "import { MockOAuthServer } from '@frontmcp/testing';\nconst oauth = new MockOAuthServer(factory);\n",
+  'test/double.ts':
+    "import type { DirectMcpServer } from '@frontmcp/sdk';\nconst double: DirectMcpServer = { ready };\n",
+  'src/unrelated.ts': 'export const answer = 42;\n',
+};
+
+function createProject(): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-upgrade-'));
+  for (const [file, text] of Object.entries(FIXTURE)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  }
+  return root;
+}
+
+function readProject(root: string): Record<string, string> {
+  return Object.fromEntries(Object.keys(FIXTURE).map((file) => [file, fs.readFileSync(path.join(root, file), 'utf8')]));
+}
+
+function services(overrides: Partial<UpgradeServices> = {}) {
+  const lines: string[] = [];
+  const install = jest.fn(async () => undefined);
+  const lookupVersion = jest.fn(async () => '1.14.0');
+  const value: UpgradeServices = {
+    lookupVersion,
+    install,
+    log: (line) => lines.push(line),
+    catalog: loadBreakingChanges(),
+    cliVersion: '1.15.0',
+    ...overrides,
+  };
+  return { value, lines, install, lookupVersion };
+}
+
+describe('frontmcp upgrade', () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = createProject();
+    process.env['NO_COLOR'] = '1';
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    delete process.env['NO_COLOR'];
+  });
+
+  it('prints the plan of a dry run and changes nothing', async () => {
+    const { value, lines, install, lookupVersion } = services();
+
+    const result = await runUpgrade({ cwd: root, dryRun: true }, value);
+
+    expect(lookupVersion).toHaveBeenCalledWith('frontmcp', 'latest');
+    expect(result.fromVersion).toBe('1.13.2');
+    expect(result.toVersion).toBe('1.14.0');
+    expect(result.packageManager).toBe('yarn');
+    expect(result.plan.bumps.map((bump) => `${path.relative(root, bump.manifest)} ${bump.name} ${bump.to}`)).toEqual([
+      'package.json @frontmcp/sdk ^1.14.0',
+      'package.json @frontmcp/storage-sqlite ^1.14.0',
+      'package.json frontmcp 1.14.0',
+      'package.json @frontmcp/testing ^1.14.0',
+      `${path.join('packages', 'tools', 'package.json')} @frontmcp/sdk ~1.14.0`,
+    ]);
+    expect(
+      result.codemods.map((applied) => [
+        applied.entry.id,
+        applied.changedFiles.map((file) => path.relative(root, file)),
+      ]),
+    ).toEqual([
+      ['BC-059', [path.join('test', 'auth.spec.ts')]],
+      ['BC-060', ['package.json']],
+      ['BC-061', [path.join('test', 'double.ts')]],
+    ]);
+    expect(result.manualEntries.map((entry) => entry.id)).not.toContain('BC-061');
+    expect(result.manualEntries).toHaveLength(24);
+    expect(readProject(root)).toEqual(FIXTURE);
+    expect(install).not.toHaveBeenCalled();
+
+    const output = lines.join('\n');
+    expect(output).toContain('FrontMCP 1.13.2 -> 1.14.0 (yarn)  dry run: nothing is changed');
+    expect(output).toContain('BC-061 direct-mcp-server-scope: 1 file');
+    expect(output).toContain('Read by hand (24)');
+    expect(output).toContain('BREAKING_CHANGES.v1.md#bc-058-114-baselayout-styles-inline');
+    expect(output).toContain('Would write 4 files and run `yarn install`.');
+  });
+
+  it('writes the bumps and codemods, then installs with the project package manager', async () => {
+    const { value, install } = services();
+
+    await runUpgrade({ cwd: root, to: '1.14.0' }, value);
+
+    const after = readProject(root);
+    expect(JSON.parse(after['package.json'])).toEqual({
+      ...ROOT_MANIFEST,
+      dependencies: {
+        ...ROOT_MANIFEST.dependencies,
+        '@frontmcp/sdk': '^1.14.0',
+        '@frontmcp/storage-sqlite': '^1.14.0',
+        'better-sqlite3': '^12.6.2',
+      },
+      devDependencies: { frontmcp: '1.14.0', '@frontmcp/testing': '^1.14.0' },
+    });
+    expect(after['test/auth.spec.ts']).toContain(
+      "new MockOAuthServer(factory, { pkce: 'lenient', resourceIndicators: false })",
+    );
+    expect(after['test/double.ts']).toContain("{ ready, scope: {} as unknown as DirectMcpServer['scope'] }");
+    expect(after['src/unrelated.ts']).toBe(FIXTURE['src/unrelated.ts']);
+    expect(install).toHaveBeenCalledWith('yarn', root);
+  });
+
+  it('does nothing when every package is at the target', async () => {
+    const { value, lines, install } = services();
+
+    const result = await runUpgrade({ cwd: root, to: '1.13.2' }, value);
+
+    expect(result.plan.bumps).toEqual([]);
+    expect(lines).toEqual(['Every FrontMCP package is already at 1.13.2; nothing to upgrade.']);
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it('refuses to downgrade, and a project without FrontMCP packages', async () => {
+    await expect(runUpgrade({ cwd: root, to: '1.12.0' }, services().value)).rejects.toThrow('does not downgrade');
+
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ dependencies: { zod: '^4.0.0' } }));
+    fs.rmSync(path.join(root, 'packages'), { recursive: true });
+    await expect(runUpgrade({ cwd: root }, services().value)).rejects.toThrow(UpgradeError);
+  });
+
+  it('turns a failed install into an error that says what was already written', async () => {
+    const { value } = services({ install: jest.fn(async () => Promise.reject(new Error('yarn exited with code 1'))) });
+
+    await expect(runUpgrade({ cwd: root, to: '1.14.0' }, value)).rejects.toThrow('run `yarn install` again');
+    expect(JSON.parse(readProject(root)['package.json']).dependencies['@frontmcp/sdk']).toBe('^1.14.0');
+  });
+
+  it('changes nothing when the CLI is older than the target, and prints the command for the target CLI', async () => {
+    const { value, lines, install } = services({ cliVersion: '1.14.0', lookupVersion: async () => '1.16.0' });
+
+    await expect(runUpgrade({ cwd: root }, value)).rejects.toThrow('\n  npx frontmcp@1.16.0 upgrade --to 1.16.0');
+    await expect(runUpgrade({ cwd: root, dryRun: true }, value)).rejects.toThrow(
+      'npx frontmcp@1.16.0 upgrade --to 1.16.0 --dry-run',
+    );
+    expect(readProject(root)).toEqual(FIXTURE);
+    expect(lines).toEqual([]);
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it('lists the packages it leaves as they are when nothing else moves', async () => {
+    const manifest = { dependencies: { '@frontmcp/sdk': '1.14.0', '@frontmcp/testing': '>=1.13.0' } };
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(manifest));
+    const { value, lines } = services();
+
+    await runUpgrade({ cwd: root, to: '1.14.0' }, value);
+
+    expect(lines).toEqual([
+      'Every FrontMCP package with a version to move is already at 1.14.0.',
+      '  left as is: package.json  @frontmcp/testing >=1.13.0',
+    ]);
+  });
+});

@@ -78,6 +78,7 @@ describe('customizeHelp', () => {
       'test',
       'init',
       'doctor',
+      'upgrade',
       'inspector',
       'create',
       'socket',

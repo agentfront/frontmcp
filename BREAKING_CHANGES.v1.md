@@ -22,7 +22,7 @@ import { CachePlugin } from '@frontmcp/plugins';
 import { CachePlugin } from '@frontmcp/plugin-cache';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -44,7 +44,7 @@ import { LoadSkillTool } from '@frontmcp/sdk';
 import { LoadSkillsTool } from '@frontmcp/sdk';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -66,7 +66,7 @@ import { ContextStorage } from '@frontmcp/sdk';
 import { FrontMcpContextStorage } from '@frontmcp/sdk';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -88,7 +88,7 @@ this.authInfo;
 this.getAuthInfo();
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -132,7 +132,7 @@ views.session or views.request
 views.context;
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -154,7 +154,7 @@ import { createTemplateHelpersLocal } from '@frontmcp/sdk';
 import { createTemplateHelpers } from '@frontmcp/uipack/runtime';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -176,7 +176,7 @@ import { SSEServerTransport } from '@frontmcp/sdk';
 import { RecreateableSSEServerTransport } from '@frontmcp/sdk';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -198,7 +198,7 @@ import { CimdCache } from '@frontmcp/auth';
 import { InMemoryCimdCache } from '@frontmcp/auth';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -242,7 +242,7 @@ TransportIdGenerator.createId('jwt');
 TransportIdGenerator.createId();
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -264,7 +264,7 @@ WidgetServingModeLegacy;
 WidgetServingMode;
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -374,7 +374,7 @@ FrontMCPMetaFields interface
 Use ui/* prefixed meta keys.
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -418,7 +418,7 @@ import { DataTransformOptions } from '@frontmcp/adapters';
 import { ResponseTransformOptions } from '@frontmcp/adapters';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -440,7 +440,7 @@ dataTransforms: { ... }
 responseTransforms: { ... }
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -462,7 +462,7 @@ import { reservePort } from '@frontmcp/testing';
 import { acquirePort } from '@frontmcp/testing';
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -506,7 +506,7 @@ scope: ProviderScope.SESSION or scope: ProviderScope.REQUEST
 scope: ProviderScope.CONTEXT;
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -528,7 +528,7 @@ auth: { mode: 'orchestrated', type: 'remote', remote: { provider: '...' } }
 auth: { mode: 'remote', provider: '...' }
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -550,7 +550,7 @@ auth: { mode: 'transparent', remote: { provider: '...', scopes: ['read'] } }
 auth: { mode: 'transparent', provider: '...', scopes: ['read'] }
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -594,7 +594,7 @@ Auth schemas duplicated in libs/sdk/src/common/types/options/auth/ and libs/auth
 Auth schemas only in libs/auth/src/options/, imported via @frontmcp/auth
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -616,7 +616,7 @@ tokenStorage: { type: 'redis', config: { host: '...' } }
 tokenStorage: 'memory' | { redis: { host: '...' } };
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -640,7 +640,7 @@ inputSchema: {
 }
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -662,7 +662,7 @@ Remove rawInputSchema and rawOutputSchema from @Tool() decorator options. Use in
 Use inputSchema with ZodRawShape instead.
 ```
 
-**Codemod available:** yes
+**Codemod available:** no
 
 ---
 
@@ -748,36 +748,24 @@ http: {
 
 **Codemod available:** no
 
-## BC-036: Dashboard auth requires a token, and enabled/auth cover its MCP endpoint
+## BC-036: Dashboard auth.enabled requires auth.token
 
 **Package:** `@frontmcp/plugin-dashboard` | **Category:** change | **Severity:** medium
 
 `dashboardAuthSchema` now rejects `auth.enabled: true` without a non-empty `auth.token`, so a half-configured dashboard fails at startup instead of serving. Previously the combination parsed cleanly and the token was never checked at all (GHSA-rgxj-434m-vxh3), so a dashboard an operator believed was protected was public. Set a token, or set `auth.enabled: false` if the dashboard is meant to be reachable without one.
-
-`enabled` and `auth` now cover the dashboard's MCP endpoint and its tools (`dashboard:graph`, `dashboard:list-tools`, `dashboard:list-resources`), not only the page. With `enabled: false`, or with `NODE_ENV=production` and no `enabled`, the page and the MCP endpoint answer `404` and the tools refuse with `DASHBOARD_DISABLED` on every transport. To keep the dashboard in production, set `enabled: true` together with `auth`.
-
-With `auth` on, the MCP endpoint needs the token too, in addition to the server's own authentication, which still applies first. An MCP client sends it as `Authorization: Bearer <token>` or, when `Authorization` carries the server's own token, as `x-frontmcp-dashboard-token: <token>`. `?token=` is accepted for the page only. The page, opened with the token, sets an HttpOnly, `SameSite=Strict` cookie (`frontmcp_dashboard`, `Secure` on https) that its own client uses. `createDirect` and stdio have no way to send the token, so with `auth` on the tools refuse there.
-
-`basePath` moves only the page. The MCP endpoint stays at the dashboard app's route (`/dashboard`, after `http.entryPath`), and the page's client now uses it; it used `<basePath>/sse` before.
-
-Consequence to plan for: on a server with non-public auth, the page's client carries the dashboard cookie but no server credential, so its graph and SSE stream get `401` from the server's authentication. Run the dashboard on a public/development server, or front it with a proxy that injects a credential, scoped to the dashboard's own routes (`/dashboard`, `/dashboard/sse` and `/dashboard/message`) and holding no grant beyond the dashboard scope. Injecting a server credential across the MCP endpoint instead would let any page on that origin issue arbitrary authenticated JSON-RPC.
-
-Only the Node server (`bootstrap`, `createHandler`) serves the dashboard's route. `createFetchHandler`, `createDirect`, `connect()` and stdio serve the server's own apps; up to 1.8.2 they served the dashboard's scope instead whenever `DashboardApp` was in `apps`. They still serve it when `DashboardApp` is the only app.
-
-Signature changes: `generateDashboardHtml(options, mcpPath?)` and `createDashboardAuthValidator(auth, surface = 'page')`.
 
 Related: dashboard options are process-wide, and a second, CONFLICTING auth configuration in the same process now throws rather than silently replacing the first — accepting it would make one server's token valid on another's dashboard. Call `resetDashboardOptions()` between constructions if you build several servers serially.
 
 **Before:**
 
 ```typescript
-DashboardPlugin.init({ auth: { enabled: true } }); // parsed; neither the page nor the MCP endpoint checked a token
+DashboardPlugin.init({ auth: { enabled: true } }); // parsed, and served the dashboard without a token
 ```
 
 **After:**
 
 ```typescript
-DashboardPlugin.init({ enabled: true, auth: { enabled: true, token: process.env.DASHBOARD_TOKEN } }); // MCP clients send it as Bearer or x-frontmcp-dashboard-token
+DashboardPlugin.init({ auth: { enabled: true, token: process.env.DASHBOARD_TOKEN } });
 ```
 
 **Codemod available:** no
@@ -1292,7 +1280,7 @@ new MockOAuthServer(factory, { autoApprove: true, testUser });
 new MockOAuthServer(factory, { autoApprove: true, testUser, pkce: 'lenient', resourceIndicators: false });
 ```
 
-**Codemod available:** no
+**Codemod available:** yes (`frontmcp upgrade`)
 
 ## BC-060: 1.14: better-sqlite3 is an optional peer of @frontmcp/storage-sqlite, and node:sqlite the default
 
@@ -1313,7 +1301,7 @@ npm install @frontmcp/storage-sqlite # no native build; the stores run on node:s
 npm install @frontmcp/storage-sqlite better-sqlite3 # the stores run on better-sqlite3
 ```
 
-**Codemod available:** no
+**Codemod available:** yes (`frontmcp upgrade`)
 
 ## BC-061: 1.14: DirectMcpServer.scope is required on the type
 
@@ -1335,7 +1323,7 @@ const double: DirectMcpServer = { ready, listTools, callTool, /* ... */ dispose,
 server.scope.events?.listSubscriptions();
 ```
 
-**Codemod available:** no
+**Codemod available:** yes (`frontmcp upgrade`)
 
 ## BC-062: 1.14: a stall names the HTTP routes, duties and workers in flight
 
@@ -1835,6 +1823,38 @@ CachePlugin.init({ type: 'memory' }); // keeps every entry until its TTL ends, h
 CachePlugin.init({ type: 'memory' }); // keeps 10,000 entries and 64 MiB at most; the least recently used goes first
 CachePlugin.init({ type: 'memory', maxEntries: 50_000, maxBytes: 256 * 1024 * 1024 }); // a larger store
 CachePlugin.init({ type: 'memory', maxEntries: 0, maxBytes: 0 }); // no limit, as before
+```
+
+**Codemod available:** no
+
+---
+
+## BC-085: Dashboard enabled and auth cover its MCP endpoint, and only the Node server serves its route
+
+**Package:** `@frontmcp/plugin-dashboard` | **Category:** change | **Severity:** medium
+
+`enabled` and `auth` now cover the dashboard's MCP endpoint and its tools (`dashboard:graph`, `dashboard:list-tools`, `dashboard:list-resources`), not only the page. With `enabled: false`, or with `NODE_ENV=production` and no `enabled`, the page and the MCP endpoint answer `404` and the tools refuse with `DASHBOARD_DISABLED` on every transport. To keep the dashboard in production, set `enabled: true` together with `auth`.
+
+With `auth` on, the MCP endpoint needs the token too, in addition to the server's own authentication, which still applies first. An MCP client sends it as `Authorization: Bearer <token>` or, when `Authorization` carries the server's own token, as `x-frontmcp-dashboard-token: <token>`. `?token=` is accepted for the page only. The page, opened with the token, sets an HttpOnly, `SameSite=Strict` cookie (`frontmcp_dashboard`, `Secure` on https) that its own client uses. `createDirect` and stdio have no way to send the token, so with `auth` on the tools refuse there.
+
+`basePath` moves only the page. The MCP endpoint stays at the dashboard app's route (`/dashboard`, after `http.entryPath`), and the page's client now uses it; it used `<basePath>/sse` before.
+
+Consequence to plan for: on a server with non-public auth, the page's client carries the dashboard cookie but no server credential, so its graph and SSE stream get `401` from the server's authentication. Run the dashboard on a public/development server, or front it with a proxy that injects a credential, scoped to the dashboard's own routes (`/dashboard`, `/dashboard/sse` and `/dashboard/message`) and holding no grant beyond the dashboard scope. Injecting a server credential across the MCP endpoint instead would let any page on that origin issue arbitrary authenticated JSON-RPC.
+
+Only the Node server (`bootstrap`, `createHandler`) serves the dashboard's route. `createFetchHandler`, `createDirect`, `connect()` and stdio serve the server's own apps; up to 1.8.2 they served the dashboard's scope instead whenever `DashboardApp` was in `apps`. They still serve it when `DashboardApp` is the only app.
+
+Signature changes: `generateDashboardHtml(options, mcpPath?)` and `createDashboardAuthValidator(auth, surface = 'page')`.
+
+**Before:**
+
+```typescript
+DashboardPlugin.init({ auth: { enabled: true, token: process.env.DASHBOARD_TOKEN } }); // the token gated the page; the MCP endpoint took the server's own authentication only
+```
+
+**After:**
+
+```typescript
+DashboardPlugin.init({ enabled: true, auth: { enabled: true, token: process.env.DASHBOARD_TOKEN } }); // MCP clients send it as Bearer or x-frontmcp-dashboard-token
 ```
 
 **Codemod available:** no

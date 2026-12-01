@@ -11,6 +11,7 @@ import { registerPmCommands } from '../commands/pm/register';
 import { registerRegistryCommands } from '../commands/registry/register';
 import { registerScaffoldCommands } from '../commands/scaffold/register';
 import { registerSkillsCommands } from '../commands/skills/register';
+import { registerUpgradeCommands } from '../commands/upgrade/register';
 import { customizeHelp } from './help';
 import { registerProjectCommands } from './project-commands';
 import { getSelfVersion } from './version';
@@ -80,6 +81,7 @@ export async function createProgram(cwd: string = process.cwd(), argv: string[] 
   registerEjectCommands(program);
   registerInstallCommands(program);
   registerInboxCommands(program);
+  registerUpgradeCommands(program);
 
   if (!shouldSkipProjectCommandLoad(argv)) {
     await registerProjectCommands(program, cwd, selectedConfigPath(argv));

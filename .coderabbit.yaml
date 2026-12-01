@@ -49,6 +49,11 @@ reviews:
         Manually curated breaking changes for the v1.x line. Any PR that
         introduces a breaking change MUST update this file (or its JSON
         sibling `breaking-changes.v1.json`); ask for the entry if missing.
+        Both files are edited by hand and must agree. Each JSON entry has
+        `since` (the first release with the change) and, when
+        `frontmcp upgrade` has a codemod for it, `codemod` (its id); the
+        Markdown entry then says "Codemod available: yes (`frontmcp upgrade`)",
+        else "no". The CLI's breaking-changes.spec.ts checks this.
 
     # ─────────────────────────────────────────────────────────
     # SDK & SUPPORTING LIBRARIES
