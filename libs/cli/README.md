@@ -58,12 +58,20 @@ Requires Node.js 24 or later. To add FrontMCP to a project you already have, see
 | `frontmcp create [name]`           | Scaffold a new FrontMCP project (interactive when `name` is omitted)                                         |
 | `frontmcp init`                    | Create or fix a `tsconfig.json` with the decorator settings FrontMCP needs                                   |
 | `frontmcp doctor`                  | Check the Node and npm versions and the `tsconfig.json`                                                      |
+| `frontmcp upgrade`                 | Move every FrontMCP package to one version and apply the codemods for its breaking changes                   |
 | `frontmcp dev`                     | Run the server with hot reload (`tsx --watch`) and a type check in the background                            |
 | `frontmcp dev --stdio`             | Run `dev` as a stdio bridge, for an MCP client that starts the server itself                                 |
 | `frontmcp build`                   | Build every deployment in `frontmcp.config`, or the `node` target without a config                           |
 | `frontmcp build --target <target>` | Build one target: `node`, `cli`, `sdk`, `browser`, `vercel`, `lambda`, `cloudflare`, `distributed` or `mcpb` |
 | `frontmcp test [patterns...]`      | Run E2E tests with an injected Jest configuration                                                            |
 | `frontmcp inspector`               | Launch the MCP Inspector                                                                                     |
+
+`frontmcp upgrade` moves every `@frontmcp/*` package and `frontmcp` in the project's `package.json` files (workspaces
+included) to one version: `--to <version>`, or the npm `latest` tag. It then applies the codemods of the
+[breaking changes](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v1.md) released in between, runs
+the install of the project's package manager, and lists the entries to read by hand. `--dry-run` prints all of it and
+changes nothing. Run the version you move to (`npx frontmcp@latest upgrade`), since a CLI knows the breaking changes
+up to its own version.
 
 ### Process Manager
 

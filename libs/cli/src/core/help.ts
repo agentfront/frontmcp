@@ -21,7 +21,7 @@ function getArgs(cmd: Command): CommanderArgument[] {
  * The `SUBCOMMAND_GROUPS` commands are handled separately to show subcommands inline.
  */
 const GROUPS: [label: string, commands: string[]][] = [
-  ['Getting Started', ['create', 'init', 'doctor']],
+  ['Getting Started', ['create', 'init', 'doctor', 'upgrade']],
   ['Development', ['dev', 'build', 'test', 'inspector', 'inbox']],
   ['Process Manager', ['start', 'stop', 'restart', 'status', 'list', 'logs', 'socket', 'service']],
   ['Package Manager', ['install', 'uninstall', 'configure']],
@@ -41,6 +41,7 @@ const EXAMPLES: string[] = [
   'frontmcp install @company/my-mcp         # Install from npm registry',
   'frontmcp skills search "openapi"         # Find skills in catalog',
   'frontmcp registry publish --dry-run      # Preview the MCP Registry listing',
+  'frontmcp upgrade --dry-run               # Preview moving to the latest FrontMCP',
 ];
 
 /** Format a top-level command line with cyan name and dim arg placeholders. */

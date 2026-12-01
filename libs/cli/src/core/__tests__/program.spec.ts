@@ -40,6 +40,7 @@ describe('createProgram', () => {
       'stop',
       'test',
       'uninstall',
+      'upgrade',
     ]);
   });
 
