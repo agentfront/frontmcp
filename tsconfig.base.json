@@ -28,6 +28,7 @@
       "@frontmcp/edge": ["libs/edge/src/index.ts"],
       "@frontmcp/host-express": ["libs/host-express/src/index.ts"],
       "@frontmcp/lazy-zod": ["libs/lazy-zod/src/index.ts"],
+      "@frontmcp/nestjs": ["libs/nestjs/src/index.ts"],
       "@frontmcp/adapters": ["libs/adapters/src/index.ts"],
       "@frontmcp/adapters/openapi": ["libs/adapters/src/openapi/index.ts"],
       "@frontmcp/adapters/skills": ["libs/adapters/src/skills/index.ts"],
