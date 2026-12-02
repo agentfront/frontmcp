@@ -8,7 +8,7 @@
 import { base64Encode } from '@frontmcp/utils';
 
 import type { AuthLogger } from '../common/auth-logger.interface';
-import { CredentialChangeRefusedError } from '../errors/auth-internal.errors';
+import { CredentialChangeRefusedError, CredentialStorageError } from '../errors/auth-internal.errors';
 import { credentialSchema, type Credential } from '../session';
 import { qualifiedUser, type UserStoreOwner } from '../utils/user-store-owner';
 import type { AuthProvidersLifecycleAccessor, CredentialOriginsSource } from './auth-providers.accessor';
@@ -243,12 +243,12 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     return this.oneChangeAtATime(async () => {
       const failures = await this.deleteFromSource(requests, 'revoke');
       if (failures.length > 0) {
-        await this.revokeDeletedFromSource(requests, failures);
-        throw failures.length === 1
-          ? failures[0].error
+        const all = [...failures, ...(await this.revokeDeletedFromSource(requests, failures))];
+        throw all.length === 1
+          ? all[0].error
           : new AggregateError(
-              failures.map(({ error }) => error),
-              `authProvidersVault.source could not delete the credentials of ${failures.map(({ provider }) => `"${provider}"`).join(', ')}`,
+              all.map(({ error }) => error),
+              `revokeAll() could not revoke the credentials of ${all.map(({ provider }) => `"${provider}"`).join(', ')}`,
             );
       }
       this.cache.invalidateAll();
@@ -285,7 +285,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
         'it is not a credential of a known type',
       );
     }
-    await this.source?.set?.(this.sourceRequest(providerName, config.scope), credential);
+    // The vault first: reads take it before the source, so a source write that fails leaves the new credential in use
     await this.vault.replaceCredential(this.context.sessionId, providerName, credential, config.scope, this.userId, {
       type,
       caller: this.caller,
@@ -303,6 +303,20 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
       },
       config.cacheTtl,
     );
+    await this.writeToSource(providerName, config.scope, credential);
+  }
+
+  /** Give the credential source a credential the vault now keeps; its failure is thrown, saying the vault keeps it. */
+  private async writeToSource(providerName: string, scope: CredentialScope, credential: Credential): Promise<void> {
+    if (!this.source?.set) return;
+    try {
+      await this.source.set(this.sourceRequest(providerName, scope), credential);
+    } catch (error) {
+      throw new CredentialStorageError(
+        `The credential of "${providerName}" is kept and in use, but authProvidersVault.source could not store it ` +
+          `(${error instanceof Error ? error.name : typeof error}); set it again to store it there too`,
+      );
+    }
   }
 
   /**
@@ -334,13 +348,17 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
   private async revokeDeletedFromSource(
     requests: CredentialSourceRequest[],
     failures: SourceDeleteFailure[],
-  ): Promise<void> {
+  ): Promise<SourceDeleteFailure[]> {
     const failed = new Set(failures.map(({ provider }) => provider));
+    const vaultFailures: SourceDeleteFailure[] = [];
     for (const { provider, scope } of requests) {
       if (failed.has(provider)) continue;
       this.cache.invalidate(provider);
-      await this.vault.revokeCredential(this.context.sessionId, provider, scope, this.userId, this.caller);
+      await this.vault
+        .revokeCredential(this.context.sessionId, provider, scope, this.userId, this.caller)
+        .catch((error: unknown) => vaultFailures.push({ provider, error }));
     }
+    return vaultFailures;
   }
 
   /** The provider, when the caller's credential for it can be changed: one kept for this user or session. */

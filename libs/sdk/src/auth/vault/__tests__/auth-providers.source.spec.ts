@@ -275,6 +275,65 @@ describe('authProvidersVault.source', () => {
     });
   });
 
+  it('on revokeAll(), keeps revoking in the vault after one revocation there fails, and reports both failures', async () => {
+    const notes: CredentialProviderConfig = { ...crm, name: 'notes' };
+    const billing: CredentialProviderConfig = { ...crm, name: 'billing' };
+    const failsForBilling: CredentialSource = {
+      get: (request) => platform.get(request),
+      set: (request, credential) => platform.set(request, credential),
+      delete: async (request) => {
+        if (request.provider === 'billing') throw new Error('billing connection is locked');
+        await platform.delete(request);
+      },
+    };
+    await restartWith(failsForBilling, [crm, notes, billing]);
+    for (const provider of ['crm', 'notes', 'billing']) {
+      await server.callTool('change', { change: 'set', key: `${provider}-key`, provider }, asAlice);
+    }
+    const vault = server.scope.providers.get(AUTH_PROVIDERS_VAULT);
+    const revoke = vault.revokeCredential.bind(vault);
+    const revokeSpy = jest.spyOn(vault, 'revokeCredential').mockImplementation(async (sessionId, provider, ...rest) => {
+      if (provider === 'crm') throw new Error('vault unavailable');
+      return revoke(sessionId, provider, ...rest);
+    });
+
+    try {
+      const revokeAll = await server.callTool('change', { change: 'revoke-all' }, asAlice);
+
+      expect(revokeAll.structuredContent).toEqual({
+        changed: null,
+        failed: 'revokeAll() could not revoke the credentials of "billing", "crm"',
+      });
+      expect(revokeSpy.mock.calls.map(([, provider]) => provider).sort()).toEqual(['crm', 'notes']);
+    } finally {
+      revokeSpy.mockRestore();
+    }
+    expect({ notes: await keyOf('notes'), billing: await keyOf('billing') }).toEqual({
+      notes: null,
+      billing: 'billing-key',
+    });
+  });
+
+  it('keeps and uses the credential set() gives when the source fails to store it, and says so', async () => {
+    const failingWrite: CredentialSource = {
+      get: (request) => platform.get(request),
+      set: async () => {
+        throw new Error('platform unavailable');
+      },
+      delete: (request) => platform.delete(request),
+    };
+    await restartWith(failingWrite);
+    platform.connect(alice, 'crm', apiKey('crm-old'));
+
+    const set = await server.callTool('change', { change: 'set', key: 'crm-new' }, asAlice);
+
+    expect(set.structuredContent).toEqual({
+      changed: null,
+      failed: expect.stringContaining('is kept and in use, but authProvidersVault.source could not store it'),
+    });
+    expect(await keyOf()).toBe('crm-new');
+  });
+
   it("runs a caller's changes one after another, so the source and the vault keep the same credential", async () => {
     let slowFirstWrite = true;
     const slowSource: CredentialSource = {
