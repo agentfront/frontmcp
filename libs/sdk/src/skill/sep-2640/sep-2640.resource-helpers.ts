@@ -18,6 +18,7 @@ import { PublicMcpError, ResourceNotFoundError } from '../../errors';
 import { SkillBundleNotLoadedError } from '../errors/skill-bundle-not-loaded.error';
 import { assertSkillAuthorized, filterSkillsByAuthorities } from '../skill-authorities.helper';
 import { findSkillCatalogSource, readySkillCatalog } from '../skill-catalog-source';
+import { externalSkillEntry } from '../skill-external-entry';
 import { isSkillServable } from '../skill-filter.helper';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
@@ -55,6 +56,18 @@ export async function getExternalProviderSkills(scope: ScopeEntry): Promise<Skil
   if (registry?.getExternalProvider()?.isReadOnly() !== true) return [];
   const { skills } = await registry.listSkills({ limit: Number.MAX_SAFE_INTEGER });
   return skills.filter((metadata) => !registry.findByName(metadata.name));
+}
+
+/**
+ * The skill a read-only external provider serves at a single-segment `skillPath`, with the entry the visibility rules
+ * judge it by (its authorities, `availableWhen` and the `skills:filter` flow), unless a registered skill owns it.
+ */
+export async function findExternalProviderSkill(
+  scope: ScopeEntry,
+  skillPath: string,
+): Promise<{ content: SkillContent; entry: SkillEntry } | undefined> {
+  const content = await loadExternalProviderSkill(scope, skillPath);
+  return content && { content, entry: externalSkillEntry(scope, content) };
 }
 
 /** The skill a read-only external provider serves at a single-segment `skillPath`, unless a registered skill owns it. */

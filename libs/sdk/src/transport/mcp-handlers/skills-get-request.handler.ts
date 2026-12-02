@@ -43,7 +43,9 @@ export default function skillsGetRequestHandler({
       return entry && { ...skillSummaryOf(registry, skill.metadata), ...entry };
     }
     const name = parseSkillUri(uri)?.skillName;
-    const entry: SkillsExtensionEntry | undefined = name ? await providerSkillEntry(scope, name, authInfo) : undefined;
+    const entry: SkillsExtensionEntry | undefined = name
+      ? await providerSkillEntry(scope, name, authInfo, withMcpSurface(scope, ctx ?? {}))
+      : undefined;
     return entry && canonicalUri(entry.uri) === canonicalUri(uri) ? entry : undefined;
   };
 

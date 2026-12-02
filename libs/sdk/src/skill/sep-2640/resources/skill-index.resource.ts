@@ -6,6 +6,7 @@ import { Resource } from '../../../common';
 import { ResourceContext } from '../../../common/interfaces';
 import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
 import { assertSkillCatalogLoaded } from '../../skill-catalog-source';
+import { externalSkillEntry } from '../../skill-external-entry';
 import { filterServableSkills } from '../../skill-filter.helper';
 import { buildResourceTemplateIndexEntry, buildSkillIndex, buildSkillMdIndexEntry } from '../sep-2640.builders';
 import { SKILL_INDEX_MIME_TYPE, SKILL_INDEX_URI } from '../sep-2640.constants';
@@ -51,7 +52,13 @@ export class Sep2640SkillIndexResource extends ResourceContext {
     // `filterByAuthorities` for tools/resources). Skills without `authorities`
     // always pass; when no authorities engine is configured the list is
     // returned unchanged.
-    const visible = getSepVisibleSkills(this.scope);
+    // Skills an external provider serves are judged the same way, on entries made from their metadata.
+    const external = new Set(
+      (await getExternalProviderSkills(this.scope))
+        .filter((metadata) => metadata.hideFromDiscovery !== true)
+        .map((metadata) => externalSkillEntry(this.scope, metadata)),
+    );
+    const visible = [...getSepVisibleSkills(this.scope), ...external];
     const authorized = await filterSkillsByAuthorities(
       this.scope,
       visible,
@@ -60,15 +67,14 @@ export class Sep2640SkillIndexResource extends ResourceContext {
     const skills = await filterServableSkills(this.scope, authorized);
 
     const entries = skills.map((skill) =>
-      buildSkillMdIndexEntry({
-        name: skill.metadata.name,
-        description: skill.getDescription(),
-        skillPathSegments: skill.getSkillPathSegments(),
-      }),
+      external.has(skill)
+        ? buildSkillMdIndexEntry({ name: skill.metadata.name, description: skill.metadata.description })
+        : buildSkillMdIndexEntry({
+            name: skill.metadata.name,
+            description: skill.getDescription(),
+            skillPathSegments: skill.getSkillPathSegments(),
+          }),
     );
-    for (const metadata of await getExternalProviderSkills(this.scope)) {
-      entries.push(buildSkillMdIndexEntry({ name: metadata.name, description: metadata.description }));
-    }
 
     // SEP-2640 §Discovery: when concrete `skill-md` entries exist we also
     // surface the SKILL.md template itself as an `mcp-resource-template`

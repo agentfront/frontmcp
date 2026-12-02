@@ -331,35 +331,36 @@ export default class SkillsApiFlow extends FlowBase<typeof name> {
       this.tryGetContext(),
     );
 
-    // Resolve the backing entry the same way every skill surface does (requested id, then loaded content id)
-    const skillEntry = createSkillEntryResolver(skillRegistry)(skillId, skill.id);
-    if (skillEntry) {
-      // A skill the `skills:filter` flow drops gets the nonexistent-skill answer, so its existence does not leak.
-      if (!(await isSkillServable(this.scope, skillEntry, undefined, SKILLS_HTTP_SURFACE))) {
+    // Resolve the backing entry the same way every skill surface does (requested id, then loaded content id); a
+    // skill an external provider serves is judged on an entry made from its content
+    const skillEntry =
+      createSkillEntryResolver(skillRegistry)(skillId, skill.id) ??
+      (await import('../../skill-external-entry.js')).externalSkillEntry(this.scope, skill);
+    // A skill the `skills:filter` flow drops gets the answer a skill that does not exist gets.
+    if (!(await isSkillServable(this.scope, skillEntry, undefined, SKILLS_HTTP_SURFACE))) {
+      respondNotFound();
+      return;
+    }
+
+    const visibility = skillEntry.metadata.visibility ?? 'both';
+    if (visibility === 'mcp') {
+      this.respond(
+        httpRespond.json(
+          { error: 'Skill not found', message: `Skill "${skillId}" not available via HTTP` },
+          { status: 404 },
+        ),
+      );
+      return;
+    }
+
+    // Authority-gated skills are evaluated against the caller the server's auth verified
+    // (`auth: 'inherit'`); the api-key / bearer / public gates surface no claims, so there they
+    // are refused. A refused skill gets the nonexistent-skill answer, like one the listing hides.
+    if (this.scope.authoritiesEngine && getSkillAuthorities(skillEntry)) {
+      const [admitted] = await filterSkillsByAuthorities(this.scope, [skillEntry], this.httpAuthInfo());
+      if (!admitted) {
         respondNotFound();
         return;
-      }
-
-      const visibility = skillEntry.metadata.visibility ?? 'both';
-      if (visibility === 'mcp') {
-        this.respond(
-          httpRespond.json(
-            { error: 'Skill not found', message: `Skill "${skillId}" not available via HTTP` },
-            { status: 404 },
-          ),
-        );
-        return;
-      }
-
-      // Authority-gated skills are evaluated against the caller the server's auth verified
-      // (`auth: 'inherit'`); the api-key / bearer / public gates surface no claims, so there they
-      // are refused. A refused skill gets the nonexistent-skill answer, like one the listing hides.
-      if (this.scope.authoritiesEngine && getSkillAuthorities(skillEntry)) {
-        const [admitted] = await filterSkillsByAuthorities(this.scope, [skillEntry], this.httpAuthInfo());
-        if (!admitted) {
-          respondNotFound();
-          return;
-        }
       }
     }
 

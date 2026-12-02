@@ -147,14 +147,15 @@ export default class LoadSkillFlow extends FlowBase<typeof name> {
       // Deny direct load of an authority-gated skill the caller can't access
       // (throws AuthorityDeniedError, MCP code -32003 — same as a denied tool).
       // No-op when the skill has no `authorities` or no engine is configured.
-      const entry = resolveEntry(skillId, result.skill.id);
-      if (entry) {
-        if (!(await isSkillServable(this.scope, entry, ctx))) {
-          warnings.push(`Skill "${skillId}" not found`);
-          continue;
-        }
-        await assertSkillAuthorized(this.scope, entry, authInfo);
+      // A skill an external provider serves is judged on an entry made from its content, as a registered one is
+      const entry =
+        resolveEntry(skillId, result.skill.id) ??
+        (await import('../skill-external-entry.js')).externalSkillEntry(this.scope, result.skill);
+      if (!(await isSkillServable(this.scope, entry, ctx))) {
+        warnings.push(`Skill "${skillId}" not found`);
+        continue;
       }
+      await assertSkillAuthorized(this.scope, entry, authInfo);
 
       // Only the tools the caller can reach count as available (and have schemas): an agent-only tool,
       // one that is off, or one its authorities leave out of the caller's `tools/list`, is missing to that caller.

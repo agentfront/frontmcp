@@ -94,6 +94,7 @@ async function sep2640EntryOf(
   resolve: SkillEntryResolver,
   metadata: SkillMetadata,
   authInfo: unknown,
+  filterCtx: object,
 ): Promise<SkillsExtensionEntry | undefined> {
   // Loaded with the first listing, so a server that lists no skills never loads the SEP-2640 entry code
   const sep2640 = await import('../../skill/sep-2640/sep-2640.skill-entry.js');
@@ -101,7 +102,7 @@ async function sep2640EntryOf(
   try {
     return skill
       ? await sep2640.registeredSkillEntry(scope, skill, authInfo)
-      : await sep2640.providerSkillEntry(scope, metadata.name, authInfo);
+      : await sep2640.providerSkillEntry(scope, metadata.name, authInfo, filterCtx);
   } catch (error) {
     scope.logger.warn(`skills/list: listing skill "${metadata.name}" without its files`, {
       error: error instanceof Error ? error.message : String(error),
@@ -153,7 +154,7 @@ export default function skillsListRequestHandler({
         scope,
         skillRegistry,
         listedOverMcp.map((metadata) => ({ metadata })),
-        { authInfo, ctx: withMcpSurface(scope, ctx) },
+        { authInfo, ctx: withMcpSurface(scope, ctx), includeHidden },
       );
 
       let start: number;
@@ -170,7 +171,9 @@ export default function skillsListRequestHandler({
       const resolve = createSkillEntryResolver(skillRegistry);
       const skills = await Promise.all(
         page.map(async ({ metadata }) => {
-          const entry = withSep2640 ? await sep2640EntryOf(scope, resolve, metadata, ctx?.authInfo) : undefined;
+          const entry = withSep2640
+            ? await sep2640EntryOf(scope, resolve, metadata, ctx?.authInfo, withMcpSurface(scope, ctx))
+            : undefined;
           return { ...skillSummaryOf(skillRegistry, metadata), ...entry };
         }),
       );

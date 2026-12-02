@@ -4,15 +4,16 @@ import { type ReadResourceResult } from '@frontmcp/protocol';
 
 import { ResourceTemplate } from '../../../common';
 import { ResourceContext, type ResourceCompletionResult, type SkillContent } from '../../../common/interfaces';
+import { ResourceNotFoundError } from '../../../errors';
 import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
-import { filterServableSkills } from '../../skill-filter.helper';
+import { filterServableSkills, isSkillServable } from '../../skill-filter.helper';
 import { SKILL_MD_MIME_TYPE } from '../sep-2640.constants';
 import {
   assertSkillReadable,
   findAndLoadSkillByPath,
+  findExternalProviderSkill,
   findSkillByPath,
   getSepVisibleSkills,
-  loadExternalProviderSkill,
   renderSkillMd,
 } from '../sep-2640.resource-helpers';
 
@@ -69,12 +70,17 @@ export class Sep2640SkillMdResource extends ResourceContext<Params> {
   /** A registered skill at `skillPath`, or else one a read-only external provider serves there. */
   private async readSkill(skillPath: string): Promise<SkillContent> {
     const entry = findSkillByPath(this.scope, skillPath);
-    if (!entry) {
-      const providerSkill = await loadExternalProviderSkill(this.scope, skillPath);
-      if (providerSkill) return providerSkill;
-    }
     const authInfo = this.getAuthInfo() as Record<string, unknown>;
     const uri = `skill://${skillPath}/SKILL.md`;
+    if (!entry) {
+      const external = await findExternalProviderSkill(this.scope, skillPath);
+      if (external) {
+        // Judged as a registered skill is: not found when the caller may not see it, else its authorities
+        if (!(await isSkillServable(this.scope, external.entry))) throw new ResourceNotFoundError(uri);
+        await assertSkillReadable(this.scope, external.entry, authInfo, uri);
+        return external.content;
+      }
+    }
     // A hidden skill is judged before it loads, so a caller it is not for can't tell a failed load from an unknown skill
     if (entry?.metadata.hideFromDiscovery === true) await assertSkillReadable(this.scope, entry, authInfo, uri);
     const { loadResult, instance } = await findAndLoadSkillByPath(this.scope, skillPath);

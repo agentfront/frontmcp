@@ -11,12 +11,14 @@ import { base64Decode, isAbsolute, joinPath, lstat, pathResolve, readdir, sha256
 import type { FrontMcpLogger, ScopeEntry, SkillEntry } from '../../common';
 import type { SkillContent } from '../../common/interfaces';
 import { ResourceNotFoundError } from '../../errors';
+import { filterSkillsByAuthorities } from '../skill-authorities.helper';
+import { isSkillServable } from '../skill-filter.helper';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
 import { SKILL_MD_MIME_TYPE } from './sep-2640.constants';
 import {
+  findExternalProviderSkill,
   getSepServedSkills,
-  loadExternalProviderSkill,
   readSkillFileByPath,
   renderSkillMd,
   type SkillFileReadResult,
@@ -311,15 +313,24 @@ export function degradedSkillEntry(
 
 /**
  * The entry for a skill a read-only external provider serves at `skill://<name>/SKILL.md`, its only file;
- * undefined when the provider serves no skill by that name there.
+ * undefined when the provider serves no skill by that name there, or the caller may not see it.
  */
 export async function providerSkillEntry(
   scope: ScopeEntry,
   name: string,
   authInfo: unknown,
+  filterCtx: object,
 ): Promise<SkillsExtensionEntry | undefined> {
-  const content = await loadExternalProviderSkill(scope, name);
-  if (!content) return undefined;
+  const external = await findExternalProviderSkill(scope, name);
+  if (!external) return undefined;
+  // Judged as a registered skill is: its authorities, then `availableWhen` and the `skills:filter` flow
+  const [authorized] = await filterSkillsByAuthorities(
+    scope,
+    [external.entry],
+    (authInfo ?? {}) as Record<string, unknown>,
+  );
+  if (!authorized || !(await isSkillServable(scope, external.entry, filterCtx))) return undefined;
+  const content = external.content;
   const skillMd = await renderSkillMd(scope, content, authInfo);
   const uri = buildSkillUri([content.name], 'SKILL.md');
   return entryOf({ skillMd, files: [servedFile('SKILL.md', uri, SKILL_MD_MIME_TYPE, textBytes(skillMd))] });
