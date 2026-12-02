@@ -13,7 +13,7 @@ import type { SkillContent } from '../../common/interfaces';
 import { ResourceNotFoundError } from '../../errors';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
-import { SKILL_LIMITS, SKILL_MD_MIME_TYPE } from './sep-2640.constants';
+import { SKILL_MD_MIME_TYPE } from './sep-2640.constants';
 import {
   getSepServedSkills,
   loadExternalProviderSkill,
@@ -21,6 +21,7 @@ import {
   renderSkillMd,
   type SkillFileReadResult,
 } from './sep-2640.resource-helpers';
+import { SKILL_LIMITS } from './sep-2640.serving';
 import { buildSkillUri } from './sep-2640.uri';
 
 /** One file of a skill, with what a host needs to verify it. */

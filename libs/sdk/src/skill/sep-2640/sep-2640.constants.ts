@@ -106,16 +106,3 @@ export const SKILL_MD_PRIORITY = 0.8 as const;
  * script files.
  */
 export const SKILL_SUPPORT_PRIORITY = 0.3 as const;
-
-/** Per-skill limits hosts must accept and servers should not exceed (SEP-2640). */
-export const SKILL_LIMITS = Object.freeze({ files: 512, bytes: 16 * 1024 * 1024 });
-
-/**
- * Whether a scope serves skills as `skill://` resources (`skillsConfig.mcpResources`), which the extension's
- * methods and entries point at.
- */
-export function servesSkillResources(scope: {
-  readonly metadata?: { skillsConfig?: { mcpResources?: boolean } };
-}): boolean {
-  return scope.metadata?.skillsConfig?.mcpResources !== false;
-}

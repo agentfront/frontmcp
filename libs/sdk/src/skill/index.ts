@@ -212,7 +212,7 @@ export {
   getSepVisibleSkills,
   readSkillFileByPath,
 } from './sep-2640/sep-2640.resource-helpers';
-export { SKILL_LIMITS } from './sep-2640/sep-2640.constants';
+export { SKILL_LIMITS } from './sep-2640/sep-2640.serving';
 export type { SkillFileEntry, SkillsExtensionEntry } from './sep-2640/sep-2640.skill-entry';
 
 // Authorities enforcement helpers (deny on load/read, filter on discovery)

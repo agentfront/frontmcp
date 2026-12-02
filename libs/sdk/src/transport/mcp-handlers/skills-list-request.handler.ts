@@ -3,7 +3,7 @@ import { base64urlDecode, base64urlEncode } from '@frontmcp/utils';
 import { type ScopeEntry } from '../../common';
 import { type SkillMetadata } from '../../common/metadata';
 import { PublicMcpError } from '../../errors';
-import { servesSkillResources } from '../../skill/sep-2640/sep-2640.constants';
+import { servesSkillResources } from '../../skill/sep-2640/sep-2640.serving';
 import type { SkillsExtensionEntry } from '../../skill/sep-2640/sep-2640.skill-entry';
 import { assertSkillCatalogLoaded } from '../../skill/skill-catalog-source';
 import { createSkillEntryResolver, type SkillEntryResolver } from '../../skill/skill-entry.resolver';
