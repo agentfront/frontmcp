@@ -65,7 +65,20 @@ class CrmContactsTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [CrmProfileTool, ChangeCrmTool, CrmContactsTool] })
+@Tool({
+  name: 'crm_notes',
+  description: 'Reads the caller CRM notes, kept while they are read',
+  inputSchema: {},
+  cache: { ttl: 300, slideWindow: true },
+})
+class CrmNotesTool extends ToolContext {
+  async execute() {
+    executions += 1;
+    return { execution: executions };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [CrmProfileTool, ChangeCrmTool, CrmContactsTool, CrmNotesTool] })
 class DeskApp {}
 
 const crm: CredentialProviderConfig = { name: 'crm', scope: 'user', loading: 'lazy', factory: async () => null };
@@ -356,6 +369,43 @@ describe('CachePlugin with invalidation, when a credential changes while the cal
       expect(await profileExecution(server)).toEqual({ execution: 2 });
     } finally {
       getValue.mockRestore();
+      await server.dispose();
+    }
+  });
+});
+
+describe('CachePlugin with invalidation, when a credential changes while a sliding entry is refreshed', () => {
+  it('runs the tool instead of serving the entry', async () => {
+    const server = await startServer({
+      plugins: [CachePlugin.init({ type: 'memory', invalidation: true })],
+      authProvidersVault: vault,
+    });
+    const realSetValue = CacheMemoryProvider.prototype.setValue;
+    let changeDuringRefresh = false;
+    const setValue = jest.spyOn(CacheMemoryProvider.prototype, 'setValue').mockImplementation(async function (
+      this: InstanceType<typeof CacheMemoryProvider>,
+      ...args: Parameters<typeof realSetValue>
+    ) {
+      await realSetValue.apply(this, args);
+      if (changeDuringRefresh) {
+        changeDuringRefresh = false;
+        const credential = { type: 'api_key' as const, key: 'rotated', headerName: 'X-Api-Key' };
+        await server.scope.providers
+          .get(AUTH_PROVIDERS_VAULT)
+          .replaceCredential('', 'crm', credential, 'user', 'alice', {
+            type: 'rotated',
+            caller: { user: { sub: 'alice', issuer: 'direct' } },
+          });
+      }
+    });
+    const notes = async () => (await server.callTool('crm_notes', {}, caller('alice'))).structuredContent;
+    try {
+      await notes();
+      changeDuringRefresh = true;
+
+      expect(await notes()).toEqual({ execution: 2 });
+    } finally {
+      setValue.mockRestore();
       await server.dispose();
     }
   });

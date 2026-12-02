@@ -520,12 +520,12 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       // Only `slideWindow: true` refreshes the TTL on a read, over the tool's `ttl` or the plugin's
       // `defaultTTL`. `cache: true` is the plugin defaults, and `slideWindow` defaults to false: it
       // used to slide on every hit, so an entry read often enough never expired (#678).
-      // A credential change that came while the entry was read: the tool runs instead
-      if (!(await this.credentialChangesAllow(toolContext, 'read'))) return;
       if (typeof cache === 'object' && cache.slideWindow) {
         await cacheStore.setValue(hash, cached, this.getTtl(cache));
       }
 
+      // A credential change that came while the entry was read or refreshed: the tool runs instead
+      if (!(await this.credentialChangesAllow(toolContext, 'read'))) return;
       serveFromCache(flowCtx, toolContext, cached);
       return;
     }
