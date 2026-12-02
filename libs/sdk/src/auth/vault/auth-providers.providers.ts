@@ -19,7 +19,6 @@ import {
   isAnonymousSubject,
   isQualifiedUser,
   LazyCredentialLoader,
-  tenantOf,
   UNIDENTIFIED_SESSION_PREFIX,
   type AuthorizationVault,
   type AuthProvidersVaultOptions,
@@ -28,13 +27,22 @@ import {
   type CredentialPrincipal,
 } from '@frontmcp/auth';
 import { ProviderScope, type Token } from '@frontmcp/di';
-import { createStorage, getEnv, randomUUID, type StorageAdapter } from '@frontmcp/utils';
+import {
+  bytesToHex,
+  createStorage,
+  getEnv,
+  hkdfSha256,
+  randomBytes,
+  randomUUID,
+  type StorageAdapter,
+} from '@frontmcp/utils';
 
-import { FrontMcpLogger, resolveIssuer, type ProviderType } from '../../common';
+import { defaultHttpPort, FrontMcpLogger, getPinnedPublicUrl, type ProviderType } from '../../common';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { sessionScopeIdentity } from '../session-scope-identity';
+import { AUTH_PROVIDERS_CONNECT, AuthProvidersConnect, principalOf } from './auth-providers.connect';
 import { CREDENTIAL_CACHE } from './credential-cache';
 import type { CredentialChanges } from './credential-changes';
 import { CREDENTIAL_CHANGES } from './credential-changes.token';
@@ -48,6 +56,16 @@ export const LAZY_CREDENTIAL_LOADER = Symbol.for('frontmcp:LAZY_CREDENTIAL_LOADE
 export interface AuthProvidersVaultStore {
   storage: StorageAdapter;
   pepper?: string;
+}
+
+const CONNECT_LINK_KEY_INFO = new TextEncoder().encode('frontmcp-authproviders-connect-link-v1');
+
+/** Where the connect pages of the providers that declare `connect` are served, and the secret their links are signed with */
+export interface AuthProvidersConnectSite {
+  scopePath: string;
+  /** The origin a link names when the request that makes it has no URL (stdio, `createDirect()`) */
+  fallbackOrigin: string;
+  signingSecret: string;
 }
 
 /**
@@ -159,19 +177,6 @@ export function createAuthProvidersProviders(
   return providers;
 }
 
-/** A signed-in caller as their credentials are kept: their subject, with their token's issuer and their tenant. */
-function principalOf(sub: string, ctx: FrontMcpContext): CredentialPrincipal {
-  const issuer = resolveIssuer(ctx.authInfo);
-  const tenantId = tenantOf(ctx.authInfo);
-  const principalIssuer = ctx.authInfo?.extra?.['principalIssuer'];
-  return {
-    sub,
-    ...(issuer && { issuer }),
-    ...(tenantId !== undefined && { tenantId }),
-    ...(typeof principalIssuer === 'string' && principalIssuer !== '' && { principalIssuer }),
-  };
-}
-
 /**
  * The caller's subject qualified for `user`-scoped credentials, when they are not kept for the bare subject: with the
  * caller's tenant, or with the issuer of a token from another issuer than the server's own (`additionalIssuers`,
@@ -181,6 +186,21 @@ function principalOf(sub: string, ctx: FrontMcpContext): CredentialPrincipal {
 function userKeyOf(principal: CredentialPrincipal): string | undefined {
   const owner = credentialUserOwner(principal);
   return isQualifiedUser(owner) ? owner.qualified : undefined;
+}
+
+/** The provider behind the connect pages of the providers that declare `connect`, built after the vault it keeps to. */
+function createAuthProvidersConnectProvider(
+  storage: StorageAdapter,
+  connectSite: AuthProvidersConnectSite,
+): ProviderType {
+  return {
+    provide: AUTH_PROVIDERS_CONNECT,
+    scope: ProviderScope.GLOBAL,
+    name: 'AuthProvidersConnect',
+    useFactory: (registry: AuthProvidersRegistry, vault: AuthProvidersVault, logger: FrontMcpLogger) =>
+      new AuthProvidersConnect({ registry, vault, storage, logger, ...connectSite }),
+    inject: () => [AUTH_PROVIDERS_REGISTRY, AUTH_PROVIDERS_VAULT, FrontMcpLogger] as const,
+  };
 }
 
 /**
@@ -215,36 +235,63 @@ export async function registerAuthProvidersVault(
   logger: FrontMcpLogger,
 ): Promise<(() => Promise<void>) | undefined> {
   if (!isAuthProvidersEnabled(options)) return undefined;
-
-  if (options.storage !== undefined) {
-    const { storage, ownedByServer } = await connectAuthProvidersVaultStorage(options.storage);
-    const pepper = options.storage === 'memory' ? undefined : sharedStorePepper('authProvidersVault.storage', logger);
-    return registerOn(providers, options, { storage, pepper }, ownedByServer ? () => storage.disconnect() : undefined);
-  }
-
-  if (tokenStorage && options.useSharedStorage !== false) {
-    const pepper = sharedStorePepper('auth.tokenStorage', logger);
-    return registerOn(providers, options, { storage: tokenStorage, pepper }, undefined);
-  }
-
-  const storage = await createStorage({ type: 'memory' });
-  return registerOn(providers, options, { storage }, () => storage.disconnect());
-}
-
-/** Register the providers on a store; a store the vault opened is closed when that fails. */
-async function registerOn(
-  providers: ProviderRegistry,
-  options: AuthProvidersVaultOptions,
-  store: AuthProvidersVaultStore,
-  close: (() => Promise<void>) | undefined,
-): Promise<(() => Promise<void>) | undefined> {
+  const { storage, pepper, close } = await vaultStoreOf(options, tokenStorage, logger);
   try {
-    await providers.addDynamicProviders(createAuthProvidersProviders(options, store));
+    await providers.addDynamicProviders(createAuthProvidersProviders(options, { storage, pepper }));
+    const connectSite = connectSiteOf(providers, options, logger);
+    if (connectSite) await providers.addDynamicProviders([createAuthProvidersConnectProvider(storage, connectSite)]);
   } catch (error) {
+    // A store the vault opened is closed when its providers cannot be registered
     await close?.();
     throw error;
   }
   return close;
+}
+
+/** The store the vault keeps credentials in, the secret they are encrypted with, and what closes a store it opened. */
+async function vaultStoreOf(
+  options: AuthProvidersVaultOptions,
+  tokenStorage: StorageAdapter | undefined,
+  logger: FrontMcpLogger,
+): Promise<AuthProvidersVaultStore & { close?: () => Promise<void> }> {
+  if (options.storage !== undefined) {
+    const { storage, ownedByServer } = await connectAuthProvidersVaultStorage(options.storage);
+    const pepper = options.storage === 'memory' ? undefined : sharedStorePepper('authProvidersVault.storage', logger);
+    return { storage, pepper, close: ownedByServer ? () => storage.disconnect() : undefined };
+  }
+  if (tokenStorage && options.useSharedStorage !== false) {
+    return { storage: tokenStorage, pepper: sharedStorePepper('auth.tokenStorage', logger) };
+  }
+  const storage = await createStorage({ type: 'memory' });
+  return { storage, close: () => storage.disconnect() };
+}
+
+/**
+ * Where the scope serves connect pages, and the secret their links are signed with: `VAULT_SECRET`, else `JWT_SECRET`,
+ * else a random key of this process, with a warning. Undefined when no provider declares `connect`.
+ */
+function connectSiteOf(
+  providers: ProviderRegistry,
+  options: AuthProvidersVaultOptions,
+  logger: FrontMcpLogger,
+): AuthProvidersConnectSite | undefined {
+  if (!options.providers?.some((provider) => provider.connect)) return undefined;
+  const scope = providers.getActiveScope();
+  const secret = getEnv('VAULT_SECRET') || getEnv('JWT_SECRET');
+  if (!secret) {
+    logger.warn(
+      'authProvidersVault connect links are signed with a random key of this process, since neither VAULT_SECRET nor ' +
+        'JWT_SECRET is set: a link works only on the instance that made it, until it restarts.',
+    );
+  }
+  const keyMaterial = secret ? new TextEncoder().encode(secret) : randomBytes(32);
+  const port = scope.metadata.http?.port ?? defaultHttpPort();
+  return {
+    scopePath: scope.fullPath,
+    fallbackOrigin: getPinnedPublicUrl() ?? `http://localhost:${port}`,
+    // A key of its own, so a connect link is never a token anything else signed with the same secret accepts
+    signingSecret: bytesToHex(hkdfSha256(keyMaterial, new Uint8Array(0), CONNECT_LINK_KEY_INFO, 32)),
+  };
 }
 
 /** The secret credentials in a shared store are encrypted with: `VAULT_SECRET`, else `JWT_SECRET`; warns without one. */

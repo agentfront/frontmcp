@@ -14,3 +14,6 @@ export {
 
 // Credential changes
 export { CREDENTIAL_CHANGES, CredentialChanges } from './credential-changes';
+
+// Connect pages of user providers
+export { AUTH_PROVIDERS_CONNECT, AuthProvidersConnect, type AuthProvidersConnectLink } from './auth-providers.connect';

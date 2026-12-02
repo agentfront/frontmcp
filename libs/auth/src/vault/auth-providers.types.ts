@@ -148,6 +148,25 @@ export type CredentialRefreshFn<T extends Credential = Credential> = (
  */
 export type CredentialHeadersFn<T extends Credential = Credential> = (credential: T) => Record<string, string>;
 
+/**
+ * What the connect page of a `user` provider does with the value the user enters: the credential to keep for them, or
+ * a message the page shows to ask again.
+ */
+export type CredentialConnectResult<T extends Credential = Credential> =
+  | { ok: true; credential: T }
+  | { ok: false; message: string };
+
+/**
+ * A connect page for a `user` provider: a link, signed for one signed-in user and used once, to a page where they enter
+ * the value `verify` turns into their credential.
+ */
+export interface CredentialConnectConfig<T extends Credential = Credential> {
+  /** The label of the page's one field (default: the provider's name). */
+  label?: string;
+  /** Checks what the user entered, and returns the credential to keep for them. */
+  verify: (input: { value: string; userSub: string; tenantId?: string }) => Promise<CredentialConnectResult<T>>;
+}
+
 // ============================================
 // Credential Provider Config
 // ============================================
@@ -200,6 +219,12 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
 
   /** Required for this provider to be available (default: false) */
   required?: boolean;
+
+  /**
+   * A connect page the caller can open when they have no credential: on a `user` provider, in every auth mode with a
+   * signed-in user. A tool that lists the provider in `authProviders` answers with its link.
+   */
+  connect?: CredentialConnectConfig<T>;
 }
 
 export const credentialProviderConfigSchema = z
@@ -216,8 +241,21 @@ export const credentialProviderConfigSchema = z
     toHeaders: z.any().optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
     required: z.boolean().optional(),
+    connect: z
+      .object({
+        label: z.string().min(1).optional(),
+        verify: z.custom<CredentialConnectConfig['verify']>((value) => typeof value === 'function', {
+          message: 'connect.verify must be a function',
+        }),
+      })
+      .strict()
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine((provider) => provider.connect === undefined || provider.scope === 'user', {
+    message: 'connect is for a provider whose scope is user',
+    path: ['connect'],
+  });
 
 // ============================================
 // Auth Provider Mapping (for Tool decorator)

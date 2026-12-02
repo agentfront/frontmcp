@@ -15,6 +15,8 @@ export type {
   CredentialRefreshFn,
   CredentialHeadersFn,
   CredentialProviderConfig,
+  CredentialConnectConfig,
+  CredentialConnectResult,
   AuthProviderMapping,
   CredentialCacheEntry,
   VaultStorageKey,

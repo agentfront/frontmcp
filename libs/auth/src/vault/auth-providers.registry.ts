@@ -30,6 +30,7 @@ export interface NormalizedProviderConfig<T extends Credential = Credential>
   toHeaders?: CredentialProviderConfig<T>['toHeaders'];
   metadata?: Record<string, unknown>;
   required: boolean;
+  connect?: CredentialProviderConfig<T>['connect'];
 }
 
 /**
@@ -185,6 +186,7 @@ export class AuthProvidersRegistry {
       toHeaders: config.toHeaders,
       metadata: config.metadata,
       required: config.required ?? false,
+      connect: config.connect,
     };
   }
 }

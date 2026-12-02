@@ -248,6 +248,37 @@ const revoked = await this.authProviders.revokeAll(); // every user and session 
 - `this.authProviders` is typed as `AuthProvidersLifecycleAccessor`, which extends `AuthProvidersAccessor` with these
   four methods; they join `AuthProvidersAccessor` itself in 2.0 (BC2-009).
 
+## A connect page for a user credential
+
+A `user` provider can declare `connect`, so a caller without a credential gets a page to enter one, in every auth mode
+with a signed-in user (`transparent` and `remote` included):
+
+```typescript
+{
+  name: 'crm',
+  scope: 'user',
+  loading: 'lazy',
+  factory: async () => null, // nothing to acquire: the user connects it
+  connect: {
+    label: 'CRM API key',
+    verify: async ({ value, userSub, tenantId }) =>
+      (await crm.isValidKey(value))
+        ? { ok: true, credential: { type: 'api_key', key: value, headerName: 'X-Api-Key' } }
+        : { ok: false, message: "That isn't a CRM API key." },
+  },
+}
+```
+
+- A tool that lists `crm` in `authProviders` and has none is refused with JSON-RPC error `-32001`, whose
+  `data.authUrl` is `<server>/oauth/connect?token=…`, or with a URL-mode elicitation when the client takes one. A caller
+  who isn't signed in gets `signInRequired: true` and no link.
+- The link is signed for the caller (subject, issuer and tenant) and the provider, works once, and lasts ten minutes.
+  `{ ok: false, message }` shows the page again with the message and leaves the link usable. What `verify` returns is
+  kept with `set()`, so the change is reported and the cache plugin drops the caller's entries.
+- Links are signed with `VAULT_SECRET`, else `JWT_SECRET`; with neither, a random key of the process (startup warns).
+  The link names the URL the request reached, or `FRONTMCP_PUBLIC_URL`: set it in production.
+- `connect` on a `global` or `session` provider stops the server from starting.
+
 ## Credential vault
 
 For session-specific secrets the user types in (vs credentials the server acquires), use the session credential
