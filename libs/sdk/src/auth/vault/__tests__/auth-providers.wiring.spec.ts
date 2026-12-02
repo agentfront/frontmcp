@@ -281,6 +281,10 @@ describe('authProvidersVault on a server whose auth.tokenStorage is SQLite', () 
     expect(await jiraTokensOfTwoServers({ useSharedStorage: false })).toEqual(['jira-1', 'jira-2']);
   });
 
+  it('keeps them where authProvidersVault.storage says, over auth.tokenStorage', async () => {
+    expect(await jiraTokensOfTwoServers({ storage: 'memory' })).toEqual(['jira-1', 'jira-2']);
+  });
+
   it('keeps no credential another server can read when neither VAULT_SECRET nor JWT_SECRET is set', async () => {
     delete process.env['VAULT_SECRET'];
     delete process.env['JWT_SECRET'];

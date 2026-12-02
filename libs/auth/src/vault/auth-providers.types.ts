@@ -6,8 +6,12 @@
  */
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
+import type { StorageAdapter, UpstashAdapterOptions, VercelKvAdapterOptions } from '@frontmcp/utils';
 
+import type { TokenStorageSqliteConfig } from '../options/interfaces';
+import { tokenStorageSqliteSchema } from '../options/shared.schemas';
 import type { AuthorizationVault, Credential } from '../session';
+import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 
 // ============================================
 // Credential Scope
@@ -279,11 +283,59 @@ export interface VaultStorageKey {
 // ============================================
 
 /**
+ * Where `authProvidersVault` keeps credentials, in any auth mode:
+ *
+ * - `'memory'` — this process only.
+ * - `{ redis }`, `{ vercelKv }`, `{ upstash }`, `{ sqlite }` — shared by every instance on that store, and kept across
+ *   restarts.
+ * - `{ adapter }` — a `StorageAdapter` you built, such as `@frontmcp/edge`'s Durable Object store. You connect and
+ *   close it; the server connects it if needed and never closes it.
+ */
+export type AuthProvidersVaultStorage =
+  | 'memory'
+  | { redis: RedisConfig }
+  | { vercelKv: VercelKvAdapterOptions }
+  | { upstash: UpstashAdapterOptions }
+  | { sqlite: TokenStorageSqliteConfig }
+  | { adapter: StorageAdapter };
+
+const restKvSchema = z.object({
+  url: z.string().min(1).optional(),
+  token: z.string().min(1).optional(),
+  keyPrefix: z.string().optional(),
+});
+
+const vaultStorageAdapterSchema = z.custom<StorageAdapter>(
+  (value) =>
+    typeof value === 'object' &&
+    value !== null &&
+    ['connect', 'get', 'set', 'delete', 'keys'].every(
+      (method) => typeof (value as Record<string, unknown>)[method] === 'function',
+    ),
+  { message: 'authProvidersVault.storage.adapter must implement StorageAdapter from @frontmcp/utils' },
+);
+
+export const authProvidersVaultStorageSchema = z.union([
+  z.literal('memory'),
+  z.object({ redis: redisConfigSchema }).strict(),
+  z.object({ vercelKv: restKvSchema }).strict(),
+  z.object({ upstash: restKvSchema.extend({ enablePubSub: z.boolean().optional() }) }).strict(),
+  z.object({ sqlite: tokenStorageSqliteSchema }).strict(),
+  z.object({ adapter: vaultStorageAdapterSchema }).strict(),
+]);
+
+/**
  * Configuration options for AuthProviders vault
  */
 export interface AuthProvidersVaultOptions {
   /** Enable AuthProvidersVault (default: true if any providers registered) */
   enabled?: boolean;
+
+  /**
+   * Where credentials are kept, whatever the auth mode. When set, it is used in place of `auth.tokenStorage`, and
+   * `useSharedStorage` is not read. Unset: `auth.tokenStorage` when it is Redis or SQLite, else memory.
+   */
+  storage?: AuthProvidersVaultStorage;
 
   /** Keep credentials, encrypted, in a Redis or SQLite `auth.tokenStorage` (default: true) */
   useSharedStorage?: boolean;
@@ -304,6 +356,7 @@ export interface AuthProvidersVaultOptions {
 export const authProvidersVaultOptionsSchema = z
   .object({
     enabled: z.boolean().optional(),
+    storage: authProvidersVaultStorageSchema.optional(),
     useSharedStorage: z.boolean().optional().default(true),
     namespace: z.string().optional().default('authproviders:'),
     defaultCacheTtl: z.number().nonnegative().optional().default(3600000),

@@ -42,7 +42,11 @@ export default class Server {}
   So the factory runs once per scope, not once per call.
 - A kept credential lasts until it expires (its `expiresAt`). One without an expiry lasts for the provider's
   `cacheTtl`, which defaults to `authProvidersVault.defaultCacheTtl` (one hour). Then the factory runs again.
-- With a Redis or SQLite `auth.tokenStorage` (`local` and `remote` modes), the credentials go to that store,
+- `authProvidersVault.storage` picks the store in any auth mode, `transparent` included: `'memory'`, `{ redis }`,
+  `{ vercelKv }`, `{ upstash }`, `{ sqlite }`, or `{ adapter }` (a `StorageAdapter` you built and close, such as
+  `@frontmcp/edge`'s Durable Object store). It wins over `auth.tokenStorage` and `useSharedStorage`, and is encrypted
+  the same way.
+- Without `storage`, with a Redis or SQLite `auth.tokenStorage` (`local` and `remote` modes), the credentials go to that store,
   encrypted with a key derived from `VAULT_SECRET`, else `JWT_SECRET`, so every instance on the store and a restart
   find them. Set the same secret on every instance: without either, the key is random to the process, and startup
   logs a warning. Servers that share a store but not their providers each set their own

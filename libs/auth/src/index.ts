@@ -620,6 +620,7 @@ export {
   type CredentialCacheEntry,
   type VaultStorageKey,
   type AuthProvidersVaultOptions,
+  type AuthProvidersVaultStorage,
   type CredentialEventType,
   type CredentialEvent,
   type CacheStats,
@@ -630,8 +631,12 @@ export {
   credentialProviderConfigSchema,
   authProviderMappingSchema,
   authProvidersVaultOptionsSchema,
+  authProvidersVaultStorageSchema,
   // Helpers
   extractCredentialExpiry,
+  // Storage
+  connectAuthProvidersVaultStorage,
+  type ConnectedVaultStorage,
   // Cache
   CredentialCache,
   // Accessor
