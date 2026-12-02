@@ -527,7 +527,13 @@ export const tokenStorageConfigSchema = z.union([
   z.literal('memory'),
   z.object({ redis: redisConfigSchema }),
   z.object({ sqlite: tokenStorageSqliteSchema }),
-  z.object({ adapter: z.custom<StorageAdapter>((value) => typeof (value as StorageAdapter)?.connect === 'function') }),
+  z.object({
+    adapter: z.custom<StorageAdapter>((value) =>
+      ['connect', 'disconnect', 'get', 'set', 'delete', 'keys'].every(
+        (method) => typeof (value as Record<string, unknown> | null)?.[method] === 'function',
+      ),
+    ),
+  }),
 ]);
 
 export type TokenStorageConfig = z.infer<typeof tokenStorageConfigSchema>;
