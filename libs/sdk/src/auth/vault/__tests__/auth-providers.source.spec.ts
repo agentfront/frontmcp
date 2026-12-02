@@ -6,6 +6,7 @@ import 'reflect-metadata';
 
 import {
   AUTH_PROVIDERS_VAULT,
+  CredentialChangeRefusedError,
   type Credential,
   type CredentialPrincipal,
   type CredentialProviderConfig,
@@ -64,10 +65,15 @@ class KeyOfTool extends ToolContext {
 @Tool({ name: 'change', inputSchema: { change: z.enum(['set', 'revoke', 'revoke-all']), key: z.string().optional() } })
 class ChangeTool extends ToolContext {
   async execute({ change, key }: { change: 'set' | 'revoke' | 'revoke-all'; key?: string }) {
-    if (change === 'set') await this.authProviders.set('crm', apiKey(key ?? ''));
-    if (change === 'revoke') await this.authProviders.revoke('crm');
-    if (change === 'revoke-all') await this.authProviders.revokeAll();
-    return { changed: change };
+    try {
+      if (change === 'set') await this.authProviders.set('crm', apiKey(key ?? ''));
+      if (change === 'revoke') await this.authProviders.revoke('crm');
+      if (change === 'revoke-all') await this.authProviders.revokeAll();
+      return { changed: change, refused: null };
+    } catch (error) {
+      if (!(error instanceof CredentialChangeRefusedError)) throw error;
+      return { changed: null, refused: error.message };
+    }
   }
 }
 
@@ -94,6 +100,16 @@ let server: DirectMcpServer;
 
 async function keyOf(provider = 'crm'): Promise<unknown> {
   return ((await server.callTool('key_of', { provider }, asAlice)).structuredContent as { key: unknown }).key;
+}
+
+async function restartWith(source: CredentialSource): Promise<void> {
+  await server.dispose();
+  server = await FrontMcpInstance.createDirect({
+    info: { name: 'vault-source', version: '1.0.0' },
+    apps: [DeskApp],
+    logging: { level: LogLevel.Off },
+    authProvidersVault: { providers: [crm], source },
+  } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
 }
 
 beforeEach(async () => {
@@ -164,6 +180,39 @@ describe('authProvidersVault.source', () => {
     await server.callTool('change', { change: 'set', key: 'crm-in-vault' }, asAlice);
 
     expect(await keyOf()).toBe('crm-in-vault');
+  });
+
+  it('refuses to revoke a credential a source without delete() keeps, and changes nothing', async () => {
+    const readOnly = { get: async (request: CredentialSourceRequest) => platform.get(request) };
+    await restartWith(readOnly);
+    platform.connect(alice, 'crm', apiKey('crm-read-only'));
+
+    const revoke = await server.callTool('change', { change: 'revoke' }, asAlice);
+    const revokeAll = await server.callTool('change', { change: 'revoke-all' }, asAlice);
+
+    expect([revoke.structuredContent, revokeAll.structuredContent]).toEqual([
+      { changed: null, refused: expect.stringContaining('has no delete()') },
+      { changed: null, refused: expect.stringContaining('has no delete()') },
+    ]);
+    expect(await keyOf()).toBe('crm-read-only');
+  });
+
+  it('revokes with a source without delete() that keeps nothing for the caller', async () => {
+    await restartWith({ get: async () => null });
+    await server.callTool('change', { change: 'set', key: 'crm-in-vault' }, asAlice);
+
+    expect((await server.callTool('change', { change: 'revoke' }, asAlice)).structuredContent).toEqual({
+      changed: 'revoke',
+      refused: null,
+    });
+    expect(await keyOf()).toBeNull();
+  });
+
+  it('treats an expired credential from the source as none, and asks the factory', async () => {
+    platform.connect(alice, 'crm', { type: 'bearer', token: 'expired', expiresAt: Date.now() - 1_000 });
+
+    expect(await keyOf()).toBeNull();
+    expect(factoryCalls).toEqual(['alice']);
   });
 
   it('refuses a source without get() at startup', async () => {

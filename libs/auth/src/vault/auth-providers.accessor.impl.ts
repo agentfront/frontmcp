@@ -212,18 +212,17 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
 
   async revoke(providerName: string): Promise<void> {
     const config = this.changeableProvider(providerName, 'revoke');
-    await this.source?.delete?.(this.sourceRequest(providerName, config.scope));
+    await this.deleteFromSource([this.sourceRequest(providerName, config.scope)], 'revoke');
     this.cache.invalidate(providerName);
     await this.vault.revokeCredential(this.context.sessionId, providerName, config.scope, this.userId, this.caller);
   }
 
   async revokeAll(): Promise<string[]> {
-    for (const name of this.registry.getNames()) {
+    const requests = this.registry.getNames().flatMap((name) => {
       const scope = this.registry.get(name)?.scope;
-      if (scope === 'session' || (scope === 'user' && this.userId)) {
-        await this.source?.delete?.(this.sourceRequest(name, scope));
-      }
-    }
+      return scope === 'session' || (scope === 'user' && this.userId) ? [this.sourceRequest(name, scope)] : [];
+    });
+    await this.deleteFromSource(requests, 'revoke');
     this.cache.invalidateAll();
     return this.vault.revokeAllCredentials(this.context.sessionId, this.userId, this.caller);
   }
@@ -331,6 +330,28 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
       .catch(() => Symbol('unreadable change mark'));
   }
 
+  /**
+   * Delete the caller's credentials from the credential source. A source that cannot delete refuses the revocation,
+   * before anything changes, when it keeps one of them: the next `get()` would read it from the source again.
+   */
+  private async deleteFromSource(requests: CredentialSourceRequest[], operation: string): Promise<void> {
+    const source = this.source;
+    if (!source) return;
+    if (source.delete) {
+      for (const request of requests) await source.delete(request);
+      return;
+    }
+    for (const request of requests) {
+      if (await source.get(request)) {
+        throw new CredentialChangeRefusedError(
+          request.provider,
+          operation,
+          'authProvidersVault.source keeps it and has no delete(), so it would be read again',
+        );
+      }
+    }
+  }
+
   /** The caller's credential from the credential source, or null when there is no source or it has none. */
   private async loadFromSource<T extends Credential>(
     providerName: string,
@@ -339,11 +360,16 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     if (!this.source) return null;
     const credential = (await this.source.get(this.sourceRequest(providerName, config.scope))) as T | null;
     if (!credential) return null;
+    const expiresAt = extractCredentialExpiry(credential);
+    if (expiresAt !== undefined && Date.now() >= expiresAt) {
+      this.logger?.debug(`The credential source answered an expired credential for "${providerName}"`);
+      return null;
+    }
     return {
       credential,
       providerId: providerName,
       acquiredAt: Date.now(),
-      expiresAt: extractCredentialExpiry(credential),
+      expiresAt,
       isValid: true,
       scope: config.scope,
     };
