@@ -247,6 +247,23 @@ jobs:
           echo "Running E2E tests for pre-release..."
           npx nx run-many -t test --projects='demo-e2e-*' --parallel=3
 
+      # Deploys both Cloudflare fixtures to the test account and checks them; skipped when the secrets are not set (#1621).
+      - name: Cloudflare deploy gate (pre-release gate)
+        if: ${{ (inputs.run_e2e == true || inputs.run_e2e == 'true') && steps.version.outputs.is_prerelease == 'true' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          apps/e2e/demo-e2e-cloudflare/deploy-gate/cloudflare-gate.sh deploy-and-check decorated
+          apps/e2e/demo-e2e-cloudflare/deploy-gate/cloudflare-gate.sh deploy-and-check edge
+
+      - name: Cloudflare deploy gate teardown
+        if: ${{ always() && (inputs.run_e2e == true || inputs.run_e2e == 'true') && steps.version.outputs.is_prerelease == 'true' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: apps/e2e/demo-e2e-cloudflare/deploy-gate/cloudflare-gate.sh teardown decorated edge
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:

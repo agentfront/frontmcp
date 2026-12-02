@@ -1,0 +1,70 @@
+name: Cloudflare Deploy Gate
+
+# Deploys a `frontmcp build --target cloudflare` fixture and an `@frontmcp/edge` fixture with `sessions: {}` to a real
+# Cloudflare test account, each under a Worker name unique to the run, checks the deployed Workers, and deletes them
+# (#1621). Skips, successfully, when CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set. Publish Release runs
+# the same script in its pre-release gate.
+#
+# Repository secrets: CLOUDFLARE_ACCOUNT_ID of a test account used for nothing else, with a workers.dev subdomain, and
+# CLOUDFLARE_API_TOKEN scoped to that account: Workers Scripts Edit, Workers Tail Read, Account Settings Read.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit to test (default: the branch the workflow runs on)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-and-check:
+    name: Deploy and check (${{ matrix.fixture }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [decorated, edge]
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      NX_DAEMON: "false"
+
+    steps:
+      - name: Check the Cloudflare secrets
+        id: secrets
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set, so the Cloudflare deploy gate is skipped."
+            echo "Cloudflare deploy gate skipped: CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout
+        if: steps.secrets.outputs.present == 'true'
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Setup Node + Yarn
+        if: steps.secrets.outputs.present == 'true'
+        uses: ./.github/actions/setup-node-yarn
+        with:
+          node-version-file: .nvmrc
+
+      - name: Build packages
+        if: steps.secrets.outputs.present == 'true'
+        run: npx nx run-many -t build -p cli sdk edge observability plugin-skilled-openapi --parallel=3
+
+      - name: Deploy and check
+        if: steps.secrets.outputs.present == 'true'
+        run: apps/e2e/demo-e2e-cloudflare/deploy-gate/cloudflare-gate.sh deploy-and-check "${{ matrix.fixture }}"
+
+      - name: Delete the Worker
+        if: always() && steps.secrets.outputs.present == 'true'
+        run: apps/e2e/demo-e2e-cloudflare/deploy-gate/cloudflare-gate.sh teardown "${{ matrix.fixture }}"
