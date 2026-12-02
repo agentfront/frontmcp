@@ -156,12 +156,12 @@ describeRuntimes(
 
 | Runtime      | How it runs                                                                                       |
 | ------------ | ------------------------------------------------------------------------------------------------- |
-| `in-process` | Builds the server in the test process and serves it through its fetch handler, with no port       |
+| `in-process` | Builds the server in the test process and serves every scope at its path, with no port            |
 | `stdio`      | Spawns `command` with `FRONTMCP_STDIO=1` for each client                                           |
 | `http`       | Starts `command`, which listens on `PORT`, or connects to `url`                                    |
 | `workers`    | Runs `npx wrangler dev` in `cwd` (or `command`), on a free port; build the Worker first            |
 
-`runtime.connect({ token })` connects another client that sends `Authorization: Bearer <token>`, on the in-process, HTTP and Workers runtimes. The in-process runtime runs the same HTTP auth flow, so a token is checked there too. A stdio server takes no token: a stdio caller's identity from its environment is tracked in [#1625](https://github.com/agentfront/frontmcp/issues/1625), and `connect({ token })` on stdio throws until it lands. `startRuntime(runtime, options)` returns `connect()` and `stop()` for a runner other than Jest.
+`runtime.client` connects without a token. For a server that requires one, set `client` to the connect options, or to a function of the runtime that returns them (it may be async, to sign a token); `client: false` connects none, and the tests call `runtime.connect()` themselves. `runtime.connect({ token })` connects another client that sends `Authorization: Bearer <token>`, on the in-process, HTTP and Workers runtimes. The in-process runtime runs the same HTTP auth flow, so a token is checked there too. A stdio server takes no token: a stdio caller's identity from its environment is tracked in [#1625](https://github.com/agentfront/frontmcp/issues/1625), and `connect({ token })` on stdio throws until it lands. `startRuntime(runtime, options)` returns `connect()` and `stop()` for a runner other than Jest.
 
 ## Other exports
 

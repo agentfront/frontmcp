@@ -51,6 +51,15 @@ export interface RuntimeMatrixOptions {
   workers?: { cwd: string; command?: string; env?: Record<string, string> };
   /** Milliseconds a runtime may take to start. @default 120000 */
   startupTimeout?: number;
+  /**
+   * The client {@link describeRuntimes} connects before each runtime's tests, as `runtime.client`: anonymous by
+   * default; connect options, or a function of the runtime that returns them, for a server that requires a token;
+   * `false` for none, so the tests connect with `runtime.connect()` themselves.
+   */
+  client?:
+    | RuntimeConnectOptions
+    | false
+    | ((runtime: TestRuntime) => RuntimeConnectOptions | false | Promise<RuntimeConnectOptions | false>);
 }
 
 export interface RuntimeConnectOptions {
@@ -77,7 +86,7 @@ export interface StartedRuntime {
 /** What a suite defined with {@link describeRuntimes} reads while its tests run. */
 export interface RuntimeContext {
   readonly runtime: TestRuntime;
-  /** A client connected without a token, available once the runtime started. */
+  /** The client connected before the tests, as `options.client` says (without a token by default). */
   readonly client: Client;
   /** The MCP endpoint, for the runtimes reached over HTTP. */
   readonly url: string | undefined;
@@ -119,28 +128,45 @@ async function connectClient(transport: ClientTransport, options: RuntimeConnect
   return client;
 }
 
-/** Tracks the clients a runtime connected, so `stop()` closes them all. */
-function clientTracker() {
+/**
+ * Tracks the clients a runtime connects, so `stop()` closes them all, including one still connecting when `stop()`
+ * starts: it is closed once connected, and its `connect()` rejects.
+ */
+function clientTracker(runtime: TestRuntime) {
   const clients: Client[] = [];
+  const connecting = new Set<Promise<Client>>();
+  let stopped = false;
   return {
-    track: (client: Client) => {
-      clients.push(client);
-      return client;
+    track: async (connection: Promise<Client>): Promise<Client> => {
+      connecting.add(connection);
+      try {
+        const client = await connection;
+        if (stopped) {
+          await client.close();
+          throw new Error(`[runtime: ${runtime}] the runtime stopped while the client was connecting`);
+        }
+        clients.push(client);
+        return client;
+      } finally {
+        connecting.delete(connection);
+      }
     },
     closeAll: async () => {
+      stopped = true;
+      await Promise.allSettled([...connecting]);
       await Promise.allSettled(clients.splice(0).map((client) => client.close()));
     },
   };
 }
 
 function httpRuntime(runtime: TestRuntime, url: string, stopServer: () => Promise<void>): StartedRuntime {
-  const clients = clientTracker();
+  const clients = clientTracker(runtime);
   return {
     runtime,
     url,
-    connect: async (options = {}) =>
+    connect: (options = {}) =>
       clients.track(
-        await connectClient(
+        connectClient(
           new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: headersOf(options.token) } }),
           options,
         ),
@@ -161,22 +187,24 @@ async function resolveServerConfig(server: RuntimeServer): Promise<FrontMcpConfi
 }
 
 async function startInProcess(options: RuntimeMatrixOptions): Promise<StartedRuntime> {
-  const { FrontMcpInstance, createWebFetchHandler } = await import('@frontmcp/sdk');
+  const { FrontMcpInstance, createServerFetchHandler } = await import('@frontmcp/sdk');
+  type Scope = Parameters<typeof createServerFetchHandler>[0];
   const config = await resolveServerConfig(requireOptions(options, 'inProcess').server);
   const instance = await FrontMcpInstance.createForGraph(config);
   const scope = instance.getPrimaryScope();
   if (!scope) throw new Error('the server config produced no scope');
   await instance.emitProvidersReady();
-  const handler = createWebFetchHandler(scope as Parameters<typeof createWebFetchHandler>[0]);
+  // Every scope at its full path, as the Node server and a Worker serve them (splitByApp, standalone apps)
+  const handler = createServerFetchHandler(scope as Scope, instance.getScopes() as Scope[]);
   const url = endpointOf('http://in-process.frontmcp.test', options.path);
-  const clients = clientTracker();
+  const clients = clientTracker('in-process');
   const fetchInProcess = (input: string | URL | Request, init?: RequestInit) => handler(new Request(input, init));
   return {
     runtime: 'in-process',
     url,
-    connect: async (connectOptions = {}) =>
+    connect: (connectOptions = {}) =>
       clients.track(
-        await connectClient(
+        connectClient(
           new StreamableHTTPClientTransport(new URL(url), {
             requestInit: { headers: headersOf(connectOptions.token) },
             fetch: fetchInProcess,
@@ -193,7 +221,7 @@ async function startInProcess(options: RuntimeMatrixOptions): Promise<StartedRun
 
 function startStdio(options: RuntimeMatrixOptions): StartedRuntime {
   const stdio = requireOptions(options, 'stdio');
-  const clients = clientTracker();
+  const clients = clientTracker('stdio');
   const env = { ...stringEnv(process.env), ...stdio.env, FRONTMCP_STDIO: '1' };
   return {
     runtime: 'stdio',
@@ -205,7 +233,7 @@ function startStdio(options: RuntimeMatrixOptions): StartedRuntime {
         );
       }
       const transport = new StdioClientTransport({ command: stdio.command, args: stdio.args, cwd: stdio.cwd, env });
-      return clients.track(await connectClient(transport, connectOptions));
+      return clients.track(connectClient(transport, connectOptions));
     },
     stop: () => clients.closeAll(),
   };
@@ -329,8 +357,12 @@ export function describeRuntimes(
       const context: RuntimeContext = {
         runtime,
         get client() {
-          if (!client) throw new Error(`[runtime: ${runtime}] the runtime has not started`);
-          return client;
+          if (client) return client;
+          throw new Error(
+            started
+              ? `[runtime: ${runtime}] no client was connected before the tests (options.client is false); use runtime.connect()`
+              : `[runtime: ${runtime}] the runtime has not started`,
+          );
         },
         get url() {
           return started?.url;
@@ -344,7 +376,8 @@ export function describeRuntimes(
       beforeAll(async () => {
         started = await startRuntime(runtime, options);
         try {
-          client = await started.connect();
+          const clientOptions = typeof options.client === 'function' ? await options.client(runtime) : options.client;
+          if (clientOptions !== false) client = await started.connect(clientOptions ?? {});
         } catch (error) {
           throw new RuntimeStartError(runtime, error);
         }

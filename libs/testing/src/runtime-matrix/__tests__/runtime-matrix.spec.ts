@@ -19,6 +19,16 @@ class PingTool extends ToolContext {
 @App({ id: 'desk', name: 'Desk', tools: [PingTool] })
 class DeskApp {}
 
+@Tool({ name: 'charge', inputSchema: {} })
+class ChargeTool extends ToolContext {
+  async execute() {
+    return { content: [{ type: 'text' as const, text: 'charged' }] };
+  }
+}
+
+@App({ id: 'billing', name: 'Billing', tools: [ChargeTool] })
+class BillingApp {}
+
 const serverConfig = {
   info: { name: 'runtime-matrix', version: '1.0.0' },
   apps: [DeskApp],
@@ -47,6 +57,26 @@ describe('startRuntime', () => {
     expect(runtime.url).toBe('http://in-process.frontmcp.test/mcp');
     expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['ping']);
     expect(textOf(await client.callTool({ name: 'ping', arguments: {} }))).toBe('pong');
+  });
+
+  it("reaches each app of a splitByApp server at its own path, as the Node server serves it", async () => {
+    const runtime = await startRuntime('in-process', {
+      path: '/mcp/desk',
+      inProcess: { server: { ...serverConfig, apps: [DeskApp, BillingApp], splitByApp: true } },
+    });
+    started.push(runtime);
+    const client = await runtime.connect();
+
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['ping']);
+  });
+
+  it('closes a client that finishes connecting after stop() began', async () => {
+    const runtime = await startRuntime('stdio', { stdio: { command: process.execPath, args: [STDIO_FIXTURE] } });
+    const connecting = runtime.connect();
+
+    await runtime.stop();
+
+    await expect(connecting).rejects.toThrow('[runtime: stdio] the runtime stopped while the client was connecting');
   });
 
   it('reads the config of a decorated class', async () => {
@@ -158,3 +188,70 @@ describeRuntimes(
     });
   },
 );
+
+const signedTokens = new TestTokenFactory();
+
+describeRuntimes(
+  ['in-process'],
+  {
+    path: '/mcp',
+    inProcess: {
+      server: {
+        ...serverConfig,
+        auth: {
+          mode: 'transparent',
+          provider: signedTokens.getIssuer(),
+          providerConfig: { jwks: { keys: [] } },
+          expectedAudience: signedTokens.getAudience(),
+        },
+      },
+    },
+    client: false,
+  },
+  (runtime) => {
+    it('starts a server that requires a token without connecting an anonymous client', () => {
+      expect(() => runtime.client).toThrow('no client was connected before the tests (options.client is false)');
+    });
+
+    it('lets the tests connect themselves', async () => {
+      await expect(runtime.connect()).rejects.toThrow(/401|Unauthorized/i);
+    });
+  },
+);
+
+describe('describeRuntimes with a token for the client it connects first', () => {
+  const tokens = new TestTokenFactory();
+  let jwks: Awaited<ReturnType<TestTokenFactory['getPublicJwks']>>;
+  const client = jest.fn(async () => ({ token: await tokens.createUserToken('desk-user') }));
+
+  beforeAll(async () => {
+    jwks = await tokens.getPublicJwks();
+  });
+
+  describeRuntimes(
+    ['in-process'],
+    {
+      path: '/mcp',
+      inProcess: {
+        get server() {
+          return {
+            ...serverConfig,
+            auth: {
+              mode: 'transparent' as const,
+              provider: tokens.getIssuer(),
+              providerConfig: { jwks },
+              expectedAudience: tokens.getAudience(),
+            },
+          };
+        },
+      },
+      client,
+    },
+    (runtime) => {
+      it('connects with the token the function returns for the runtime', async () => {
+        expect(client).toHaveBeenCalledWith('in-process');
+        expect(textOf(await runtime.client.callTool({ name: 'ping', arguments: {} }))).toBe('pong');
+      });
+    },
+  );
+});
