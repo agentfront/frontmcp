@@ -69,6 +69,18 @@ describe('DurableObjectStorageAdapter', () => {
     expect(await adapter.deleteIfEquals('code', 'rotated')).toBe(false);
   });
 
+  it('refuses calls once disconnected, and reports its health with ping', async () => {
+    const adapter = new DurableObjectStorageAdapter(fakeStorage());
+    expect(await adapter.ping()).toBe(true);
+
+    await adapter.disconnect();
+    expect(await adapter.ping()).toBe(false);
+    await expect(adapter.get('key')).rejects.toThrow();
+
+    await adapter.connect();
+    expect(await adapter.get('key')).toBeNull();
+  });
+
   it('counts and keeps the TTL of a counter', async () => {
     const adapter = new DurableObjectStorageAdapter(fakeStorage());
     await adapter.set('counter', '4', { ttlSeconds: 120 });
@@ -156,6 +168,45 @@ describe('DurableObjectStorageClient', () => {
     await expect(authorizeIsolate.markCodeUsed(code.code)).rejects.toThrow();
   });
 
+  it('answers every StorageAdapter call as the Durable Object side does', async () => {
+    const durableObject = new AuthStoreDurableObject({ storage: fakeStorage() });
+    const client = new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => ({
+      FRONTMCP_AUTH_STORE: bindingTo(durableObject),
+    }));
+    await client.connect();
+
+    await client.mset([
+      { key: 'a', value: '1' },
+      { key: 'b', value: '2', options: { ttlSeconds: 60 } },
+    ]);
+    expect(await client.exists('a')).toBe(true);
+    expect(await client.count('*')).toBe(2);
+    expect(await client.ttl('b')).toBe(60);
+    expect(await client.expire('a', 30)).toBe(true);
+    expect(await client.extendTtl('a', 90)).toBe(true);
+    expect(await client.ttl('a')).toBe(90);
+    expect(await client.incrBy('n', 5)).toBe(5);
+    expect(await client.decr('n')).toBe(4);
+    expect(await client.setIfEquals('a', '1', 'one')).toBe(true);
+    expect(await client.expireIfEquals('a', 'stale', 10)).toBe(false);
+    expect(await client.deleteIfEquals('a', 'one')).toBe(true);
+    expect(await client.delete('b')).toBe(true);
+    expect(await client.delete('b')).toBe(false);
+    expect(await client.mdelete(['n', 'missing'])).toBe(1);
+    expect(await client.keys('*')).toEqual([]);
+    await client.disconnect();
+  });
+
+  it('offers no pub/sub, as a Durable Object store has none', async () => {
+    const client = new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => ({}));
+
+    expect(client.supportsPubSub()).toBe(false);
+    await expect(client.publish('channel', 'message')).rejects.toThrow('publish is not supported by durable-object');
+    await expect(client.subscribe('channel', () => undefined)).rejects.toThrow(
+      'subscribe is not supported by durable-object',
+    );
+  });
+
   it('reports a call the Durable Object refused with its operation and error', async () => {
     const durableObject = new AuthStoreDurableObject({ storage: fakeStorage() });
     const client = new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => ({
@@ -172,6 +223,21 @@ describe('DurableObjectStorageClient', () => {
 
     expect(await client.ping()).toBe(false);
     await expect(client.get('key')).rejects.toThrow(/binding "FRONTMCP_AUTH_STORE" is not bound/);
+  });
+
+  it('refuses a body that is not JSON', async () => {
+    const durableObject = new AuthStoreDurableObject({ storage: fakeStorage() });
+
+    const response = await durableObject.fetch(
+      new Request('https://frontmcp-auth-store.internal/', { method: 'POST', body: 'not json' }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: { name: 'TypeError', message: 'The auth store call is not JSON.' } });
+  });
+
+  it('needs the Durable Object state storage', () => {
+    expect(() => new AuthStoreDurableObject({})).toThrow('the Durable Object state has no storage');
   });
 
   it('refuses a call that is not a storage operation', async () => {
