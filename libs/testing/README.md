@@ -126,6 +126,43 @@ describeHostConformance('fastify', {
 
 `host` gets the options FrontMCP resolved for its built-in host (CORS, security, security headers, body limit, timeouts), as the second argument of `http.hostFactory` does. A host may leave out the optional groups `form-bodies`, `compressed-bodies`, `conditional-requests` and `request-listener`: their cases are reported as skipped with the reason, never passed. `deviations: { '<case id>': 'reason' }` skips a case the host answers differently on purpose. `hostConformanceSuite(options)` returns the cases with `start()` and `stop()` for a runner other than Jest.
 
+## Testing on several runtimes
+
+`describeRuntimes` runs one suite against the same server on each runtime you list, under a `describe` named `runtime: <name>`, so a failure names its runtime. Each runtime starts before its tests, and its `client` is an MCP client connected to it.
+
+```ts
+// runtimes.spec.ts
+import { describeRuntimes } from '@frontmcp/testing';
+
+import { serverConfig } from '../src/server.config';
+
+describeRuntimes(
+  ['in-process', 'stdio', 'http', 'workers'],
+  {
+    path: '/mcp',
+    inProcess: { server: { ...serverConfig, serve: false } },
+    stdio: { command: 'npx', args: ['tsx', 'src/main.ts'] },
+    http: { command: 'npx tsx src/main.ts' },
+    workers: { cwd: '.' }, // after `frontmcp build --target cloudflare`
+  },
+  (runtime) => {
+    it('calls a tool', async () => {
+      const result = await runtime.client.callTool({ name: 'echo', arguments: { message: 'hi' } });
+      expect(result.content).toEqual([{ type: 'text', text: 'Echo: hi' }]);
+    });
+  },
+);
+```
+
+| Runtime      | How it runs                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------- |
+| `in-process` | Builds the server in the test process and serves it through its fetch handler, with no port       |
+| `stdio`      | Spawns `command` with `FRONTMCP_STDIO=1` for each client                                           |
+| `http`       | Starts `command`, which listens on `PORT`, or connects to `url`                                    |
+| `workers`    | Runs `npx wrangler dev` in `cwd` (or `command`), on a free port; build the Worker first            |
+
+`runtime.connect({ token })` connects another client that sends `Authorization: Bearer <token>`, on the in-process, HTTP and Workers runtimes. The in-process runtime runs the same HTTP auth flow, so a token is checked there too. A stdio server takes no token: a stdio caller's identity from its environment is tracked in [#1625](https://github.com/agentfront/frontmcp/issues/1625), and `connect({ token })` on stdio throws until it lands. `startRuntime(runtime, options)` returns `connect()` and `stop()` for a runner other than Jest.
+
 ## Other exports
 
 | Export                                                  | Use it to                                                                           |
