@@ -288,6 +288,79 @@ describe('CachePlugin with invalidation, when a credential changes after the cal
   });
 });
 
+describe('CachePlugin with invalidation, when the cache store fails to read generations', () => {
+  it('runs a tool it does not cache, and caches nothing for a cached tool whose generation it could not read', async () => {
+    const server = await startServer({
+      plugins: [CachePlugin.init({ type: 'memory', invalidation: true })],
+      authProvidersVault: vault,
+    });
+    const realRead = CacheMemoryProvider.prototype.readGenerations;
+    const read = jest
+      .spyOn(CacheMemoryProvider.prototype, 'readGenerations')
+      .mockRejectedValue(new Error('store unavailable'));
+    try {
+      const uncached = await server.callTool('change_crm', { change: 'set' }, caller('alice'));
+      const readsByUncached = read.mock.calls.length;
+      read.mockImplementation(realRead).mockRejectedValueOnce(new Error('store unavailable'));
+      const whileFailing = await profileExecution(server);
+
+      expect({
+        uncached: uncached.structuredContent,
+        readsByUncached,
+        whileFailing,
+        next: await profileExecution(server),
+        again: await profileExecution(server),
+      }).toEqual({
+        uncached: { changed: 'set' },
+        readsByUncached: 0,
+        whileFailing: { execution: 1 },
+        next: { execution: 2 },
+        again: { execution: 2 },
+      });
+    } finally {
+      read.mockRestore();
+      await server.dispose();
+    }
+  });
+});
+
+describe('CachePlugin with invalidation, when a credential changes while the call reads its entry', () => {
+  it('runs the tool instead of serving the entry', async () => {
+    const server = await startServer({
+      plugins: [CachePlugin.init({ type: 'memory', invalidation: true })],
+      authProvidersVault: vault,
+    });
+    const realGetValue = CacheMemoryProvider.prototype.getValue;
+    let changeDuringRead = false;
+    const getValue = jest.spyOn(CacheMemoryProvider.prototype, 'getValue').mockImplementation(async function (
+      this: InstanceType<typeof CacheMemoryProvider>,
+      ...args: Parameters<typeof realGetValue>
+    ) {
+      const value = await realGetValue.apply(this, args);
+      if (changeDuringRead && value !== undefined && value !== null) {
+        changeDuringRead = false;
+        const credential = { type: 'api_key' as const, key: 'rotated', headerName: 'X-Api-Key' };
+        await server.scope.providers
+          .get(AUTH_PROVIDERS_VAULT)
+          .replaceCredential('', 'crm', credential, 'user', 'alice', {
+            type: 'rotated',
+            caller: { user: { sub: 'alice', issuer: 'direct' } },
+          });
+      }
+      return value;
+    });
+    try {
+      await profileExecution(server);
+      changeDuringRead = true;
+
+      expect(await profileExecution(server)).toEqual({ execution: 2 });
+    } finally {
+      getValue.mockRestore();
+      await server.dispose();
+    }
+  });
+});
+
 describe('CachePlugin with invalidation off', () => {
   it("keeps the caller's entries when their credential changes, and says so once at startup", async () => {
     const server = await startServer({ plugins: [CachePlugin.init({ type: 'memory' })], authProvidersVault: vault });

@@ -493,10 +493,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
 
     // Check if tool should be cached (via metadata or tools list)
     // Check both fullName (includes app owner) and name (just namespace:tool) for pattern matching
-    if (
-      (!this.shouldCacheTool(tool.fullName, cache) && !this.shouldCacheTool(tool.name, cache)) ||
-      typeof toolContext.input === 'undefined'
-    ) {
+    if (!this.cachesTool(tool, cache) || typeof toolContext.input === 'undefined') {
       return;
     }
 
@@ -523,6 +520,8 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       // Only `slideWindow: true` refreshes the TTL on a read, over the tool's `ttl` or the plugin's
       // `defaultTTL`. `cache: true` is the plugin defaults, and `slideWindow` defaults to false: it
       // used to slide on every hit, so an entry read often enough never expired (#678).
+      // A credential change that came while the entry was read: the tool runs instead
+      if (!(await this.credentialChangesAllow(toolContext, 'read'))) return;
       if (typeof cache === 'object' && cache.slideWindow) {
         await cacheStore.setValue(hash, cached, this.getTtl(cache));
       }
@@ -533,6 +532,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
 
     const shared = await this.singleFlight?.join(cacheStore, hash, toolContext);
     if (shared !== undefined && shared !== null && isServable(tool, shared)) {
+      if (!(await this.credentialChangesAllow(toolContext, 'read'))) return;
       serveFromCache(flowCtx, toolContext, shared);
     }
   }
@@ -650,7 +650,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
    * call refused at its read stores nothing either, even when the invalidation succeeds while it runs.
    */
   private async credentialChangesAllow(toolContext: object, at: 'read' | 'write'): Promise<boolean> {
-    if (at === 'write' && this.refusedReads.has(toolContext)) return false;
+    if (this.refusedReads.has(toolContext)) return false;
     const invalidation = this.get(CacheCredentialChangesToken);
     if (!(invalidation instanceof CredentialChangeInvalidation)) return true;
     const identity = callerIdentityOf(callerSourceOf(toolContext));
@@ -665,24 +665,45 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
    */
   @ToolHook.Will('checkToolCredentials', { priority: 1000 })
   async noteCallerGeneration(flowCtx: FlowCtxOf<'tools:call-tool'>) {
-    const { toolContext } = flowCtx.state;
+    const { tool, toolContext } = flowCtx.state;
     const invalidation = this.get(CacheCredentialChangesToken);
-    if (!toolContext || !(invalidation instanceof CredentialChangeInvalidation)) return;
+    if (!tool || !toolContext || !(invalidation instanceof CredentialChangeInvalidation)) return;
+    if (this.shouldBypassCache(flowCtx) || !this.cachesTool(tool, toolContext.metadata.cache)) return;
     const identity = callerIdentityOf(callerSourceOf(toolContext));
     const store = this.get(CacheStoreToken);
     if (identity === undefined || !store.readGenerations) return;
-    // A renewal still pending for the caller is tried first, so the generation noted is the one it gives
-    await invalidation.allows(identity);
-    const [generation] = await store.readGenerations([callerGenerationKey(identity)]);
-    this.callerGenerations.set(toolContext, generation ?? null);
+    try {
+      // A renewal still pending for the caller is tried first, so the generation noted is the one it gives
+      await invalidation.allows(identity);
+      const [generation] = await store.readGenerations([callerGenerationKey(identity)]);
+      this.callerGenerations.set(toolContext, generation ?? null);
+    } catch (error) {
+      // Without the generation, the call can't tell a credential change from none: it neither reads nor stores
+      this.refusedReads.add(toolContext);
+      this.get(FrontMcpLogger).warn(
+        "CachePlugin does not cache this call: reading the caller's cache generation failed",
+        {
+          error: error instanceof Error ? error.name : typeof error,
+        },
+      );
+    }
   }
 
   /** Whether the caller's generation is the one noted before the call read its credentials. */
   private async callerUnchanged(toolContext: object, identity: string | undefined): Promise<boolean> {
     if (identity === undefined || !this.callerGenerations.has(toolContext)) return true;
     const store = this.get(CacheStoreToken);
-    const [current] = (await store.readGenerations?.([callerGenerationKey(identity)])) ?? [null];
-    return (current ?? null) === this.callerGenerations.get(toolContext);
+    try {
+      const [current] = (await store.readGenerations?.([callerGenerationKey(identity)])) ?? [null];
+      return (current ?? null) === this.callerGenerations.get(toolContext);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether the tool's calls are cached, by its `cache` metadata or the plugin's tool list. */
+  private cachesTool(tool: { fullName: string; name: string }, cache: unknown): boolean {
+    return this.shouldCacheTool(tool.fullName, cache as never) || this.shouldCacheTool(tool.name, cache as never);
   }
 
   /**
