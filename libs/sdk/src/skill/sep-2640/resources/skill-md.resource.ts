@@ -68,20 +68,20 @@ export class Sep2640SkillMdResource extends ResourceContext<Params> {
 
   /** A registered skill at `skillPath`, or else one a read-only external provider serves there. */
   private async readSkill(skillPath: string): Promise<SkillContent> {
-    if (!findSkillByPath(this.scope, skillPath)) {
+    const entry = findSkillByPath(this.scope, skillPath);
+    if (!entry) {
       const providerSkill = await loadExternalProviderSkill(this.scope, skillPath);
       if (providerSkill) return providerSkill;
     }
+    const authInfo = this.getAuthInfo() as Record<string, unknown>;
+    const uri = `skill://${skillPath}/SKILL.md`;
+    // A hidden skill is judged before it loads, so a caller it is not for can't tell a failed load from an unknown skill
+    if (entry?.metadata.hideFromDiscovery === true) await assertSkillReadable(this.scope, entry, authInfo, uri);
     const { loadResult, instance } = await findAndLoadSkillByPath(this.scope, skillPath);
     // Deny direct reads of authority-gated skills (mirrors a denied tool call:
     // AuthorityDeniedError, MCP code -32003). No-op when the skill has no
     // `authorities` or no engine is configured.
-    await assertSkillReadable(
-      this.scope,
-      instance,
-      this.getAuthInfo() as Record<string, unknown>,
-      `skill://${skillPath}/SKILL.md`,
-    );
+    await assertSkillReadable(this.scope, instance, authInfo, uri);
     return loadResult.skill;
   }
 }

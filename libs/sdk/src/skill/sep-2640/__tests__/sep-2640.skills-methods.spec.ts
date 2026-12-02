@@ -5,11 +5,9 @@
  */
 import 'reflect-metadata';
 
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
-import { sha256Hex } from '@frontmcp/utils';
+import { joinPath, mkdir, mkdtemp, sha256Hex, writeFile } from '@frontmcp/utils';
 
 import {
   createTestFetchServer,
@@ -42,20 +40,24 @@ class ReviewPrSkill {}
 })
 class SecretHelperSkill {}
 
-const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff]);
+// A .png is served as a base64 blob whatever its bytes are
+const PNG_CONTENT = 'not really a PNG';
 
 /** A skill directory with a reference, a binary asset and a top-level file. */
 async function writeDeploySkill(): Promise<string> {
-  const dir = join(await mkdtemp(join(tmpdir(), 'skills-methods-')), 'deploy-app');
-  await mkdir(join(dir, 'references'), { recursive: true });
-  await mkdir(join(dir, 'assets'), { recursive: true });
+  const dir = joinPath(await mkdtemp(joinPath(tmpdir(), 'skills-methods-')), 'deploy-app');
+  await mkdir(joinPath(dir, 'references'), { recursive: true });
+  await mkdir(joinPath(dir, 'assets'), { recursive: true });
   await writeFile(
-    join(dir, 'SKILL.md'),
+    joinPath(dir, 'SKILL.md'),
     '---\nname: deploy-app\ndescription: Deploy the app\nlicense: MIT\n---\n\nDeploy it.',
   );
-  await writeFile(join(dir, 'references', 'rollback.md'), '---\nname: rollback\n---\n\n# Rollback\n\nUndo the deploy.');
-  await writeFile(join(dir, 'assets', 'logo.png'), PNG_BYTES);
-  await writeFile(join(dir, 'LICENSE'), 'MIT License');
+  await writeFile(
+    joinPath(dir, 'references', 'rollback.md'),
+    '---\nname: rollback\n---\n\n# Rollback\n\nUndo the deploy.',
+  );
+  await writeFile(joinPath(dir, 'assets', 'logo.png'), PNG_CONTENT);
+  await writeFile(joinPath(dir, 'LICENSE'), 'MIT License');
   return dir;
 }
 
@@ -147,7 +149,7 @@ describe('SEP-2640 skills/list and skills/get', () => {
       'skill://deploy-app/assets/logo.png',
       'skill://deploy-app/references/rollback.md',
     ]);
-    expect(deploy?.resources.find((file) => file.uri.endsWith('logo.png'))?.size).toBe(PNG_BYTES.byteLength);
+    expect(deploy?.resources.find((file) => file.uri.endsWith('logo.png'))?.size).toBe(Buffer.byteLength(PNG_CONTENT));
   });
 
   it('gives the frontmatter of the SKILL.md the caller reads, verbatim', async () => {
@@ -166,6 +168,16 @@ describe('SEP-2640 skills/list and skills/get', () => {
     expect(second.result).toMatchObject({ total: 2, hasMore: false });
     expect(second.result).not.toHaveProperty('nextCursor');
     expect(second.result?.['skills']).toEqual(byOffset.result?.['skills']);
+  });
+
+  it('pages a fractional offset as slice() does, with a nextCursor that pages on', async () => {
+    const fractional = await session.client.request('skills/list', { offset: 0.5, limit: 1 });
+    const whole = await session.client.request('skills/list', { offset: 0, limit: 1 });
+    const next = await session.client.request('skills/list', { cursor: fractional.result?.['nextCursor'] });
+
+    expect(fractional.result).toEqual(whole.result);
+    expect(next.error).toBeUndefined();
+    expect(next.result).toMatchObject({ hasMore: false });
   });
 
   it('answers an invalid cursor with invalid params', async () => {

@@ -180,7 +180,8 @@ async function readOtherFiles(skill: SkillEntry, content: SkillContent): Promise
   for (const path of await listSkillFilePaths(instance, content)) {
     let result: SkillFileReadResult;
     try {
-      result = await readSkillFileByPath(instance, path);
+      // The reader takes a URI path, so a name like `100%.txt` is encoded first
+      result = await readSkillFileByPath(instance, path.split('/').map(encodeURIComponent).join('/'));
     } catch (error) {
       if (error instanceof ResourceNotFoundError) continue;
       throw error;
@@ -193,12 +194,13 @@ async function readOtherFiles(skill: SkillEntry, content: SkillContent): Promise
 /**
  * The files besides `SKILL.md` of a registered skill, read once per version of its content: a new registration (a
  * bundle swap re-registers) or a reload of the skill gives a new version, and only then are its files read again.
+ * The list is built from the version it is kept under, the content `resources/read` serves the files from.
  */
-async function otherFilesOf(skill: SkillEntry, content: SkillContent): Promise<ServedSkillFile[]> {
+async function otherFilesOf(skill: SkillEntry): Promise<ServedSkillFile[]> {
   const version = await skill.load();
   const cached = otherFilesCache.get(skill);
   if (cached?.version === version) return cached.files;
-  const files = readOtherFiles(skill, content);
+  const files = readOtherFiles(skill, version);
   otherFilesCache.set(skill, { version, files });
   files.catch(() => {
     if (otherFilesCache.get(skill)?.files === files) otherFilesCache.delete(skill);
@@ -218,7 +220,7 @@ async function servedSkill(
 ): Promise<ServedSkill> {
   const skillMd = await renderSkillMd(scope, content, authInfo);
   const skillMdFile = servedFile('SKILL.md', skillMdUriOf(skill), SKILL_MD_MIME_TYPE, textBytes(skillMd));
-  return { skillMd, files: [skillMdFile, ...(await otherFilesOf(skill, content))] };
+  return { skillMd, files: [skillMdFile, ...(await otherFilesOf(skill))] };
 }
 
 function entryOf({ skillMd, files }: ServedSkill): SkillsExtensionEntry {

@@ -3,9 +3,9 @@
  */
 import 'reflect-metadata';
 
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+
+import { joinPath, mkdir, mkdtemp, writeFile } from '@frontmcp/utils';
 
 import type { EntryOwnerRef, ScopeEntry, SkillAction, SkillContent } from '../../../common';
 import { ProviderNotRegisteredError } from '../../../errors';
@@ -32,10 +32,10 @@ function scopeWith(source?: SkillCatalogSource) {
 }
 
 async function directorySkill(files: number): Promise<{ instance: SkillInstance; content: SkillContent }> {
-  const dir = join(await mkdtemp(join(tmpdir(), 'skill-entry-')), 'big-skill');
-  await mkdir(join(dir, 'assets'), { recursive: true });
-  await writeFile(join(dir, 'SKILL.md'), '---\nname: big-skill\ndescription: Many files\n---\n\nBody.');
-  for (let index = 0; index < files; index++) await writeFile(join(dir, 'assets', `file-${index}.txt`), 'x');
+  const dir = joinPath(await mkdtemp(joinPath(tmpdir(), 'skill-entry-')), 'big-skill');
+  await mkdir(joinPath(dir, 'assets'), { recursive: true });
+  await writeFile(joinPath(dir, 'SKILL.md'), '---\nname: big-skill\ndescription: Many files\n---\n\nBody.');
+  for (let index = 0; index < files; index++) await writeFile(joinPath(dir, 'assets', `file-${index}.txt`), 'x');
   const { logger } = scopeWith();
   const instance = createSkillInstance(
     await loadSkillDirectory(dir),
@@ -85,6 +85,50 @@ describe('buildRegisteredSkillEntry', () => {
     const asAdmin = await buildRegisteredSkillEntry(scope, instance, withActions, { admin: true });
 
     expect(asViewer.resources).not.toEqual(asAdmin.resources);
+  });
+});
+
+describe('the files of a SEP-2640 entry', () => {
+  it('lists a file whose name holds a percent sign, at its encoded URI', async () => {
+    const { instance, content } = await directorySkill(0);
+    await writeFile(joinPath(instance.getPublishedDir() as string, 'assets', '100%.txt'), '100 percent');
+    const { scope } = scopeWith();
+
+    const entry = await buildRegisteredSkillEntry(scope, instance, content, {});
+
+    expect(entry.resources).toEqual(
+      expect.arrayContaining([expect.objectContaining({ uri: 'skill://big-skill/assets/100%25.txt', size: 11 })]),
+    );
+  });
+
+  it('keeps the files of the content they were read from, when the skill reloads while its SKILL.md renders', async () => {
+    const base = { id: 'notes', name: 'notes', description: 'Notes', instructions: 'Take notes.', tools: [] };
+    const reference = (name: string) => ({ name, description: name, filename: `${name}.md`, content: `# ${name}` });
+    const before: SkillContent = { ...base, resolvedReferences: [reference('before')] };
+    const after: SkillContent = { ...base, resolvedReferences: [reference('after')] };
+    let current = before;
+    const skill = {
+      metadata: { id: 'notes', name: 'notes' },
+      getSkillPathSegments: () => ['notes'],
+      getSkillPath: () => 'notes',
+      getBaseDir: () => undefined,
+      getPublishedDir: () => undefined,
+      getResources: () => undefined,
+      load: async () => current,
+    } as unknown as SkillInstance;
+    // The skill reloads while its SKILL.md is being rendered
+    const visibleTo = async () => {
+      current = after;
+      return [];
+    };
+    const { scope } = scopeWith({ ready: async () => undefined, actions: { hint: 'Run one.', visibleTo } });
+
+    const entry = await buildRegisteredSkillEntry(scope, skill, { ...before, actions: [action('getNote')] }, {});
+
+    expect(entry.resources).toEqual([
+      expect.objectContaining({ uri: 'skill://notes/SKILL.md' }),
+      expect.objectContaining({ uri: 'skill://notes/references/after.md' }),
+    ]);
   });
 });
 

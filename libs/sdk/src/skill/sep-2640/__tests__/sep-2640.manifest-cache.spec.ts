@@ -4,9 +4,9 @@
  */
 import 'reflect-metadata';
 
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+
+import { joinPath, mkdir, mkdtemp, writeFile } from '@frontmcp/utils';
 
 import { createTestFetchServer, type TestFetchServer } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import { RawSessionClient } from '../../../__test-utils__/helpers/raw-session-client';
@@ -25,11 +25,11 @@ jest.mock('@frontmcp/utils', () => {
 const utils = require('@frontmcp/utils') as { readFileBuffer: jest.Mock; readdir: jest.Mock };
 
 async function writeDeploySkill(): Promise<string> {
-  const dir = join(await mkdtemp(join(tmpdir(), 'manifest-cache-')), 'deploy-app');
-  await mkdir(join(dir, 'references'), { recursive: true });
-  await writeFile(join(dir, 'SKILL.md'), '---\nname: deploy-app\ndescription: Deploy the app\n---\n\nDeploy it.');
-  await writeFile(join(dir, 'references', 'rollback.md'), '# Rollback');
-  await writeFile(join(dir, 'LICENSE'), 'MIT');
+  const dir = joinPath(await mkdtemp(joinPath(tmpdir(), 'manifest-cache-')), 'deploy-app');
+  await mkdir(joinPath(dir, 'references'), { recursive: true });
+  await writeFile(joinPath(dir, 'SKILL.md'), '---\nname: deploy-app\ndescription: Deploy the app\n---\n\nDeploy it.');
+  await writeFile(joinPath(dir, 'references', 'rollback.md'), '# Rollback');
+  await writeFile(joinPath(dir, 'LICENSE'), 'MIT');
   return dir;
 }
 

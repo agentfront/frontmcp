@@ -5,9 +5,9 @@
  */
 import 'reflect-metadata';
 
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+
+import { joinPath, mkdir, mkdtemp, writeFile } from '@frontmcp/utils';
 
 import { createTestFetchServer, type TestFetchServer } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import { RawSessionClient, type RawJsonRpcReply } from '../../../__test-utils__/helpers/raw-session-client';
@@ -46,9 +46,9 @@ class FlaggedSkill {}
 class AgentOnlySkill {}
 
 async function config() {
-  const references = await mkdtemp(join(tmpdir(), 'hidden-refs-'));
+  const references = await mkdtemp(joinPath(tmpdir(), 'hidden-refs-'));
   await mkdir(references, { recursive: true });
-  await writeFile(join(references, 'keys.md'), '# Keys');
+  await writeFile(joinPath(references, 'keys.md'), '# Keys');
 
   @Skill({
     name: 'secret-ops',
@@ -60,10 +60,20 @@ async function config() {
   })
   class SecretOpsSkill {}
 
+  // Hidden, and its instructions file is gone: loading it fails
+  @Skill({
+    name: 'broken-secret',
+    description: 'Hidden admin skill that fails to load',
+    instructions: { file: joinPath(references, 'no-such-instructions.md') },
+    hideFromDiscovery: true,
+    authorities: ADMIN,
+  })
+  class BrokenSecretSkill {}
+
   @App({
     id: 'desk',
     name: 'Desk',
-    skills: [OpsRunbookSkill, SecretOpsSkill, FlaggedSkill, AgentOnlySkill],
+    skills: [OpsRunbookSkill, SecretOpsSkill, BrokenSecretSkill, FlaggedSkill, AgentOnlySkill],
     plugins: [FlagsPlugin],
   })
   class DeskApp {}
@@ -81,11 +91,17 @@ const callerAuth = (roles: string[]): CreateInMemoryServerOptions['authInfo'] =>
   extra: { user: { sub: roles.join('-') || 'nobody', roles } },
 });
 
+/** The error a reply carries, which it must carry: a negative test passes only on an error. */
+function errorOf(reply: RawJsonRpcReply): NonNullable<RawJsonRpcReply['error']> {
+  expect(reply.error).toEqual(expect.objectContaining({ code: expect.any(Number), message: expect.any(String) }));
+  return reply.error as NonNullable<RawJsonRpcReply['error']>;
+}
+
 /** An error without the URI it names, so two answers compare by what they reveal. */
-const withoutUri = (reply: RawJsonRpcReply, uri: string) => ({
-  code: reply.error?.code,
-  message: reply.error?.message.split(uri).join('<uri>'),
-});
+const withoutUri = (reply: RawJsonRpcReply, uri: string) => {
+  const { code, message } = errorOf(reply);
+  return { code, message: message.split(uri).join('<uri>') };
+};
 
 describe('SEP-2640 surfaces gate skills as the listing does', () => {
   let server: TestFetchServer;
@@ -146,11 +162,22 @@ describe('SEP-2640 surfaces gate skills as the listing does', () => {
     for (const file of ['SKILL.md', 'references/keys.md']) {
       const hidden = await viewer.request('resources/read', { uri: `skill://secret-ops/${file}` });
       const missing = await viewer.request('resources/read', { uri: `skill://no-such-skill/${file}` });
-      const shown = (reply: RawJsonRpcReply) =>
-        JSON.stringify({ ...reply.error, data: { ...(reply.error?.data as object), errorId: undefined } });
+      const shown = (reply: RawJsonRpcReply) => {
+        const error = errorOf(reply);
+        return JSON.stringify({ ...error, data: { ...(error.data as object), errorId: undefined } });
+      };
       expect(shown(hidden)).toBe(shown(missing).split('no-such-skill').join('secret-ops'));
       expect((await admin.request('resources/read', { uri: `skill://secret-ops/${file}` })).error).toBeUndefined();
     }
+  });
+
+  it('answers a hidden skill that fails to load as an unknown one, to a caller it is not for', async () => {
+    const hidden = await viewer.request('resources/read', { uri: 'skill://broken-secret/SKILL.md' });
+    const missing = await viewer.request('resources/read', { uri: 'skill://no-such-skill/SKILL.md' });
+
+    expect(withoutUri(hidden, 'skill://broken-secret/SKILL.md')).toEqual(
+      withoutUri(missing, 'skill://no-such-skill/SKILL.md'),
+    );
   });
 
   it('keeps the codes reads of listed skills answer today', async () => {

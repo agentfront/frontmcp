@@ -157,7 +157,8 @@ export default function skillsListRequestHandler({
 
       let start: number;
       try {
-        start = cursor !== undefined ? decodeCursor(cursor) : (offset ?? 0);
+        // A fractional offset starts where slice() does, so the next cursor is a whole position
+        start = cursor !== undefined ? decodeCursor(cursor) : Math.floor(offset ?? 0);
       } catch (error) {
         throw toSdkMcpError(error);
       }
