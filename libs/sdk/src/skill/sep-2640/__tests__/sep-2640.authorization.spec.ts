@@ -196,7 +196,11 @@ describe('SEP-2640 surfaces gate skills as the listing does', () => {
 
   it('resources/directory/read lists an authority-gated skill, listed or hidden, to a caller it is for', async () => {
     for (const uri of ['skill://ops-runbook', 'skill://secret-ops/references']) {
-      expect((await admin.request('resources/directory/read', { uri })).result?.['resources']).not.toEqual([]);
+      const reply = await admin.request('resources/directory/read', { uri });
+      expect(reply.error).toBeUndefined();
+      expect(reply.result?.['resources']).toEqual(
+        expect.arrayContaining([expect.objectContaining({ uri: expect.any(String) })]),
+      );
     }
   });
 
