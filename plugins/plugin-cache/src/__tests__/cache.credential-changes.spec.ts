@@ -108,4 +108,8 @@ describe('identitiesOfUser', () => {
       identitiesOfUser({ sub: 'alice' }),
     );
   });
+
+  it('counts an empty principalIssuer as none', () => {
+    expect(identitiesOfUser({ sub: 'alice', principalIssuer: '' })).toEqual(identitiesOfUser({ sub: 'alice' }));
+  });
 });

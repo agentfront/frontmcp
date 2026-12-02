@@ -86,6 +86,6 @@ function identitiesOfNamedUser(
   user: NonNullable<CredentialChangeEvent['caller']['user']>,
   ownIssuers: readonly string[],
 ): string[] {
-  if (user.issuer !== undefined || user.principalIssuer !== undefined) return identitiesOfUser(user);
+  if (user.issuer !== undefined || user.principalIssuer) return identitiesOfUser(user);
   return [identitiesOfUser(user), ...ownIssuers.map((issuer) => identitiesOfUser({ ...user, issuer }))].flat();
 }

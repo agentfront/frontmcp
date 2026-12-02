@@ -188,7 +188,7 @@ export function identitiesOfUser(user: {
   tenantId?: string;
   principalIssuer?: string;
 }): string[] {
-  const issuer = user.issuer ?? user.principalIssuer;
+  const issuer = user.issuer ?? (user.principalIssuer || undefined);
   return [
     subjectIdentity('user', user.sub, issuer, user.tenantId),
     subjectIdentity('client', user.sub, issuer, user.tenantId),
