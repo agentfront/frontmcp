@@ -98,6 +98,26 @@ their message. Set `NODE_ENV=production` for production errors (an error ID, no 
 `/readyz` probe details. Up to 1.9.1 the browser build reported `env: 'production'` while formatting
 errors for development.
 
+### Keys kept in browser storage
+
+A `KeyPersistence` from `@frontmcp/utils` that you build on a storage of your own (`new KeyPersistence({ storage })` or
+`createKeyPersistenceWithStorage(storage)`) uses that storage as it is. A storage that writes values as clear text
+into browser storage the page's scripts can read declares `readonly writesPlaintext = true`; `KeyPersistence` then logs
+one warning. Set `requireEncryptedStorage: true` to refuse such a storage instead: the constructor throws
+`PlaintextKeyStorageError`.
+
+```typescript
+import { KeyPersistence, PlaintextKeyStorageError } from '@frontmcp/utils';
+
+try {
+  const keys = new KeyPersistence({ storage: myStorage, requireEncryptedStorage: true });
+} catch (error) {
+  if (error instanceof PlaintextKeyStorageError) {
+    // the storage writes clear text: give it an encryption key, or use createKeyPersistence()
+  }
+}
+```
+
 ### Request context in the browser
 
 A browser has no `AsyncLocalStorage`. Unless the runtime provides TC39 `AsyncContext`
