@@ -121,10 +121,11 @@ const RESULT_SHAPING_FLOWS: Record<string, readonly FlowName[]> = {
   'server/discover': ['skills:filter'],
   'skills/list': ['skills:filter'],
   'skills/get': ['skills:filter'],
+  'resources/directory/read': ['skills:filter'],
 };
 
 /** Results that carry a skill's `SKILL.md` or its digest, which a plugin's skill source may render for the caller. */
-const SKILL_MD_METHODS = ['resources/read', 'skills/list', 'skills/get'];
+const SKILL_MD_METHODS = ['resources/read', 'skills/list', 'skills/get', 'resources/directory/read'];
 
 /** The list whose entries' `enabled` filters each list result, or gates each read. */
 const LIVE_LIST_KINDS: Record<string, ListChangedKind> = {

@@ -257,3 +257,45 @@ export const SkillsGetResultSchema = z.object({
 export type SkillsGetResult = z.infer<typeof SkillsGetResultSchema> & {
   [key: string]: unknown;
 };
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Directory Read Types (SEP-2640)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Request schema for `resources/directory/read`: the direct children of a directory resource.
+ */
+export const ResourcesDirectoryReadRequestSchema = z.object({
+  method: z.literal('resources/directory/read'),
+  params: z.object({
+    uri: z.string().describe('URI of the directory resource to read'),
+    cursor: z.string().optional().describe('Opaque cursor from a previous nextCursor'),
+  }),
+});
+
+export type ResourcesDirectoryReadRequest = z.infer<typeof ResourcesDirectoryReadRequestSchema>;
+
+/**
+ * Response schema for `resources/directory/read`: each child is a subdirectory (`inode/directory`) or a
+ * file with its MIME type and size.
+ */
+export const ResourcesDirectoryReadResultSchema = z.object({
+  resources: z.array(
+    z.object({
+      uri: z.string(),
+      name: z.string(),
+      mimeType: z.string(),
+      size: z.number().int().nonnegative().optional(),
+    }),
+  ),
+  nextCursor: z.string().optional(),
+  ...cacheFieldsShape,
+});
+
+/**
+ * Directory read result type.
+ * Index signature allows additional server-provided properties for forward compatibility.
+ */
+export type ResourcesDirectoryReadResult = z.infer<typeof ResourcesDirectoryReadResultSchema> & {
+  [key: string]: unknown;
+};

@@ -1322,6 +1322,7 @@ export default class SkillRegistry
    * Declares the SEP-2640 (Skills Extension) capability when the scope serves
    * skills as `skill://` resources: none is declared under
    * `skillsConfig.mcpResources: false`, where no `skill://` resource exists.
+   * `directoryRead: true` says `resources/directory/read` lists a skill's directories.
    *
    * The SEP itself targets `capabilities.extensions[<id>]` (per the
    * forthcoming SEP-2133 extensions surface). Until the upstream MCP
@@ -1334,12 +1335,12 @@ export default class SkillRegistry
     if (!this.servesSkills() || this.scope.metadata?.skillsConfig?.mcpResources === false) return {};
     return {
       experimental: {
-        [SEP_2640_EXTENSION_ID]: {},
+        [SEP_2640_EXTENSION_ID]: { directoryRead: true },
       },
       // `extensions` is forward-compat: ignored by clients that don't know
       // it, recognised by SEP-2640-aware clients once SEP-2133 lands.
       extensions: {
-        [SEP_2640_EXTENSION_ID]: {},
+        [SEP_2640_EXTENSION_ID]: { directoryRead: true },
       },
     } as Partial<ServerCapabilities>;
   }

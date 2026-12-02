@@ -1,8 +1,6 @@
 import { PublicMcpError } from '../../errors';
 import type { SkillsExtensionEntry } from '../../skill/sep-2640/sep-2640.skill-entry';
-import { filterSkillsByAuthorities } from '../../skill/skill-authorities.helper';
 import { assertSkillCatalogLoaded } from '../../skill/skill-catalog-source';
-import { isSkillServable } from '../../skill/skill-filter.helper';
 import { toSdkMcpError } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -28,17 +26,18 @@ export default function skillsGetRequestHandler({
 
   /** The entry of the skill served at `uri` that this caller may see, as its listing entry has it. */
   const findEntry = async (uri: string, ctx: object | undefined): Promise<SkillsGetResult['skill'] | undefined> => {
-    const [{ canonicalUri, findSkillBySkillMdUri, providerSkillEntry, registeredSkillEntry }, { parseSkillUri }] =
-      await Promise.all([
-        import('../../skill/sep-2640/sep-2640.skill-entry.js'),
-        import('../../skill/sep-2640/sep-2640.uri.js'),
-      ]);
+    const [
+      { canonicalUri, findSkillBySkillMdUri, isSkillShownTo, providerSkillEntry, registeredSkillEntry },
+      { parseSkillUri },
+    ] = await Promise.all([
+      import('../../skill/sep-2640/sep-2640.skill-entry.js'),
+      import('../../skill/sep-2640/sep-2640.uri.js'),
+    ]);
     const authInfo = (ctx as { authInfo?: unknown } | undefined)?.authInfo;
     const registry = scope.skills;
     const skill = findSkillBySkillMdUri(scope, uri);
     if (skill && registry) {
-      const [authorized] = await filterSkillsByAuthorities(scope, [skill], (authInfo ?? {}) as Record<string, unknown>);
-      if (!authorized || !(await isSkillServable(scope, skill, withMcpSurface(scope, ctx ?? {})))) return undefined;
+      if (!(await isSkillShownTo(scope, skill, authInfo, withMcpSurface(scope, ctx ?? {})))) return undefined;
       const entry = await registeredSkillEntry(scope, skill, authInfo);
       return entry && { ...skillSummaryOf(registry, skill.metadata), ...entry };
     }
