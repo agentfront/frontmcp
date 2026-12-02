@@ -1,0 +1,246 @@
+/**
+ * The skills client lists, gets and reads a server's skills and checks each entry and file as the official SDK's
+ * `SkillsClient` (`@modelcontextprotocol/client` 2.4.0) does; `DirectClient` serves it in process. Every entry
+ * FrontMCP serves passes those checks: a `@Skill`, a `skillDir()` skill and a skill registered at runtime.
+ */
+import 'reflect-metadata';
+
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { createTestFetchServer, rpc20260728 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
+import { App, LogLevel, Plugin, ScopeEntry, Skill, Tool, ToolContext } from '../../common';
+import { connect, type DirectClient } from '../../direct';
+import type { SkillsExtensionEntry } from '../../skill/sep-2640/sep-2640.skill-entry';
+import { skillDir } from '../../skill/skill-directory-loader';
+import { skillEntryProblems, SkillsExtensionClient, SkillVerificationError } from '../skills-client';
+
+@Skill({ name: 'review-pr', description: 'Review a pull request', instructions: 'Read the diff.', license: 'MIT' })
+class ReviewPrSkill {}
+
+@Skill({ name: 'secret-helper', description: 'Hidden', instructions: 'Hidden steps.', hideFromDiscovery: true })
+class SecretHelperSkill {}
+
+/** Registers a skill whose name breaks the Agent Skills rules, as a Skilled OpenAPI bundle does. */
+@Tool({ name: 'add_bundle_skill', inputSchema: {} })
+class AddBundleSkillTool extends ToolContext {
+  async execute() {
+    await this.get(ScopeEntry).skills.registerSkillContent({
+      id: 'pet_catalog',
+      name: 'Pet catalog',
+      description: 'Browse pets',
+      instructions: 'Use listPets.',
+      tools: [],
+    });
+    return { added: true };
+  }
+}
+
+@Plugin({ name: 'bundle', dynamicSkills: true, tools: [AddBundleSkillTool] })
+class BundlePlugin {}
+
+async function writeDeploySkill(): Promise<string> {
+  const dir = join(await mkdtemp(join(tmpdir(), 'skills-client-')), 'deploy-app');
+  await mkdir(join(dir, 'references'), { recursive: true });
+  await mkdir(join(dir, 'assets'), { recursive: true });
+  await writeFile(join(dir, 'SKILL.md'), '---\nname: deploy-app\ndescription: Deploy the app\n---\n\nDeploy it.');
+  await writeFile(join(dir, 'references', 'rollback.md'), '---\nname: rollback\n---\n\n# Rollback');
+  await writeFile(join(dir, 'assets', 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]));
+  return dir;
+}
+
+async function config() {
+  @App({
+    id: 'desk',
+    name: 'Desk',
+    skills: [ReviewPrSkill, SecretHelperSkill, await skillDir(await writeDeploySkill())],
+    plugins: [BundlePlugin],
+  })
+  class DeskApp {}
+  return { info: { name: 'skills-client', version: '1.0.0' }, apps: [DeskApp] };
+}
+
+describe('DirectClient skills', () => {
+  let client: DirectClient;
+
+  beforeAll(async () => {
+    client = await connect({ logging: { level: LogLevel.Off }, ...(await config()) });
+    await client.callTool('add_bundle_skill', {});
+  });
+
+  afterAll(async () => {
+    await client.close();
+  });
+
+  const entries = async () => (await client.listSkills()).skills as SkillsExtensionEntry[];
+
+  it('lists entries that pass the official SDK checks, beside the fields they had before', async () => {
+    const listed = await client.listSkills();
+
+    expect(listed.skills.map((skill) => skill.uri).sort()).toEqual([
+      'skill://deploy-app/SKILL.md',
+      'skill://pet-catalog/SKILL.md',
+      'skill://review-pr/SKILL.md',
+    ]);
+    expect(listed).toMatchObject({ total: 3, hasMore: false });
+    for (const skill of listed.skills)
+      expect({ uri: skill.uri, problems: skillEntryProblems(skill) }).toEqual({ uri: skill.uri, problems: [] });
+  });
+
+  it('reads and checks every file of every skill: a @Skill, a skillDir() skill and a runtime skill', async () => {
+    for (const skill of await entries()) {
+      for (const file of skill.resources as Array<{ uri: string }>) {
+        const read = await client.readSkill(skill, file.uri);
+        expect(read).toMatchObject({ uri: file.uri, verified: true });
+      }
+      expect((await client.readSkill(skill)).frontmatter).toEqual(skill.frontmatter);
+    }
+  });
+
+  it('reads a file by its path relative to the skill directory', async () => {
+    const deploy = (await entries()).find(
+      (skill) => skill.uri === 'skill://deploy-app/SKILL.md',
+    ) as SkillsExtensionEntry;
+
+    expect((await client.readSkill(deploy, 'assets/logo.png')).bytes).toEqual(
+      new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]),
+    );
+    await expect(client.readSkill(deploy, 'missing.md')).rejects.toMatchObject({ reason: 'unlisted' });
+  });
+
+  it('gets a skill hidden from discovery, and reads it checked', async () => {
+    const skill = await client.getSkill('skill://secret-helper/SKILL.md');
+
+    expect(skillEntryProblems(skill)).toEqual([]);
+    expect((await client.readSkill(skill)).body).toContain('Hidden steps.');
+  });
+
+  it('reads a skill directory', async () => {
+    expect((await client.readDirectory('skill://deploy-app')).map((child) => child.name)).toEqual([
+      'SKILL.md',
+      'assets',
+      'references',
+    ]);
+  });
+
+  it('pages listSkills with a cursor, as it pages with offset and limit', async () => {
+    const first = await client.listSkills({ limit: 2 });
+    const second = await client.listSkills({ cursor: first.nextCursor });
+
+    expect([...first.skills, ...second.skills].map((skill) => skill.id)).toEqual(
+      (await client.listSkills()).skills.map((skill) => skill.id),
+    );
+  });
+});
+
+describe('SEP-2640 entries under protocol 2026-07-28', () => {
+  it('pass the official SDK checks and carry the caching fields', async () => {
+    const server = await createTestFetchServer(await config());
+    for (const [method, params] of [
+      ['skills/list', {}],
+      ['skills/get', { uri: 'skill://deploy-app/SKILL.md' }],
+    ] as const) {
+      const { message } = await rpc20260728(server.handler, method, params);
+      const result = message.result as { skills?: unknown[]; skill?: unknown; ttlMs: number; cacheScope: string };
+      for (const skill of result.skills ?? [result.skill]) expect(skillEntryProblems(skill)).toEqual([]);
+      expect(Number.isInteger(result.ttlMs)).toBe(true);
+      expect(['public', 'private']).toContain(result.cacheScope);
+    }
+  });
+});
+
+describe('SkillsExtensionClient checks', () => {
+  const SKILL_MD = '---\nname: notes\ndescription: Notes\n---\n\nTake notes.\n';
+  const DIGEST = 'sha256:' + 'a'.repeat(64);
+
+  function clientServing(text: string, entry?: Partial<SkillsExtensionEntry>) {
+    const skill: SkillsExtensionEntry = {
+      uri: 'skill://notes/SKILL.md',
+      frontmatter: { name: 'notes', description: 'Notes' },
+      resources: 'dynamic',
+      ...entry,
+    };
+    const client = new SkillsExtensionClient({
+      request: async (method, params) => {
+        if (method === 'resources/read') return { contents: [{ uri: params['uri'], text }] };
+        if (method === 'skills/get') return { skill };
+        return { skills: [skill] };
+      },
+    });
+    return { client, skill };
+  }
+
+  it('refuses a file whose size or digest differs from the entry', async () => {
+    const sized = clientServing(SKILL_MD, { resources: [{ uri: 'skill://notes/SKILL.md', digest: DIGEST, size: 1 }] });
+    const digested = clientServing(SKILL_MD, {
+      resources: [{ uri: 'skill://notes/SKILL.md', digest: DIGEST, size: Buffer.byteLength(SKILL_MD) }],
+    });
+
+    await expect(sized.client.read(sized.skill)).rejects.toMatchObject({ reason: 'size' });
+    await expect(digested.client.read(digested.skill)).rejects.toMatchObject({ reason: 'digest' });
+  });
+
+  it('refuses a SKILL.md whose frontmatter differs from the entry, even for a dynamic skill', async () => {
+    const { client, skill } = clientServing(SKILL_MD.replace('description: Notes', 'description: Other'));
+
+    const error = await client.read(skill).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(SkillVerificationError);
+    expect(error).toMatchObject({
+      reason: 'frontmatter',
+      problems: ['description: the entry has "Notes", SKILL.md has "Other"'],
+    });
+  });
+
+  it('reads a dynamic skill unverified', async () => {
+    const { client, skill } = clientServing(SKILL_MD);
+
+    await expect(client.read(skill)).resolves.toMatchObject({
+      verified: false,
+      body: expect.stringContaining('Take notes.'),
+    });
+  });
+
+  it('refuses invalid entries from skills/list and skills/get', async () => {
+    const { client } = clientServing(SKILL_MD, { frontmatter: { name: 'Notes', description: 'Notes' } });
+
+    await expect(client.list()).rejects.toMatchObject({ reason: 'entry' });
+    await expect(client.get('skill://notes/SKILL.md')).rejects.toMatchObject({ reason: 'entry' });
+  });
+});
+
+describe('skillEntryProblems', () => {
+  const file = (uri: string) => ({ uri, digest: 'sha256:' + 'b'.repeat(64), size: 1 });
+  const entry = (overrides: Record<string, unknown> = {}) => ({
+    uri: 'skill://acme/notes/SKILL.md',
+    frontmatter: { name: 'notes', description: 'Notes' },
+    resources: [file('skill://acme/notes/SKILL.md'), file('skill://acme/notes/references/a.md')],
+    ...overrides,
+  });
+
+  it('accepts a valid entry, with a nested path', () => {
+    expect(skillEntryProblems(entry())).toEqual([]);
+  });
+
+  it.each([
+    ['a name that breaks the rules', { frontmatter: { name: 'Notes', description: 'Notes' } }, 'must be 1-64'],
+    ['a name other than its directory', { frontmatter: { name: 'other', description: 'Notes' } }, 'must match'],
+    ['a long description', { frontmatter: { name: 'notes', description: 'x'.repeat(1025) } }, '1-1024'],
+    ['non-string metadata', { frontmatter: { name: 'notes', description: 'N', metadata: { a: 1 } } }, 'metadata'],
+    ['no SKILL.md in its files', { resources: [file('skill://acme/notes/a.md')] }, 'must include'],
+    [
+      'a file outside the skill',
+      { resources: [file('skill://acme/notes/SKILL.md'), file('skill://acme/x.md')] },
+      'outside',
+    ],
+    [
+      'a file listed twice',
+      { resources: [file('skill://acme/notes/SKILL.md'), file('skill://acme/notes/SKILL.md')] },
+      'more than once',
+    ],
+    ['a uri that is not a SKILL.md', { uri: 'skill://acme/notes/README.md' }, 'must end in /SKILL.md'],
+  ])('refuses %s', (_case, overrides, problem) => {
+    expect(skillEntryProblems(entry(overrides)).join('; ')).toContain(problem);
+  });
+});

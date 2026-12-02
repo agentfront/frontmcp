@@ -6,7 +6,7 @@ import { Command, CommanderError } from 'commander';
 
 import { mkdtemp, rm, writeFile } from '@frontmcp/utils';
 
-import { registerSkilledCommands, SKILLED_OPENAPI_TOOLS, type SkilledClient } from '../skilled-commands';
+import { registerSkilledCommands, SKILLED_OPENAPI_TOOLS, type ListedSkill, type SkilledClient } from '../skilled-commands';
 
 type ToolAnswer = Awaited<ReturnType<SkilledClient['callTool']>>;
 
@@ -74,6 +74,7 @@ async function run(
   setup: {
     answers?: Partial<Record<string, ToolAnswer | Error>>;
     resources?: Record<string, string>;
+    skills?: ListedSkill[];
     topLevel?: boolean;
     toolNames?: string[];
     stdin?: string;
@@ -94,6 +95,17 @@ async function run(
       // As the in-process client throws it: the server's McpError message, prefixed again by the client
       if (text === undefined) throw new Error(`MCP error -32002: MCP error -32002: Resource not found: ${uri}`);
       return { contents: [{ text }] };
+    },
+    listSkills: async (params) => {
+      const skills = setup.skills ?? [];
+      // Two skills a page, so the commands walk every page
+      const start = params?.cursor ? Number(params.cursor) : 0;
+      const next = start + 2 < skills.length ? String(start + 2) : undefined;
+      return { skills: skills.slice(start, start + 2), ...(next && { nextCursor: next }) };
+    },
+    readSkill: async (skill) => {
+      reads.push(`checked ${skill.uri}`);
+      return { uri: skill.uri ?? '', mimeType: 'text/markdown', text: setup.resources?.[skill.uri ?? ''] };
     },
   };
   const program = new Command('mymcp')
@@ -533,27 +545,55 @@ describe('registerSkilledCommands', () => {
       expect(stderr).toBe('Error: Resource not found: skill://refunds/SKILL.md');
     });
 
-    it('lists the skills the caller can use, from skill://index.json', async () => {
-      const index = {
+    const listed = (id: string, name: string, description: string): ListedSkill => ({
+      id,
+      name,
+      description,
+      uri: `skill://${id}/SKILL.md`,
+      frontmatter: { name: id, description },
+      resources: [],
+    });
+    const catalog = [
+      listed('invoices', 'Invoices', 'Look up invoices.'),
+      listed('reports', 'Reports', 'Revenue reports.'),
+      listed('billing-admin', 'Billing administration', 'Admin tasks.'),
+    ];
+
+    it('lists the skills the caller can use, from every page of skills/list', async () => {
+      const { stdout, reads } = await run(['skills', 'list'], { skills: catalog });
+      const json = await run(['--output', 'json', 'skills', 'list'], { skills: catalog.slice(0, 1) });
+
+      expect(stdout).toBe(
+        'Invoices\n  Look up invoices.\n\nReports\n  Revenue reports.\n\nBilling administration\n  Admin tasks.' +
+          '\n\nLoad one: mymcp load_skill <name>',
+      );
+      expect(reads).toEqual([]);
+      expect(JSON.parse(json.stdout)).toEqual({
         skills: [
-          { type: 'skill-md', name: 'Invoices', description: 'Look up invoices.', url: 'skill://Invoices/SKILL.md' },
-          { type: 'mcp-resource-template', description: 'More', url: 'skill://{name}/SKILL.md' },
+          { type: 'skill-md', name: 'Invoices', description: 'Look up invoices.', url: 'skill://invoices/SKILL.md' },
         ],
-      };
-      const resources = { 'skill://index.json': JSON.stringify(index) };
-
-      const { stdout } = await run(['skills', 'list'], { resources });
-      const json = await run(['--output', 'json', 'skills', 'list'], { resources });
-
-      expect(stdout).toBe('Invoices\n  Look up invoices.\n\nLoad one: mymcp load_skill <name>');
-      expect(JSON.parse(json.stdout)).toEqual(index);
+      });
     });
 
     it('says when there are no skills to list', async () => {
-      const { stdout } = await run(['skills', 'list'], { resources: { 'skill://index.json': '{"skills":[]}' } });
+      const { stdout } = await run(['skills', 'list']);
 
       expect(stdout).toBe('No skills found.');
     });
+
+    it.each(['Billing administration', 'billing-admin'])(
+      "reads a listed skill's SKILL.md by its name or id (%s), checked against its entry",
+      async (skill) => {
+        const uri = 'skill://billing-admin/SKILL.md';
+        const { stdout, reads } = await run(['skills', 'read', skill], {
+          skills: catalog,
+          resources: { [uri]: '---\nname: billing-admin\n---\n# Admin' },
+        });
+
+        expect(reads).toEqual([`checked ${uri}`]);
+        expect(stdout).toBe('---\nname: billing-admin\n---\n# Admin');
+      },
+    );
 
     it('leaves out the command of a meta-tool the CLI does not offer', async () => {
       const program = (await run([], { toolNames: ['search_skill', 'load_skill', 'execute_action'] })).program;
