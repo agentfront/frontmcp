@@ -241,21 +241,10 @@ export const credentialProviderConfigSchema = z
     toHeaders: z.any().optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
     required: z.boolean().optional(),
-    connect: z
-      .object({
-        label: z.string().min(1).optional(),
-        verify: z.custom<CredentialConnectConfig['verify']>((value) => typeof value === 'function', {
-          message: 'connect.verify must be a function',
-        }),
-      })
-      .strict()
-      .optional(),
+    // Checked when the provider is registered
+    connect: z.any().optional(),
   })
-  .strict()
-  .refine((provider) => provider.connect === undefined || provider.scope === 'user', {
-    message: 'connect is for a provider whose scope is user',
-    path: ['connect'],
-  });
+  .strict();
 
 // ============================================
 // Auth Provider Mapping (for Tool decorator)

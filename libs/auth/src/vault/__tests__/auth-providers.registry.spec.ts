@@ -475,3 +475,23 @@ describe('AuthProvidersRegistry', () => {
     });
   });
 });
+
+describe('AuthProvidersRegistry and connect', () => {
+  const verify = async () => ({ ok: false as const, message: 'no' });
+  const provider = (scope: CredentialScope, connect: unknown): CredentialProviderConfig =>
+    ({ name: 'crm', scope, loading: 'lazy', factory: async () => null, connect }) as CredentialProviderConfig;
+
+  it('registers a user provider with a connect page', () => {
+    const registry = new AuthProvidersRegistry({ providers: [provider('user', { label: 'CRM key', verify })] });
+
+    expect(registry.get('crm')?.connect?.label).toBe('CRM key');
+  });
+
+  it.each([
+    ['a session provider', provider('session', { verify }), /connect is for a provider whose scope is user/],
+    ['a connect without verify', provider('user', { label: 'CRM key' }), /connect.verify must be a function/],
+    ['an empty label', provider('user', { label: '', verify }), /connect.label must be a non-empty string/],
+  ])('refuses %s', (_name, config, message) => {
+    expect(() => new AuthProvidersRegistry({ providers: [config] })).toThrow(message);
+  });
+});
