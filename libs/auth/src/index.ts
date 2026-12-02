@@ -657,6 +657,7 @@ export {
   // Accessor
   type AuthProvidersAccessor,
   type AuthProvidersLifecycleAccessor,
+  type CredentialOriginsSource,
   AUTH_PROVIDERS_ACCESSOR,
   AuthProvidersAccessorImpl,
   // Registry
@@ -758,6 +759,8 @@ export {
   basicApplier,
   headerApplier,
   queryApplier,
+  isCredentialOriginAllowed,
+  CredentialOriginNotAllowedError,
 } from './fetch';
 export type {
   FetchCredentialApplier,

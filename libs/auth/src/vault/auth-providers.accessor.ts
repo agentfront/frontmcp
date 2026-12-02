@@ -201,6 +201,11 @@ export interface AuthProvidersLifecycleAccessor extends AuthProvidersAccessor {
   revokeAll(): Promise<string[]>;
 }
 
+/** An accessor that can say which origins a provider's credential may go to (`origins`), if it lists any. */
+export interface CredentialOriginsSource {
+  originsOf(providerName: string): readonly string[] | undefined;
+}
+
 /**
  * DI Token for AuthProvidersAccessor
  *

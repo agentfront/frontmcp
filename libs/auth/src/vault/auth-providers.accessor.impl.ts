@@ -11,7 +11,7 @@ import type { AuthLogger } from '../common/auth-logger.interface';
 import { CredentialChangeRefusedError } from '../errors/auth-internal.errors';
 import { credentialSchema, type Credential } from '../session';
 import { qualifiedUser, type UserStoreOwner } from '../utils/user-store-owner';
-import type { AuthProvidersLifecycleAccessor } from './auth-providers.accessor';
+import type { AuthProvidersLifecycleAccessor, CredentialOriginsSource } from './auth-providers.accessor';
 import type { AuthProvidersRegistry, NormalizedProviderConfig } from './auth-providers.registry';
 import type {
   CredentialChangeCaller,
@@ -30,7 +30,7 @@ import type { LazyCredentialLoader } from './credential-loaders/lazy-loader';
 /**
  * AuthProvidersAccessorImpl - Runtime implementation
  */
-export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor {
+export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor, CredentialOriginsSource {
   constructor(
     private readonly registry: AuthProvidersRegistry,
     private readonly vault: AuthProvidersVault,
@@ -225,6 +225,10 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     await this.deleteFromSource(requests, 'revoke');
     this.cache.invalidateAll();
     return this.vault.revokeAllCredentials(this.context.sessionId, this.userId, this.caller);
+  }
+
+  originsOf(providerName: string): readonly string[] | undefined {
+    return this.registry.get(providerName)?.origins;
   }
 
   listProviders(): string[] {

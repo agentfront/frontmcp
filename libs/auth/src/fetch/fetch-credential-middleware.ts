@@ -140,16 +140,21 @@ export interface FetchCredentialApplier {
  * Applies the headers a provider's credential resolves to (what `this.authProviders.headers(provider)`
  * returns), so each provider decides how its credential is sent. A provider without a credential adds
  * none. The `credentials` object itself is never passed on to `fetch`.
+ *
+ * @param originsOf - The `origins` a provider lists, if any: its credential goes to no other origin.
  */
 export function providerHeadersCredentials(
   resolveHeaders: (providerName: string) => Promise<Record<string, string>>,
+  originsOf?: (providerName: string) => readonly string[] | undefined,
 ): FetchCredentialApplier {
   return {
-    async applyCredentials(_url: string, init: FrontMcpFetchInit): Promise<CredentialApplyResult> {
+    async applyCredentials(url: string, init: FrontMcpFetchInit): Promise<CredentialApplyResult> {
       const { credentials, ...cleanInit } = init;
       if (!isFrontMcpCredentials(credentials)) {
         return { init: typeof credentials === 'string' ? (init as RequestInit) : cleanInit };
       }
+      const origins = originsOf?.(credentials.provider);
+      if (origins) (await import('./credential-origins.js')).assertCredentialOrigin(credentials.provider, url, origins);
       const headers = new Headers(cleanInit.headers);
       for (const [name, value] of Object.entries(await resolveHeaders(credentials.provider))) {
         headers.set(name, value);

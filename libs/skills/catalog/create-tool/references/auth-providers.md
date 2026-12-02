@@ -52,6 +52,10 @@ export default class Server {}
   logs a warning. Servers that share a store but not their providers each set their own
   `authProvidersVault.namespace` (default `authproviders:`). Otherwise, or with
   `authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory.
+- `origins: ['https://api.example.com', 'https://*.example.com']` on a provider limits where
+  `this.fetch(url, { credentials: { provider } })` sends its credential: any other origin, or a loopback, private or
+  link-local address not listed exactly, is refused with `CredentialOriginNotAllowedError`. A provider without
+  `origins` sends it anywhere, and startup warns once per such provider; 2.0 requires `origins` (BC2-010).
 - A `session` credential of an anonymous caller without a verified session isn't kept, since no later request can
   belong to that session.
 - A provider name listed twice is refused at startup (`CredentialProviderAlreadyRegisteredError`), and so is a

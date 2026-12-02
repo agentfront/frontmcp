@@ -214,6 +214,14 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
    */
   toHeaders?: CredentialHeadersFn<T>;
 
+  /**
+   * The origins `this.fetch()` may send this provider's credential to: exact origins (`https://api.example.com`), or
+   * every subdomain of a host (`https://*.example.com`). A request to any other origin is refused, and so is one to a
+   * loopback, private or link-local address unless an entry names its exact origin. Unset, the credential goes to any
+   * origin a tool asks for; 2.0 requires origins.
+   */
+  origins?: string[];
+
   /** Custom metadata to pass to factory */
   metadata?: Record<string, unknown>;
 
@@ -239,6 +247,7 @@ export const credentialProviderConfigSchema = z
     factory: z.any(),
     refresh: z.any().optional(),
     toHeaders: z.any().optional(),
+    origins: z.array(z.string()).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
     required: z.boolean().optional(),
     // Checked when the provider is registered

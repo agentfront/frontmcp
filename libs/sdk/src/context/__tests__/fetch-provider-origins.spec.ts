@@ -1,0 +1,135 @@
+/**
+ * `this.fetch()` with `credentials: { provider }` sends a provider's credential only to the origins the provider lists in
+ * `origins`, when it lists any; without `origins` it is sent as before, and startup says so once per provider.
+ */
+import 'reflect-metadata';
+
+import { type CredentialProviderConfig } from '@frontmcp/auth';
+import { z } from '@frontmcp/lazy-zod';
+
+import { App, LogLevel, LogTransport, LogTransportInterface, Tool, ToolContext, type LogRecord } from '../../common';
+import { type DirectMcpServer } from '../../direct/direct.types';
+import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+
+@Tool({ name: 'call', inputSchema: { url: z.string(), provider: z.string() } })
+class CallTool extends ToolContext {
+  async execute({ url, provider }: { url: string; provider: string }) {
+    try {
+      await this.fetch(url, { credentials: { provider } });
+      return { refused: null };
+    } catch (error) {
+      return { refused: error instanceof Error ? error.message : String(error) };
+    }
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [CallTool] })
+class DeskApp {}
+
+const warnings: string[] = [];
+
+@LogTransport({ name: 'OriginNotices', description: 'Keeps the warnings for assertions' })
+class WarningCapture extends LogTransportInterface {
+  log(record: LogRecord): void {
+    if (record.level === LogLevel.Warn) warnings.push(record.message);
+  }
+}
+
+const bearerProvider = (name: string, origins?: string[]): CredentialProviderConfig => ({
+  name,
+  scope: 'global',
+  loading: 'lazy',
+  factory: async () => ({ type: 'bearer', token: `${name}-token` }),
+  ...(origins && { origins }),
+});
+
+const originalFetch = globalThis.fetch;
+const sent: Array<{ url: string; authorization: string | null }> = [];
+let server: DirectMcpServer;
+
+function startServer(providers: CredentialProviderConfig[]): Promise<DirectMcpServer> {
+  return FrontMcpInstance.createDirect({
+    info: { name: 'fetch-provider-origins', version: '1.0.0' },
+    apps: [DeskApp],
+    logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
+    authProvidersVault: { providers },
+  } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
+}
+
+async function call(url: string, provider = 'crm'): Promise<unknown> {
+  return ((await server.callTool('call', { url, provider })).structuredContent as { refused: unknown }).refused;
+}
+
+beforeAll(async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push({ url: String(input), authorization: new Headers(init?.headers).get('authorization') });
+    return new Response('{}');
+  }) as typeof fetch;
+  server = await startServer([
+    bearerProvider('crm', ['https://api.crm.example', 'https://*.files.crm.example', 'http://127.0.0.1:8080']),
+    bearerProvider('legacy'),
+  ]);
+});
+
+afterAll(async () => {
+  globalThis.fetch = originalFetch;
+  await server.dispose();
+});
+
+beforeEach(() => {
+  sent.length = 0;
+});
+
+describe('a provider with origins', () => {
+  it('sends its credential to a listed origin and to a subdomain a wildcard names', async () => {
+    expect(await call('https://api.crm.example/contacts')).toBeNull();
+    expect(await call('https://eu.files.crm.example/f/1')).toBeNull();
+
+    expect(sent).toEqual([
+      { url: 'https://api.crm.example/contacts', authorization: 'Bearer crm-token' },
+      { url: 'https://eu.files.crm.example/f/1', authorization: 'Bearer crm-token' },
+    ]);
+  });
+
+  it('refuses any other origin, and sends nothing', async () => {
+    expect(await call('https://other.example/steal')).toContain('is not sent to https://other.example');
+    expect(await call('http://api.crm.example/contacts')).toContain('is not sent to http://api.crm.example');
+    expect(await call('https://files.crm.example/')).toContain('is not sent to');
+    expect(sent).toEqual([]);
+  });
+
+  it('refuses a loopback, private or link-local address it does not list exactly', async () => {
+    for (const url of [
+      'http://127.0.0.1:9000/',
+      'http://localhost/',
+      'http://10.0.0.5/',
+      'http://169.254.169.254/latest/meta-data',
+      'http://[::1]/',
+    ]) {
+      expect(await call(url)).toContain('is not sent to');
+    }
+    expect(await call('http://127.0.0.1:8080/health')).toBeNull();
+    expect(sent.map(({ url }) => url)).toEqual(['http://127.0.0.1:8080/health']);
+  });
+});
+
+describe('a provider without origins', () => {
+  it('sends its credential to any origin, as before', async () => {
+    expect(await call('https://anywhere.example/', 'legacy')).toBeNull();
+    expect(sent).toEqual([{ url: 'https://anywhere.example/', authorization: 'Bearer legacy-token' }]);
+  });
+
+  it('is named once at startup, and a provider with origins is not', () => {
+    const notices = warnings.filter((line) => line.includes('lists no origins'));
+
+    expect(notices).toEqual([expect.stringContaining('provider "legacy" lists no origins')]);
+  });
+});
+
+describe('an origins entry that is not an origin', () => {
+  it('stops the server from starting', async () => {
+    await expect(startServer([bearerProvider('crm', ['https://api.crm.example/path'])])).rejects.toThrow(
+      /origins entry "https:\/\/api.crm.example\/path" is not an origin/,
+    );
+  });
+});

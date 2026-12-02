@@ -221,3 +221,25 @@ const accessor: AuthProvidersAccessor = { ...accessorOf115, set, rotate, revoke,
 ```
 
 **Automatic fix:** no
+
+## BC2-010: authProviders credentials go only to the origins their provider lists
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's credential to any URL the tool passes, unless the provider lists `origins` in `authProvidersVault`; with `origins`, a request to any other origin, or to a loopback, private or link-local address it does not list, is refused. At startup, 1.15 logs one notice per provider without `origins`. In 2.0 a provider without `origins` sends its credential nowhere through `this.fetch()`. To prepare: give each provider the origins its credential is meant for (`https://api.example.com`, or `https://*.example.com` for every subdomain).
+
+**Before:**
+
+```typescript
+// 1.x: the credential goes to any URL a tool passes
+{ name: 'crm', scope: 'user', loading: 'lazy', factory }
+```
+
+**After:**
+
+```typescript
+// 2.0, and 1.15 with origins: the credential goes only to the listed origins
+{ name: 'crm', scope: 'user', loading: 'lazy', factory, origins: ['https://api.crm.example'] }
+```
+
+**Automatic fix:** no
