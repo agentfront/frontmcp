@@ -352,6 +352,11 @@ export interface CredentialPrincipal {
   issuer?: string;
   /** The user's tenant, on a server with `auth.tenant`. */
   tenantId?: string;
+  /**
+   * The issuer of a token from another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`): such
+   * a subject names a user only together with it, so their credentials are kept under both.
+   */
+  principalIssuer?: string;
 }
 
 /** Whose credentials a change is about. */

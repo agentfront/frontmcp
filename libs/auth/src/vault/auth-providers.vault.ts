@@ -17,7 +17,7 @@ import {
 import type { AuthLogger } from '../common/auth-logger.interface';
 import { AuthInvalidInputError, CredentialStorageError } from '../errors/auth-internal.errors';
 import type { AppCredential, Credential } from '../session';
-import { issuerTenantSubjectKey } from '../utils/issuer-subject-key';
+import { issuerSubjectKey, issuerTenantSubjectKey } from '../utils/issuer-subject-key';
 import { qualifiedUser, userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
 import type {
   CredentialChangeCaller,
@@ -62,11 +62,13 @@ function positiveOr(value: number | undefined, fallback: number): number {
 }
 
 /**
- * Who a user's `user` credentials belong to: with a tenant, the user qualified by issuer, tenant and subject; else the
- * bare subject, as before.
+ * Who a user's `user` credentials belong to: with a tenant, the user qualified by issuer, tenant and subject; for a token
+ * of another issuer than the server's own, the user qualified by that issuer and the subject. Else the bare subject, as
+ * before. A qualified user's credentials are kept apart from every bare subject's.
  */
-export function credentialUserOwner({ sub, issuer, tenantId }: CredentialPrincipal): UserStoreOwner {
-  return tenantId === undefined ? sub : qualifiedUser(sub, issuerTenantSubjectKey(issuer ?? '', tenantId, sub));
+export function credentialUserOwner({ sub, issuer, tenantId, principalIssuer }: CredentialPrincipal): UserStoreOwner {
+  if (tenantId !== undefined) return qualifiedUser(sub, issuerTenantSubjectKey(issuer ?? '', tenantId, sub));
+  return principalIssuer ? qualifiedUser(sub, issuerSubjectKey(principalIssuer, sub)) : sub;
 }
 
 function encryptionKeyFrom(pepper: string | undefined): Uint8Array {

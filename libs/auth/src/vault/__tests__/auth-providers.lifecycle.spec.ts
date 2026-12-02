@@ -1,6 +1,6 @@
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
-import { issuerTenantSubjectKey } from '../../utils/issuer-subject-key';
+import { issuerSubjectKey, issuerTenantSubjectKey } from '../../utils/issuer-subject-key';
 import { qualifiedUser } from '../../utils/user-store-owner';
 import type { CredentialChangeEvent } from '../auth-providers.types';
 import { AuthProvidersVault, credentialUserOwner } from '../auth-providers.vault';
@@ -84,5 +84,23 @@ describe('credentialUserOwner', () => {
     expect(credentialUserOwner({ sub: 'alice', issuer: 'https://idp.example.com', tenantId: 'acme' })).toEqual(
       qualifiedUser('alice', issuerTenantSubjectKey('https://idp.example.com', 'acme', 'alice')),
     );
+  });
+
+  it('is the user qualified by issuer and subject for a token of another issuer; an empty issuer is none', () => {
+    expect([
+      credentialUserOwner({ sub: 'alice', principalIssuer: 'https://partner.example.com' }),
+      credentialUserOwner({ sub: 'alice', principalIssuer: '' }),
+    ]).toEqual([qualifiedUser('alice', issuerSubjectKey('https://partner.example.com', 'alice')), 'alice']);
+  });
+
+  it("keeps a subject of the server's own issuer apart from a qualified user whose key it equals", async () => {
+    const { vault } = await vaultWithChanges();
+    const partner = { sub: 'alice', principalIssuer: 'https://partner.example.com' };
+    const lookalike = { sub: issuerSubjectKey('https://partner.example.com', 'alice') };
+    await vault.storeCredential('s1', 'crm', bearer('partner'), 'user', credentialUserOwner(partner));
+
+    expect(await vault.getCredential('s1', 'crm', 'user', credentialUserOwner(lookalike))).toBeNull();
+    expect(await vault.deleteUser(lookalike)).toEqual([]);
+    expect(await vault.getCredential('s1', 'crm', 'user', credentialUserOwner(partner))).toEqual(bearer('partner'));
   });
 });

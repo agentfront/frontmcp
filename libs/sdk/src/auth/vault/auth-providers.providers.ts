@@ -14,8 +14,10 @@ import {
   AuthProvidersVault,
   connectAuthProvidersVaultStorage,
   CredentialCache,
+  credentialUserOwner,
   InMemoryAuthorizationVault,
   isAnonymousSubject,
+  isQualifiedUser,
   LazyCredentialLoader,
   tenantOf,
   UNIDENTIFIED_SESSION_PREFIX,
@@ -28,13 +30,7 @@ import {
 import { ProviderScope, type Token } from '@frontmcp/di';
 import { createStorage, getEnv, randomUUID, type StorageAdapter } from '@frontmcp/utils';
 
-import {
-  FrontMcpLogger,
-  issuerSubjectKey,
-  issuerTenantSubjectKey,
-  resolveIssuer,
-  type ProviderType,
-} from '../../common';
+import { FrontMcpLogger, resolveIssuer, type ProviderType } from '../../common';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 import type ProviderRegistry from '../../provider/provider.registry';
@@ -131,7 +127,7 @@ export function createAuthProvidersProviders(
       const user = ctx.authInfo?.user;
       const signedIn = user && !isAnonymousSubject(user.sub) ? user : undefined;
       const principal = signedIn && principalOf(signedIn.sub, ctx);
-      const userKey = signedIn ? userKeyOf(ctx.authInfo, tenantOf(ctx.authInfo), signedIn.sub) : undefined;
+      const userKey = principal ? userKeyOf(principal) : undefined;
       const factoryContext: CredentialFactoryContext = {
         sessionId: sessionScopeIdentity(ctx) ?? `${UNIDENTIFIED_SESSION_PREFIX}${randomUUID()}`,
         userSub: signedIn?.sub,
@@ -167,7 +163,13 @@ export function createAuthProvidersProviders(
 function principalOf(sub: string, ctx: FrontMcpContext): CredentialPrincipal {
   const issuer = resolveIssuer(ctx.authInfo);
   const tenantId = tenantOf(ctx.authInfo);
-  return { sub, ...(issuer && { issuer }), ...(tenantId !== undefined && { tenantId }) };
+  const principalIssuer = ctx.authInfo?.extra?.['principalIssuer'];
+  return {
+    sub,
+    ...(issuer && { issuer }),
+    ...(tenantId !== undefined && { tenantId }),
+    ...(typeof principalIssuer === 'string' && principalIssuer !== '' && { principalIssuer }),
+  };
 }
 
 /**
@@ -176,18 +178,9 @@ function principalOf(sub: string, ctx: FrontMcpContext): CredentialPrincipal {
  * `verifyIssuer: false`), whose subject names a user only together with it. The vault keeps a qualified user apart
  * from every bare subject; tokens of the server's own issuer keep the subject's key.
  */
-function userKeyOf(
-  authInfo: FrontMcpContext['authInfo'],
-  tenant: string | undefined,
-  subject: string,
-): string | undefined {
-  if (tenant !== undefined) {
-    return issuerTenantSubjectKey(resolveIssuer(authInfo as Partial<Record<string, unknown>>), tenant, subject);
-  }
-  const principalIssuer = authInfo?.extra?.['principalIssuer'];
-  return typeof principalIssuer === 'string' && principalIssuer !== ''
-    ? issuerSubjectKey(principalIssuer, subject)
-    : undefined;
+function userKeyOf(principal: CredentialPrincipal): string | undefined {
+  const owner = credentialUserOwner(principal);
+  return isQualifiedUser(owner) ? owner.qualified : undefined;
 }
 
 /**
