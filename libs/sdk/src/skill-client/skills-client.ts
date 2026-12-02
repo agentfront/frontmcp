@@ -7,7 +7,6 @@
 import { base64Decode, sha256Hex } from '@frontmcp/utils';
 
 import type { SkillFileEntry, SkillsExtensionEntry } from '../skill/sep-2640/sep-2640.skill-entry';
-import { parseSkillMdFrontmatter } from '../skill/skill-md-parser';
 
 /** How the skills client reaches a server. */
 export interface SkillsClientTransport {
@@ -298,6 +297,8 @@ export class SkillsExtensionClient {
     };
     if (resolved.href !== canonicalUri(skill.uri)) return file;
     const markdown = content.text ?? new TextDecoder().decode(bytes);
+    // The parser comes with the first SKILL.md read, so a client that reads none never loads it
+    const { parseSkillMdFrontmatter } = await import('../skill/skill-md-parser.js');
     const { frontmatter, body } = parseSkillMdFrontmatter(markdown);
     const differences = frontmatterDifferences(skill.frontmatter, frontmatter);
     if (differences.length > 0) {
