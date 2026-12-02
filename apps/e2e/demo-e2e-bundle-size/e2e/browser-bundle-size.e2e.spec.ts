@@ -84,8 +84,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +176 and +176: a connect link used once with five tries, and the origins option of an auth provider, whose
   // check loads with the first request that sends a credential to a listed origin (#1631)
   // Then +89 and +89: the browser's check of authProvidersVault.storage skips a vault that is off (#1631)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_372_436 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_379_620 },
+  // Then +51 and +51: this.fetch() sends a credential through the fetch its destination check answers, and one caller's
+  // credential changes run one after another (#1631)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_372_487 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_379_671 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -108,7 +110,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +399: authProvidersVault.storage taken as given, and the browser's refusal of a Redis or SQLite storage (#1631)
 // Then +229: CredentialChanges on a server with authProvidersVault, and this.authProviders' lifecycle methods (#1631)
 // Then +272: a connect link used once with five tries, and the origins option of an auth provider (#1631)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 798_073;
+// Then +59: this.fetch() sends a credential through the fetch its destination check answers (#1631)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 798_132;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
