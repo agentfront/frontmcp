@@ -70,8 +70,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // with session verification
   // Then +10 and +10: the serverless decorator records its config, which a Worker's session Durable Object builds from
   // (#1620); the session router and the Worker code are in @frontmcp/edge
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_371_041 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_378_229 },
+  // Then +63 and +63: auth.tokenStorage takes { adapter }, a StorageAdapter such as the Worker's auth store (#1620)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_371_104 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_378_292 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -88,7 +89,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // +41: measured once the 1.15 branches were stacked on one another. Then +102: future.reservedClaims and the notice naming
 // verifier claims that tell a person from a machine (#1574). Then -41: auth's schemas from @frontmcp/auth/schemas (#948)
 // Then +659: the caller's tenant (auth.tenant, #1630). Then +69: sign-in credentials kept for the caller's tenant
-const VITE_INITIAL_CHUNK_MAX_BYTES = 797_051;
+// Then +63: auth.tokenStorage takes { adapter }, a StorageAdapter such as the Worker's auth store (#1620)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 797_114;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
