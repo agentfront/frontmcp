@@ -1,5 +1,6 @@
 import type { Redis as RedisClient, RedisOptions } from 'ioredis';
 
+import type { ToolContext } from '@frontmcp/sdk';
 import type { RedisClientInput, RedisClusterOption } from '@frontmcp/utils';
 
 declare global {
@@ -8,7 +9,33 @@ declare global {
   }
 }
 
-export interface CachePluginToolOptions {
+/** Application context for a cache key, from the call's tool context; it may return a promise. */
+export type CacheKeyBy = (ctx: ToolContext) => unknown;
+
+/** What keeps cache entries apart beyond the tool, its arguments and the caller. */
+export interface CacheKeyOptions {
+  /**
+   * Add application context to the key: entries are kept apart for each value it returns, such as the caller's
+   * connected account. A plugin's and a tool's `keyBy` both apply. `keyByGrants` and `keyByCredential(provider)` are
+   * ready-made.
+   *
+   * @example
+   * ```typescript
+   * cache: { keyBy: (ctx) => ctx.auth.claims['account_id'] }
+   * ```
+   */
+  keyBy?: CacheKeyBy;
+
+  /**
+   * `'token'` keys entries by a hash of the caller's bearer token instead of the caller, so each token gets its own
+   * entries: the strictest isolation. A call without a token is not cached. A tool's `partition` wins over the
+   * plugin's.
+   * @default 'caller'
+   */
+  partition?: 'caller' | 'token';
+}
+
+export interface CachePluginToolOptions extends CacheKeyOptions {
   /**
    * Time to live in seconds. Default is 1 day.
    */
@@ -66,7 +93,7 @@ export type CacheInvalidation =
   | { tag: string }
   | { caller: 'current' };
 
-export interface BaseCachePluginOptions {
+export interface BaseCachePluginOptions extends CacheKeyOptions {
   /**
    * Default time to live in seconds. Default is 1 day (86400 seconds).
    */

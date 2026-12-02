@@ -18,6 +18,7 @@ import {
   type PluginStoreServer,
   type ProviderType,
   type RedisProviderOptions,
+  type ToolContext,
 } from '@frontmcp/sdk';
 import { sha256Hex, type RedisClientInput } from '@frontmcp/utils';
 
@@ -27,7 +28,9 @@ import {
   appOfTool,
   callerIdentityOf,
   generationKeysOfCall,
+  keyByValue,
   stableValue,
+  tokenIdentityOf,
   type CallerSource,
   type ValidatedInputs,
 } from './cache.keys';
@@ -35,6 +38,7 @@ import { SingleFlight } from './cache.single-flight';
 import { CacheAccessorToken, CacheNoticesToken, CacheStoreToken } from './cache.symbol';
 import {
   type CacheInputFunction,
+  type CacheKeyBy,
   type CachePluginOptions,
   type CachePluginToolOptions,
   type CacheStoreInterface,
@@ -95,6 +99,9 @@ function assertMemoryLimits(options: CachePluginOptions): void {
 /** What a call's lookup records when it resolved no key: its write stores nothing. */
 const NOT_CACHED = Symbol('not cached');
 
+/** What `keyByValues` answers for a call its `keyBy` cannot key: the call is neither served from the cache nor stored. */
+const UNKEYABLE = Symbol('unkeyable');
+
 /** How often a write's renewal of the generations it invalidates is tried, and the wait before the next try. */
 const RENEWAL_ATTEMPTS = 3;
 const RENEWAL_RETRY_MS = 50;
@@ -142,18 +149,24 @@ function singleFlightOf(options: CachePluginOptions): SingleFlight | undefined {
   return new SingleFlight(waitMs ?? DEFAULT_SINGLE_FLIGHT_WAIT_MS);
 }
 
-/** The 1.x behaviours of the plugin that 2.0 changes and that a server already logged, once per process. */
-const noticesGiven = new Set<string>();
+/** Whether this process already logged the 2.0 defaults notice. */
+let defaultsNoticeGiven = false;
 
-/** At startup, say once per process, as information, which 1.x defaults the options keep that 2.0 changes. */
+/**
+ * At startup, once per process and as information (nothing needs changing), say which two 1.x defaults change in
+ * 2.0, for a plugin registered without `singleFlight`, `keyBy` or `partition`.
+ */
 function logDefaultsChangingIn2(options: CachePluginOptions, logger: FrontMcpLogger): void {
-  if (options.singleFlight === undefined && !noticesGiven.has('singleFlight')) {
-    noticesGiven.add('singleFlight');
-    logger.info(
-      'CachePlugin runs every concurrent identical cache miss. From 2.0 it runs them once by default (#1643): ' +
-        'set singleFlight: true to do that now, or singleFlight: false to keep running each one.',
-    );
-  }
+  const keepsDefaults =
+    options.singleFlight === undefined && options.keyBy === undefined && options.partition === undefined;
+  if (!keepsDefaults || defaultsNoticeGiven) return;
+  defaultsNoticeGiven = true;
+  logger.info(
+    'CachePlugin keeps two 1.x defaults that change in 2.0: concurrent identical cache misses each run the tool ' +
+      '(2.0 runs them once, #1643), and the key holds the caller alone (2.0 adds their tenant and a hash of their ' +
+      'granted scopes and authorities, #1644, so 1.x entries are missed once). Set singleFlight: true and ' +
+      'keyBy: keyByGrants (from @frontmcp/plugin-cache) to switch now, or singleFlight: false to keep each miss running.',
+  );
 }
 
 /**
@@ -322,6 +335,8 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   private readonly unrenewedGenerations = new Map<string, number>();
   /** Counts the renewals the store did not take, so a renewal clears only the markers set before it started. */
   private renewalFailures = 0;
+  /** Tools whose `keyBy` failed, warned about once. */
+  private readonly unkeyableTools = new Set<string>();
   /** The key each call read under, which its write uses. */
   private readonly readKeys = new WeakMap<object, CallKey | typeof NOT_CACHED>();
   private readonly singleFlight: SingleFlight | undefined;
@@ -578,14 +593,19 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     surface: string | undefined,
     cache: CachePluginToolOptions | true | undefined,
   ): Promise<CallKey | undefined> {
-    const shared = this.options.keyByIdentity === false;
-    const identity = shared ? 'shared' : callerIdentityOf(callerSourceOf(toolContext));
+    const caller = callerSourceOf(toolContext);
+    const partition = (typeof cache === 'object' ? cache.partition : undefined) ?? this.options.partition;
+    const shared = this.options.keyByIdentity === false && partition !== 'token';
+    const callerIdentity = shared ? undefined : callerIdentityOf(caller);
+    const identity = partition === 'token' ? tokenIdentityOf(caller) : shared ? 'shared' : callerIdentity;
     if (identity === undefined) return undefined;
+    const keyBy = await this.keyByValues(tool.name, toolContext, cache);
+    if (keyBy === UNKEYABLE) return undefined;
 
     const { input } = toolContext;
     // Off, a lookup reads nothing more than in 1.15.0
     const generationKeys = this.options.invalidation
-      ? generationKeysOfEntry(tool, input, shared ? undefined : identity, cache)
+      ? generationKeysOfEntry(tool, input, callerIdentity, cache)
       : undefined;
     if (generationKeys && this.unrenewedGenerations.size > 0) {
       await this.renewGenerations([...this.unrenewedGenerations.keys()]);
@@ -604,9 +624,38 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
         input: stableValue(input),
         surface,
         ...(invalidated && { generations: invalidated }),
+        ...(keyBy !== undefined && { keyBy }),
       }),
     );
     return { key, generationKeys, generations };
+  }
+
+  /** What the plugin's and the tool's `keyBy` return for a call, or undefined when neither is set. */
+  /**
+   * What the plugin's and the tool's `keyBy` return for a call, or undefined when neither is set. A `keyBy` that throws
+   * or returns a value it cannot key by leaves the call uncached ({@link UNKEYABLE}), with a warning once per tool.
+   */
+  private async keyByValues(
+    toolName: string,
+    toolContext: object,
+    cache: CachePluginToolOptions | true | undefined,
+  ): Promise<unknown> {
+    const keyBys = [this.options.keyBy, typeof cache === 'object' ? cache.keyBy : undefined].filter(
+      (keyBy): keyBy is CacheKeyBy => keyBy !== undefined,
+    );
+    if (keyBys.length === 0) return undefined;
+    try {
+      // An async mapper turns a keyBy that throws into a rejection, so no other keyBy's rejection goes unobserved
+      return keyByValue(await Promise.all(keyBys.map(async (keyBy) => keyBy(toolContext as ToolContext))));
+    } catch (error) {
+      if (!this.unkeyableTools.has(toolName)) {
+        this.unkeyableTools.add(toolName);
+        this.get(FrontMcpLogger).warn(`CachePlugin does not cache "${toolName}": its keyBy failed`, {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      return UNKEYABLE;
+    }
   }
 
   /**
