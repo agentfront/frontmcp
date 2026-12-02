@@ -49,6 +49,25 @@ describe('ConnectLinkGuard', () => {
     });
   });
 
+  it('refuses a redemption whose claim lands after the link expired, and keeps the claim', async () => {
+    const expiring = link(Date.now() + 20);
+    const slowClaims = storageConnectLinkClaims(adapter);
+    const slowGuard = new ConnectLinkGuard(
+      {
+        isClaimed: (key) => slowClaims.isClaimed(key),
+        claimOnce: async (key, ttlMs) => {
+          const claimed = await slowClaims.claimOnce(key, ttlMs);
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          return claimed;
+        },
+      },
+      'test-connect',
+    );
+
+    expect(await slowGuard.redeem(expiring)).toBe('expired');
+    expect(await slowClaims.isClaimed('test-connect-link:link-1')).toBe(true);
+  });
+
   it('lets one of two concurrent redemptions through', async () => {
     const live = link();
 

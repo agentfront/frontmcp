@@ -95,7 +95,7 @@ declare global {
 const name = 'oauth:connect' as const;
 const Stage = StageHookOf(name);
 
-/** How many values one connect link takes before it stops working. */
+/** What the page says for each reason a connect link is refused. */
 const LINK_REFUSAL_DESCRIPTIONS: Record<ConnectLinkRefusal, string> = {
   used: 'This connect link was already used. Run the tool again to get a new link.',
   exhausted: 'This connect link was tried too many times. Run the tool again to get a new link.',

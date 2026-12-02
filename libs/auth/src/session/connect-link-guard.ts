@@ -47,7 +47,8 @@ export class ConnectLinkGuard {
    */
   async redeem(link: ConnectLinkRef): Promise<ConnectLinkRefusal | undefined> {
     if (Date.now() >= link.exp) return 'expired';
-    return (await this.claims.claimOnce(this.useKey(link), ttlOf(link))) ? undefined : 'used';
+    if (!(await this.claims.claimOnce(this.useKey(link), ttlOf(link)))) return 'used';
+    return Date.now() >= link.exp ? 'expired' : undefined;
   }
 
   private useKey(link: ConnectLinkRef): string {
