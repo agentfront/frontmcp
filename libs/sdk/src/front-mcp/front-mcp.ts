@@ -602,7 +602,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
    */
   public static async createFetchHandler(
     options: FrontMcpConfigInput | FrontMcpConfigType,
-    handlerOptions: { sessionRouter?: WebFetchSessionRouter } = {},
+    handlerOptions?: { sessionRouter?: WebFetchSessionRouter },
   ): Promise<WebFetchHandler> {
     const { createDeferredServerBuild, createServerFetchHandler, startupFailureResponse } = await import(
       '../transport/web-fetch-handler.js'
@@ -648,7 +648,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
       frontMcp.log?.info('FrontMCP fetch handler created (web-standard transport)');
       return createServerFetchHandler(scope, frontMcp.getScopes() as Scope[], {
         ...(metricsService && metricsConfig && { metrics: { service: metricsService, config: metricsConfig } }),
-        ...(handlerOptions.sessionRouter && { sessionRouter: handlerOptions.sessionRouter }),
+        ...handlerOptions,
       });
     };
 
