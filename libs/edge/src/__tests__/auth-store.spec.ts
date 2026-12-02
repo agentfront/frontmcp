@@ -91,6 +91,18 @@ describe('DurableObjectStorageAdapter', () => {
     expect(await adapter.ttl('counter')).toBe(120);
     await adapter.set('text', 'abc');
     await expect(adapter.incr('text')).rejects.toThrow('not an integer');
+    await adapter.set('prefixed', '12abc');
+    await expect(adapter.incr('prefixed')).rejects.toThrow('not an integer');
+    expect(await adapter.get('prefixed')).toBe('12abc');
+    await adapter.set('negative', '-3');
+    expect(await adapter.incr('negative')).toBe(-2);
+  });
+
+  it('counts a key that mdelete names twice as one deletion', async () => {
+    const adapter = new DurableObjectStorageAdapter(fakeStorage());
+    await adapter.set('key', 'value');
+
+    expect(await adapter.mdelete(['key', 'key'])).toBe(1);
   });
 });
 
@@ -123,6 +135,33 @@ describe('AuthStoreDurableObject alarm', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('AuthStoreDurableObject alarm under parallel writes', () => {
+  it('keeps the earliest expiry when writes with different TTLs run at once', async () => {
+    const storage = fakeStorage();
+    let alarmAt: number | null = null;
+    let reads = 0;
+    const alarmed = Object.assign(storage, {
+      // The first read answers last, so parallel writes would interleave as a Durable Object's storage calls can.
+      getAlarm: () => {
+        const snapshot = alarmAt;
+        const delay = reads++ === 0 ? 10 : 1;
+        return new Promise<number | null>((resolve) => setTimeout(() => resolve(snapshot), delay));
+      },
+      setAlarm: async (time: number) => void (alarmAt = time),
+    });
+    const adapter = new DurableObjectStorageAdapter(alarmed);
+    const start = Date.now();
+
+    await adapter.mset([
+      { key: 'refresh:1', value: 'token', options: { ttlSeconds: 3600 } },
+      { key: 'pending:1', value: 'sign-in', options: { ttlSeconds: 60 } },
+    ]);
+
+    expect(alarmAt).toBeGreaterThanOrEqual(start + 60_000);
+    expect(alarmAt).toBeLessThan(start + 61_000);
   });
 });
 

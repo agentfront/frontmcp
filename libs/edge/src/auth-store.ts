@@ -81,6 +81,8 @@ function isLive(entry: StoredEntry): boolean {
 export class DurableObjectStorageAdapter extends BaseStorageAdapter {
   protected readonly backendName = 'durable-object';
 
+  private alarmUpdates: Promise<void> = Promise.resolve();
+
   constructor(private readonly storage: DurableObjectKeyValueStorage) {
     super();
     this.connected = true;
@@ -104,10 +106,19 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
     if (entry.expiresAt !== undefined) await this.scheduleSweep(entry.expiresAt);
   }
 
-  private async scheduleSweep(expiresAt: number): Promise<void> {
-    if (!this.storage.getAlarm || !this.storage.setAlarm) return;
-    const scheduled = await this.storage.getAlarm();
-    if (scheduled === null || expiresAt < scheduled) await this.storage.setAlarm(expiresAt);
+  /**
+   * One alarm read-and-set at a time, so a later expiry never replaces an earlier one written in parallel. The sweep
+   * passes `replace`: it knows the earliest expiry left, and the alarm it runs from has passed.
+   */
+  private scheduleSweep(expiresAt: number, replace = false): Promise<void> {
+    const { getAlarm, setAlarm } = this.storage;
+    if (!getAlarm || !setAlarm) return Promise.resolve();
+    const update = this.alarmUpdates.then(async () => {
+      const scheduled = replace ? null : await getAlarm.call(this.storage);
+      if (scheduled === null || expiresAt < scheduled) await setAlarm.call(this.storage, expiresAt);
+    });
+    this.alarmUpdates = update.catch(() => undefined);
+    return update;
   }
 
   /** Deletes every expired entry and re-arms the alarm for the earliest expiry left. Runs from the alarm. */
@@ -118,7 +129,7 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
       if (!isLive(stored)) await this.storage.delete(key);
       else nextExpiry = Math.min(nextExpiry ?? stored.expiresAt, stored.expiresAt);
     }
-    if (nextExpiry !== undefined) await this.storage.setAlarm?.(nextExpiry);
+    if (nextExpiry !== undefined) await this.scheduleSweep(nextExpiry, true);
   }
 
   private async liveEntry(key: string): Promise<StoredEntry | undefined> {
@@ -146,9 +157,8 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
 
   async delete(key: string): Promise<boolean> {
     this.ensureConnected();
-    const existed = (await this.liveEntry(key)) !== undefined;
-    await this.storage.delete(key);
-    return existed;
+    if (!(await this.liveEntry(key))) return false;
+    return this.storage.delete(key);
   }
 
   async exists(key: string): Promise<boolean> {
@@ -199,8 +209,8 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
   async incrBy(key: string, amount: number): Promise<number> {
     this.ensureConnected();
     const entry = await this.liveEntry(key);
-    const current = entry ? parseInt(entry.value, 10) : 0;
-    if (Number.isNaN(current)) throw new StorageOperationError('incrBy', key, 'Value is not an integer');
+    if (entry && !/^-?\d+$/.test(entry.value)) throw new StorageOperationError('incrBy', key, 'Value is not an integer');
+    const current = entry ? Number(entry.value) : 0;
     const next = current + amount;
     const kept: StoredEntry = { value: String(next) };
     if (entry?.expiresAt !== undefined) kept.expiresAt = entry.expiresAt;
