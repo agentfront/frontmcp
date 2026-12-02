@@ -178,7 +178,18 @@ function callGenerationKey(tool: string, input: unknown, scope = ''): string {
   return `${GENERATION_PREFIX}${scope}call:${sha256Hex(JSON.stringify({ tool, input: stableValue(input) }))}`;
 }
 
-function callerGenerationKey(identity: string): string {
+/**
+ * The identities the entries of a signed-in user can be kept under: as their subject, and as the client id a verified
+ * token names them by, each with the issuer and tenant of their token.
+ */
+export function identitiesOfUser(user: { sub: string; issuer?: string; tenantId?: string }): string[] {
+  return [
+    subjectIdentity('user', user.sub, user.issuer, user.tenantId),
+    subjectIdentity('client', user.sub, user.issuer, user.tenantId),
+  ];
+}
+
+export function callerGenerationKey(identity: string): string {
   return `${GENERATION_PREFIX}caller:${sha256Hex(identity)}`;
 }
 

@@ -1,0 +1,205 @@
+/**
+ * With `invalidation: true`, when a caller's `authProviders` credential is set, rotated or revoked, or `deleteUser()`
+ * deletes a user's, the cache plugin invalidates that caller's entries, and only theirs (#1628, #1631). With it off,
+ * entries stay, and a server that keeps credentials says so once at startup.
+ */
+import 'reflect-metadata';
+
+import { AUTH_PROVIDERS_VAULT } from '@frontmcp/auth';
+import { z } from '@frontmcp/lazy-zod';
+import {
+  App,
+  CREDENTIAL_CHANGES,
+  FrontMcpInstance,
+  LogLevel,
+  LogTransport,
+  LogTransportInterface,
+  Tool,
+  ToolContext,
+  type DirectAuthContext,
+  type DirectMcpServer,
+  type FrontMcpConfigInput,
+  type LogRecord,
+} from '@frontmcp/sdk';
+
+import CachePlugin from '../cache.plugin';
+import { createFakeRedis } from './fixtures/fake-redis.fixture';
+
+jest.mock('ioredis', () => jest.fn().mockImplementation(() => ({ on: jest.fn() })));
+jest.mock('@vercel/kv', () => ({ kv: {}, createClient: jest.fn() }));
+
+let executions = 0;
+
+@Tool({ name: 'crm_profile', description: 'Reads the caller CRM profile', inputSchema: {}, cache: { ttl: 300 } })
+class CrmProfileTool extends ToolContext {
+  async execute() {
+    executions += 1;
+    return { execution: executions };
+  }
+}
+
+@Tool({ name: 'change_crm', description: 'Changes the caller CRM key', inputSchema: { change: z.string() } })
+class ChangeCrmTool extends ToolContext {
+  async execute({ change }: { change: string }) {
+    const credential = { type: 'api_key' as const, key: `crm-${change}`, headerName: 'X-Api-Key' };
+    if (change === 'set') await this.authProviders.set('crm', credential);
+    if (change === 'rotate') await this.authProviders.rotate('crm', credential);
+    if (change === 'revoke') await this.authProviders.revoke('crm');
+    if (change === 'revoke-all') await this.authProviders.revokeAll();
+    return { changed: change };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [CrmProfileTool, ChangeCrmTool] })
+class DeskApp {}
+
+const vault = { providers: [{ name: 'crm', scope: 'user', loading: 'lazy', factory: async () => null }] };
+
+function caller(sub: string): { authContext: DirectAuthContext } {
+  return { authContext: { sessionId: `${sub}-session`, user: { sub } } };
+}
+
+const infoLines: string[] = [];
+
+@LogTransport({ name: 'CredentialChangeNotices', description: 'Keeps the info lines for assertions' })
+class InfoCapture extends LogTransportInterface {
+  log(record: LogRecord): void {
+    if (record.level === LogLevel.Info) infoLines.push(record.message);
+  }
+}
+
+function startServer(config: Partial<FrontMcpConfigInput>): Promise<DirectMcpServer> {
+  return FrontMcpInstance.createDirect({
+    info: { name: 'cache-credential-changes', version: '1.0.0' },
+    apps: [DeskApp],
+    logging: { level: LogLevel.Info, enableConsole: false, transports: [InfoCapture] },
+    ...config,
+  } as FrontMcpConfigInput);
+}
+
+const credentialNotices = () => infoLines.filter((line) => line.includes('authProviders credential'));
+
+async function profileExecution(server: DirectMcpServer, who = caller('alice')): Promise<unknown> {
+  return (await server.callTool('crm_profile', {}, who)).structuredContent;
+}
+
+beforeEach(() => {
+  executions = 0;
+  infoLines.length = 0;
+});
+
+describe('CachePlugin with invalidation and authProviders credential changes', () => {
+  let server: DirectMcpServer;
+
+  beforeEach(async () => {
+    server = await startServer({
+      plugins: [CachePlugin.init({ type: 'memory', invalidation: true })],
+      authProvidersVault: vault,
+    });
+  });
+
+  it('gives no notice at startup', () => {
+    expect(credentialNotices()).toEqual([]);
+  });
+
+  afterEach(async () => server.dispose());
+
+  it.each(['set', 'rotate', 'revoke', 'revoke-all'])(
+    "drops the caller's entries when their credential changes with %s",
+    async (change) => {
+      await profileExecution(server);
+      const cached = await profileExecution(server);
+      if (change === 'rotate' || change === 'revoke')
+        await server.callTool('change_crm', { change: 'set' }, caller('alice'));
+      await profileExecution(server);
+      await server.callTool('change_crm', { change }, caller('alice'));
+
+      expect({ cached, afterChange: await profileExecution(server) }).toEqual({
+        cached: { execution: 1 },
+        afterChange: { execution: change === 'rotate' || change === 'revoke' ? 3 : 2 },
+      });
+    },
+  );
+
+  it('keeps the entries of other callers', async () => {
+    await profileExecution(server, caller('bob'));
+    await server.callTool('change_crm', { change: 'set' }, caller('alice'));
+
+    expect(await profileExecution(server, caller('bob'))).toEqual({ execution: 1 });
+  });
+
+  it("drops a user's entries when vault.deleteUser() deletes their credentials", async () => {
+    await profileExecution(server);
+    await profileExecution(server, caller('bob'));
+
+    await server.scope.providers.get(AUTH_PROVIDERS_VAULT).deleteUser({ sub: 'alice', issuer: 'direct' });
+
+    expect({ alice: await profileExecution(server), bob: await profileExecution(server, caller('bob')) }).toEqual({
+      alice: { execution: 3 },
+      bob: { execution: 2 },
+    });
+  });
+});
+
+describe('CachePlugin on a Redis two instances share', () => {
+  it("drops the caller's entries for both when one revokes the credential", async () => {
+    const redis = createFakeRedis();
+    const config = {
+      plugins: [CachePlugin.init({ type: 'redis-client', client: redis, invalidation: true })],
+      authProvidersVault: vault,
+    };
+    const reader = await startServer(config);
+    const writer = await startServer(config);
+    try {
+      await profileExecution(reader);
+      const cached = await profileExecution(reader);
+      await writer.callTool('change_crm', { change: 'revoke-all' }, caller('alice'));
+
+      expect({ cached, afterRevoke: await profileExecution(reader) }).toEqual({
+        cached: { execution: 1 },
+        afterRevoke: { execution: 2 },
+      });
+    } finally {
+      await Promise.all([reader.dispose(), writer.dispose()]);
+    }
+  });
+});
+
+describe('CachePlugin with invalidation off', () => {
+  it("keeps the caller's entries when their credential changes, and says so once at startup", async () => {
+    const server = await startServer({ plugins: [CachePlugin.init({ type: 'memory' })], authProvidersVault: vault });
+    try {
+      await profileExecution(server);
+      await server.callTool('change_crm', { change: 'set' }, caller('alice'));
+      await server.callTool('change_crm', { change: 'revoke' }, caller('alice'));
+
+      expect(await profileExecution(server)).toEqual({ execution: 1 });
+      expect(credentialNotices()).toEqual([expect.stringContaining('CachePlugin.init({ invalidation: true })')]);
+    } finally {
+      await server.dispose();
+    }
+  });
+
+  it('gives no notice on a server without authProvidersVault', async () => {
+    const server = await startServer({ plugins: [CachePlugin.init({ type: 'memory' })] });
+    await server.dispose();
+
+    expect(credentialNotices()).toEqual([]);
+  });
+});
+
+describe('without CachePlugin', () => {
+  it('has no listener, and the credential still changes', async () => {
+    const server = await startServer({ authProvidersVault: vault });
+    try {
+      const changes: string[] = [];
+      server.scope.providers.get(CREDENTIAL_CHANGES).on((event) => void changes.push(event.type));
+
+      await server.callTool('change_crm', { change: 'set' }, caller('alice'));
+
+      expect(changes).toEqual(['set']);
+    } finally {
+      await server.dispose();
+    }
+  });
+});

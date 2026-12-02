@@ -9,3 +9,6 @@ export const CacheAccessorToken: Token<CacheAccessor> = Symbol('plugin:cache:acc
 
 /** Built at startup to log the 1.x defaults the options keep that 2.0 changes. */
 export const CacheNoticesToken: Token<void> = Symbol('plugin:cache:notices');
+
+/** Built at startup to drop a caller's entries when their `authProviders` credentials change. */
+export const CacheCredentialChangesToken: Token<void> = Symbol('plugin:cache:credential-changes');

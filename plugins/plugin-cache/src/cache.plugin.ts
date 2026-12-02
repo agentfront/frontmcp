@@ -1,4 +1,5 @@
 import {
+  CREDENTIAL_CHANGES,
   DynamicPlugin,
   FRONTMCP_CONTEXT,
   FrontMcpConfig,
@@ -11,6 +12,7 @@ import {
   ScopeEntry,
   storeProvider,
   ToolHook,
+  type CredentialChanges,
   type FlowCtxOf,
   type FrontMcpConfigType,
   type FrontMcpContext,
@@ -23,6 +25,7 @@ import {
 import { sha256Hex, type RedisClientInput } from '@frontmcp/utils';
 
 import { CacheAccessor, generationKeysOfTargets, INVALIDATION_OFF_MESSAGE } from './cache.accessor';
+import { invalidateOnCredentialChange } from './cache.credential-changes';
 import { CachePluginConfigurationError } from './cache.errors';
 import {
   appOfTool,
@@ -35,7 +38,7 @@ import {
   type ValidatedInputs,
 } from './cache.keys';
 import { SingleFlight } from './cache.single-flight';
-import { CacheAccessorToken, CacheNoticesToken, CacheStoreToken } from './cache.symbol';
+import { CacheAccessorToken, CacheCredentialChangesToken, CacheNoticesToken, CacheStoreToken } from './cache.symbol';
 import {
   type CacheInputFunction,
   type CacheKeyBy,
@@ -167,6 +170,43 @@ function logDefaultsChangingIn2(options: CachePluginOptions, logger: FrontMcpLog
       'granted scopes and authorities, #1644, so 1.x entries are missed once). Set singleFlight: true and ' +
       'keyBy: keyByGrants (from @frontmcp/plugin-cache) to switch now, or singleFlight: false to keep each miss running.',
   );
+}
+
+/** Whether the server keeps `authProviders` credentials: `authProvidersVault` enabled, or with providers listed. */
+function hasCredentialVault(scope: ScopeEntry): boolean {
+  const vault = scope.metadata.authProvidersVault;
+  if (!vault || vault.enabled === false) return false;
+  return vault.enabled === true || (vault.providers?.length ?? 0) > 0;
+}
+
+/**
+ * Invalidate a caller's entries when their `authProviders` credentials change, with `invalidation` on. Off, nothing
+ * listens, and a server that keeps credentials says so once at startup.
+ */
+function listenToCredentialChanges(
+  options: CachePluginOptions,
+  store: CacheStoreInterface,
+  changes: CredentialChanges,
+  contextStorage: FrontMcpContextStorage,
+  scope: ScopeEntry,
+  logger: FrontMcpLogger,
+): void {
+  if (options.invalidation) {
+    changes.on(
+      invalidateOnCredentialChange(
+        store,
+        () => contextStorage.getStore(),
+        () => generationTtlOf(options, scope),
+      ),
+    );
+    return;
+  }
+  if (hasCredentialVault(scope)) {
+    logger.info(
+      'CachePlugin keeps cached results when an authProviders credential is set, rotated or revoked, since its ' +
+        "invalidation is off: set CachePlugin.init({ invalidation: true }) to drop the caller's entries then.",
+    );
+  }
 }
 
 /**
@@ -307,6 +347,18 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       provide: CacheNoticesToken,
       inject: () => [FrontMcpLogger] as const,
       useFactory: (logger: FrontMcpLogger) => logDefaultsChangingIn2(options, logger),
+    });
+    providers.push({
+      name: 'cache:credential-changes',
+      provide: CacheCredentialChangesToken,
+      inject: () => [CacheStoreToken, CREDENTIAL_CHANGES, FrontMcpContextStorage, ScopeEntry, FrontMcpLogger] as const,
+      useFactory: (
+        store: CacheStoreInterface,
+        changes: CredentialChanges,
+        contextStorage: FrontMcpContextStorage,
+        scope: ScopeEntry,
+        logger: FrontMcpLogger,
+      ) => listenToCredentialChanges(options, store, changes, contextStorage, scope, logger),
     });
     providers.push({
       name: 'cache:accessor',
