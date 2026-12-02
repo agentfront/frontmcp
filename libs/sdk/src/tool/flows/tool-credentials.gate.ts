@@ -13,13 +13,13 @@
  *     vault. `accessor.get(name)` triggers a vault/factory load (so a lazily
  *     acquirable credential is honored, matching "loaded before execute()")
  *     and yields `ResolvedCredential | null`.
- *     When it has none and the provider declares `connect`, the provider's connect page
- *     ({@link AUTH_PROVIDERS_CONNECT}) gives the `authUrl`, in every auth mode.
  *  2. {@link CREDENTIALS_ACCESSOR} — the per-session `this.credentials` vault
  *     (local/remote auth modes). `accessor.requireConnect({ key })` reports
  *     `connected` and, when absent, returns a framework-signed `resumeUrl` we
  *     surface as the `authUrl`, or `signInRequired` for a caller that isn't
  *     signed in.
+ *     When neither has the credential and the provider declares `connect`, the provider's connect page
+ *     ({@link AUTH_PROVIDERS_CONNECT}) gives the `authUrl` instead, in every auth mode.
  *
  * When NEITHER accessor is configured (public mode, no auth, or the vault
  * subsystem simply isn't enabled), the gate reports "no checker" and the stage
@@ -166,26 +166,29 @@ async function missingProviderOf(
     }
   }
 
-  const connectPage = connectPages?.(name);
-  if (connectPage) return 'url' in connectPage ? { name, authUrl: connectPage.url } : { name, signInRequired: true };
-
   // 2. credentials vault — requireConnect reports connectivity + a resume URL.
+  let viaCredentials: MissingProvider | undefined;
   if (credentials) {
     try {
       const res = await credentials.requireConnect({ key: name });
       if (res.connected) {
         return undefined;
       }
-      return {
+      viaCredentials = {
         name,
         ...(res.resumeUrl ? { authUrl: res.resumeUrl } : {}),
         ...(res.signInRequired ? { signInRequired: true } : {}),
       };
     } catch {
       // Resolver failure ⇒ treat as unavailable with no URL.
-      return { name };
+      viaCredentials = { name };
     }
   }
+
+  // 3. The provider's connect page, for a caller connected by neither
+  const connectPage = connectPages?.(name);
+  if (connectPage) return 'url' in connectPage ? { name, authUrl: connectPage.url } : { name, signInRequired: true };
+  if (viaCredentials) return viaCredentials;
 
   // authProviders existed but returned null and no credentials fallback.
   return { name };
