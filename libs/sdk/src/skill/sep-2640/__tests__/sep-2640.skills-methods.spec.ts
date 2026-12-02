@@ -7,7 +7,7 @@ import 'reflect-metadata';
 
 import { tmpdir } from 'node:os';
 
-import { joinPath, mkdir, mkdtemp, sha256Hex, writeFile } from '@frontmcp/utils';
+import { chmod, joinPath, mkdir, mkdtemp, sha256Hex, writeFile } from '@frontmcp/utils';
 
 import {
   createTestFetchServer,
@@ -286,5 +286,43 @@ describe('a server with skillsConfig.mcpResources: false', () => {
       expect(skill).not.toHaveProperty('resources');
     }
     expect(got.error?.code).toBe(-32601);
+  });
+});
+
+describe('skills/list with a skill whose files cannot be read', () => {
+  // root reads a file whatever its mode, so the unreadable file can't be made there
+  const itUnlessRoot = process.getuid?.() === 0 ? it.skip : it;
+
+  itUnlessRoot('lists it with "dynamic" files beside the full entries of the others', async () => {
+    const dir = joinPath(await mkdtemp(joinPath(tmpdir(), 'unreadable-')), 'locked-skill');
+    await mkdir(joinPath(dir, 'assets'), { recursive: true });
+    await writeFile(
+      joinPath(dir, 'SKILL.md'),
+      '---\nname: locked-skill\ndescription: One file is unreadable\n---\n\nBody.',
+    );
+    await writeFile(joinPath(dir, 'assets', 'locked.txt'), 'secret');
+    // Not missing but unreadable: reading it fails with EACCES, which is not a not-found
+    await chmod(joinPath(dir, 'assets', 'locked.txt'), 0o000);
+
+    @App({ id: 'desk', name: 'Desk', skills: [ReviewPrSkill, await skillDir(dir)] })
+    class DeskApp {}
+    const server = await createTestFetchServer({ info: { name: 'locked-skill', version: '1.0.0' }, apps: [DeskApp] });
+    const session = await openSession(server);
+
+    const reply = await session.client.request('skills/list', {});
+    const skills = reply.result?.['skills'] as Entry[] | undefined;
+
+    expect(reply.error).toBeUndefined();
+    expect(skills?.find((skill) => skill.name === 'locked-skill')).toMatchObject({
+      uri: 'skill://locked-skill/SKILL.md',
+      frontmatter: { name: 'locked-skill', description: 'One file is unreadable' },
+      resources: 'dynamic',
+    });
+    expect(skills?.find((skill) => skill.name === 'review-pr')?.resources).toEqual([
+      expect.objectContaining({ uri: 'skill://review-pr/SKILL.md' }),
+    ]);
+    await chmod(joinPath(dir, 'assets', 'locked.txt'), 0o600);
+    await session.close();
+    await scopeOf(server).dispose();
   });
 });

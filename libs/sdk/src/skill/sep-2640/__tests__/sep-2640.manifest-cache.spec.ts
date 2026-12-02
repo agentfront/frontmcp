@@ -24,12 +24,15 @@ jest.mock('@frontmcp/utils', () => {
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const utils = require('@frontmcp/utils') as { readFileBuffer: jest.Mock; readdir: jest.Mock };
 
+let skillDirPath = '';
+
 async function writeDeploySkill(): Promise<string> {
   const dir = joinPath(await mkdtemp(joinPath(tmpdir(), 'manifest-cache-')), 'deploy-app');
   await mkdir(joinPath(dir, 'references'), { recursive: true });
   await writeFile(joinPath(dir, 'SKILL.md'), '---\nname: deploy-app\ndescription: Deploy the app\n---\n\nDeploy it.');
   await writeFile(joinPath(dir, 'references', 'rollback.md'), '# Rollback');
   await writeFile(joinPath(dir, 'LICENSE'), 'MIT');
+  skillDirPath = dir;
   return dir;
 }
 
@@ -64,6 +67,22 @@ describe('the skills/list manifest cache', () => {
 
     expect(fileReads()).toBe(readsBefore);
     expect(second).toEqual(first);
+  });
+
+  it('reads the files again once one changes or one is added, and lists their new digests', async () => {
+    type Entry = { uri: string; resources: Array<{ uri: string; size: number }> };
+    await listed();
+    await writeFile(joinPath(skillDirPath, 'LICENSE'), 'MIT License, changed');
+    await writeFile(joinPath(skillDirPath, 'references', 'added.md'), '# Added');
+
+    const [entry] = (await listed()) as Entry[];
+
+    expect(entry.resources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ uri: 'skill://deploy-app/LICENSE', size: 'MIT License, changed'.length }),
+        expect.objectContaining({ uri: 'skill://deploy-app/references/added.md' }),
+      ]),
+    );
   });
 
   it('reads the files again once the skill is reloaded', async () => {

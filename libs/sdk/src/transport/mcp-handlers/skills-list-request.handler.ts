@@ -86,7 +86,8 @@ export function skillSummaryOf(registry: SkillRegistryInterface, metadata: Skill
 
 /**
  * The SEP-2640 fields of a listed skill, built for this caller, or undefined when no `skill://` URI
- * serves it. A skill whose entry fails to build is listed with its other fields, and logged.
+ * serves it. A skill whose files can't be read is logged and listed with its URI, the frontmatter its metadata
+ * gives and `"dynamic"` files, so the rest of the page stays valid for SEP-2640 clients.
  */
 async function sep2640EntryOf(
   scope: ScopeEntry,
@@ -94,18 +95,18 @@ async function sep2640EntryOf(
   metadata: SkillMetadata,
   authInfo: unknown,
 ): Promise<SkillsExtensionEntry | undefined> {
+  // Loaded with the first listing, so a server that lists no skills never loads the SEP-2640 entry code
+  const sep2640 = await import('../../skill/sep-2640/sep-2640.skill-entry.js');
+  const skill = resolve(metadata.id ?? metadata.name);
   try {
-    // Loaded with the first listing, so a server that lists no skills never loads the SEP-2640 entry code
-    const { providerSkillEntry, registeredSkillEntry } = await import('../../skill/sep-2640/sep-2640.skill-entry.js');
-    const skill = resolve(metadata.id ?? metadata.name);
     return skill
-      ? await registeredSkillEntry(scope, skill, authInfo)
-      : await providerSkillEntry(scope, metadata.name, authInfo);
+      ? await sep2640.registeredSkillEntry(scope, skill, authInfo)
+      : await sep2640.providerSkillEntry(scope, metadata.name, authInfo);
   } catch (error) {
-    scope.logger.warn(`skills/list: no SEP-2640 entry for skill "${metadata.name}"`, {
+    scope.logger.warn(`skills/list: listing skill "${metadata.name}" without its files`, {
       error: error instanceof Error ? error.message : String(error),
     });
-    return undefined;
+    return sep2640.degradedSkillEntry(skill, metadata);
   }
 }
 

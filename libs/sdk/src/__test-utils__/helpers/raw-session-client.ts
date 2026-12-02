@@ -32,8 +32,16 @@ export class RawSessionClient {
 
   request(method: string, params?: Record<string, unknown>): Promise<RawJsonRpcReply> {
     const id = this.nextId++;
-    const reply = new Promise<RawJsonRpcReply>((resolve) => this.waiting.set(id, resolve));
-    void this.transport.send({ jsonrpc: '2.0', id, method, ...(params && { params }) } as JSONRPCMessage);
+    const reply = new Promise<RawJsonRpcReply>((resolve, reject) => {
+      this.waiting.set(id, resolve);
+      // A request the transport fails to send has no reply to wait for
+      this.transport
+        .send({ jsonrpc: '2.0', id, method, ...(params && { params }) } as JSONRPCMessage)
+        .catch((error) => {
+          this.waiting.delete(id);
+          reject(error);
+        });
+    });
     return reply;
   }
 }

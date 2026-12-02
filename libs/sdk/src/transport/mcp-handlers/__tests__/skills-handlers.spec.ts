@@ -897,10 +897,12 @@ describe('Skills MCP Handlers', () => {
         createContext() as any,
       );
 
-      expect(result.skills).toEqual([
+      // The fields skills/list has always had; the SEP-2640 ones sit beside them
+      expect(result.skills).toMatchObject([
         { id: 'invoices', name: 'Invoices', description: 'Look up invoices.', bundleVersion: '2.1.0' },
         { id: 'local', name: 'local', description: 'A local skill.' },
       ]);
+      expect(result.skills[1]).not.toHaveProperty('bundleVersion');
     });
 
     it("searches once they have loaded, with each bundle skill's bundleVersion", async () => {

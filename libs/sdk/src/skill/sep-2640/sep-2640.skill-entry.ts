@@ -75,7 +75,8 @@ function bytesOf(result: SkillFileReadResult): Uint8Array {
 }
 
 /** Paths of the files below `dir`, relative to it and `/`-separated; none when it does not exist. */
-async function filesBelow(dir: string): Promise<string[]> {
+async function filesBelow(dir: string, watched: Map<string, string>): Promise<string[]> {
+  watched.set(dir, await stampOf(dir));
   let names: string[];
   try {
     names = await readdir(dir);
@@ -89,12 +90,31 @@ async function filesBelow(dir: string): Promise<string[]> {
     const info = await lstat(path);
     // A linked file is served when it stays inside the skill; a linked directory is not followed.
     if (info.isDirectory()) {
-      for (const child of await filesBelow(path)) files.push(`${name}/${child}`);
+      for (const child of await filesBelow(path, watched)) files.push(`${name}/${child}`);
     } else if (info.isFile() || (info.isSymbolicLink() && (await isLinkedFile(path)))) {
+      watched.set(path, await stampOf(path));
       files.push(name);
     }
   }
   return files;
+}
+
+/** What a file or directory looks like now: its modification time and size, or that it is missing. */
+async function stampOf(path: string): Promise<string> {
+  try {
+    const info = await stat(path);
+    return `${info.mtimeMs}:${info.size}`;
+  } catch {
+    return 'missing';
+  }
+}
+
+/** Whether any of the files and directories a file list was read from changed since it was read. */
+async function changedSince(watched: ReadonlyMap<string, string>): Promise<boolean> {
+  for (const [path, stamp] of watched) {
+    if ((await stampOf(path)) !== stamp) return true;
+  }
+  return false;
 }
 
 async function isLinkedFile(path: string): Promise<boolean> {
@@ -125,17 +145,22 @@ function resourceDirectoryOf(instance: SkillInstance, kind: (typeof RESOURCE_DIR
 /**
  * The paths, relative to the skill directory, of every file a skill serves besides its `SKILL.md`: its
  * resource directories, a skill directory's other files, and the references and examples its content carries.
+ * Each directory and file read from disk is recorded in `watched` with its stamp.
  */
-export async function listSkillFilePaths(instance: SkillInstance, content: SkillContent): Promise<string[]> {
+export async function listSkillFilePaths(
+  instance: SkillInstance,
+  content: SkillContent,
+  watched = new Map<string, string>(),
+): Promise<string[]> {
   const paths = new Set<string>();
   for (const kind of RESOURCE_DIRECTORIES) {
     const dir = resourceDirectoryOf(instance, kind);
     if (!dir) continue;
-    for (const file of await filesBelow(dir)) paths.add(`${kind}/${file}`);
+    for (const file of await filesBelow(dir, watched)) paths.add(`${kind}/${file}`);
   }
   const publishedDir = instance.getPublishedDir();
   if (publishedDir) {
-    for (const file of await filesBelow(publishedDir)) {
+    for (const file of await filesBelow(publishedDir, watched)) {
       const top = file.split('/')[0];
       if (file.toLowerCase() === 'skill.md' || (RESOURCE_DIRECTORIES as readonly string[]).includes(top)) continue;
       paths.add(file);
@@ -166,18 +191,28 @@ interface ServedSkill {
   files: ServedSkillFile[];
 }
 
-/** The files besides `SKILL.md` each skill serves, kept while its content (its registration or load) is the same. */
-const otherFilesCache = new WeakMap<SkillEntry, { version: unknown; files: Promise<ServedSkillFile[]> }>();
+/**
+ * The files besides `SKILL.md` each skill serves, kept while its content (its registration or load) is the same and
+ * none of the files and directories they were read from changed.
+ */
+const otherFilesCache = new WeakMap<
+  SkillEntry,
+  { version: unknown; files: Promise<ServedSkillFile[]>; watched: ReadonlyMap<string, string> }
+>();
 
 function servedFile(path: string, uri: string, mimeType: string, bytes: Uint8Array): ServedSkillFile {
   return { path, uri, mimeType, digest: `sha256:${sha256Hex(bytes)}`, size: bytes.byteLength };
 }
 
 /** Each file besides `SKILL.md` a registered skill serves, as `resources/read` serves it; one not served is left out. */
-async function readOtherFiles(skill: SkillEntry, content: SkillContent): Promise<ServedSkillFile[]> {
+async function readOtherFiles(
+  skill: SkillEntry,
+  content: SkillContent,
+  watched: Map<string, string>,
+): Promise<ServedSkillFile[]> {
   const instance = skill as SkillInstance;
   const files: ServedSkillFile[] = [];
-  for (const path of await listSkillFilePaths(instance, content)) {
+  for (const path of await listSkillFilePaths(instance, content, watched)) {
     let result: SkillFileReadResult;
     try {
       // The reader takes a URI path, so a name like `100%.txt` is encoded first
@@ -193,15 +228,20 @@ async function readOtherFiles(skill: SkillEntry, content: SkillContent): Promise
 
 /**
  * The files besides `SKILL.md` of a registered skill, read once per version of its content: a new registration (a
- * bundle swap re-registers) or a reload of the skill gives a new version, and only then are its files read again.
+ * bundle swap re-registers), a reload of the skill, or a change to a file or directory they were read from gives a
+ * new version, and only then are its files read again. A check stats what was read, and reads nothing.
  * The list is built from the version it is kept under, the content `resources/read` serves the files from.
  */
 async function otherFilesOf(skill: SkillEntry): Promise<ServedSkillFile[]> {
   const version = await skill.load();
   const cached = otherFilesCache.get(skill);
-  if (cached?.version === version) return cached.files;
-  const files = readOtherFiles(skill, version);
-  otherFilesCache.set(skill, { version, files });
+  if (cached?.version === version) {
+    const files = await cached.files;
+    if (!(await changedSince(cached.watched))) return files;
+  }
+  const watched = new Map<string, string>();
+  const files = readOtherFiles(skill, version, watched);
+  otherFilesCache.set(skill, { version, files, watched });
   files.catch(() => {
     if (otherFilesCache.get(skill)?.files === files) otherFilesCache.delete(skill);
   });
@@ -251,6 +291,22 @@ export async function registeredSkillEntry(
 ): Promise<SkillsExtensionEntry | undefined> {
   const loaded = await scope.skills?.loadSkill(skill.metadata.id ?? skill.name);
   return loaded ? buildRegisteredSkillEntry(scope, skill, loaded.skill, authInfo) : undefined;
+}
+
+/**
+ * The entry of a listed skill whose files could not be read: its `SKILL.md` URI, the frontmatter its metadata gives,
+ * and `"dynamic"` files, which a host reads without a manifest to check them against.
+ */
+export function degradedSkillEntry(
+  skill: SkillEntry | undefined,
+  metadata: { name: string; description?: string },
+): SkillsExtensionEntry {
+  const segments = skill?.getSkillPathSegments() ?? [metadata.name];
+  return {
+    uri: buildSkillUri(segments, 'SKILL.md'),
+    frontmatter: { name: segments[segments.length - 1], description: metadata.description ?? '' },
+    resources: 'dynamic',
+  };
 }
 
 /**
