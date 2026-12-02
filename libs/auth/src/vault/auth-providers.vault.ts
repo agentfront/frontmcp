@@ -8,6 +8,7 @@ import {
   hkdfSha256,
   MAX_TTL_SECONDS,
   randomBytes,
+  randomUUID,
   sha256Hex,
   type NamespacedStorage,
   type StorageAdapter,
@@ -31,6 +32,8 @@ import { extractCredentialExpiry } from './credential-helpers';
 export const UNIDENTIFIED_SESSION_PREFIX = 'unidentified:';
 
 const DEFAULT_CREDENTIAL_TTL_MS = 3_600_000;
+/** How long the mark of a lifecycle change is kept: longer than any credential load runs. */
+const CHANGE_MARK_TTL_SECONDS = 3_600;
 const ENCRYPTION_KEY_INFO = new TextEncoder().encode('frontmcp-auth-providers-vault-v1');
 
 /**
@@ -76,12 +79,14 @@ function encryptionKeyFrom(pepper: string | undefined): Uint8Array {
  */
 export class AuthProvidersVault {
   private readonly credentials: EncryptedTypedStorage<StoredCredential>;
+  private readonly storage: StorageAdapter | NamespacedStorage;
   private readonly namespace: string;
   private readonly defaultCacheTtl: number;
   private readonly logger?: AuthLogger;
   private readonly onChange?: CredentialChangeListener;
 
   constructor(storage: StorageAdapter | NamespacedStorage, options: AuthProvidersVaultStorageOptions = {}) {
+    this.storage = storage;
     this.credentials = new EncryptedTypedStorage<StoredCredential>(storage, {
       keys: [{ kid: 'authproviders-v1', key: encryptionKeyFrom(options.pepper) }],
     });
@@ -140,6 +145,7 @@ export class AuthProvidersVault {
     change: { type: 'set' | 'rotated'; caller: CredentialChangeCaller; cacheTtl?: number },
   ): Promise<void> {
     const key = this.credentialKey(sessionId, providerId, scope, userId);
+    await this.markChange(this.buildVaultKey(sessionId, scope, userId));
     await this.write(key, this.appCredentialOf(providerId, credential), change.cacheTtl);
     await this.reportChange(change.type, [providerId], change.caller);
   }
@@ -154,6 +160,7 @@ export class AuthProvidersVault {
     userId: UserStoreOwner | undefined,
     caller: CredentialChangeCaller,
   ): Promise<void> {
+    await this.markChange(this.buildVaultKey(sessionId, scope, userId));
     await this.credentials.delete(this.credentialKey(sessionId, providerId, scope, userId));
     await this.reportChange('revoked', [providerId], caller);
   }
@@ -171,6 +178,7 @@ export class AuthProvidersVault {
   ): Promise<string[]> {
     const vaultKeys = [this.buildVaultKey(sessionId, 'session')];
     if (userId) vaultKeys.push(this.buildVaultKey(sessionId, 'user', userId));
+    await Promise.all(vaultKeys.map((vaultKey) => this.markChange(vaultKey)));
     const deleted = await Promise.all(vaultKeys.map((vaultKey) => this.deleteEvery(vaultKey)));
     const providers = [...new Set(deleted.flat())];
     await this.reportChange('revoked', providers, caller);
@@ -184,9 +192,20 @@ export class AuthProvidersVault {
    * @returns The providers whose credential was deleted
    */
   async deleteUser(principal: CredentialPrincipal): Promise<string[]> {
-    const providers = await this.deleteEvery(this.buildVaultKey('', 'user', credentialUserOwner(principal)));
+    const vaultKey = this.buildVaultKey('', 'user', credentialUserOwner(principal));
+    await this.markChange(vaultKey);
+    const providers = await this.deleteEvery(vaultKey);
     await this.reportChange('user-deleted', providers, { user: principal });
     return providers;
+  }
+
+  /**
+   * The mark the last lifecycle change left on a caller's `user` or `session` credentials, or null: a credential loaded
+   * while the mark changed is older than the change, and is not kept.
+   */
+  async changeMark(sessionId: string, scope: CredentialScope, userId?: UserStoreOwner): Promise<string | null> {
+    if (scope === 'global' || (scope === 'user' && !userId)) return null;
+    return this.storage.get(this.changeMarkKey(this.buildVaultKey(sessionId, scope, userId)));
   }
 
   /**
@@ -363,6 +382,15 @@ export class AuthProvidersVault {
     } catch {
       return [];
     }
+  }
+
+  private async markChange(vaultKey: string): Promise<void> {
+    await this.storage.set(this.changeMarkKey(vaultKey), randomUUID(), { ttlSeconds: CHANGE_MARK_TTL_SECONDS });
+  }
+
+  /** Beside a caller's credentials, and outside the `<vault key>:*` pattern they are listed by. */
+  private changeMarkKey(vaultKey: string): string {
+    return `${vaultKey}#changed`;
   }
 
   /** Delete every credential under a vault key, and return their providers. */

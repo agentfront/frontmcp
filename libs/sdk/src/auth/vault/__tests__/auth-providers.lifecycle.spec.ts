@@ -365,3 +365,43 @@ describe('a server without authProvidersVault', () => {
     }
   });
 });
+
+describe('a credential load that a rotation overtakes', () => {
+  it('keeps the rotated credential, not the one the load returns afterwards', async () => {
+    let releaseLoad: () => void = () => undefined;
+    let loadStarted: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => (loadStarted = resolve));
+    const slow: CredentialProviderConfig = {
+      name: 'slow',
+      scope: 'user',
+      loading: 'lazy',
+      factory: async () => {
+        loadStarted();
+        await new Promise<void>((resolve) => (releaseLoad = resolve));
+        return apiKey('loaded-before-rotation');
+      },
+    };
+    const racing = await FrontMcpInstance.createDirect({
+      info: { name: 'vault-lifecycle-race', version: '1.0.0' },
+      apps: [DeskApp],
+      logging: { level: LogLevel.Off },
+      authProvidersVault: {
+        providers: [slow],
+        storage: { adapter: new MemoryStorageAdapter({ enableSweeper: false }) },
+      },
+    } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
+    try {
+      const read = call(racing, 'key_of', { provider: 'slow' });
+      await started;
+      await call(racing, 'rotate', { provider: 'slow', key: 'rotated' });
+      releaseLoad();
+
+      expect({ read: (await read)['key'], next: await keyOf(racing, 'slow') }).toEqual({
+        read: 'rotated',
+        next: 'rotated',
+      });
+    } finally {
+      await racing.dispose();
+    }
+  });
+});

@@ -16,6 +16,7 @@ import type { AuthProvidersRegistry, NormalizedProviderConfig } from './auth-pro
 import type {
   CredentialChangeCaller,
   CredentialFactoryContext,
+  CredentialScope,
   GetCredentialOptions,
   ResolvedCredential,
 } from './auth-providers.types';
@@ -70,16 +71,14 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     }
 
     // 4. Load via factory
+    const mark = await this.changeMarkOf(config);
     const loaded = await this.loader.load(config, this.context);
     if (!loaded) {
       return null;
     }
 
     // 5. Store in vault and cache
-    await this.storeInVault(providerName, loaded, config);
-    this.cache.set(providerName, loaded, config.cacheTtl);
-
-    return loaded as ResolvedCredential<T>;
+    return this.keepLoaded(providerName, config, loaded as ResolvedCredential<T>, mark);
   }
 
   async getMany(
@@ -145,6 +144,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     const existingCredential = existing?.credential;
 
     try {
+      const mark = await this.changeMarkOf(config);
       const refreshed = await this.loader.refresh(config, {
         ...this.context,
         existingCredential: existingCredential as Credential,
@@ -155,10 +155,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
       }
 
       // Update vault and cache
-      await this.storeInVault(providerName, refreshed, config);
-      this.cache.set(providerName, refreshed, config.cacheTtl);
-
-      return refreshed;
+      return await this.keepLoaded(providerName, config, refreshed, mark);
     } catch (error) {
       this.logger?.warn(`Failed to refresh credential "${providerName}":`, error);
       return null;
@@ -292,6 +289,31 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
       );
     }
     return config;
+  }
+
+  /**
+   * Keep a credential a load returned, unless the caller's credentials changed while it loaded (`set()`, `rotate()`,
+   * `revoke()`, here or on another instance): then what the vault keeps now is answered, and the load is dropped.
+   */
+  private async keepLoaded<T extends Credential>(
+    providerName: string,
+    config: NormalizedProviderConfig<T>,
+    loaded: ResolvedCredential<T>,
+    mark: string | null,
+  ): Promise<ResolvedCredential<T> | null> {
+    if ((await this.changeMarkOf(config)) !== mark) {
+      const current = await this.loadFromVault<T>(providerName, config);
+      if (!current || !this.isValid(current)) return null;
+      this.cache.set(providerName, current, config.cacheTtl);
+      return current;
+    }
+    await this.storeInVault(providerName, loaded, config);
+    this.cache.set(providerName, loaded, config.cacheTtl);
+    return loaded;
+  }
+
+  private changeMarkOf(config: { scope: CredentialScope }): Promise<string | null> {
+    return this.vault.changeMark(this.context.sessionId, config.scope, this.userId).catch(() => null);
   }
 
   /**
