@@ -107,6 +107,10 @@ export default function skillsListRequestHandler({
       const params = request.params ?? {};
       const { offset, limit, tags, sortBy, sortOrder, includeHidden, cursor } = params;
       logger.verbose(`skills/list: offset=${offset}, limit=${limit}, cursor=${cursor}`);
+      if ([offset, limit, tags, sortBy, sortOrder, includeHidden].some((param) => param !== undefined)) {
+        const { warnSkillsDeprecation } = await import('../../skill/sep-2640/sep-2640.deprecations.js');
+        warnSkillsDeprecation(scope.logger, 'skillsListParams');
+      }
 
       const skillRegistry = scope.skills;
       if (!skillRegistry) {
