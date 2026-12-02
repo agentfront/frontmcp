@@ -1,5 +1,6 @@
 import {
   buildCredentialResumeUrl,
+  connectAccountOf,
   credentialSchema,
   credentialUserOwner,
   isAnonymousSubject,
@@ -77,7 +78,7 @@ export class AuthProvidersConnect {
       kind: LINK_KIND,
       provider: providerName,
       user: principalOf(user.sub, ctx),
-      account: accountOf(user),
+      account: connectAccountOf(user),
       jti: randomUUID(),
       exp: Date.now() + CONNECT_LINK_TTL_MS,
     };
@@ -195,12 +196,6 @@ export class AuthProvidersConnect {
 
 const USED_MESSAGE = 'This connect link was already used. Run the tool again to get a new one.';
 const EXPIRED_MESSAGE = 'This connect link expired. Run the tool again to get a new one.';
-
-/** Who a connect page names: the user's email, else name, else subject; never a token or a secret. */
-function accountOf(user: { sub: string; email?: unknown; name?: unknown }): string {
-  if (typeof user.email === 'string' && user.email !== '') return user.email;
-  return typeof user.name === 'string' && user.name !== '' ? user.name : user.sub;
-}
 
 /** A signed-in caller as their credentials are kept: their subject, with their token's issuer and their tenant. */
 export function principalOf(sub: string, ctx: FrontMcpContext): CredentialPrincipal {

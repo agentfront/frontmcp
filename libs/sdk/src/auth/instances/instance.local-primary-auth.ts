@@ -860,6 +860,16 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
   }
 
+  /** Whether {@link claimOnce} claimed `key` and it has not expired; true when that cannot be read. */
+  async isClaimed(key: string): Promise<boolean> {
+    try {
+      return (await (await this.getTicketReplayStorage()).get(key)) !== null;
+    } catch (error) {
+      this.logger.warn(`Replay guard unavailable: ${String(error)}`);
+      return true;
+    }
+  }
+
   private getTicketReplayStorage(): Promise<StorageAdapter> {
     if (!this.ticketReplayStorage) {
       if (this.storageAdapter) {

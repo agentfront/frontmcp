@@ -116,6 +116,8 @@ export type { CreateSessionCredentialVaultOptions } from './session-credential-v
 // Credential resume-link signing (framework-signed mid-session connect URL)
 export {
   signCredentialResumeToken,
+  connectAccountOf,
+  CREDENTIAL_RESUME_KIND,
   verifyCredentialResumeToken,
   resumeOwnerOf,
   buildCredentialResumeUrl,

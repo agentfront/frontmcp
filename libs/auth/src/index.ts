@@ -248,6 +248,8 @@ export {
   createSessionCredentialVault,
   // Credential resume-link signing
   signCredentialResumeToken,
+  connectAccountOf,
+  CREDENTIAL_RESUME_KIND,
   verifyCredentialResumeToken,
   resumeOwnerOf,
   buildCredentialResumeUrl,

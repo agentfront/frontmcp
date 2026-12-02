@@ -9,8 +9,12 @@
  *   - buildCredentialResumeUrl produces a /oauth/connect URL with the token
  */
 
+import { signData } from '@frontmcp/utils';
+
 import {
   buildCredentialResumeUrl,
+  connectAccountOf,
+  CREDENTIAL_RESUME_KIND,
   signCredentialResumeToken,
   verifyCredentialResumeToken,
 } from '../credential-resume-link';
@@ -83,5 +87,37 @@ describe('credential resume-link', () => {
     const token = signCredentialResumeToken({ sub: 'user-1', key: 'acme' }, SECRET);
     const url = buildCredentialResumeUrl('https://host/mcp/', token);
     expect(url.startsWith('https://host/mcp/oauth/connect?token=')).toBe(true);
+  });
+
+  it('carries its kind, an id of its own and the account it names', () => {
+    const first = verifyCredentialResumeToken(
+      signCredentialResumeToken({ sub: 'user-1', key: 'acme', account: 'nour@example.com' }, SECRET),
+      SECRET,
+    );
+    const second = verifyCredentialResumeToken(
+      signCredentialResumeToken({ sub: 'user-1', key: 'acme' }, SECRET),
+      SECRET,
+    );
+
+    expect(first).toMatchObject({ kind: CREDENTIAL_RESUME_KIND, account: 'nour@example.com', jti: expect.any(String) });
+    expect(second?.jti).not.toBe(first?.jti);
+  });
+
+  it('refuses a payload of another kind signed with the same secret', () => {
+    const signed = (data: object) => Buffer.from(signData(data, { secret: SECRET }), 'utf8').toString('base64url');
+    const exp = Date.now() + 60_000;
+
+    expect(verifyCredentialResumeToken(signed({ sub: 'user-1', key: 'acme', exp }), SECRET)).toBeNull();
+    expect(
+      verifyCredentialResumeToken(signed({ kind: 'other', sub: 'user-1', key: 'acme', jti: 'j', exp }), SECRET),
+    ).toBeNull();
+  });
+
+  it('names an account by email, else name, else subject', () => {
+    expect([
+      connectAccountOf({ sub: 'u1', email: 'nour@example.com', name: 'Nour' }),
+      connectAccountOf({ sub: 'u1', name: 'Nour' }),
+      connectAccountOf({ sub: 'u1' }),
+    ]).toEqual(['nour@example.com', 'Nour', 'u1']);
   });
 });
