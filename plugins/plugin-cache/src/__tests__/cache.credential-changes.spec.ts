@@ -5,6 +5,7 @@
 import type { CredentialChangeEvent, FrontMcpLogger } from '@frontmcp/sdk';
 
 import { CredentialChangeInvalidation } from '../cache.credential-changes';
+import { identitiesOfUser } from '../cache.keys';
 import type { CacheStoreInterface } from '../cache.types';
 
 const revokedForAlice: CredentialChangeEvent = {
@@ -73,5 +74,18 @@ describe('CredentialChangeInvalidation', () => {
 
     expect({ afterRetry, renewals: renewGenerations.mock.calls.length }).toEqual({ afterRetry: true, renewals: 2 });
     expect(await invalidation.allows('client:alice')).toBe(true);
+  });
+});
+
+describe('identitiesOfUser', () => {
+  it('names a user of an additional issuer by that issuer, given as issuer or as principalIssuer', () => {
+    const additional = 'https://b.example.com';
+
+    expect(identitiesOfUser({ sub: 'alice', principalIssuer: additional })).toEqual(
+      identitiesOfUser({ sub: 'alice', issuer: additional }),
+    );
+    expect(identitiesOfUser({ sub: 'alice', principalIssuer: additional })).not.toEqual(
+      identitiesOfUser({ sub: 'alice' }),
+    );
   });
 });

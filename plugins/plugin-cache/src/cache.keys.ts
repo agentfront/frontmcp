@@ -182,10 +182,16 @@ function callGenerationKey(tool: string, input: unknown, scope = ''): string {
  * The identities the entries of a signed-in user can be kept under: as their subject, and as the client id a verified
  * token names them by, each with the issuer and tenant of their token.
  */
-export function identitiesOfUser(user: { sub: string; issuer?: string; tenantId?: string }): string[] {
+export function identitiesOfUser(user: {
+  sub: string;
+  issuer?: string;
+  tenantId?: string;
+  principalIssuer?: string;
+}): string[] {
+  const issuer = user.issuer ?? user.principalIssuer;
   return [
-    subjectIdentity('user', user.sub, user.issuer, user.tenantId),
-    subjectIdentity('client', user.sub, user.issuer, user.tenantId),
+    subjectIdentity('user', user.sub, issuer, user.tenantId),
+    subjectIdentity('client', user.sub, issuer, user.tenantId),
   ];
 }
 
