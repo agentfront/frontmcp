@@ -77,9 +77,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // refusal of a Redis or SQLite storage (#1631)
   // Then +385 and +385: on a server with authProvidersVault, the CredentialChanges a plugin listens to, loaded with
   // import() then, and the lifecycle methods of this.authProviders on a server without it (#1631)
+  // Then +53 and +53: the storedTtl option of a provider (#1631)
   // Then +89 and +89: the browser's check of authProvidersVault.storage skips a vault that is off (#1631)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_371_890 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_379_078 },
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_371_943 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_379_131 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
