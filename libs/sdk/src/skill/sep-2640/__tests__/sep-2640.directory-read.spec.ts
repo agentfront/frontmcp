@@ -4,9 +4,9 @@
  */
 import 'reflect-metadata';
 
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+
+import { joinPath, mkdir, mkdtemp, writeFile } from '@frontmcp/utils';
 
 import {
   createTestFetchServer,
@@ -31,14 +31,14 @@ class SecretHelperSkill {}
 
 /** A skill directory with nested folders. */
 async function writeDeploySkill(): Promise<string> {
-  const dir = join(await mkdtemp(join(tmpdir(), 'directory-read-')), 'deploy-app');
-  await mkdir(join(dir, 'references', 'cloud'), { recursive: true });
-  await mkdir(join(dir, 'scripts'), { recursive: true });
-  await writeFile(join(dir, 'SKILL.md'), '---\nname: deploy-app\ndescription: Deploy the app\n---\n\nDeploy it.');
-  await writeFile(join(dir, 'references', 'rollback.md'), '# Rollback');
-  await writeFile(join(dir, 'references', 'cloud', 'aws.md'), '# AWS');
-  await writeFile(join(dir, 'scripts', 'deploy.sh'), 'echo deploy');
-  await writeFile(join(dir, 'LICENSE'), 'MIT License');
+  const dir = joinPath(await mkdtemp(joinPath(tmpdir(), 'directory-read-')), 'deploy-app');
+  await mkdir(joinPath(dir, 'references', 'cloud'), { recursive: true });
+  await mkdir(joinPath(dir, 'scripts'), { recursive: true });
+  await writeFile(joinPath(dir, 'SKILL.md'), '---\nname: deploy-app\ndescription: Deploy the app\n---\n\nDeploy it.');
+  await writeFile(joinPath(dir, 'references', 'rollback.md'), '# Rollback');
+  await writeFile(joinPath(dir, 'references', 'cloud', 'aws.md'), '# AWS');
+  await writeFile(joinPath(dir, 'scripts', 'deploy.sh'), 'echo deploy');
+  await writeFile(joinPath(dir, 'LICENSE'), 'MIT License');
   return dir;
 }
 
@@ -153,6 +153,40 @@ describe('resources/directory/read with skillsConfig.mcpResources: false', () =>
     const reply = await client.request('resources/directory/read', { uri: 'skill://deploy-app' });
 
     expect(reply.error?.code).toBe(-32601);
+    await inMemory.close();
+    await scopeOf(server).dispose();
+  });
+});
+
+describe('resources/directory/read paging', () => {
+  it('pages a directory of 101 children by 100, with a nextCursor to the last one', async () => {
+    const dir = joinPath(await mkdtemp(joinPath(tmpdir(), 'directory-paging-')), 'many-files');
+    await mkdir(joinPath(dir, 'assets'), { recursive: true });
+    await writeFile(joinPath(dir, 'SKILL.md'), '---\nname: many-files\ndescription: Many files\n---\n\nBody.');
+    const names = Array.from({ length: 101 }, (_, index) => `file-${String(index).padStart(3, '0')}.txt`);
+    for (const name of names) await writeFile(joinPath(dir, 'assets', name), name);
+    @App({ id: 'desk', name: 'Desk', skills: [await skillDir(dir)] })
+    class DeskApp {}
+    const server = await createTestFetchServer({
+      info: { name: 'directory-paging', version: '1.0.0' },
+      apps: [DeskApp],
+    });
+    const inMemory = await createInMemoryServer(scopeOf(server));
+    const client = new RawSessionClient(inMemory.clientTransport);
+    await client.initialize();
+
+    const first = await client.request('resources/directory/read', { uri: 'skill://many-files/assets' });
+    const second = await client.request('resources/directory/read', {
+      uri: 'skill://many-files/assets',
+      cursor: first.result?.['nextCursor'],
+    });
+    const namesOf = (reply: typeof first) =>
+      (reply.result?.['resources'] as Array<{ name: string }>).map((c) => c.name);
+
+    expect(namesOf(first)).toEqual(names.slice(0, 100));
+    expect(first.result?.['nextCursor']).toEqual(expect.any(String));
+    expect(namesOf(second)).toEqual([names[100]]);
+    expect(second.result).not.toHaveProperty('nextCursor');
     await inMemory.close();
     await scopeOf(server).dispose();
   });
