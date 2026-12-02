@@ -36,7 +36,7 @@ async function emptyRegistry(): Promise<SkillRegistry> {
 }
 
 function scopeOf(registry: SkillRegistry): ScopeEntry {
-  return { skills: registry } as unknown as ScopeEntry;
+  return { skills: registry, logger: { warn: jest.fn() } } as unknown as ScopeEntry;
 }
 
 interface TestProvider {

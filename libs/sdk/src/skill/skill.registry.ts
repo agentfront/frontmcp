@@ -332,6 +332,10 @@ export interface SkillRegistryInterface {
    * {@link listSkills}, {@link count}, and {@link getSkills}. They participate
    * in `notifications/skills/list_changed` broadcasts.
    *
+   * A skill whose name breaks the Agent Skills rules keeps it in the registry, but its `skill://` URIs
+   * use a name derived from its id (`Pet catalog`, id `pet_catalog`, at `skill://pet-catalog/SKILL.md`),
+   * suffixed when another skill has it. Its name-form and id-form URIs still read, as deprecated aliases.
+   *
    * A skill whose id is another skill's `skill://` path (or whose path is another skill's id) is
    * refused, since `skill://<id>/SKILL.md` would serve one for the other. `opts.supersedes` names
    * the dynamically-registered skills that the caller replaces or removes as part of the same change,
@@ -1537,6 +1541,8 @@ export default class SkillRegistry
     }
 
     const id = content.id;
+    // The SEP-2640 name rules, loaded with the first skill registered at runtime
+    const naming = await import('./sep-2640/sep-2640.skill-name.js');
 
     // Synthesize a SkillValueRecord from the SkillContent
     const metadata: SkillMetadata = {
@@ -1593,6 +1599,9 @@ export default class SkillRegistry
     const leaving = new Set<SkillEntry>(
       this.dynamicRows.filter((r) => r.instance.name === id || superseded.has(r.instance.name)).map((r) => r.instance),
     );
+    if (!naming.isAgentSkillName(content.name)) {
+      metadata.skillPath = [naming.freeAgentSkillName(naming.agentSkillNameFrom(id), this.takenSkillNames(leaving))];
+    }
     for (const skills of this.namespacesServingThis()) {
       const collision = findIdPathCollision([...skills.filter((other) => !leaving.has(other)), instance]);
       if (collision) {
@@ -1676,8 +1685,22 @@ export default class SkillRegistry
     this.scope.logger.debug(
       `[SkillRegistry] Registered dynamic skill ${id}${opts?.source ? ` (source: ${opts.source})` : ''}`,
     );
+    if (metadata.skillPath) naming.warnPublishedUnderAnotherName(this.scope.logger, instance);
 
     return { id, unregister, removed };
+  }
+
+  /** The `skill://` paths and ids of the skills served with this registry's, but those leaving in this change. */
+  private takenSkillNames(leaving: ReadonlySet<SkillEntry>): Set<string> {
+    const taken = new Set<string>();
+    for (const skills of this.namespacesServingThis()) {
+      for (const skill of skills) {
+        if (leaving.has(skill)) continue;
+        taken.add(skill.getSkillPath());
+        if (skill.metadata.id) taken.add(skill.metadata.id);
+      }
+    }
+    return taken;
   }
 
   /**

@@ -14,6 +14,7 @@ import {
   findExternalProviderSkill,
   findSkillByPath,
   getSepVisibleSkills,
+  publishedSkillContent,
   renderSkillMd,
 } from '../sep-2640.resource-helpers';
 
@@ -88,6 +89,7 @@ export class Sep2640SkillMdResource extends ResourceContext<Params> {
     // AuthorityDeniedError, MCP code -32003). No-op when the skill has no
     // `authorities` or no engine is configured.
     await assertSkillReadable(this.scope, instance, authInfo, uri);
-    return loadResult.skill;
+    // A deprecated alias serves the SKILL.md it served before
+    return skillPath === instance.getSkillPath() ? publishedSkillContent(instance, loadResult.skill) : loadResult.skill;
   }
 }
