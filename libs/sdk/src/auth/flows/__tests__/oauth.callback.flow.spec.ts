@@ -8,13 +8,20 @@
  */
 import 'reflect-metadata';
 
-import { generatePkceChallenge, SessionCredentialVault, type LoginRenderContext } from '@frontmcp/auth';
+import {
+  CredentialsAccessorImpl,
+  generatePkceChallenge,
+  SessionCredentialVault,
+  type LoginRenderContext,
+} from '@frontmcp/auth';
 import { z } from '@frontmcp/lazy-zod';
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
 import { createMockHttpRequest, createMockScopeEntry, runFlowStages } from '../../../__test-utils__';
 import { bindSignin, signinCookie } from '../../../__test-utils__/helpers/oauth-flow.helpers';
 import { HttpHtmlSchema, httpInputSchema, HttpRedirectSchema, type FlowMetadata } from '../../../common';
+import { resolveRequestSub } from '../../credentials/credentials.providers';
+import { LocalPrimaryAuth } from '../../instances/instance.local-primary-auth';
 import OauthCallbackFlow from '../oauth.callback.flow';
 
 function createCallbackMetadata(): FlowMetadata<'oauth:callback'> {
@@ -407,16 +414,21 @@ describe('OAuth Callback Flow — custom authenticate() (Checkpoint 3a)', () => 
 
 describe('OAuth Callback Flow — the session credential vault at sign-in', () => {
   const SUBJECT = 'signed-in-user';
+  const ISSUER = 'https://mcp.example.com';
 
-  async function signIn(authenticateResult: Record<string, unknown>) {
+  async function signIn(authenticateResult: Record<string, unknown>, authOptions: Record<string, unknown> = {}) {
     const adapter = new MemoryStorageAdapter();
     await adapter.connect();
     const vault = new SessionCredentialVault({ storage: adapter, pepper: 'callback-vault-pepper-32-bytes-min' });
     const authenticate = jest.fn().mockResolvedValue(authenticateResult);
-    const scope = createMockScopeEntry({ auth: { mode: 'local', authenticate } as any });
+    const scope = createMockScopeEntry({ auth: { mode: 'local', authenticate, ...authOptions } as any });
     Object.assign(scope.auth, {
       credentialVault: vault,
       createAuthorizationCode: jest.fn(async () => 'minted-code'),
+      // The access token's claims and issuer, as LocalPrimaryAuth builds them
+      accessTokenClaims: LocalPrimaryAuth.prototype.accessTokenClaims,
+      reservedClaims: false,
+      issuerFor: () => ISSUER,
     });
     const run = async () => {
       const pendingAuthId = await seedPendingAuth(scope);
@@ -489,6 +501,30 @@ describe('OAuth Callback Flow — the session credential vault at sign-in', () =
     expect(await vault.getVaultId(SUBJECT)).not.toBe(connectedVaultId);
     expect(await vault.list(SUBJECT)).toEqual(['acme']);
     expect(await vault.get(SUBJECT, 'acme')).toEqual({ secret: 'sk-acme' });
+    await adapter.disconnect();
+  });
+
+  it('keeps the credentials of a sign-in with auth.tenant for the caller in that tenant', async () => {
+    const { vault, adapter, run } = await signIn(
+      { ok: true, sub: SUBJECT, claims: { org: 'acme' }, credentials: [{ key: 'crm', secret: 'sk-acme' }] },
+      { tenant: 'org' },
+    );
+
+    await run();
+
+    const credentialsOf = (tenant?: string) => {
+      const user = { iss: ISSUER, sub: SUBJECT };
+      const ctx = { authInfo: { user, extra: { user, ...(tenant !== undefined && { tenant }) } } } as never;
+      return new CredentialsAccessorImpl({
+        vault,
+        resolveSub: () => resolveRequestSub(ctx),
+        signingSecret: 's',
+        basePath: '/',
+      });
+    };
+    await expect(credentialsOf('acme').get('crm')).resolves.toEqual({ secret: 'sk-acme' });
+    await expect(credentialsOf('globex').get('crm')).resolves.toBeUndefined();
+    await expect(credentialsOf().get('crm')).resolves.toBeUndefined();
     await adapter.disconnect();
   });
 });

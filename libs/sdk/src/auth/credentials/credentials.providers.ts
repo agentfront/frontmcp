@@ -44,12 +44,15 @@ export function resolveRequestSub(ctx: FrontMcpContext): UserStoreOwner | undefi
   if (typeof sub !== 'string' || sub.length === 0 || sub.startsWith('anon:')) {
     return undefined;
   }
-  const tenant = tenantOf(ctx.authInfo);
-  if (tenant === undefined) return sub;
-  return qualifiedUser(
-    sub,
-    issuerTenantSubjectKey(resolveIssuer(ctx.authInfo as Partial<Record<string, unknown>>), tenant, sub),
-  );
+  return userStoreOwnerOf(sub, resolveIssuer(ctx.authInfo as Partial<Record<string, unknown>>), tenantOf(ctx.authInfo));
+}
+
+/**
+ * Who `this.credentials` and the secure store keep a signed-in caller's records for: with a tenant, the qualified user
+ * of its issuer, tenant and subject; without one, the subject alone.
+ */
+export function userStoreOwnerOf(sub: string, issuer: string, tenant: string | undefined): UserStoreOwner {
+  return tenant === undefined ? sub : qualifiedUser(sub, issuerTenantSubjectKey(issuer, tenant, sub));
 }
 
 /**

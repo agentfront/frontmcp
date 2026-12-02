@@ -18,6 +18,7 @@ import {
   escapeHtml,
   openPendingLogin,
   renderLocalLoginPage,
+  resolveTenant,
   sealPendingLogin,
   startNextProvider,
   type AuthenticateContext,
@@ -28,6 +29,8 @@ import {
   type PendingAuthorizationRecord,
   type PendingLoginState,
   type ProviderPkce,
+  type TenantResolver,
+  type UserStoreOwner,
 } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import {
@@ -65,13 +68,14 @@ import {
 import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
 import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
+import { userStoreOwnerOf } from '../credentials/credentials.providers';
 import {
   answerFederatedStep,
   FEDERATED_STEP_FIELD,
   getConfiguredProviders,
   renderFederatedStep,
 } from '../federated-steps';
-import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
+import { type ConsentMetadata, type LocalPrimaryAuth, type UserInfo } from '../instances/instance.local-primary-auth';
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
@@ -1046,9 +1050,18 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     }
 
     const localAuth = this.scope.auth as LocalPrimaryAuth;
+    const vaultOwner = this.vaultOwnerOf(localAuth, { sub: userSub, email, name }, scopes ?? [], {
+      selectedToolIds: selectedTools,
+      selectedProviderIds: selectedProviders,
+      skippedProviderIds: skippedProviders,
+      consentEnabled,
+      federatedLoginUsed: isFederated,
+      authorizedAppIds,
+      customClaims,
+    });
 
     const startsWithEmptyVault = (!credentials || credentials.length === 0) && !isIncremental;
-    if (startsWithEmptyVault && !(await this.rotateExistingVault(localAuth, userSub))) {
+    if (startsWithEmptyVault && !(await this.rotateExistingVault(localAuth, vaultOwner))) {
       this.respond(
         this.htmlPage(this.renderErrorPage('server_error', 'Could not start a new session. Please try again.'), 500),
       );
@@ -1097,9 +1110,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       const vault = localAuth.credentialVault;
       if (vault) {
         try {
-          const vaultId = await vault.rotateVault(userSub);
+          const vaultId = await vault.rotateVault(vaultOwner);
           for (const cred of credentials) {
-            await vault.store(userSub, vaultId, cred.key, { secret: cred.secret, metadata: cred.metadata });
+            await vault.store(vaultOwner, vaultId, cred.key, { secret: cred.secret, metadata: cred.metadata });
           }
           this.logger.info(`Persisted ${credentials.length} credential(s) to the session vault`);
         } catch (err) {
@@ -1114,10 +1127,28 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
   }
 
   /**
+   * Who the session vault keeps this sign-in's credentials for: the owner `this.credentials` gives a caller holding the
+   * access token the sign-in mints. With `auth.tenant`, that is the qualified user of the token's issuer, the tenant
+   * read from its claims and the subject; without it, the subject alone, as before.
+   */
+  private vaultOwnerOf(
+    localAuth: LocalPrimaryAuth,
+    user: UserInfo,
+    scopes: string[],
+    consentMetadata: ConsentMetadata,
+  ): UserStoreOwner {
+    const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
+    if (tenantResolver === undefined) return user.sub;
+    const issuer = localAuth.issuerFor(this.rawInput.request);
+    const claims = { ...localAuth.accessTokenClaims(user, scopes, consentMetadata, () => undefined), iss: issuer };
+    return userStoreOwnerOf(user.sub, issuer, resolveTenant(claims, tenantResolver));
+  }
+
+  /**
    * A sign-in that stores no credential still starts empty: it rotates the vault the subject has, if any.
    * False when the rotation failed, so the old vault could still serve the new session.
    */
-  private async rotateExistingVault(localAuth: LocalPrimaryAuth, userSub: string): Promise<boolean> {
+  private async rotateExistingVault(localAuth: LocalPrimaryAuth, userSub: UserStoreOwner): Promise<boolean> {
     const vault = localAuth.credentialVault;
     if (!vault) return true;
     try {

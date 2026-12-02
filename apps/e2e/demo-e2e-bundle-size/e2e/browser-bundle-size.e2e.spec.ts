@@ -85,8 +85,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // review follow-ups of the 1.14 stack. Then +256: the auth.clientCredentials option and its dcr.clients fields (#1574). Then
 // +41: measured once the 1.15 branches were stacked on one another. Then +102: future.reservedClaims and the notice naming
 // verifier claims that tell a person from a machine (#1574). Then -41: auth's schemas from @frontmcp/auth/schemas (#948)
-// Then +659: the caller's tenant (auth.tenant, #1630)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 796_982;
+// Then +659: the caller's tenant (auth.tenant, #1630). Then +69: sign-in credentials kept for the caller's tenant
+const VITE_INITIAL_CHUNK_MAX_BYTES = 797_051;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
