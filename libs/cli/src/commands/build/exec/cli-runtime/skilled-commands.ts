@@ -111,6 +111,10 @@ interface LoadSkillResult {
 
 type LoadSkillOutput = Partial<LoadSkillResult> & { skills?: LoadSkillResult[] };
 
+interface SkillIndex {
+  skills?: Array<{ type?: string; name?: string; description?: string; url?: string }>;
+}
+
 /** Where a command is added: its name, the names it also answers to, and whether it takes the 1.11.0 flags. */
 interface Placement {
   name: string;
@@ -269,6 +273,25 @@ async function listAllSkills(client: SkilledClient): Promise<ListedSkill[]> {
   return skills;
 }
 
+/**
+ * The `skill://index.json` document `skills list --output json` printed in 1.15.0, unchanged, with each skill's
+ * `skills/list` entry (`id`, `uri`, `frontmatter`, `resources`) added to its own index entry. 2.0 prints the
+ * `skills/list` entries instead.
+ */
+async function indexWithEntries(client: SkilledClient, skills: ListedSkill[]): Promise<SkillIndex> {
+  const index = JSON.parse(resourceText(await client.readResource('skill://index.json'))) as SkillIndex;
+  const byName = new Map(skills.map((skill) => [skill.name, skill]));
+  return {
+    ...index,
+    skills: (index.skills ?? []).map((entry) => {
+      const listed = entry.type === 'skill-md' && entry.name !== undefined ? byName.get(entry.name) : undefined;
+      if (!listed) return entry;
+      const { id, uri, frontmatter, resources } = listed;
+      return { id, uri, frontmatter, resources, ...entry };
+    }),
+  };
+}
+
 function addReadCommand(group: Command, context: CommandContext): void {
   group
     .command('read <skill>')
@@ -296,10 +319,10 @@ function addListCommand(group: Command, context: CommandContext): void {
     .description('List the skills you can use')
     .action(() =>
       runCommand(async () => {
-        const skills = await listAllSkills(await context.options.getClient());
+        const client = await context.options.getClient();
+        const skills = await listAllSkills(client);
         if (outputMode(context.program) === 'json') {
-          const entries = skills.map(({ name, description, uri }) => ({ type: 'skill-md', name, description, url: uri }));
-          console.log(JSON.stringify({ skills: entries }, null, 2));
+          console.log(JSON.stringify(await indexWithEntries(client, skills), null, 2));
           return;
         }
         if (skills.length === 0) {

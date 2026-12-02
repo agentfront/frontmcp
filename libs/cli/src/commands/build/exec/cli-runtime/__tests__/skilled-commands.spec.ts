@@ -561,18 +561,35 @@ describe('registerSkilledCommands', () => {
 
     it('lists the skills the caller can use, from every page of skills/list', async () => {
       const { stdout, reads } = await run(['skills', 'list'], { skills: catalog });
-      const json = await run(['--output', 'json', 'skills', 'list'], { skills: catalog.slice(0, 1) });
 
       expect(stdout).toBe(
         'Invoices\n  Look up invoices.\n\nReports\n  Revenue reports.\n\nBilling administration\n  Admin tasks.' +
           '\n\nLoad one: mymcp load_skill <name>',
       );
       expect(reads).toEqual([]);
-      expect(JSON.parse(json.stdout)).toEqual({
+    });
+
+    it('prints the 1.15.0 skill://index.json document with --output json, each entry adding its skills/list fields', async () => {
+      // What `skills list --output json` printed in 1.15.0: the index document, verbatim
+      const index = {
+        $schema: 'https://schemas.agentskills.io/discovery/0.2.0/schema.json',
         skills: [
           { type: 'skill-md', name: 'Invoices', description: 'Look up invoices.', url: 'skill://invoices/SKILL.md' },
+          { type: 'mcp-resource-template', description: 'More', url: 'skill://{+skillPath}/SKILL.md' },
         ],
-      });
+      };
+      const resources = { 'skill://index.json': JSON.stringify(index) };
+
+      const { stdout } = await run(['--output', 'json', 'skills', 'list'], { skills: catalog, resources });
+      const printed = JSON.parse(stdout) as typeof index & { skills: Array<Record<string, unknown>> };
+      const without115Fields = {
+        ...printed,
+        skills: printed.skills.map(({ id: _id, uri: _uri, frontmatter: _frontmatter, resources: _resources, ...entry }) => entry),
+      };
+
+      expect(without115Fields).toEqual(index);
+      expect(printed.skills[0]).toEqual({ ...index.skills[0], ...catalog[0], ...index.skills[0] });
+      expect(printed.skills[1]).toEqual(index.skills[1]);
     });
 
     it('says when there are no skills to list', async () => {
