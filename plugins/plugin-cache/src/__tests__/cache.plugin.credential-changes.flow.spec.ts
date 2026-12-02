@@ -130,6 +130,18 @@ describe('CachePlugin with invalidation and authProviders credential changes', (
     expect(await profileExecution(server, caller('bob'))).toEqual({ execution: 1 });
   });
 
+  it('drops the entries of a user vault.deleteUser() names by subject alone', async () => {
+    await profileExecution(server);
+    await profileExecution(server, caller('bob'));
+
+    await server.scope.providers.get(AUTH_PROVIDERS_VAULT).deleteUser({ sub: 'alice' });
+
+    expect({ alice: await profileExecution(server), bob: await profileExecution(server, caller('bob')) }).toEqual({
+      alice: { execution: 3 },
+      bob: { execution: 2 },
+    });
+  });
+
   it("drops a user's entries when vault.deleteUser() deletes their credentials", async () => {
     await profileExecution(server);
     await profileExecution(server, caller('bob'));

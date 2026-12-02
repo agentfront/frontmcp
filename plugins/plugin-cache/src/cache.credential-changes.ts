@@ -23,12 +23,14 @@ export class CredentialChangeInvalidation {
     private readonly currentCaller: () => CallerSource | undefined,
     private readonly generationTtl: () => number | undefined,
     private readonly logger: FrontMcpLogger,
+    /** The issuers a user named without one may have signed in with: the server's own, and direct calls'. */
+    private readonly ownIssuers: () => readonly string[] = () => [],
   ) {}
 
   /** Invalidate the entries of the callers a change is about. */
   readonly onChange = async (event: CredentialChangeEvent): Promise<void> => {
     const change = ++this.changes;
-    for (const identity of identitiesOfChange(event, this.currentCaller())) {
+    for (const identity of identitiesOfChange(event, this.currentCaller(), this.ownIssuers())) {
       this.pending.set(callerGenerationKey(identity), change);
     }
     await this.renewPending();
@@ -65,9 +67,25 @@ export class CredentialChangeInvalidation {
  * The identities whose entries a change invalidates: the identity the request making it is cached under, and the ones
  * of the user it names. `deleteUser()` runs outside the user's requests, so only the user it names counts.
  */
-function identitiesOfChange(event: CredentialChangeEvent, caller: CallerSource | undefined): string[] {
+function identitiesOfChange(
+  event: CredentialChangeEvent,
+  caller: CallerSource | undefined,
+  ownIssuers: readonly string[],
+): string[] {
   const requestIdentity = event.type === 'user-deleted' || !caller ? undefined : callerIdentityOf(caller);
   const { user, sessionId } = event.caller;
-  const named = user ? identitiesOfUser(user) : sessionId ? [`session:${sessionId}`] : [];
+  const named = user ? identitiesOfNamedUser(user, ownIssuers) : sessionId ? [`session:${sessionId}`] : [];
   return [...new Set([...(requestIdentity ? [requestIdentity] : []), ...named])];
+}
+
+/**
+ * The identities of a user a change names. One named by subject alone may have signed in with a token of the server's
+ * own issuer, or through direct calls: their identities under each of those issuers count too.
+ */
+function identitiesOfNamedUser(
+  user: NonNullable<CredentialChangeEvent['caller']['user']>,
+  ownIssuers: readonly string[],
+): string[] {
+  if (user.issuer !== undefined || user.principalIssuer !== undefined) return identitiesOfUser(user);
+  return [identitiesOfUser(user), ...ownIssuers.map((issuer) => identitiesOfUser({ ...user, issuer }))].flat();
 }

@@ -179,6 +179,17 @@ function hasCredentialVault(scope: ScopeEntry): boolean {
   return vault.enabled === true || (vault.providers?.length ?? 0) > 0;
 }
 
+/** The issuers a caller named by subject alone may have: the server's own, and `direct` for direct calls. */
+function ownIssuersOf(scope: ScopeEntry): string[] {
+  let issuer: unknown;
+  try {
+    issuer = (scope.auth as { issuer?: unknown } | undefined)?.issuer;
+  } catch {
+    issuer = undefined;
+  }
+  return [...new Set([...(typeof issuer === 'string' && issuer !== '' ? [issuer] : []), 'direct'])];
+}
+
 /**
  * Invalidate a caller's entries when their `authProviders` credentials change, with `invalidation` on. Off, nothing
  * listens, and a server that keeps credentials says so once at startup.
@@ -197,6 +208,7 @@ function listenToCredentialChanges(
       () => contextStorage.getStore(),
       () => generationTtlOf(options, scope),
       logger,
+      () => ownIssuersOf(scope),
     );
     scope.providers.get<CredentialChanges>(CREDENTIAL_CHANGES).on(invalidation.onChange);
     return invalidation;
