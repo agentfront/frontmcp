@@ -117,6 +117,7 @@ export type { CreateSessionCredentialVaultOptions } from './session-credential-v
 export {
   signCredentialResumeToken,
   verifyCredentialResumeToken,
+  resumeOwnerOf,
   buildCredentialResumeUrl,
   DEFAULT_RESUME_TTL_MS,
 } from './credential-resume-link';

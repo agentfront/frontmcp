@@ -1031,3 +1031,6 @@ export { InMemoryOrchestratedTokenStore, type InMemoryOrchestratedTokenStoreOpti
 // Whether a subject names no signed-in caller (missing, empty, or an `anon:…` placeholder), for
 // plugins that key state by the caller the way the SDK does
 export { isAnonymousSubject } from '@frontmcp/auth';
+
+// The caller's tenant (`auth.tenant`), which every per-user store adds to its key when the server sets it
+export { tenantOf } from '@frontmcp/auth';

@@ -248,6 +248,7 @@ export {
   // Credential resume-link signing
   signCredentialResumeToken,
   verifyCredentialResumeToken,
+  resumeOwnerOf,
   buildCredentialResumeUrl,
   DEFAULT_RESUME_TTL_MS,
   // Incremental-authorization ticket signing (GHSA-2c4g-9c8x-6m8g)
@@ -582,8 +583,17 @@ export {
   scopesFromClaims,
   // Redirect URIs
   isLoopbackRedirectUri,
+  // Per-user store owners
+  isQualifiedUser,
+  isSameOwner,
+  QUALIFIED_USER_FAMILY,
+  qualifiedUser,
+  subjectOfOwner,
+  userStoreKeyPart,
 } from './utils';
 export type {
+  QualifiedUser,
+  UserStoreOwner,
   BearerErrorCode,
   ResourceScopeOptions,
   WwwAuthenticateOptions,

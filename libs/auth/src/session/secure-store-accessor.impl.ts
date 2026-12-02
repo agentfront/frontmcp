@@ -5,7 +5,8 @@
  * Binds a {@link SecureStoreBackend} to the current request's resolved scope
  * namespace and handles JSON (de)serialization of typed values. The namespace
  * is derived from the configured {@link SecureStoreScope}:
- * - `user`: the authenticated `sub` (resolved lazily via `resolveSub`),
+ * - `user`: the authenticated `sub` (resolved lazily via `resolveSub`); a subject qualified by issuer or tenant
+ *   gets a namespace of its own (`q:u:…`), apart from every bare one (`u:…`),
  * - `session`: the transport `sessionId` (resolved via `resolveSessionId`),
  * - `global`: a single fixed server-wide namespace.
  *
@@ -16,6 +17,7 @@
 import { sha256Hex } from '@frontmcp/utils';
 
 import { noopAuthLogger, type AuthLogger } from '../common/auth-logger.interface';
+import { userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
 import { type SecureStoreBackend, type SecureStoreScope } from './secure-store';
 import { type SecureStoreAccessor, type SecureStoreSetOptions } from './secure-store-accessor';
 
@@ -31,10 +33,10 @@ export interface SecureStoreAccessorDeps {
   /** Configured scope strategy. @default 'user' */
   scope?: SecureStoreScope;
   /**
-   * Resolve the current request's authenticated subject. Returns undefined for
-   * anonymous/unauthenticated requests (so `user` scope is unavailable then).
+   * Resolve the current request's authenticated subject (qualified by issuer or tenant when the server keys it so).
+   * Returns undefined for anonymous/unauthenticated requests (so `user` scope is unavailable then).
    */
-  resolveSub: () => string | undefined;
+  resolveSub: () => UserStoreOwner | undefined;
   /**
    * Resolve the current request's transport session id. Returns undefined when
    * there is no session (so `session` scope is unavailable then).
@@ -49,7 +51,7 @@ export interface SecureStoreAccessorDeps {
 export class SecureStoreAccessorImpl implements SecureStoreAccessor {
   private readonly backend: SecureStoreBackend;
   private readonly scope: SecureStoreScope;
-  private readonly resolveSub: () => string | undefined;
+  private readonly resolveSub: () => UserStoreOwner | undefined;
   private readonly resolveSessionId: () => string | undefined;
   private readonly ttlMs?: number;
   private readonly logger: AuthLogger;
@@ -80,7 +82,7 @@ export class SecureStoreAccessorImpl implements SecureStoreAccessor {
       case 'user':
       default: {
         const sub = this.resolveSub();
-        return sub ? `u:${sha256Hex(sub).slice(0, 32)}` : undefined;
+        return sub ? userStoreKeyPart(sub, 'u:', (id) => sha256Hex(id).slice(0, 32)) : undefined;
       }
     }
   }

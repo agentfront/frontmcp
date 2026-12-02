@@ -16,6 +16,7 @@ import {
 import type { AuthLogger } from '../common/auth-logger.interface';
 import { AuthInvalidInputError, CredentialStorageError } from '../errors/auth-internal.errors';
 import type { AppCredential, Credential } from '../session';
+import { userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
 import type { CredentialScope } from './auth-providers.types';
 import { extractCredentialExpiry } from './credential-helpers';
 
@@ -86,7 +87,7 @@ export class AuthProvidersVault {
     providerId: string,
     credential: T,
     scope: CredentialScope,
-    userId?: string,
+    userId?: UserStoreOwner,
     cacheTtl?: number,
   ): Promise<void> {
     if (scope === 'session' && sessionId.startsWith(UNIDENTIFIED_SESSION_PREFIX)) {
@@ -126,7 +127,7 @@ export class AuthProvidersVault {
     sessionId: string,
     providerId: string,
     scope: CredentialScope,
-    userId?: string,
+    userId?: UserStoreOwner,
   ): Promise<T | null> {
     const key = this.credentialKey(sessionId, providerId, scope, userId);
 
@@ -172,7 +173,7 @@ export class AuthProvidersVault {
     sessionId: string,
     providerId: string,
     scope: CredentialScope,
-    userId?: string,
+    userId?: UserStoreOwner,
   ): Promise<void> {
     const key = this.credentialKey(sessionId, providerId, scope, userId);
 
@@ -198,7 +199,7 @@ export class AuthProvidersVault {
     providerId: string,
     scope: CredentialScope,
     reason: string,
-    userId?: string,
+    userId?: UserStoreOwner,
   ): Promise<void> {
     const key = this.credentialKey(sessionId, providerId, scope, userId);
 
@@ -226,7 +227,7 @@ export class AuthProvidersVault {
     providerId: string,
     scope: CredentialScope,
     tokens: { accessToken: string; refreshToken?: string; expiresAt?: number },
-    userId?: string,
+    userId?: UserStoreOwner,
   ): Promise<void> {
     const key = this.credentialKey(sessionId, providerId, scope, userId);
 
@@ -263,7 +264,11 @@ export class AuthProvidersVault {
    * @param scope - Optional scope filter
    * @param userId - User ID (required for user scope)
    */
-  async getAllCredentials(sessionId: string, scope?: CredentialScope, userId?: string): Promise<AppCredential[]> {
+  async getAllCredentials(
+    sessionId: string,
+    scope?: CredentialScope,
+    userId?: UserStoreOwner,
+  ): Promise<AppCredential[]> {
     if (scope) {
       return this.listCredentials(this.buildVaultKey(sessionId, scope, userId));
     }
@@ -306,7 +311,12 @@ export class AuthProvidersVault {
     await this.credentials.set(key, { storageKey: key, appCredential }, { ttlSeconds });
   }
 
-  private credentialKey(sessionId: string, providerId: string, scope: CredentialScope, userId?: string): string {
+  private credentialKey(
+    sessionId: string,
+    providerId: string,
+    scope: CredentialScope,
+    userId?: UserStoreOwner,
+  ): string {
     return `${this.buildVaultKey(sessionId, scope, userId)}:${providerId}`;
   }
 
@@ -315,10 +325,11 @@ export class AuthProvidersVault {
    *
    * Key patterns:
    * - global: `authproviders:global`
-   * - user: `authproviders:user:{sha256(userId)}`
+   * - user: `authproviders:user:{sha256(userId)}`; a user qualified by issuer or tenant:
+   *   `authproviders:q:user:{sha256(qualified key)}`
    * - session: `authproviders:session:{sha256(sessionId)}`
    */
-  private buildVaultKey(sessionId: string, scope: CredentialScope, userId?: string): string {
+  private buildVaultKey(sessionId: string, scope: CredentialScope, userId?: UserStoreOwner): string {
     switch (scope) {
       case 'global':
         return `${this.namespace}global`;
@@ -328,7 +339,7 @@ export class AuthProvidersVault {
             `userId is required for user-scoped credentials (namespace: ${this.namespace})`,
           );
         }
-        return `${this.namespace}user:${sha256Hex(userId)}`;
+        return `${this.namespace}${userStoreKeyPart(userId, 'user:', sha256Hex)}`;
       case 'session':
         return `${this.namespace}session:${sha256Hex(sessionId)}`;
       default: {

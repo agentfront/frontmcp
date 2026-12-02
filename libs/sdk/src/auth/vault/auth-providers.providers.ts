@@ -16,6 +16,7 @@ import {
   InMemoryAuthorizationVault,
   isAnonymousSubject,
   LazyCredentialLoader,
+  tenantOf,
   UNIDENTIFIED_SESSION_PREFIX,
   type AuthorizationVault,
   type AuthProvidersVaultOptions,
@@ -24,7 +25,7 @@ import {
 import { ProviderScope, type Token } from '@frontmcp/di';
 import { createStorage, getEnv, randomUUID, type StorageAdapter } from '@frontmcp/utils';
 
-import { FrontMcpLogger, type ProviderType } from '../../common';
+import { FrontMcpLogger, issuerTenantSubjectKey, resolveIssuer, type ProviderType } from '../../common';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 import type ProviderRegistry from '../../provider/provider.registry';
@@ -116,9 +117,15 @@ export function createAuthProvidersProviders(
       // Never `ctx.sessionId`, which under MCP 2026-07-28 is the `mcp-session-id` the client sent.
       const user = ctx.authInfo?.user;
       const signedIn = user && !isAnonymousSubject(user.sub) ? user : undefined;
+      const tenant = tenantOf(ctx.authInfo);
+      const userKey =
+        signedIn && tenant !== undefined
+          ? issuerTenantSubjectKey(resolveIssuer(ctx.authInfo), tenant, signedIn.sub)
+          : undefined;
       const factoryContext: CredentialFactoryContext = {
         sessionId: sessionScopeIdentity(ctx) ?? `${UNIDENTIFIED_SESSION_PREFIX}${randomUUID()}`,
         userSub: signedIn?.sub,
+        ...(userKey !== undefined && { userKey }),
         userEmail: signedIn?.email,
         userName: signedIn?.name,
         // appId and toolId are not available in FrontMcpContext,

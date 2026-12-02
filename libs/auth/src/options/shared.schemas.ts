@@ -3,6 +3,7 @@
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
+import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
@@ -851,6 +852,12 @@ export {
 
 // Re-export types used from external modules
 export type { RedisConfig };
+
+/** `auth.tenant` of a mode that verifies tokens: a claim name, or a function of the claims. */
+export const tenantResolverSchema = z.custom<TenantResolver>(
+  (value) => (typeof value === 'string' && value !== '') || typeof value === 'function',
+  { message: 'auth.tenant must be a claim name or a function of the claims' },
+);
 
 /** The `principal` resolver of a mode that verifies tokens: a function of the claims and the detected principal. */
 export const principalResolverSchema = z.custom<PrincipalResolver>((value) => typeof value === 'function', {

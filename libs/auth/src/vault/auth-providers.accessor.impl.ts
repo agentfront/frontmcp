@@ -9,6 +9,7 @@ import { base64Encode } from '@frontmcp/utils';
 
 import type { AuthLogger } from '../common/auth-logger.interface';
 import type { Credential } from '../session';
+import { qualifiedUser, type UserStoreOwner } from '../utils/user-store-owner';
 import type { AuthProvidersAccessor } from './auth-providers.accessor';
 import type { AuthProvidersRegistry, NormalizedProviderConfig } from './auth-providers.registry';
 import type { CredentialFactoryContext, GetCredentialOptions, ResolvedCredential } from './auth-providers.types';
@@ -207,6 +208,12 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor {
     return available;
   }
 
+  /** Who `user`-scoped credentials belong to: the user qualified by its issuer or tenant, else the bare subject. */
+  private userOwner(): UserStoreOwner | undefined {
+    const { userSub, userKey } = this.context;
+    return userSub !== undefined && userKey !== undefined ? qualifiedUser(userSub, userKey) : userSub;
+  }
+
   /**
    * Load credential from vault storage
    */
@@ -219,7 +226,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor {
         this.context.sessionId,
         providerName,
         config.scope,
-        this.context.userSub,
+        this.userOwner(),
       );
 
       if (!credential) {
@@ -254,7 +261,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor {
         providerName,
         resolved.credential,
         config.scope,
-        this.context.userSub,
+        this.userOwner(),
         config.cacheTtl,
       );
     } catch (error) {

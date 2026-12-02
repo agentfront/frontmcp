@@ -1,0 +1,104 @@
+/**
+ * `auth.tenant` (#1630): reading the tenant from a verified token, `this.auth.user.tenantId`, and `user.tenantId` for the
+ * authorities. Without `auth.tenant` none of these change.
+ */
+import { buildAuthContext } from '../../context/frontmcp-auth-context.factory';
+import { localAuthSchema } from '../../options/orchestrated.schema';
+import { transparentAuthOptionsSchema } from '../../options/transparent.schema';
+import { AuthoritiesContextBuilder, resolveTenant, tenantOf } from '../authorities.context';
+import { evaluateAbac } from '../authorities.evaluator';
+
+const acmeCaller = { user: { sub: 'alice', org: 'acme' }, extra: { tenant: 'acme' } };
+const plainCaller = { user: { sub: 'alice', org: 'acme' } };
+
+describe('resolveTenant', () => {
+  it('reads a claim by name, dot path or namespaced name', () => {
+    expect(resolveTenant({ org_id: 'acme' }, 'org_id')).toBe('acme');
+    expect(resolveTenant({ org: { id: 'acme' } }, 'org.id')).toBe('acme');
+    expect(resolveTenant({ 'https://example.com/tenant': 'acme' }, 'https://example.com/tenant')).toBe('acme');
+  });
+
+  it('reads a number as its digits, and nothing else that is not a string', () => {
+    expect(resolveTenant({ org_id: 42 }, 'org_id')).toBe('42');
+    expect(resolveTenant({ org_id: '' }, 'org_id')).toBeUndefined();
+    expect(resolveTenant({ org_id: ['acme'] }, 'org_id')).toBeUndefined();
+    expect(resolveTenant({}, 'org_id')).toBeUndefined();
+  });
+
+  it('asks a function of the claims', () => {
+    expect(resolveTenant({ tid: 'acme' }, (claims) => `tenant-${claims['tid']}`)).toBe('tenant-acme');
+    expect(resolveTenant({}, () => undefined)).toBeUndefined();
+  });
+});
+
+describe('tenantOf', () => {
+  it('is the tenant session verification put on the auth info', () => {
+    expect(tenantOf(acmeCaller)).toBe('acme');
+    expect(tenantOf(plainCaller)).toBeUndefined();
+    expect(tenantOf({ extra: { tenant: 7 } })).toBeUndefined();
+    expect(tenantOf(undefined)).toBeUndefined();
+  });
+});
+
+describe('this.auth.user.tenantId', () => {
+  it("is the caller's tenant, and absent without auth.tenant", () => {
+    expect(buildAuthContext(acmeCaller).user.tenantId).toBe('acme');
+    expect(buildAuthContext(plainCaller).user).not.toHaveProperty('tenantId');
+  });
+
+  it('leaves a tenant an authorities pipe returns to the pipe', async () => {
+    const context = await buildAuthContext(acmeCaller, undefined, [() => ({ tenant: 'from-pipe' }) as never]);
+
+    expect((context as unknown as Record<string, unknown>)['tenant']).toBe('from-pipe');
+    expect(context.user.tenantId).toBe('acme');
+  });
+});
+
+describe('user.tenantId for the authorities', () => {
+  it("is the caller's tenant without claimsMapping.tenantId, and a rule can match on it", () => {
+    const context = new AuthoritiesContextBuilder().build(acmeCaller, { tenantId: 'acme' });
+
+    expect(context.user.tenantId).toBe('acme');
+    expect(evaluateAbac({ match: { 'user.tenantId': { fromInput: 'tenantId' } } }, context).granted).toBe(true);
+  });
+
+  it('is the claim claimsMapping.tenantId names when both are set', () => {
+    const context = new AuthoritiesContextBuilder({ claimsMapping: { tenantId: 'org' } }).build({
+      ...acmeCaller,
+      user: { sub: 'alice', org: 'mapped' },
+    });
+
+    expect(context.user.tenantId).toBe('mapped');
+  });
+
+  it('comes with a claimsResolver too, and is left out without a tenant', () => {
+    const claimsResolver = () => ({ roles: [], permissions: [], claims: {} });
+
+    expect(new AuthoritiesContextBuilder({ claimsResolver }).build(acmeCaller).user.tenantId).toBe('acme');
+    expect(new AuthoritiesContextBuilder({ claimsResolver }).build(plainCaller).user).not.toHaveProperty('tenantId');
+    expect(new AuthoritiesContextBuilder().build(plainCaller).user.tenantId).toBeUndefined();
+  });
+});
+
+describe('auth.tenant in the options', () => {
+  it('takes a claim name or a function, and keeps it', () => {
+    const resolver = () => 'acme';
+    const transparent = transparentAuthOptionsSchema.parse({
+      mode: 'transparent',
+      provider: 'https://idp.example',
+      tenant: 'org_id',
+    });
+    const local = localAuthSchema.parse({ mode: 'local', tenant: resolver });
+
+    expect(transparent.tenant).toBe('org_id');
+    expect(local.tenant).toBe(resolver);
+  });
+
+  it('refuses anything else', () => {
+    expect(
+      transparentAuthOptionsSchema.safeParse({ mode: 'transparent', provider: 'https://idp.example', tenant: 1 })
+        .success,
+    ).toBe(false);
+    expect(localAuthSchema.safeParse({ mode: 'local', tenant: '' }).success).toBe(false);
+  });
+});

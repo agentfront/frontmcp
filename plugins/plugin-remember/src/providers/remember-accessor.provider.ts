@@ -1,11 +1,12 @@
 import {
   getRunningTool,
   isAnonymousSubject,
-  issuerSubjectKey,
+  issuerTenantSubjectKey,
   Provider,
   ProviderScope,
   resolveIssuer,
   STATELESS_SESSION_ID,
+  tenantOf,
   type FrontMcpContext,
   type FrontMcpLogger,
 } from '@frontmcp/sdk';
@@ -300,12 +301,14 @@ export class RememberAccessor {
 
   /**
    * The signed-in caller that user-scoped memory belongs to: the user id, paired with the issuer of the token when
-   * the token names one, since a subject is unique only within its issuer.
+   * the token names one, since a subject is unique only within its issuer, and with the caller's tenant when the
+   * server sets `auth.tenant`.
    */
   private get userIdentity(): string | undefined {
     const userId = this.userId;
     if (!userId) return undefined;
-    return issuerSubjectKey(resolveIssuer(this.ctx.authInfo as Partial<Record<string, unknown>> | undefined), userId);
+    const authInfo = this.ctx.authInfo as Partial<Record<string, unknown>> | undefined;
+    return issuerTenantSubjectKey(resolveIssuer(authInfo), tenantOf(this.ctx.authInfo), userId);
   }
 
   /**

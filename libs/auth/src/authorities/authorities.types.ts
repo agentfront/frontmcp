@@ -326,7 +326,7 @@ export interface AuthoritiesEvaluationContext {
     permissions: string[];
     /** Raw JWT claims */
     claims: Record<string, unknown>;
-    /** Tenant or organization id, read from the claim `claimsMapping.tenantId` names; undefined without one */
+    /** Tenant or organization id: from the claim `claimsMapping.tenantId` names, else the caller's `auth.tenant` */
     tenantId?: string;
     /**
      * Who the token speaks for: `'person'`, `'machine'` (a client acting for itself) or `'anonymous'`, as the

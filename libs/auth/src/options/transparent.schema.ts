@@ -5,7 +5,12 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import type { RawZodShape } from '../common/zod-utils';
 import type { TransparentAuthOptionsInterface, TransparentResourceMetadataOptions } from './interfaces';
-import { flatRemoteProviderFields, principalResolverSchema, publicAccessConfigSchema } from './shared.schemas';
+import {
+  flatRemoteProviderFields,
+  principalResolverSchema,
+  publicAccessConfigSchema,
+  tenantResolverSchema,
+} from './shared.schemas';
 
 // ============================================
 // TRANSPARENT MODE
@@ -64,6 +69,8 @@ export const transparentAuthOptionsSchema = z.object({
    * Decides who a verified token speaks for: a person, a machine or no one (#1363)
    */
   principal: principalResolverSchema.optional(),
+  // How the caller's tenant is read from a verified token (#1630)
+  tenant: tenantResolverSchema.optional(),
 
   /**
    * Allow anonymous fallback when no token is provided

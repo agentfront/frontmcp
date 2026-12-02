@@ -7,10 +7,17 @@
  * subject (from {@link FrontMcpContext}) before reading the vault.
  */
 
-import { CREDENTIALS_ACCESSOR, CredentialsAccessorImpl, type SessionCredentialVault } from '@frontmcp/auth';
+import {
+  CREDENTIALS_ACCESSOR,
+  CredentialsAccessorImpl,
+  qualifiedUser,
+  tenantOf,
+  type SessionCredentialVault,
+  type UserStoreOwner,
+} from '@frontmcp/auth';
 import { ProviderScope, type Token } from '@frontmcp/di';
 
-import { FrontMcpLogger, type ProviderType } from '../../common';
+import { FrontMcpLogger, issuerTenantSubjectKey, resolveIssuer, type ProviderType } from '../../common';
 import { type FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 
@@ -27,15 +34,22 @@ export const SESSION_CREDENTIAL_VAULT = Symbol.for(
  * auth info. The HTTP request flow stores the verified JWT user under
  * `authInfo.extra.user`; the JWT `sub` is the credential-vault key. Anonymous
  * sessions (`sub` empty or `anon:` prefixed) yield undefined so no credentials
- * are exposed.
+ * are exposed. A caller with a tenant (`auth.tenant`) is a qualified user (its
+ * issuer, tenant and subject together), which every store keeps apart from all
+ * bare subjects; without one, the subject alone, keyed as before.
  */
-export function resolveRequestSub(ctx: FrontMcpContext): string | undefined {
+export function resolveRequestSub(ctx: FrontMcpContext): UserStoreOwner | undefined {
   const extra = ctx.authInfo?.extra as { user?: { sub?: unknown } } | undefined;
   const sub = extra?.user?.sub;
   if (typeof sub !== 'string' || sub.length === 0 || sub.startsWith('anon:')) {
     return undefined;
   }
-  return sub;
+  const tenant = tenantOf(ctx.authInfo);
+  if (tenant === undefined) return sub;
+  return qualifiedUser(
+    sub,
+    issuerTenantSubjectKey(resolveIssuer(ctx.authInfo as Partial<Record<string, unknown>>), tenant, sub),
+  );
 }
 
 /**

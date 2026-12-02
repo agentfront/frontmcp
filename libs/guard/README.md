@@ -202,8 +202,11 @@ A partition key decides which calls share a rate-limit count or a set of concurr
 | `'ip'`      | Calls from the same client IP. Without an IP, calls by the same `userId`; without either, one bucket |
 | `'session'` | Calls in the same session                                                                            |
 | `'userId'`  | Calls by the same authenticated user, or in the same session when there's no user                    |
+| `'tenant'`  | Calls by callers of the same tenant (`auth.tenant`); callers without a tenant share one bucket       |
 
-You can also pass a function of the `PartitionKeyContext`, which has `sessionId` (always set) and optional `clientIp` and `userId`:
+With `auth.tenant` set on the server, `'userId'` counts the same user in two tenants apart.
+
+You can also pass a function of the `PartitionKeyContext`, which has `sessionId` (always set) and optional `clientIp`, `userId` and `tenant`:
 
 ```typescript
 import type { RateLimitConfig } from '@frontmcp/guard';

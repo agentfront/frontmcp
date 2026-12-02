@@ -8,7 +8,8 @@
  *
  * Security model
  * --------------
- * - Credentials are keyed by the authenticated subject (`sub`) behind a
+ * - Credentials are keyed by the authenticated subject (`sub`), or by a subject
+ *   qualified by issuer or tenant under keys of their own (`<prefix>q:idx:…`), behind a
  *   `sub → vaultId` indirection. Every fresh authorize mints a NEW random
  *   `vaultId` ({@link SessionCredentialVault.rotateVault}); the per-record
  *   encryption key is derived (HKDF salt) from that `vaultId`, so when a user
@@ -30,6 +31,7 @@
 import { getEnv, randomUUID, type SetOptions, type StorageAdapter } from '@frontmcp/utils';
 
 import { noopAuthLogger, type AuthLogger } from '../common/auth-logger.interface';
+import { isQualifiedUser, isSameOwner, userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
 import { VaultEncryption, type EncryptedData } from './vault-encryption';
 
 /**
@@ -73,7 +75,7 @@ interface EncryptedCredentialRecord {
 
 /** Internal: the pending-authorize accumulator. */
 interface PendingCredentialBatch {
-  sub: string;
+  sub: UserStoreOwner;
   vaultId: string;
   /** Encrypted credential records, keyed by credential key. */
   creds: Record<string, EncryptedCredentialRecord>;
@@ -94,7 +96,7 @@ export class SessionCredentialVault {
   private readonly ttlMs?: number;
   private readonly pendingTtlMs: number;
   private readonly logger: AuthLogger;
-  /** Cache of derived AES keys, keyed by `${sub}:${vaultId}`. */
+  /** Cache of derived AES keys, per owner and vaultId. */
   private readonly keyCache = new Map<string, Promise<Uint8Array>>();
 
   constructor(options: SessionCredentialVaultOptions) {
@@ -113,18 +115,18 @@ export class SessionCredentialVault {
   // ============================================
 
   /** `cred:idx:<sub>` → current vaultId (the sub → vaultId indirection). */
-  private indexKey(sub: string): string {
-    return `${this.keyPrefix}idx:${sub}`;
+  private indexKey(sub: UserStoreOwner): string {
+    return `${this.keyPrefix}${userStoreKeyPart(sub, 'idx:')}`;
   }
 
   /** `cred:keys:<sub>:<vaultId>` → JSON array of credential key names (the SET). */
-  private keysKey(sub: string, vaultId: string): string {
-    return `${this.keyPrefix}keys:${sub}:${vaultId}`;
+  private keysKey(sub: UserStoreOwner, vaultId: string): string {
+    return `${this.keyPrefix}${userStoreKeyPart(sub, 'keys:')}:${vaultId}`;
   }
 
   /** `cred:data:<sub>:<vaultId>:<key>` → encrypted credential record. */
-  private dataKey(sub: string, vaultId: string, key: string): string {
-    return `${this.keyPrefix}data:${sub}:${vaultId}:${key}`;
+  private dataKey(sub: UserStoreOwner, vaultId: string, key: string): string {
+    return `${this.keyPrefix}${userStoreKeyPart(sub, 'data:')}:${vaultId}:${key}`;
   }
 
   /** `cred:pending:<pendingId>` → encrypted pending-authorize accumulator. */
@@ -145,15 +147,16 @@ export class SessionCredentialVault {
    * Derive (and cache) the AES-256 key for a `(sub, vaultId)` pair. The vaultId
    * acts as the HKDF salt, so rotating it makes prior ciphertext undecryptable.
    */
-  private deriveKey(sub: string, vaultId: string): Promise<Uint8Array> {
-    const cacheKey = `${sub}:${vaultId}`;
+  private deriveKey(sub: UserStoreOwner, vaultId: string): Promise<Uint8Array> {
+    const subject = isQualifiedUser(sub) ? sub.qualified : sub;
+    const cacheKey = JSON.stringify([isQualifiedUser(sub), subject, vaultId]);
     const cached = this.keyCache.get(cacheKey);
     if (cached) return cached;
     // VaultEncryption.deriveKey mixes jti/vaultKey/sub/iat + pepper. We map our
     // per-session identifiers onto those slots: jti=vaultId (the rotating salt),
     // vaultKey=vaultId, sub=sub. iat is fixed (0) so the same (sub,vaultId)
     // always derives the same key within and across processes (given the pepper).
-    const promise = this.encryption.deriveKey({ jti: vaultId, vaultKey: vaultId, sub, iat: 0 });
+    const promise = this.encryption.deriveKey({ jti: vaultId, vaultKey: vaultId, sub: subject, iat: 0 });
     this.keyCache.set(cacheKey, promise);
     return promise;
   }
@@ -166,7 +169,7 @@ export class SessionCredentialVault {
    * Read the current vaultId for a subject, or undefined when the subject has no
    * live vault (never authorized, or rotated away).
    */
-  async getVaultId(sub: string): Promise<string | undefined> {
+  async getVaultId(sub: UserStoreOwner): Promise<string | undefined> {
     const raw = await this.storage.get(this.indexKey(sub));
     return raw ?? undefined;
   }
@@ -178,14 +181,14 @@ export class SessionCredentialVault {
    * unreachable (no index pointer) and undecryptable (different derived key);
    * it expires via TTL when configured.
    */
-  async rotateVault(sub: string): Promise<string> {
+  async rotateVault(sub: UserStoreOwner): Promise<string> {
     const vaultId = randomUUID();
     await this.storage.set(this.indexKey(sub), vaultId, this.credentialSetOpts);
     return vaultId;
   }
 
   /** The subject's vaultId, or a new vault when it has none; unlike {@link rotateVault}, it never replaces one. */
-  async ensureVault(sub: string): Promise<string> {
+  async ensureVault(sub: UserStoreOwner): Promise<string> {
     const currentVaultId = await this.getVaultId(sub);
     if (currentVaultId) return currentVaultId;
     const createdVaultId = randomUUID();
@@ -202,7 +205,7 @@ export class SessionCredentialVault {
    * `(sub, vaultId)` and add its key to the key set. Used both to commit
    * authorize-time credentials and to additively add a credential mid-session.
    */
-  async store(sub: string, vaultId: string, key: string, value: StoredCredential): Promise<void> {
+  async store(sub: UserStoreOwner, vaultId: string, key: string, value: StoredCredential): Promise<void> {
     const aesKey = await this.deriveKey(sub, vaultId);
     const enc = await this.encryption.encryptObject(this.normalize(value), aesKey);
     const record: EncryptedCredentialRecord = { enc };
@@ -215,7 +218,7 @@ export class SessionCredentialVault {
    * Returns undefined when there is no live vault or no such key, or when
    * decryption fails (e.g. a stale pointer to rotated-away ciphertext).
    */
-  async get(sub: string, key: string): Promise<StoredCredential | undefined> {
+  async get(sub: UserStoreOwner, key: string): Promise<StoredCredential | undefined> {
     const vaultId = await this.getVaultId(sub);
     if (!vaultId) return undefined;
     const raw = await this.storage.get(this.dataKey(sub, vaultId, key));
@@ -235,7 +238,7 @@ export class SessionCredentialVault {
    * List the credential keys available in a subject's current vault. Returns an
    * empty array when there is no live vault (e.g. after rotation on reconnect).
    */
-  async list(sub: string): Promise<string[]> {
+  async list(sub: UserStoreOwner): Promise<string[]> {
     const vaultId = await this.getVaultId(sub);
     if (!vaultId) return [];
     return this.readKeySet(sub, vaultId);
@@ -245,7 +248,7 @@ export class SessionCredentialVault {
    * Remove a credential by key from a subject's current vault (deletes the
    * ciphertext and drops the key from the set). No-op when absent.
    */
-  async remove(sub: string, key: string): Promise<void> {
+  async remove(sub: UserStoreOwner, key: string): Promise<void> {
     const vaultId = await this.getVaultId(sub);
     if (!vaultId) return;
     await this.storage.delete(this.dataKey(sub, vaultId, key));
@@ -268,7 +271,11 @@ export class SessionCredentialVault {
    *
    * @returns the vaultId the credentials were staged against.
    */
-  async stage(pendingId: string, sub: string, credentials: Array<{ key: string } & StoredCredential>): Promise<string> {
+  async stage(
+    pendingId: string,
+    sub: UserStoreOwner,
+    credentials: Array<{ key: string } & StoredCredential>,
+  ): Promise<string> {
     const vaultId = await this.rotateVault(sub);
     const creds: Record<string, EncryptedCredentialRecord> = {};
     for (const cred of credentials) {
@@ -291,7 +298,7 @@ export class SessionCredentialVault {
    *
    * @returns true when a batch was committed, false when none was staged.
    */
-  async commit(pendingId: string, sub: string): Promise<boolean> {
+  async commit(pendingId: string, sub: UserStoreOwner): Promise<boolean> {
     const raw = await this.storage.get(this.pendingKey(pendingId));
     if (!raw) return false;
     let batch: PendingCredentialBatch;
@@ -301,7 +308,7 @@ export class SessionCredentialVault {
       await this.storage.delete(this.pendingKey(pendingId));
       return false;
     }
-    if (batch.sub !== sub) {
+    if (!isSameOwner(batch.sub, sub)) {
       // Identity mismatch — never bind credentials to a different subject.
       this.logger.warn('SessionCredentialVault: pending batch subject mismatch on commit; discarding');
       await this.storage.delete(this.pendingKey(pendingId));
@@ -324,7 +331,7 @@ export class SessionCredentialVault {
   // Key-set helpers
   // ============================================
 
-  private async readKeySet(sub: string, vaultId: string): Promise<string[]> {
+  private async readKeySet(sub: UserStoreOwner, vaultId: string): Promise<string[]> {
     const raw = await this.storage.get(this.keysKey(sub, vaultId));
     if (!raw) return [];
     try {
@@ -335,13 +342,13 @@ export class SessionCredentialVault {
     }
   }
 
-  private async writeKeySet(sub: string, vaultId: string, keys: string[]): Promise<void> {
+  private async writeKeySet(sub: UserStoreOwner, vaultId: string, keys: string[]): Promise<void> {
     // De-duplicate (the key set is a SET, mirroring the customer's design).
     const unique = [...new Set(keys)];
     await this.storage.set(this.keysKey(sub, vaultId), JSON.stringify(unique), this.credentialSetOpts);
   }
 
-  private async addKeyToSet(sub: string, vaultId: string, key: string): Promise<void> {
+  private async addKeyToSet(sub: UserStoreOwner, vaultId: string, key: string): Promise<void> {
     const keys = await this.readKeySet(sub, vaultId);
     if (!keys.includes(key)) {
       keys.push(key);

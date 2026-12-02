@@ -17,12 +17,16 @@
 
 import { signData, verifyData } from '@frontmcp/utils';
 
+import { isQualifiedUser, qualifiedUser, subjectOfOwner, type UserStoreOwner } from '../utils/user-store-owner';
+
 /**
  * The payload signed into a credential resume token.
  */
 export interface CredentialResumePayload {
   /** Subject the credential will be stored under (the request's authenticated sub). */
   sub: string;
+  /** The subject with its issuer and/or tenant, when the credential is stored under that instead. */
+  qualified?: string;
   /** Credential key being connected (e.g. provider id). */
   key: string;
   /** Optional opaque context forwarded back to `authenticate()` as `resume.context`. */
@@ -42,11 +46,12 @@ export const DEFAULT_RESUME_TTL_MS = 600_000;
  * @returns a compact base64url token string suitable for a URL query param.
  */
 export function signCredentialResumeToken(
-  input: { sub: string; key: string; context?: string; ttlMs?: number },
+  input: { sub: UserStoreOwner; key: string; context?: string; ttlMs?: number },
   secret: string,
 ): string {
   const payload: CredentialResumePayload = {
-    sub: input.sub,
+    sub: subjectOfOwner(input.sub),
+    ...(isQualifiedUser(input.sub) && { qualified: input.sub.qualified }),
     key: input.key,
     ...(input.context !== undefined ? { context: input.context } : {}),
     exp: Date.now() + (input.ttlMs ?? DEFAULT_RESUME_TTL_MS),
@@ -90,10 +95,18 @@ export function verifyCredentialResumeToken(
   if (payload.context !== undefined && typeof payload.context !== 'string') {
     return null;
   }
+  if (payload.qualified !== undefined && typeof payload.qualified !== 'string') {
+    return null;
+  }
   if (now >= payload.exp) {
     return null; // expired
   }
   return payload;
+}
+
+/** Who a resume token stores its credential for: the qualified user it names, or else its subject. */
+export function resumeOwnerOf(payload: CredentialResumePayload): UserStoreOwner {
+  return payload.qualified === undefined ? payload.sub : qualifiedUser(payload.sub, payload.qualified);
 }
 
 /**

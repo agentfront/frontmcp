@@ -22,6 +22,7 @@ import {
   principalResolverSchema,
   publicAccessConfigSchema,
   secureStoreConfigSchema,
+  tenantResolverSchema,
   tokenRefreshConfigSchema,
   tokenStorageConfigSchema,
   upstreamProviderSchema,
@@ -78,6 +79,8 @@ const sharedAuthFields = {
   expectedAudience: z.union([z.string(), z.array(z.string())]).optional(),
   // Decides who a verified token speaks for: a person, a machine or no one (#1363)
   principal: principalResolverSchema.optional(),
+  // How the caller's tenant is read from a verified token (#1630)
+  tenant: tenantResolverSchema.optional(),
   incrementalAuth: incrementalAuthConfigSchema.optional(),
   /**
    * Require the OAuth client to be KNOWN (registered via DCR / pre-registered,
