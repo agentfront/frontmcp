@@ -87,8 +87,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +51 and +51: this.fetch() sends a credential through the fetch its destination check answers, and one caller's
   // credential changes run one after another (#1631)
   // Then +10 and +10: LocalStorageAdapter.writesPlaintext, which KeyPersistence reads before it stores key material
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_372_497 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_379_681 },
+  // Then measured at the top of the 1.15.x batch, with every branch stacked: 10 bytes below the budgets summed above
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_372_487 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_379_671 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
