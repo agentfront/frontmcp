@@ -29,6 +29,7 @@ import { CredentialChangeInvalidation } from './cache.credential-changes';
 import { CachePluginConfigurationError } from './cache.errors';
 import {
   appOfTool,
+  callerGenerationKey,
   callerIdentityOf,
   generationKeysOfCall,
   keyByValue,
@@ -403,6 +404,8 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   private readonly readKeys = new WeakMap<object, CallKey | typeof NOT_CACHED>();
   /** The calls whose read a pending credential change refused. */
   private readonly refusedReads = new WeakSet<object>();
+  /** The generation of each call's caller before the call read its credentials. */
+  private readonly callerGenerations = new WeakMap<object, string | null>();
   private readonly singleFlight: SingleFlight | undefined;
 
   constructor(options: CachePluginOptions = CachePlugin.defaultOptions) {
@@ -650,9 +653,36 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     if (at === 'write' && this.refusedReads.has(toolContext)) return false;
     const invalidation = this.get(CacheCredentialChangesToken);
     if (!(invalidation instanceof CredentialChangeInvalidation)) return true;
-    const allowed = await invalidation.allows(callerIdentityOf(callerSourceOf(toolContext)));
+    const identity = callerIdentityOf(callerSourceOf(toolContext));
+    const allowed = (await invalidation.allows(identity)) && (await this.callerUnchanged(toolContext, identity));
     if (!allowed && at === 'read') this.refusedReads.add(toolContext);
     return allowed;
+  }
+
+  /**
+   * Note the caller's generation before the call reads its credentials (the `authProviders` check), so a credential
+   * change between that read and the cache read keeps the call's result out of the cache.
+   */
+  @ToolHook.Will('checkToolCredentials', { priority: 1000 })
+  async noteCallerGeneration(flowCtx: FlowCtxOf<'tools:call-tool'>) {
+    const { toolContext } = flowCtx.state;
+    const invalidation = this.get(CacheCredentialChangesToken);
+    if (!toolContext || !(invalidation instanceof CredentialChangeInvalidation)) return;
+    const identity = callerIdentityOf(callerSourceOf(toolContext));
+    const store = this.get(CacheStoreToken);
+    if (identity === undefined || !store.readGenerations) return;
+    // A renewal still pending for the caller is tried first, so the generation noted is the one it gives
+    await invalidation.allows(identity);
+    const [generation] = await store.readGenerations([callerGenerationKey(identity)]);
+    this.callerGenerations.set(toolContext, generation ?? null);
+  }
+
+  /** Whether the caller's generation is the one noted before the call read its credentials. */
+  private async callerUnchanged(toolContext: object, identity: string | undefined): Promise<boolean> {
+    if (identity === undefined || !this.callerGenerations.has(toolContext)) return true;
+    const store = this.get(CacheStoreToken);
+    const [current] = (await store.readGenerations?.([callerGenerationKey(identity)])) ?? [null];
+    return (current ?? null) === this.callerGenerations.get(toolContext);
   }
 
   /**

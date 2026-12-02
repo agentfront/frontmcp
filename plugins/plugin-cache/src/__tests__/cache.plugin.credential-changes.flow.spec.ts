@@ -51,7 +51,21 @@ class ChangeCrmTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [CrmProfileTool, ChangeCrmTool] })
+@Tool({
+  name: 'crm_contacts',
+  description: 'Reads the caller CRM contacts with their CRM key',
+  inputSchema: {},
+  authProviders: ['racing'],
+  cache: { ttl: 300 },
+})
+class CrmContactsTool extends ToolContext {
+  async execute() {
+    executions += 1;
+    return { execution: executions };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [CrmProfileTool, ChangeCrmTool, CrmContactsTool] })
 class DeskApp {}
 
 const crm: CredentialProviderConfig = { name: 'crm', scope: 'user', loading: 'lazy', factory: async () => null };
@@ -194,14 +208,12 @@ describe('CachePlugin with invalidation, when invalidating fails', () => {
       await profileExecution(server);
       await server.callTool('change_crm', { change: 'revoke-all' }, caller('alice'));
       const whileFailing = await profileExecution(server);
-      const stillFailing = await profileExecution(server);
       const afterRenewal = await profileExecution(server);
 
-      expect({ whileFailing, stillFailing, afterRenewal, again: await profileExecution(server) }).toEqual({
+      expect({ whileFailing, afterRenewal, again: await profileExecution(server) }).toEqual({
         whileFailing: { execution: 2 },
-        stillFailing: { execution: 3 },
-        afterRenewal: { execution: 4 },
-        again: { execution: 4 },
+        afterRenewal: { execution: 3 },
+        again: { execution: 3 },
       });
     } finally {
       renew.mockRestore();
@@ -232,6 +244,45 @@ describe('CachePlugin with invalidation, when the call refused at its read could
       });
     } finally {
       renew.mockRestore();
+      await server.dispose();
+    }
+  });
+});
+
+describe('CachePlugin with invalidation, when a credential changes after the call read it', () => {
+  it('stores nothing the call computed with the credential the change replaced', async () => {
+    let server: DirectMcpServer | undefined;
+    let rotateDuringRead = true;
+    const racing: CredentialProviderConfig = {
+      name: 'racing',
+      scope: 'user',
+      loading: 'lazy',
+      factory: async () => {
+        if (rotateDuringRead && server) {
+          rotateDuringRead = false;
+          const credential = { type: 'api_key' as const, key: 'rotated', headerName: 'X-Api-Key' };
+          await server.scope.providers
+            .get(AUTH_PROVIDERS_VAULT)
+            .replaceCredential('', 'racing', credential, 'user', 'alice', {
+              type: 'rotated',
+              caller: { user: { sub: 'alice', issuer: 'direct' } },
+            });
+        }
+        return { type: 'api_key', key: 'read-before-rotation', headerName: 'X-Api-Key' };
+      },
+    };
+    server = await startServer({
+      plugins: [CachePlugin.init({ type: 'memory', invalidation: true })],
+      authProvidersVault: { providers: [crm, racing] },
+    });
+    const contacts = async () => (await server!.callTool('crm_contacts', {}, caller('alice'))).structuredContent;
+    try {
+      expect([await contacts(), await contacts(), await contacts()]).toEqual([
+        { execution: 1 },
+        { execution: 2 },
+        { execution: 2 },
+      ]);
+    } finally {
       await server.dispose();
     }
   });
