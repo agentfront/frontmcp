@@ -512,9 +512,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
 
       # frontmcp.dev opens a "Move to FrontMCP X.Y.Z" pull request: its docs are drafted from this release's
-      # diff and pull request descriptions, then reviewed (frontmcp.dev's docs/release-pass.md).
+      # diff and pull request descriptions, then reviewed (frontmcp.dev's docs/release-pass.md). An rc opens it
+      # early, as a draft, and the stable release finishes it. A beta sends nothing.
       - name: Notify frontmcp.dev
-        if: ${{ needs.prepare.outputs.is_prerelease != 'true' }}
+        if: ${{ needs.prepare.outputs.is_prerelease != 'true' || needs.prepare.outputs.npm_tag == 'rc' }}
         continue-on-error: true
         uses: actions/github-script@v8
         env:
