@@ -186,13 +186,13 @@ function hasCredentialVault(scope: ScopeEntry): boolean {
 function listenToCredentialChanges(
   options: CachePluginOptions,
   store: CacheStoreInterface,
-  changes: CredentialChanges,
   contextStorage: FrontMcpContextStorage,
   scope: ScopeEntry,
   logger: FrontMcpLogger,
 ): void {
+  if (!hasCredentialVault(scope)) return;
   if (options.invalidation) {
-    changes.on(
+    scope.providers.get<CredentialChanges>(CREDENTIAL_CHANGES).on(
       invalidateOnCredentialChange(
         store,
         () => contextStorage.getStore(),
@@ -201,12 +201,10 @@ function listenToCredentialChanges(
     );
     return;
   }
-  if (hasCredentialVault(scope)) {
-    logger.info(
-      'CachePlugin keeps cached results when an authProviders credential is set, rotated or revoked, since its ' +
-        "invalidation is off: set CachePlugin.init({ invalidation: true }) to drop the caller's entries then.",
-    );
-  }
+  logger.info(
+    'CachePlugin keeps cached results when an authProviders credential is set, rotated or revoked, since its ' +
+      "invalidation is off: set CachePlugin.init({ invalidation: true }) to drop the caller's entries then.",
+  );
 }
 
 /**
@@ -351,14 +349,13 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     providers.push({
       name: 'cache:credential-changes',
       provide: CacheCredentialChangesToken,
-      inject: () => [CacheStoreToken, CREDENTIAL_CHANGES, FrontMcpContextStorage, ScopeEntry, FrontMcpLogger] as const,
+      inject: () => [CacheStoreToken, FrontMcpContextStorage, ScopeEntry, FrontMcpLogger] as const,
       useFactory: (
         store: CacheStoreInterface,
-        changes: CredentialChanges,
         contextStorage: FrontMcpContextStorage,
         scope: ScopeEntry,
         logger: FrontMcpLogger,
-      ) => listenToCredentialChanges(options, store, changes, contextStorage, scope, logger),
+      ) => listenToCredentialChanges(options, store, contextStorage, scope, logger),
     });
     providers.push({
       name: 'cache:accessor',
