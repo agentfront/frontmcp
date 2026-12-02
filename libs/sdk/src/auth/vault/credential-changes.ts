@@ -1,5 +1,4 @@
 import type { CredentialChangeEvent, CredentialChangeListener } from '@frontmcp/auth';
-import type { Token } from '@frontmcp/di';
 
 import type { FrontMcpLogger } from '../../common/interfaces/logger.interface';
 
@@ -36,5 +35,4 @@ export class CredentialChanges {
   }
 }
 
-/** The server's {@link CredentialChanges}: `this.get(CREDENTIAL_CHANGES).on(listener)`. */
-export const CREDENTIAL_CHANGES = Symbol.for('frontmcp:CREDENTIAL_CHANGES') as Token<CredentialChanges>;
+export { CREDENTIAL_CHANGES } from './credential-changes.token';

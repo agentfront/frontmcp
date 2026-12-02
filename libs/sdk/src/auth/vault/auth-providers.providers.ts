@@ -40,7 +40,8 @@ import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { sessionScopeIdentity } from '../session-scope-identity';
 import { CREDENTIAL_CACHE } from './credential-cache';
-import { CREDENTIAL_CHANGES, type CredentialChanges } from './credential-changes';
+import type { CredentialChanges } from './credential-changes';
+import { CREDENTIAL_CHANGES } from './credential-changes.token';
 
 /**
  * Token for lazy loader (internal use)

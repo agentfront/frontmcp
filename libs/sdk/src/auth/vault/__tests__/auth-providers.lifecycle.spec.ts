@@ -350,3 +350,18 @@ describe('a credential change listener that fails', () => {
     expect(changes).toHaveLength(1);
   });
 });
+
+describe('a server without authProvidersVault', () => {
+  it('builds no CredentialChanges', async () => {
+    const plain = await FrontMcpInstance.createDirect({
+      info: { name: 'vault-lifecycle-none', version: '1.0.0' },
+      apps: [DeskApp],
+      logging: { level: LogLevel.Off },
+    } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
+    try {
+      expect(() => plain.scope.providers.get(CREDENTIAL_CHANGES)).toThrow();
+    } finally {
+      await plain.dispose();
+    }
+  });
+});
