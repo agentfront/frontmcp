@@ -12,6 +12,7 @@ import { type DirectMcpServer } from '../../direct/direct.types';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 
 const sent: Array<{ url: string; authorization: string | null; connectedTo?: string[] }> = [];
+const pinnedContentTypes: Array<string | null> = [];
 
 /** Where each host under the wildcard origin resolves to. */
 const dnsAnswers: Record<string, string> = {
@@ -32,6 +33,7 @@ jest.mock('@frontmcp/utils', () => {
           authorization: new Headers(init.headers).get('authorization'),
           connectedTo: addresses.map(({ address }) => address),
         });
+        pinnedContentTypes.push(new Headers(init.headers).get('content-type'));
         return new Response('{}');
       },
   };
@@ -49,7 +51,15 @@ class CallTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [CallTool] })
+@Tool({ name: 'post_text', inputSchema: { url: z.string() } })
+class PostTextTool extends ToolContext {
+  async execute({ url }: { url: string }) {
+    const response = await this.fetch(url, { method: 'POST', body: 'hello', credentials: { provider: 'crm' } });
+    return { url: response.url, cloneUrl: response.clone().url, redirected: response.redirected };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [CallTool, PostTextTool] })
 class DeskApp {}
 
 const warnings: string[] = [];
@@ -120,6 +130,18 @@ describe('a provider with origins', () => {
       { url: 'https://api.crm.example/contacts', authorization: 'Bearer crm-token' },
       { url: 'https://eu.files.crm.example/f/1', authorization: 'Bearer crm-token', connectedTo: ['203.0.113.10'] },
     ]);
+  });
+
+  it('answers as fetch does through the checked addresses: the response URL, and text/plain for a string body', async () => {
+    pinnedContentTypes.length = 0;
+    const answer = await server.callTool('post_text', { url: 'https://eu.files.crm.example/upload' });
+
+    expect(answer.structuredContent).toEqual({
+      url: 'https://eu.files.crm.example/upload',
+      cloneUrl: 'https://eu.files.crm.example/upload',
+      redirected: false,
+    });
+    expect(pinnedContentTypes).toEqual(['text/plain;charset=UTF-8']);
   });
 
   it('refuses a host a wildcard names when it resolves to a private or link-local address, or does not resolve', async () => {

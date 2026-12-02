@@ -129,10 +129,23 @@ function sendTo(addresses: readonly LookupAddress[]): CredentialSend | undefined
     if (input instanceof Request || (body !== undefined && body !== null && typeof body !== 'string')) {
       return fetch(input, init);
     }
-    const response = await pinned(input, { ...rest, ...(typeof body === 'string' && { body }) });
+    const headers = new Headers(rest.headers);
+    if (typeof body === 'string' && !headers.has('content-type'))
+      headers.set('content-type', 'text/plain;charset=UTF-8');
+    const response = await pinned(input, { ...rest, headers, ...(typeof body === 'string' && { body }) });
     if (init.redirect === 'error' && response.status >= 300 && response.status < 400) {
       throw new TypeError(`fetch failed: ${String(input)} redirected`);
     }
-    return response;
+    return withUrl(response, String(input));
   };
+}
+
+/** `response` answering `url`, as fetch's own: `url` and `redirected` set, and kept by `clone()`. */
+function withUrl(response: Response, url: string): Response {
+  const clone = response.clone.bind(response);
+  return Object.defineProperties(response, {
+    url: { value: url },
+    redirected: { value: false },
+    clone: { value: () => withUrl(clone(), url) },
+  });
 }
