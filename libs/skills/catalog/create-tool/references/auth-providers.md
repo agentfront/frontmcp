@@ -303,9 +303,14 @@ const nangoSource: CredentialSource = {
 ```
 
 - `get()` is asked when the vault has no credential, before the provider's factory; what it returns is kept as a
-  factory's credential is.
-- The optional `set`, `delete` and `deleteUser` get the caller's `set()`/`rotate()`, `revoke()`/`revokeAll()` and the
-  vault's `deleteUser()`, before the vault does. Without them only the vault changes.
+  factory's credential is. An expired credential counts as none.
+- `set()` (optional) gets the caller's `set()` and `rotate()` before the vault does. Without it only the vault changes.
+- `delete()` (optional) gets the caller's `revoke()` and `revokeAll()` before the vault does. Without it, a revocation
+  is refused with `CredentialChangeRefusedError`, and the vault is left unchanged, when `get()` still answers a live
+  credential for the caller: the next read would take it from the source again. When `delete()` fails for some
+  providers on `revokeAll()`, the others are revoked and the failure is thrown, so it can be retried.
+- `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does. Without it only the vault changes.
+- One caller's changes run one after another on an instance, so the source and the vault keep the same credential.
 
 ## Credential vault
 
