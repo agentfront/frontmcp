@@ -9,13 +9,11 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { AuthInfo } from '@frontmcp/protocol';
-
 import { createTestFetchServer, type TestFetchServer } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import { RawSessionClient, type RawJsonRpcReply } from '../../../__test-utils__/helpers/raw-session-client';
 import { App, FlowHooksOf, Plugin, Skill, type FlowCtxOf } from '../../../common';
 import { type Scope } from '../../../scope/scope.instance';
-import { createInMemoryServer } from '../../../transport/in-memory-server';
+import { createInMemoryServer, type CreateInMemoryServerOptions } from '../../../transport/in-memory-server';
 
 const ADMIN = { roles: { any: ['admin'] } };
 const FilterSkillsHook = FlowHooksOf('skills:filter');
@@ -76,13 +74,12 @@ async function config() {
   };
 }
 
-const callerAuth = (roles: string[]): AuthInfo =>
-  ({
-    token: 'token',
-    clientId: 'client',
-    scopes: [],
-    extra: { user: { sub: roles.join('-') || 'nobody', roles } },
-  }) as AuthInfo;
+const callerAuth = (roles: string[]): CreateInMemoryServerOptions['authInfo'] => ({
+  token: 'token',
+  clientId: 'client',
+  scopes: [],
+  extra: { user: { sub: roles.join('-') || 'nobody', roles } },
+});
 
 /** An error without the URI it names, so two answers compare by what they reveal. */
 const withoutUri = (reply: RawJsonRpcReply, uri: string) => ({
