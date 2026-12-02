@@ -95,6 +95,8 @@ const Stage = StageHookOf(name);
 
 /** Reserved params that must never be treated as the credential field value. */
 const RESERVED_CONNECT_PARAMS = new Set<string>(['token', 'csrf', 'action']);
+/** The input of a provider's connect page: one name for every provider, so none takes a reserved name. */
+const PROVIDER_CONNECT_FIELD = 'value';
 
 @Flow({
   name,
@@ -276,7 +278,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
         buildConnectPage({
           token,
           field: toLoginExtraFields({
-            [link.provider]: {
+            [PROVIDER_CONNECT_FIELD]: {
               type: 'password',
               label: connectPages.labelOf(link),
               required: true,
@@ -299,7 +301,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       return;
     }
 
-    const result = await connectPages.complete(link, fields[link.provider] ?? '');
+    const result = await connectPages.complete(link, fields[PROVIDER_CONNECT_FIELD] ?? '');
     if (!result.ok) {
       this.respond(render(result.message));
       return;

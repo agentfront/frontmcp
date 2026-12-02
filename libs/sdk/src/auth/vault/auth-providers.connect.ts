@@ -6,6 +6,8 @@ import {
   tenantOf,
   type AuthProvidersRegistry,
   type AuthProvidersVault,
+  type CredentialConnectConfig,
+  type CredentialConnectResult,
   type CredentialPrincipal,
 } from '@frontmcp/auth';
 import type { Token } from '@frontmcp/di';
@@ -121,22 +123,14 @@ export class AuthProvidersConnect {
       return { ok: false, message: 'This connect link was tried too many times. Run the tool again to get a new one.' };
     }
 
-    const result = await config.connect
-      .verify({
-        value,
-        userSub: link.user.sub,
-        ...(link.user.tenantId !== undefined && { tenantId: link.user.tenantId }),
-      })
-      .catch((error: unknown) => {
-        this.options.logger.warn(`connect.verify of auth provider "${link.provider}" failed: ${errorName(error)}`);
-        return undefined;
-      });
+    const result = await this.verifyValue(config.connect, link, value);
     if (!result || typeof result !== 'object') return { ok: false, message: 'Could not connect. Please try again.' };
     if (!result.ok) return { ok: false, message: result.message };
     if (!credentialSchema.safeParse(result.credential).success) {
       this.options.logger.warn(`connect.verify of auth provider "${link.provider}" returned no known credential type`);
       return { ok: false, message: 'Could not connect. Please try again.' };
     }
+    if (Date.now() >= link.exp) return { ok: false, message: EXPIRED_MESSAGE };
     if (!(await this.claim(`authproviders-connect-link:${link.jti}`, link)))
       return { ok: false, message: USED_MESSAGE };
 
@@ -153,6 +147,24 @@ export class AuthProvidersConnect {
       },
     );
     return { ok: true };
+  }
+
+  /** The provider's answer to a submitted value, or undefined when `verify` throws or rejects. */
+  private async verifyValue(
+    connect: CredentialConnectConfig,
+    link: AuthProvidersConnectLink,
+    value: string,
+  ): Promise<CredentialConnectResult | undefined> {
+    try {
+      return await connect.verify({
+        value,
+        userSub: link.user.sub,
+        ...(link.user.tenantId !== undefined && { tenantId: link.user.tenantId }),
+      });
+    } catch (error) {
+      this.options.logger.warn(`connect.verify of auth provider "${link.provider}" failed: ${errorName(error)}`);
+      return undefined;
+    }
   }
 
   private async usedUp(link: AuthProvidersConnectLink): Promise<boolean> {
@@ -182,6 +194,7 @@ export class AuthProvidersConnect {
 }
 
 const USED_MESSAGE = 'This connect link was already used. Run the tool again to get a new one.';
+const EXPIRED_MESSAGE = 'This connect link expired. Run the tool again to get a new one.';
 
 /** Who a connect page names: the user's email, else name, else subject; never a token or a secret. */
 function accountOf(user: { sub: string; email?: unknown; name?: unknown }): string {

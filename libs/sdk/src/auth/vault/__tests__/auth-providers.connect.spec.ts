@@ -31,8 +31,20 @@ class CrmContactTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'token_contact', inputSchema: {}, authProviders: ['token'] })
+class TokenContactTool extends ToolContext {
+  async execute() {
+    const resolved = await this.authProviders.get('token');
+    const key = resolved?.credential.type === 'api_key' ? resolved.credential.key : '';
+    return { keyEndsWith: key.slice(-4) };
+  }
+}
+
 @App({ id: 'desk', name: 'Desk', tools: [CrmContactTool] })
 class DeskApp {}
+
+@App({ id: 'tokens', name: 'Tokens', tools: [TokenContactTool] })
+class TokensApp {}
 
 const HOST = 'desk.example.com';
 const RESOURCE = `http://${HOST}`;
@@ -70,10 +82,15 @@ afterAll(async () => {
   }
 });
 
-async function serverWith(auth: AuthConfig, provider = crm, storage?: MemoryStorageAdapter): Promise<TestFetchServer> {
+async function serverWith(
+  auth: AuthConfig,
+  provider = crm,
+  storage?: MemoryStorageAdapter,
+  app: typeof DeskApp = DeskApp,
+): Promise<TestFetchServer> {
   const server = await createTestFetchServer({
     info: { name: 'desk-connect', version: '1.0.0' },
-    apps: [DeskApp],
+    apps: [app],
     auth,
     authProvidersVault: { providers: [provider], ...(storage && { storage: { adapter: storage } }) },
   });
@@ -81,19 +98,19 @@ async function serverWith(auth: AuthConfig, provider = crm, storage?: MemoryStor
   return server;
 }
 
-async function callContact(server: TestFetchServer, token: string): Promise<JsonRpcMessage> {
+async function callContact(server: TestFetchServer, token: string, tool = 'crm_contact'): Promise<JsonRpcMessage> {
   const { message } = await rpc20260728(
     server.handler,
     'tools/call',
-    { name: 'crm_contact', arguments: {} },
+    { name: tool, arguments: {} },
     { headers: { host: HOST, authorization: `Bearer ${token}` } },
   );
   return message;
 }
 
 /** The link a refused call carries, as a path and query on the server. */
-async function connectPathFrom(server: TestFetchServer, token: string): Promise<string> {
-  const message = await callContact(server, token);
+async function connectPathFrom(server: TestFetchServer, token: string, tool = 'crm_contact'): Promise<string> {
+  const message = await callContact(server, token, tool);
   expect(message.error?.code).toBe(-32001);
   const authUrl = String((message.error?.data as { authUrl?: unknown }).authUrl);
   expect(authUrl.startsWith(`${RESOURCE}/oauth/connect?token=`)).toBe(true);
@@ -102,7 +119,7 @@ async function connectPathFrom(server: TestFetchServer, token: string): Promise<
 
 async function submit(server: TestFetchServer, connectPath: string, value: string): Promise<string> {
   const token = new URLSearchParams(connectPath.split('?')[1]).get('token') ?? '';
-  const response = await postForm(server.handler, '/oauth/connect', { token, crm: value }, HOST);
+  const response = await postForm(server.handler, '/oauth/connect', { token, value }, HOST);
   return response.text();
 }
 
@@ -207,6 +224,69 @@ describe.each([
   });
 });
 
+describe('the connect page of a provider in transparent mode', () => {
+  let issuer: TestJwtIssuer;
+  const transparent = () =>
+    ({
+      mode: 'transparent',
+      provider: issuer.issuer,
+      providerConfig: { jwks: issuer.jwks },
+      expectedAudience: RESOURCE,
+    }) as AuthConfig;
+  const tokenFor = (sub: string) => issuer.sign({ aud: RESOURCE }, sub);
+
+  beforeAll(async () => {
+    issuer = await createTestJwtIssuer();
+  });
+
+  it('keeps what the user enters for a provider named as a field of the page, such as token', async () => {
+    const server = await serverWith(transparent(), { ...crm, name: 'token' }, undefined, TokensApp);
+    const connectPath = await connectPathFrom(server, await tokenFor('henry'), 'token_contact');
+
+    expect(await submit(server, connectPath, 'crm_henry_h3nr')).toContain('&quot;token&quot; is now connected');
+    expect((await callContact(server, await tokenFor('henry'), 'token_contact')).result?.['structuredContent']).toEqual(
+      { keyEndsWith: 'h3nr' },
+    );
+  });
+
+  it('refuses a value when connect.verify throws before it returns a promise', async () => {
+    const throwing = {
+      ...crm,
+      connect: {
+        verify: (() => {
+          throw new Error('verifier misconfigured');
+        }) as unknown as NonNullable<CredentialProviderConfig['connect']>['verify'],
+      },
+    };
+    const server = await serverWith(transparent(), throwing);
+    const connectPath = await connectPathFrom(server, await tokenFor('ivan'));
+
+    expect(await submit(server, connectPath, 'crm_ivan_1van')).toContain('Could not connect. Please try again.');
+  });
+
+  it('keeps nothing when the link expires while connect.verify checks the value', async () => {
+    const realNow = Date.now;
+    const slow = {
+      ...crm,
+      connect: {
+        verify: async ({ value }: { value: string }) => {
+          const later = realNow() + 11 * 60_000;
+          jest.spyOn(Date, 'now').mockImplementation(() => later);
+          return { ok: true as const, credential: { type: 'api_key' as const, key: value, headerName: 'X-Api-Key' } };
+        },
+      },
+    };
+    const server = await serverWith(transparent(), slow);
+    const connectPath = await connectPathFrom(server, await tokenFor('judy'));
+
+    const answer = await submit(server, connectPath, 'crm_judy_jud1');
+    jest.restoreAllMocks();
+
+    expect(answer).toContain('This connect link expired');
+    expect((await callContact(server, await tokenFor('judy'))).error?.code).toBe(-32001);
+  });
+});
+
 describe('a credential kept through the connect page', () => {
   it('is kept until it is revoked, not for cacheTtl', async () => {
     const issuer = await createTestJwtIssuer();
@@ -226,6 +306,7 @@ describe('a credential kept through the connect page', () => {
     await submit(server, await connectPathFrom(server, await issuer.sign({ aud: RESOURCE }, 'alice')), 'crm_kept');
 
     const credentialWrite = writes.mock.calls.find(([key]) => /^authproviders:user:[0-9a-f]+:crm$/.test(key));
+    expect(credentialWrite).toBeDefined();
     expect(credentialWrite?.[2]).toBeUndefined();
   });
 });
