@@ -11,7 +11,7 @@ import type { AuthLogger } from '../common/auth-logger.interface';
 import { CredentialChangeRefusedError } from '../errors/auth-internal.errors';
 import { credentialSchema, type Credential } from '../session';
 import { qualifiedUser, type UserStoreOwner } from '../utils/user-store-owner';
-import type { AuthProvidersAccessor } from './auth-providers.accessor';
+import type { AuthProvidersLifecycleAccessor } from './auth-providers.accessor';
 import type { AuthProvidersRegistry, NormalizedProviderConfig } from './auth-providers.registry';
 import type {
   CredentialChangeCaller,
@@ -27,7 +27,7 @@ import type { LazyCredentialLoader } from './credential-loaders/lazy-loader';
 /**
  * AuthProvidersAccessorImpl - Runtime implementation
  */
-export class AuthProvidersAccessorImpl implements AuthProvidersAccessor {
+export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor {
   constructor(
     private readonly registry: AuthProvidersRegistry,
     private readonly vault: AuthProvidersVault,

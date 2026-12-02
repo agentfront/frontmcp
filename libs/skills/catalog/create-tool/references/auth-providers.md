@@ -244,6 +244,8 @@ const revoked = await this.authProviders.revokeAll(); // every user and session 
   `{ type: 'set' | 'rotated' | 'revoked' | 'user-deleted', providers, caller, at }`. Events name providers, never a
   credential.
 - Each request reads the kept credential again, so a revoke on another instance is seen by the next request.
+- `this.authProviders` is typed as `AuthProvidersLifecycleAccessor`, which extends `AuthProvidersAccessor` with these
+  four methods; they join `AuthProvidersAccessor` itself in 2.0 (BC2-009).
 
 ## Credential vault
 

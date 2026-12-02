@@ -53,7 +53,7 @@ export { extractCredentialExpiry } from './credential-helpers';
 export { CredentialCache, type CacheStats } from './credential-cache';
 
 // Accessor
-export type { AuthProvidersAccessor } from './auth-providers.accessor';
+export type { AuthProvidersAccessor, AuthProvidersLifecycleAccessor } from './auth-providers.accessor';
 export { AUTH_PROVIDERS_ACCESSOR } from './auth-providers.accessor';
 export { AuthProvidersAccessorImpl } from './auth-providers.accessor.impl';
 

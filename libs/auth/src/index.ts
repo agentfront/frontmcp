@@ -650,6 +650,7 @@ export {
   CredentialCache,
   // Accessor
   type AuthProvidersAccessor,
+  type AuthProvidersLifecycleAccessor,
   AUTH_PROVIDERS_ACCESSOR,
   AuthProvidersAccessorImpl,
   // Registry

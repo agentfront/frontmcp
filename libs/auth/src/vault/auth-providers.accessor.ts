@@ -149,6 +149,22 @@ export interface AuthProvidersAccessor {
   invalidateAll(): void;
 
   /**
+   * List all registered provider names.
+   */
+  listProviders(): string[];
+
+  /**
+   * List all available credentials (loaded in cache or vault).
+   */
+  listAvailable(): Promise<string[]>;
+}
+
+/**
+ * `this.authProviders` in a context: {@link AuthProvidersAccessor} with the lifecycle of the caller's credentials. In 2.0
+ * these methods join `AuthProvidersAccessor` itself (BC2-009).
+ */
+export interface AuthProvidersLifecycleAccessor extends AuthProvidersAccessor {
+  /**
    * Keep a credential for the caller, in place of the one kept for them: a `user` provider's for the signed-in user,
    * a `session` provider's for the verified session. Every instance on a shared `authProvidersVault.storage` sees it,
    * and the server reports a `set` change.
@@ -183,16 +199,6 @@ export interface AuthProvidersAccessor {
    * @returns The providers whose credential was deleted
    */
   revokeAll(): Promise<string[]>;
-
-  /**
-   * List all registered provider names.
-   */
-  listProviders(): string[];
-
-  /**
-   * List all available credentials (loaded in cache or vault).
-   */
-  listAvailable(): Promise<string[]>;
 }
 
 /**

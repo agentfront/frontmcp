@@ -187,3 +187,37 @@ await client.readResource({ uri: page.skills[0].uri });
 ```
 
 **Automatic fix:** no
+
+## BC2-009: AuthProvidersAccessor requires the credential lifecycle methods
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+FrontMCP 1.15 adds `set()`, `rotate()`, `revoke()` and `revokeAll()` to `this.authProviders` (#1631). So that an object written against the 1.15.0 `AuthProvidersAccessor` (a test double, or an accessor of your own registered under `AUTH_PROVIDERS_ACCESSOR`) still compiles, they are on `AuthProvidersLifecycleAccessor`, which extends it, and `this.authProviders` is typed as that. In 2.0 the four methods join `AuthProvidersAccessor` itself, and `AuthProvidersLifecycleAccessor` stays as an alias. To prepare: give an object typed as `AuthProvidersAccessor` the four methods, or type it as `AuthProvidersLifecycleAccessor` now.
+
+**Before:**
+
+```typescript
+// 1.x: compiles without the lifecycle methods
+const accessor: AuthProvidersAccessor = {
+  get,
+  getMany,
+  headers,
+  headersMany,
+  refresh,
+  has,
+  isRegistered,
+  invalidate,
+  invalidateAll,
+  listProviders,
+  listAvailable,
+};
+```
+
+**After:**
+
+```typescript
+// 2.0: AuthProvidersAccessor also requires set, rotate, revoke and revokeAll
+const accessor: AuthProvidersAccessor = { ...accessorOf115, set, rotate, revoke, revokeAll };
+```
+
+**Automatic fix:** no
