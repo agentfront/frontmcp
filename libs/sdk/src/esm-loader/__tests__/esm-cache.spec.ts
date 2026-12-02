@@ -46,7 +46,7 @@ jest.mock('@frontmcp/utils', () => ({
     if (val === undefined) throw new Error(`ENOENT: ${p}`);
     return val;
   }),
-  writeFile: jest.fn(async (p: string, content: string) => {
+  writeFileAtomic: jest.fn(async (p: string, content: string) => {
     store.set(p, content);
   }),
   fileExists: jest.fn(async (p: string) => store.has(p) || hasEntriesUnder(p)),
@@ -54,9 +54,6 @@ jest.mock('@frontmcp/utils', () => ({
     const val = store.get(p);
     if (!val) return undefined;
     return JSON.parse(val) as T;
-  }),
-  writeJSON: jest.fn(async (p: string, data: unknown) => {
-    store.set(p, JSON.stringify(data));
   }),
   ensureDir: jest.fn(async () => undefined),
   rm: jest.fn(async (p: string) => {

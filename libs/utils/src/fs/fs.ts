@@ -126,6 +126,32 @@ export async function writeFile(p: string, content: string, options?: { mode?: n
 }
 
 /**
+ * Write content to a file in one step: it goes to a uniquely named file in the same directory, which is then
+ * renamed over `p`. A reader of `p` sees the old content or the new content, never a partly written file.
+ *
+ * **Node.js only** - throws an error if called in browser.
+ *
+ * @param p - Path to write to
+ * @param content - Content to write
+ * @param options - Optional mode (permissions) for the written file
+ *
+ * @example
+ * await writeFileAtomic('/path/to/cache/bundle.mjs', source);
+ */
+export async function writeFileAtomic(p: string, content: string, options?: { mode?: number }): Promise<void> {
+  const fsp = getFsp();
+  const { randomBytes } = require('crypto') as typeof import('crypto');
+  const pendingPath = `${p}.${randomBytes(8).toString('hex')}.tmp`;
+  try {
+    await fsp.writeFile(pendingPath, content, { encoding: 'utf8', mode: options?.mode, flag: 'wx' });
+    await fsp.rename(pendingPath, p);
+  } catch (error) {
+    await fsp.unlink(pendingPath).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
  * Append content to a file, creating the file when it is missing.
  *
  * **Node.js only** - throws an error if called in browser.

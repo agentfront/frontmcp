@@ -26,7 +26,10 @@ import {
 import { VersionResolver } from './version-resolver';
 
 /** Where this process writes the ESM bundles it imports from source text (Node.js), made on first use. */
-let moduleDirectory: string | undefined;
+let moduleDirectory: Promise<string> | undefined;
+
+/** Bundle downloads in progress in this process, so parallel loads of one version fetch, cache and import it once. */
+const bundleImportsInFlight = new Map<string, Promise<unknown>>();
 
 /**
  * Result of loading an ESM package.
@@ -199,25 +202,56 @@ export class EsmModuleLoader {
     resolvedVersion: string,
     cacheVersion: string,
   ): Promise<EsmLoadResult> {
+    let rawModule: unknown;
     try {
-      return await this.fetchAndImport(specifier, resolvedVersion, cacheVersion);
+      rawModule = await this.fetchAndImportOnce(specifier, resolvedVersion, cacheVersion);
     } catch (error) {
-      if (error instanceof EsmManifestInvalidError || error instanceof EsmCacheError) throw error;
+      if (error instanceof EsmCacheError) throw error;
       throw new EsmPackageLoadError(specifier.fullName, resolvedVersion, error as Error);
     }
+
+    const manifest = this.manifestOf(rawModule, specifier);
+
+    this.logger?.info(`Loaded ${specifier.fullName}@${resolvedVersion} from ${this.bundleServer}`);
+
+    return {
+      manifest,
+      resolvedVersion,
+      source: 'network',
+      loadedAt: Date.now(),
+      rawModule,
+    };
+  }
+
+  /** Joins a download of the same bundle, with the same import map and credentials, already in progress. */
+  private fetchAndImportOnce(
+    specifier: ParsedPackageSpecifier,
+    resolvedVersion: string,
+    cacheVersion: string,
+  ): Promise<unknown> {
+    const url = buildEsmShUrl(specifier, resolvedVersion, {
+      baseUrl: this.esmBaseUrl,
+      bundle: true,
+      external: importMapPackages(this.importMap),
+    });
+    const key = sha256Hex(JSON.stringify([url, cacheVersion, this.bundleHeaders() ?? null]));
+
+    let pending = bundleImportsInFlight.get(key);
+    if (!pending) {
+      pending = this.fetchAndImport(specifier, resolvedVersion, cacheVersion, url).finally(() => {
+        bundleImportsInFlight.delete(key);
+      });
+      bundleImportsInFlight.set(key, pending);
+    }
+    return pending;
   }
 
   private async fetchAndImport(
     specifier: ParsedPackageSpecifier,
     resolvedVersion: string,
     cacheVersion: string,
-  ): Promise<EsmLoadResult> {
-    const url = buildEsmShUrl(specifier, resolvedVersion, {
-      baseUrl: this.esmBaseUrl,
-      bundle: true,
-      external: importMapPackages(this.importMap),
-    });
-
+    url: string,
+  ): Promise<unknown> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.timeout);
 
@@ -254,22 +288,7 @@ export class EsmModuleLoader {
     // Cache the bundle (disk + memory in Node.js, memory-only in browser)
     const entry = await this.cache.put(specifier.fullName, cacheVersion, bundleContent, url, etag);
 
-    // Import the bundle
-    const rawModule = entry.bundlePath
-      ? await this.importFromPath(entry.bundlePath)
-      : await this.importBundle(bundleContent);
-
-    const manifest = this.manifestOf(rawModule, specifier);
-
-    this.logger?.info(`Loaded ${specifier.fullName}@${resolvedVersion} from ${this.bundleServer}`);
-
-    return {
-      manifest,
-      resolvedVersion,
-      source: 'network',
-      loadedAt: Date.now(),
-      rawModule,
-    };
+    return entry.bundlePath ? this.importFromPath(entry.bundlePath) : this.importBundle(bundleContent);
   }
 
   /** Where bundles are downloaded from: the loader `url`, else esm.sh. */
@@ -351,16 +370,19 @@ export class EsmModuleLoader {
     //
     // This branch is only the fallback for when the version-keyed disk cache
     // artifact is unavailable; the primary path imports that file directly.
-    const { fileExists, mkdtemp, sha256Hex, writeFile } = await import('@frontmcp/utils');
+    const { fileExists, mkdtemp, sha256Hex, writeFileAtomic } = await import('@frontmcp/utils');
     const nodePath = require('node:path') as typeof import('node:path');
     const nodeOs = require('node:os') as typeof import('node:os');
     const { pathToFileURL } = require('node:url') as typeof import('node:url');
 
     // This process's own owner-only folder, named so that no other user of the machine can guess or fill it
-    moduleDirectory ??= await mkdtemp(nodePath.join(nodeOs.tmpdir(), 'frontmcp-esm-modules-'));
-    const tempPath = nodePath.join(moduleDirectory, `${sha256Hex(bundleContent)}.mjs`);
+    moduleDirectory ??= mkdtemp(nodePath.join(nodeOs.tmpdir(), 'frontmcp-esm-modules-')).catch((error: unknown) => {
+      moduleDirectory = undefined;
+      throw error;
+    });
+    const tempPath = nodePath.join(await moduleDirectory, `${sha256Hex(bundleContent)}.mjs`);
     if (!(await fileExists(tempPath))) {
-      await writeFile(tempPath, bundleContent);
+      await writeFileAtomic(tempPath, bundleContent);
     }
     return importComputed(pathToFileURL(tempPath).href);
   }
