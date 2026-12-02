@@ -80,8 +80,15 @@ describe('authProvidersVault.storage schema', () => {
     await expect(connectAuthProvidersVaultStorage(storage as never)).rejects.toThrow();
   });
 
-  it('checks the fields of a backend when the vault connects it', async () => {
-    await expect(connectAuthProvidersVaultStorage({ redis: {} } as never)).rejects.toThrow(/redis needs host/);
+  it('checks the fields of a backend when the vault connects it, before building the store', async () => {
+    const connect = jest.spyOn(RedisStorageAdapter.prototype, 'connect');
+
+    await expect(connectAuthProvidersVaultStorage({ redis: {} } as never)).rejects.toMatchObject({
+      name: 'ZodError',
+      issues: [expect.objectContaining({ path: ['redis', 'host'] })],
+    });
+    expect(connect).not.toHaveBeenCalled();
+    connect.mockRestore();
   });
 
   it('leaves storage unset by default', () => {
