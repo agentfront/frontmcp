@@ -1599,9 +1599,7 @@ export default class SkillRegistry
     const leaving = new Set<SkillEntry>(
       this.dynamicRows.filter((r) => r.instance.name === id || superseded.has(r.instance.name)).map((r) => r.instance),
     );
-    if (!naming.isAgentSkillName(content.name)) {
-      metadata.skillPath = [naming.freeAgentSkillName(naming.agentSkillNameFrom(id), this.takenSkillNames(leaving))];
-    }
+    metadata.skillPath = naming.skillPathFor(content.name, id, this.namespacesServingThis(), leaving);
     for (const skills of this.namespacesServingThis()) {
       const collision = findIdPathCollision([...skills.filter((other) => !leaving.has(other)), instance]);
       if (collision) {
@@ -1685,22 +1683,9 @@ export default class SkillRegistry
     this.scope.logger.debug(
       `[SkillRegistry] Registered dynamic skill ${id}${opts?.source ? ` (source: ${opts.source})` : ''}`,
     );
-    if (metadata.skillPath) naming.warnPublishedUnderAnotherName(this.scope.logger, instance);
+    naming.announceRuntimeSkill(this.scope.logger, instance);
 
     return { id, unregister, removed };
-  }
-
-  /** The `skill://` paths and ids of the skills served with this registry's, but those leaving in this change. */
-  private takenSkillNames(leaving: ReadonlySet<SkillEntry>): Set<string> {
-    const taken = new Set<string>();
-    for (const skills of this.namespacesServingThis()) {
-      for (const skill of skills) {
-        if (leaving.has(skill)) continue;
-        taken.add(skill.getSkillPath());
-        if (skill.metadata.id) taken.add(skill.metadata.id);
-      }
-    }
-    return taken;
   }
 
   /**

@@ -43,13 +43,34 @@ export function freeAgentSkillName(name: string, taken: ReadonlySet<string>): st
   }
 }
 
+/**
+ * The `skill://` path of a skill registered at runtime: none, so its name is its path, when its name follows the
+ * rules; else a name derived from its id, suffixed when a skill served beside it (`namespaces`, less those `leaving`
+ * in the same change) has that path or id.
+ */
+export function skillPathFor(
+  name: string,
+  id: string,
+  namespaces: readonly SkillEntry[][],
+  leaving: ReadonlySet<SkillEntry>,
+): string[] | undefined {
+  if (isAgentSkillName(name)) return undefined;
+  const taken = new Set<string>();
+  for (const skill of namespaces.flat()) {
+    if (leaving.has(skill)) continue;
+    taken.add(skill.getSkillPath());
+    if (skill.metadata.id) taken.add(skill.metadata.id);
+  }
+  return [freeAgentSkillName(agentSkillNameFrom(id), taken)];
+}
+
 /** Ids of the skills already reported as published under a name derived from their id. */
 const reportedSkillIds = new Set<string>();
 
 /** Warn, once per skill id, that a skill registered at runtime is published under a name derived from its id. */
-export function warnPublishedUnderAnotherName(logger: Pick<FrontMcpLogger, 'warn'>, skill: SkillEntry): void {
+export function announceRuntimeSkill(logger: Pick<FrontMcpLogger, 'warn'>, skill: SkillEntry): void {
   const id = skill.metadata.id ?? skill.metadata.name;
-  if (reportedSkillIds.has(id)) return;
+  if (!skill.metadata.skillPath || reportedSkillIds.has(id)) return;
   reportedSkillIds.add(id);
   const aliases = [...new Set([skill.metadata.name, id])]
     .filter((alias) => alias !== skill.getSkillPath())
