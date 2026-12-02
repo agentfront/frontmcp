@@ -64,6 +64,22 @@ describe('createDecoratedWorker', () => {
     expect(namespace.idFromName).toHaveBeenCalledWith('session-1');
   });
 
+  it('answers, without throwing, when the session Durable Object cannot build a scope from the config', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    createForGraph.mockResolvedValue({ getPrimaryScope: () => undefined, emitProvidersReady: jest.fn() });
+    const worker = createDecoratedWorker({ sessions: {} });
+    const durableObject = new worker.SessionDurableObject({}, { NODE_ENV: 'production' });
+
+    const response = await durableObject.fetch(
+      new Request('https://w.example.com/mcp', { method: 'POST', headers: { 'x-frontmcp-session-id': 'session-3' } }),
+    );
+
+    expect(response.status).toBe(503);
+    expect(buildPersistentWebStandardMcp).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('session Durable Object failed to start'), expect.any(Error));
+    error.mockRestore();
+  });
+
   it('says how to load the server when no decorated server was loaded in serverless mode', async () => {
     getServerlessConfig.mockReturnValue(undefined);
     const worker = createDecoratedWorker();
