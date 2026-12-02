@@ -5,9 +5,9 @@
  */
 import 'reflect-metadata';
 
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+
+import { joinPath, mkdir, mkdtemp, writeFile } from '@frontmcp/utils';
 
 import { createTestFetchServer, rpc20260728 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, LogLevel, Plugin, ScopeEntry, Skill, Tool, ToolContext } from '../../common';
@@ -40,13 +40,16 @@ class AddBundleSkillTool extends ToolContext {
 @Plugin({ name: 'bundle', dynamicSkills: true, tools: [AddBundleSkillTool] })
 class BundlePlugin {}
 
+// A .png is served as a base64 blob whatever its bytes are
+const LOGO = 'logo bytes';
+
 async function writeDeploySkill(): Promise<string> {
-  const dir = join(await mkdtemp(join(tmpdir(), 'skills-client-')), 'deploy-app');
-  await mkdir(join(dir, 'references'), { recursive: true });
-  await mkdir(join(dir, 'assets'), { recursive: true });
-  await writeFile(join(dir, 'SKILL.md'), '---\nname: deploy-app\ndescription: Deploy the app\n---\n\nDeploy it.');
-  await writeFile(join(dir, 'references', 'rollback.md'), '---\nname: rollback\n---\n\n# Rollback');
-  await writeFile(join(dir, 'assets', 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]));
+  const dir = joinPath(await mkdtemp(joinPath(tmpdir(), 'skills-client-')), 'deploy-app');
+  await mkdir(joinPath(dir, 'references'), { recursive: true });
+  await mkdir(joinPath(dir, 'assets'), { recursive: true });
+  await writeFile(joinPath(dir, 'SKILL.md'), '---\nname: deploy-app\ndescription: Deploy the app\n---\n\nDeploy it.');
+  await writeFile(joinPath(dir, 'references', 'rollback.md'), '---\nname: rollback\n---\n\n# Rollback');
+  await writeFile(joinPath(dir, 'assets', 'logo.png'), LOGO);
   return dir;
 }
 
@@ -103,9 +106,7 @@ describe('DirectClient skills', () => {
       (skill) => skill.uri === 'skill://deploy-app/SKILL.md',
     ) as SkillsExtensionEntry;
 
-    expect((await client.readSkill(deploy, 'assets/logo.png')).bytes).toEqual(
-      new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]),
-    );
+    expect((await client.readSkill(deploy, 'assets/logo.png')).bytes).toEqual(new TextEncoder().encode(LOGO));
     await expect(client.readSkill(deploy, 'missing.md')).rejects.toMatchObject({ reason: 'unlisted' });
   });
 
@@ -207,6 +208,38 @@ describe('SkillsExtensionClient checks', () => {
 
     await expect(client.list()).rejects.toMatchObject({ reason: 'entry' });
     await expect(client.get('skill://notes/SKILL.md')).rejects.toMatchObject({ reason: 'entry' });
+  });
+});
+
+describe('SkillsExtensionClient paging', () => {
+  const pagesOf = (cursorAfter: (cursor: unknown) => string | undefined) =>
+    new SkillsExtensionClient({
+      request: async (method, params) => {
+        const nextCursor = cursorAfter(params['cursor']);
+        const page = method === 'skills/list' ? { skills: [] } : { resources: [] };
+        return nextCursor === undefined ? page : { ...page, nextCursor };
+      },
+    });
+
+  it('refuses a cursor the server repeats, in a listing and in a directory read', async () => {
+    const client = pagesOf(() => 'same');
+
+    await expect(client.list()).rejects.toThrow('skills/list returned the cursor "same" twice');
+    await expect(client.readDirectory('skill://notes')).rejects.toThrow(
+      'resources/directory/read returned the cursor "same" twice',
+    );
+  });
+
+  it('refuses a listing that does not end within 1000 pages', async () => {
+    const client = pagesOf((cursor) => String(Number(cursor ?? 0) + 1));
+
+    await expect(client.list()).rejects.toThrow('skills/list returned more than 1000 pages');
+  });
+
+  it('reports an entry that is not an object as an invalid entry', async () => {
+    const client = new SkillsExtensionClient({ request: async () => ({ skills: [null] }) });
+
+    await expect(client.list()).rejects.toMatchObject({ reason: 'entry', problems: ['#0 : the entry has no uri'] });
   });
 });
 

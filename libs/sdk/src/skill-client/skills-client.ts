@@ -68,6 +68,28 @@ const DIGEST_PATTERN = /^sha256:[\da-f]{64}$/;
 /** The most pages a listing is walked for, so a server whose cursor never ends cannot hold the client. */
 const MAX_PAGES = 1000;
 
+/**
+ * Every page of `method`, walked from the first: a cursor the server repeats, or a listing longer than
+ * {@link MAX_PAGES} pages, is refused rather than returned as a complete result.
+ */
+async function allPages<Page extends { nextCursor?: string }>(
+  method: string,
+  fetchPage: (cursor: string | undefined) => Promise<Page>,
+): Promise<Page[]> {
+  const pages: Page[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    if (pages.length === MAX_PAGES) throw new Error(`${method} returned more than ${MAX_PAGES} pages`);
+    const page = await fetchPage(cursor);
+    pages.push(page);
+    cursor = page.nextCursor;
+    if (cursor !== undefined && seen.has(cursor)) throw new Error(`${method} returned the cursor "${cursor}" twice`);
+    if (cursor !== undefined) seen.add(cursor);
+  } while (cursor !== undefined);
+  return pages;
+}
+
 function canonicalUri(uri: string): string | undefined {
   try {
     return new URL(uri).href;
@@ -196,17 +218,15 @@ export class SkillsExtensionClient {
    * every invalid entry.
    */
   async list(params: { cursor?: string } = {}): Promise<SkillsPage> {
-    const pages: SkillsPage[] = [];
-    let cursor = params.cursor;
-    do {
-      const page = (await this.transport.request('skills/list', cursor === undefined ? {} : { cursor })) as SkillsPage;
-      pages.push(page);
-      cursor = params.cursor === undefined ? page.nextCursor : undefined;
-    } while (cursor !== undefined && pages.length < MAX_PAGES);
+    const fetchPage = async (cursor: string | undefined) =>
+      (await this.transport.request('skills/list', cursor === undefined ? {} : { cursor })) as SkillsPage;
+    const pages =
+      params.cursor === undefined ? await allPages('skills/list', fetchPage) : [await fetchPage(params.cursor)];
     const skills = pages.flatMap((page) => page.skills ?? []);
-    const invalid = skills.flatMap((skill, index) => {
+    const invalid = skills.flatMap((skill: unknown, index) => {
       const problems = skillEntryProblems(skill);
-      return problems.length > 0 ? [`#${index} ${skill.uri ?? ''}: ${problems.join('; ')}`] : [];
+      const uri = isRecord(skill) && typeof skill['uri'] === 'string' ? skill['uri'] : '';
+      return problems.length > 0 ? [`#${index} ${uri}: ${problems.join('; ')}`] : [];
     });
     if (invalid.length > 0) {
       throw new SkillVerificationError(
@@ -314,17 +334,14 @@ export class SkillsExtensionClient {
 
   /** The direct children of a skill directory, every page walked. */
   async readDirectory(uri: string): Promise<SkillDirectoryResource[]> {
-    const resources: SkillDirectoryResource[] = [];
-    let cursor: string | undefined;
-    let pages = 0;
-    do {
-      const page = (await this.transport.request('resources/directory/read', {
-        uri,
-        ...(cursor !== undefined && { cursor }),
-      })) as { resources?: SkillDirectoryResource[]; nextCursor?: string };
-      resources.push(...(page.resources ?? []));
-      cursor = page.nextCursor;
-    } while (cursor !== undefined && ++pages < MAX_PAGES);
-    return resources;
+    const pages = await allPages(
+      'resources/directory/read',
+      async (cursor) =>
+        (await this.transport.request('resources/directory/read', {
+          uri,
+          ...(cursor !== undefined && { cursor }),
+        })) as { resources?: SkillDirectoryResource[]; nextCursor?: string },
+    );
+    return pages.flatMap((page) => page.resources ?? []);
   }
 }
