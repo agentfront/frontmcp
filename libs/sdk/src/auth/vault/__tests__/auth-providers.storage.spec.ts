@@ -141,3 +141,17 @@ describe('authProvidersVault.storage on a transparent-mode server', () => {
     );
   });
 });
+
+describe('authProvidersVault.storage when the providers cannot be registered', () => {
+  it('closes the store the server opened, and keeps the error', async () => {
+    const disconnect = jest.spyOn(MemoryStorageAdapter.prototype, 'disconnect');
+    try {
+      await expect(aliceTokenOn(transparentServer({ storage: 'memory', providers: [jira, jira] }))).rejects.toThrow(
+        /already registered/,
+      );
+      expect(disconnect).toHaveBeenCalled();
+    } finally {
+      disconnect.mockRestore();
+    }
+  });
+});

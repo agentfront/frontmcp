@@ -208,19 +208,32 @@ export async function registerAuthProvidersVault(
   if (options.storage !== undefined) {
     const { storage, ownedByServer } = await connectAuthProvidersVaultStorage(options.storage);
     const pepper = options.storage === 'memory' ? undefined : sharedStorePepper('authProvidersVault.storage', logger);
-    await providers.addDynamicProviders(createAuthProvidersProviders(options, { storage, pepper }));
-    return ownedByServer ? () => storage.disconnect() : undefined;
+    return registerOn(providers, options, { storage, pepper }, ownedByServer ? () => storage.disconnect() : undefined);
   }
 
   if (tokenStorage && options.useSharedStorage !== false) {
     const pepper = sharedStorePepper('auth.tokenStorage', logger);
-    await providers.addDynamicProviders(createAuthProvidersProviders(options, { storage: tokenStorage, pepper }));
-    return undefined;
+    return registerOn(providers, options, { storage: tokenStorage, pepper }, undefined);
   }
 
   const storage = await createStorage({ type: 'memory' });
-  await providers.addDynamicProviders(createAuthProvidersProviders(options, { storage }));
-  return () => storage.disconnect();
+  return registerOn(providers, options, { storage }, () => storage.disconnect());
+}
+
+/** Register the providers on a store; a store the vault opened is closed when that fails. */
+async function registerOn(
+  providers: ProviderRegistry,
+  options: AuthProvidersVaultOptions,
+  store: AuthProvidersVaultStore,
+  close: (() => Promise<void>) | undefined,
+): Promise<(() => Promise<void>) | undefined> {
+  try {
+    await providers.addDynamicProviders(createAuthProvidersProviders(options, store));
+  } catch (error) {
+    await close?.();
+    throw error;
+  }
+  return close;
 }
 
 /** The secret credentials in a shared store are encrypted with: `VAULT_SECRET`, else `JWT_SECRET`; warns without one. */
