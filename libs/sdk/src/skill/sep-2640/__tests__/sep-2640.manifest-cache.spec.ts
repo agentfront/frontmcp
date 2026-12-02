@@ -1,0 +1,79 @@
+/**
+ * `skills/list` reads a skill's files once per version of its content, not on every request: a second listing
+ * reads no unchanged file, and a reloaded skill is read again.
+ */
+import 'reflect-metadata';
+
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { createTestFetchServer, type TestFetchServer } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
+import { RawSessionClient } from '../../../__test-utils__/helpers/raw-session-client';
+import { App } from '../../../common';
+import { type Scope } from '../../../scope/scope.instance';
+import { createInMemoryServer } from '../../../transport/in-memory-server';
+import { skillDir } from '../../skill-directory-loader';
+import type { SkillInstance } from '../../skill.instance';
+
+jest.mock('@frontmcp/utils', () => {
+  const actual = jest.requireActual('@frontmcp/utils');
+  return { ...actual, readFileBuffer: jest.fn(actual.readFileBuffer), readdir: jest.fn(actual.readdir) };
+});
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const utils = require('@frontmcp/utils') as { readFileBuffer: jest.Mock; readdir: jest.Mock };
+
+async function writeDeploySkill(): Promise<string> {
+  const dir = join(await mkdtemp(join(tmpdir(), 'manifest-cache-')), 'deploy-app');
+  await mkdir(join(dir, 'references'), { recursive: true });
+  await writeFile(join(dir, 'SKILL.md'), '---\nname: deploy-app\ndescription: Deploy the app\n---\n\nDeploy it.');
+  await writeFile(join(dir, 'references', 'rollback.md'), '# Rollback');
+  await writeFile(join(dir, 'LICENSE'), 'MIT');
+  return dir;
+}
+
+describe('the skills/list manifest cache', () => {
+  let server: TestFetchServer;
+  let client: RawSessionClient;
+  let close: () => Promise<void>;
+
+  beforeAll(async () => {
+    @App({ id: 'desk', name: 'Desk', skills: [await skillDir(await writeDeploySkill())] })
+    class DeskApp {}
+    server = await createTestFetchServer({ info: { name: 'manifest-cache', version: '1.0.0' }, apps: [DeskApp] });
+    const inMemory = await createInMemoryServer(server.instance.getScopes()[0] as Scope);
+    client = new RawSessionClient(inMemory.clientTransport);
+    await client.initialize();
+    close = inMemory.close;
+  });
+
+  afterAll(async () => {
+    await close();
+    await (server.instance.getScopes()[0] as Scope).dispose();
+  });
+
+  const listed = async () => (await client.request('skills/list', {})).result?.['skills'];
+  const fileReads = () => utils.readFileBuffer.mock.calls.length + utils.readdir.mock.calls.length;
+
+  it('reads no unchanged file for a second listing, and answers the same entries', async () => {
+    const first = await listed();
+    const readsBefore = fileReads();
+
+    const second = await listed();
+
+    expect(fileReads()).toBe(readsBefore);
+    expect(second).toEqual(first);
+  });
+
+  it('reads the files again once the skill is reloaded', async () => {
+    await listed();
+    const readsBefore = fileReads();
+    const [skill] = (server.instance.getScopes()[0] as Scope).skills.getSkills() as SkillInstance[];
+
+    skill.clearCache();
+    await listed();
+
+    expect(fileReads()).toBeGreaterThan(readsBefore);
+  });
+});

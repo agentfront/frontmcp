@@ -4,10 +4,11 @@ import { type ReadResourceResult } from '@frontmcp/protocol';
 
 import { ResourceTemplate } from '../../../common';
 import { ResourceContext, type ResourceCompletionResult, type SkillContent } from '../../../common/interfaces';
-import { assertSkillAuthorized, filterSkillsByAuthorities } from '../../skill-authorities.helper';
+import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
 import { filterServableSkills } from '../../skill-filter.helper';
 import { SKILL_MD_MIME_TYPE } from '../sep-2640.constants';
 import {
+  assertSkillReadable,
   findAndLoadSkillByPath,
   findSkillByPath,
   getSepVisibleSkills,
@@ -75,7 +76,12 @@ export class Sep2640SkillMdResource extends ResourceContext<Params> {
     // Deny direct reads of authority-gated skills (mirrors a denied tool call:
     // AuthorityDeniedError, MCP code -32003). No-op when the skill has no
     // `authorities` or no engine is configured.
-    await assertSkillAuthorized(this.scope, instance, this.getAuthInfo() as Record<string, unknown>);
+    await assertSkillReadable(
+      this.scope,
+      instance,
+      this.getAuthInfo() as Record<string, unknown>,
+      `skill://${skillPath}/SKILL.md`,
+    );
     return loadResult.skill;
   }
 }

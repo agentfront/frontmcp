@@ -16,6 +16,7 @@ import type { SkillContent } from '../../common/interfaces';
 import type { SkillMetadata } from '../../common/metadata/skill.metadata';
 import { PublicMcpError, ResourceNotFoundError } from '../../errors';
 import { SkillBundleNotLoadedError } from '../errors/skill-bundle-not-loaded.error';
+import { assertSkillAuthorized, filterSkillsByAuthorities } from '../skill-authorities.helper';
 import { findSkillCatalogSource, readySkillCatalog } from '../skill-catalog-source';
 import { isSkillServable } from '../skill-filter.helper';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
@@ -134,6 +135,22 @@ export async function findAndLoadSkillByPath(
   }
 
   return { loadResult, instance: entry as SkillInstance };
+}
+
+/**
+ * Refuse a read of a skill the caller may not use. A skill hidden from discovery, which 1.15.0 served to no one,
+ * answers as not found, so a caller it is not for learns nothing of it; any other skill answers as a denied call
+ * (AuthorityDeniedError, -32003), as before.
+ */
+export async function assertSkillReadable(
+  scope: ScopeEntry,
+  skill: SkillEntry,
+  authInfo: Record<string, unknown>,
+  uri: string,
+): Promise<void> {
+  if (skill.metadata.hideFromDiscovery !== true) return assertSkillAuthorized(scope, skill, authInfo);
+  const [authorized] = await filterSkillsByAuthorities(scope, [skill], authInfo);
+  if (!authorized) throw new ResourceNotFoundError(uri);
 }
 
 /**

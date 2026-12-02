@@ -1,0 +1,168 @@
+/**
+ * The SEP-2640 surfaces gate a skill exactly as the listing does: its `authorities`, the `skills:filter` flow and
+ * its `availableWhen`. A caller who may not see a skill learns no more of it than in 1.15.0: `skills/get` answers
+ * as for an unknown URI, a hidden skill's files read as not found, and a listed skill keeps today's codes.
+ */
+import 'reflect-metadata';
+
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import type { AuthInfo } from '@frontmcp/protocol';
+
+import { createTestFetchServer, type TestFetchServer } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
+import { RawSessionClient, type RawJsonRpcReply } from '../../../__test-utils__/helpers/raw-session-client';
+import { App, FlowHooksOf, Plugin, Skill, type FlowCtxOf } from '../../../common';
+import { type Scope } from '../../../scope/scope.instance';
+import { createInMemoryServer } from '../../../transport/in-memory-server';
+
+const ADMIN = { roles: { any: ['admin'] } };
+const FilterSkillsHook = FlowHooksOf('skills:filter');
+
+/** Drops `flagged-skill` for every caller, as a feature flag that is off does. */
+@Plugin({ name: 'flags' })
+class FlagsPlugin {
+  @FilterSkillsHook.Did('filterSkills')
+  filterSkills(flowCtx: FlowCtxOf<'skills:filter'>) {
+    const { skills } = flowCtx.state;
+    flowCtx.state.set(
+      'skills',
+      (skills ?? []).filter((skill) => skill.metadata.name !== 'flagged-skill'),
+    );
+  }
+}
+
+@Skill({ name: 'ops-runbook', description: 'Runbook', instructions: 'Break glass.', authorities: ADMIN })
+class OpsRunbookSkill {}
+
+@Skill({ name: 'flagged-skill', description: 'Behind a flag', instructions: 'Flagged steps.' })
+class FlaggedSkill {}
+
+@Skill({
+  name: 'agent-only',
+  description: 'Agents only',
+  instructions: 'Agent steps.',
+  availableWhen: { surface: ['agent'] },
+})
+class AgentOnlySkill {}
+
+async function config() {
+  const references = await mkdtemp(join(tmpdir(), 'hidden-refs-'));
+  await mkdir(references, { recursive: true });
+  await writeFile(join(references, 'keys.md'), '# Keys');
+
+  @Skill({
+    name: 'secret-ops',
+    description: 'Hidden admin skill',
+    instructions: 'Rotate the keys.',
+    hideFromDiscovery: true,
+    authorities: ADMIN,
+    resources: { references },
+  })
+  class SecretOpsSkill {}
+
+  @App({
+    id: 'desk',
+    name: 'Desk',
+    skills: [OpsRunbookSkill, SecretOpsSkill, FlaggedSkill, AgentOnlySkill],
+    plugins: [FlagsPlugin],
+  })
+  class DeskApp {}
+  return {
+    info: { name: 'skills-authorization', version: '1.0.0' },
+    apps: [DeskApp],
+    authorities: { claimsMapping: { roles: 'roles' } },
+  };
+}
+
+const callerAuth = (roles: string[]): AuthInfo =>
+  ({
+    token: 'token',
+    clientId: 'client',
+    scopes: [],
+    extra: { user: { sub: roles.join('-') || 'nobody', roles } },
+  }) as AuthInfo;
+
+/** An error without the URI it names, so two answers compare by what they reveal. */
+const withoutUri = (reply: RawJsonRpcReply, uri: string) => ({
+  code: reply.error?.code,
+  message: reply.error?.message.split(uri).join('<uri>'),
+});
+
+describe('SEP-2640 surfaces gate skills as the listing does', () => {
+  let server: TestFetchServer;
+  let viewer: RawSessionClient;
+  let admin: RawSessionClient;
+  const closers: Array<() => Promise<void>> = [];
+
+  async function session(roles: string[]): Promise<RawSessionClient> {
+    const inMemory = await createInMemoryServer(server.instance.getScopes()[0] as Scope, {
+      authInfo: callerAuth(roles),
+    });
+    closers.push(inMemory.close);
+    const client = new RawSessionClient(inMemory.clientTransport);
+    await client.initialize();
+    return client;
+  }
+
+  beforeAll(async () => {
+    server = await createTestFetchServer(await config());
+    viewer = await session(['viewer']);
+    admin = await session(['admin']);
+  });
+
+  afterAll(async () => {
+    for (const close of closers) await close();
+    await (server.instance.getScopes()[0] as Scope).dispose();
+  });
+
+  const listedUris = async (client: RawSessionClient) =>
+    ((await client.request('skills/list', {})).result?.['skills'] as Array<{ uri?: string }>).map((skill) => skill.uri);
+
+  it('lists none of them to a caller who may not see them', async () => {
+    expect(await listedUris(viewer)).toEqual([]);
+    expect(await listedUris(admin)).toEqual(['skill://ops-runbook/SKILL.md']);
+  });
+
+  it.each([
+    ['an authority-gated skill', 'skill://ops-runbook/SKILL.md'],
+    ['a hidden authority-gated skill', 'skill://secret-ops/SKILL.md'],
+    ['a skill skills:filter drops', 'skill://flagged-skill/SKILL.md'],
+    ['a skill availableWhen keeps off MCP', 'skill://agent-only/SKILL.md'],
+  ])('skills/get answers %s as an unknown URI', async (_case, uri) => {
+    const missing = 'skill://no-such-skill/SKILL.md';
+
+    expect(withoutUri(await viewer.request('skills/get', { uri }), uri)).toEqual(
+      withoutUri(await viewer.request('skills/get', { uri: missing }), missing),
+    );
+  });
+
+  it('skills/get serves an authority-gated skill, listed or hidden, to a caller it is for', async () => {
+    for (const uri of ['skill://ops-runbook/SKILL.md', 'skill://secret-ops/SKILL.md']) {
+      expect((await admin.request('skills/get', { uri })).result?.['skill']).toMatchObject({ uri });
+    }
+    expect((await admin.request('skills/get', { uri: 'skill://flagged-skill/SKILL.md' })).error?.code).toBe(-32602);
+  });
+
+  it("reads a hidden skill's files as not found for a caller it is not for, as 1.15.0 did for everyone", async () => {
+    for (const file of ['SKILL.md', 'references/keys.md']) {
+      const hidden = await viewer.request('resources/read', { uri: `skill://secret-ops/${file}` });
+      const missing = await viewer.request('resources/read', { uri: `skill://no-such-skill/${file}` });
+      const shown = (reply: RawJsonRpcReply) =>
+        JSON.stringify({ ...reply.error, data: { ...(reply.error?.data as object), errorId: undefined } });
+      expect(shown(hidden)).toBe(shown(missing).split('no-such-skill').join('secret-ops'));
+      expect((await admin.request('resources/read', { uri: `skill://secret-ops/${file}` })).error).toBeUndefined();
+    }
+  });
+
+  it('keeps the codes reads of listed skills answer today', async () => {
+    const denied = await viewer.request('resources/read', { uri: 'skill://ops-runbook/SKILL.md' });
+    const filtered = await viewer.request('resources/read', { uri: 'skill://flagged-skill/SKILL.md' });
+    const offSurface = await viewer.request('resources/read', { uri: 'skill://agent-only/SKILL.md' });
+
+    expect(denied.error?.code).toBe(-32003);
+    expect(filtered.error?.code).toBe(-32002);
+    expect(offSurface.error?.code).toBe(-32002);
+  });
+});

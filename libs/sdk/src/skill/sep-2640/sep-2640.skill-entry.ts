@@ -13,6 +13,7 @@ import type { SkillContent } from '../../common/interfaces';
 import { ResourceNotFoundError } from '../../errors';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
+import { SKILL_MD_MIME_TYPE } from './sep-2640.constants';
 import {
   getSepServedSkills,
   loadExternalProviderSkill,
@@ -71,13 +72,13 @@ export function skillMdUriOf(skill: SkillEntry): string {
   return buildSkillUri(skill.getSkillPathSegments(), 'SKILL.md');
 }
 
-/** The bytes a `resources/read` result for a skill file carries. */
-function bytesOf(result: SkillFileReadResult): Uint8Array {
-  return result.kind === 'text' ? new TextEncoder().encode(result.content) : base64Decode(result.blob);
+function textBytes(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
 }
 
-function fileEntry(uri: string, bytes: Uint8Array): SkillFileEntry {
-  return { uri, digest: `sha256:${sha256Hex(bytes)}`, size: bytes.byteLength };
+/** The bytes a `resources/read` result for a skill file carries. */
+function bytesOf(result: SkillFileReadResult): Uint8Array {
+  return result.kind === 'text' ? textBytes(result.content) : base64Decode(result.blob);
 }
 
 /** Paths of the files below `dir`, relative to it and `/`-separated; none when it does not exist. */
@@ -156,29 +157,33 @@ export async function listSkillFilePaths(instance: SkillInstance, content: Skill
   return [...paths].sort();
 }
 
-/** The entry for a skill whose `SKILL.md` is `skillMd`, served at `uri` with `files` beside it. */
-function entryOf(uri: string, skillMd: string, files: SkillFileEntry[]): SkillsExtensionEntry {
-  return {
-    uri,
-    frontmatter: parseSkillMdFrontmatter(skillMd).frontmatter,
-    resources: [fileEntry(uri, new TextEncoder().encode(skillMd)), ...files],
-  };
+/** A file a skill serves, as `resources/read` returns it: its type, and the digest and size of its bytes. */
+interface ServedSkillFile {
+  /** Path relative to the skill directory, `/`-separated. */
+  path: string;
+  uri: string;
+  mimeType: string;
+  digest: string;
+  size: number;
 }
 
-/**
- * The entry for a registered skill, built from the bytes this caller reads: the `SKILL.md` rendered for
- * `authInfo` (a plugin's skill source may list only the actions the caller may run) and each other file
- * as `resources/read` serves it. A file listed but not served is left out.
- */
-export async function buildRegisteredSkillEntry(
-  scope: ScopeEntry,
-  skill: SkillEntry,
-  content: SkillContent,
-  authInfo: unknown,
-): Promise<SkillsExtensionEntry> {
+/** A skill's `SKILL.md` as one caller reads it, and every file the skill serves, its `SKILL.md` first. */
+interface ServedSkill {
+  skillMd: string;
+  files: ServedSkillFile[];
+}
+
+/** The files besides `SKILL.md` each skill serves, kept while its content (its registration or load) is the same. */
+const otherFilesCache = new WeakMap<SkillEntry, { version: unknown; files: Promise<ServedSkillFile[]> }>();
+
+function servedFile(path: string, uri: string, mimeType: string, bytes: Uint8Array): ServedSkillFile {
+  return { path, uri, mimeType, digest: `sha256:${sha256Hex(bytes)}`, size: bytes.byteLength };
+}
+
+/** Each file besides `SKILL.md` a registered skill serves, as `resources/read` serves it; one not served is left out. */
+async function readOtherFiles(skill: SkillEntry, content: SkillContent): Promise<ServedSkillFile[]> {
   const instance = skill as SkillInstance;
-  const uri = skillMdUriOf(skill);
-  const files: SkillFileEntry[] = [];
+  const files: ServedSkillFile[] = [];
   for (const path of await listSkillFilePaths(instance, content)) {
     let result: SkillFileReadResult;
     try {
@@ -187,9 +192,58 @@ export async function buildRegisteredSkillEntry(
       if (error instanceof ResourceNotFoundError) continue;
       throw error;
     }
-    files.push(fileEntry(buildSkillUri(skill.getSkillPathSegments(), path), bytesOf(result)));
+    files.push(servedFile(path, buildSkillUri(skill.getSkillPathSegments(), path), result.mimeType, bytesOf(result)));
   }
-  const entry = entryOf(uri, await renderSkillMd(scope, content, authInfo), files);
+  return files;
+}
+
+/**
+ * The files besides `SKILL.md` of a registered skill, read once per version of its content: a new registration (a
+ * bundle swap re-registers) or a reload of the skill gives a new version, and only then are its files read again.
+ */
+async function otherFilesOf(skill: SkillEntry, content: SkillContent): Promise<ServedSkillFile[]> {
+  const version = await skill.load();
+  const cached = otherFilesCache.get(skill);
+  if (cached?.version === version) return cached.files;
+  const files = readOtherFiles(skill, content);
+  otherFilesCache.set(skill, { version, files });
+  files.catch(() => {
+    if (otherFilesCache.get(skill)?.files === files) otherFilesCache.delete(skill);
+  });
+  return files;
+}
+
+/**
+ * A registered skill as this caller reads it: the `SKILL.md` rendered for `authInfo` (a plugin's skill source may
+ * list only the actions the caller may run), digested on each request, and its other files from the cache.
+ */
+async function servedSkill(
+  scope: ScopeEntry,
+  skill: SkillEntry,
+  content: SkillContent,
+  authInfo: unknown,
+): Promise<ServedSkill> {
+  const skillMd = await renderSkillMd(scope, content, authInfo);
+  const skillMdFile = servedFile('SKILL.md', skillMdUriOf(skill), SKILL_MD_MIME_TYPE, textBytes(skillMd));
+  return { skillMd, files: [skillMdFile, ...(await otherFilesOf(skill, content))] };
+}
+
+function entryOf({ skillMd, files }: ServedSkill): SkillsExtensionEntry {
+  return {
+    uri: files[0].uri,
+    frontmatter: parseSkillMdFrontmatter(skillMd).frontmatter,
+    resources: files.map(({ uri, digest, size }) => ({ uri, digest, size })),
+  };
+}
+
+/** The entry for a registered skill, built from the bytes this caller reads. */
+export async function buildRegisteredSkillEntry(
+  scope: ScopeEntry,
+  skill: SkillEntry,
+  content: SkillContent,
+  authInfo: unknown,
+): Promise<SkillsExtensionEntry> {
+  const entry = entryOf(await servedSkill(scope, skill, content, authInfo));
   warnOverLimits(scope.logger, entry);
   return entry;
 }
@@ -215,7 +269,9 @@ export async function providerSkillEntry(
 ): Promise<SkillsExtensionEntry | undefined> {
   const content = await loadExternalProviderSkill(scope, name);
   if (!content) return undefined;
-  return entryOf(buildSkillUri([content.name], 'SKILL.md'), await renderSkillMd(scope, content, authInfo), []);
+  const skillMd = await renderSkillMd(scope, content, authInfo);
+  const uri = buildSkillUri([content.name], 'SKILL.md');
+  return entryOf({ skillMd, files: [servedFile('SKILL.md', uri, SKILL_MD_MIME_TYPE, textBytes(skillMd))] });
 }
 
 /** Warn, once per skill, when a skill serves more files or bytes than hosts must accept. */
