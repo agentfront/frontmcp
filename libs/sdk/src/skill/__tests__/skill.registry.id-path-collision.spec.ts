@@ -688,3 +688,57 @@ describe('SkillRegistry — a skill id that is another skill path', () => {
     });
   });
 });
+
+describe('SkillRegistry — skills published under a name derived from their id', () => {
+  it('refuses a skill whose path is the one another is published under', async () => {
+    const registry = await emptyRegistry();
+    await registry.registerSkillContent(content('Pet_Catalog', 'Pet catalog'));
+
+    await expect(registry.registerSkillContent(content('catalog-v2', 'pet-catalog'))).rejects.toThrow(
+      /skills "pet-catalog" and "Pet catalog" would both be served at skill:\/\/pet-catalog\/SKILL\.md/,
+    );
+    expect(findSkillByPath(scopeOf(registry), 'pet-catalog')?.metadata.id).toBe('Pet_Catalog');
+  });
+
+  it('takes the path from a superseded skill published under it, removing that skill in the same change', async () => {
+    const registry = await emptyRegistry();
+    await registry.registerSkillContent(content('Pet_Catalog', 'Pet catalog'));
+
+    const replaced = await registry.registerSkillContent(content('catalog-v2', 'pet-catalog'), {
+      supersedes: ['Pet_Catalog'],
+    });
+
+    expect(replaced.removed).toEqual(['Pet_Catalog']);
+    expect(findSkillByPath(scopeOf(registry), 'pet-catalog')?.metadata.id).toBe('catalog-v2');
+  });
+
+  it('removes a superseded skill published under the path its replacement is published under', async () => {
+    const registry = await emptyRegistry();
+    await registry.registerSkillContent(content('pet_catalog', 'Old catalog'));
+
+    const replaced = await registry.registerSkillContent(content('pet.catalog', 'New catalog'), {
+      supersedes: ['pet_catalog'],
+    });
+
+    expect(replaced.removed).toEqual(['pet_catalog']);
+    expect(registry.getSkills().map((skill) => skill.metadata.id)).toEqual(['pet.catalog']);
+    expect(findSkillByPath(scopeOf(registry), 'pet-catalog')?.metadata.id).toBe('pet.catalog');
+  });
+
+  it('leaves an alias to the skill registered first, and warns that the later one does not answer to it', async () => {
+    const registry = await emptyRegistry();
+    const warn = jest.spyOn(registry.scope.logger, 'warn');
+    await registry.registerSkillContent(content('billing', 'Invoices'));
+    await registry.registerSkillContent(content('Invoices', 'Reports'));
+    // A bundle sync re-registers the first skill, which puts it after the other
+    await registry.registerSkillContent(content('billing', 'Invoices', { description: 'v2' }));
+    const scope = scopeOf(registry);
+
+    expect(findSkillByPath(scope, 'Invoices')?.metadata.id).toBe('billing');
+    expect(findSkillByPath(scope, 'invoices')?.metadata.id).toBe('Invoices');
+    expect(findSkillByPath(scope, 'Reports')?.metadata.id).toBe('Invoices');
+    expect(warn.mock.calls.map(([message]) => String(message))).toContainEqual(
+      expect.stringContaining('skill://Invoices/SKILL.md already answers for another skill, so skill "Reports"'),
+    );
+  });
+});

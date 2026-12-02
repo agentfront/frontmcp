@@ -23,7 +23,7 @@ import { isSkillServable } from '../skill-filter.helper';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
 import { serializeSkillMd } from './sep-2640.builders';
-import { isAgentSkillName } from './sep-2640.skill-name';
+import { isAgentSkillName, skillAliases } from './sep-2640.skill-name';
 
 /**
  * Get all skills visible under MCP that the SEP-2640 transport binding
@@ -114,11 +114,7 @@ export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntr
   if (byName) return byName;
 
   if (segments.length !== 1) return undefined;
-  const byAlias = visible.find(
-    (s) =>
-      (s.metadata.id === lastSegment && s.getSkillPath() === s.metadata.name) ||
-      (!isAgentSkillName(s.metadata.name) && (s.metadata.name === lastSegment || s.metadata.id === lastSegment)),
-  );
+  const byAlias = visible.find((s) => skillAliases(s).includes(lastSegment));
   if (byAlias) warnAliasRead(scope, lastSegment, byAlias);
   return byAlias;
 }

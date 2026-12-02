@@ -1599,7 +1599,7 @@ export default class SkillRegistry
     const leaving = new Set<SkillEntry>(
       this.dynamicRows.filter((r) => r.instance.name === id || superseded.has(r.instance.name)).map((r) => r.instance),
     );
-    metadata.skillPath = naming.skillPathFor(content.name, id, this.namespacesServingThis(), leaving);
+    const sharingPath = naming.publishRuntimeSkill(instance, this.namespacesServingThis(), leaving);
     for (const skills of this.namespacesServingThis()) {
       const collision = findIdPathCollision([...skills.filter((other) => !leaving.has(other)), instance]);
       if (collision) {
@@ -1614,7 +1614,11 @@ export default class SkillRegistry
     // the new skill.
     const mutable = this.asMutableProvider(storage);
     const removed = this.dynamicRows
-      .filter((r) => superseded.has(r.instance.name) && findIdPathCollision([r.instance, instance]))
+      .filter(
+        (r) =>
+          superseded.has(r.instance.name) &&
+          (sharingPath.includes(r.instance) || findIdPathCollision([r.instance, instance])),
+      )
       .map((r) => r.instance.name);
     for (const removedId of removed) {
       this.withdrawDynamicSkill(removedId, mutable);
