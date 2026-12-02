@@ -75,8 +75,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // then +59 and +59: the adapter's lifecycle and storage methods checked, so a partial one is refused at startup
   // Then +253 and +253: authProvidersVault.storage taken as given, checked when the vault connects it, and the browser's
   // refusal of a Redis or SQLite storage (#1631)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_371_416 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_378_604 },
+  // Then +89 and +89: the browser's check of authProvidersVault.storage skips a vault that is off (#1631)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_371_505 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_378_693 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
