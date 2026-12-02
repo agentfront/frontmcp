@@ -285,6 +285,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
           })[0],
           action: `${this.scope.fullPath}/oauth/connect`,
           title: `Connect ${link.provider}`,
+          subtitle: `For ${link.account}`,
           error,
         }),
       );

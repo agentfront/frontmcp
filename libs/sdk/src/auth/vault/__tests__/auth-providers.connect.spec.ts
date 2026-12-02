@@ -8,6 +8,7 @@ import 'reflect-metadata';
 import { SignJWT } from 'jose';
 
 import { type CredentialProviderConfig } from '@frontmcp/auth';
+import { MemoryStorageAdapter } from '@frontmcp/utils';
 
 import {
   createTestFetchServer,
@@ -69,12 +70,12 @@ afterAll(async () => {
   }
 });
 
-async function serverWith(auth: AuthConfig, provider = crm): Promise<TestFetchServer> {
+async function serverWith(auth: AuthConfig, provider = crm, storage?: MemoryStorageAdapter): Promise<TestFetchServer> {
   const server = await createTestFetchServer({
     info: { name: 'desk-connect', version: '1.0.0' },
     apps: [DeskApp],
     auth,
-    authProvidersVault: { providers: [provider] },
+    authProvidersVault: { providers: [provider], ...(storage && { storage: { adapter: storage } }) },
   });
   servers.push(server);
   return server;
@@ -175,6 +176,20 @@ describe.each([
     });
   });
 
+  it('names the account it connects the credential for', async () => {
+    const connectPath = await connectPathFrom(server, await tokenFor('frank'));
+
+    expect(await (await httpGet(server.handler, connectPath, HOST)).text()).toContain('For frank');
+  });
+
+  it('stops taking values after five tries, even a right one', async () => {
+    const connectPath = await connectPathFrom(server, await tokenFor('grace'));
+    for (let attempt = 1; attempt <= 5; attempt++) await submit(server, connectPath, `wrong-${attempt}`);
+
+    expect(await submit(server, connectPath, 'crm_grace_right')).toContain('tried too many times');
+    expect((await callContact(server, await tokenFor('grace'))).error?.code).toBe(-32001);
+  });
+
   it('keeps the credential for the caller it was made for, never another', async () => {
     const connectPath = await connectPathFrom(server, await tokenFor('carol'));
     await submit(server, connectPath, 'crm_carol_c4r0');
@@ -189,6 +204,29 @@ describe.each([
 
     expect(response.status).toBe(400);
     expect(await response.text()).toContain('invalid_token');
+  });
+});
+
+describe('a credential kept through the connect page', () => {
+  it('is kept until it is revoked, not for cacheTtl', async () => {
+    const issuer = await createTestJwtIssuer();
+    const storage = new MemoryStorageAdapter({ enableSweeper: false });
+    const writes = jest.spyOn(storage, 'set');
+    const server = await serverWith(
+      {
+        mode: 'transparent',
+        provider: issuer.issuer,
+        providerConfig: { jwks: issuer.jwks },
+        expectedAudience: RESOURCE,
+      } as AuthConfig,
+      { ...crm, cacheTtl: 1_000 },
+      storage,
+    );
+
+    await submit(server, await connectPathFrom(server, await issuer.sign({ aud: RESOURCE }, 'alice')), 'crm_kept');
+
+    const credentialWrite = writes.mock.calls.find(([key]) => /^authproviders:user:[0-9a-f]+:crm$/.test(key));
+    expect(credentialWrite?.[2]).toBeUndefined();
   });
 });
 
