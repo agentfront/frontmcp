@@ -213,10 +213,11 @@ Specified in `.nvmrc` file at repository root.
 FrontMCP's documentation is [frontmcp.dev](https://frontmcp.dev), built from the `agentfront/frontmcp.dev` repository.
 This repository has no docs site. It connects to the docs in four places:
 
-- **The release pass:** after publishing a release that isn't a prerelease, the publish workflow sends
-  `repository_dispatch` `frontmcp-release` (`{ version, tag, previousTag }`) to `agentfront/frontmcp.dev`. There, Codex
-  drafts the docs changes from this release's diff and pull request descriptions, and a "Move to FrontMCP X.Y.Z" pull
-  request opens for review (frontmcp.dev's `docs/release-pass.md`).
+- **The release pass:** after publishing a stable or rc release, the publish workflow sends `repository_dispatch`
+  `frontmcp-release` (`{ version, tag, previousTag }`) to `agentfront/frontmcp.dev`. There, Codex drafts the docs
+  changes from this release's diff and pull request descriptions, and a "Move to FrontMCP X.Y.Z" pull request opens for
+  review (frontmcp.dev's `docs/release-pass.md`). An rc (`1.15.0-rc.1`) opens it as a draft, checked against the rc, and
+  the stable release bumps it and marks it ready, so the docs work is done before release day. A beta sends nothing.
 
 - **Release highlights:** the publish workflow writes them into the GitHub Release body as a hidden
   `CARD_MDX_START … CARD_MDX_END` block, and frontmcp.dev's releases page reads them from there.
