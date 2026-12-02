@@ -10,8 +10,9 @@ import type { CacheStoreInterface } from './cache.types';
  * and each of their calls tries the renewal again.
  */
 export class CredentialChangeInvalidation {
-  /** The caller generations a change still has to renew. */
-  private readonly pending = new Set<string>();
+  /** The caller generations a change still has to renew, each with the number of the last change that asked. */
+  private readonly pending = new Map<string, number>();
+  private changes = 0;
 
   /**
    * @param currentCaller - The caller of the request the change is made in, if any
@@ -26,8 +27,10 @@ export class CredentialChangeInvalidation {
 
   /** Invalidate the entries of the callers a change is about. */
   readonly onChange = async (event: CredentialChangeEvent): Promise<void> => {
-    for (const identity of identitiesOfChange(event, this.currentCaller()))
-      this.pending.add(callerGenerationKey(identity));
+    const change = ++this.changes;
+    for (const identity of identitiesOfChange(event, this.currentCaller())) {
+      this.pending.set(callerGenerationKey(identity), change);
+    }
     await this.renewPending();
   };
 
@@ -40,12 +43,14 @@ export class CredentialChangeInvalidation {
   /** Renew every pending generation; true when none is left. */
   private async renewPending(): Promise<boolean> {
     if (this.pending.size === 0) return true;
-    const generationKeys = [...this.pending];
+    const renewing = [...this.pending];
+    const generationKeys = renewing.map(([key]) => key);
     try {
       if (!this.store.renewGenerations) throw new Error('the cache store keeps no generations');
       await this.store.renewGenerations(generationKeys, this.generationTtl());
-      for (const key of generationKeys) this.pending.delete(key);
-      return true;
+      // A change that came while this renewal ran needs a renewal of its own
+      for (const [key, change] of renewing) if (this.pending.get(key) === change) this.pending.delete(key);
+      return !generationKeys.some((key) => this.pending.has(key));
     } catch (error) {
       this.logger.warn(
         `CachePlugin could not invalidate the entries of ${generationKeys.length} caller(s) whose authProviders ` +

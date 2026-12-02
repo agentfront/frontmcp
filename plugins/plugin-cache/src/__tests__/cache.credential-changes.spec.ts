@@ -77,6 +77,26 @@ describe('CredentialChangeInvalidation', () => {
   });
 });
 
+describe('CredentialChangeInvalidation with changes that overlap', () => {
+  it('keeps a later change pending when an earlier renewal succeeds after it', async () => {
+    let finishFirst: () => void = () => undefined;
+    const renewGenerations = jest
+      .fn<Promise<void>, [readonly string[], number | undefined]>()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (finishFirst = resolve)))
+      .mockRejectedValueOnce(new Error('store unavailable'))
+      .mockResolvedValue(undefined);
+    const { invalidation } = invalidationOn({ ...contractOnlyStore(), renewGenerations });
+
+    const first = invalidation.onChange(revokedForAlice);
+    await invalidation.onChange({ ...revokedForAlice, type: 'set' });
+    finishFirst();
+    await first;
+    const allowed = await invalidation.allows('client:alice');
+
+    expect({ allowed, renewals: renewGenerations.mock.calls.length }).toEqual({ allowed: true, renewals: 3 });
+  });
+});
+
 describe('identitiesOfUser', () => {
   it('names a user of an additional issuer by that issuer, given as issuer or as principalIssuer', () => {
     const additional = 'https://b.example.com';
