@@ -299,6 +299,7 @@ describe('tokenStorageConfigSchema', () => {
 
   it('should reject an adapter that is not a StorageAdapter', () => {
     const result = tokenStorageConfigSchema.safeParse({ adapter: { get: () => undefined } });
+    expect(tokenStorageConfigSchema.safeParse({ adapter: null }).success).toBe(false);
     expect(result.success).toBe(false);
   });
 

@@ -53,7 +53,7 @@ export function isSqliteTokenStorage(
 export function isAdapterTokenStorage(
   config: TokenStorageConfig | undefined,
 ): config is { adapter: StorageAdapter } {
-  return typeof config === 'object' && config !== null && 'adapter' in config && !!config.adapter;
+  return typeof config === 'object' && 'adapter' in config;
 }
 
 /**
