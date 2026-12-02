@@ -102,8 +102,18 @@ interface LoadSkillResult {
 
 type LoadSkillOutput = Partial<LoadSkillResult> & { skills?: LoadSkillResult[] };
 
-interface SkillIndex {
-  skills?: Array<{ type?: string; name?: string; description?: string; url?: string }>;
+/** An entry of `skill://index.json`, as 1.15.0 printed it. */
+interface SkillIndexEntry {
+  type?: string;
+  name?: string;
+  description?: string;
+  url?: string;
+}
+
+/** What `skills list --output json` prints: the 1.15.0 index, each skill's entry with its `skills/list` fields added. */
+export interface SkillsListJson {
+  $schema?: string;
+  skills?: Array<SkillIndexEntry & Partial<Pick<ListedSkill, 'id' | 'uri' | 'frontmatter' | 'resources'>>>;
 }
 
 /** Where a command is added: its name, the names it also answers to, and whether it takes the 1.11.0 flags. */
@@ -269,8 +279,8 @@ async function listAllSkills(client: SkilledClient): Promise<ListedSkill[]> {
  * `skills/list` entry (`id`, `uri`, `frontmatter`, `resources`) added to its own index entry. 2.0 prints the
  * `skills/list` entries instead.
  */
-async function indexWithEntries(client: SkilledClient, skills: ListedSkill[]): Promise<SkillIndex> {
-  const index = JSON.parse(resourceText(await client.readResource('skill://index.json'))) as SkillIndex;
+async function indexWithEntries(client: SkilledClient, skills: ListedSkill[]): Promise<SkillsListJson> {
+  const index = JSON.parse(resourceText(await client.readResource('skill://index.json'))) as SkillsListJson;
   const byName = new Map(skills.map((skill) => [skill.name, skill]));
   return {
     ...index,

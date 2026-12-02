@@ -6,7 +6,7 @@ import { Command, CommanderError } from 'commander';
 
 import { mkdtemp, rm, writeFile } from '@frontmcp/utils';
 
-import { registerSkilledCommands, SKILLED_OPENAPI_TOOLS, type ListedSkill, type SkilledClient } from '../skilled-commands';
+import { registerSkilledCommands, SKILLED_OPENAPI_TOOLS, type ListedSkill, type SkilledClient, type SkillsListJson } from '../skilled-commands';
 
 type ToolAnswer = Awaited<ReturnType<SkilledClient['callTool']>>;
 
@@ -577,7 +577,7 @@ describe('registerSkilledCommands', () => {
       const resources = { 'skill://index.json': JSON.stringify(index) };
 
       const { stdout } = await run(['--output', 'json', 'skills', 'list'], { skills: catalog, resources });
-      const printed = JSON.parse(stdout) as typeof index & { skills: Array<Record<string, unknown>> };
+      const printed = JSON.parse(stdout) as Required<SkillsListJson>;
       const without115Fields = {
         ...printed,
         skills: printed.skills.map(({ id: _id, uri: _uri, frontmatter: _frontmatter, resources: _resources, ...entry }) => entry),
