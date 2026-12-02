@@ -80,9 +80,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +53 and +53: the storedTtl option of a provider (#1631)
   // Then +288 and +284: a tool's authProviders check answers with the connect page of a provider that declares connect,
   // which the server serves when one does (#1631)
+  // Then +29 and +29: the authProvidersVault.source option, checked when the vault starts (#1631)
   // Then +89 and +89: the browser's check of authProvidersVault.storage skips a vault that is off (#1631)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_372_231 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_379_415 },
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_372_260 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_379_444 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
