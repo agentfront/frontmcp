@@ -405,3 +405,37 @@ describe('a credential load that a rotation overtakes', () => {
     }
   });
 });
+
+describe('a credential load when the change mark cannot be read', () => {
+  it('keeps nothing it loaded, and answers what the vault keeps', async () => {
+    const acquired: string[] = [];
+    const counted: CredentialProviderConfig = {
+      name: 'counted',
+      scope: 'user',
+      loading: 'lazy',
+      factory: async () => {
+        acquired.push('counted');
+        return apiKey(`loaded-${acquired.length}`);
+      },
+    };
+    const adapter = new MemoryStorageAdapter({ enableSweeper: false });
+    const read = adapter.get.bind(adapter);
+    jest
+      .spyOn(adapter, 'get')
+      .mockImplementation(async (key: string) =>
+        key.endsWith('#changed') ? Promise.reject(new Error('store unavailable')) : read(key),
+      );
+    const unreadable = await FrontMcpInstance.createDirect({
+      info: { name: 'vault-lifecycle-unreadable', version: '1.0.0' },
+      apps: [DeskApp],
+      logging: { level: LogLevel.Off },
+      authProvidersVault: { providers: [counted], storage: { adapter } },
+    } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
+    try {
+      expect([await keyOf(unreadable, 'counted'), await keyOf(unreadable, 'counted')]).toEqual([null, null]);
+      expect(acquired).toEqual(['counted', 'counted']);
+    } finally {
+      await unreadable.dispose();
+    }
+  });
+});

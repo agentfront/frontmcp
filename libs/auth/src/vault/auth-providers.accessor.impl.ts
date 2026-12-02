@@ -207,14 +207,13 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
 
   async revoke(providerName: string): Promise<void> {
     const config = this.changeableProvider(providerName, 'revoke');
-    await this.vault.revokeCredential(this.context.sessionId, providerName, config.scope, this.userId, this.caller);
     this.cache.invalidate(providerName);
+    await this.vault.revokeCredential(this.context.sessionId, providerName, config.scope, this.userId, this.caller);
   }
 
   async revokeAll(): Promise<string[]> {
-    const providers = await this.vault.revokeAllCredentials(this.context.sessionId, this.userId, this.caller);
     this.cache.invalidateAll();
-    return providers;
+    return this.vault.revokeAllCredentials(this.context.sessionId, this.userId, this.caller);
   }
 
   listProviders(): string[] {
@@ -245,7 +244,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     await this.vault.replaceCredential(this.context.sessionId, providerName, credential, config.scope, this.userId, {
       type,
       caller: this.caller,
-      cacheTtl: config.cacheTtl,
+      storedTtl: config.storedTtl,
     });
     this.cache.set(
       providerName,
@@ -299,7 +298,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     providerName: string,
     config: NormalizedProviderConfig<T>,
     loaded: ResolvedCredential<T>,
-    mark: string | null,
+    mark: string | null | symbol,
   ): Promise<ResolvedCredential<T> | null> {
     if ((await this.changeMarkOf(config)) !== mark) {
       const current = await this.loadFromVault<T>(providerName, config);
@@ -312,8 +311,11 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     return loaded;
   }
 
-  private changeMarkOf(config: { scope: CredentialScope }): Promise<string | null> {
-    return this.vault.changeMark(this.context.sessionId, config.scope, this.userId).catch(() => null);
+  /** The change mark, or a value no other read equals when it cannot be read: the load is then taken as overtaken. */
+  private changeMarkOf(config: { scope: CredentialScope }): Promise<string | null | symbol> {
+    return this.vault
+      .changeMark(this.context.sessionId, config.scope, this.userId)
+      .catch(() => Symbol('unreadable change mark'));
   }
 
   /**

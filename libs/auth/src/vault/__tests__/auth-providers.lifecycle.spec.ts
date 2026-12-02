@@ -1,5 +1,6 @@
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
+import { CredentialStorageError } from '../../errors/auth-internal.errors';
 import { issuerSubjectKey, issuerTenantSubjectKey } from '../../utils/issuer-subject-key';
 import { qualifiedUser } from '../../utils/user-store-owner';
 import type { CredentialChangeEvent } from '../auth-providers.types';
@@ -9,9 +10,10 @@ const SECRET = 'sk-live-never-in-an-event';
 const bearer = (token: string) => ({ type: 'bearer' as const, token });
 const alice = { user: { sub: 'alice' }, sessionId: 'alice-session' };
 
-async function vaultWithChanges(): Promise<{ vault: AuthProvidersVault; changes: CredentialChangeEvent[] }> {
+async function vaultWithChanges(
+  storage = new MemoryStorageAdapter({ enableSweeper: false }),
+): Promise<{ vault: AuthProvidersVault; changes: CredentialChangeEvent[] }> {
   const changes: CredentialChangeEvent[] = [];
-  const storage = new MemoryStorageAdapter({ enableSweeper: false });
   await storage.connect();
   const vault = new AuthProvidersVault(storage, {
     pepper: 'lifecycle-spec',
@@ -102,5 +104,76 @@ describe('credentialUserOwner', () => {
     expect(await vault.getCredential('s1', 'crm', 'user', credentialUserOwner(lookalike))).toBeNull();
     expect(await vault.deleteUser(lookalike)).toEqual([]);
     expect(await vault.getCredential('s1', 'crm', 'user', credentialUserOwner(partner))).toEqual(bearer('partner'));
+  });
+});
+
+describe('how long the vault keeps a credential', () => {
+  it('keeps a credential set for the caller until it is revoked, or for the provider’s storedTtl', async () => {
+    const storage = new MemoryStorageAdapter({ enableSweeper: false });
+    const writes = jest.spyOn(storage, 'set');
+    const { vault } = await vaultWithChanges(storage);
+
+    await vault.replaceCredential('s1', 'crm', bearer('kept'), 'user', 'alice', { type: 'set', caller: alice });
+    await vault.replaceCredential('s1', 'jira', bearer('kept'), 'user', 'alice', {
+      type: 'set',
+      caller: alice,
+      storedTtl: 5_000,
+    });
+    await vault.storeCredential('s1', 'notes', bearer('acquired'), 'user', 'alice');
+
+    const ttlOf = (provider: string) =>
+      writes.mock.calls.find(([key]) => key.endsWith(`:${provider}`))?.[2]?.ttlSeconds;
+    expect({ crm: ttlOf('crm'), jira: ttlOf('jira'), notes: ttlOf('notes') }).toEqual({
+      crm: undefined,
+      jira: 5,
+      notes: 3_600,
+    });
+  });
+});
+
+describe('revoking when the store fails part of the way', () => {
+  async function storedVault(failDeleteOf: (key: string) => 'reject' | 'ignore' | undefined) {
+    const storage = new MemoryStorageAdapter({ enableSweeper: false });
+    const { vault, changes } = await vaultWithChanges(storage);
+    await vault.storeCredential('s1', 'crm', bearer('crm'), 'user', 'alice');
+    await vault.storeCredential('s1', 'jira', bearer('jira'), 'user', 'alice');
+    const remove = storage.delete.bind(storage);
+    const deletes = jest.spyOn(storage, 'delete').mockImplementation(async (key) => {
+      const failure = failDeleteOf(key);
+      if (failure === 'reject') throw new Error('store unavailable');
+      return failure === 'ignore' ? false : remove(key);
+    });
+    return { vault, changes, deletes };
+  }
+
+  it('reports what it touched, throws naming what is still kept, and a second call finishes', async () => {
+    const { vault, changes, deletes } = await storedVault((key) => (key.endsWith(':jira') ? 'reject' : undefined));
+
+    await expect(vault.revokeAllCredentials('s1', 'alice', alice)).rejects.toThrow(
+      new CredentialStorageError('The credentials of "jira" are still kept after the delete; calling again retries it'),
+    );
+    const afterFailure = {
+      crm: await vault.getCredential('s1', 'crm', 'user', 'alice'),
+      jira: await vault.getCredential('s1', 'jira', 'user', 'alice'),
+      reported: changes.map(({ type, providers }) => ({ type, providers: [...providers].sort() })),
+    };
+    deletes.mockRestore();
+
+    expect(afterFailure).toEqual({
+      crm: null,
+      jira: bearer('jira'),
+      reported: [{ type: 'revoked', providers: ['crm', 'jira'] }],
+    });
+    expect(await vault.revokeAllCredentials('s1', 'alice', alice)).toEqual(['jira']);
+    expect(await vault.getCredential('s1', 'jira', 'user', 'alice')).toBeNull();
+  });
+
+  it('counts a revoke only when the credential is gone when read back', async () => {
+    const { vault, changes } = await storedVault((key) => (key.endsWith(':crm') ? 'ignore' : undefined));
+
+    await expect(vault.revokeCredential('s1', 'crm', 'user', 'alice', alice)).rejects.toThrow(CredentialStorageError);
+    await expect(vault.deleteUser({ sub: 'alice' })).rejects.toThrow(/"crm" are still kept/);
+    expect(await vault.getCredential('s1', 'crm', 'user', 'alice')).toEqual(bearer('crm'));
+    expect(changes.map(({ type }) => type)).toEqual(['user-deleted']);
   });
 });

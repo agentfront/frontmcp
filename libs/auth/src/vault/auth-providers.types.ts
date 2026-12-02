@@ -172,6 +172,12 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
   cacheTtl?: number;
 
   /**
+   * How long a credential kept with `set()`, `rotate()` or a connect page is kept, in milliseconds, when it has no
+   * `expiresAt`. Unset, it is kept until it is revoked; `cacheTtl` is for what the factory acquires.
+   */
+  storedTtl?: number;
+
+  /**
    * Factory function to acquire credentials.
    * Called on first access (lazy) or session init (eager).
    */
@@ -203,6 +209,7 @@ export const credentialProviderConfigSchema = z
     scope: credentialScopeSchema,
     loading: loadingStrategySchema,
     cacheTtl: z.number().nonnegative().optional(),
+    storedTtl: z.number().positive().optional(),
     // Functions validated at runtime, not via Zod (Zod 4 compatibility)
     factory: z.any(),
     refresh: z.any().optional(),

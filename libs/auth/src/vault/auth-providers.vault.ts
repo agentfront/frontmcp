@@ -71,6 +71,14 @@ export function credentialUserOwner({ sub, issuer, tenantId, principalIssuer }: 
   return principalIssuer ? qualifiedUser(sub, issuerSubjectKey(principalIssuer, sub)) : sub;
 }
 
+function uniqueProviders(entries: Array<{ provider: string }>): string[] {
+  return [...new Set(entries.map(({ provider }) => provider))];
+}
+
+function stillKeptMessage(providers: string[]): string {
+  return `The credentials of ${providers.map((provider) => `"${provider}"`).join(', ')} are still kept after the delete; calling again retries it`;
+}
+
 function encryptionKeyFrom(pepper: string | undefined): Uint8Array {
   if (!pepper) return randomBytes(32);
   return hkdfSha256(new TextEncoder().encode(pepper), new Uint8Array(0), ENCRYPTION_KEY_INFO, 32);
@@ -124,7 +132,7 @@ export class AuthProvidersVault {
     const key = this.credentialKey(sessionId, providerId, scope, userId);
 
     try {
-      await this.write(key, this.appCredentialOf(providerId, credential), cacheTtl);
+      await this.write(key, this.appCredentialOf(providerId, credential), positiveOr(cacheTtl, this.defaultCacheTtl));
       this.logger?.debug(`Stored credential "${providerId}" with scope "${scope}"`);
     } catch (error) {
       this.logger?.warn(`Failed to store credential "${providerId}":`, error);
@@ -136,7 +144,7 @@ export class AuthProvidersVault {
    * Keep a credential for the caller in place of the kept one, and report the change as `set` or `rotated`
    *
    * @param change - `type`, the `caller` the change is reported for, and how long to keep a credential without an
-   *   expiry (`cacheTtl`, in ms)
+   *   expiry (`storedTtl`, in ms; unset, until it is revoked)
    */
   async replaceCredential<T extends Credential>(
     sessionId: string,
@@ -144,11 +152,11 @@ export class AuthProvidersVault {
     credential: T,
     scope: CredentialScope,
     userId: UserStoreOwner | undefined,
-    change: { type: 'set' | 'rotated'; caller: CredentialChangeCaller; cacheTtl?: number },
+    change: { type: 'set' | 'rotated'; caller: CredentialChangeCaller; storedTtl?: number },
   ): Promise<void> {
     const key = this.credentialKey(sessionId, providerId, scope, userId);
     await this.markChange(this.buildVaultKey(sessionId, scope, userId));
-    await this.write(key, this.appCredentialOf(providerId, credential), change.cacheTtl);
+    await this.write(key, this.appCredentialOf(providerId, credential), change.storedTtl);
     await this.reportChange(change.type, [providerId], change.caller);
   }
 
@@ -163,7 +171,9 @@ export class AuthProvidersVault {
     caller: CredentialChangeCaller,
   ): Promise<void> {
     await this.markChange(this.buildVaultKey(sessionId, scope, userId));
-    await this.credentials.delete(this.credentialKey(sessionId, providerId, scope, userId));
+    const key = this.credentialKey(sessionId, providerId, scope, userId);
+    await this.credentials.delete(key);
+    if (await this.storage.exists(key)) throw new CredentialStorageError(stillKeptMessage([providerId]));
     await this.reportChange('revoked', [providerId], caller);
   }
 
@@ -181,10 +191,7 @@ export class AuthProvidersVault {
     const vaultKeys = [this.buildVaultKey(sessionId, 'session')];
     if (userId) vaultKeys.push(this.buildVaultKey(sessionId, 'user', userId));
     await Promise.all(vaultKeys.map((vaultKey) => this.markChange(vaultKey)));
-    const deleted = await Promise.all(vaultKeys.map((vaultKey) => this.deleteEvery(vaultKey)));
-    const providers = [...new Set(deleted.flat())];
-    await this.reportChange('revoked', providers, caller);
-    return providers;
+    return this.deleteAndReport(vaultKeys, 'revoked', caller);
   }
 
   /**
@@ -196,9 +203,7 @@ export class AuthProvidersVault {
   async deleteUser(principal: CredentialPrincipal): Promise<string[]> {
     const vaultKey = this.buildVaultKey('', 'user', credentialUserOwner(principal));
     await this.markChange(vaultKey);
-    const providers = await this.deleteEvery(vaultKey);
-    await this.reportChange('user-deleted', providers, { user: principal });
-    return providers;
+    return this.deleteAndReport([vaultKey], 'user-deleted', { user: principal });
   }
 
   /**
@@ -302,7 +307,7 @@ export class AuthProvidersVault {
     try {
       const appCredential = await this.read(key);
       if (!appCredential) return;
-      await this.write(key, { ...appCredential, isValid: false, invalidReason: reason });
+      await this.write(key, { ...appCredential, isValid: false, invalidReason: reason }, this.defaultCacheTtl);
       this.logger?.debug(`Invalidated credential "${providerId}": ${reason}`);
     } catch (error) {
       this.logger?.warn(`Failed to invalidate credential "${providerId}":`, error);
@@ -345,7 +350,7 @@ export class AuthProvidersVault {
         isValid: true,
         invalidReason: undefined,
       };
-      await this.write(key, refreshed);
+      await this.write(key, refreshed, this.defaultCacheTtl);
       this.logger?.debug(`Refreshed OAuth credential "${providerId}"`);
     } catch (error) {
       this.logger?.warn(`Failed to refresh OAuth credential "${providerId}":`, error);
@@ -395,11 +400,39 @@ export class AuthProvidersVault {
     return `${vaultKey}#changed`;
   }
 
-  /** Delete every credential under a vault key, and return their providers. */
-  private async deleteEvery(vaultKey: string): Promise<string[]> {
-    const keys = await this.credentials.keys(`${vaultKey}:*`);
-    await Promise.all(keys.map((key) => this.credentials.delete(key)));
-    return keys.map((key) => key.slice(vaultKey.length + 1));
+  /**
+   * Delete every credential under the vault keys, then read back what is still kept. The change is reported for every
+   * provider it touched, so caches drop them even when a delete failed; a credential still kept throws, and calling
+   * again retries it.
+   *
+   * @returns The providers whose credential was deleted
+   */
+  private async deleteAndReport(
+    vaultKeys: string[],
+    type: 'revoked' | 'user-deleted',
+    caller: CredentialChangeCaller,
+  ): Promise<string[]> {
+    const listed = await this.credentialsUnder(vaultKeys);
+    await Promise.allSettled(listed.map(({ key }) => this.credentials.delete(key)));
+    const left = await this.credentialsUnder(vaultKeys).catch(() => listed);
+    const leftKeys = new Set(left.map(({ key }) => key));
+    const touched = uniqueProviders(listed);
+    const remaining = uniqueProviders(listed.filter(({ key }) => leftKeys.has(key)));
+    await this.reportChange(type, touched, caller);
+    if (remaining.length > 0) throw new CredentialStorageError(stillKeptMessage(remaining));
+    return touched;
+  }
+
+  private async credentialsUnder(vaultKeys: string[]): Promise<Array<{ key: string; provider: string }>> {
+    const keysPerVaultKey = await Promise.all(
+      vaultKeys.map(async (vaultKey) =>
+        (await this.credentials.keys(`${vaultKey}:*`)).map((key) => ({
+          key,
+          provider: key.slice(vaultKey.length + 1),
+        })),
+      ),
+    );
+    return keysPerVaultKey.flat();
   }
 
   private async reportChange(
@@ -426,20 +459,21 @@ export class AuthProvidersVault {
     return record?.storageKey === key ? record.appCredential : null;
   }
 
-  /** Writes until the credential expires, else for `cacheTtl` or `defaultCacheTtl`; an expired one is deleted. */
-  private async write(key: string, appCredential: AppCredential, cacheTtl?: number): Promise<void> {
-    const ttlMs =
-      appCredential.expiresAt === undefined
-        ? positiveOr(cacheTtl, this.defaultCacheTtl)
-        : appCredential.expiresAt - Date.now();
+  /** Writes until the credential expires, else for `lifetimeMs`, else with no expiry; an expired one is deleted. */
+  private async write(key: string, appCredential: AppCredential, lifetimeMs: number | undefined): Promise<void> {
+    const ttlMs = appCredential.expiresAt === undefined ? lifetimeMs : appCredential.expiresAt - Date.now();
 
-    if (ttlMs <= 0) {
+    if (ttlMs !== undefined && ttlMs <= 0) {
       await this.credentials.delete(key);
       return;
     }
 
-    const ttlSeconds = Math.min(Math.ceil(ttlMs / 1000), MAX_TTL_SECONDS);
-    await this.credentials.set(key, { storageKey: key, appCredential }, { ttlSeconds });
+    const record = { storageKey: key, appCredential };
+    if (ttlMs === undefined) {
+      await this.credentials.set(key, record);
+      return;
+    }
+    await this.credentials.set(key, record, { ttlSeconds: Math.min(Math.ceil(ttlMs / 1000), MAX_TTL_SECONDS) });
   }
 
   private credentialKey(
