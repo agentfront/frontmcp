@@ -63,7 +63,7 @@ class KeyOfTool extends ToolContext {
 
 @Tool({ name: 'change', inputSchema: { change: z.enum(['set', 'revoke', 'revoke-all']), key: z.string().optional() } })
 class ChangeTool extends ToolContext {
-  async execute({ change, key }: { change: string; key?: string }) {
+  async execute({ change, key }: { change: 'set' | 'revoke' | 'revoke-all'; key?: string }) {
     if (change === 'set') await this.authProviders.set('crm', apiKey(key ?? ''));
     if (change === 'revoke') await this.authProviders.revoke('crm');
     if (change === 'revoke-all') await this.authProviders.revokeAll();
