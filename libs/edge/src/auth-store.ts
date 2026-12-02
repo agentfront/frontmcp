@@ -25,6 +25,9 @@ export interface DurableObjectKeyValueStorage {
   put(key: string, value: unknown): Promise<void>;
   delete(key: string): Promise<boolean>;
   list(options?: { prefix?: string }): Promise<Map<string, unknown>>;
+  /** The Durable Object alarm; without it expired rows are dropped only when read. */
+  getAlarm?(): Promise<number | null>;
+  setAlarm?(scheduledTime: number): Promise<void>;
 }
 
 /** Minimal structural view of a Cloudflare `DurableObjectNamespace`. */
@@ -95,6 +98,29 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
     return this.connected;
   }
 
+  /** Writes an entry and makes sure the alarm fires by the time it expires. */
+  private async write(key: string, entry: StoredEntry): Promise<void> {
+    await this.storage.put(key, entry);
+    if (entry.expiresAt !== undefined) await this.scheduleSweep(entry.expiresAt);
+  }
+
+  private async scheduleSweep(expiresAt: number): Promise<void> {
+    if (!this.storage.getAlarm || !this.storage.setAlarm) return;
+    const scheduled = await this.storage.getAlarm();
+    if (scheduled === null || expiresAt < scheduled) await this.storage.setAlarm(expiresAt);
+  }
+
+  /** Deletes every expired entry and re-arms the alarm for the earliest expiry left. Runs from the alarm. */
+  async sweepExpired(): Promise<void> {
+    let nextExpiry: number | undefined;
+    for (const [key, stored] of await this.storage.list()) {
+      if (!isStoredEntry(stored) || stored.expiresAt === undefined) continue;
+      if (!isLive(stored)) await this.storage.delete(key);
+      else nextExpiry = Math.min(nextExpiry ?? stored.expiresAt, stored.expiresAt);
+    }
+    if (nextExpiry !== undefined) await this.storage.setAlarm?.(nextExpiry);
+  }
+
   private async liveEntry(key: string): Promise<StoredEntry | undefined> {
     const stored = await this.storage.get(key);
     if (!isStoredEntry(stored)) return undefined;
@@ -115,7 +141,7 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
       if (options.ifExists && !exists) return;
     }
     const expiresAt = options?.ttlSeconds ? Date.now() + options.ttlSeconds * 1000 : undefined;
-    await this.storage.put(key, expiresAt === undefined ? { value } : { value, expiresAt });
+    await this.write(key, expiresAt === undefined ? { value } : { value, expiresAt });
   }
 
   async delete(key: string): Promise<boolean> {
@@ -135,7 +161,7 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
     this.validateSetOptions({ ttlSeconds });
     const entry = await this.liveEntry(key);
     if (!entry) return false;
-    await this.storage.put(key, { value: entry.value, expiresAt: Date.now() + ttlSeconds * 1000 });
+    await this.write(key, { value: entry.value, expiresAt: Date.now() + ttlSeconds * 1000 });
     return true;
   }
 
@@ -178,7 +204,7 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
     const next = current + amount;
     const kept: StoredEntry = { value: String(next) };
     if (entry?.expiresAt !== undefined) kept.expiresAt = entry.expiresAt;
-    await this.storage.put(key, kept);
+    await this.write(key, kept);
     return next;
   }
 
@@ -201,7 +227,7 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
     this.ensureConnected();
     const entry = await this.liveEntry(key);
     if (entry?.value !== expectedValue) return false;
-    await this.storage.put(key, { value });
+    await this.write(key, { value });
     return true;
   }
 }
@@ -218,6 +244,11 @@ export class AuthStoreDurableObject {
     const storage = (state as { storage?: DurableObjectKeyValueStorage } | undefined)?.storage;
     if (!storage) throw new Error('AuthStoreDurableObject: the Durable Object state has no storage.');
     this.#adapter = new DurableObjectStorageAdapter(storage);
+  }
+
+  /** The Durable Object alarm: drops expired pending sign-ins, codes and refresh tokens. */
+  alarm(): Promise<void> {
+    return this.#adapter.sweepExpired();
   }
 
   async fetch(request: Request): Promise<Response> {

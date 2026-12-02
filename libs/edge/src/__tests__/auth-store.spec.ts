@@ -82,6 +82,38 @@ describe('DurableObjectStorageAdapter', () => {
   });
 });
 
+describe('AuthStoreDurableObject alarm', () => {
+  it('is armed for the earliest expiry and deletes the expired rows when it runs', async () => {
+    const storage = fakeStorage();
+    let alarmAt: number | null = null;
+    const alarmed = Object.assign(storage, {
+      getAlarm: async () => alarmAt,
+      setAlarm: async (time: number) => void (alarmAt = time),
+    });
+    const durableObject = new AuthStoreDurableObject({ storage: alarmed });
+    const client = new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => ({
+      FRONTMCP_AUTH_STORE: bindingTo(durableObject),
+    }));
+    const start = Date.now();
+    jest.useFakeTimers({ now: start });
+    try {
+      await client.set('pending:1', 'sign-in', { ttlSeconds: 60 });
+      await client.set('refresh:1', 'token', { ttlSeconds: 3600 });
+      await client.set('code:1', 'code', { ttlSeconds: 120 });
+      await client.set('kept', 'forever');
+      expect(alarmAt).toBe(start + 60_000);
+
+      jest.setSystemTime(start + 121_000);
+      await durableObject.alarm();
+
+      expect([...storage.rows.keys()].sort()).toEqual(['kept', 'refresh:1']);
+      expect(alarmAt).toBe(start + 3_600_000);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
 describe('DurableObjectStorageClient', () => {
   it('runs every call in the auth store Durable Object, so two isolates read the same rows', async () => {
     const durableObject = new AuthStoreDurableObject({ storage: fakeStorage() });

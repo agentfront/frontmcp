@@ -70,7 +70,11 @@ async function stopIsolate(): Promise<void> {
   } catch {
     running.kill('SIGTERM');
   }
-  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10000))]);
+  let exitDeadline: NodeJS.Timeout | undefined;
+  await Promise.race([exited, new Promise((resolve) => (exitDeadline = setTimeout(resolve, 10000)))]);
+  clearTimeout(exitDeadline);
+  running.stdout?.destroy();
+  running.stderr?.destroy();
 }
 
 async function restartIsolate(): Promise<void> {
