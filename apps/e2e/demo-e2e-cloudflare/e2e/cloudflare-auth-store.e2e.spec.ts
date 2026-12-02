@@ -60,21 +60,54 @@ async function startIsolate(): Promise<void> {
   isolatesStarted++;
 }
 
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-(child.pid as number), signal);
+  } catch {
+    child.kill(signal);
+  }
+}
+
+async function exitsWithin(exited: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), ms)));
+  const result = await Promise.race([exited.then(() => true), timedOut]);
+  clearTimeout(timer);
+  return result;
+}
+
+/** Resolves once nothing answers on the port, so the next isolate can't be confused with the old one. */
+async function waitForPortClosed(timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      await fetch(`${BASE_URL}/healthz`, { signal: AbortSignal.timeout(1000) });
+    } catch {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`port ${PORT} still answers after wrangler dev exited`);
+}
+
 async function stopIsolate(): Promise<void> {
   const running = worker;
   worker = undefined;
   if (!running?.pid) return;
-  const exited = new Promise((resolve) => running.once('exit', resolve));
-  try {
-    process.kill(-running.pid, 'SIGTERM');
-  } catch {
-    running.kill('SIGTERM');
+  const exited =
+    running.exitCode !== null || running.signalCode !== null
+      ? Promise.resolve()
+      : new Promise((resolve) => running.once('exit', resolve));
+  signalGroup(running, 'SIGTERM');
+  if (!(await exitsWithin(exited, 10000))) {
+    signalGroup(running, 'SIGKILL');
+    if (!(await exitsWithin(exited, 5000))) throw new Error('wrangler dev did not exit after SIGKILL');
   }
-  let exitDeadline: NodeJS.Timeout | undefined;
-  await Promise.race([exited, new Promise((resolve) => (exitDeadline = setTimeout(resolve, 10000)))]);
-  clearTimeout(exitDeadline);
+  // workerd runs in the same process group and may outlive wrangler.
+  signalGroup(running, 'SIGKILL');
   running.stdout?.destroy();
   running.stderr?.destroy();
+  await waitForPortClosed(10000);
 }
 
 async function restartIsolate(): Promise<void> {
