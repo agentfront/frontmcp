@@ -33,6 +33,19 @@ export function getSepVisibleSkills(scope: ScopeEntry): SkillEntry[] {
 }
 
 /**
+ * Every skill a `skill://` URI may address: the MCP-visible ones, then those hidden from discovery
+ * (`hideFromDiscovery`), which `skills/get` and `resources/read` still serve. Listings use
+ * {@link getSepVisibleSkills}.
+ */
+export function getSepServedSkills(scope: ScopeEntry): SkillEntry[] {
+  const registry = scope.skills;
+  if (!registry || !registry.hasAny()) return [];
+  const served = registry.getSkills({ visibility: 'mcp', includeHidden: true });
+  const isHidden = (skill: SkillEntry) => skill.metadata.hideFromDiscovery === true;
+  return [...served.filter((skill) => !isHidden(skill)), ...served.filter(isHidden)];
+}
+
+/**
  * Skills a read-only external provider (`skillsConfig.externalProvider`) serves that no registered skill
  * shadows. They have no directory or nested path, so each is addressed by its name.
  */
@@ -72,7 +85,7 @@ export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntr
   if (!registry || !registry.hasAny()) return undefined;
   if (typeof skillPath !== 'string' || skillPath.length === 0) return undefined;
 
-  const visible = getSepVisibleSkills(scope);
+  const visible = getSepServedSkills(scope);
   // Exact path match first (multi-segment paths)
   const byPath = visible.find((s) => s.getSkillPath() === skillPath);
   if (byPath) return byPath;
