@@ -31,7 +31,8 @@ import {
   type CallerSource,
   type ValidatedInputs,
 } from './cache.keys';
-import { CacheAccessorToken, CacheStoreToken } from './cache.symbol';
+import { SingleFlight } from './cache.single-flight';
+import { CacheAccessorToken, CacheNoticesToken, CacheStoreToken } from './cache.symbol';
 import {
   type CacheInputFunction,
   type CachePluginOptions,
@@ -123,6 +124,36 @@ function generationTtlOf(options: CachePluginOptions, scope: ScopeEntry): number
   });
   const longestEntryTtl = Math.max(defaultTtl, ...toolTtls);
   return Math.max(longestEntryTtl + GENERATION_TTL_MARGIN_SECONDS, GENERATION_TTL_FLOOR_SECONDS);
+}
+
+/** How long a call waits for an identical one to store its result, by default. */
+const DEFAULT_SINGLE_FLIGHT_WAIT_MS = 10_000;
+
+/** The single flight `singleFlight` asks for, or undefined when it is off; a wait that is not positive is refused. */
+function singleFlightOf(options: CachePluginOptions): SingleFlight | undefined {
+  const { singleFlight } = options;
+  if (!singleFlight) return undefined;
+  const waitMs = singleFlight === true ? undefined : singleFlight.waitMs;
+  if (waitMs !== undefined && !(Number.isInteger(waitMs) && waitMs > 0)) {
+    throw new CachePluginConfigurationError(
+      `CachePlugin singleFlight.waitMs must be a whole number of milliseconds above 0, got ${String(waitMs)}.`,
+    );
+  }
+  return new SingleFlight(waitMs ?? DEFAULT_SINGLE_FLIGHT_WAIT_MS);
+}
+
+/** The 1.x behaviours of the plugin that 2.0 changes and that a server already logged, once per process. */
+const noticesGiven = new Set<string>();
+
+/** At startup, say once per process, as information, which 1.x defaults the options keep that 2.0 changes. */
+function logDefaultsChangingIn2(options: CachePluginOptions, logger: FrontMcpLogger): void {
+  if (options.singleFlight === undefined && !noticesGiven.has('singleFlight')) {
+    noticesGiven.add('singleFlight');
+    logger.info(
+      'CachePlugin runs every concurrent identical cache miss. From 2.0 it runs them once by default (#1643): ' +
+        'set singleFlight: true to do that now, or singleFlight: false to keep running each one.',
+    );
+  }
 }
 
 /**
@@ -259,6 +290,12 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
         break;
     }
     providers.push({
+      name: 'cache:notices',
+      provide: CacheNoticesToken,
+      inject: () => [FrontMcpLogger] as const,
+      useFactory: (logger: FrontMcpLogger) => logDefaultsChangingIn2(options, logger),
+    });
+    providers.push({
       name: 'cache:accessor',
       provide: CacheAccessorToken,
       scope: ProviderScope.CONTEXT,
@@ -287,12 +324,14 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   private renewalFailures = 0;
   /** The key each call read under, which its write uses. */
   private readonly readKeys = new WeakMap<object, CallKey | typeof NOT_CACHED>();
+  private readonly singleFlight: SingleFlight | undefined;
 
   constructor(options: CachePluginOptions = CachePlugin.defaultOptions) {
     super();
     assertKnownCacheType(options.type);
     assertReadableBypassHeader(options.bypassHeader);
     assertMemoryLimits(options);
+    this.singleFlight = singleFlightOf(options);
     this.options = {
       defaultTTL: DEFAULT_TTL_SECONDS,
       ...options,
@@ -393,7 +432,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
        * Double check the entry is still a result to serve: one that no longer matches the tool's
        * output schema, or an error result an earlier version cached, is dropped and the tool runs.
        */
-      if (isErrorResult(cached) || !tool.safeParseOutput(cached).success) {
+      if (!isServable(tool, cached)) {
         await cacheStore.delete(hash);
         return;
       }
@@ -405,16 +444,13 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
         await cacheStore.setValue(hash, cached, this.getTtl(cache));
       }
 
-      /**
-       * Mark the hit on the result's own _meta. Merging it into the cached value made it part
-       * of the tool's data: without an outputSchema it reached structuredContent and the text.
-       */
-      flowCtx.state.set('resultMeta', { ...flowCtx.state.resultMeta, cache: 'hit' });
+      serveFromCache(flowCtx, toolContext, cached);
+      return;
+    }
 
-      /**
-       * Answer with the cached output in place of the tool: the call finalizes it as a returned value
-       */
-      toolContext.respond(cached);
+    const shared = await this.singleFlight?.join(cacheStore, hash, toolContext);
+    if (shared !== undefined && shared !== null && isServable(tool, shared)) {
+      serveFromCache(flowCtx, toolContext, shared);
     }
   }
 
@@ -452,12 +488,15 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     const callKey = readKey ?? (await this.resolveKey(cacheStore, tool, toolContext, callSurfaceOf(flowCtx), cache));
     if (callKey === undefined) return;
 
-    await cacheStore.setValue(callKey.key, toolContext.output, this.getTtl(cache));
-    // An invalidation that came while the tool ran must not have its entry found again once its generation expires
-    if (callKey.generationKeys && callKey.generations) {
-      const current = await cacheStore.readGenerations?.(callKey.generationKeys);
-      if (!sameGenerations(callKey.generations, current)) await cacheStore.delete(callKey.key);
-    }
+    const stored = await storeUnlessInvalidated(cacheStore, callKey, toolContext.output, this.getTtl(cache));
+    this.singleFlight?.finish(cacheStore, toolContext, stored ? toolContext.output : undefined);
+  }
+
+  /** A call that ran the tool for identical waiting calls and stored nothing lets them run it themselves. */
+  @ToolHook.Finally('execute', { priority: 1000 })
+  async endSingleFlight(flowCtx: FlowCtxOf<'tools:call-tool'>) {
+    const { toolContext } = flowCtx.state;
+    if (toolContext) this.singleFlight?.finish(this.get(CacheStoreToken), toolContext, undefined);
   }
 
   /**
@@ -608,6 +647,25 @@ function generationKeysOfEntry(
   return generationKeysOfCall({ toolName: tool.name, toolFullName: tool.fullName, input, identity, tags });
 }
 
+/**
+ * Store a call's result under the key it read, and delete it again when an invalidation came while the tool ran, so it
+ * is not found once that invalidation's generation expires.
+ *
+ * @returns Whether the result stays stored
+ */
+async function storeUnlessInvalidated(
+  cacheStore: CacheStoreInterface,
+  callKey: CallKey,
+  value: unknown,
+  ttl: number,
+): Promise<boolean> {
+  await cacheStore.setValue(callKey.key, value, ttl);
+  if (!callKey.generationKeys || !callKey.generations) return true;
+  if (sameGenerations(callKey.generations, await cacheStore.readGenerations?.(callKey.generationKeys))) return true;
+  await cacheStore.delete(callKey.key);
+  return false;
+}
+
 /** Whether the generations read now are the ones the call read before running; none read counts as unchanged. */
 function sameGenerations(read: (string | null)[], current: (string | null)[] | undefined): boolean {
   return current === undefined || read.every((generation, index) => generation === current[index]);
@@ -672,6 +730,25 @@ function resolveFromInput<Item>(
 ): readonly Item[] {
   if (value === undefined) return [];
   return typeof value === 'function' ? value(input as Record<string, unknown>) : value;
+}
+
+/** Whether a stored value is a result to answer with: no error result, and one that matches the tool's output schema. */
+function isServable(tool: { safeParseOutput(value: unknown): { success: boolean } }, value: unknown): boolean {
+  return !isErrorResult(value) && tool.safeParseOutput(value).success;
+}
+
+/**
+ * Answer with a stored result in place of the tool: the call finalizes it as a returned value. The hit is marked on
+ * the result's own _meta: merged into the value, it became part of the tool's data, and without an outputSchema it
+ * reached structuredContent and the text.
+ */
+function serveFromCache(
+  flowCtx: FlowCtxOf<'tools:call-tool'>,
+  toolContext: { respond(value: unknown): void },
+  value: unknown,
+): void {
+  flowCtx.state.set('resultMeta', { ...flowCtx.state.resultMeta, cache: 'hit' });
+  toolContext.respond(value);
 }
 
 /**

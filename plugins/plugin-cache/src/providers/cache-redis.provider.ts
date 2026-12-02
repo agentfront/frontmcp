@@ -2,6 +2,7 @@ import { Provider, ProviderScope } from '@frontmcp/sdk';
 import { adoptRedisClient, createRedisConnection, randomUUID, type FrontMcpRedisClient } from '@frontmcp/utils';
 
 import { type CacheStoreInterface, type RedisCacheOptions } from '../cache.types';
+import { RELEASE_LOCK_SCRIPT } from './cache-lock.script';
 
 @Provider({
   name: 'provider:cache:redis',
@@ -89,6 +90,17 @@ export default class CacheRedisProvider implements CacheStoreInterface {
     await Promise.all(
       generationKeys.map((generationKey) => this.client.set(this.keyPrefix + generationKey, randomUUID(), ...expiry)),
     );
+  }
+
+  /** `SET key token PX ttlMs NX`: the token, or undefined when another call holds the lock. */
+  async acquireLock(key: string, ttlMs: number): Promise<string | undefined> {
+    const token = randomUUID();
+    const reply = await this.client.set(this.keyPrefix + key, token, 'PX', ttlMs, 'NX');
+    return reply === 'OK' ? token : undefined;
+  }
+
+  async releaseLock(key: string, token: string): Promise<void> {
+    await this.client.eval(RELEASE_LOCK_SCRIPT, 1, this.keyPrefix + key, token);
   }
 
   /** Gracefully close the Redis connection (a client you passed in stays open: it is yours) */
