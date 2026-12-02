@@ -65,14 +65,16 @@ record() {
   echo "$1" >> "$work_dir/cleanup-$run_prefix.log"
 }
 
+# Up to 45 attempts, each bounded to 5 seconds, within 90 seconds in all.
 wait_for_status() {
-  local url="$1" expected="$2" body="${3:-}" status=""
+  local url="$1" expected="$2" body="${3:-}" status="" deadline=$((SECONDS + 90))
   for _ in $(seq 1 45); do
+    [ "$SECONDS" -lt "$deadline" ] || break
     if [ -n "$body" ]; then
-      status="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' \
+      status="$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' \
         -H 'accept: application/json, text/event-stream' --data "$body" "$url" || true)"
     else
-      status="$(curl -s -o /dev/null -w '%{http_code}' "$url" || true)"
+      status="$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' "$url" || true)"
     fi
     [ "$status" = "$expected" ] && return 0
     sleep 2
@@ -192,6 +194,17 @@ namespaces_with_prefix() {
     jq -r --arg prefix "$1" '.result[] | select((.script // "") | startswith($prefix)) | "\(.id) \(.script) \(.class)"'
 }
 
+# The Workers named in $1, a JSON array of names, that exist.
+scripts_named() {
+  cloudflare_api "$api/workers/scripts" | jq -r --argjson names "$1" '.result[] | select(.id as $id | $names | index($id)) | .id'
+}
+
+# The Durable Object namespaces of the Workers named in $1, a JSON array of names.
+namespaces_of() {
+  cloudflare_api "$api/workers/durable_objects/namespaces?per_page=1000" |
+    jq -r --argjson names "$1" '.result[] | select(.script as $script | $names | index($script)) | "\(.id) \(.script) \(.class)"'
+}
+
 # Deletes a Worker's secrets, then the Worker with force, which deletes its Durable Object namespaces.
 delete_worker() {
   local name="$1" secret
@@ -204,43 +217,48 @@ delete_worker() {
 }
 
 delete_namespaces() {
-  local id script class
+  local id script class namespaces
+  namespaces="$(namespaces_of "$1")" || { echo "::error::Could not list the Durable Object namespaces"; return 1; }
   while read -r id script class; do
     [ -n "$id" ] || continue
     cloudflare_api -X DELETE "$api/workers/durable_objects/namespaces/$id" > /dev/null &&
       record "durable object namespace $id ($script $class)"
-  done < <(namespaces_with_prefix "$1")
+  done <<< "$namespaces"
 }
 
+# Fails unless both listings succeed and neither finds a Worker or namespace named in $1, a JSON array of names.
 verify_nothing_left() {
-  local prefix="$1" left
-  left="$(
-    scripts_with_prefix "$prefix" | sed 's/^/worker /'
-    namespaces_with_prefix "$prefix" | sed 's/^/durable object namespace /'
-  )"
-  if [ -n "$left" ]; then
-    echo "::error::Cloudflare resources with the prefix $prefix remain:"
-    echo "$left"
+  local names="$1" scripts namespaces
+  scripts="$(scripts_named "$names")" || { echo "::error::Could not list the Workers to verify the cleanup"; return 1; }
+  namespaces="$(namespaces_of "$names")" ||
+    { echo "::error::Could not list the Durable Object namespaces to verify the cleanup"; return 1; }
+  if [ -n "$scripts$namespaces" ]; then
+    echo "::error::Cloudflare resources of this run remain:"
+    local line
+    while read -r line; do [ -z "$line" ] || echo "worker $line"; done <<< "$scripts"
+    while read -r line; do [ -z "$line" ] || echo "durable object namespace $line"; done <<< "$namespaces"
     return 1
   fi
-  echo "Nothing with the prefix $prefix remains."
+  echo "Nothing of $(jq -r 'join(", ")' <<< "$names") remains."
 }
 
+# Deletes and verifies only the Workers of the fixtures given, so one matrix job never touches another's.
 cleanup() {
-  local fixture deleted
+  local fixture deleted names
+  names="$(for fixture in "$@"; do worker_name "$fixture"; done | jq -R . | jq -sc .)"
   if [ "$dry_run" = 1 ]; then
     for fixture in "$@"; do
       echo "Dry run: would delete the Worker $(worker_name "$fixture"), its secret MCP_SESSION_SECRET and its Durable Object namespaces"
     done
-    echo "Dry run: would then verify that no Worker or Durable Object namespace with the prefix $run_prefix remains"
+    echo "Dry run: would then verify that no Worker or Durable Object namespace of $(jq -r 'join(", ")' <<< "$names") remains"
     return 0
   fi
   rm -f "$work_dir/cleanup-$run_prefix.log"
   for fixture in "$@"; do delete_worker "$(worker_name "$fixture")"; done
-  delete_namespaces "$run_prefix"
+  delete_namespaces "$names"
   deleted="$(paste -sd ';' "$work_dir/cleanup-$run_prefix.log" 2> /dev/null || true)"
   echo "Deleted: ${deleted:-nothing}"
-  verify_nothing_left "$run_prefix"
+  verify_nothing_left "$names"
 }
 
 cleanup_stale() {
