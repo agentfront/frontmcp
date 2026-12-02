@@ -5,7 +5,7 @@
  */
 import 'reflect-metadata';
 
-import { AUTH_PROVIDERS_VAULT } from '@frontmcp/auth';
+import { AUTH_PROVIDERS_VAULT, type CredentialProviderConfig } from '@frontmcp/auth';
 import { z } from '@frontmcp/lazy-zod';
 import {
   App,
@@ -53,7 +53,8 @@ class ChangeCrmTool extends ToolContext {
 @App({ id: 'desk', name: 'Desk', tools: [CrmProfileTool, ChangeCrmTool] })
 class DeskApp {}
 
-const vault = { providers: [{ name: 'crm', scope: 'user', loading: 'lazy', factory: async () => null }] };
+const crm: CredentialProviderConfig = { name: 'crm', scope: 'user', loading: 'lazy', factory: async () => null };
+const vault = { providers: [crm] };
 
 function caller(sub: string): { authContext: DirectAuthContext } {
   return { authContext: { sessionId: `${sub}-session`, user: { sub } } };
