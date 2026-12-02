@@ -30,7 +30,7 @@ export interface BrowserStoreOptions extends StoreOptions {
   jobs?: { enabled?: boolean; store?: JobsStoreConfig | false };
   throttle?: { enabled?: boolean; storage?: GuardStorageOptions };
   auth?: object;
-  authProvidersVault?: { storage?: unknown };
+  authProvidersVault?: { enabled?: boolean; providers?: readonly unknown[]; storage?: unknown };
   skillsConfig?: { cache?: { enabled?: boolean; redis?: { provider?: string } } };
   plugins?: readonly PluginType[];
   apps?: readonly AppType[];
@@ -173,6 +173,12 @@ function authStore({ auth }: BrowserStoreOptions, setting: 'tokenStorage' | 'sec
   );
 }
 
+/** The option whose Redis or SQLite `authProvidersVault.storage` names, on a server whose vault is on. */
+function authProviderCredentialsStore({ authProvidersVault: vault }: BrowserStoreOptions): string | undefined {
+  const enabled = vault?.enabled ?? (vault?.providers?.length ?? 0) > 0;
+  return enabled ? redisOrSqlite('authProvidersVault.storage', vault?.storage) : undefined;
+}
+
 function skillsCacheStore({ skillsConfig }: BrowserStoreOptions): string | undefined {
   const cache = skillsConfig?.cache;
   return cache?.enabled && cache.redis?.provider === 'redis' ? 'skillsConfig.cache.redis' : undefined;
@@ -240,7 +246,7 @@ export async function refuseStoresInBrowser(
       ['rateLimits', rateLimitsStore(options)],
       ['authTokens', authStore(options, 'tokenStorage')],
       ['secureStore', authStore(options, 'secureStore')],
-      ['authProviderCredentials', redisOrSqlite('authProvidersVault.storage', options.authProvidersVault?.storage)],
+      ['authProviderCredentials', authProviderCredentialsStore(options)],
       ['skillsCache', skillsCacheStore(options)],
     ],
     plugins,

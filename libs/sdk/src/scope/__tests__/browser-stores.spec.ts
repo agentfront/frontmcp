@@ -278,14 +278,22 @@ describe('refuseStoresInBrowser', () => {
   });
 
   it('lists a Redis or SQLite authProvidersVault.storage, and lets a browser keep credentials in memory or Vercel KV', async () => {
-    expect(await refusal({ authProvidersVault: { storage: { redis } } })).toMatchObject({
+    const providers = [{ name: 'crm' }];
+    expect(await refusal({ authProvidersVault: { providers, storage: { redis } } })).toMatchObject({
       stores: [['authProviderCredentials', 'authProvidersVault.storage.redis']],
     });
-    expect(await refusal({ authProvidersVault: { storage: { sqlite } } })).toMatchObject({
+    expect(await refusal({ authProvidersVault: { enabled: true, storage: { sqlite } } })).toMatchObject({
       stores: [['authProviderCredentials', 'authProvidersVault.storage.sqlite']],
     });
-    expect(await refusal({ authProvidersVault: { storage: 'memory' } })).toBeUndefined();
-    expect(await refusal({ authProvidersVault: { storage: { vercelKv: {} } } })).toBeUndefined();
+    expect(await refusal({ authProvidersVault: { providers, storage: 'memory' } })).toBeUndefined();
+    expect(await refusal({ authProvidersVault: { providers, storage: { vercelKv: {} } } })).toBeUndefined();
+  });
+
+  it('lets a browser start with the storage of an authProvidersVault that is off', async () => {
+    expect(
+      await refusal({ authProvidersVault: { enabled: false, providers: [{ name: 'crm' }], storage: { redis } } }),
+    ).toBeUndefined();
+    expect(await refusal({ authProvidersVault: { storage: { sqlite } } })).toBeUndefined();
   });
 
   it('lists the throttle.storage of the guard: with throttle on, and with it off for auth.publicAccess.rateLimit', async () => {
