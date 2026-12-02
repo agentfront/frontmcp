@@ -25,7 +25,13 @@ import {
 import { ProviderScope, type Token } from '@frontmcp/di';
 import { createStorage, getEnv, randomUUID, type StorageAdapter } from '@frontmcp/utils';
 
-import { FrontMcpLogger, issuerTenantSubjectKey, resolveIssuer, type ProviderType } from '../../common';
+import {
+  FrontMcpLogger,
+  issuerSubjectKey,
+  issuerTenantSubjectKey,
+  resolveIssuer,
+  type ProviderType,
+} from '../../common';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 import type ProviderRegistry from '../../provider/provider.registry';
@@ -117,11 +123,7 @@ export function createAuthProvidersProviders(
       // Never `ctx.sessionId`, which under MCP 2026-07-28 is the `mcp-session-id` the client sent.
       const user = ctx.authInfo?.user;
       const signedIn = user && !isAnonymousSubject(user.sub) ? user : undefined;
-      const tenant = tenantOf(ctx.authInfo);
-      const userKey =
-        signedIn && tenant !== undefined
-          ? issuerTenantSubjectKey(resolveIssuer(ctx.authInfo), tenant, signedIn.sub)
-          : undefined;
+      const userKey = signedIn ? userKeyOf(ctx.authInfo, tenantOf(ctx.authInfo), signedIn.sub) : undefined;
       const factoryContext: CredentialFactoryContext = {
         sessionId: sessionScopeIdentity(ctx) ?? `${UNIDENTIFIED_SESSION_PREFIX}${randomUUID()}`,
         userSub: signedIn?.sub,
@@ -147,6 +149,26 @@ export function createAuthProvidersProviders(
   });
 
   return providers;
+}
+
+/**
+ * The caller's subject qualified for `user`-scoped credentials, when they are not kept for the bare subject: with the
+ * caller's tenant, or with the issuer of a token from another issuer than the server's own (`additionalIssuers`,
+ * `verifyIssuer: false`), whose subject names a user only together with it. The vault keeps a qualified user apart
+ * from every bare subject; tokens of the server's own issuer keep the subject's key.
+ */
+function userKeyOf(
+  authInfo: FrontMcpContext['authInfo'],
+  tenant: string | undefined,
+  subject: string,
+): string | undefined {
+  if (tenant !== undefined) {
+    return issuerTenantSubjectKey(resolveIssuer(authInfo as Partial<Record<string, unknown>>), tenant, subject);
+  }
+  const principalIssuer = authInfo?.extra?.['principalIssuer'];
+  return typeof principalIssuer === 'string' && principalIssuer !== ''
+    ? issuerSubjectKey(principalIssuer, subject)
+    : undefined;
 }
 
 /**
