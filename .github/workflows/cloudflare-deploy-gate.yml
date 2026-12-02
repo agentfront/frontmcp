@@ -7,6 +7,7 @@ name: Cloudflare Deploy Gate
 #
 # Repository secrets: CLOUDFLARE_ACCOUNT_ID of a test account used for nothing else, with a workers.dev subdomain, and
 # CLOUDFLARE_API_TOKEN scoped to that account: Workers Scripts Edit, Workers Tail Read, Account Settings Read.
+# Every resource is named fmcp-gate-<run id>-<attempt>-<fixture>. Locally: scripts/cloudflare-deploy-gate.sh.
 
 on:
   workflow_dispatch:
@@ -20,8 +21,25 @@ permissions:
   contents: read
 
 jobs:
+  cleanup-stale:
+    name: Delete stale gate resources
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Delete gate Workers and namespaces of earlier runs older than 2 hours
+        run: apps/e2e/demo-e2e-cloudflare/deploy-gate/cloudflare-gate.sh cleanup-stale
+
   deploy-and-check:
     name: Deploy and check (${{ matrix.fixture }})
+    needs: cleanup-stale
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -65,6 +83,7 @@ jobs:
         if: steps.secrets.outputs.present == 'true'
         run: apps/e2e/demo-e2e-cloudflare/deploy-gate/cloudflare-gate.sh deploy-and-check "${{ matrix.fixture }}"
 
-      - name: Delete the Worker
+      # Deletes the Worker, its secrets and its Durable Object namespaces, and fails when any of them remains.
+      - name: Delete everything the run created
         if: always() && steps.secrets.outputs.present == 'true'
-        run: apps/e2e/demo-e2e-cloudflare/deploy-gate/cloudflare-gate.sh teardown "${{ matrix.fixture }}"
+        run: apps/e2e/demo-e2e-cloudflare/deploy-gate/cloudflare-gate.sh cleanup "${{ matrix.fixture }}"
