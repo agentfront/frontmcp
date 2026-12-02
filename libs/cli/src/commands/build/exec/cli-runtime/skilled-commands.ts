@@ -48,20 +48,11 @@ export interface ListedSkill {
   resources?: unknown;
 }
 
-/** A skill file the client read and checked against the skill's entry. */
-interface CheckedSkillFile {
-  uri: string;
-  mimeType?: string;
-  text?: string;
-}
-
 /** The calls these commands make, which the CLI's in-process and daemon clients both serve. */
 export interface SkilledClient {
   callTool(name: string, args: Record<string, unknown>): Promise<ToolCallResult>;
   readResource(uri: string): Promise<ResourceReadResult>;
   listSkills(params?: { cursor?: string }): Promise<{ skills?: ListedSkill[]; nextCursor?: string }>;
-  /** Read a skill's `SKILL.md`, checked against its entry (SEP-2640). */
-  readSkill(skill: ListedSkill): Promise<CheckedSkillFile>;
 }
 
 export interface SkilledCommandsOptions {
@@ -298,15 +289,9 @@ function addReadCommand(group: Command, context: CommandContext): void {
     .description("Show a skill's SKILL.md, by its name or id")
     .action((skill: string) =>
       runCommand(async () => {
-        const client = await context.options.getClient();
-        const listed = (await listAllSkills(client)).find(
-          (entry) => entry.uri !== undefined && (entry.name === skill || entry.id === skill),
-        );
-        // A skill the listing leaves out (hidden from discovery) is read at the URI its name gives
+        // The URI 1.15.0 read, whose SKILL.md keeps the skill's own name in 1.x; 2.0 reads the published one
         const skillPath = skill.split('/').map(encodeURIComponent).join('/');
-        const result = listed
-          ? { contents: [await client.readSkill(listed)] }
-          : await client.readResource(`skill://${skillPath}/SKILL.md`);
+        const result = await (await context.options.getClient()).readResource(`skill://${skillPath}/SKILL.md`);
         if (outputMode(context.program) === 'json') console.log(JSON.stringify(result, null, 2));
         else console.log(resourceText(result));
       }),

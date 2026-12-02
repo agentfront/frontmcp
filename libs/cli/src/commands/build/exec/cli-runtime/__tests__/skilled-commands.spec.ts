@@ -103,10 +103,6 @@ async function run(
       const next = start + 2 < skills.length ? String(start + 2) : undefined;
       return { skills: skills.slice(start, start + 2), ...(next && { nextCursor: next }) };
     },
-    readSkill: async (skill) => {
-      reads.push(`checked ${skill.uri}`);
-      return { uri: skill.uri ?? '', mimeType: 'text/markdown', text: setup.resources?.[skill.uri ?? ''] };
-    },
   };
   const program = new Command('mymcp')
     .exitOverride()
@@ -598,19 +594,16 @@ describe('registerSkilledCommands', () => {
       expect(stdout).toBe('No skills found.');
     });
 
-    it.each(['Billing administration', 'billing-admin'])(
-      "reads a listed skill's SKILL.md by its name or id (%s), checked against its entry",
-      async (skill) => {
-        const uri = 'skill://billing-admin/SKILL.md';
-        const { stdout, reads } = await run(['skills', 'read', skill], {
-          skills: catalog,
-          resources: { [uri]: '---\nname: billing-admin\n---\n# Admin' },
-        });
+    it("reads a listed skill's SKILL.md at the URI its name gives, as 1.15.0 did", async () => {
+      const uri = 'skill://Billing%20administration/SKILL.md';
+      const { stdout, reads } = await run(['skills', 'read', 'Billing administration'], {
+        skills: catalog,
+        resources: { [uri]: '---\nname: Billing administration\n---\n# Admin' },
+      });
 
-        expect(reads).toEqual([`checked ${uri}`]);
-        expect(stdout).toBe('---\nname: billing-admin\n---\n# Admin');
-      },
-    );
+      expect(reads).toEqual([uri]);
+      expect(stdout).toBe('---\nname: Billing administration\n---\n# Admin');
+    });
 
     it('leaves out the command of a meta-tool the CLI does not offer', async () => {
       const program = (await run([], { toolNames: ['search_skill', 'load_skill', 'execute_action'] })).program;
