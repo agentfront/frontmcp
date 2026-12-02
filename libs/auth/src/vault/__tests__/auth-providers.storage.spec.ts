@@ -6,8 +6,8 @@ import {
   type StorageAdapter,
 } from '@frontmcp/utils';
 
-import { connectAuthProvidersVaultStorage } from '../auth-providers.storage';
-import { authProvidersVaultOptionsSchema, authProvidersVaultStorageSchema } from '../auth-providers.types';
+import { authProvidersVaultStorageSchema, connectAuthProvidersVaultStorage } from '../auth-providers.storage';
+import { authProvidersVaultOptionsSchema } from '../auth-providers.types';
 
 describe('connectAuthProvidersVaultStorage', () => {
   afterEach(() => jest.restoreAllMocks());
@@ -70,6 +70,18 @@ describe('authProvidersVault.storage schema', () => {
     ['an object that is no StorageAdapter', { adapter: { get: () => null } }],
   ])('refuses %s', (_name, storage) => {
     expect(authProvidersVaultStorageSchema.safeParse(storage).success).toBe(false);
+  });
+
+  it.each([
+    ['an unknown backend', { mongo: { url: 'mongodb://db' } }],
+    ['two backends at once', { redis: { host: 'cache.internal' }, sqlite: { path: '/tmp/vault.sqlite' } }],
+    ['a string other than memory', 'redis'],
+  ])('refuses %s when the vault connects it', async (_name, storage) => {
+    await expect(connectAuthProvidersVaultStorage(storage as never)).rejects.toThrow();
+  });
+
+  it('checks the fields of a backend when the vault connects it', async () => {
+    await expect(connectAuthProvidersVaultStorage({ redis: {} } as never)).rejects.toThrow(/redis needs host/);
   });
 
   it('leaves storage unset by default', () => {

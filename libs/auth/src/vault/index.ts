@@ -32,11 +32,14 @@ export {
   credentialProviderConfigSchema,
   authProviderMappingSchema,
   authProvidersVaultOptionsSchema,
-  authProvidersVaultStorageSchema,
 } from './auth-providers.types';
 
 // Storage
-export { connectAuthProvidersVaultStorage, type ConnectedVaultStorage } from './auth-providers.storage';
+export {
+  authProvidersVaultStorageSchema,
+  connectAuthProvidersVaultStorage,
+  type ConnectedVaultStorage,
+} from './auth-providers.storage';
 
 // Helpers
 export { extractCredentialExpiry } from './credential-helpers';

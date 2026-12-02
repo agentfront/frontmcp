@@ -157,21 +157,20 @@ export function guardStorageInBrowser(
   return { ...storage, type: 'memory' };
 }
 
-/** The backing an `auth` store setting names on Redis or SQLite. */
-function authStore({ auth }: BrowserStoreOptions, setting: 'tokenStorage' | 'secureStore'): string | undefined {
-  const value: unknown = auth && setting in auth ? (auth as Record<string, unknown>)[setting] : undefined;
+/** The option that puts a store on Redis or SQLite, from its setting and that setting's value. */
+function redisOrSqlite(setting: string, value: unknown): string | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const { redis, sqlite } = value as { redis?: unknown; sqlite?: unknown };
-  if (redis !== undefined) return `auth.${setting}.redis`;
-  return sqlite !== undefined ? `auth.${setting}.sqlite` : undefined;
+  if (redis !== undefined) return `${setting}.redis`;
+  return sqlite !== undefined ? `${setting}.sqlite` : undefined;
 }
 
-/** The option whose Redis or SQLite `authProvidersVault.storage` names. */
-function authProviderCredentialsStore({ authProvidersVault }: BrowserStoreOptions): string | undefined {
-  const storage = authProvidersVault?.storage;
-  if (typeof storage !== 'object' || storage === null) return undefined;
-  if ('redis' in storage) return 'authProvidersVault.storage.redis';
-  return 'sqlite' in storage ? 'authProvidersVault.storage.sqlite' : undefined;
+/** The backing an `auth` store setting names on Redis or SQLite. */
+function authStore({ auth }: BrowserStoreOptions, setting: 'tokenStorage' | 'secureStore'): string | undefined {
+  return redisOrSqlite(
+    `auth.${setting}`,
+    auth && setting in auth ? (auth as Record<string, unknown>)[setting] : undefined,
+  );
 }
 
 function skillsCacheStore({ skillsConfig }: BrowserStoreOptions): string | undefined {
@@ -241,7 +240,7 @@ export async function refuseStoresInBrowser(
       ['rateLimits', rateLimitsStore(options)],
       ['authTokens', authStore(options, 'tokenStorage')],
       ['secureStore', authStore(options, 'secureStore')],
-      ['authProviderCredentials', authProviderCredentialsStore(options)],
+      ['authProviderCredentials', redisOrSqlite('authProvidersVault.storage', options.authProvidersVault?.storage)],
       ['skillsCache', skillsCacheStore(options)],
     ],
     plugins,
