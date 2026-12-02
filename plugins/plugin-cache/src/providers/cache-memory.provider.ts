@@ -60,6 +60,9 @@ function readLimit(name: string, value: number | undefined, fallback: number): n
 export default class CacheMemoryProvider implements CacheStoreInterface {
   /** Kept in least recently used order: the first key is the next to evict. */
   private readonly memory = new Map<string, Entry>();
+  /** The generation of each key renewed so far, and when it expires (never when undefined). */
+  private readonly generations = new Map<string, { generation: number; expiresAt?: number }>();
+  private lastGeneration = 0;
   private readonly maxEntries: number;
   private readonly maxBytes: number;
   private totalBytes = 0;
@@ -145,6 +148,23 @@ export default class CacheMemoryProvider implements CacheStoreInterface {
     return true;
   }
 
+  async readGenerations(generationKeys: readonly string[]): Promise<(string | null)[]> {
+    const now = Date.now();
+    return generationKeys.map((generationKey) => {
+      const renewed = this.generations.get(generationKey);
+      if (renewed?.expiresAt !== undefined && renewed.expiresAt <= now) this.generations.delete(generationKey);
+      return renewed && this.generations.has(generationKey) ? String(renewed.generation) : null;
+    });
+  }
+
+  async renewGenerations(generationKeys: readonly string[], ttlSeconds?: number): Promise<void> {
+    const expiresAt = ttlSeconds === undefined ? undefined : Date.now() + ttlSeconds * 1000;
+    for (const generationKey of generationKeys) {
+      this.lastGeneration += 1;
+      this.generations.set(generationKey, { generation: this.lastGeneration, expiresAt });
+    }
+  }
+
   /** Gracefully close the provider */
   async close(): Promise<void> {
     if (this.sweeper) clearInterval(this.sweeper);
@@ -152,6 +172,7 @@ export default class CacheMemoryProvider implements CacheStoreInterface {
       if (entry.timeout) clearTimeout(entry.timeout);
     }
     this.memory.clear();
+    this.generations.clear();
     this.totalBytes = 0;
   }
 
@@ -193,6 +214,9 @@ export default class CacheMemoryProvider implements CacheStoreInterface {
   /** Periodically remove expired keys to keep memory tidy */
   private sweep(): void {
     const now = Date.now();
+    for (const [generationKey, renewed] of this.generations) {
+      if (renewed.expiresAt !== undefined && renewed.expiresAt <= now) this.generations.delete(generationKey);
+    }
     for (const [key, entry] of this.memory) {
       if (entry.expiresAt !== undefined && entry.expiresAt <= now) {
         this.remove(key);
