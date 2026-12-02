@@ -387,6 +387,36 @@ describe('OAuth Connect Flow (Checkpoint 3b)', () => {
       await adapter.disconnect();
     });
 
+    it('keeps working after a submission that gave no credential to keep', async () => {
+      const authenticate = jest.fn().mockResolvedValueOnce({ ok: true, credentials: [] });
+      authenticate.mockResolvedValue({ ok: true, credentials: [{ key: 'acme', secret: 'acme-key' }] });
+      const { scope, vault, adapter } = await makeScope({ seedSub: 'user-1', authenticate });
+      const signed = token('user-1', 'acme');
+
+      const empty = await post(scope, signed);
+      const next = await post(scope, signed);
+
+      expect({ empty: empty?.status, next: next?.status }).toEqual({ empty: 400, next: 200 });
+      expect(await vault.get('user-1', 'acme')).toEqual({ secret: 'acme-key' });
+      await adapter.disconnect();
+    });
+
+    it('keeps nothing when it expires while its value is checked', async () => {
+      const signed = signCredentialResumeToken({ sub: 'user-1', key: 'acme', ttlMs: 50 }, SECRET);
+      const authenticate = jest.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        return { ok: true as const, credentials: [{ key: 'acme', secret: 'acme-key' }] };
+      });
+      const { scope, vault, adapter } = await makeScope({ seedSub: 'user-1', authenticate });
+
+      const answer = await post(scope, signed);
+
+      expect(answer?.status).toBe(400);
+      expect(String(answer?.body)).toContain('expired');
+      expect(await vault.get('user-1', 'acme')).toBeUndefined();
+      await adapter.disconnect();
+    });
+
     it('names on the page the account it was made for', async () => {
       const { scope, adapter } = await makeScope({ seedSub: 'user-1' });
       const signed = signCredentialResumeToken({ sub: 'user-1', key: 'acme', account: 'nour@example.com' }, SECRET);

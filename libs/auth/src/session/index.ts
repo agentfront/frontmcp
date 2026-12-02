@@ -124,6 +124,14 @@ export {
   DEFAULT_RESUME_TTL_MS,
 } from './credential-resume-link';
 export type { CredentialResumePayload } from './credential-resume-link';
+export {
+  ConnectLinkGuard,
+  CONNECT_LINK_MAX_ATTEMPTS,
+  storageConnectLinkClaims,
+  type ConnectLinkClaims,
+  type ConnectLinkRefusal,
+  type ConnectLinkRef,
+} from './connect-link-guard';
 
 // Incremental-authorization ticket signing (GHSA-2c4g-9c8x-6m8g)
 export {

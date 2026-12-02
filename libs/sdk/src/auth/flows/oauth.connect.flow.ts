@@ -26,6 +26,7 @@ import {
   buildConnectPage,
   buildConnectSuccessPage,
   builtInAuthPageHeaders,
+  ConnectLinkGuard,
   escapeHtml,
   isAnonymousSubject,
   resumeOwnerOf,
@@ -34,6 +35,7 @@ import {
   type AuthenticateContext,
   type AuthenticateCredential,
   type AuthenticateResult,
+  type ConnectLinkRefusal,
   type CredentialResumePayload,
   type LoginConfig,
   type LoginFieldConfig,
@@ -94,9 +96,11 @@ const name = 'oauth:connect' as const;
 const Stage = StageHookOf(name);
 
 /** How many values one connect link takes before it stops working. */
-const MAX_LINK_ATTEMPTS = 5;
-const LINK_USED_DESCRIPTION = 'This connect link was already used. Run the tool again to get a new link.';
-const LINK_EXHAUSTED_DESCRIPTION = 'This connect link was tried too many times. Run the tool again to get a new link.';
+const LINK_REFUSAL_DESCRIPTIONS: Record<ConnectLinkRefusal, string> = {
+  used: 'This connect link was already used. Run the tool again to get a new link.',
+  exhausted: 'This connect link was tried too many times. Run the tool again to get a new link.',
+  expired: 'This connect link expired. Run the tool again to get a new link.',
+};
 
 /** Reserved params that must never be treated as the credential field value. */
 const RESERVED_CONNECT_PARAMS = new Set<string>(['token', 'csrf', 'action']);
@@ -214,13 +218,10 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     }
 
     // Each link is used once, and takes a few values at most, on every instance of the store
-    const ttlMs = Math.max(1_000, payload.exp - Date.now());
-    if (await localAuth.isClaimed(`credential-resume-link:${payload.jti}`)) {
-      this.respond(this.htmlPage(this.renderError('invalid_token', LINK_USED_DESCRIPTION), 400));
-      return;
-    }
-    if (!(await this.takeResumeAttempt(localAuth, payload.jti, ttlMs))) {
-      this.respond(this.htmlPage(this.renderError('invalid_token', LINK_EXHAUSTED_DESCRIPTION), 400));
+    const linkGuard = new ConnectLinkGuard(localAuth, 'credential-resume');
+    const refused = await linkGuard.admit(payload);
+    if (refused) {
+      this.respond(this.htmlPage(this.renderError('invalid_token', LINK_REFUSAL_DESCRIPTIONS[refused]), 400));
       return;
     }
 
@@ -228,10 +229,6 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     if (!result.ok) {
       // Re-render the connect page with the verifier's error.
       this.respond(this.htmlPage(this.renderConnectPage(payload, localOptions.login, token, result.message), 200));
-      return;
-    }
-    if (!(await localAuth.claimOnce(`credential-resume-link:${payload.jti}`, ttlMs))) {
-      this.respond(this.htmlPage(this.renderError('invalid_token', LINK_USED_DESCRIPTION), 400));
       return;
     }
 
@@ -255,6 +252,12 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     const vault = localAuth.credentialVault;
     if (!vault) {
       this.respond(this.htmlPage(this.renderError('server_error', 'Credential storage is not configured.'), 500));
+      return;
+    }
+
+    const unredeemable = await linkGuard.redeem(payload);
+    if (unredeemable) {
+      this.respond(this.htmlPage(this.renderError('invalid_token', LINK_REFUSAL_DESCRIPTIONS[unredeemable]), 400));
       return;
     }
 
@@ -333,14 +336,6 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
   // ============================================
   // Helpers
   // ============================================
-
-  /** Take one of a resume link's attempts; false when it has none left. */
-  private async takeResumeAttempt(localAuth: LocalPrimaryAuth, jti: string, ttlMs: number): Promise<boolean> {
-    for (let attempt = 1; attempt <= MAX_LINK_ATTEMPTS; attempt++) {
-      if (await localAuth.claimOnce(`credential-resume-attempt:${jti}:${attempt}`, ttlMs)) return true;
-    }
-    return false;
-  }
 
   /** Verify the signed resume token against the server secret (constant-time + expiry). */
   private verifyToken(token: string, localAuth: LocalPrimaryAuth): CredentialResumePayload | null {

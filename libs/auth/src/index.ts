@@ -248,6 +248,12 @@ export {
   createSessionCredentialVault,
   // Credential resume-link signing
   signCredentialResumeToken,
+  ConnectLinkGuard,
+  CONNECT_LINK_MAX_ATTEMPTS,
+  storageConnectLinkClaims,
+  type ConnectLinkClaims,
+  type ConnectLinkRefusal,
+  type ConnectLinkRef,
   connectAccountOf,
   CREDENTIAL_RESUME_KIND,
   verifyCredentialResumeToken,
