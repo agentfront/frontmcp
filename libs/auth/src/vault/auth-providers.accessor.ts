@@ -149,6 +149,42 @@ export interface AuthProvidersAccessor {
   invalidateAll(): void;
 
   /**
+   * Keep a credential for the caller, in place of the one kept for them: a `user` provider's for the signed-in user,
+   * a `session` provider's for the verified session. Every instance on a shared `authProvidersVault.storage` sees it,
+   * and the server reports a `set` change.
+   *
+   * @throws CredentialChangeRefusedError for an unknown or `global` provider, a `user` provider and a caller who isn't
+   *   signed in, or a `session` provider and a caller without a verified session
+   *
+   * @example
+   * ```typescript
+   * await this.authProviders.set('crm', { type: 'api_key', key: input.apiKey, headerName: 'X-Api-Key' });
+   * ```
+   */
+  set(providerName: string, credential: Credential): Promise<void>;
+
+  /**
+   * Replace the caller's credential, as {@link set} does, and report a `rotated` change.
+   */
+  rotate(providerName: string, credential: Credential): Promise<void>;
+
+  /**
+   * Delete the caller's kept credential for a provider, on every instance that shares the store, and report a
+   * `revoked` change. The next `get()` runs the provider's factory again.
+   *
+   * @throws CredentialChangeRefusedError as {@link set} does
+   */
+  revoke(providerName: string): Promise<void>;
+
+  /**
+   * Delete every `user` and `session` credential kept for the caller, and report a `revoked` change. `global`
+   * credentials stay.
+   *
+   * @returns The providers whose credential was deleted
+   */
+  revokeAll(): Promise<string[]>;
+
+  /**
    * List all registered provider names.
    */
   listProviders(): string[];

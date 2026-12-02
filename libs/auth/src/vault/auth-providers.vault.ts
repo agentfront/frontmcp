@@ -16,8 +16,15 @@ import {
 import type { AuthLogger } from '../common/auth-logger.interface';
 import { AuthInvalidInputError, CredentialStorageError } from '../errors/auth-internal.errors';
 import type { AppCredential, Credential } from '../session';
-import { userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
-import type { CredentialScope } from './auth-providers.types';
+import { issuerTenantSubjectKey } from '../utils/issuer-subject-key';
+import { qualifiedUser, userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
+import type {
+  CredentialChangeCaller,
+  CredentialChangeListener,
+  CredentialChangeType,
+  CredentialPrincipal,
+  CredentialScope,
+} from './auth-providers.types';
 import { extractCredentialExpiry } from './credential-helpers';
 
 /** Session id prefix of a caller without a verified session, whose session credentials are never stored. */
@@ -37,6 +44,8 @@ export interface AuthProvidersVaultStorageOptions {
   /** Secret the encryption key is derived from; without one, the key is random and only this process holds it */
   pepper?: string;
   logger?: AuthLogger;
+  /** Told of each change `replaceCredential()`, `revokeCredential()`, `revokeAllCredentials()` and `deleteUser()` make */
+  onChange?: CredentialChangeListener;
 }
 
 /** A credential as stored, encrypted with the key it was written under, so a record copied to another key isn't read */
@@ -47,6 +56,14 @@ interface StoredCredential {
 
 function positiveOr(value: number | undefined, fallback: number): number {
   return value !== undefined && value > 0 ? value : fallback;
+}
+
+/**
+ * Who a user's `user` credentials belong to: with a tenant, the user qualified by issuer, tenant and subject; else the
+ * bare subject, as before.
+ */
+export function credentialUserOwner({ sub, issuer, tenantId }: CredentialPrincipal): UserStoreOwner {
+  return tenantId === undefined ? sub : qualifiedUser(sub, issuerTenantSubjectKey(issuer ?? '', tenantId, sub));
 }
 
 function encryptionKeyFrom(pepper: string | undefined): Uint8Array {
@@ -62,6 +79,7 @@ export class AuthProvidersVault {
   private readonly namespace: string;
   private readonly defaultCacheTtl: number;
   private readonly logger?: AuthLogger;
+  private readonly onChange?: CredentialChangeListener;
 
   constructor(storage: StorageAdapter | NamespacedStorage, options: AuthProvidersVaultStorageOptions = {}) {
     this.credentials = new EncryptedTypedStorage<StoredCredential>(storage, {
@@ -70,6 +88,7 @@ export class AuthProvidersVault {
     this.namespace = options.namespace ?? 'authproviders:';
     this.defaultCacheTtl = positiveOr(options.defaultCacheTtl, DEFAULT_CREDENTIAL_TTL_MS);
     this.logger = options.logger;
+    this.onChange = options.onChange;
   }
 
   /**
@@ -96,22 +115,78 @@ export class AuthProvidersVault {
     }
 
     const key = this.credentialKey(sessionId, providerId, scope, userId);
-    const appCredential: AppCredential = {
-      appId: this.namespace,
-      providerId,
-      credential,
-      acquiredAt: Date.now(),
-      isValid: true,
-      expiresAt: extractCredentialExpiry(credential),
-    };
 
     try {
-      await this.write(key, appCredential, cacheTtl);
+      await this.write(key, this.appCredentialOf(providerId, credential), cacheTtl);
       this.logger?.debug(`Stored credential "${providerId}" with scope "${scope}"`);
     } catch (error) {
       this.logger?.warn(`Failed to store credential "${providerId}":`, error);
       throw error;
     }
+  }
+
+  /**
+   * Keep a credential for the caller in place of the kept one, and report the change as `set` or `rotated`
+   *
+   * @param change - `type`, the `caller` the change is reported for, and how long to keep a credential without an
+   *   expiry (`cacheTtl`, in ms)
+   */
+  async replaceCredential<T extends Credential>(
+    sessionId: string,
+    providerId: string,
+    credential: T,
+    scope: CredentialScope,
+    userId: UserStoreOwner | undefined,
+    change: { type: 'set' | 'rotated'; caller: CredentialChangeCaller; cacheTtl?: number },
+  ): Promise<void> {
+    const key = this.credentialKey(sessionId, providerId, scope, userId);
+    await this.write(key, this.appCredentialOf(providerId, credential), change.cacheTtl);
+    await this.reportChange(change.type, [providerId], change.caller);
+  }
+
+  /**
+   * Delete the caller's kept credential for a provider, and report it as `revoked`
+   */
+  async revokeCredential(
+    sessionId: string,
+    providerId: string,
+    scope: CredentialScope,
+    userId: UserStoreOwner | undefined,
+    caller: CredentialChangeCaller,
+  ): Promise<void> {
+    await this.credentials.delete(this.credentialKey(sessionId, providerId, scope, userId));
+    await this.reportChange('revoked', [providerId], caller);
+  }
+
+  /**
+   * Delete every `session` credential of the session and every `user` credential of the user, and report them as
+   * `revoked`; `global` credentials stay
+   *
+   * @returns The providers whose credential was deleted
+   */
+  async revokeAllCredentials(
+    sessionId: string,
+    userId: UserStoreOwner | undefined,
+    caller: CredentialChangeCaller,
+  ): Promise<string[]> {
+    const vaultKeys = [this.buildVaultKey(sessionId, 'session')];
+    if (userId) vaultKeys.push(this.buildVaultKey(sessionId, 'user', userId));
+    const deleted = await Promise.all(vaultKeys.map((vaultKey) => this.deleteEvery(vaultKey)));
+    const providers = [...new Set(deleted.flat())];
+    await this.reportChange('revoked', providers, caller);
+    return providers;
+  }
+
+  /**
+   * Delete every `user` credential of a user, as when their account is deleted, and report it as `user-deleted`
+   *
+   * @param principal - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`
+   * @returns The providers whose credential was deleted
+   */
+  async deleteUser(principal: CredentialPrincipal): Promise<string[]> {
+    const providers = await this.deleteEvery(this.buildVaultKey('', 'user', credentialUserOwner(principal)));
+    await this.reportChange('user-deleted', providers, { user: principal });
+    return providers;
   }
 
   /**
@@ -288,6 +363,32 @@ export class AuthProvidersVault {
     } catch {
       return [];
     }
+  }
+
+  /** Delete every credential under a vault key, and return their providers. */
+  private async deleteEvery(vaultKey: string): Promise<string[]> {
+    const keys = await this.credentials.keys(`${vaultKey}:*`);
+    await Promise.all(keys.map((key) => this.credentials.delete(key)));
+    return keys.map((key) => key.slice(vaultKey.length + 1));
+  }
+
+  private async reportChange(
+    type: CredentialChangeType,
+    providers: string[],
+    caller: CredentialChangeCaller,
+  ): Promise<void> {
+    await this.onChange?.({ type, providers, caller, at: Date.now() });
+  }
+
+  private appCredentialOf(providerId: string, credential: Credential): AppCredential {
+    return {
+      appId: this.namespace,
+      providerId,
+      credential,
+      acquiredAt: Date.now(),
+      isValid: true,
+      expiresAt: extractCredentialExpiry(credential),
+    };
   }
 
   private async read(key: string): Promise<AppCredential | null> {

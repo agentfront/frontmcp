@@ -21,7 +21,9 @@ import {
   UNIDENTIFIED_SESSION_PREFIX,
   type AuthorizationVault,
   type AuthProvidersVaultOptions,
+  type CredentialChangeCaller,
   type CredentialFactoryContext,
+  type CredentialPrincipal,
 } from '@frontmcp/auth';
 import { ProviderScope, type Token } from '@frontmcp/di';
 import { createStorage, getEnv, randomUUID, type StorageAdapter } from '@frontmcp/utils';
@@ -38,6 +40,7 @@ import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { sessionScopeIdentity } from '../session-scope-identity';
 import { CREDENTIAL_CACHE } from './credential-cache';
+import { CREDENTIAL_CHANGES, type CredentialChanges } from './credential-changes';
 
 /**
  * Token for lazy loader (internal use)
@@ -78,22 +81,24 @@ export function createAuthProvidersProviders(
     provide: AUTH_PROVIDERS_VAULT,
     scope: ProviderScope.GLOBAL,
     name: 'AuthProvidersVault',
-    useFactory: (logger: FrontMcpLogger) =>
+    useFactory: (logger: FrontMcpLogger, changes?: CredentialChanges) =>
       new AuthProvidersVault(store.storage, {
         namespace: options.namespace,
         defaultCacheTtl: options.defaultCacheTtl,
         pepper: store.pepper,
         logger,
+        onChange: (event) => changes?.emit(event),
       }),
-    inject: () => [FrontMcpLogger] as const,
+    inject: () => [FrontMcpLogger, CREDENTIAL_CHANGES] as const,
   });
 
-  // 3. CredentialCache - CONTEXT scope (per request/session)
+  // 3. CredentialCache - one per request: built from the request context, so a session never keeps a revoked copy
   providers.push({
     provide: CREDENTIAL_CACHE,
     scope: ProviderScope.CONTEXT,
     name: 'CredentialCache',
-    useFactory: () => new CredentialCache(options.maxCredentialsPerSession ?? 100),
+    useFactory: (_requestContext: FrontMcpContext) => new CredentialCache(options.maxCredentialsPerSession ?? 100),
+    inject: () => [FRONTMCP_CONTEXT] as const,
   });
 
   // 4. LazyCredentialLoader - CONTEXT scope (per request/session)
@@ -124,6 +129,7 @@ export function createAuthProvidersProviders(
       // Never `ctx.sessionId`, which under MCP 2026-07-28 is the `mcp-session-id` the client sent.
       const user = ctx.authInfo?.user;
       const signedIn = user && !isAnonymousSubject(user.sub) ? user : undefined;
+      const principal = signedIn && principalOf(signedIn.sub, ctx);
       const userKey = signedIn ? userKeyOf(ctx.authInfo, tenantOf(ctx.authInfo), signedIn.sub) : undefined;
       const factoryContext: CredentialFactoryContext = {
         sessionId: sessionScopeIdentity(ctx) ?? `${UNIDENTIFIED_SESSION_PREFIX}${randomUUID()}`,
@@ -136,7 +142,11 @@ export function createAuthProvidersProviders(
         vault: baseVault,
       };
 
-      return new AuthProvidersAccessorImpl(registry, vault, cache, loader, factoryContext, logger);
+      const caller: CredentialChangeCaller = {
+        ...(principal && { user: principal }),
+        ...(ctx.verifiedSessionId !== undefined && { sessionId: ctx.verifiedSessionId }),
+      };
+      return new AuthProvidersAccessorImpl(registry, vault, cache, loader, factoryContext, logger, caller);
     },
     inject: () =>
       [
@@ -150,6 +160,13 @@ export function createAuthProvidersProviders(
   });
 
   return providers;
+}
+
+/** A signed-in caller as their credentials are kept: their subject, with their token's issuer and their tenant. */
+function principalOf(sub: string, ctx: FrontMcpContext): CredentialPrincipal {
+  const issuer = resolveIssuer(ctx.authInfo);
+  const tenantId = tenantOf(ctx.authInfo);
+  return { sub, ...(issuer && { issuer }), ...(tenantId !== undefined && { tenantId }) };
 }
 
 /**

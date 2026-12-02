@@ -520,6 +520,7 @@ export {
   SecureStoreConfigError,
   AuthInvalidInputError,
   CredentialStorageError,
+  CredentialChangeRefusedError,
 } from './errors';
 
 // ============================================
@@ -584,6 +585,9 @@ export {
   scopesFromClaims,
   // Redirect URIs
   isLoopbackRedirectUri,
+  // Caller keys
+  issuerSubjectKey,
+  issuerTenantSubjectKey,
   // Per-user store owners
   isQualifiedUser,
   isSameOwner,
@@ -623,6 +627,11 @@ export {
   type AuthProvidersVaultStorage,
   type CredentialEventType,
   type CredentialEvent,
+  type CredentialPrincipal,
+  type CredentialChangeCaller,
+  type CredentialChangeType,
+  type CredentialChangeEvent,
+  type CredentialChangeListener,
   type CacheStats,
   // Schemas
   credentialScopeSchema,
@@ -651,6 +660,7 @@ export {
   AuthProvidersVault,
   AUTH_PROVIDERS_VAULT,
   UNIDENTIFIED_SESSION_PREFIX,
+  credentialUserOwner,
   type AuthProvidersVaultStorageOptions,
   // Credential Loaders
   EagerCredentialLoader,

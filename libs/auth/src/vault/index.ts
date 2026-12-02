@@ -22,6 +22,11 @@ export type {
   AuthProvidersVaultStorage,
   CredentialEventType,
   CredentialEvent,
+  CredentialPrincipal,
+  CredentialChangeCaller,
+  CredentialChangeType,
+  CredentialChangeEvent,
+  CredentialChangeListener,
 } from './auth-providers.types';
 
 // Schemas
@@ -61,6 +66,7 @@ export {
   AuthProvidersVault,
   AUTH_PROVIDERS_VAULT,
   UNIDENTIFIED_SESSION_PREFIX,
+  credentialUserOwner,
   type AuthProvidersVaultStorageOptions,
 } from './auth-providers.vault';
 

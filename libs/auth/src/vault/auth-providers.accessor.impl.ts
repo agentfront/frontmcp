@@ -8,12 +8,18 @@
 import { base64Encode } from '@frontmcp/utils';
 
 import type { AuthLogger } from '../common/auth-logger.interface';
-import type { Credential } from '../session';
+import { CredentialChangeRefusedError } from '../errors/auth-internal.errors';
+import { credentialSchema, type Credential } from '../session';
 import { qualifiedUser, type UserStoreOwner } from '../utils/user-store-owner';
 import type { AuthProvidersAccessor } from './auth-providers.accessor';
 import type { AuthProvidersRegistry, NormalizedProviderConfig } from './auth-providers.registry';
-import type { CredentialFactoryContext, GetCredentialOptions, ResolvedCredential } from './auth-providers.types';
-import type { AuthProvidersVault } from './auth-providers.vault';
+import type {
+  CredentialChangeCaller,
+  CredentialFactoryContext,
+  GetCredentialOptions,
+  ResolvedCredential,
+} from './auth-providers.types';
+import { UNIDENTIFIED_SESSION_PREFIX, type AuthProvidersVault } from './auth-providers.vault';
 import type { CredentialCache } from './credential-cache';
 import { extractCredentialExpiry } from './credential-helpers';
 import type { LazyCredentialLoader } from './credential-loaders/lazy-loader';
@@ -29,6 +35,8 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor {
     private readonly loader: LazyCredentialLoader,
     private readonly context: CredentialFactoryContext,
     private readonly logger?: AuthLogger,
+    /** Whose credentials `set()`, `rotate()`, `revoke()` and `revokeAll()` report changing. */
+    private readonly caller: CredentialChangeCaller = {},
   ) {}
 
   async get<T extends Credential = Credential>(
@@ -192,6 +200,26 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor {
     this.logger?.debug('Invalidated all cached credentials');
   }
 
+  async set(providerName: string, credential: Credential): Promise<void> {
+    await this.replace(providerName, credential, 'set');
+  }
+
+  async rotate(providerName: string, credential: Credential): Promise<void> {
+    await this.replace(providerName, credential, 'rotated');
+  }
+
+  async revoke(providerName: string): Promise<void> {
+    const config = this.changeableProvider(providerName, 'revoke');
+    await this.vault.revokeCredential(this.context.sessionId, providerName, config.scope, this.userId, this.caller);
+    this.cache.invalidate(providerName);
+  }
+
+  async revokeAll(): Promise<string[]> {
+    const providers = await this.vault.revokeAllCredentials(this.context.sessionId, this.userId, this.caller);
+    this.cache.invalidateAll();
+    return providers;
+  }
+
   listProviders(): string[] {
     return this.registry.getNames();
   }
@@ -208,8 +236,69 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor {
     return available;
   }
 
-  /** Who `user`-scoped credentials belong to: the user qualified by its issuer or tenant, else the bare subject. */
-  private userOwner(): UserStoreOwner | undefined {
+  private async replace(providerName: string, credential: Credential, type: 'set' | 'rotated'): Promise<void> {
+    const config = this.changeableProvider(providerName, type === 'set' ? 'set' : 'rotate');
+    if (!credentialSchema.safeParse(credential).success) {
+      throw new CredentialChangeRefusedError(
+        providerName,
+        type === 'set' ? 'set' : 'rotate',
+        'it is not a credential of a known type',
+      );
+    }
+    await this.vault.replaceCredential(this.context.sessionId, providerName, credential, config.scope, this.userId, {
+      type,
+      caller: this.caller,
+      cacheTtl: config.cacheTtl,
+    });
+    this.cache.set(
+      providerName,
+      {
+        credential,
+        providerId: providerName,
+        acquiredAt: Date.now(),
+        expiresAt: extractCredentialExpiry(credential),
+        isValid: true,
+        scope: config.scope,
+      },
+      config.cacheTtl,
+    );
+  }
+
+  /** The provider, when the caller's credential for it can be changed: one kept for this user or session. */
+  private changeableProvider(providerName: string, operation: string): NormalizedProviderConfig {
+    const config = this.registry.get(providerName);
+    if (!config) {
+      throw new CredentialChangeRefusedError(providerName, operation, 'no provider has that name');
+    }
+    if (config.scope === 'global') {
+      throw new CredentialChangeRefusedError(
+        providerName,
+        operation,
+        'its scope is global, so it belongs to the server, not the caller',
+      );
+    }
+    if (config.scope === 'user' && !this.userId) {
+      throw new CredentialChangeRefusedError(
+        providerName,
+        operation,
+        'its scope is user, and the caller is not signed in',
+      );
+    }
+    if (config.scope === 'session' && this.context.sessionId.startsWith(UNIDENTIFIED_SESSION_PREFIX)) {
+      throw new CredentialChangeRefusedError(
+        providerName,
+        operation,
+        'its scope is session, and the caller has no verified session',
+      );
+    }
+    return config;
+  }
+
+  /**
+   * Who the caller's `user` credentials belong to: the user qualified by its issuer or tenant, else the bare subject;
+   * undefined for a caller who isn't signed in.
+   */
+  private get userId(): UserStoreOwner | undefined {
     const { userSub, userKey } = this.context;
     return userSub !== undefined && userKey !== undefined ? qualifiedUser(userSub, userKey) : userSub;
   }
@@ -226,7 +315,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor {
         this.context.sessionId,
         providerName,
         config.scope,
-        this.userOwner(),
+        this.userId,
       );
 
       if (!credential) {
@@ -261,7 +350,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor {
         providerName,
         resolved.credential,
         config.scope,
-        this.userOwner(),
+        this.userId,
         config.cacheTtl,
       );
     } catch (error) {

@@ -341,6 +341,49 @@ export const authProvidersVaultOptionsSchema = z
   .strict();
 
 // ============================================
+// Credential changes
+// ============================================
+
+/** A signed-in user, as their credentials are kept: the subject, with the issuer and tenant of their token. */
+export interface CredentialPrincipal {
+  /** The user's subject (`sub`). */
+  sub: string;
+  /** The issuer (`iss`) of the user's token. */
+  issuer?: string;
+  /** The user's tenant, on a server with `auth.tenant`. */
+  tenantId?: string;
+}
+
+/** Whose credentials a change is about. */
+export interface CredentialChangeCaller {
+  /** The signed-in user; undefined for a caller who isn't signed in. */
+  user?: CredentialPrincipal;
+  /** The session the server verified for the request that made the change, if any. */
+  sessionId?: string;
+}
+
+/**
+ * - `set`: a credential was kept for the caller with `set()`.
+ * - `rotated`: the caller's credential was replaced with `rotate()`.
+ * - `revoked`: the caller's credentials were deleted with `revoke()` or `revokeAll()`.
+ * - `user-deleted`: every `user` credential of a user was deleted with `deleteUser()`.
+ */
+export type CredentialChangeType = 'set' | 'rotated' | 'revoked' | 'user-deleted';
+
+/** A change to a caller's kept credentials. It names the providers, never a credential. */
+export interface CredentialChangeEvent {
+  type: CredentialChangeType;
+  /** The providers whose credential changed. */
+  providers: string[];
+  caller: CredentialChangeCaller;
+  /** When it changed, in epoch milliseconds. */
+  at: number;
+}
+
+/** Told of each change to a caller's kept credentials; the change waits for it to finish. */
+export type CredentialChangeListener = (event: CredentialChangeEvent) => void | Promise<void>;
+
+// ============================================
 // Events
 // ============================================
 
