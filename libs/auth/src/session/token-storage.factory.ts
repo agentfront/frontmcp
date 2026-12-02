@@ -48,6 +48,15 @@ export function isSqliteTokenStorage(
 }
 
 /**
+ * Narrow a {@link TokenStorageConfig} to a `StorageAdapter` the server was given.
+ */
+export function isAdapterTokenStorage(
+  config: TokenStorageConfig | undefined,
+): config is { adapter: StorageAdapter } {
+  return typeof config === 'object' && config !== null && 'adapter' in config && !!config.adapter;
+}
+
+/**
  * Whether a token-storage config persists across process restarts.
  * `'memory'` (and the undefined default) do not; Redis and SQLite do.
  */
@@ -77,7 +86,7 @@ export function tokenStorageKeyHashSecret(
  *
  * @param config - Token storage configuration. `'memory'` (or `undefined`)
  *   yields an in-memory adapter; `{ redis }` a Redis adapter; `{ sqlite }` a
- *   SQLite-file adapter.
+ *   SQLite-file adapter; `{ adapter }` that adapter, connected.
  * @returns A connected `StorageAdapter`.
  */
 export async function createTokenStorageAdapter(config: TokenStorageConfig | undefined): Promise<StorageAdapter> {
@@ -86,6 +95,11 @@ export async function createTokenStorageAdapter(config: TokenStorageConfig | und
     const adapter = new MemoryStorageAdapter();
     await adapter.connect();
     return adapter;
+  }
+
+  if (isAdapterTokenStorage(config)) {
+    await config.adapter.connect();
+    return config.adapter;
   }
 
   // sqlite — lazy require to avoid bundling better-sqlite3 when unused.

@@ -1,8 +1,9 @@
 /**
  * The Worker that `frontmcp build --target cloudflare` writes for a decorated
- * `@FrontMcp` server when `frontmcp.config` turns `sessions` on. The decorator
- * records its config (`getServerlessConfig()`), and this builds the same fetch
- * handler the stateless entry serves, plus the Durable Object that keeps each session.
+ * `@FrontMcp` server when `frontmcp.config` turns `sessions` or `authStore` on.
+ * The decorator records its config (`getServerlessConfig()`), and this builds the
+ * same fetch handler the stateless entry serves, plus the Durable Objects that keep
+ * each session and the auth state every isolate shares.
  */
 import {
   FrontMcpInstance,
@@ -11,7 +12,9 @@ import {
   type WebFetchHandler,
   type WebFetchSessionRouter,
 } from '@frontmcp/sdk';
+import type { StorageAdapter } from '@frontmcp/utils';
 
+import { AuthStoreDurableObject, DurableObjectStorageClient } from './auth-store';
 import { createEdgeSessionDurableObject, createEdgeSessionRouter } from './session-host';
 
 type Scope = Awaited<ReturnType<Parameters<typeof createEdgeSessionDurableObject>[0]>>;
@@ -21,9 +24,21 @@ type ServerConfig = NonNullable<ReturnType<typeof getServerlessConfig>>;
 /** Default Durable Object binding of the sessions, as in `createEdgeMcp({ sessions: {} })`. */
 export const DEFAULT_DECORATED_SESSION_BINDING = 'FRONTMCP_SESSIONS';
 
+/** Default Durable Object binding of the auth store. */
+export const DEFAULT_AUTH_STORE_BINDING = 'FRONTMCP_AUTH_STORE';
+
+/** The auth modes whose pending sign-ins and refresh tokens the server keeps itself. */
+const SERVER_KEPT_AUTH_MODES = ['local', 'remote'];
+
 export interface DecoratedWorkerOptions {
   /** Keep each session in a Durable Object bound under `binding` (default `FRONTMCP_SESSIONS`). */
   sessions?: { binding?: string };
+  /**
+   * Keep `local` and `remote` auth's pending sign-ins, codes and refresh tokens in the Durable
+   * Object bound under `binding` (default `FRONTMCP_AUTH_STORE`), so every isolate reads them.
+   * Ignored when the server sets its own `auth.tokenStorage`.
+   */
+  authStore?: { binding?: string };
   /** Mirrors the Worker `env` into `process.env` inside the Durable Object; the generated entry passes its own. */
   bridgeEnv?: (env: unknown) => void;
 }
@@ -32,6 +47,8 @@ export interface DecoratedWorker {
   fetch(request: Request, env?: unknown, ctx?: unknown): Promise<Response>;
   /** The Durable Object class of the sessions: export it from the entry and bind it in `wrangler.toml`. */
   SessionDurableObject: ReturnType<typeof createEdgeSessionDurableObject>;
+  /** The Durable Object class of the auth store: export it from the entry and bind it in `wrangler.toml`. */
+  AuthStoreDurableObject: typeof AuthStoreDurableObject;
 }
 
 function decoratedServerConfig(): ServerConfig {
@@ -45,12 +62,19 @@ function decoratedServerConfig(): ServerConfig {
   return config;
 }
 
-async function buildPrimaryScope(): Promise<Scope> {
-  const instance = await FrontMcpInstance.createForGraph(decoratedServerConfig());
-  const scope = instance.getPrimaryScope() as Scope | undefined;
-  if (!scope) throw new Error('createDecoratedWorker: the @FrontMcp config produced no scope.');
-  await instance.emitProvidersReady();
-  return scope;
+/** The config with its `local` or `remote` auth state kept in `adapter`, unless it names a store of its own. */
+export function withAuthTokenStorage(config: ServerConfig, adapter: StorageAdapter): ServerConfig {
+  const auth = (config as { auth?: Record<string, unknown> }).auth;
+  if (!auth || !SERVER_KEPT_AUTH_MODES.includes(auth['mode'] as string)) return config;
+  const declared = auth['tokenStorage'];
+  if (declared !== undefined && declared !== 'memory') {
+    console.warn(
+      '[frontmcp/edge] @FrontMcp sets auth.tokenStorage, so it keeps the auth state there and the auth store ' +
+        'Durable Object (deployments[].authStore) is not used.',
+    );
+    return config;
+  }
+  return { ...config, auth: { ...auth, tokenStorage: { adapter } } } as ServerConfig;
 }
 
 /**
@@ -61,14 +85,39 @@ export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): Dec
   const sessionRouter: WebFetchSessionRouter | undefined = options.sessions
     ? createEdgeSessionRouter(options.sessions.binding ?? DEFAULT_DECORATED_SESSION_BINDING)
     : undefined;
+  let workerEnv: unknown;
+  const authStore = options.authStore
+    ? new DurableObjectStorageClient(options.authStore.binding ?? DEFAULT_AUTH_STORE_BINDING, () => workerEnv)
+    : undefined;
+  let serverConfig: ServerConfig | undefined;
+  const resolveServerConfig = (): ServerConfig => {
+    serverConfig ??= authStore ? withAuthTokenStorage(decoratedServerConfig(), authStore) : decoratedServerConfig();
+    return serverConfig;
+  };
+  const rememberEnv = (env: unknown): void => {
+    if (env) workerEnv = env;
+  };
+
+  const buildPrimaryScope = async (): Promise<Scope> => {
+    const instance = await FrontMcpInstance.createForGraph(resolveServerConfig());
+    const scope = instance.getPrimaryScope() as Scope | undefined;
+    if (!scope) throw new Error('createDecoratedWorker: the @FrontMcp config produced no scope.');
+    await instance.emitProvidersReady();
+    return scope;
+  };
   let handlerPromise: Promise<WebFetchHandler> | undefined;
 
   return {
     async fetch(request, env, ctx) {
-      handlerPromise ??= FrontMcpInstance.createFetchHandler(decoratedServerConfig(), { sessionRouter });
+      rememberEnv(env);
+      handlerPromise ??= FrontMcpInstance.createFetchHandler(resolveServerConfig(), { sessionRouter });
       const handler = await handlerPromise;
       return handler(request, ctx as FetchHandlerCtx | undefined, env);
     },
-    SessionDurableObject: createEdgeSessionDurableObject(buildPrimaryScope, options.bridgeEnv ?? (() => undefined)),
+    SessionDurableObject: createEdgeSessionDurableObject(buildPrimaryScope, (env) => {
+      rememberEnv(env);
+      options.bridgeEnv?.(env);
+    }),
+    AuthStoreDurableObject,
   };
 }

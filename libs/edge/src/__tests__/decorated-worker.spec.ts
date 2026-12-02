@@ -1,3 +1,4 @@
+import { AuthStoreDurableObject, DurableObjectStorageClient } from '../auth-store';
 import { createDecoratedWorker } from '../decorated-worker';
 
 const createFetchHandler = jest.fn();
@@ -78,6 +79,30 @@ describe('createDecoratedWorker', () => {
     expect(buildPersistentWebStandardMcp).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledWith(expect.stringContaining('session Durable Object failed to start'), expect.any(Error));
     error.mockRestore();
+  });
+
+  it("keeps local auth's state in the auth store reached through the request's env", async () => {
+    getServerlessConfig.mockReturnValue({ ...serverConfig, auth: { mode: 'local' } });
+    createFetchHandler.mockResolvedValue(async () => new Response('served'));
+    const worker = createDecoratedWorker({ authStore: { binding: 'DESK_AUTH' } });
+    const authStore = new AuthStoreDurableObject({
+      storage: {
+        get: async () => undefined,
+        put: async () => undefined,
+        delete: async () => false,
+        list: async () => new Map(),
+      },
+    });
+    const namespace = { idFromName: jest.fn((name: string) => name), get: jest.fn(() => authStore) };
+
+    await worker.fetch(new Request('https://w.example.com/mcp'), { DESK_AUTH: namespace });
+
+    const [config, handlerOptions] = createFetchHandler.mock.calls[0];
+    const adapter = config.auth.tokenStorage.adapter as DurableObjectStorageClient;
+    expect(adapter).toBeInstanceOf(DurableObjectStorageClient);
+    expect(handlerOptions).toEqual({ sessionRouter: undefined });
+    await expect(adapter.ping()).resolves.toBe(true);
+    expect(worker.AuthStoreDurableObject).toBe(AuthStoreDurableObject);
   });
 
   it('says how to load the server when no decorated server was loaded in serverless mode', async () => {

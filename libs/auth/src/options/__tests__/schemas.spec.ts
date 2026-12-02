@@ -288,6 +288,20 @@ describe('tokenStorageConfigSchema', () => {
     }
   });
 
+  it('should accept a StorageAdapter the server was given, as the same object', () => {
+    const adapter = { connect: jest.fn(), get: jest.fn(), set: jest.fn(), delete: jest.fn(), keys: jest.fn() };
+    const result = tokenStorageConfigSchema.safeParse({ adapter });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect((result.data as { adapter: unknown }).adapter).toBe(adapter);
+    }
+  });
+
+  it('should reject an adapter that is not a StorageAdapter', () => {
+    const result = tokenStorageConfigSchema.safeParse({ adapter: { get: () => undefined } });
+    expect(result.success).toBe(false);
+  });
+
   it('should reject invalid string values', () => {
     const result = tokenStorageConfigSchema.safeParse('redis');
     expect(result.success).toBe(false);

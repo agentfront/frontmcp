@@ -1,0 +1,187 @@
+import { StorageAuthorizationStore } from '@frontmcp/auth';
+
+import {
+  AuthStoreCallError,
+  AuthStoreDurableObject,
+  DurableObjectStorageAdapter,
+  DurableObjectStorageClient,
+  type DurableObjectKeyValueStorage,
+} from '../auth-store';
+import { withAuthTokenStorage } from '../decorated-worker';
+
+/** A Durable Object's `state.storage`, kept in a Map as the runtime keeps it between requests. */
+function fakeStorage(): DurableObjectKeyValueStorage & { rows: Map<string, unknown> } {
+  const rows = new Map<string, unknown>();
+  return {
+    rows,
+    get: async (key) => structuredClone(rows.get(key)),
+    put: async (key, value) => void rows.set(key, structuredClone(value)),
+    delete: async (key) => rows.delete(key),
+    list: async () => new Map([...rows].map(([key, value]) => [key, structuredClone(value)])),
+  };
+}
+
+/** A namespace binding whose one instance is `durableObject`, reached through a JSON round trip. */
+function bindingTo(durableObject: AuthStoreDurableObject) {
+  return {
+    idFromName: jest.fn((name: string) => name),
+    get: jest.fn(() => ({ fetch: (request: Request) => durableObject.fetch(request) })),
+  };
+}
+
+describe('DurableObjectStorageAdapter', () => {
+  it('keeps values with their TTL and drops them once expired', async () => {
+    const adapter = new DurableObjectStorageAdapter(fakeStorage());
+    await adapter.set('pending:1', 'row', { ttlSeconds: 60 });
+    await adapter.set('kept', 'forever');
+
+    expect(await adapter.get('pending:1')).toBe('row');
+    expect(await adapter.ttl('pending:1')).toBe(60);
+    expect(await adapter.ttl('kept')).toBe(-1);
+
+    jest.useFakeTimers({ now: Date.now() + 61_000 });
+    try {
+      expect(await adapter.get('pending:1')).toBeNull();
+      expect(await adapter.keys('*')).toEqual(['kept']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('honours ifNotExists and ifExists', async () => {
+    const adapter = new DurableObjectStorageAdapter(fakeStorage());
+    await adapter.set('key', 'first', { ifNotExists: true });
+    await adapter.set('key', 'second', { ifNotExists: true });
+    await adapter.set('missing', 'value', { ifExists: true });
+
+    expect(await adapter.get('key')).toBe('first');
+    expect(await adapter.exists('missing')).toBe(false);
+  });
+
+  it('compares before it deletes, expires or replaces', async () => {
+    const adapter = new DurableObjectStorageAdapter(fakeStorage());
+    await adapter.set('code', 'issued');
+
+    expect(await adapter.deleteIfEquals('code', 'other')).toBe(false);
+    expect(await adapter.setIfEquals('code', 'issued', 'rotated')).toBe(true);
+    expect(await adapter.expireIfEquals('code', 'rotated', 30)).toBe(true);
+    expect(await adapter.deleteIfEquals('code', 'rotated')).toBe(true);
+    expect(await adapter.deleteIfEquals('code', 'rotated')).toBe(false);
+  });
+
+  it('counts and keeps the TTL of a counter', async () => {
+    const adapter = new DurableObjectStorageAdapter(fakeStorage());
+    await adapter.set('counter', '4', { ttlSeconds: 120 });
+
+    expect(await adapter.incr('counter')).toBe(5);
+    expect(await adapter.incrBy('counter', 5)).toBe(10);
+    expect(await adapter.decr('counter')).toBe(9);
+    expect(await adapter.ttl('counter')).toBe(120);
+    await adapter.set('text', 'abc');
+    await expect(adapter.incr('text')).rejects.toThrow('not an integer');
+  });
+});
+
+describe('DurableObjectStorageClient', () => {
+  it('runs every call in the auth store Durable Object, so two isolates read the same rows', async () => {
+    const durableObject = new AuthStoreDurableObject({ storage: fakeStorage() });
+    const env = { FRONTMCP_AUTH_STORE: bindingTo(durableObject) };
+    const firstIsolate = new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => env);
+    const secondIsolate = new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => env);
+
+    await firstIsolate.set('refresh:1', 'token', { ttlSeconds: 300 });
+
+    expect(await secondIsolate.get('refresh:1')).toBe('token');
+    expect(await secondIsolate.keys()).toEqual(['refresh:1']);
+    expect(await secondIsolate.mget(['refresh:1', 'missing'])).toEqual(['token', null]);
+    expect(env.FRONTMCP_AUTH_STORE.idFromName).toHaveBeenCalledWith('frontmcp-auth-store');
+  });
+
+  it('carries a sign-in across isolates: pending on one, its code redeemed once on another', async () => {
+    const durableObject = new AuthStoreDurableObject({ storage: fakeStorage() });
+    const env = { FRONTMCP_AUTH_STORE: bindingTo(durableObject) };
+    const isolate = () => new StorageAuthorizationStore(new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => env));
+    const authorizeIsolate = isolate();
+    const callbackIsolate = isolate();
+    const tokenIsolate = isolate();
+    const request = {
+      clientId: 'desk-client',
+      redirectUri: 'https://desk.example.com/callback',
+      scopes: ['read'],
+      pkce: { challenge: 'challenge', method: 'S256' as const },
+    };
+
+    const pending = authorizeIsolate.createPendingRecord(request);
+    await authorizeIsolate.storePendingAuthorization(pending);
+    expect(await callbackIsolate.getPendingAuthorization(pending.id)).toMatchObject({ clientId: 'desk-client' });
+
+    const code = callbackIsolate.createCodeRecord({ ...request, userSub: 'user-1' });
+    await callbackIsolate.storeAuthorizationCode(code);
+    await callbackIsolate.deletePendingAuthorization(pending.id);
+
+    expect(await tokenIsolate.getAuthorizationCode(code.code)).toMatchObject({ userSub: 'user-1' });
+    await tokenIsolate.markCodeUsed(code.code);
+    await expect(authorizeIsolate.markCodeUsed(code.code)).rejects.toThrow();
+  });
+
+  it('reports a call the Durable Object refused with its operation and error', async () => {
+    const durableObject = new AuthStoreDurableObject({ storage: fakeStorage() });
+    const client = new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => ({
+      FRONTMCP_AUTH_STORE: bindingTo(durableObject),
+    }));
+    await client.set('text', 'abc');
+
+    await expect(client.incr('text')).rejects.toThrow(AuthStoreCallError);
+    await expect(client.incr('text')).rejects.toThrow(/Auth store incr failed .*not an integer/);
+  });
+
+  it('says how to bind the Durable Object when the binding is missing', async () => {
+    const client = new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => ({}));
+
+    expect(await client.ping()).toBe(false);
+    await expect(client.get('key')).rejects.toThrow(/binding "FRONTMCP_AUTH_STORE" is not bound/);
+  });
+
+  it('refuses a call that is not a storage operation', async () => {
+    const durableObject = new AuthStoreDurableObject({ storage: fakeStorage() });
+
+    const response = await durableObject.fetch(
+      new Request('https://frontmcp-auth-store.internal/', {
+        method: 'POST',
+        body: JSON.stringify({ op: 'disconnect', args: [] }),
+      }),
+    );
+
+    expect(response.status).toBe(400);
+  });
+});
+
+describe('withAuthTokenStorage', () => {
+  const adapter = new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => ({}));
+  const base = { info: { name: 'desk', version: '1.0.0' }, apps: [] };
+
+  it.each(['local', 'remote'])('keeps %s auth state in the auth store', (mode) => {
+    const config = withAuthTokenStorage({ ...base, auth: { mode } } as never, adapter);
+    expect((config as { auth: { tokenStorage: unknown } }).auth.tokenStorage).toEqual({ adapter });
+  });
+
+  it('replaces the memory default', () => {
+    const config = withAuthTokenStorage({ ...base, auth: { mode: 'local', tokenStorage: 'memory' } } as never, adapter);
+    expect((config as { auth: { tokenStorage: unknown } }).auth.tokenStorage).toEqual({ adapter });
+  });
+
+  it('leaves a server without server-kept auth state as it is', () => {
+    const config = { ...base, auth: { mode: 'transparent' } } as never;
+    expect(withAuthTokenStorage(config, adapter)).toBe(config);
+    expect(withAuthTokenStorage(base as never, adapter)).toBe(base);
+  });
+
+  it('keeps a token storage the server names itself, and says so', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const config = { ...base, auth: { mode: 'local', tokenStorage: { redis: { provider: 'vercel-kv' } } } } as never;
+
+    expect(withAuthTokenStorage(config, adapter)).toBe(config);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('auth store Durable Object'));
+    warn.mockRestore();
+  });
+});
