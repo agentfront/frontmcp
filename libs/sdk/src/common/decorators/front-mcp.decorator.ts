@@ -5,6 +5,7 @@ import { getEnvFlag, getRuntimeContext } from '@frontmcp/utils';
 import { InvalidDecoratorMetadataError } from '../../errors/decorator.errors';
 import { InternalMcpError } from '../../errors/mcp.error';
 import {
+  setServerlessConfig,
   setServerlessHandler,
   setServerlessHandlerError,
   setServerlessHandlerPromise,
@@ -153,6 +154,7 @@ export function FrontMcp(providedMetadata: FrontMcpMetadata): ClassDecorator {
       // `req`/`res`. The same global registry stores it; the worker entry
       // invokes the stored value as `handler(request)`.
       const isWorker = getEnvFlag('FRONTMCP_WORKER');
+      setServerlessConfig(metadata);
       const handlerPromise: Promise<unknown> = loadFrontMcpInstance().then((FrontMcpInstance) =>
         isWorker ? FrontMcpInstance.createFetchHandler(metadata) : FrontMcpInstance.createHandler(metadata),
       );

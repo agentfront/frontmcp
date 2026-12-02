@@ -62,6 +62,12 @@ function isDenoOrBunRuntime(): boolean {
   return 'Deno' in globalThis || 'Bun' in globalThis;
 }
 
+export {
+  createDecoratedWorker,
+  DEFAULT_DECORATED_SESSION_BINDING,
+  type DecoratedWorker,
+  type DecoratedWorkerOptions,
+} from './decorated-worker';
 export type { ManagedEdgeOptions } from './managed';
 export { buildManagedOpenApiPluginOptions } from './managed';
 export {

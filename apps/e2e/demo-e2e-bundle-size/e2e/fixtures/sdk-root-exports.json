@@ -891,6 +891,7 @@
   "getRegistryUrl": "function",
   "getRequestBaseUrl": "function",
   "getRunningTool": "function",
+  "getServerlessConfig": "function",
   "getServerlessHandler": "function",
   "getServerlessHandlerAsync": "function",
   "getSkillMetadata": "function",

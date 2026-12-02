@@ -1,0 +1,20 @@
+# Desk worker
+name = "desk-worker"
+main = "dist/index.js"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+NODE_ENV = "production"
+
+[[kv_namespaces]]
+binding = "DESK_KV"
+id = "desk-kv"
+
+[[durable_objects.bindings]]
+name = "COUNTER"
+class_name = "Counter"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["Counter"]
