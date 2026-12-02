@@ -13,7 +13,7 @@ import type { SkillContent } from '../../common/interfaces';
 import { ResourceNotFoundError } from '../../errors';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
-import { SKILL_MD_MIME_TYPE } from './sep-2640.constants';
+import { SKILL_LIMITS, SKILL_MD_MIME_TYPE } from './sep-2640.constants';
 import {
   getSepServedSkills,
   loadExternalProviderSkill,
@@ -22,9 +22,6 @@ import {
   type SkillFileReadResult,
 } from './sep-2640.resource-helpers';
 import { buildSkillUri } from './sep-2640.uri';
-
-/** Per-skill limits hosts must accept and servers should not exceed (SEP-2640). */
-export const SKILL_LIMITS = Object.freeze({ files: 512, bytes: 16 * 1024 * 1024 });
 
 /** One file of a skill, with what a host needs to verify it. */
 export interface SkillFileEntry {
@@ -45,11 +42,6 @@ const RESOURCE_DIRECTORIES = ['references', 'examples', 'scripts', 'assets'] as 
 
 /** Skills whose size was already reported, so each is warned about once per process. */
 const reportedOverLimit = new Set<string>();
-
-/** Whether the scope serves `skill://` resources, which SEP-2640 entries point at (`skillsConfig.mcpResources`). */
-export function servesSkillResources(scope: Pick<ScopeEntry, 'metadata'>): boolean {
-  return scope.metadata?.skillsConfig?.mcpResources !== false;
-}
 
 /** The WHATWG form of a URI, which SEP-2640 compares URIs by; undefined when it does not parse. */
 export function canonicalUri(uri: string): string | undefined {

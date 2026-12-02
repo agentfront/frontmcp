@@ -14,7 +14,8 @@ import { isShapedPerCaller } from '../../../transport/mcp-20260728/result-decora
 import type { SkillCatalogSource } from '../../skill-catalog-source';
 import { loadSkillDirectory } from '../../skill-directory-loader';
 import { createSkillInstance, type SkillInstance } from '../../skill.instance';
-import { buildRegisteredSkillEntry, SKILL_LIMITS } from '../sep-2640.skill-entry';
+import { SKILL_LIMITS } from '../sep-2640.constants';
+import { buildRegisteredSkillEntry } from '../sep-2640.skill-entry';
 
 const owner: EntryOwnerRef = { kind: 'app', id: 'app', ref: Symbol('app') };
 

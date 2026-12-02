@@ -1,6 +1,6 @@
 import type { McpServer } from '@frontmcp/protocol';
 
-import { servesSkillResources } from '../../skill/sep-2640/sep-2640.skill-entry';
+import { servesSkillResources } from '../../skill/sep-2640/sep-2640.constants';
 import callToolRequestHandler from './call-tool-request.handler';
 import completeRequestHandler from './complete-request.handler';
 import eventsListRequestHandler from './events-list-request.handler';

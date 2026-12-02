@@ -30,8 +30,7 @@ import {
 import type { ExternalSkillProviderBase } from './providers/external-skill.provider';
 import type { MemorySkillProvider } from './providers/memory-skill.provider';
 import type { SkillIndexEntry } from './sep-2640';
-import { SEP_2640_EXTENSION_ID } from './sep-2640/sep-2640.constants';
-import { servesSkillResources } from './sep-2640/sep-2640.skill-entry';
+import { SEP_2640_EXTENSION_ID, servesSkillResources } from './sep-2640/sep-2640.constants';
 import { type SkillIndexCache, type SkillIndexScoring } from './skill-index-cache.interface';
 import { negativeQueryShare, queryTerms, queryTermShare, skillSearchText } from './skill-search-text';
 import {

@@ -1,12 +1,5 @@
 import { PublicMcpError } from '../../errors';
-import {
-  canonicalUri,
-  findSkillBySkillMdUri,
-  providerSkillEntry,
-  registeredSkillEntry,
-  type SkillsExtensionEntry,
-} from '../../skill/sep-2640/sep-2640.skill-entry';
-import { parseSkillUri } from '../../skill/sep-2640/sep-2640.uri';
+import type { SkillsExtensionEntry } from '../../skill/sep-2640/sep-2640.skill-entry';
 import { filterSkillsByAuthorities } from '../../skill/skill-authorities.helper';
 import { assertSkillCatalogLoaded } from '../../skill/skill-catalog-source';
 import { isSkillServable } from '../../skill/skill-filter.helper';
@@ -35,6 +28,11 @@ export default function skillsGetRequestHandler({
 
   /** The entry of the skill served at `uri` that this caller may see, as its listing entry has it. */
   const findEntry = async (uri: string, ctx: object | undefined): Promise<SkillsGetResult['skill'] | undefined> => {
+    const [{ canonicalUri, findSkillBySkillMdUri, providerSkillEntry, registeredSkillEntry }, { parseSkillUri }] =
+      await Promise.all([
+        import('../../skill/sep-2640/sep-2640.skill-entry.js'),
+        import('../../skill/sep-2640/sep-2640.uri.js'),
+      ]);
     const authInfo = (ctx as { authInfo?: unknown } | undefined)?.authInfo;
     const registry = scope.skills;
     const skill = findSkillBySkillMdUri(scope, uri);

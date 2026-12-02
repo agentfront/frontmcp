@@ -3,12 +3,8 @@ import { base64urlDecode, base64urlEncode } from '@frontmcp/utils';
 import { type ScopeEntry } from '../../common';
 import { type SkillMetadata } from '../../common/metadata';
 import { PublicMcpError } from '../../errors';
-import {
-  providerSkillEntry,
-  registeredSkillEntry,
-  servesSkillResources,
-  type SkillsExtensionEntry,
-} from '../../skill/sep-2640/sep-2640.skill-entry';
+import { servesSkillResources } from '../../skill/sep-2640/sep-2640.constants';
+import type { SkillsExtensionEntry } from '../../skill/sep-2640/sep-2640.skill-entry';
 import { assertSkillCatalogLoaded } from '../../skill/skill-catalog-source';
 import { createSkillEntryResolver, type SkillEntryResolver } from '../../skill/skill-entry.resolver';
 import { filterDiscoverableSkillResults } from '../../skill/skill-filter.helper';
@@ -99,6 +95,8 @@ async function sep2640EntryOf(
   authInfo: unknown,
 ): Promise<SkillsExtensionEntry | undefined> {
   try {
+    // Loaded with the first listing, so a server that lists no skills never loads the SEP-2640 entry code
+    const { providerSkillEntry, registeredSkillEntry } = await import('../../skill/sep-2640/sep-2640.skill-entry.js');
     const skill = resolve(metadata.id ?? metadata.name);
     return skill
       ? await registeredSkillEntry(scope, skill, authInfo)
