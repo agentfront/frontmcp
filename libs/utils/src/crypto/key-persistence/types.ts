@@ -74,6 +74,13 @@ export interface KeyPersistenceOptions {
    * @default true
    */
   enableCache?: boolean;
+
+  /**
+   * Refuse a `storage` that writes key material as clear text into browser storage (a `LocalStorageAdapter` without
+   * an `encryptionKey`) with `PlaintextKeyStorageError`. Without it, such a storage is used and a warning is logged once.
+   * @default false
+   */
+  requireEncryptedStorage?: boolean;
 }
 
 /**

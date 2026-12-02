@@ -56,7 +56,7 @@ export {
 } from './schemas';
 
 // Main class
-export { KeyPersistence } from './key-persistence';
+export { KeyPersistence, PlaintextKeyStorageError } from './key-persistence';
 
 // Factory functions
 export { createKeyPersistence, createKeyPersistenceWithStorage } from './factory';

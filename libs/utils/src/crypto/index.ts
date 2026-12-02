@@ -485,6 +485,7 @@ export {
   isAsymmetricKeyData,
   // Main class
   KeyPersistence,
+  PlaintextKeyStorageError,
   // Factory functions
   createKeyPersistence,
   createKeyPersistenceWithStorage,
