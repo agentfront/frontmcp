@@ -62,16 +62,31 @@ class KeyOfTool extends ToolContext {
   }
 }
 
-@Tool({ name: 'change', inputSchema: { change: z.enum(['set', 'revoke', 'revoke-all']), key: z.string().optional() } })
+@Tool({
+  name: 'change',
+  inputSchema: {
+    change: z.enum(['set', 'revoke', 'revoke-all']),
+    key: z.string().optional(),
+    provider: z.string().optional(),
+  },
+})
 class ChangeTool extends ToolContext {
-  async execute({ change, key }: { change: 'set' | 'revoke' | 'revoke-all'; key?: string }) {
+  async execute({
+    change,
+    key,
+    provider = 'crm',
+  }: {
+    change: 'set' | 'revoke' | 'revoke-all';
+    key?: string;
+    provider?: string;
+  }) {
     try {
-      if (change === 'set') await this.authProviders.set('crm', apiKey(key ?? ''));
-      if (change === 'revoke') await this.authProviders.revoke('crm');
+      if (change === 'set') await this.authProviders.set(provider, apiKey(key ?? ''));
+      if (change === 'revoke') await this.authProviders.revoke(provider);
       if (change === 'revoke-all') await this.authProviders.revokeAll();
       return { changed: change, refused: null };
     } catch (error) {
-      if (!(error instanceof CredentialChangeRefusedError)) throw error;
+      if (!(error instanceof CredentialChangeRefusedError)) return { changed: null, failed: (error as Error).message };
       return { changed: null, refused: error.message };
     }
   }
@@ -102,13 +117,13 @@ async function keyOf(provider = 'crm'): Promise<unknown> {
   return ((await server.callTool('key_of', { provider }, asAlice)).structuredContent as { key: unknown }).key;
 }
 
-async function restartWith(source: CredentialSource): Promise<void> {
+async function restartWith(source: CredentialSource, providers = [crm]): Promise<void> {
   await server.dispose();
   server = await FrontMcpInstance.createDirect({
     info: { name: 'vault-source', version: '1.0.0' },
     apps: [DeskApp],
     logging: { level: LogLevel.Off },
-    authProvidersVault: { providers: [crm], source },
+    authProvidersVault: { providers, source },
   } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
 }
 
@@ -213,6 +228,79 @@ describe('authProvidersVault.source', () => {
 
     expect(await keyOf()).toBeNull();
     expect(factoryCalls).toEqual(['alice']);
+  });
+
+  it('revokes past an expired credential a source without delete() keeps', async () => {
+    const readOnly = { get: async (request: CredentialSourceRequest) => platform.get(request) };
+    await restartWith(readOnly);
+    await server.callTool('change', { change: 'set', key: 'crm-in-vault' }, asAlice);
+    platform.connect(alice, 'crm', { type: 'bearer', token: 'expired', expiresAt: Date.now() - 1_000 });
+
+    const revoke = await server.callTool('change', { change: 'revoke' }, asAlice);
+    await server.callTool('change', { change: 'set', key: 'crm-again' }, asAlice);
+    const revokeAll = await server.callTool('change', { change: 'revoke-all' }, asAlice);
+
+    expect([revoke.structuredContent, revokeAll.structuredContent]).toEqual([
+      { changed: 'revoke', refused: null },
+      { changed: 'revoke-all', refused: null },
+    ]);
+    expect(await keyOf()).toBeNull();
+  });
+
+  it('on revokeAll(), revokes in the vault what the source deleted, and keeps what it failed to delete', async () => {
+    const billing: CredentialProviderConfig = { ...crm, name: 'billing' };
+    const failsForBilling: CredentialSource = {
+      get: (request) => platform.get(request),
+      set: (request, credential) => platform.set(request, credential),
+      delete: async (request) => {
+        if (request.provider === 'billing') throw new Error('billing connection is locked');
+        await platform.delete(request);
+      },
+    };
+    await restartWith(failsForBilling, [crm, billing]);
+    await server.callTool('change', { change: 'set', key: 'crm-key' }, asAlice);
+    await server.callTool('change', { change: 'set', key: 'billing-key', provider: 'billing' }, asAlice);
+
+    const revokeAll = await server.callTool('change', { change: 'revoke-all' }, asAlice);
+
+    expect(revokeAll.structuredContent).toEqual({ changed: null, failed: 'billing connection is locked' });
+    expect({
+      crm: await keyOf('crm'),
+      billing: await keyOf('billing'),
+      source: [...platform.connections.keys()],
+    }).toEqual({
+      crm: null,
+      billing: 'billing-key',
+      source: ['/alice/billing'],
+    });
+  });
+
+  it("runs a caller's changes one after another, so the source and the vault keep the same credential", async () => {
+    let slowFirstWrite = true;
+    const slowSource: CredentialSource = {
+      get: (request) => platform.get(request),
+      set: async (request, credential) => {
+        if (slowFirstWrite) {
+          slowFirstWrite = false;
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+        await platform.set(request, credential);
+      },
+      delete: (request) => platform.delete(request),
+    };
+    await restartWith(slowSource);
+
+    await Promise.all([
+      server.callTool('change', { change: 'set', key: 'first' }, asAlice),
+      new Promise((resolve) => setTimeout(resolve, 5)).then(() =>
+        server.callTool('change', { change: 'set', key: 'second' }, asAlice),
+      ),
+    ]);
+
+    expect({ vault: await keyOf(), source: platform.connections.get('/alice/crm') }).toEqual({
+      vault: 'second',
+      source: apiKey('second'),
+    });
   });
 
   it('refuses a source without get() at startup', async () => {
