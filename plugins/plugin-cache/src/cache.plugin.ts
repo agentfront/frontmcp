@@ -389,6 +389,8 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   private readonly unkeyableTools = new Set<string>();
   /** The key each call read under, which its write uses. */
   private readonly readKeys = new WeakMap<object, CallKey | typeof NOT_CACHED>();
+  /** The calls whose read a pending credential change refused. */
+  private readonly refusedReads = new WeakSet<object>();
   private readonly singleFlight: SingleFlight | undefined;
 
   constructor(options: CachePluginOptions = CachePlugin.defaultOptions) {
@@ -483,7 +485,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       return;
     }
 
-    if (!(await this.credentialChangesAllow(toolContext))) return;
+    if (!(await this.credentialChangesAllow(toolContext, 'read'))) return;
     const cacheStore = this.get(CacheStoreToken);
     const callKey = await this.resolveKey(cacheStore, tool, toolContext, callSurfaceOf(flowCtx), cache);
     // A lookup that resolved no key stores nothing either: its write must not resolve a newer one
@@ -546,7 +548,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       return;
     }
 
-    if (!(await this.credentialChangesAllow(toolContext))) return;
+    if (!(await this.credentialChangesAllow(toolContext, 'write'))) return;
     // The key the call read under, so an invalidation that came while the tool ran leaves what it computed unread
     const cacheStore = this.get(CacheStoreToken);
     const readKey = this.readKeys.get(toolContext);
@@ -629,6 +631,19 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   }
 
   /**
+   * Whether the caller's entries may be read and stored: no credential change of theirs waits for an invalidation. A
+   * call refused at its read stores nothing either, even when the invalidation succeeds while it runs.
+   */
+  private async credentialChangesAllow(toolContext: object, at: 'read' | 'write'): Promise<boolean> {
+    if (at === 'write' && this.refusedReads.has(toolContext)) return false;
+    const invalidation = this.get(CacheCredentialChangesToken);
+    if (!(invalidation instanceof CredentialChangeInvalidation)) return true;
+    const allowed = await invalidation.allows(callerIdentityOf(callerSourceOf(toolContext)));
+    if (!allowed && at === 'read') this.refusedReads.add(toolContext);
+    return allowed;
+  }
+
+  /**
    * The storage key of a tool call, or undefined when the caller has no identity to key by: such a call is neither
    * served from the cache nor stored in it.
    *
@@ -638,13 +653,6 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
    * (CodeCall's search and describe) returns depends on it. So are the generations of its
    * tool, call, caller and tags once one was invalidated: renewing one gives the call a new key.
    */
-  /** Whether the caller's entries may be read and stored: no credential change of theirs waits for an invalidation. */
-  private async credentialChangesAllow(toolContext: unknown): Promise<boolean> {
-    const invalidation = this.get(CacheCredentialChangesToken);
-    if (!(invalidation instanceof CredentialChangeInvalidation)) return true;
-    return invalidation.allows(callerIdentityOf(callerSourceOf(toolContext)));
-  }
-
   private async resolveKey(
     cacheStore: CacheStoreInterface,
     tool: { name: string; fullName: string },

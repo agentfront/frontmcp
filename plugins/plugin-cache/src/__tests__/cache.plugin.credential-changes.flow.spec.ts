@@ -182,11 +182,40 @@ describe('CachePlugin with invalidation, when invalidating fails', () => {
       await profileExecution(server);
       await server.callTool('change_crm', { change: 'revoke-all' }, caller('alice'));
       const whileFailing = await profileExecution(server);
+      const stillFailing = await profileExecution(server);
       const afterRenewal = await profileExecution(server);
 
-      expect({ whileFailing, afterRenewal, again: await profileExecution(server) }).toEqual({
+      expect({ whileFailing, stillFailing, afterRenewal, again: await profileExecution(server) }).toEqual({
         whileFailing: { execution: 2 },
-        afterRenewal: { execution: 3 },
+        stillFailing: { execution: 3 },
+        afterRenewal: { execution: 4 },
+        again: { execution: 4 },
+      });
+    } finally {
+      renew.mockRestore();
+      await server.dispose();
+    }
+  });
+});
+
+describe('CachePlugin with invalidation, when the call refused at its read could store', () => {
+  it('stores nothing for that call, even when the invalidation succeeds while it runs', async () => {
+    const server = await startServer({
+      plugins: [CachePlugin.init({ type: 'memory', invalidation: true })],
+      authProvidersVault: vault,
+    });
+    const renew = jest
+      .spyOn(CacheMemoryProvider.prototype, 'renewGenerations')
+      .mockRejectedValueOnce(new Error('store unavailable'))
+      .mockRejectedValueOnce(new Error('store unavailable'));
+    try {
+      await profileExecution(server);
+      await server.callTool('change_crm', { change: 'revoke-all' }, caller('alice'));
+      const refusedRead = await profileExecution(server);
+
+      expect({ refusedRead, next: await profileExecution(server), again: await profileExecution(server) }).toEqual({
+        refusedRead: { execution: 2 },
+        next: { execution: 3 },
         again: { execution: 3 },
       });
     } finally {
