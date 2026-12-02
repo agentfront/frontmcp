@@ -23,6 +23,7 @@ import {
 } from '@frontmcp/sdk';
 
 import CachePlugin from '../cache.plugin';
+import CacheMemoryProvider from '../providers/cache-memory.provider';
 import { createFakeRedis } from './fixtures/fake-redis.fixture';
 
 jest.mock('ioredis', () => jest.fn().mockImplementation(() => ({ on: jest.fn() })));
@@ -162,6 +163,35 @@ describe('CachePlugin on a Redis two instances share', () => {
       });
     } finally {
       await Promise.all([reader.dispose(), writer.dispose()]);
+    }
+  });
+});
+
+describe('CachePlugin with invalidation, when invalidating fails', () => {
+  it("serves none of the caller's entries until it invalidates them, and caches again then", async () => {
+    const server = await startServer({
+      plugins: [CachePlugin.init({ type: 'memory', invalidation: true })],
+      authProvidersVault: vault,
+    });
+    const renew = jest
+      .spyOn(CacheMemoryProvider.prototype, 'renewGenerations')
+      .mockRejectedValueOnce(new Error('store unavailable'))
+      .mockRejectedValueOnce(new Error('store unavailable'))
+      .mockRejectedValueOnce(new Error('store unavailable'));
+    try {
+      await profileExecution(server);
+      await server.callTool('change_crm', { change: 'revoke-all' }, caller('alice'));
+      const whileFailing = await profileExecution(server);
+      const afterRenewal = await profileExecution(server);
+
+      expect({ whileFailing, afterRenewal, again: await profileExecution(server) }).toEqual({
+        whileFailing: { execution: 2 },
+        afterRenewal: { execution: 3 },
+        again: { execution: 3 },
+      });
+    } finally {
+      renew.mockRestore();
+      await server.dispose();
     }
   });
 });

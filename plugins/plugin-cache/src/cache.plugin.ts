@@ -25,7 +25,7 @@ import {
 import { sha256Hex, type RedisClientInput } from '@frontmcp/utils';
 
 import { CacheAccessor, generationKeysOfTargets, INVALIDATION_OFF_MESSAGE } from './cache.accessor';
-import { invalidateOnCredentialChange } from './cache.credential-changes';
+import { CredentialChangeInvalidation } from './cache.credential-changes';
 import { CachePluginConfigurationError } from './cache.errors';
 import {
   appOfTool,
@@ -189,22 +189,23 @@ function listenToCredentialChanges(
   contextStorage: FrontMcpContextStorage,
   scope: ScopeEntry,
   logger: FrontMcpLogger,
-): void {
-  if (!hasCredentialVault(scope)) return;
+): CredentialChangeInvalidation | undefined {
+  if (!hasCredentialVault(scope)) return undefined;
   if (options.invalidation) {
-    scope.providers.get<CredentialChanges>(CREDENTIAL_CHANGES).on(
-      invalidateOnCredentialChange(
-        store,
-        () => contextStorage.getStore(),
-        () => generationTtlOf(options, scope),
-      ),
+    const invalidation = new CredentialChangeInvalidation(
+      store,
+      () => contextStorage.getStore(),
+      () => generationTtlOf(options, scope),
+      logger,
     );
-    return;
+    scope.providers.get<CredentialChanges>(CREDENTIAL_CHANGES).on(invalidation.onChange);
+    return invalidation;
   }
   logger.info(
     'CachePlugin keeps cached results when an authProviders credential is set, rotated or revoked, since its ' +
       "invalidation is off: set CachePlugin.init({ invalidation: true }) to drop the caller's entries then.",
   );
+  return undefined;
 }
 
 /**
@@ -482,6 +483,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       return;
     }
 
+    if (!(await this.credentialChangesAllow(toolContext))) return;
     const cacheStore = this.get(CacheStoreToken);
     const callKey = await this.resolveKey(cacheStore, tool, toolContext, callSurfaceOf(flowCtx), cache);
     // A lookup that resolved no key stores nothing either: its write must not resolve a newer one
@@ -544,6 +546,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       return;
     }
 
+    if (!(await this.credentialChangesAllow(toolContext))) return;
     // The key the call read under, so an invalidation that came while the tool ran leaves what it computed unread
     const cacheStore = this.get(CacheStoreToken);
     const readKey = this.readKeys.get(toolContext);
@@ -635,6 +638,13 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
    * (CodeCall's search and describe) returns depends on it. So are the generations of its
    * tool, call, caller and tags once one was invalidated: renewing one gives the call a new key.
    */
+  /** Whether the caller's entries may be read and stored: no credential change of theirs waits for an invalidation. */
+  private async credentialChangesAllow(toolContext: unknown): Promise<boolean> {
+    const invalidation = this.get(CacheCredentialChangesToken);
+    if (!(invalidation instanceof CredentialChangeInvalidation)) return true;
+    return invalidation.allows(callerIdentityOf(callerSourceOf(toolContext)));
+  }
+
   private async resolveKey(
     cacheStore: CacheStoreInterface,
     tool: { name: string; fullName: string },
