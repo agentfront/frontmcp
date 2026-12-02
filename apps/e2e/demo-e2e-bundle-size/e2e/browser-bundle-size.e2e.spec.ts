@@ -62,11 +62,11 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +272 and +272: a fetched Response without the encoding headers fetch decoded, and a failed cancel handled. Then
   // +298 and +297: zstd counted as decoded only where the runtime's fetch() decodes it
   // Then -123 and -160: auth's schemas from @frontmcp/auth/schemas, and createDirect parsing only the options given (#948)
-  // Then +251 and +251: the skills extension declared only where skill:// resources are served, with directoryRead, and
-  // the call that publishes a runtime skill under a name the Agent Skills rules allow (#1642); the rest of the SEP-2640
-  // code loads on first use
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_370_423 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_377_614 },
+  // Then +269 and +269: the skills extension declared only where skill:// resources are served, with directoryRead, and
+  // the call that publishes a runtime skill under a name the Agent Skills rules allow, removing a superseded skill at
+  // its path (#1642); the rest of the SEP-2640 code loads on first use
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_370_441 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_377_632 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
