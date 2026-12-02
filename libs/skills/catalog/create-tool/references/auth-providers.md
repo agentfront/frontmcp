@@ -54,7 +54,9 @@ export default class Server {}
   `authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory.
 - `origins: ['https://api.example.com', 'https://*.example.com']` on a provider limits where
   `this.fetch(url, { credentials: { provider } })` sends its credential: any other origin, or a loopback, private or
-  link-local address not listed exactly, is refused with `CredentialOriginNotAllowedError`. A provider without
+  link-local address not listed exactly, is refused with `CredentialOriginNotAllowedError`. On Node.js a host a
+  wildcard entry names is resolved first: one resolving to such an address is refused too, and a request with a string
+  body or none connects only to the addresses checked. A provider without
   `origins` sends it anywhere, and startup warns once per such provider; 2.0 requires `origins` (BC2-010).
 - A `session` credential of an anonymous caller without a verified session isn't kept, since no later request can
   belong to that session.

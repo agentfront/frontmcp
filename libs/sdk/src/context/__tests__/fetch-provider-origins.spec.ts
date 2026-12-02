@@ -11,6 +11,32 @@ import { App, LogLevel, LogTransport, LogTransportInterface, Tool, ToolContext, 
 import { type DirectMcpServer } from '../../direct/direct.types';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 
+const sent: Array<{ url: string; authorization: string | null; connectedTo?: string[] }> = [];
+
+/** Where each host under the wildcard origin resolves to. */
+const dnsAnswers: Record<string, string> = {
+  'eu.files.crm.example': '203.0.113.10',
+  'metadata.files.crm.example': '169.254.169.254',
+  'intranet.files.crm.example': '10.0.0.8',
+};
+
+jest.mock('@frontmcp/utils', () => {
+  const actual = jest.requireActual('@frontmcp/utils');
+  return {
+    ...actual,
+    pinnedFetch:
+      (addresses: Array<{ address: string }>) =>
+      async (input: string | URL, init: { headers?: HeadersInit } = {}) => {
+        sent.push({
+          url: String(input),
+          authorization: new Headers(init.headers).get('authorization'),
+          connectedTo: addresses.map(({ address }) => address),
+        });
+        return new Response('{}');
+      },
+  };
+});
+
 @Tool({ name: 'call', inputSchema: { url: z.string(), provider: z.string() } })
 class CallTool extends ToolContext {
   async execute({ url, provider }: { url: string; provider: string }) {
@@ -44,7 +70,6 @@ const bearerProvider = (name: string, origins?: string[]): CredentialProviderCon
 });
 
 const originalFetch = globalThis.fetch;
-const sent: Array<{ url: string; authorization: string | null }> = [];
 let server: DirectMcpServer;
 
 function startServer(providers: CredentialProviderConfig[]): Promise<DirectMcpServer> {
@@ -61,6 +86,12 @@ async function call(url: string, provider = 'crm'): Promise<unknown> {
 }
 
 beforeAll(async () => {
+  const dns = jest.requireActual<typeof import('node:dns')>('node:dns');
+  jest.spyOn(dns.promises, 'lookup').mockImplementation((async (hostname: string) => {
+    const address = dnsAnswers[hostname];
+    if (!address) throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: 'ENOTFOUND' });
+    return [{ address, family: 4 }];
+  }) as unknown as typeof dns.promises.lookup);
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     sent.push({ url: String(input), authorization: new Headers(init?.headers).get('authorization') });
     return new Response('{}');
@@ -87,8 +118,15 @@ describe('a provider with origins', () => {
 
     expect(sent).toEqual([
       { url: 'https://api.crm.example/contacts', authorization: 'Bearer crm-token' },
-      { url: 'https://eu.files.crm.example/f/1', authorization: 'Bearer crm-token' },
+      { url: 'https://eu.files.crm.example/f/1', authorization: 'Bearer crm-token', connectedTo: ['203.0.113.10'] },
     ]);
+  });
+
+  it('refuses a host a wildcard names when it resolves to a private or link-local address, or does not resolve', async () => {
+    expect(await call('https://metadata.files.crm.example/latest')).toContain('resolves to a loopback, private');
+    expect(await call('https://intranet.files.crm.example/')).toContain('resolves to a loopback, private');
+    expect(await call('https://gone.files.crm.example/')).toContain('could not be resolved');
+    expect(sent).toEqual([]);
   });
 
   it('refuses any other origin, and sends nothing', async () => {

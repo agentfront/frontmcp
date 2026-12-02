@@ -2,13 +2,19 @@
  * Where an `authProviders` credential may go: the `origins` its provider lists. Loaded only for a provider that lists
  * them.
  */
+import type { LookupAddress } from 'node:dns';
+
+import { isEdgeRuntime, pinnedFetch } from '@frontmcp/utils';
+
+import { fetchHasOwnDispatcher } from '../cimd/cimd.validator';
+import type { CredentialSend } from './fetch-credential-middleware';
 
 /** Thrown when a provider's `origins` do not list the origin a request with its credential goes to. */
 export class CredentialOriginNotAllowedError extends Error {
-  constructor(providerName: string, origin: string) {
+  constructor(providerName: string, origin: string, reason?: string) {
     super(
       `fetch(): the credential of auth provider "${providerName}" is not sent to ${origin}: ` +
-        `add it to the provider's origins to allow it`,
+        (reason ?? `add it to the provider's origins to allow it`),
     );
     this.name = 'CredentialOriginNotAllowedError';
   }
@@ -66,4 +72,67 @@ function originOrUrl(url: string): string {
   } catch {
     return 'an invalid URL';
   }
+}
+
+/**
+ * Check where a provider's credential goes, before it is attached. A host its `origins` allow through a wildcard entry is
+ * resolved, and refused when it resolves to a loopback, private or link-local address (allowed only when an entry names
+ * its exact origin). Answers the fetch that connects only to the addresses checked, when the runtime has one.
+ */
+export async function checkCredentialDestination(
+  providerName: string,
+  url: string,
+  origins: readonly string[],
+): Promise<CredentialSend | undefined> {
+  assertCredentialOrigin(providerName, url, origins);
+  const target = new URL(url);
+  if (origins.includes(target.origin)) return undefined;
+  const addresses = await resolve(target.hostname);
+  if (addresses === undefined) return undefined;
+  if (addresses === 'unresolved' || addresses.length === 0) {
+    throw new CredentialOriginNotAllowedError(providerName, target.origin, 'its host could not be resolved');
+  }
+  if (addresses.some(({ address }) => isLocalHost(address))) {
+    throw new CredentialOriginNotAllowedError(
+      providerName,
+      target.origin,
+      'its host resolves to a loopback, private or link-local address; list the exact origin to allow it',
+    );
+  }
+  return sendTo(addresses);
+}
+
+/** The host's addresses; undefined where the runtime cannot resolve names (a Worker, a browser). */
+async function resolve(hostname: string): Promise<LookupAddress[] | 'unresolved' | undefined> {
+  let dns: typeof import('node:dns');
+  try {
+    dns = require('node:dns') as typeof import('node:dns');
+  } catch {
+    return undefined;
+  }
+  try {
+    return await dns.promises.lookup(hostname.replace(/^\[|\]$/g, ''), { all: true, verbatim: true });
+  } catch {
+    return 'unresolved';
+  }
+}
+
+/**
+ * A fetch that connects only to `addresses`, for a request with a string body or none. Other requests, and runtimes
+ * where fetch goes through a dispatcher of its own (a proxy), are sent by fetch after the check alone.
+ */
+function sendTo(addresses: readonly LookupAddress[]): CredentialSend | undefined {
+  if (isEdgeRuntime() || fetchHasOwnDispatcher()) return undefined;
+  const pinned = pinnedFetch(addresses);
+  return async (input, init) => {
+    const { body, ...rest } = init;
+    if (input instanceof Request || (body !== undefined && body !== null && typeof body !== 'string')) {
+      return fetch(input, init);
+    }
+    const response = await pinned(input, { ...rest, ...(typeof body === 'string' && { body }) });
+    if (init.redirect === 'error' && response.status >= 300 && response.status < 400) {
+      throw new TypeError(`fetch failed: ${String(input)} redirected`);
+    }
+    return response;
+  };
 }

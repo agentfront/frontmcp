@@ -361,3 +361,54 @@ describe('providerHeadersCredentials with origins', () => {
     expect(resolveHeaders).not.toHaveBeenCalled();
   });
 });
+
+describe('providerHeadersCredentials with a wildcard origin', () => {
+  const dns = jest.requireActual<typeof import('node:dns')>('node:dns');
+  const origins = ['https://api.example.com', 'https://*.files.example.com'];
+  let lookup: jest.SpyInstance;
+
+  beforeEach(() => {
+    lookup = jest
+      .spyOn(dns.promises, 'lookup')
+      .mockImplementation((async (hostname: string) =>
+        hostname === 'metadata.files.example.com'
+          ? [{ address: '169.254.169.254', family: 4 }]
+          : [{ address: '203.0.113.10', family: 4 }]) as unknown as typeof dns.promises.lookup);
+  });
+
+  afterEach(() => lookup.mockRestore());
+
+  it('resolves no host an exact origin names, and sends with fetch', async () => {
+    const applier = providerHeadersCredentials(
+      async () => ({ Authorization: 'Bearer t' }),
+      () => origins,
+    );
+
+    const result = await applier.applyCredentials('https://api.example.com/v1', { credentials: { provider: 'crm' } });
+
+    expect({ send: result.send, lookups: lookup.mock.calls.length }).toEqual({ send: undefined, lookups: 0 });
+  });
+
+  it('refuses a host a wildcard names that resolves to a link-local address, before resolving its headers', async () => {
+    const resolveHeaders = jest.fn(async () => ({ Authorization: 'Bearer t' }));
+    const applier = providerHeadersCredentials(resolveHeaders, () => origins);
+
+    await expect(
+      applier.applyCredentials('https://metadata.files.example.com/latest', { credentials: { provider: 'crm' } }),
+    ).rejects.toThrow(/resolves to a loopback, private or link-local address/);
+    expect(resolveHeaders).not.toHaveBeenCalled();
+  });
+
+  it('answers a fetch that connects to the address it checked for a host a wildcard names', async () => {
+    const applier = providerHeadersCredentials(
+      async () => ({ Authorization: 'Bearer t' }),
+      () => origins,
+    );
+
+    const result = await applier.applyCredentials('https://eu.files.example.com/f', {
+      credentials: { provider: 'crm' },
+    });
+
+    expect(typeof result.send).toBe('function');
+  });
+});

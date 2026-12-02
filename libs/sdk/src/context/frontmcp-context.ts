@@ -815,6 +815,7 @@ export class FrontMcpContext {
 
     // Apply credential middleware if provider-based credentials requested
     let providerCredentialsUsed = false;
+    let send: (input: RequestInfo | URL, init: RequestInit) => Promise<Response> = fetch;
     if (init) {
       const creds = (init as FrontMcpFetchInit).credentials;
       if (isFrontMcpCredentials(creds)) {
@@ -825,6 +826,7 @@ export class FrontMcpContext {
             init as FrontMcpFetchInit,
           );
           effectiveInit = result.init;
+          if (result.send) send = result.send;
           // Preserve Request method/body when URL changes (e.g., queryApplier)
           if (result.url) {
             if (input instanceof Request) {
@@ -900,7 +902,7 @@ export class FrontMcpContext {
     const requestedRedirect = effectiveInit.redirect ?? inputRequest?.redirect;
 
     try {
-      return await fetch(effectiveInput, {
+      return await send(effectiveInput, {
         ...effectiveInit,
         headers,
         signal,

@@ -23,6 +23,7 @@ export type {
   TokenAccessor,
   CredentialApplier,
   CredentialApplyResult,
+  CredentialSend,
   FrontMcpCredentials,
   FrontMcpFetchInit,
 } from './fetch-credential-middleware';

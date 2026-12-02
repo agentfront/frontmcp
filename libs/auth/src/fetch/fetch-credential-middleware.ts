@@ -32,7 +32,12 @@ export interface CredentialApplyResult {
   init: RequestInit;
   /** Modified URL (when credentials are injected as query params) */
   url?: string;
+  /** The fetch to send the request with, when it must connect only to the addresses its destination was checked at. */
+  send?: CredentialSend;
 }
+
+/** A fetch for a request whose destination was checked. */
+export type CredentialSend = (input: RequestInfo | URL, init: RequestInit) => Promise<Response>;
 
 export interface CredentialApplier {
   /**
@@ -154,12 +159,14 @@ export function providerHeadersCredentials(
         return { init: typeof credentials === 'string' ? (init as RequestInit) : cleanInit };
       }
       const origins = originsOf?.(credentials.provider);
-      if (origins) (await import('./credential-origins.js')).assertCredentialOrigin(credentials.provider, url, origins);
+      const send = origins
+        ? await (await import('./credential-origins.js')).checkCredentialDestination(credentials.provider, url, origins)
+        : undefined;
       const headers = new Headers(cleanInit.headers);
       for (const [name, value] of Object.entries(await resolveHeaders(credentials.provider))) {
         headers.set(name, value);
       }
-      return { init: { ...cleanInit, headers } };
+      return { init: { ...cleanInit, headers }, ...(send && { send }) };
     },
   };
 }
