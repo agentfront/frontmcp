@@ -29,6 +29,8 @@ export type {
   CredentialChangeType,
   CredentialChangeEvent,
   CredentialChangeListener,
+  CredentialSource,
+  CredentialSourceRequest,
 } from './auth-providers.types';
 
 // Schemas

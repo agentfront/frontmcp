@@ -279,6 +279,30 @@ with a signed-in user (`transparent` and `remote` included):
   The link names the URL the request reached, or `FRONTMCP_PUBLIC_URL`: set it in production.
 - `connect` on a `global` or `session` provider stops the server from starting.
 
+## Credentials kept outside the vault
+
+`authProvidersVault.source` reads credentials from a connection platform (such as Nango) or a secret manager (such as
+HashiCorp Vault or OpenBao) through an object you write; FrontMCP ships no vendor SDK:
+
+```typescript
+import type { CredentialSource } from '@frontmcp/auth';
+
+const nangoSource: CredentialSource = {
+  // { provider, scope, user?: { sub, issuer?, tenantId? }, sessionId }
+  get: async ({ provider, user }) => (user ? await connectionTokenOf(provider, user.sub) : null),
+  delete: async ({ provider, user }) => {
+    if (user) await deleteConnection(provider, user.sub); // optional
+  },
+};
+
+@FrontMcp({ authProvidersVault: { providers: [crm], source: nangoSource } })
+```
+
+- `get()` is asked when the vault has no credential, before the provider's factory; what it returns is kept as a
+  factory's credential is.
+- The optional `set`, `delete` and `deleteUser` get the caller's `set()`/`rotate()`, `revoke()`/`revokeAll()` and the
+  vault's `deleteUser()`, before the vault does. Without them only the vault changes.
+
 ## Credential vault
 
 For session-specific secrets the user types in (vs credentials the server acquires), use the session credential

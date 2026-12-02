@@ -9,6 +9,7 @@ import {
   AUTH_PROVIDERS_ACCESSOR,
   AUTH_PROVIDERS_REGISTRY,
   AUTH_PROVIDERS_VAULT,
+  AuthInvalidInputError,
   AuthProvidersAccessorImpl,
   AuthProvidersRegistry,
   AuthProvidersVault,
@@ -103,6 +104,7 @@ export function createAuthProvidersProviders(
         pepper: store.pepper,
         logger,
         onChange: (event) => changes?.emit(event),
+        source: options.source,
       }),
     inject: () => [FrontMcpLogger, CREDENTIAL_CHANGES] as const,
   });
@@ -161,7 +163,16 @@ export function createAuthProvidersProviders(
         ...(principal && { user: principal }),
         ...(ctx.verifiedSessionId !== undefined && { sessionId: ctx.verifiedSessionId }),
       };
-      return new AuthProvidersAccessorImpl(registry, vault, cache, loader, factoryContext, logger, caller);
+      return new AuthProvidersAccessorImpl(
+        registry,
+        vault,
+        cache,
+        loader,
+        factoryContext,
+        logger,
+        caller,
+        options.source,
+      );
     },
     inject: () =>
       [
@@ -235,6 +246,9 @@ export async function registerAuthProvidersVault(
   logger: FrontMcpLogger,
 ): Promise<(() => Promise<void>) | undefined> {
   if (!isAuthProvidersEnabled(options)) return undefined;
+  if (options.source !== undefined && typeof options.source?.get !== 'function') {
+    throw new AuthInvalidInputError('authProvidersVault.source must implement CredentialSource: get(request) at least');
+  }
   const { storage, pepper, close } = await vaultStoreOf(options, tokenStorage, logger);
   try {
     await providers.addDynamicProviders(createAuthProvidersProviders(options, { storage, pepper }));

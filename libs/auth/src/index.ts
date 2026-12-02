@@ -634,6 +634,8 @@ export {
   type CredentialChangeType,
   type CredentialChangeEvent,
   type CredentialChangeListener,
+  type CredentialSource,
+  type CredentialSourceRequest,
   type CacheStats,
   // Schemas
   credentialScopeSchema,

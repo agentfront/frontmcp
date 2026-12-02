@@ -17,6 +17,8 @@ import type {
   CredentialChangeCaller,
   CredentialFactoryContext,
   CredentialScope,
+  CredentialSource,
+  CredentialSourceRequest,
   GetCredentialOptions,
   ResolvedCredential,
 } from './auth-providers.types';
@@ -38,6 +40,8 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     private readonly logger?: AuthLogger,
     /** Whose credentials `set()`, `rotate()`, `revoke()` and `revokeAll()` report changing. */
     private readonly caller: CredentialChangeCaller = {},
+    /** Where credentials live outside the vault, asked before the factory. */
+    private readonly source?: CredentialSource,
   ) {}
 
   async get<T extends Credential = Credential>(
@@ -70,9 +74,10 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
       }
     }
 
-    // 4. Load via factory
+    // 4. Ask the credential source, then load via factory
     const mark = await this.changeMarkOf(config);
-    const loaded = await this.loader.load(config, this.context);
+    const loaded =
+      (await this.loadFromSource<T>(providerName, config)) ?? (await this.loader.load(config, this.context));
     if (!loaded) {
       return null;
     }
@@ -207,11 +212,18 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
 
   async revoke(providerName: string): Promise<void> {
     const config = this.changeableProvider(providerName, 'revoke');
+    await this.source?.delete?.(this.sourceRequest(providerName, config.scope));
     this.cache.invalidate(providerName);
     await this.vault.revokeCredential(this.context.sessionId, providerName, config.scope, this.userId, this.caller);
   }
 
   async revokeAll(): Promise<string[]> {
+    for (const name of this.registry.getNames()) {
+      const scope = this.registry.get(name)?.scope;
+      if (scope === 'session' || (scope === 'user' && this.userId)) {
+        await this.source?.delete?.(this.sourceRequest(name, scope));
+      }
+    }
     this.cache.invalidateAll();
     return this.vault.revokeAllCredentials(this.context.sessionId, this.userId, this.caller);
   }
@@ -241,6 +253,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
         'it is not a credential of a known type',
       );
     }
+    await this.source?.set?.(this.sourceRequest(providerName, config.scope), credential);
     await this.vault.replaceCredential(this.context.sessionId, providerName, credential, config.scope, this.userId, {
       type,
       caller: this.caller,
@@ -316,6 +329,28 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     return this.vault
       .changeMark(this.context.sessionId, config.scope, this.userId)
       .catch(() => Symbol('unreadable change mark'));
+  }
+
+  /** The caller's credential from the credential source, or null when there is no source or it has none. */
+  private async loadFromSource<T extends Credential>(
+    providerName: string,
+    config: NormalizedProviderConfig<T>,
+  ): Promise<ResolvedCredential<T> | null> {
+    if (!this.source) return null;
+    const credential = (await this.source.get(this.sourceRequest(providerName, config.scope))) as T | null;
+    if (!credential) return null;
+    return {
+      credential,
+      providerId: providerName,
+      acquiredAt: Date.now(),
+      expiresAt: extractCredentialExpiry(credential),
+      isValid: true,
+      scope: config.scope,
+    };
+  }
+
+  private sourceRequest(provider: string, scope: CredentialScope): CredentialSourceRequest {
+    return { provider, scope, ...(this.caller.user && { user: this.caller.user }), sessionId: this.context.sessionId };
   }
 
   /**
