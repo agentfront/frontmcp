@@ -1333,14 +1333,15 @@ export default class SkillRegistry
    */
   getCapabilities(): Partial<ServerCapabilities> {
     if (!this.servesSkills() || this.scope.metadata?.skillsConfig?.mcpResources === false) return {};
+    const settings = { directoryRead: true };
     return {
       experimental: {
-        [SEP_2640_EXTENSION_ID]: { directoryRead: true },
+        [SEP_2640_EXTENSION_ID]: settings,
       },
       // `extensions` is forward-compat: ignored by clients that don't know
       // it, recognised by SEP-2640-aware clients once SEP-2133 lands.
       extensions: {
-        [SEP_2640_EXTENSION_ID]: { directoryRead: true },
+        [SEP_2640_EXTENSION_ID]: settings,
       },
     } as Partial<ServerCapabilities>;
   }
