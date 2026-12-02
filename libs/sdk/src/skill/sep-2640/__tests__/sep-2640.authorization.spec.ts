@@ -26,12 +26,12 @@ class FlagsPlugin {
     const { skills } = flowCtx.state;
     flowCtx.state.set(
       'skills',
-      (skills ?? []).filter((skill) => skill.metadata.name !== 'flagged-skill'),
+      (skills ?? []).filter((skill) => !['flagged-skill', 'Flagged bundle'].includes(skill.metadata.name)),
     );
   }
 }
 
-@Skill({ name: 'ops-runbook', description: 'Runbook', instructions: 'Break glass.', authorities: ADMIN })
+@Skill({ id: 'ops-id', name: 'ops-runbook', description: 'Runbook', instructions: 'Break glass.', authorities: ADMIN })
 class OpsRunbookSkill {}
 
 @Skill({ name: 'flagged-skill', description: 'Behind a flag', instructions: 'Flagged steps.' })
@@ -51,6 +51,7 @@ async function config() {
   await writeFile(joinPath(references, 'keys.md'), '# Keys');
 
   @Skill({
+    id: 'secret-id',
     name: 'secret-ops',
     description: 'Hidden admin skill',
     instructions: 'Rotate the keys.',
@@ -121,6 +122,14 @@ describe('SEP-2640 surfaces gate skills as the listing does', () => {
 
   beforeAll(async () => {
     server = await createTestFetchServer(await config());
+    // A runtime skill whose name breaks the Agent Skills rules, published as skill://flagged-bundle/SKILL.md
+    await (server.instance.getScopes()[0] as Scope).skills.registerSkillContent({
+      id: 'flagged_bundle',
+      name: 'Flagged bundle',
+      description: 'Bundle behind a flag',
+      instructions: 'Bundle steps.',
+      tools: [],
+    });
     viewer = await session(['viewer']);
     admin = await session(['admin']);
   });
@@ -202,6 +211,41 @@ describe('SEP-2640 surfaces gate skills as the listing does', () => {
         expect.arrayContaining([expect.objectContaining({ uri: expect.any(String) })]),
       );
     }
+  });
+
+  describe('deprecated alias URIs', () => {
+    it("answer an authority-gated skill's id-form alias as its own URI does", async () => {
+      const alias = await viewer.request('resources/read', { uri: 'skill://ops-id/SKILL.md' });
+      const own = await viewer.request('resources/read', { uri: 'skill://ops-runbook/SKILL.md' });
+
+      expect(alias.error?.code).toBe(-32003);
+      expect(alias.error?.code).toBe(own.error?.code);
+      expect((await admin.request('resources/read', { uri: 'skill://ops-id/SKILL.md' })).error).toBeUndefined();
+    });
+
+    it("read a hidden skill's alias as not found for a caller it is not for", async () => {
+      const alias = await viewer.request('resources/read', { uri: 'skill://secret-id/SKILL.md' });
+      const missing = await viewer.request('resources/read', { uri: 'skill://no-such-skill/SKILL.md' });
+
+      expect(withoutUri(alias, 'skill://secret-id/SKILL.md')).toEqual(
+        withoutUri(missing, 'skill://no-such-skill/SKILL.md'),
+      );
+      expect((await admin.request('resources/read', { uri: 'skill://secret-id/SKILL.md' })).error).toBeUndefined();
+    });
+
+    it.each([
+      'skill://Flagged%20bundle/SKILL.md',
+      'skill://flagged_bundle/SKILL.md',
+      'skill://flagged-bundle/SKILL.md',
+    ])('read %s of a runtime skill skills:filter drops as not found', async (uri) => {
+      expect((await admin.request('resources/read', { uri })).error?.code).toBe(-32002);
+    });
+
+    it('are refused by skills/get, as an unknown URI is', async () => {
+      for (const uri of ['skill://ops-id/SKILL.md', 'skill://secret-id/SKILL.md']) {
+        expect((await admin.request('skills/get', { uri })).error?.code).toBe(-32602);
+      }
+    });
   });
 
   it('keeps the codes reads of listed skills answer today', async () => {
