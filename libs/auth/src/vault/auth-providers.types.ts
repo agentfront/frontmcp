@@ -6,8 +6,11 @@
  */
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
+import type { StorageAdapter, UpstashAdapterOptions, VercelKvAdapterOptions } from '@frontmcp/utils';
 
+import type { TokenStorageSqliteConfig } from '../options/interfaces';
 import type { AuthorizationVault, Credential } from '../session';
+import type { RedisConfig } from '../session/transport-session.types';
 
 // ============================================
 // Credential Scope
@@ -279,11 +282,34 @@ export interface VaultStorageKey {
 // ============================================
 
 /**
+ * Where `authProvidersVault` keeps credentials, in any auth mode:
+ *
+ * - `'memory'` — this process only.
+ * - `{ redis }`, `{ vercelKv }`, `{ upstash }`, `{ sqlite }` — shared by every instance on that store, and kept across
+ *   restarts.
+ * - `{ adapter }` — a `StorageAdapter` you built, such as `@frontmcp/edge`'s Durable Object store. You connect and
+ *   close it; the server connects it if needed and never closes it.
+ */
+export type AuthProvidersVaultStorage =
+  | 'memory'
+  | { redis: RedisConfig }
+  | { vercelKv: VercelKvAdapterOptions }
+  | { upstash: UpstashAdapterOptions }
+  | { sqlite: TokenStorageSqliteConfig }
+  | { adapter: StorageAdapter };
+
+/**
  * Configuration options for AuthProviders vault
  */
 export interface AuthProvidersVaultOptions {
   /** Enable AuthProvidersVault (default: true if any providers registered) */
   enabled?: boolean;
+
+  /**
+   * Where credentials are kept, whatever the auth mode. When set, it is used in place of `auth.tokenStorage`, and
+   * `useSharedStorage` is not read. Unset: `auth.tokenStorage` when it is Redis or SQLite, else memory.
+   */
+  storage?: AuthProvidersVaultStorage;
 
   /** Keep credentials, encrypted, in a Redis or SQLite `auth.tokenStorage` (default: true) */
   useSharedStorage?: boolean;
@@ -304,6 +330,8 @@ export interface AuthProvidersVaultOptions {
 export const authProvidersVaultOptionsSchema = z
   .object({
     enabled: z.boolean().optional(),
+    // Checked in full when the vault connects it, so a server without authProvidersVault never loads that check
+    storage: z.custom<AuthProvidersVaultStorage>().optional(),
     useSharedStorage: z.boolean().optional().default(true),
     namespace: z.string().optional().default('authproviders:'),
     defaultCacheTtl: z.number().nonnegative().optional().default(3600000),

@@ -12,6 +12,7 @@ import {
   AuthProvidersAccessorImpl,
   AuthProvidersRegistry,
   AuthProvidersVault,
+  connectAuthProvidersVaultStorage,
   CredentialCache,
   InMemoryAuthorizationVault,
   isAnonymousSubject,
@@ -190,11 +191,11 @@ export function isAuthProvidersEnabled(options?: AuthProvidersVaultOptions): opt
 /**
  * Register the providers behind `this.authProviders` in a scope, when `@FrontMcp({ authProvidersVault })` enables them.
  *
- * Credentials go to the store of a Redis or SQLite `auth.tokenStorage` unless `useSharedStorage` is false, else to an
- * in-memory store of the scope.
+ * Credentials go to `authProvidersVault.storage` when it is set. Otherwise, to the store of a Redis or SQLite
+ * `auth.tokenStorage` unless `useSharedStorage` is false, else to an in-memory store of the scope.
  *
  * @param tokenStorage - The connected store of the scope's `auth.tokenStorage`, when it is Redis or SQLite
- * @returns Closes the in-memory store, or undefined when the vault uses `tokenStorage` or nothing was registered
+ * @returns Closes the store the vault opened, or undefined when it uses a store the server or you close
  */
 export async function registerAuthProvidersVault(
   providers: ProviderRegistry,
@@ -204,19 +205,45 @@ export async function registerAuthProvidersVault(
 ): Promise<(() => Promise<void>) | undefined> {
   if (!isAuthProvidersEnabled(options)) return undefined;
 
+  if (options.storage !== undefined) {
+    const { storage, ownedByServer } = await connectAuthProvidersVaultStorage(options.storage);
+    const pepper = options.storage === 'memory' ? undefined : sharedStorePepper('authProvidersVault.storage', logger);
+    return registerOn(providers, options, { storage, pepper }, ownedByServer ? () => storage.disconnect() : undefined);
+  }
+
   if (tokenStorage && options.useSharedStorage !== false) {
-    const pepper = getEnv('VAULT_SECRET') || getEnv('JWT_SECRET');
-    if (!pepper) {
-      logger.warn(
-        'authProvidersVault keeps credentials in auth.tokenStorage, but neither VAULT_SECRET nor JWT_SECRET is set: ' +
-          'they are encrypted with a random key of this process, so other instances and a restart do not find them.',
-      );
-    }
-    await providers.addDynamicProviders(createAuthProvidersProviders(options, { storage: tokenStorage, pepper }));
-    return undefined;
+    const pepper = sharedStorePepper('auth.tokenStorage', logger);
+    return registerOn(providers, options, { storage: tokenStorage, pepper }, undefined);
   }
 
   const storage = await createStorage({ type: 'memory' });
-  await providers.addDynamicProviders(createAuthProvidersProviders(options, { storage }));
-  return () => storage.disconnect();
+  return registerOn(providers, options, { storage }, () => storage.disconnect());
+}
+
+/** Register the providers on a store; a store the vault opened is closed when that fails. */
+async function registerOn(
+  providers: ProviderRegistry,
+  options: AuthProvidersVaultOptions,
+  store: AuthProvidersVaultStore,
+  close: (() => Promise<void>) | undefined,
+): Promise<(() => Promise<void>) | undefined> {
+  try {
+    await providers.addDynamicProviders(createAuthProvidersProviders(options, store));
+  } catch (error) {
+    await close?.();
+    throw error;
+  }
+  return close;
+}
+
+/** The secret credentials in a shared store are encrypted with: `VAULT_SECRET`, else `JWT_SECRET`; warns without one. */
+function sharedStorePepper(store: string, logger: FrontMcpLogger): string | undefined {
+  const pepper = getEnv('VAULT_SECRET') || getEnv('JWT_SECRET');
+  if (!pepper) {
+    logger.warn(
+      `authProvidersVault keeps credentials in ${store}, but neither VAULT_SECRET nor JWT_SECRET is set: ` +
+        'they are encrypted with a random key of this process, so other instances and a restart do not find them.',
+    );
+  }
+  return pepper;
 }

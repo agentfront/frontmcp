@@ -19,6 +19,7 @@ export type {
   CredentialCacheEntry,
   VaultStorageKey,
   AuthProvidersVaultOptions,
+  AuthProvidersVaultStorage,
   CredentialEventType,
   CredentialEvent,
 } from './auth-providers.types';
@@ -32,6 +33,13 @@ export {
   authProviderMappingSchema,
   authProvidersVaultOptionsSchema,
 } from './auth-providers.types';
+
+// Storage
+export {
+  authProvidersVaultStorageSchema,
+  connectAuthProvidersVaultStorage,
+  type ConnectedVaultStorage,
+} from './auth-providers.storage';
 
 // Helpers
 export { extractCredentialExpiry } from './credential-helpers';
