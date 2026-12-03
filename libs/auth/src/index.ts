@@ -679,6 +679,7 @@ export {
   UNIDENTIFIED_SESSION_PREFIX,
   credentialUserOwner,
   type AuthProvidersVaultStorageOptions,
+  type CredentialVaultLock,
   // Credential Loaders
   EagerCredentialLoader,
   type EagerLoadResult,

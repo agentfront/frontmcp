@@ -35,6 +35,7 @@ export const UNIDENTIFIED_SESSION_PREFIX = 'unidentified:';
 const DEFAULT_CREDENTIAL_TTL_MS = 3_600_000;
 /** How long the mark of a lifecycle change is kept: longer than any credential load runs. */
 const CHANGE_MARK_TTL_SECONDS = 3_600;
+const DEFAULT_LOCK_TTL_MS = 15_000;
 const UNDECRYPTABLE_WARNING =
   'authProvidersVault found a stored credential none of its keys decrypts, so it reads as missing and its user ' +
   'connects again. The vault secret has probably changed: list the old secret in VAULT_SECRET_PREVIOUS, or in ' +
@@ -59,6 +60,16 @@ export interface AuthProvidersVaultStorageOptions {
   onChange?: CredentialChangeListener;
   /** Told by `deleteUser()` to delete the user's credentials too */
   source?: CredentialSource;
+  /**
+   * How long one refresh of a caller's credential holds its lock at most, in ms (default: 15000): a refresh that
+   * stopped never makes the others wait longer
+   */
+  lockTtl?: number;
+}
+
+/** A lock the vault holds on every instance that shares the store, until released or for `lockTtl` */
+export interface CredentialVaultLock {
+  release(): Promise<void>;
 }
 
 /** A credential as stored, encrypted with the key it was written under, so a record copied to another key isn't read */
@@ -81,6 +92,13 @@ export function credentialUserOwner({ sub, issuer, tenantId, principalIssuer }: 
   return principalIssuer ? qualifiedUser(sub, issuerSubjectKey(principalIssuer, sub)) : sub;
 }
 
+/** The credential of a record, when it is valid and not expired; else null. */
+function liveCredentialOf(appCredential: AppCredential): Credential | null {
+  if (!appCredential.isValid) return null;
+  if (appCredential.expiresAt && Date.now() >= appCredential.expiresAt) return null;
+  return appCredential.credential;
+}
+
 function uniqueProviders(entries: Array<{ provider: string }>): string[] {
   return [...new Set(entries.map(({ provider }) => provider))];
 }
@@ -101,6 +119,9 @@ export class AuthProvidersVault {
   private readonly onChange?: CredentialChangeListener;
   private readonly source?: CredentialSource;
   private undecryptable = 0;
+  /** How long a lock is held at most, in ms */
+  readonly lockTtl: number;
+  private reportedNoLock = false;
 
   constructor(storage: StorageAdapter | NamespacedStorage, options: AuthProvidersVaultStorageOptions = {}) {
     this.storage = storage;
@@ -110,6 +131,7 @@ export class AuthProvidersVault {
     this.logger = options.logger;
     this.onChange = options.onChange;
     this.source = options.source;
+    this.lockTtl = positiveOr(options.lockTtl, DEFAULT_LOCK_TTL_MS);
   }
 
   /**
@@ -144,6 +166,53 @@ export class AuthProvidersVault {
       this.logger?.warn(`Failed to store credential "${providerId}":`, error);
       throw error;
     }
+  }
+
+  /**
+   * Store a refreshed credential only while the vault still keeps the one it was refreshed from, as `keptStill` tells
+   * of the live credential kept now (null for none). On a store with compare-and-set (`setIfEquals` and
+   * `expireIfEquals`, `set` with `ifNotExists` when nothing is kept, `deleteIfEquals` for a result already expired)
+   * the check and the write are one atomic step; on one without, the record is checked and then written, so a refresh
+   * that ends between them can still be replaced. A credential put into an empty slot is taken out again when
+   * `unchanged` says a lifecycle change (a revoke) landed meanwhile; until then, a read can still see it.
+   *
+   * @returns undefined when it was stored; else the live credential the vault keeps instead, or null
+   */
+  async storeRefreshedCredential<T extends Credential>(
+    sessionId: string,
+    providerId: string,
+    credential: T,
+    scope: CredentialScope,
+    userId: UserStoreOwner | undefined,
+    cacheTtl: number | undefined,
+    keptStill: (kept: Credential | null) => boolean,
+    unchanged: () => Promise<boolean> = async () => true,
+  ): Promise<Credential | null | undefined> {
+    if (scope === 'session' && sessionId.startsWith(UNIDENTIFIED_SESSION_PREFIX)) return undefined;
+    const key = this.credentialKey(sessionId, providerId, scope, userId);
+    const raw = await this.storage.get(key);
+    const opened = raw === null ? undefined : this.keyRing.open<StoredCredential>(raw);
+    const kept = opened?.value?.storageKey === key ? liveCredentialOf(opened.value.appCredential) : null;
+    if (!keptStill(kept)) return kept;
+
+    const appCredential = this.appCredentialOf(providerId, credential);
+    const lifetimeMs = positiveOr(cacheTtl, this.defaultCacheTtl);
+    const ttlMs = appCredential.expiresAt === undefined ? lifetimeMs : appCredential.expiresAt - Date.now();
+    const ttlSeconds = ttlMs > 0 ? Math.min(Math.ceil(ttlMs / 1000), MAX_TTL_SECONDS) : undefined;
+    const sealed = this.keyRing.seal({ storageKey: key, appCredential } satisfies StoredCredential);
+    const swapped = await this.swapIfKept(key, raw, ttlSeconds === undefined ? undefined : { sealed, ttlSeconds });
+    if (swapped === undefined) {
+      await this.write(key, appCredential, lifetimeMs);
+      return undefined;
+    }
+    if (swapped && raw === null && ttlSeconds !== undefined && !(await unchanged())) {
+      await this.storage.deleteIfEquals?.(key, sealed).catch(() => undefined);
+      this.logger?.debug(`Not storing the refreshed credential "${providerId}": it was revoked meanwhile`);
+      return null;
+    }
+    if (swapped) return undefined;
+    this.logger?.debug(`Not storing the refreshed credential "${providerId}": it was changed meanwhile`);
+    return this.getCredential(sessionId, providerId, scope, userId);
   }
 
   /**
@@ -221,6 +290,24 @@ export class AuthProvidersVault {
   async changeMark(sessionId: string, scope: CredentialScope, userId?: UserStoreOwner): Promise<string | null> {
     if (scope === 'global' || (scope === 'user' && !userId)) return null;
     return this.storage.get(this.changeMarkKey(this.buildVaultKey(sessionId, scope, userId)));
+  }
+
+  /**
+   * Take the lock on refreshing the caller's credential of a provider, until released or for `lockTtl`.
+   *
+   * @returns The lock; null while another refresh holds it; undefined when the store can't take it atomically, or the
+   *   caller's credential is not kept, so only this instance's refreshes are one at a time
+   */
+  async lockRefresh(
+    sessionId: string,
+    providerId: string,
+    scope: CredentialScope,
+    userId?: UserStoreOwner,
+  ): Promise<CredentialVaultLock | null | undefined> {
+    if ((scope === 'user' && !userId) || (scope === 'session' && sessionId.startsWith(UNIDENTIFIED_SESSION_PREFIX))) {
+      return undefined;
+    }
+    return this.takeLock(`${this.buildVaultKey(sessionId, scope, userId)}#refreshing:${providerId}`);
   }
 
   /**
@@ -403,6 +490,36 @@ export class AuthProvidersVault {
     }
   }
 
+  /** Set `key` only when absent, with a TTL, and read back whether this call holds it. */
+  private async takeLock(key: string): Promise<CredentialVaultLock | null | undefined> {
+    const storage = this.storage;
+    const holder = randomUUID();
+    const ttlSeconds = Math.max(1, Math.ceil(this.lockTtl / 1000));
+    try {
+      if (!storage.expireIfEquals) throw new StorageNotSupportedError('expireIfEquals', 'this storage adapter');
+      await storage.set(key, holder, { ttlSeconds, ifNotExists: true });
+      if (!(await storage.expireIfEquals(key, holder, ttlSeconds))) return null;
+    } catch (error) {
+      this.reportNoLock(error);
+      return undefined;
+    }
+    return {
+      release: async () => {
+        await storage.deleteIfEquals?.(key, holder).catch(() => undefined);
+      },
+    };
+  }
+
+  private reportNoLock(error: unknown): void {
+    const unsupported = error instanceof StorageNotSupportedError;
+    if (unsupported && this.reportedNoLock) return;
+    this.reportedNoLock ||= unsupported;
+    const reason = unsupported
+      ? 'cannot take a lock atomically'
+      : `could not take a lock (${error instanceof Error ? error.name : typeof error})`;
+    this.logger?.debug(`The credentials store ${reason}: credential refreshes run one at a time on this instance only`);
+  }
+
   private async markChange(vaultKey: string): Promise<void> {
     await this.storage.set(this.changeMarkKey(vaultKey), randomUUID(), { ttlSeconds: CHANGE_MARK_TTL_SECONDS });
   }
@@ -496,6 +613,36 @@ export class AuthProvidersVault {
       if (swapped && ttlSeconds > 0) await this.storage.expire(key, ttlSeconds);
     } catch {
       this.logger?.debug('A credential written under an earlier vault key was read, but not encrypted again');
+    }
+  }
+
+  /**
+   * Replace what the key holds with `next` (or, without one, delete it) only while it still holds `raw` (or nothing):
+   * whether it did, or undefined when the store can't tell atomically.
+   */
+  private async swapIfKept(
+    key: string,
+    raw: string | null,
+    next: { sealed: string; ttlSeconds: number } | undefined,
+  ): Promise<boolean | undefined> {
+    const storage = this.storage;
+    try {
+      if (!next) {
+        if (raw === null) return true;
+        return storage.deleteIfEquals ? await storage.deleteIfEquals(key, raw) : undefined;
+      }
+      const { sealed, ttlSeconds } = next;
+      if (raw === null) {
+        await storage.set(key, sealed, { ttlSeconds, ifNotExists: true });
+        return (await storage.get(key)) === sealed;
+      }
+      if (!storage.setIfEquals || !storage.expireIfEquals) return undefined;
+      if (!(await storage.setIfEquals(key, raw, sealed))) return false;
+      await storage.expireIfEquals(key, sealed, ttlSeconds);
+      return true;
+    } catch (error) {
+      if (error instanceof StorageNotSupportedError) return undefined;
+      throw error;
     }
   }
 

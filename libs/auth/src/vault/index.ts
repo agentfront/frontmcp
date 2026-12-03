@@ -77,6 +77,7 @@ export {
   UNIDENTIFIED_SESSION_PREFIX,
   credentialUserOwner,
   type AuthProvidersVaultStorageOptions,
+  type CredentialVaultLock,
 } from './auth-providers.vault';
 
 // Credential Loaders
