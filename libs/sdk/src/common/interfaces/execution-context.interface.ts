@@ -7,6 +7,7 @@ import {
   providerHeadersCredentials,
   type AuthProvidersAccessor,
   type AuthProvidersLifecycleAccessor,
+  type CredentialOriginsSource,
   type FrontMcpAuthContext,
   type FrontMcpFetchInit,
 } from '@frontmcp/auth';
@@ -434,7 +435,13 @@ export abstract class ExecutionContextBase<Out = unknown> {
       );
       return ctx;
     }
-    ctx.setCredentialMiddleware(providerHeadersCredentials((providerName) => accessor.headers(providerName)));
+    const origins = accessor as Partial<CredentialOriginsSource>;
+    ctx.setCredentialMiddleware(
+      providerHeadersCredentials(
+        (providerName) => accessor.headers(providerName),
+        (providerName) => origins.originsOf?.(providerName),
+      ),
+    );
     return ctx;
   }
 

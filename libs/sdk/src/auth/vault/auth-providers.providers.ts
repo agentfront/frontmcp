@@ -9,6 +9,7 @@ import {
   AUTH_PROVIDERS_ACCESSOR,
   AUTH_PROVIDERS_REGISTRY,
   AUTH_PROVIDERS_VAULT,
+  AuthInvalidInputError,
   AuthProvidersAccessorImpl,
   AuthProvidersRegistry,
   AuthProvidersVault,
@@ -103,6 +104,7 @@ export function createAuthProvidersProviders(
         pepper: store.pepper,
         logger,
         onChange: (event) => changes?.emit(event),
+        source: options.source,
       }),
     inject: () => [FrontMcpLogger, CREDENTIAL_CHANGES] as const,
   });
@@ -161,7 +163,16 @@ export function createAuthProvidersProviders(
         ...(principal && { user: principal }),
         ...(ctx.verifiedSessionId !== undefined && { sessionId: ctx.verifiedSessionId }),
       };
-      return new AuthProvidersAccessorImpl(registry, vault, cache, loader, factoryContext, logger, caller);
+      return new AuthProvidersAccessorImpl(
+        registry,
+        vault,
+        cache,
+        loader,
+        factoryContext,
+        logger,
+        caller,
+        options.source,
+      );
     },
     inject: () =>
       [
@@ -235,6 +246,10 @@ export async function registerAuthProvidersVault(
   logger: FrontMcpLogger,
 ): Promise<(() => Promise<void>) | undefined> {
   if (!isAuthProvidersEnabled(options)) return undefined;
+  if (options.source !== undefined && typeof options.source?.get !== 'function') {
+    throw new AuthInvalidInputError('authProvidersVault.source must implement CredentialSource: get(request) at least');
+  }
+  noteProvidersWithoutOrigins(options, logger);
   const { storage, pepper, close } = await vaultStoreOf(options, tokenStorage, logger);
   try {
     await providers.addDynamicProviders(createAuthProvidersProviders(options, { storage, pepper }));
@@ -246,6 +261,18 @@ export async function registerAuthProvidersVault(
     throw error;
   }
   return close;
+}
+
+/** Say once at startup, per provider without `origins`, that `this.fetch()` sends its credential to any origin. */
+function noteProvidersWithoutOrigins(options: AuthProvidersVaultOptions, logger: FrontMcpLogger): void {
+  for (const provider of options.providers ?? []) {
+    if (provider.origins !== undefined) continue;
+    logger.warn(
+      `authProvidersVault provider "${provider.name}" lists no origins, so this.fetch() sends its credential to any ` +
+        'origin a tool asks for. Set origins to the origins it is meant for; 2.0 requires them ' +
+        '(https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-010-authproviders-credentials-go-only-to-the-origins-their-provider-lists).',
+    );
+  }
 }
 
 /** The store the vault keeps credentials in, the secret they are encrypted with, and what closes a store it opened. */

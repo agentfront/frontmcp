@@ -248,6 +248,14 @@ export {
   createSessionCredentialVault,
   // Credential resume-link signing
   signCredentialResumeToken,
+  ConnectLinkGuard,
+  CONNECT_LINK_MAX_ATTEMPTS,
+  storageConnectLinkClaims,
+  type ConnectLinkClaims,
+  type ConnectLinkRefusal,
+  type ConnectLinkRef,
+  connectAccountOf,
+  CREDENTIAL_RESUME_KIND,
   verifyCredentialResumeToken,
   resumeOwnerOf,
   buildCredentialResumeUrl,
@@ -634,6 +642,8 @@ export {
   type CredentialChangeType,
   type CredentialChangeEvent,
   type CredentialChangeListener,
+  type CredentialSource,
+  type CredentialSourceRequest,
   type CacheStats,
   // Schemas
   credentialScopeSchema,
@@ -653,6 +663,7 @@ export {
   // Accessor
   type AuthProvidersAccessor,
   type AuthProvidersLifecycleAccessor,
+  type CredentialOriginsSource,
   AUTH_PROVIDERS_ACCESSOR,
   AuthProvidersAccessorImpl,
   // Registry
@@ -754,6 +765,8 @@ export {
   basicApplier,
   headerApplier,
   queryApplier,
+  isCredentialOriginAllowed,
+  CredentialOriginNotAllowedError,
 } from './fetch';
 export type {
   FetchCredentialApplier,

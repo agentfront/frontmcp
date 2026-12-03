@@ -1,11 +1,15 @@
 import {
   buildCredentialResumeUrl,
+  connectAccountOf,
+  ConnectLinkGuard,
   credentialSchema,
   credentialUserOwner,
   isAnonymousSubject,
+  storageConnectLinkClaims,
   tenantOf,
   type AuthProvidersRegistry,
   type AuthProvidersVault,
+  type ConnectLinkRefusal,
   type CredentialConnectConfig,
   type CredentialConnectResult,
   type CredentialPrincipal,
@@ -27,8 +31,6 @@ import type { FrontMcpContext } from '../../context/frontmcp-context';
 /** How long a connect link works: ten minutes, as the `this.credentials` links of local mode. */
 const CONNECT_LINK_TTL_MS = 600_000;
 const LINK_KIND = 'authproviders-connect';
-/** How many values one link takes before it stops working. */
-const MAX_CONNECT_ATTEMPTS = 5;
 
 /** What a connect link is signed over: the provider, the signed-in user it was made for, and its single-use id. */
 export interface AuthProvidersConnectLink {
@@ -58,7 +60,14 @@ export interface AuthProvidersConnectOptions {
  * signed for one signed-in user and one provider, which works once, for ten minutes.
  */
 export class AuthProvidersConnect {
-  constructor(private readonly options: AuthProvidersConnectOptions) {}
+  private readonly linkGuard: ConnectLinkGuard;
+
+  constructor(private readonly options: AuthProvidersConnectOptions) {
+    const claims = storageConnectLinkClaims(options.storage, (error) =>
+      options.logger.warn(`A connect link could not be checked, so it is refused: ${errorName(error)}`),
+    );
+    this.linkGuard = new ConnectLinkGuard(claims, 'authproviders-connect');
+  }
 
   /**
    * The connect page of a provider for the caller of a request: its link, or `signInRequired` for a caller who isn't
@@ -77,7 +86,7 @@ export class AuthProvidersConnect {
       kind: LINK_KIND,
       provider: providerName,
       user: principalOf(user.sub, ctx),
-      account: accountOf(user),
+      account: connectAccountOf(user),
       jti: randomUUID(),
       exp: Date.now() + CONNECT_LINK_TTL_MS,
     };
@@ -118,10 +127,8 @@ export class AuthProvidersConnect {
     if (!config?.connect || config.scope !== 'user') {
       return { ok: false, message: 'This provider has no connect page.' };
     }
-    if (await this.usedUp(link)) return { ok: false, message: USED_MESSAGE };
-    if (!(await this.takeAttempt(link))) {
-      return { ok: false, message: 'This connect link was tried too many times. Run the tool again to get a new one.' };
-    }
+    const refused = await this.linkGuard.admit(link);
+    if (refused) return { ok: false, message: REFUSAL_MESSAGES[refused] };
 
     const result = await this.verifyValue(config.connect, link, value);
     if (!result || typeof result !== 'object') return { ok: false, message: 'Could not connect. Please try again.' };
@@ -130,9 +137,8 @@ export class AuthProvidersConnect {
       this.options.logger.warn(`connect.verify of auth provider "${link.provider}" returned no known credential type`);
       return { ok: false, message: 'Could not connect. Please try again.' };
     }
-    if (Date.now() >= link.exp) return { ok: false, message: EXPIRED_MESSAGE };
-    if (!(await this.claim(`authproviders-connect-link:${link.jti}`, link)))
-      return { ok: false, message: USED_MESSAGE };
+    const unredeemable = await this.linkGuard.redeem(link);
+    if (unredeemable) return { ok: false, message: REFUSAL_MESSAGES[unredeemable] };
 
     await this.options.vault.replaceCredential(
       '',
@@ -166,41 +172,13 @@ export class AuthProvidersConnect {
       return undefined;
     }
   }
-
-  private async usedUp(link: AuthProvidersConnectLink): Promise<boolean> {
-    return (await this.options.storage.get(`authproviders-connect-link:${link.jti}`).catch(() => 'unknown')) !== null;
-  }
-
-  /** Take one of the link's attempts, on every instance of the store; false when none is left. */
-  private async takeAttempt(link: AuthProvidersConnectLink): Promise<boolean> {
-    for (let attempt = 1; attempt <= MAX_CONNECT_ATTEMPTS; attempt++) {
-      if (await this.claim(`authproviders-connect-attempt:${link.jti}:${attempt}`, link)) return true;
-    }
-    return false;
-  }
-
-  /** Take `key` for the link's lifetime, once: only the first of concurrent callers wins, on every instance. */
-  private async claim(key: string, link: AuthProvidersConnectLink): Promise<boolean> {
-    const nonce = randomUUID();
-    const ttlSeconds = Math.max(1, Math.ceil((link.exp - Date.now()) / 1000));
-    try {
-      await this.options.storage.set(key, nonce, { ifNotExists: true, ttlSeconds });
-      return (await this.options.storage.get(key)) === nonce;
-    } catch (error) {
-      this.options.logger.warn(`A connect link could not be checked, so it is refused: ${errorName(error)}`);
-      return false;
-    }
-  }
 }
 
-const USED_MESSAGE = 'This connect link was already used. Run the tool again to get a new one.';
-const EXPIRED_MESSAGE = 'This connect link expired. Run the tool again to get a new one.';
-
-/** Who a connect page names: the user's email, else name, else subject; never a token or a secret. */
-function accountOf(user: { sub: string; email?: unknown; name?: unknown }): string {
-  if (typeof user.email === 'string' && user.email !== '') return user.email;
-  return typeof user.name === 'string' && user.name !== '' ? user.name : user.sub;
-}
+const REFUSAL_MESSAGES: Record<ConnectLinkRefusal, string> = {
+  used: 'This connect link was already used. Run the tool again to get a new one.',
+  exhausted: 'This connect link was tried too many times. Run the tool again to get a new one.',
+  expired: 'This connect link expired. Run the tool again to get a new one.',
+};
 
 /** A signed-in caller as their credentials are kept: their subject, with their token's issuer and their tenant. */
 export function principalOf(sub: string, ctx: FrontMcpContext): CredentialPrincipal {

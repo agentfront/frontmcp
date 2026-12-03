@@ -15,7 +15,7 @@
 import 'reflect-metadata';
 
 import { SessionCredentialVault, signCredentialResumeToken } from '@frontmcp/auth';
-import { MemoryStorageAdapter } from '@frontmcp/utils';
+import { MemoryStorageAdapter, signData } from '@frontmcp/utils';
 
 import { createMockHttpRequest, createMockScopeEntry, runFlowStages } from '../../../__test-utils__';
 import { HttpHtmlSchema, httpInputSchema, type FlowMetadata } from '../../../common';
@@ -54,10 +54,14 @@ async function makeScope(opts: {
 
   const scope = createMockScopeEntry({ auth: { mode: 'local' } as any });
   // Patch the mock auth with the fields the connect flow reads.
+  // The single-use keys a link's use and attempts take, as LocalPrimaryAuth.claimOnce keeps them.
+  const claims = new Set<string>();
   Object.assign(scope.auth, {
     secret: new TextEncoder().encode(SECRET),
     credentialVault: vault,
     options: { mode: 'local', authenticate: opts.authenticate, login: opts.login },
+    claimOnce: async (key: string) => !claims.has(key) && claims.add(key) !== undefined,
+    isClaimed: async (key: string) => claims.has(key),
   });
   return { scope, vault, adapter };
 }
@@ -344,5 +348,98 @@ describe('OAuth Connect Flow (Checkpoint 3b)', () => {
     expect(output?.kind).toBe('html');
     expect(String(output?.body)).toContain('Invalid value');
     await adapter.disconnect();
+  });
+
+  describe('a connect link', () => {
+    const accepting = () =>
+      jest.fn().mockResolvedValue({ ok: true, credentials: [{ key: 'acme', secret: 'acme-key' }] });
+
+    async function post(scope: any, signed: string, value = 'acme-key') {
+      return connect(scope, { method: 'POST', body: { token: signed, acme: value } });
+    }
+
+    it('works once: a second submission is refused before authenticate() runs', async () => {
+      const authenticate = accepting();
+      const { scope, adapter } = await makeScope({ seedSub: 'user-1', authenticate });
+      const signed = token('user-1', 'acme');
+
+      const first = await post(scope, signed);
+      const second = await post(scope, signed, 'another-key');
+
+      expect({ first: first?.status, second: second?.status }).toEqual({ first: 200, second: 400 });
+      expect(String(second?.body)).toContain('already used');
+      expect(authenticate).toHaveBeenCalledTimes(1);
+      await adapter.disconnect();
+    });
+
+    it('takes five values at most, then refuses even a right one', async () => {
+      const authenticate = jest.fn().mockResolvedValue({ ok: false, message: 'Invalid value' });
+      const { scope, adapter } = await makeScope({ seedSub: 'user-1', authenticate });
+      const signed = token('user-1', 'acme');
+      for (let attempt = 1; attempt <= 5; attempt++) await post(scope, signed, `wrong-${attempt}`);
+      authenticate.mockResolvedValue({ ok: true, credentials: [{ key: 'acme', secret: 'acme-key' }] });
+
+      const sixth = await post(scope, signed);
+
+      expect(sixth?.status).toBe(400);
+      expect(String(sixth?.body)).toContain('tried too many times');
+      expect(authenticate).toHaveBeenCalledTimes(5);
+      await adapter.disconnect();
+    });
+
+    it('keeps working after a submission that gave no credential to keep', async () => {
+      const authenticate = jest.fn().mockResolvedValueOnce({ ok: true, credentials: [] });
+      authenticate.mockResolvedValue({ ok: true, credentials: [{ key: 'acme', secret: 'acme-key' }] });
+      const { scope, vault, adapter } = await makeScope({ seedSub: 'user-1', authenticate });
+      const signed = token('user-1', 'acme');
+
+      const empty = await post(scope, signed);
+      const next = await post(scope, signed);
+
+      expect({ empty: empty?.status, next: next?.status }).toEqual({ empty: 400, next: 200 });
+      expect(await vault.get('user-1', 'acme')).toEqual({ secret: 'acme-key' });
+      await adapter.disconnect();
+    });
+
+    it('keeps nothing when it expires while its value is checked', async () => {
+      const signed = signCredentialResumeToken({ sub: 'user-1', key: 'acme', ttlMs: 50 }, SECRET);
+      const authenticate = jest.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        return { ok: true as const, credentials: [{ key: 'acme', secret: 'acme-key' }] };
+      });
+      const { scope, vault, adapter } = await makeScope({ seedSub: 'user-1', authenticate });
+
+      const answer = await post(scope, signed);
+
+      expect(answer?.status).toBe(400);
+      expect(String(answer?.body)).toContain('expired');
+      expect(await vault.get('user-1', 'acme')).toBeUndefined();
+      await adapter.disconnect();
+    });
+
+    it('names on the page the account it was made for', async () => {
+      const { scope, adapter } = await makeScope({ seedSub: 'user-1' });
+      const signed = signCredentialResumeToken({ sub: 'user-1', key: 'acme', account: 'nour@example.com' }, SECRET);
+
+      const page = await connect(scope, { method: 'GET', query: { token: signed } });
+
+      expect(String(page?.body)).toContain('For nour@example.com');
+      await adapter.disconnect();
+    });
+
+    it('refuses another payload signed with the same secret', async () => {
+      const authenticate = accepting();
+      const { scope, adapter } = await makeScope({ seedSub: 'user-1', authenticate });
+      const otherPayload = Buffer.from(
+        signData({ sub: 'user-1', key: 'acme', exp: Date.now() + 60_000 }, { secret: SECRET }),
+        'utf8',
+      ).toString('base64url');
+
+      const answer = await post(scope, otherPayload);
+
+      expect(answer?.status).toBe(400);
+      expect(authenticate).not.toHaveBeenCalled();
+      await adapter.disconnect();
+    });
   });
 });

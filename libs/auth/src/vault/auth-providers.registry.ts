@@ -28,6 +28,7 @@ export interface NormalizedProviderConfig<T extends Credential = Credential>
   factory: CredentialProviderConfig<T>['factory'];
   refresh?: CredentialProviderConfig<T>['refresh'];
   toHeaders?: CredentialProviderConfig<T>['toHeaders'];
+  origins?: string[];
   metadata?: Record<string, unknown>;
   required: boolean;
   connect?: CredentialProviderConfig<T>['connect'];
@@ -61,6 +62,7 @@ export class AuthProvidersRegistry {
       throw new CredentialProviderAlreadyRegisteredError(config.name);
     }
     if (config.connect !== undefined) assertConnect(config.name, config.scope, config.connect);
+    for (const origin of config.origins ?? []) assertOrigin(config.name, origin);
 
     const normalized = this.normalize(config);
     // Cast to base type for storage - generic is preserved on retrieval via get<T>()
@@ -185,6 +187,7 @@ export class AuthProvidersRegistry {
       factory: config.factory,
       refresh: config.refresh,
       toHeaders: config.toHeaders,
+      origins: config.origins,
       metadata: config.metadata,
       required: config.required ?? false,
       connect: config.connect,
@@ -204,6 +207,23 @@ function assertConnect(name: string, scope: CredentialScope, connect: unknown): 
           ? 'connect.label must be a non-empty string'
           : undefined;
   if (problem) throw new AuthInvalidInputError(`Credential provider "${name}": ${problem}`);
+}
+
+/** Refuse an `origins` entry that is neither an origin nor `<scheme>://*.<host>`. */
+function assertOrigin(name: string, origin: string): void {
+  const host = /^([a-z][a-z0-9+.-]*:\/\/)\*\.(.+)$/i.exec(origin);
+  let parsed: URL | undefined;
+  try {
+    parsed = new URL(host ? `${host[1]}${host[2]}` : origin);
+  } catch {
+    parsed = undefined;
+  }
+  const expected = parsed && (host ? `${parsed.protocol}//*.${parsed.host}` : parsed.origin);
+  if (!parsed || expected !== origin) {
+    throw new AuthInvalidInputError(
+      `Credential provider "${name}": origins entry "${origin}" is not an origin such as https://api.example.com or https://*.example.com`,
+    );
+  }
 }
 
 /**

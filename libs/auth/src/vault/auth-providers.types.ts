@@ -214,6 +214,14 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
    */
   toHeaders?: CredentialHeadersFn<T>;
 
+  /**
+   * The origins `this.fetch()` may send this provider's credential to: exact origins (`https://api.example.com`), or
+   * every subdomain of a host (`https://*.example.com`). A request to any other origin is refused, and so is one to a
+   * loopback, private or link-local address unless an entry names its exact origin. Unset, the credential goes to any
+   * origin a tool asks for; 2.0 requires origins.
+   */
+  origins?: string[];
+
   /** Custom metadata to pass to factory */
   metadata?: Record<string, unknown>;
 
@@ -239,6 +247,7 @@ export const credentialProviderConfigSchema = z
     factory: z.any(),
     refresh: z.any().optional(),
     toHeaders: z.any().optional(),
+    origins: z.array(z.string()).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
     required: z.boolean().optional(),
     // Checked when the provider is registered
@@ -332,6 +341,33 @@ export type AuthProvidersVaultStorage =
   | { sqlite: TokenStorageSqliteConfig }
   | { adapter: StorageAdapter };
 
+/** Whose credential a {@link CredentialSource} is asked about. */
+export interface CredentialSourceRequest {
+  provider: string;
+  scope: CredentialScope;
+  /** The signed-in user; undefined for a caller who isn't signed in. */
+  user?: CredentialPrincipal;
+  /** The session `session` credentials are kept for. */
+  sessionId: string;
+}
+
+/**
+ * Where credentials live outside the vault: a connection platform (such as Nango) or a secret manager (such as
+ * HashiCorp Vault, OpenBao or a cloud KMS). `this.authProviders.get()` asks it when the vault has no credential, before
+ * the provider's factory, and keeps what it returns as a factory's credential is kept. The optional methods get the
+ * caller's `set()`, `rotate()`, `revoke()` and `revokeAll()`, and the vault's `deleteUser()`, before the vault does.
+ */
+export interface CredentialSource {
+  /** The caller's credential for the provider, or null when the source has none. */
+  get(request: CredentialSourceRequest): Promise<Credential | null>;
+  /** Keep a credential the caller set or rotated. */
+  set?(request: CredentialSourceRequest, credential: Credential): Promise<void>;
+  /** Delete the caller's credential for the provider. */
+  delete?(request: CredentialSourceRequest): Promise<void>;
+  /** Delete every credential of a user. */
+  deleteUser?(user: CredentialPrincipal): Promise<void>;
+}
+
 /**
  * Configuration options for AuthProviders vault
  */
@@ -347,6 +383,9 @@ export interface AuthProvidersVaultOptions {
 
   /** Keep credentials, encrypted, in a Redis or SQLite `auth.tokenStorage` (default: true) */
   useSharedStorage?: boolean;
+
+  /** Where credentials live outside the vault, asked before a provider's factory (see {@link CredentialSource}) */
+  source?: CredentialSource;
 
   /** Custom namespace for credential storage (default: 'authproviders:') */
   namespace?: string;
@@ -367,6 +406,8 @@ export const authProvidersVaultOptionsSchema = z
     // Checked in full when the vault connects it, so a server without authProvidersVault never loads that check
     storage: z.custom<AuthProvidersVaultStorage>().optional(),
     useSharedStorage: z.boolean().optional().default(true),
+    // Checked when the vault starts, so a server without authProvidersVault never loads that check
+    source: z.custom<CredentialSource>().optional(),
     namespace: z.string().optional().default('authproviders:'),
     defaultCacheTtl: z.number().nonnegative().optional().default(3600000),
     maxCredentialsPerSession: z.number().positive().optional().default(100),

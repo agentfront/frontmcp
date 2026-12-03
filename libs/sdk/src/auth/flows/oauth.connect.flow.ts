@@ -26,6 +26,7 @@ import {
   buildConnectPage,
   buildConnectSuccessPage,
   builtInAuthPageHeaders,
+  ConnectLinkGuard,
   escapeHtml,
   isAnonymousSubject,
   resumeOwnerOf,
@@ -34,6 +35,7 @@ import {
   type AuthenticateContext,
   type AuthenticateCredential,
   type AuthenticateResult,
+  type ConnectLinkRefusal,
   type CredentialResumePayload,
   type LoginConfig,
   type LoginFieldConfig,
@@ -92,6 +94,13 @@ declare global {
 
 const name = 'oauth:connect' as const;
 const Stage = StageHookOf(name);
+
+/** What the page says for each reason a connect link is refused. */
+const LINK_REFUSAL_DESCRIPTIONS: Record<ConnectLinkRefusal, string> = {
+  used: 'This connect link was already used. Run the tool again to get a new link.',
+  exhausted: 'This connect link was tried too many times. Run the tool again to get a new link.',
+  expired: 'This connect link expired. Run the tool again to get a new link.',
+};
 
 /** Reserved params that must never be treated as the credential field value. */
 const RESERVED_CONNECT_PARAMS = new Set<string>(['token', 'csrf', 'action']);
@@ -208,6 +217,14 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       return;
     }
 
+    // Each link is used once, and takes a few values at most, on every instance of the store
+    const linkGuard = new ConnectLinkGuard(localAuth, 'credential-resume');
+    const refused = await linkGuard.admit(payload);
+    if (refused) {
+      this.respond(this.htmlPage(this.renderError('invalid_token', LINK_REFUSAL_DESCRIPTIONS[refused]), 400));
+      return;
+    }
+
     const result = await this.runAuthenticate(authenticateFn, fields ?? {}, payload);
     if (!result.ok) {
       // Re-render the connect page with the verifier's error.
@@ -235,6 +252,12 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     const vault = localAuth.credentialVault;
     if (!vault) {
       this.respond(this.htmlPage(this.renderError('server_error', 'Credential storage is not configured.'), 500));
+      return;
+    }
+
+    const unredeemable = await linkGuard.redeem(payload);
+    if (unredeemable) {
+      this.respond(this.htmlPage(this.renderError('invalid_token', LINK_REFUSAL_DESCRIPTIONS[unredeemable]), 400));
       return;
     }
 
@@ -352,7 +375,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       field,
       action,
       title: login?.title ?? `Connect ${payload.key}`,
-      subtitle: login?.subtitle,
+      subtitle: payload.account !== undefined ? `For ${payload.account}` : login?.subtitle,
       logoUri: login?.logoUri,
       error,
     });
