@@ -1,11 +1,12 @@
 import { isAnonymousSubject, resolvePrincipal, tenantOf } from '@frontmcp/sdk';
 import { sha256Hex } from '@frontmcp/utils';
 
+import { CachePluginConfigurationError } from './cache.errors';
 import type { CacheInvalidation } from './cache.types';
 
 /** What a caller's identity is read from: the call's auth info, and the request's verified session. */
 export interface CallerSource {
-  authInfo?: { extra?: Record<string, unknown>; clientId?: string };
+  authInfo?: { extra?: Record<string, unknown>; clientId?: string; token?: string };
   verifiedSessionId?: string;
 }
 
@@ -51,6 +52,12 @@ export function callerIdentityOf({ authInfo, verifiedSessionId }: CallerSource):
   if (verifiedSessionId) return `session:${verifiedSessionId}`;
 
   return undefined;
+}
+
+/** The bearer token a call carries, as a hash for `partition: 'token'`, or undefined without one. */
+export function tokenIdentityOf({ authInfo }: CallerSource): string | undefined {
+  const token = authInfo?.token;
+  return typeof token === 'string' && token.length > 0 ? `token:${sha256Hex(token)}` : undefined;
 }
 
 /**
@@ -109,6 +116,38 @@ export function generationKeysOfTarget(target: CacheInvalidation, source: Invali
 /** The app of a tool, from its full name (`<app id>:<tool name>`) and its name. */
 export function appOfTool(fullName: string, name: string): string | undefined {
   return fullName.endsWith(`:${name}`) ? fullName.slice(0, -(name.length + 1)) : undefined;
+}
+
+/**
+ * A `keyBy` result in a form whose JSON encoding tells its values apart, with object keys sorted: a bigint, a Date (an
+ * invalid one apart from every valid one) and a non-finite number are tagged. Anything but these, strings, booleans,
+ * null and arrays and plain objects of them is refused, `undefined` included, which JSON would drop or turn into null.
+ *
+ * @throws CachePluginConfigurationError for a value it cannot key by, such as a Map, a Set or a typed array
+ */
+export function keyByValue(value: unknown): unknown {
+  if (typeof value === 'bigint') return { $bigint: value.toString() };
+  if (typeof value === 'number' && !Number.isFinite(value)) return { $number: String(value) };
+  if (value instanceof Date) return { $date: Number.isNaN(value.getTime()) ? 'invalid' : value.toISOString() };
+  if (Array.isArray(value)) return value.map(keyByValue);
+  if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) return value;
+  const prototype = typeof value === 'object' ? Object.getPrototypeOf(value) : undefined;
+  if (prototype !== Object.prototype && prototype !== null) {
+    const kind =
+      value === undefined
+        ? 'undefined'
+        : `a ${typeof value === 'object' ? (prototype?.constructor?.name ?? 'object') : typeof value}`;
+    throw new CachePluginConfigurationError(
+      `CachePlugin keyBy returned ${kind}, which it cannot key by: return strings, numbers, booleans, bigints, ` +
+        'Dates, or arrays and plain objects of them.',
+    );
+  }
+  const source = value as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.keys(source)
+      .sort()
+      .map((key) => [key, keyByValue(source[key])]),
+  );
 }
 
 /**
