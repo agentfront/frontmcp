@@ -71,7 +71,22 @@ function snapshotKey(name: string, attributes: Record<string, string>): string {
   return `${name}{${tail}}`;
 }
 
-const snapshotStore = new Map<string, SnapshotEntry>();
+/** The counters' state, shared by every copy of this package in the process. */
+interface CounterRegistry {
+  /** Every increment so far, by counter name and attributes. */
+  snapshots: Map<string, SnapshotEntry>;
+}
+
+/**
+ * Kept on `globalThis`, not in this module: an ES-module project loads this package's ESM build, while the SDK
+ * `require()`s its CommonJS build to serve `/metrics`. Each copy had a store of its own, so a counter the
+ * project incremented never reached the scrape.
+ */
+const REGISTRY_KEY = Symbol.for('@frontmcp/observability:counters');
+const registry: CounterRegistry = ((globalThis as Record<symbol, CounterRegistry | undefined>)[REGISTRY_KEY] ??= {
+  snapshots: new Map(),
+});
+const snapshotStore = registry.snapshots;
 
 class TelemetryCounterImpl implements TelemetryCounter {
   constructor(
