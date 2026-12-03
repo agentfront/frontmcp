@@ -97,8 +97,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // registries, agents, jobs, skills, channels, auth modes, observability, types and packaging), measured together
   // Then +111 and +111: jobs.defaultWorkflowTimeoutMs sets the timeout of every workflow that sets none
   // Then +3,620 and +3,618: zod 4.6.1 -> 4.6.7
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_387_437 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_394_621 },
+  // Then +8,697 and +8,701: fast-uri 3.1.0 -> 3.1.9 and ajv 8.20.0 under the MCP SDK, refreshed for their advisories
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_396_134 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_403_322 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -126,7 +127,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +304: a DELETE records the end only of its own termination, and only after a certain cleanup
 // Then +2,632: the 1.15.2 fixes, measured together
 // Then +2,714: zod 4.6.1 -> 4.6.7
-const VITE_INITIAL_CHUNK_MAX_BYTES = 804_018;
+// Then +8,362: fast-uri 3.1.9 and ajv 8.20.0 under the MCP SDK
+const VITE_INITIAL_CHUNK_MAX_BYTES = 812_380;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
