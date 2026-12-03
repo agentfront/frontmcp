@@ -88,7 +88,7 @@ export async function loadConfig<T extends object>(
 
     // Map flat env vars to nested structure using schema paths
     const paths = extractSchemaPaths(schema);
-    const envConfig = mapEnvToNestedConfig(allEnv, paths);
+    const envConfig = mapEnvToNestedConfig(allEnv, paths, schema);
     config = deepMerge(config, envConfig);
   }
 

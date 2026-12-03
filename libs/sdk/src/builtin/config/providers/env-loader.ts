@@ -300,16 +300,65 @@ function unwrapZodType(schema: z.ZodType): z.ZodType {
 }
 
 /**
+ * The schema of the field at a dotted path, or `undefined` where the path leaves the schema's objects.
+ */
+function schemaAtPath(schema: z.ZodType, path: string): z.ZodType | undefined {
+  let current: z.ZodType | undefined = schema;
+  for (const key of path.split('.')) {
+    if (!current || !isSafeKey(key)) return undefined;
+    const def = (unwrapZodType(current) as any)._zod?.def ?? (unwrapZodType(current) as any)._def;
+    const shape = def?.shape ?? def?.properties;
+    current = shape && typeof shape === 'object' && Object.hasOwn(shape, key) ? (shape[key] as z.ZodType) : undefined;
+  }
+  return current;
+}
+
+/** Spellings `ConfigService.getBoolean()` already reads as true, and their opposites. */
+const TRUE_STRINGS: ReadonlySet<string> = new Set(['true', '1', 'yes', 'on']);
+const FALSE_STRINGS: ReadonlySet<string> = new Set(['false', '0', 'no', 'off']);
+
+/**
+ * Convert an environment variable's string to the type its schema field expects.
+ *
+ * Environment variables are always strings, so without this a `z.number()` or `z.boolean()` field
+ * fails validation with "expected number, received string" whatever the variable holds. Only a
+ * plain number or boolean field is converted, and only from a string that spells one: anything else
+ * is left as it is, for the schema to report.
+ */
+function coerceEnvValue(fieldSchema: z.ZodType | undefined, value: string): unknown {
+  if (!fieldSchema) return value;
+  const leaf = unwrapZodType(fieldSchema);
+  const def = (leaf as any)._zod?.def ?? (leaf as any)._def;
+  // Zod 4 names the kind in `type`, Zod 3 in `typeName`
+  const kind: unknown = def?.type ?? def?.typeName;
+  const trimmed = value.trim();
+
+  if (kind === 'number' || kind === 'ZodNumber') {
+    const num = Number(trimmed);
+    return trimmed !== '' && !Number.isNaN(num) ? num : value;
+  }
+  if (kind === 'boolean' || kind === 'ZodBoolean') {
+    const lower = trimmed.toLowerCase();
+    if (TRUE_STRINGS.has(lower)) return true;
+    if (FALSE_STRINGS.has(lower)) return false;
+  }
+  return value;
+}
+
+/**
  * Map flat environment variables to nested config object.
  * Uses schema paths to determine which env vars to look for.
  *
  * @param env - Flat environment variables (e.g., { DATABASE_URL: '...' })
  * @param paths - Schema paths to look for (e.g., ['database.url', 'database.port'])
+ * @param schema - The schema the paths come from. With it, a value for a `z.number()` or
+ *   `z.boolean()` field is converted from its string (`'5432'` to `5432`, `'true'` to `true`).
  * @returns Nested config object
  */
 export function mapEnvToNestedConfig(
   env: Record<string, string | undefined>,
   paths: string[],
+  schema?: z.ZodType,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
 
@@ -318,7 +367,7 @@ export function mapEnvToNestedConfig(
     const value = env[envKey];
 
     if (value !== undefined) {
-      setNestedValue(result, path, value);
+      setNestedValue(result, path, schema ? coerceEnvValue(schemaAtPath(schema, path), value) : value);
     }
   }
 
