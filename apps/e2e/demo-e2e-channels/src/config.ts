@@ -8,4 +8,6 @@ export const serverConfig = {
   logging: { level: LogLevel.Warn, enableConsole: true },
   auth: { mode: 'public' as const },
   channels: { enabled: true },
+  // Roles come from the token's `roles` claim; an anonymous caller has none (see `close-ticket`)
+  authorities: { claimsMapping: { roles: 'roles' } },
 };
