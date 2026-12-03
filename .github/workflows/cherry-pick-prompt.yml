@@ -262,8 +262,29 @@ jobs:
             echo "No version drift introduced by this cherry-pick."
           fi
 
-      - name: Push branch and create PR
+      # GitHub Actions' own token can't create or update files under .github/workflows/, and no
+      # `permissions:` key grants that: the push would be refused. Such a cherry-pick goes to a
+      # maintainer instead, with the one command that finishes it (scripts/cherry-pick-stack.mjs local-pr).
+      - name: Check for workflow file changes
+        id: workflows
         if: steps.prepare.outputs.conflict == 'false' && steps.prepare.outputs.already_applied != 'true'
+        shell: bash
+        env:
+          CHERRY_BASE: ${{ steps.target.outputs.cherry_base }}
+        run: |
+          set -euo pipefail
+          FILES="$RUNNER_TEMP/workflow-files.txt"
+          node scripts/cherry-pick-stack.mjs workflow-files "origin/$CHERRY_BASE" > "$FILES"
+          if [ -s "$FILES" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "The cherry-pick changes workflow files:"
+            cat "$FILES"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Push branch and create PR
+        if: steps.prepare.outputs.conflict == 'false' && steps.prepare.outputs.already_applied != 'true' && steps.workflows.outputs.changed == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CHERRY_BRANCH: ${{ steps.prepare.outputs.cherry_branch }}
@@ -317,7 +338,7 @@ jobs:
           echo "pr_url=$PR_URL" >> "$GITHUB_OUTPUT"
 
       - name: Comment on original PR (success)
-        if: steps.prepare.outputs.conflict == 'false' && steps.prepare.outputs.already_applied != 'true'
+        if: steps.prepare.outputs.conflict == 'false' && steps.prepare.outputs.already_applied != 'true' && steps.workflows.outputs.changed == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ORIGINAL_PR: ${{ github.event.pull_request.number }}
@@ -334,6 +355,22 @@ jobs:
           If the cherry-pick is not needed, close the PR.
           EOF
           )"
+
+      - name: Hand the cherry-pick to a maintainer (workflow files)
+        if: steps.workflows.outputs.changed == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ORIGINAL_PR: ${{ github.event.pull_request.number }}
+          CHERRY_BASE: ${{ steps.target.outputs.cherry_base }}
+          CHERRY_BRANCH: ${{ steps.prepare.outputs.cherry_branch }}
+        run: |
+          set -euo pipefail
+          MESSAGE="$RUNNER_TEMP/message.md"
+          node scripts/cherry-pick-stack.mjs render workflow-files pull-request "$ORIGINAL_PR" "$CHERRY_BASE" "$CHERRY_BRANCH" "$RUNNER_TEMP/workflow-files.txt" > "$MESSAGE"
+          cat "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::The cherry-pick changes workflow files, so it was not pushed. To finish it: node scripts/cherry-pick-stack.mjs local-pr $ORIGINAL_PR"
+          gh pr comment "$ORIGINAL_PR" --body-file "$MESSAGE"
 
       - name: Comment on original PR (already applied)
         if: steps.prepare.outputs.already_applied == 'true'
@@ -563,9 +600,27 @@ jobs:
             echo "No version drift introduced by this cherry-pick."
           fi
 
+      # The token can't push workflow files: see the cherry-pick job's step of the same name. This also runs on a
+      # conflict, whose step pushes what was picked so far.
+      - name: Check for workflow file changes
+        id: workflows
+        if: steps.apply.outputs.picked != '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          FILES="$RUNNER_TEMP/workflow-files.txt"
+          node scripts/cherry-pick-stack.mjs workflow-files "origin/$DEFAULT_BRANCH" > "$FILES"
+          if [ -s "$FILES" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "The cherry-pick changes workflow files:"
+            cat "$FILES"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Push branch and create PR
         id: pr
-        if: steps.apply.outputs.picked != '0' && steps.apply.outputs.conflict == ''
+        if: steps.apply.outputs.picked != '0' && steps.apply.outputs.conflict == '' && steps.workflows.outputs.changed == 'false'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -587,20 +642,32 @@ jobs:
 
       - name: Comment on the top PR (success)
         if: github.event_name == 'pull_request' && steps.pr.outputs.pr_url != ''
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STACK: ${{ steps.plan.outputs.stack }}
           PR_URL: ${{ steps.pr.outputs.pr_url }}
         run: |
-          gh pr comment "$TOP_PR" --body-file - <<EOF
-          ## Cherry-pick Created
+          node scripts/cherry-pick-stack.mjs render comment "$STACK" "$DEFAULT_BRANCH" "$PR_URL" | gh pr comment "$TOP_PR" --body-file -
 
-          One cherry-pick PR to \`$DEFAULT_BRANCH\` carries the merged PRs of stack #$STACK: $PR_URL
-
-          **Please review and merge if these changes should also be in \`$DEFAULT_BRANCH\`.**
-
-          If the cherry-pick is not needed, close the PR.
-          EOF
+      - name: Hand the cherry-pick to a maintainer (workflow files)
+        if: steps.apply.outputs.conflict == '' && steps.workflows.outputs.changed == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STACK: ${{ steps.plan.outputs.stack }}
+          CHERRY_BRANCH: ${{ steps.plan.outputs.cherry_branch }}
+          PULL_REQUESTS: ${{ inputs.pull_requests }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          MESSAGE="$RUNNER_TEMP/message.md"
+          node scripts/cherry-pick-stack.mjs render workflow-files stack "$STACK" "$DEFAULT_BRANCH" "$CHERRY_BRANCH" "$RUNNER_TEMP/workflow-files.txt" --pull-requests "$PULL_REQUESTS" > "$MESSAGE"
+          cat "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::The cherry-pick changes workflow files, so it was not pushed. The step summary has the one command that finishes it."
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            gh pr comment "$TOP_PR" --body-file "$MESSAGE"
+          fi
 
       - name: Report a stack the target branch already has
         if: steps.apply.outputs.picked == '0' && steps.apply.outputs.conflict == ''
@@ -631,11 +698,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CHERRY_BRANCH: ${{ steps.plan.outputs.cherry_branch }}
           CONFLICT_PR: ${{ steps.apply.outputs.conflict }}
+          WORKFLOW_FILES: ${{ steps.workflows.outputs.changed }}
         run: |
           set -euo pipefail
           ISSUE="$RUNNER_TEMP/issue.json"
-          git push origin "$CHERRY_BRANCH"
-          node scripts/cherry-pick-stack.mjs render issue "$RUNNER_TEMP/result.json" "$DEFAULT_BRANCH" "$CHERRY_BRANCH" > "$ISSUE"
+          RENDER_ARGS=()
+          if [ "$WORKFLOW_FILES" = "true" ]; then
+            # The token can't push workflow files: the issue's instructions start from $DEFAULT_BRANCH instead.
+            echo "What was picked changes workflow files, so it is not pushed."
+            RENDER_ARGS+=(--not-pushed)
+          else
+            git push origin "$CHERRY_BRANCH"
+          fi
+          node scripts/cherry-pick-stack.mjs render issue "$RUNNER_TEMP/result.json" "$DEFAULT_BRANCH" "$CHERRY_BRANCH" "${RENDER_ARGS[@]}" > "$ISSUE"
           ISSUE_URL=$(gh issue create \
             --title "$(jq -r .title "$ISSUE")" \
             --body "$(jq -r .body "$ISSUE")" \
