@@ -146,6 +146,8 @@ export type AdapterTemplate = {
       deployment?: DeploymentTarget;
       /** Current contents of the adapter's `configFileName`, when the file exists. */
       existingConfig?: string;
+      /** The project directory the build runs in. */
+      cwd?: string;
     },
   ) => string[] | void;
 

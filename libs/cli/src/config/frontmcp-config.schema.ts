@@ -228,6 +228,23 @@ export const wranglerConfigSchema = z
   })
   .strict();
 
+const WORKER_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+export const cloudflareSessionsSchema = z
+  .object({
+    binding: z
+      .string()
+      .regex(WORKER_IDENTIFIER)
+      .optional()
+      .describe('Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_SESSIONS.'),
+    className: z
+      .string()
+      .regex(WORKER_IDENTIFIER)
+      .optional()
+      .describe('Name the entry exports the Durable Object class under. Defaults to FrontMcpSession.'),
+  })
+  .strict();
+
 const deploymentBaseSchema = z.object({
   outDir: z.string().optional().describe('Output directory override (default dist/<target>).'),
   env: z
@@ -283,6 +300,11 @@ export const cloudflareDeploymentSchema = deploymentBaseSchema
     target: z.literal('cloudflare'),
     server: serverDefaultsSchema.optional().describe('Server defaults (cors, csp, headers).'),
     wrangler: wranglerConfigSchema.optional().describe('wrangler.toml settings.'),
+    sessions: cloudflareSessionsSchema
+      .optional()
+      .describe(
+        'Keep each session in a Durable Object (needs @frontmcp/edge). The build exports the class and writes its binding and migration into wrangler.toml.',
+      ),
   })
   .strict();
 

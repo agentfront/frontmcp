@@ -84,6 +84,17 @@ describe('frontmcpConfigSchema', () => {
       expect(result.success).toBe(true);
     });
 
+    it('should accept Durable Object sessions on cloudflare', () => {
+      const result = frontmcpConfigSchema.safeParse({
+        name: 'cf-server',
+        deployments: [
+          { target: 'cloudflare', sessions: {} },
+          { target: 'cloudflare', outDir: 'dist/desk', sessions: { binding: 'DESK_SESSIONS', className: 'DeskSession' } },
+        ],
+      });
+      expect(result.success).toBe(true);
+    });
+
     it('should accept $schema field', () => {
       const result = frontmcpConfigSchema.safeParse({
         $schema: './node_modules/@frontmcp/cli/frontmcp.schema.json',
@@ -317,6 +328,22 @@ describe('frontmcpConfigSchema', () => {
       const result = frontmcpConfigSchema.safeParse({
         name: 'my-server',
         deployments: [{ target: 'node', ha: { heartbeatIntervalMs: 5000 } }],
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it('should reject sessions on a non-cloudflare target', () => {
+      const result = frontmcpConfigSchema.safeParse({
+        name: 'my-server',
+        deployments: [{ target: 'node', sessions: {} }],
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it('should reject a sessions class name the entry cannot export', () => {
+      const result = frontmcpConfigSchema.safeParse({
+        name: 'my-server',
+        deployments: [{ target: 'cloudflare', sessions: { className: 'Desk-Session' } }],
       });
       expect(result.success).toBe(false);
     });

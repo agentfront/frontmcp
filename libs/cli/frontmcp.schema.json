@@ -741,6 +741,23 @@
                   }
                 },
                 "additionalProperties": false
+              },
+              "sessions": {
+                "description": "Keep each session in a Durable Object (needs @frontmcp/edge). The build exports the class and writes its binding and migration into wrangler.toml.",
+                "type": "object",
+                "properties": {
+                  "binding": {
+                    "description": "Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_SESSIONS.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                  },
+                  "className": {
+                    "description": "Name the entry exports the Durable Object class under. Defaults to FrontMcpSession.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "required": ["target"],

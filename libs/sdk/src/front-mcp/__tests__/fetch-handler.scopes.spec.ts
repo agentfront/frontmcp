@@ -61,6 +61,38 @@ async function toolNamesAt(handler: (request: Request) => Promise<Response>, pat
   return (body.result?.tools ?? []).map((tool) => tool.name).sort();
 }
 
+describe('createFetchHandler() with a session router', () => {
+  it("offers only the primary scope's requests to the router", async () => {
+    const routedPaths: string[] = [];
+    const handler = await FrontMcpInstance.createFetchHandler(
+      {
+        info: { name: 'routed-fetch', version: '1.0.0' },
+        apps: [BillingApp, ConsoleApp],
+        logging: { level: LogLevel.Off },
+      },
+      {
+        sessionRouter: async (request) => {
+          routedPaths.push(new URL(request.url).pathname);
+          return new Response('routed to a session');
+        },
+      },
+    );
+
+    await expect((await toolsListAt(handler, '/')).text()).resolves.toBe('routed to a session');
+    await expect(toolNamesAt(handler, '/console')).resolves.toEqual(['inspect']);
+    expect(routedPaths).toEqual(['/']);
+  });
+
+  it('serves the request itself when the router declines it', async () => {
+    const handler = await FrontMcpInstance.createFetchHandler(
+      { info: { name: 'declined-fetch', version: '1.0.0' }, apps: [BillingApp], logging: { level: LogLevel.Off } },
+      { sessionRouter: async () => undefined },
+    );
+
+    await expect(toolNamesAt(handler, '/')).resolves.toEqual(['charge']);
+  });
+});
+
 describe('createFetchHandler() with several scopes', () => {
   it('serves every app of a splitByApp server at its own path', async () => {
     const handler = await FrontMcpInstance.createFetchHandler({

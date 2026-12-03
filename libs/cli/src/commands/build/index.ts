@@ -373,6 +373,7 @@ async function runAdapterBuild(
       redisProviderInSource: await readEntryDecoratorStringLiteral(entry, ['redis', 'provider']),
       deployment,
       existingConfig: configPath && (await fileExists(configPath)) ? await readFile(configPath) : undefined,
+      cwd,
     });
     for (const warning of warnings ?? []) {
       console.log(c('yellow', `  ${warning}`));

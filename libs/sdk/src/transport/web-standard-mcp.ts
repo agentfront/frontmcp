@@ -16,7 +16,7 @@
  * Auth / quota / router / audit / metrics + hooks have already run in the flow
  * around this call; this only translates the MCP request↔response.
  */
-import { WebStandardStreamableHTTPServerTransport, type AuthInfo } from '@frontmcp/protocol';
+import { WebStandardStreamableHTTPServerTransport, type AuthInfo, type McpServer } from '@frontmcp/protocol';
 import { randomUUID } from '@frontmcp/utils';
 
 import { type Scope } from '../scope/scope.instance';
@@ -103,8 +103,17 @@ export async function buildPersistentWebStandardMcp(
   scope: Scope,
   options: { sessionId: string; owner?: PersistentSessionOwnerStore },
 ): Promise<WebStandardMcpPair> {
+  const { sessionId } = options;
   const serverOptions = buildScopedServerOptions(scope);
-  const pair = await wireServer(scope, serverOptions, options.sessionId, () => options.sessionId, false);
+  const pair = await wireServer(scope, serverOptions, sessionId, () => sessionId, false);
+  // Registered like a Node session, so broadcasts and session notifications reach its standalone GET stream.
+  const mcpServer = pair.mcpServer as unknown as McpServer;
+  scope.notifications.registerServer(sessionId, mcpServer);
+  const previousOnClose = mcpServer.onclose;
+  mcpServer.onclose = () => {
+    scope.notifications.unregisterServer(sessionId);
+    previousOnClose?.();
+  };
   return options.owner ? { ...pair, owner: options.owner } : pair;
 }
 
