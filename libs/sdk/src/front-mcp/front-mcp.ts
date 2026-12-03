@@ -504,7 +504,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /**
    * Creates and initializes a FrontMCP instance without starting the HTTP server.
-   * Returns the underlying HTTP handler for serverless deployments (Vercel, Lambda).
+   * Returns the underlying HTTP handler for serverless deployments (Vercel, Lambda), also with `serve: false`.
    *
    * @example
    * // In index.ts for Vercel
@@ -520,7 +520,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /**
    * Like {@link createHandler}, but returns a Node request listener `(req, res)` on any host, with no notice: what
-   * `getHandler()` returns in 2.0. Its `close()` shuts the server down, as `shutdown()` does.
+   * `getHandler()` returns in 2.0. Its `close()` shuts the server down, as `shutdown()` does. `serve: false` makes no
+   * difference here: the listener never listens on a port of its own.
    *
    * @example
    * http.createServer(await FrontMcpInstance.createRequestListener(config)).listen(3000);
@@ -556,7 +557,11 @@ export class FrontMcpInstance implements FrontMcpInterface {
   ): Promise<{ instance: FrontMcpInstance; server: FrontMcpServer }> {
     const parsedConfig = frontMcpMetadataSchema.parse(options);
     const sessionSecretMissing = checkSessionSecret(parsedConfig, 'legacy');
-    const frontMcp = new FrontMcpInstance(parsedConfig);
+    // `serve: false` only keeps a server from listening on a port, which a handler never does: build its HTTP host
+    // anyway, or the handler would have nothing to serve requests with (#1619)
+    const frontMcp = new FrontMcpInstance(
+      parsedConfig.serve === false ? { ...parsedConfig, serve: true } : parsedConfig,
+    );
     await frontMcp.ready;
     if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();
 
@@ -565,16 +570,22 @@ export class FrontMcpInstance implements FrontMcpInterface {
       throw new ServerNotFoundError();
     }
 
-    // Wire health service for serverless mode
-    await frontMcp.wireHealthService(server);
+    try {
+      // Wire health service for serverless mode
+      await frontMcp.wireHealthService(server);
 
-    frontMcp.wireClientIpCheck(server);
+      frontMcp.wireClientIpCheck(server);
 
-    // Wire metrics service for serverless mode (issue #397)
-    await frontMcp.wireMetricsService(server);
+      // Wire metrics service for serverless mode (issue #397)
+      await frontMcp.wireMetricsService(server);
 
-    server.prepare();
-    await frontMcp.emitProvidersReady();
+      server.prepare();
+      await frontMcp.emitProvidersReady();
+    } catch (error) {
+      // shutdown() logs any step that fails; the caller needs the reason no handler was returned
+      await frontMcp.shutdown().catch(() => undefined);
+      throw error;
+    }
     warnUserContentIgnored(frontMcp.log, frontMcp.config.http, entry);
     frontMcp.log?.info('FrontMCP handler created (serverless mode)');
     return { instance: frontMcp, server };

@@ -5,7 +5,7 @@
  * Handles caching, vault storage, lazy loading, and credential refresh.
  */
 
-import { base64Encode } from '@frontmcp/utils';
+import { base64Encode, canonicalJson } from '@frontmcp/utils';
 
 import type { AuthLogger } from '../common/auth-logger.interface';
 import { CredentialChangeRefusedError, CredentialStorageError } from '../errors/auth-internal.errors';
@@ -22,7 +22,7 @@ import type {
   GetCredentialOptions,
   ResolvedCredential,
 } from './auth-providers.types';
-import { UNIDENTIFIED_SESSION_PREFIX, type AuthProvidersVault } from './auth-providers.vault';
+import { UNIDENTIFIED_SESSION_PREFIX, type AuthProvidersVault, type CredentialVaultLock } from './auth-providers.vault';
 import type { CredentialCache } from './credential-cache';
 import { extractCredentialExpiry } from './credential-helpers';
 import type { LazyCredentialLoader } from './credential-loaders/lazy-loader';
@@ -36,6 +36,39 @@ interface SourceDeleteFailure {
 /** The changes running per caller, on each vault: a change waits for the caller's earlier ones. */
 const changeQueuesOfVaults = new WeakMap<object, Map<string, Promise<void>>>();
 
+/** A refresh running on this instance, and until when a refresh asked meanwhile takes its result. */
+interface RunningRefresh {
+  promise: Promise<ResolvedCredential | null>;
+  joinableUntil: number;
+}
+
+const STALE_REFRESH = Symbol('stale refresh');
+
+/** The refreshes running per caller and provider, on each vault. */
+const refreshesOfVaults = new WeakMap<object, Map<string, RunningRefresh>>();
+
+/** How long a wait for a lock lasts at most before it looks again, in ms. */
+const MAX_LOCK_POLL_MS = 250;
+
+/** Whether two credentials are the same, whatever the order of their members. */
+function sameCredential(a: Credential | undefined, b: Credential | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  try {
+    return canonicalJson(a) === canonicalJson(b);
+  } catch {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+}
+
+/** A copy the refresh function can't change, so the credential it was given is still known after it ran. */
+function copyOf<T extends Credential | undefined>(credential: T): T {
+  return credential === undefined ? credential : structuredClone(credential);
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /** Whether a credential the source answered is one to use: present and not expired. */
 function isLive(credential: Credential | null | undefined): credential is Credential {
   if (!credential) return false;
@@ -47,6 +80,9 @@ function isLive(credential: Credential | null | undefined): credential is Creden
  * AuthProvidersAccessorImpl - Runtime implementation
  */
 export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor, CredentialOriginsSource {
+  /** How many times this request revoked credentials no change mark records: those of a caller with no identity. */
+  private revocations = 0;
+
   constructor(
     private readonly registry: AuthProvidersRegistry,
     private readonly vault: AuthProvidersVault,
@@ -160,23 +196,22 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
       return null;
     }
 
-    // Get existing credential for refresh context
-    const existing = this.cache.get(providerName);
-    const existingCredential = existing?.credential;
-
     try {
       const mark = await this.changeMarkOf(config);
-      const refreshed = await this.loader.refresh(config, {
-        ...this.context,
-        existingCredential: existingCredential as Credential,
-      });
-
-      if (!refreshed) {
-        return null;
+      const refreshed = await this.oneRefreshAtATime(providerName, config);
+      // A change on this caller meanwhile (a revoke, here or elsewhere) wins over the refresh
+      if ((await this.changeMarkOf(config)) !== mark) {
+        this.cache.invalidate(providerName);
+        const current = await this.liveFromVault(providerName, config);
+        if (current) this.cache.set(providerName, current, config.cacheTtl);
+        return current;
       }
-
-      // Update vault and cache
-      return await this.keepLoaded(providerName, config, refreshed, mark);
+      if (!refreshed) return null;
+      // A refresh that outlived its lock may have been replaced by a newer one: the vault's is answered then
+      const kept = await this.liveFromVault(providerName, config);
+      const answer = kept && !sameCredential(kept.credential, refreshed.credential) ? kept : refreshed;
+      this.cache.set(providerName, answer, config.cacheTtl);
+      return answer;
     } catch (error) {
       this.logger?.warn(`Failed to refresh credential "${providerName}":`, error);
       return null;
@@ -240,10 +275,14 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
       const scope = this.registry.get(name)?.scope;
       return scope === 'session' || (scope === 'user' && this.userId) ? [this.sourceRequest(name, scope)] : [];
     });
+    // A caller with neither a user nor a verified session keeps nothing in the vault: only the credential source is asked
+    const inVault = this.userId !== undefined || !this.context.sessionId.startsWith(UNIDENTIFIED_SESSION_PREFIX);
     return this.oneChangeAtATime(async () => {
       const failures = await this.deleteFromSource(requests, 'revoke');
+      // No change mark is written for such a caller, so this request's own loads still running are dropped here
+      if (!inVault) this.revocations++;
       if (failures.length > 0) {
-        const all = [...failures, ...(await this.revokeDeletedFromSource(requests, failures))];
+        const all = [...failures, ...(await this.revokeDeletedFromSource(requests, failures, inVault))];
         throw all.length === 1
           ? all[0].error
           : new AggregateError(
@@ -252,7 +291,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
             );
       }
       this.cache.invalidateAll();
-      return this.vault.revokeAllCredentials(this.context.sessionId, this.userId, this.caller);
+      return inVault ? this.vault.revokeAllCredentials(this.context.sessionId, this.userId, this.caller) : [];
     });
   }
 
@@ -321,7 +360,10 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
 
   /**
    * Run a change once the caller's earlier changes on this instance are done, so the source and the vault never end up
-   * with the credentials of two different changes.
+   * with the credentials of two different changes. With a credential source, a change also holds the caller's change
+   * lock in the store, which makes that unlikely across instances but not certain: a change that outlives `lockTtl`
+   * keeps writing after another took the lock, and a change runs without it after waiting twice `lockTtl`, or when the
+   * store can't take it atomically or fails to.
    */
   private oneChangeAtATime<T>(change: () => Promise<T>): Promise<T> {
     let queues = changeQueuesOfVaults.get(this.vault);
@@ -332,7 +374,10 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     const callerKey =
       this.userId !== undefined ? `user:${JSON.stringify(this.userId)}` : `session:${this.context.sessionId}`;
     const earlier = queues.get(callerKey) ?? Promise.resolve();
-    const run = earlier.then(change, change);
+    const locked = this.source
+      ? () => this.withStoreLock(() => this.vault.lockChanges(this.context.sessionId, this.userId), change)
+      : change;
+    const run = earlier.then(locked, locked);
     const settled = run.then(
       () => undefined,
       () => undefined,
@@ -344,16 +389,143 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     return run;
   }
 
+  /** Join the caller's refresh of the provider already running on this instance, else run one. */
+  private oneRefreshAtATime(
+    providerName: string,
+    config: NormalizedProviderConfig,
+  ): Promise<ResolvedCredential | null> {
+    let refreshes = refreshesOfVaults.get(this.vault);
+    if (!refreshes) {
+      refreshes = new Map();
+      refreshesOfVaults.set(this.vault, refreshes);
+    }
+    const owner =
+      config.scope === 'global'
+        ? 'global'
+        : config.scope === 'user' && this.userId !== undefined
+          ? `user:${JSON.stringify(this.userId)}`
+          : `session:${this.context.sessionId}`;
+    const key = JSON.stringify([providerName, owner]);
+    const running = refreshes.get(key);
+    if (running && Date.now() < running.joinableUntil) return this.joinUntilStale(running, providerName, config);
+    // Joined only while its store lock lasts, so a refresh that never ends is replaced as on another instance
+    const entry: RunningRefresh = {
+      promise: this.refreshUnderLock(providerName, config).finally(() => {
+        if (refreshes.get(key) === entry) refreshes.delete(key);
+      }),
+      joinableUntil: Date.now() + this.vault.lockTtl,
+    };
+    refreshes.set(key, entry);
+    return entry.promise;
+  }
+
+  /** The running refresh's result, or once it is joinable no longer, a refresh of this request's own. */
+  private async joinUntilStale(
+    running: RunningRefresh,
+    providerName: string,
+    config: NormalizedProviderConfig,
+  ): Promise<ResolvedCredential | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stale = new Promise<typeof STALE_REFRESH>((resolve) => {
+      timer = setTimeout(() => resolve(STALE_REFRESH), running.joinableUntil - Date.now());
+    });
+    try {
+      const result = await Promise.race([running.promise, stale]);
+      return result === STALE_REFRESH ? this.oneRefreshAtATime(providerName, config) : result;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Refresh the credential the vault keeps, while holding its refresh lock on every instance that shares the store; a
+   * refresh that finds the lock held waits until another credential is kept, and answers it. A lifecycle change
+   * (`set()`, `rotate()`, `revoke()`) since the credential was read stops the refresh: what the vault keeps then is
+   * answered.
+   */
+  private async refreshUnderLock(
+    providerName: string,
+    config: NormalizedProviderConfig,
+  ): Promise<ResolvedCredential | null> {
+    const mark = await this.changeMarkOf(config);
+    const refreshing = copyOf(
+      (await this.loadFromVault(providerName, config))?.credential ?? this.cache.get(providerName)?.credential,
+    );
+    return this.withStoreLock(
+      () => this.vault.lockRefresh(this.context.sessionId, providerName, config.scope, this.userId),
+      async () => {
+        if ((await this.changeMarkOf(config)) !== mark) return this.liveFromVault(providerName, config);
+        return (
+          (await this.keptInstead(providerName, config, refreshing)) ??
+          (await this.refreshFrom(providerName, config, refreshing, mark))
+        );
+      },
+      () => this.keptInstead(providerName, config, refreshing),
+    );
+  }
+
+  /**
+   * Run `work` holding the lock `take` takes, waiting while another holder has it; `meanwhile` may answer instead after
+   * each wait. The lock lapses after `lockTtl`, so a holder that stopped blocks no longer; after twice that, `work` runs
+   * without it.
+   */
+  private async withStoreLock<R>(
+    take: () => Promise<CredentialVaultLock | null | undefined>,
+    work: () => Promise<R>,
+    meanwhile?: () => Promise<R | null>,
+  ): Promise<R> {
+    const giveUpAt = Date.now() + 2 * this.vault.lockTtl;
+    for (let attempt = 0; ; attempt++) {
+      const lock = await take();
+      if (lock !== null || Date.now() >= giveUpAt) {
+        try {
+          return await work();
+        } finally {
+          await lock?.release();
+        }
+      }
+      await delay(Math.min(25 * 2 ** attempt, MAX_LOCK_POLL_MS));
+      const answer = await meanwhile?.();
+      if (answer) return answer;
+    }
+  }
+
+  private async refreshFrom(
+    providerName: string,
+    config: NormalizedProviderConfig,
+    existingCredential: Credential | undefined,
+    mark: string | null | symbol,
+  ): Promise<ResolvedCredential | null> {
+    const refreshed = await this.loader.refresh(config, {
+      ...this.context,
+      existingCredential: copyOf(existingCredential) as Credential,
+    });
+    if (!refreshed) return null;
+    return this.keepLoaded(providerName, config, refreshed, mark, { refreshed: existingCredential });
+  }
+
+  /** A live credential the vault keeps in place of the one being refreshed, kept by another refresh or change. */
+  private async keptInstead<T extends Credential>(
+    providerName: string,
+    config: NormalizedProviderConfig<T>,
+    refreshing: Credential | undefined,
+  ): Promise<ResolvedCredential<T> | null> {
+    const current = await this.loadFromVault<T>(providerName, config);
+    return current && this.isValid(current) && !sameCredential(current.credential, refreshing) ? current : null;
+  }
+
   /** After the source deleted some of the caller's credentials and not others: revoke the deleted ones here too. */
   private async revokeDeletedFromSource(
     requests: CredentialSourceRequest[],
     failures: SourceDeleteFailure[],
+    inVault: boolean,
   ): Promise<SourceDeleteFailure[]> {
     const failed = new Set(failures.map(({ provider }) => provider));
     const vaultFailures: SourceDeleteFailure[] = [];
     for (const { provider, scope } of requests) {
       if (failed.has(provider)) continue;
       this.cache.invalidate(provider);
+      if (!inVault) continue;
       await this.vault
         .revokeCredential(this.context.sessionId, provider, scope, this.userId, this.caller)
         .catch((error: unknown) => vaultFailures.push({ provider, error }));
@@ -393,13 +565,15 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
 
   /**
    * Keep a credential a load returned, unless the caller's credentials changed while it loaded (`set()`, `rotate()`,
-   * `revoke()`, here or on another instance): then what the vault keeps now is answered, and the load is dropped.
+   * `revoke()`, here or on another instance): then what the vault keeps now is answered, and the load is dropped. A
+   * refresh is kept only while the vault still keeps the credential it refreshed; else the newer one is answered.
    */
   private async keepLoaded<T extends Credential>(
     providerName: string,
     config: NormalizedProviderConfig<T>,
     loaded: ResolvedCredential<T>,
     mark: string | null | symbol,
+    refresh?: { refreshed: Credential | undefined },
   ): Promise<ResolvedCredential<T> | null> {
     if ((await this.changeMarkOf(config)) !== mark) {
       const current = await this.loadFromVault<T>(providerName, config);
@@ -407,16 +581,64 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
       this.cache.set(providerName, current, config.cacheTtl);
       return current;
     }
+    if (refresh) return this.keepRefreshed(providerName, config, loaded, refresh.refreshed, mark);
     await this.storeInVault(providerName, loaded, config);
     this.cache.set(providerName, loaded, config.cacheTtl);
     return loaded;
   }
 
+  /**
+   * Store a refreshed credential unless the vault keeps a live one other than the credential it was refreshed from; then
+   * that newer one is answered, and the refresh is dropped.
+   */
+  private async keepRefreshed<T extends Credential>(
+    providerName: string,
+    config: NormalizedProviderConfig<T>,
+    loaded: ResolvedCredential<T>,
+    refreshedFrom: Credential | undefined,
+    mark: string | null | symbol,
+  ): Promise<ResolvedCredential<T> | null> {
+    let newer: Credential | null | undefined;
+    try {
+      newer = await this.vault.storeRefreshedCredential(
+        this.context.sessionId,
+        providerName,
+        loaded.credential,
+        config.scope,
+        this.userId,
+        config.cacheTtl,
+        (kept) => kept === null || sameCredential(kept, refreshedFrom),
+        async () => (await this.changeMarkOf(config)) === mark,
+      );
+    } catch (error) {
+      this.logger?.warn(`Failed to store in vault "${providerName}":`, error);
+    }
+    if (newer === undefined) {
+      this.cache.set(providerName, loaded, config.cacheTtl);
+      return loaded;
+    }
+    this.logger?.debug(`Another refresh of "${providerName}" kept a newer credential; this one is dropped`);
+    const current = await this.liveFromVault<T>(providerName, config);
+    if (current) this.cache.set(providerName, current, config.cacheTtl);
+    return current;
+  }
+
+  /** The live credential the vault keeps for the caller, or null. */
+  private async liveFromVault<T extends Credential>(
+    providerName: string,
+    config: NormalizedProviderConfig<T>,
+  ): Promise<ResolvedCredential<T> | null> {
+    const current = await this.loadFromVault<T>(providerName, config);
+    return current && this.isValid(current) ? current : null;
+  }
+
   /** The change mark, or a value no other read equals when it cannot be read: the load is then taken as overtaken. */
   private changeMarkOf(config: { scope: CredentialScope }): Promise<string | null | symbol> {
-    return this.vault
-      .changeMark(this.context.sessionId, config.scope, this.userId)
-      .catch(() => Symbol('unreadable change mark'));
+    const revocations = this.revocations;
+    return this.vault.changeMark(this.context.sessionId, config.scope, this.userId).then(
+      (mark) => (revocations === 0 ? mark : JSON.stringify([revocations, mark])),
+      () => Symbol('unreadable change mark'),
+    );
   }
 
   /**

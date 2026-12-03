@@ -369,6 +369,45 @@ describe('Crypto Module', () => {
       ).toThrow();
     });
 
+    describe('a shortened authentication tag', () => {
+      const key = new Uint8Array(32).fill(0x42);
+      const iv = new Uint8Array(12).fill(0x24);
+      const plaintext = new TextEncoder().encode('only the full tag opens this');
+      const sealed = nodeCrypto.encryptAesGcm(key, plaintext, iv);
+
+      // A GCM tag cut short is a valid shorter tag for the same message, so a decrypt that takes any length opens it.
+      it.each([4, 8, 12, 13, 14, 15])('is refused at %i bytes by the Node implementation called directly', (length) => {
+        expect(() => nodeCrypto.decryptAesGcm(key, sealed.ciphertext, iv, sealed.tag.slice(0, length))).toThrow();
+      });
+
+      it.each([4, 8, 12, 15])('is refused at %i bytes by the browser implementation called directly', (length) => {
+        expect(() => browserCrypto.decryptAesGcm(key, sealed.ciphertext, iv, sealed.tag.slice(0, length))).toThrow();
+      });
+
+      it.each([4, 8, 12, 15])('is refused at %i bytes by decryptAesGcm, before any decryption', (length) => {
+        expect(() => decryptAesGcm(key, sealed.ciphertext, iv, sealed.tag.slice(0, length))).toThrow(
+          `AES-GCM requires a 16-byte authentication tag, got ${length} bytes`,
+        );
+      });
+
+      it('is refused by the provider getCrypto returns', () => {
+        expect(() => getCrypto().decryptAesGcm(key, sealed.ciphertext, iv, sealed.tag.slice(0, 8))).toThrow();
+      });
+
+      it('leaves the full 16-byte tag working in both implementations', () => {
+        expect(nodeCrypto.decryptAesGcm(key, sealed.ciphertext, iv, sealed.tag)).toEqual(plaintext);
+        expect(browserCrypto.decryptAesGcm(key, sealed.ciphertext, iv, sealed.tag)).toEqual(plaintext);
+        expect(getCrypto().decryptAesGcm(key, sealed.ciphertext, iv, sealed.tag)).toEqual(plaintext);
+      });
+
+      it('is refused with additional data bound as well', () => {
+        const recordKey = new TextEncoder().encode('frontmcp:keys-v2:session');
+        const bound = nodeCrypto.encryptAesGcm(key, plaintext, iv, recordKey);
+        expect(nodeCrypto.decryptAesGcm(key, bound.ciphertext, iv, bound.tag, recordKey)).toEqual(plaintext);
+        expect(() => nodeCrypto.decryptAesGcm(key, bound.ciphertext, iv, bound.tag.slice(0, 12), recordKey)).toThrow();
+      });
+    });
+
     // Input validation tests
     it('should throw for wrong key size in encryptAesGcm', () => {
       const wrongKey = randomBytes(16); // Should be 32

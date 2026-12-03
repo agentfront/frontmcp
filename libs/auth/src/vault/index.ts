@@ -21,6 +21,7 @@ export type {
   CredentialCacheEntry,
   VaultStorageKey,
   AuthProvidersVaultOptions,
+  AuthProvidersVaultKey,
   AuthProvidersVaultStorage,
   CredentialEventType,
   CredentialEvent,
@@ -76,6 +77,7 @@ export {
   UNIDENTIFIED_SESSION_PREFIX,
   credentialUserOwner,
   type AuthProvidersVaultStorageOptions,
+  type CredentialVaultLock,
 } from './auth-providers.vault';
 
 // Credential Loaders

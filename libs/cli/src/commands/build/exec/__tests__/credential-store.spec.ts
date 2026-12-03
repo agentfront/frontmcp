@@ -145,6 +145,32 @@ describe('the generated credential store', () => {
     return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64');
   }
 
+  it('refuses a blob whose authentication tag was cut short, and reads a full one', () => {
+    const built = { exports: {} as { decryptBlob(encoded: string, key: Buffer): unknown } };
+    const modules: Record<string, unknown> = { crypto, fs, path, os: { ...os, homedir: () => home } };
+    new Function('require', 'module', 'process', generateCredentialStoreSource('acme-cli'))(
+      (name: string) => modules[name],
+      built,
+      { platform: 'linux' },
+    );
+    const key = crypto.randomBytes(32);
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const encrypted = Buffer.concat([cipher.update(JSON.stringify(credential), 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+
+    expect(built.exports.decryptBlob(Buffer.concat([iv, tag, encrypted]).toString('base64'), key)).toEqual(credential);
+
+    // The blob layout is iv | tag | data, so a blob cut inside the tag reads as a short tag over no data.
+    const empty = crypto.createCipheriv('aes-256-gcm', key, iv);
+    empty.final();
+    const emptyTag = empty.getAuthTag();
+    for (const length of [4, 8, 12, 15]) {
+      const truncated = Buffer.concat([iv, emptyTag.subarray(0, length)]).toString('base64');
+      expect(() => built.exports.decryptBlob(truncated, key)).toThrow(/authentication tag/i);
+    }
+  });
+
   it('keeps a credential in an owner-only file, under a random key in an owner-only file of its own', async () => {
     const store = storeOn('linux');
 

@@ -605,9 +605,23 @@ the factory again, until it expires,
 or, for a credential without an expiry, until the provider's `cacheTtl` passes (default `defaultCacheTtl`, one hour).
 With a Redis or SQLite `tokenStorage`, the credentials go to that store, encrypted with a key derived from
 `VAULT_SECRET`, else `JWT_SECRET`, so every instance on the store and a restart find them; without either secret the
-key is random to the process, and startup logs a warning. Otherwise, or with
-`authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory. A `session` credential
+key is random to the process, and startup logs a warning. `VAULT_SECRET_PREVIOUS` (comma-separated) or
+`authProvidersVault.keys` (the current secret first, earlier ones after it; it replaces both variables) lists
+earlier secrets, so a credential written under one is still read, and encrypted again under the current secret; see "Rotating the vault secret" in the `create-tool` auth-providers reference. Otherwise, or
+with `authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory. A `session` credential
 of an anonymous caller without a verified session isn't kept.
+
+`refresh(provider)` runs once per caller and provider, across requests and across instances that share the store:
+the first takes a lock in the vault store (a key set only when absent, with a TTL) and refreshes; the others wait,
+polling, and answer the credential it kept. The provider's `refresh` gets the credential the vault keeps as
+`existingCredential` (a copy), and its result is written only while the vault still keeps that credential, in one
+compare-and-set step on a store that has one (memory, Redis, Upstash, Vercel KV, SQLite); otherwise the newer kept
+credential is answered. A `set()`, `rotate()` or `revoke()` that lands meanwhile wins over the refresh. A lock lasts at
+most `lockTtl`, an optional constructor option of `AuthProvidersVault` (default 15 seconds; not an `@FrontMcp` or
+`authProvidersVault` setting), so a holder that stopped blocks the others no longer; a waiter refreshes without the
+lock after twice that. On a store without an atomic set-if-absent (Cloudflare KV, or an adapter without
+`expireIfEquals`), refreshes run one at a time per instance only, with a debug log, and the write is checked and then
+made.
 
 On a server without `authProvidersVault`, `get()` and `headers()` throw `AuthProvidersNotConfiguredError`, naming
 the provider; uncaught, the client gets it under the code `AUTH_PROVIDERS_NOT_CONFIGURED`, with its message. A provider name listed twice is refused at startup. A name the vault doesn't register answers `null`,

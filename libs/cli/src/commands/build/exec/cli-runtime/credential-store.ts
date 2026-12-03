@@ -82,7 +82,8 @@ function decryptBlob(encoded, key) {
   var iv = buf.subarray(0, 12);
   var tag = buf.subarray(12, 28);
   var encrypted = buf.subarray(28);
-  var decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  // A truncated blob would leave a shorter tag, which Node accepts unless the length is pinned.
+  var decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
   decipher.setAuthTag(tag);
   var decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
   return JSON.parse(decrypted.toString('utf8'));
