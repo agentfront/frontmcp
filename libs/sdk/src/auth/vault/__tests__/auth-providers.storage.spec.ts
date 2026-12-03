@@ -1,0 +1,157 @@
+/**
+ * `authProvidersVault.storage` keeps credentials in the store it names, whatever the auth mode (#1631).
+ */
+import 'reflect-metadata';
+
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+import { type CredentialProviderConfig } from '@frontmcp/auth';
+import { z } from '@frontmcp/lazy-zod';
+import { MemoryStorageAdapter, mkdtemp, rm } from '@frontmcp/utils';
+
+import { createTestJwtIssuer, type TestJwtIssuer } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
+import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../../common';
+import { connect } from '../../../direct/connect';
+
+@Tool({ name: 'read_token', inputSchema: { provider: z.string() } })
+class ReadTokenTool extends ToolContext {
+  async execute({ provider }: { provider: string }) {
+    const resolved = await this.authProviders.get(provider);
+    return { token: resolved?.credential.type === 'bearer' ? resolved.credential.token : null };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [ReadTokenTool] })
+class DeskApp {}
+
+const AUDIENCE = 'desk-vault';
+const acquired: string[] = [];
+
+const jira: CredentialProviderConfig = {
+  name: 'jira',
+  scope: 'user',
+  loading: 'lazy',
+  factory: async ({ userSub }) => {
+    acquired.push(userSub ?? 'anonymous');
+    return { type: 'bearer', token: `jira-${acquired.length}-for-${userSub}` };
+  },
+};
+
+const savedSecrets = { VAULT_SECRET: process.env['VAULT_SECRET'], JWT_SECRET: process.env['JWT_SECRET'] };
+
+let issuer: TestJwtIssuer;
+let directory: string;
+
+beforeAll(async () => {
+  issuer = await createTestJwtIssuer();
+});
+
+beforeEach(async () => {
+  acquired.length = 0;
+  directory = await mkdtemp(path.join(os.tmpdir(), 'frontmcp-vault-storage-'));
+  process.env['VAULT_SECRET'] = 'vault-storage-spec-secret';
+});
+
+afterEach(async () => {
+  for (const [name, value] of Object.entries(savedSecrets)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  await rm(directory, { recursive: true, force: true });
+});
+
+function transparentServer(vault: Record<string, unknown>): FrontMcpConfigInput {
+  return {
+    info: { name: 'vault-storage', version: '1.0.0' },
+    apps: [DeskApp],
+    logging: { level: LogLevel.Off },
+    auth: {
+      mode: 'transparent',
+      provider: issuer.issuer,
+      providerConfig: { jwks: issuer.jwks },
+      expectedAudience: AUDIENCE,
+    },
+    authProvidersVault: { providers: [jira], ...vault },
+  } as FrontMcpConfigInput;
+}
+
+/** Start a server, read alice's jira token through it, and stop it. */
+async function aliceTokenOn(config: FrontMcpConfigInput): Promise<unknown> {
+  const token = await issuer.sign({ aud: AUDIENCE }, 'alice');
+  const client = await connect(config, { authToken: token, mode: 'cli' });
+  try {
+    const result = (await client.callTool('read_token', { provider: 'jira' })) as {
+      structuredContent: { token: unknown };
+    };
+    return result.structuredContent.token;
+  } finally {
+    await client.close();
+  }
+}
+
+describe('authProvidersVault.storage on a transparent-mode server', () => {
+  it('keeps a user credential across a restart and for every instance on the same SQLite file', async () => {
+    const config = transparentServer({ storage: { sqlite: { path: path.join(directory, 'vault.sqlite') } } });
+
+    const tokens = [await aliceTokenOn(config), await aliceTokenOn(config), await aliceTokenOn(config)];
+
+    expect(tokens).toEqual(['jira-1-for-alice', 'jira-1-for-alice', 'jira-1-for-alice']);
+    expect(acquired).toEqual(['alice']);
+  });
+
+  it('keeps credentials in a StorageAdapter it is given, and leaves it open when the server stops', async () => {
+    const adapter = new MemoryStorageAdapter({ enableSweeper: false });
+    const disconnect = jest.spyOn(adapter, 'disconnect');
+    const config = transparentServer({ storage: { adapter } });
+
+    const tokens = [await aliceTokenOn(config), await aliceTokenOn(config)];
+
+    expect(tokens).toEqual(['jira-1-for-alice', 'jira-1-for-alice']);
+    expect(await adapter.keys('authproviders:user:*')).toHaveLength(1);
+    expect(disconnect).not.toHaveBeenCalled();
+  });
+
+  it('stores nothing readable in the adapter: the credential is encrypted', async () => {
+    const adapter = new MemoryStorageAdapter({ enableSweeper: false });
+    await aliceTokenOn(transparentServer({ storage: { adapter } }));
+
+    const [key] = await adapter.keys('authproviders:user:*');
+    const stored = await adapter.get(key);
+
+    expect(stored).not.toContain('jira-1-for-alice');
+    expect(key).not.toContain('alice');
+  });
+
+  it("keeps them in each server's memory with storage: 'memory'", async () => {
+    const config = transparentServer({ storage: 'memory' });
+
+    expect([await aliceTokenOn(config), await aliceTokenOn(config)]).toEqual(['jira-1-for-alice', 'jira-2-for-alice']);
+  });
+
+  it('keeps them in memory without storage, as in 1.15.0', async () => {
+    const config = transparentServer({});
+
+    expect([await aliceTokenOn(config), await aliceTokenOn(config)]).toEqual(['jira-1-for-alice', 'jira-2-for-alice']);
+  });
+
+  it('refuses to start on a storage it does not know', async () => {
+    await expect(aliceTokenOn(transparentServer({ storage: { mongo: { url: 'mongodb://db' } } }))).rejects.toThrow(
+      /storage/,
+    );
+  });
+});
+
+describe('authProvidersVault.storage when the providers cannot be registered', () => {
+  it('closes the store the server opened, and keeps the error', async () => {
+    const disconnect = jest.spyOn(MemoryStorageAdapter.prototype, 'disconnect');
+    try {
+      await expect(aliceTokenOn(transparentServer({ storage: 'memory', providers: [jira, jira] }))).rejects.toThrow(
+        /already registered/,
+      );
+      expect(disconnect).toHaveBeenCalled();
+    } finally {
+      disconnect.mockRestore();
+    }
+  });
+});
