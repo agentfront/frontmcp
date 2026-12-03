@@ -20,6 +20,10 @@ describe('partitionKeySchema', () => {
     expect(partitionKeySchema.parse('userId')).toBe('userId');
   });
 
+  it('should accept "tenant"', () => {
+    expect(partitionKeySchema.parse('tenant')).toBe('tenant');
+  });
+
   it('should accept "global"', () => {
     expect(partitionKeySchema.parse('global')).toBe('global');
   });

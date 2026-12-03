@@ -79,6 +79,12 @@ export type Unsubscribe = () => Promise<void>;
  * ```
  */
 export interface StorageAdapter {
+  /**
+   * True when values are written as clear text into browser storage that the page's own scripts can read, such as
+   * localStorage without an encryption key. Callers that store secrets check it.
+   */
+  readonly writesPlaintext?: boolean;
+
   // ============================================
   // Connection Lifecycle
   // ============================================

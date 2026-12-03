@@ -153,11 +153,38 @@ export const SkillsListRequestSchema = z.object({
       sortBy: z.enum(['name', 'priority', 'createdAt']).optional().describe('Field to sort by'),
       sortOrder: z.enum(['asc', 'desc']).optional().describe('Sort order'),
       includeHidden: z.boolean().optional().describe('Include hidden skills'),
+      cursor: z.string().optional().describe('Opaque cursor from a previous nextCursor (SEP-2640)'),
     })
     .optional(),
 });
 
 export type SkillsListRequest = z.infer<typeof SkillsListRequestSchema>;
+
+/**
+ * One file of a skill in a SEP-2640 entry: its URI, and the SHA-256 digest and size of the exact
+ * bytes `resources/read` returns for it.
+ */
+export const SkillFileEntrySchema = z.object({
+  uri: z.string(),
+  digest: z.string().regex(/^sha256:[\da-f]{64}$/),
+  size: z.number().int().nonnegative(),
+});
+
+/** Every file of a skill, `SKILL.md` included, or `"dynamic"`. */
+export const SkillEntryResourcesSchema = z.union([z.array(SkillFileEntrySchema), z.literal('dynamic')]);
+
+/** The SEP-2640 fields of a skill entry: its `SKILL.md` URI, the frontmatter verbatim, and the file manifest. */
+const sep2640EntryShape = {
+  uri: z.string(),
+  frontmatter: z.record(z.string(), z.unknown()),
+  resources: SkillEntryResourcesSchema,
+};
+
+/** `ttlMs` and `cacheScope`, which protocol 2026-07-28 adds to the skills results. */
+const cacheFieldsShape = {
+  ttlMs: z.number().int().nonnegative().optional(),
+  cacheScope: z.enum(['public', 'private']).optional(),
+};
 
 /**
  * Response schema for skills/list validation.
@@ -171,10 +198,15 @@ export const SkillsListResultSchema = z.object({
       tags: z.array(z.string()).optional(),
       priority: z.number().optional(),
       bundleVersion: z.string().optional().describe('Version of the bundle a runtime-registered skill came from'),
+      uri: sep2640EntryShape.uri.optional(),
+      frontmatter: sep2640EntryShape.frontmatter.optional(),
+      resources: sep2640EntryShape.resources.optional(),
     }),
   ),
   total: z.number(),
   hasMore: z.boolean(),
+  nextCursor: z.string().optional(),
+  ...cacheFieldsShape,
 });
 
 /**
@@ -182,5 +214,88 @@ export const SkillsListResultSchema = z.object({
  * Index signature allows additional server-provided properties for forward compatibility.
  */
 export type SkillsListResult = z.infer<typeof SkillsListResultSchema> & {
+  [key: string]: unknown;
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Skills Get Types (SEP-2640)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Request schema for `skills/get`: one skill by its `SKILL.md` URI, listed or not.
+ */
+export const SkillsGetRequestSchema = z.object({
+  method: z.literal('skills/get'),
+  params: z.object({
+    uri: z.string().describe("The skill's SKILL.md URI"),
+  }),
+});
+
+export type SkillsGetRequest = z.infer<typeof SkillsGetRequestSchema>;
+
+/**
+ * Response schema for `skills/get`: the skill's SEP-2640 entry, with the same extra keys a
+ * `skills/list` entry carries.
+ */
+export const SkillsGetResultSchema = z.object({
+  skill: z.object({
+    ...sep2640EntryShape,
+    id: z.string().optional(),
+    name: z.string().optional(),
+    description: z.string().optional(),
+    tags: z.array(z.string()).optional(),
+    priority: z.number().optional(),
+    bundleVersion: z.string().optional(),
+  }),
+  ...cacheFieldsShape,
+});
+
+/**
+ * Skills get result type.
+ * Index signature allows additional server-provided properties for forward compatibility.
+ */
+export type SkillsGetResult = z.infer<typeof SkillsGetResultSchema> & {
+  [key: string]: unknown;
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Directory Read Types (SEP-2640)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Request schema for `resources/directory/read`: the direct children of a directory resource.
+ */
+export const ResourcesDirectoryReadRequestSchema = z.object({
+  method: z.literal('resources/directory/read'),
+  params: z.object({
+    uri: z.string().describe('URI of the directory resource to read'),
+    cursor: z.string().optional().describe('Opaque cursor from a previous nextCursor'),
+  }),
+});
+
+export type ResourcesDirectoryReadRequest = z.infer<typeof ResourcesDirectoryReadRequestSchema>;
+
+/**
+ * Response schema for `resources/directory/read`: each child is a subdirectory (`inode/directory`) or a
+ * file with its MIME type and size.
+ */
+export const ResourcesDirectoryReadResultSchema = z.object({
+  resources: z.array(
+    z.object({
+      uri: z.string(),
+      name: z.string(),
+      mimeType: z.string(),
+      size: z.number().int().nonnegative().optional(),
+    }),
+  ),
+  nextCursor: z.string().optional(),
+  ...cacheFieldsShape,
+});
+
+/**
+ * Directory read result type.
+ * Index signature allows additional server-provided properties for forward compatibility.
+ */
+export type ResourcesDirectoryReadResult = z.infer<typeof ResourcesDirectoryReadResultSchema> & {
   [key: string]: unknown;
 };

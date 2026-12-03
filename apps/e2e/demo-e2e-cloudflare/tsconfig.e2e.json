@@ -5,5 +5,5 @@
     "module": "commonjs",
     "types": ["jest", "node"]
   },
-  "include": ["e2e/**/*.ts", "fixture/src/**/*.ts"]
+  "include": ["e2e/**/*.ts", "fixture/src/**/*.ts", "fixture-matrix/src/**/*.ts"]
 }

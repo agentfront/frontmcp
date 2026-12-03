@@ -12,6 +12,7 @@
 import { escapeControlCharacters } from '@frontmcp/utils';
 
 import { noopAuthLogger, type AuthLogger } from '../common/auth-logger.interface';
+import { type UserStoreOwner } from '../utils/user-store-owner';
 import { buildCredentialResumeUrl, signCredentialResumeToken } from './credential-resume-link';
 import {
   type CredentialsAccessor,
@@ -28,10 +29,12 @@ export interface CredentialsAccessorDeps {
   /** The per-session credential vault. */
   vault: SessionCredentialVault;
   /**
-   * Resolve the current request's authenticated subject. Returns undefined for
-   * anonymous/unauthenticated requests (no credentials are exposed then).
+   * Resolve the current request's authenticated subject (qualified by issuer or tenant when the server keys it so).
+   * Returns undefined for anonymous/unauthenticated requests (no credentials are exposed then).
    */
-  resolveSub: () => string | undefined;
+  resolveSub: () => UserStoreOwner | undefined;
+  /** Who a connect page names for the current request (`connectAccountOf()`), if anyone. */
+  resolveAccount?: () => string | undefined;
   /** Server HMAC signing secret used for resume tokens. */
   signingSecret: string;
   /** Auth scope base path used to build the resume URL (e.g. `https://host/mcp`). */
@@ -44,7 +47,8 @@ export interface CredentialsAccessorDeps {
 
 export class CredentialsAccessorImpl implements CredentialsAccessor {
   private readonly vault: SessionCredentialVault;
-  private readonly resolveSub: () => string | undefined;
+  private readonly resolveSub: () => UserStoreOwner | undefined;
+  private readonly resolveAccount?: () => string | undefined;
   private readonly signingSecret: string;
   private readonly basePath: string;
   private readonly resumeTtlMs?: number;
@@ -53,6 +57,7 @@ export class CredentialsAccessorImpl implements CredentialsAccessor {
   constructor(deps: CredentialsAccessorDeps) {
     this.vault = deps.vault;
     this.resolveSub = deps.resolveSub;
+    this.resolveAccount = deps.resolveAccount;
     this.signingSecret = deps.signingSecret;
     this.basePath = deps.basePath;
     this.resumeTtlMs = deps.resumeTtlMs;
@@ -88,7 +93,11 @@ export class CredentialsAccessorImpl implements CredentialsAccessor {
       return { connected: true, key, credential: existing };
     }
 
-    const token = signCredentialResumeToken({ sub, key, context, ttlMs: this.resumeTtlMs }, this.signingSecret);
+    const account = this.resolveAccount?.();
+    const token = signCredentialResumeToken(
+      { sub, key, context, ...(account !== undefined && { account }), ttlMs: this.resumeTtlMs },
+      this.signingSecret,
+    );
     const resumeUrl = buildCredentialResumeUrl(this.basePath, token);
     this.logger.debug(
       `CredentialsAccessor: credential "${escapeControlCharacters(key)}" not connected; issued resume link`,

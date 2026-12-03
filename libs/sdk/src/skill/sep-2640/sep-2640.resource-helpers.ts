@@ -16,11 +16,15 @@ import type { SkillContent } from '../../common/interfaces';
 import type { SkillMetadata } from '../../common/metadata/skill.metadata';
 import { PublicMcpError, ResourceNotFoundError } from '../../errors';
 import { SkillBundleNotLoadedError } from '../errors/skill-bundle-not-loaded.error';
+import { assertSkillAuthorized, filterSkillsByAuthorities } from '../skill-authorities.helper';
 import { findSkillCatalogSource, readySkillCatalog } from '../skill-catalog-source';
+import { externalSkillEntry } from '../skill-external-entry';
 import { isSkillServable } from '../skill-filter.helper';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
 import { serializeSkillMd } from './sep-2640.builders';
+import { warnSkillAliasRead } from './sep-2640.deprecations';
+import { isAgentSkillName, skillAliases } from './sep-2640.skill-name';
 
 /**
  * Get all skills visible under MCP that the SEP-2640 transport binding
@@ -33,6 +37,19 @@ export function getSepVisibleSkills(scope: ScopeEntry): SkillEntry[] {
 }
 
 /**
+ * Every skill a `skill://` URI may address: the MCP-visible ones, then those hidden from discovery
+ * (`hideFromDiscovery`), which `skills/get` and `resources/read` still serve. Listings use
+ * {@link getSepVisibleSkills}.
+ */
+export function getSepServedSkills(scope: ScopeEntry): SkillEntry[] {
+  const registry = scope.skills;
+  if (!registry || !registry.hasAny()) return [];
+  const served = registry.getSkills({ visibility: 'mcp', includeHidden: true });
+  const isHidden = (skill: SkillEntry) => skill.metadata.hideFromDiscovery === true;
+  return [...served.filter((skill) => !isHidden(skill)), ...served.filter(isHidden)];
+}
+
+/**
  * Skills a read-only external provider (`skillsConfig.externalProvider`) serves that no registered skill
  * shadows. They have no directory or nested path, so each is addressed by its name.
  */
@@ -41,6 +58,18 @@ export async function getExternalProviderSkills(scope: ScopeEntry): Promise<Skil
   if (registry?.getExternalProvider()?.isReadOnly() !== true) return [];
   const { skills } = await registry.listSkills({ limit: Number.MAX_SAFE_INTEGER });
   return skills.filter((metadata) => !registry.findByName(metadata.name));
+}
+
+/**
+ * The skill a read-only external provider serves at a single-segment `skillPath`, with the entry the visibility rules
+ * judge it by (its authorities, `availableWhen` and the `skills:filter` flow), unless a registered skill owns it.
+ */
+export async function findExternalProviderSkill(
+  scope: ScopeEntry,
+  skillPath: string,
+): Promise<{ content: SkillContent; entry: SkillEntry } | undefined> {
+  const content = await loadExternalProviderSkill(scope, skillPath);
+  return content && { content, entry: externalSkillEntry(scope, content) };
 }
 
 /** The skill a read-only external provider serves at a single-segment `skillPath`, unless a registered skill owns it. */
@@ -61,18 +90,19 @@ export async function loadExternalProviderSkill(
  * supporting clients that pass `skill://my-skill/SKILL.md` for skills
  * registered without an explicit `metadata.skillPath`.
  *
- * A single-segment path may also be the id of such a skill: `skills/list`, `skills/search` and the
- * Skilled OpenAPI meta-tools report skills by id, and a bundle skill's id (`invoices`) is not its
- * name (`Invoices`). The canonical URI, the one `skill://index.json` and `resources/list` list,
- * stays the name form SEP-2640 requires; the id form is only accepted. The registry refuses a skill
- * whose id is another skill's path, so the id form names one skill.
+ * A single-segment path may also be a deprecated alias: the id of such a skill (`skills/search` and the
+ * Skilled OpenAPI meta-tools report skills by id), or the name or id of a skill registered at runtime
+ * whose name breaks the Agent Skills rules, which is published under a name derived from its id
+ * (`Invoices` at `skill://invoices/SKILL.md`). Aliases read, are never listed, log a deprecation warning
+ * once, and stop resolving in 2.0. The registry refuses a skill whose id is another skill's path, so an
+ * alias names one skill.
  */
 export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntry | undefined {
   const registry = scope.skills;
   if (!registry || !registry.hasAny()) return undefined;
   if (typeof skillPath !== 'string' || skillPath.length === 0) return undefined;
 
-  const visible = getSepVisibleSkills(scope);
+  const visible = getSepServedSkills(scope);
   // Exact path match first (multi-segment paths)
   const byPath = visible.find((s) => s.getSkillPath() === skillPath);
   if (byPath) return byPath;
@@ -84,9 +114,21 @@ export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntr
   const byName = visible.find((s) => s.name === lastSegment && s.getSkillPath() === lastSegment);
   if (byName) return byName;
 
-  // Last: a single segment naming the id of a skill addressed by its name (no explicit skillPath).
   if (segments.length !== 1) return undefined;
-  return visible.find((s) => s.metadata.id === lastSegment && s.getSkillPath() === s.metadata.name);
+  const byAlias = visible.find((s) => skillAliases(s).includes(lastSegment));
+  if (byAlias) warnSkillAliasRead(scope.logger, lastSegment, byAlias.getSkillPath());
+  return byAlias;
+}
+
+/**
+ * A skill's content as its own `SKILL.md` URI serves it: named by the last segment of its path, which
+ * differs from its registry name only for a skill registered at runtime under a name the Agent Skills
+ * rules refuse.
+ */
+export function publishedSkillContent(skill: SkillEntry, content: SkillContent): SkillContent {
+  const segments = skill.getSkillPathSegments();
+  const name = segments[segments.length - 1];
+  return content.name === name || isAgentSkillName(content.name) ? content : { ...content, name };
 }
 
 /**
@@ -121,6 +163,22 @@ export async function findAndLoadSkillByPath(
   }
 
   return { loadResult, instance: entry as SkillInstance };
+}
+
+/**
+ * Refuse a read of a skill the caller may not use. A skill hidden from discovery, which 1.15.0 served to no one,
+ * answers as not found, so a caller it is not for learns nothing of it; any other skill answers as a denied call
+ * (AuthorityDeniedError, -32003), as before.
+ */
+export async function assertSkillReadable(
+  scope: ScopeEntry,
+  skill: SkillEntry,
+  authInfo: Record<string, unknown>,
+  uri: string,
+): Promise<void> {
+  if (skill.metadata.hideFromDiscovery !== true) return assertSkillAuthorized(scope, skill, authInfo);
+  const [authorized] = await filterSkillsByAuthorities(scope, [skill], authInfo);
+  if (!authorized) throw new ResourceNotFoundError(uri);
 }
 
 /**

@@ -63,7 +63,8 @@ export default class Server {}
 `user` scope needs a signed-in caller. An anonymous caller is refused with `RememberIdentityError`; see
 [Scopes](#scopes). User memory belongs to the subject together with the issuer of its token, so the same `sub` from
 two issuers names two users; up to 1.13 it was keyed by the subject alone, and such entries are not found after the
-upgrade.
+upgrade. When the server sets `auth.tenant`, the caller's tenant is part of the key too, so the same `sub` in two
+tenants names two users; without `auth.tenant` the key is unchanged.
 
 ## Options
 

@@ -6,8 +6,11 @@
  */
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
+import type { StorageAdapter, UpstashAdapterOptions, VercelKvAdapterOptions } from '@frontmcp/utils';
 
+import type { TokenStorageSqliteConfig } from '../options/interfaces';
 import type { AuthorizationVault, Credential } from '../session';
+import type { RedisConfig } from '../session/transport-session.types';
 
 // ============================================
 // Credential Scope
@@ -96,6 +99,13 @@ export interface CredentialFactoryContext {
   sessionId: string;
   /** User subject identifier (from JWT sub claim) */
   userSub?: string;
+  /**
+   * The caller's subject qualified by issuer and/or tenant, when `user`-scoped credentials are kept for that rather
+   * than `userSub`: with `auth.tenant`, the caller's issuer, tenant and subject together; for a token from another
+   * issuer than the server's own, its issuer and subject. Such credentials live under keys of their own (`q:user:`),
+   * apart from every bare subject's.
+   */
+  userKey?: string;
   /** User email */
   userEmail?: string;
   /** User name */
@@ -138,6 +148,25 @@ export type CredentialRefreshFn<T extends Credential = Credential> = (
  */
 export type CredentialHeadersFn<T extends Credential = Credential> = (credential: T) => Record<string, string>;
 
+/**
+ * What the connect page of a `user` provider does with the value the user enters: the credential to keep for them, or
+ * a message the page shows to ask again.
+ */
+export type CredentialConnectResult<T extends Credential = Credential> =
+  | { ok: true; credential: T }
+  | { ok: false; message: string };
+
+/**
+ * A connect page for a `user` provider: a link, signed for one signed-in user and used once, to a page where they enter
+ * the value `verify` turns into their credential.
+ */
+export interface CredentialConnectConfig<T extends Credential = Credential> {
+  /** The label of the page's one field (default: the provider's name). */
+  label?: string;
+  /** Checks what the user entered, and returns the credential to keep for them. */
+  verify: (input: { value: string; userSub: string; tenantId?: string }) => Promise<CredentialConnectResult<T>>;
+}
+
 // ============================================
 // Credential Provider Config
 // ============================================
@@ -162,6 +191,12 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
   cacheTtl?: number;
 
   /**
+   * How long a credential kept with `set()`, `rotate()` or a connect page is kept, in milliseconds, when it has no
+   * `expiresAt`. Unset, it is kept until it is revoked; `cacheTtl` is for what the factory acquires.
+   */
+  storedTtl?: number;
+
+  /**
    * Factory function to acquire credentials.
    * Called on first access (lazy) or session init (eager).
    */
@@ -179,11 +214,25 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
    */
   toHeaders?: CredentialHeadersFn<T>;
 
+  /**
+   * The origins `this.fetch()` may send this provider's credential to: exact origins (`https://api.example.com`), or
+   * every subdomain of a host (`https://*.example.com`). A request to any other origin is refused, and so is one to a
+   * loopback, private or link-local address unless an entry names its exact origin. Unset, the credential goes to any
+   * origin a tool asks for; 2.0 requires origins.
+   */
+  origins?: string[];
+
   /** Custom metadata to pass to factory */
   metadata?: Record<string, unknown>;
 
   /** Required for this provider to be available (default: false) */
   required?: boolean;
+
+  /**
+   * A connect page the caller can open when they have no credential: on a `user` provider, in every auth mode with a
+   * signed-in user. A tool that lists the provider in `authProviders` answers with its link.
+   */
+  connect?: CredentialConnectConfig<T>;
 }
 
 export const credentialProviderConfigSchema = z
@@ -193,12 +242,16 @@ export const credentialProviderConfigSchema = z
     scope: credentialScopeSchema,
     loading: loadingStrategySchema,
     cacheTtl: z.number().nonnegative().optional(),
+    storedTtl: z.number().positive().optional(),
     // Functions validated at runtime, not via Zod (Zod 4 compatibility)
     factory: z.any(),
     refresh: z.any().optional(),
     toHeaders: z.any().optional(),
+    origins: z.array(z.string()).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
     required: z.boolean().optional(),
+    // Checked when the provider is registered
+    connect: z.any().optional(),
   })
   .strict();
 
@@ -272,14 +325,67 @@ export interface VaultStorageKey {
 // ============================================
 
 /**
+ * Where `authProvidersVault` keeps credentials, in any auth mode:
+ *
+ * - `'memory'` — this process only.
+ * - `{ redis }`, `{ vercelKv }`, `{ upstash }`, `{ sqlite }` — shared by every instance on that store, and kept across
+ *   restarts.
+ * - `{ adapter }` — a `StorageAdapter` you built, such as `@frontmcp/edge`'s Durable Object store. You connect and
+ *   close it; the server connects it if needed and never closes it.
+ */
+export type AuthProvidersVaultStorage =
+  | 'memory'
+  | { redis: RedisConfig }
+  | { vercelKv: VercelKvAdapterOptions }
+  | { upstash: UpstashAdapterOptions }
+  | { sqlite: TokenStorageSqliteConfig }
+  | { adapter: StorageAdapter };
+
+/** Whose credential a {@link CredentialSource} is asked about. */
+export interface CredentialSourceRequest {
+  provider: string;
+  scope: CredentialScope;
+  /** The signed-in user; undefined for a caller who isn't signed in. */
+  user?: CredentialPrincipal;
+  /** The session `session` credentials are kept for. */
+  sessionId: string;
+}
+
+/**
+ * Where credentials live outside the vault: a connection platform (such as Nango) or a secret manager (such as
+ * HashiCorp Vault, OpenBao or a cloud KMS). `this.authProviders.get()` asks it when the vault has no credential, before
+ * the provider's factory, and keeps what it returns as a factory's credential is kept. The optional methods get the
+ * caller's `set()`, `rotate()`, `revoke()` and `revokeAll()`, and the vault's `deleteUser()`, before the vault does.
+ */
+export interface CredentialSource {
+  /** The caller's credential for the provider, or null when the source has none. */
+  get(request: CredentialSourceRequest): Promise<Credential | null>;
+  /** Keep a credential the caller set or rotated. */
+  set?(request: CredentialSourceRequest, credential: Credential): Promise<void>;
+  /** Delete the caller's credential for the provider. */
+  delete?(request: CredentialSourceRequest): Promise<void>;
+  /** Delete every credential of a user. */
+  deleteUser?(user: CredentialPrincipal): Promise<void>;
+}
+
+/**
  * Configuration options for AuthProviders vault
  */
 export interface AuthProvidersVaultOptions {
   /** Enable AuthProvidersVault (default: true if any providers registered) */
   enabled?: boolean;
 
+  /**
+   * Where credentials are kept, whatever the auth mode. When set, it is used in place of `auth.tokenStorage`, and
+   * `useSharedStorage` is not read. Unset: `auth.tokenStorage` when it is Redis or SQLite, else memory.
+   */
+  storage?: AuthProvidersVaultStorage;
+
   /** Keep credentials, encrypted, in a Redis or SQLite `auth.tokenStorage` (default: true) */
   useSharedStorage?: boolean;
+
+  /** Where credentials live outside the vault, asked before a provider's factory (see {@link CredentialSource}) */
+  source?: CredentialSource;
 
   /** Custom namespace for credential storage (default: 'authproviders:') */
   namespace?: string;
@@ -297,13 +403,65 @@ export interface AuthProvidersVaultOptions {
 export const authProvidersVaultOptionsSchema = z
   .object({
     enabled: z.boolean().optional(),
+    // Checked in full when the vault connects it, so a server without authProvidersVault never loads that check
+    storage: z.custom<AuthProvidersVaultStorage>().optional(),
     useSharedStorage: z.boolean().optional().default(true),
+    // Checked when the vault starts, so a server without authProvidersVault never loads that check
+    source: z.custom<CredentialSource>().optional(),
     namespace: z.string().optional().default('authproviders:'),
     defaultCacheTtl: z.number().nonnegative().optional().default(3600000),
     maxCredentialsPerSession: z.number().positive().optional().default(100),
     providers: z.array(credentialProviderConfigSchema).optional(),
   })
   .strict();
+
+// ============================================
+// Credential changes
+// ============================================
+
+/** A signed-in user, as their credentials are kept: the subject, with the issuer and tenant of their token. */
+export interface CredentialPrincipal {
+  /** The user's subject (`sub`). */
+  sub: string;
+  /** The issuer (`iss`) of the user's token. */
+  issuer?: string;
+  /** The user's tenant, on a server with `auth.tenant`. */
+  tenantId?: string;
+  /**
+   * The issuer of a token from another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`): such
+   * a subject names a user only together with it, so their credentials are kept under both.
+   */
+  principalIssuer?: string;
+}
+
+/** Whose credentials a change is about. */
+export interface CredentialChangeCaller {
+  /** The signed-in user; undefined for a caller who isn't signed in. */
+  user?: CredentialPrincipal;
+  /** The session the server verified for the request that made the change, if any. */
+  sessionId?: string;
+}
+
+/**
+ * - `set`: a credential was kept for the caller with `set()`.
+ * - `rotated`: the caller's credential was replaced with `rotate()`.
+ * - `revoked`: the caller's credentials were deleted with `revoke()` or `revokeAll()`.
+ * - `user-deleted`: every `user` credential of a user was deleted with `deleteUser()`.
+ */
+export type CredentialChangeType = 'set' | 'rotated' | 'revoked' | 'user-deleted';
+
+/** A change to a caller's kept credentials. It names the providers, never a credential. */
+export interface CredentialChangeEvent {
+  type: CredentialChangeType;
+  /** The providers whose credential changed. */
+  providers: string[];
+  caller: CredentialChangeCaller;
+  /** When it changed, in epoch milliseconds. */
+  at: number;
+}
+
+/** Told of each change to a caller's kept credentials; the change waits for it to finish. */
+export type CredentialChangeListener = (event: CredentialChangeEvent) => void | Promise<void>;
 
 // ============================================
 // Events

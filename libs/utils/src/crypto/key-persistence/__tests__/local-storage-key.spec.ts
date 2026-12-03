@@ -8,6 +8,7 @@ import { cryptoProvider } from '#crypto-provider';
 import { LocalStorageAdapter } from '../../../storage/adapters/localstorage';
 import { base64urlEncode, randomBytes } from '../../index';
 import { createKeyPersistence, createKeyPersistenceWithStorage } from '../factory';
+import { KeyPersistence, PlaintextKeyStorageError } from '../key-persistence';
 import {
   LocalStorageKeyLostError,
   LocalStorageKeyRequiredError,
@@ -384,6 +385,80 @@ describe('createKeyPersistence with localStorage', () => {
 
       expect((await keys.getOrCreateSecret('session')).type).toBe('secret');
       expect(lsStore.has(INSTALL_SALT_KEY)).toBe(false);
+    });
+  });
+
+  describe('key material and clear text in localStorage', () => {
+    it('never writes a record as clear text through createKeyPersistence', async () => {
+      installFakeIndexedDB();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const keys = await createKeyPersistence({ type: 'localstorage' });
+        const secret = await keys.getOrCreateSecret('session');
+
+        expect(keys.getAdapter().writesPlaintext).toBe(false);
+        for (const [storageKey, value] of lsStore) {
+          expect(value).not.toContain(secret.secret);
+          if (storageKey.startsWith(RECORD_PREFIX)) expect(JSON.parse(value)).toMatchObject({ v: '' });
+        }
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('only reads, copies and deletes the records under the derived key, never writes them', async () => {
+      installFakeIndexedDB();
+      const derived = recordsOfAnOlderTab();
+      await derived.set('session', JSON.stringify(await newSecret('session')));
+      const setItem = jest.spyOn(lsMock, 'setItem');
+      const now = Date.now();
+      try {
+        const keys = await createKeyPersistence({ type: 'localstorage', enableCache: false });
+        await keys.getSecret('session');
+        await keys.getOrCreateSecret('created-after');
+        await keys.set({ ...(await newSecret('session')), kid: 'session' });
+        await keys.delete('session');
+        const later = jest.spyOn(Date, 'now').mockReturnValue(now + EIGHT_DAYS_MS);
+        await createKeyPersistence({ type: 'localstorage' });
+        later.mockRestore();
+
+        const written = setItem.mock.calls.map(([storageKey]) => storageKey);
+        expect(written.filter((storageKey) => storageKey.startsWith(DERIVED_RECORD_PREFIX))).toEqual([]);
+        expect(written.some((storageKey) => storageKey.startsWith(RECORD_PREFIX))).toBe(true);
+      } finally {
+        setItem.mockRestore();
+      }
+    });
+
+    it('warns once that a plain LocalStorageAdapter writes key material as clear text, naming encryptionKey', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const plain = new LocalStorageAdapter({ prefix: 'app:keys:' });
+        await plain.connect();
+        const keys = createKeyPersistenceWithStorage(plain);
+
+        await keys.getOrCreateSecret('first');
+        await createKeyPersistenceWithStorage(plain).getOrCreateSecret('second');
+
+        expect(plain.writesPlaintext).toBe(true);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toContain('encryptionKey');
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('refuses a plain LocalStorageAdapter with requireEncryptedStorage, and takes an encrypted one', async () => {
+      const plain = new LocalStorageAdapter({ prefix: 'app:keys:' });
+      const encrypted = new LocalStorageAdapter({ prefix: 'app:keys:', encryptionKey: randomBytes(32) });
+
+      expect(() => new KeyPersistence({ storage: plain, requireEncryptedStorage: true })).toThrow(
+        PlaintextKeyStorageError,
+      );
+      expect(() => new KeyPersistence({ storage: plain, requireEncryptedStorage: true })).toThrow('encryptionKey');
+      expect(new KeyPersistence({ storage: encrypted, requireEncryptedStorage: true })).toBeInstanceOf(KeyPersistence);
+      expect(encrypted.writesPlaintext).toBe(false);
     });
   });
 });

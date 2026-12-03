@@ -1,12 +1,17 @@
+import { type ScopeEntry } from '../../common';
 import { type SkillMetadata } from '../../common/metadata';
 import { PublicMcpError } from '../../errors';
+import { servesSkillResources } from '../../skill/sep-2640/sep-2640.serving';
+import type { SkillsExtensionEntry } from '../../skill/sep-2640/sep-2640.skill-entry';
 import { assertSkillCatalogLoaded } from '../../skill/skill-catalog-source';
+import { createSkillEntryResolver, type SkillEntryResolver } from '../../skill/skill-entry.resolver';
 import { filterDiscoverableSkillResults } from '../../skill/skill-filter.helper';
 import { type SkillListOptions } from '../../skill/skill-storage.interface';
 import { type SkillRegistryInterface } from '../../skill/skill.registry';
 import { toSdkMcpError } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
+import { decodeOffsetCursor, encodeOffsetCursor } from './skills-cursor';
 import {
   SkillsListRequestSchema,
   SkillsListResultSchema,
@@ -42,10 +47,53 @@ async function listAllMatching(
   }
 }
 
+/** The fields every `skills/list` and `skills/get` entry has carried since before SEP-2640. */
+export function skillSummaryOf(registry: SkillRegistryInterface, metadata: SkillMetadata) {
+  const id = metadata.id ?? metadata.name;
+  const bundleVersion = registry.bundleVersionOf?.(id);
+  return {
+    id,
+    name: metadata.name,
+    description: metadata.description ?? '',
+    tags: metadata.tags,
+    priority: metadata.priority,
+    ...(bundleVersion !== undefined && { bundleVersion }),
+  };
+}
+
+/**
+ * The SEP-2640 fields of a listed skill, built for this caller, or undefined when no `skill://` URI
+ * serves it. A skill whose files can't be read is logged and listed with its URI, the frontmatter its metadata
+ * gives and `"dynamic"` files, so the rest of the page stays valid for SEP-2640 clients.
+ */
+async function sep2640EntryOf(
+  scope: ScopeEntry,
+  resolve: SkillEntryResolver,
+  metadata: SkillMetadata,
+  authInfo: unknown,
+  filterCtx: object,
+): Promise<SkillsExtensionEntry | undefined> {
+  // Loaded with the first listing, so a server that lists no skills never loads the SEP-2640 entry code
+  const sep2640 = await import('../../skill/sep-2640/sep-2640.skill-entry.js');
+  const skill = resolve(metadata.id ?? metadata.name);
+  try {
+    return skill
+      ? await sep2640.registeredSkillEntry(scope, skill, authInfo)
+      : await sep2640.providerSkillEntry(scope, metadata.name, authInfo, filterCtx);
+  } catch (error) {
+    scope.logger.warn(`skills/list: listing skill "${metadata.name}" without its files`, {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return sep2640.degradedSkillEntry(skill, metadata);
+  }
+}
+
 /**
  * MCP handler for skills/list custom method.
  *
- * Allows MCP clients to list all available skills.
+ * Allows MCP clients to list all available skills. Each entry carries the SEP-2640 fields (`uri`,
+ * `frontmatter`, `resources`) when the scope serves `skill://` resources, beside the fields it had
+ * before. Pages are named by `offset`/`limit`, or by the `cursor` a previous page's `nextCursor` gave.
  */
 export default function skillsListRequestHandler({
   scope,
@@ -57,8 +105,12 @@ export default function skillsListRequestHandler({
     responseSchema: SkillsListResultSchema,
     handler: async (request: SkillsListRequest, ctx) => {
       const params = request.params ?? {};
-      const { offset, limit, tags, sortBy, sortOrder, includeHidden } = params;
-      logger.verbose(`skills/list: offset=${offset}, limit=${limit}`);
+      const { offset, limit, tags, sortBy, sortOrder, includeHidden, cursor } = params;
+      logger.verbose(`skills/list: offset=${offset}, limit=${limit}, cursor=${cursor}`);
+      if ([offset, limit, tags, sortBy, sortOrder, includeHidden].some((param) => param !== undefined)) {
+        const { warnSkillsDeprecation } = await import('../../skill/sep-2640/sep-2640.deprecations.js');
+        warnSkillsDeprecation(scope.logger, 'skillsListParams');
+      }
 
       const skillRegistry = scope.skills;
       if (!skillRegistry) {
@@ -83,30 +135,35 @@ export default function skillsListRequestHandler({
         scope,
         skillRegistry,
         listedOverMcp.map((metadata) => ({ metadata })),
-        { authInfo, ctx: withMcpSurface(scope, ctx) },
+        { authInfo, ctx: withMcpSurface(scope, ctx), includeHidden },
       );
 
-      const start = offset ?? 0;
+      let start: number;
+      try {
+        // A fractional offset starts where slice() does, so the next cursor is a whole position
+        start = cursor !== undefined ? decodeOffsetCursor(cursor) : Math.floor(offset ?? 0);
+      } catch (error) {
+        throw toSdkMcpError(error);
+      }
       const page = visible.slice(start, start + (limit ?? DEFAULT_PAGE_SIZE));
+      const end = start + page.length;
 
-      // Transform to response format
-      const skills = page.map(({ metadata: s }) => {
-        const id = s.id ?? s.name;
-        const bundleVersion = skillRegistry.bundleVersionOf?.(id);
-        return {
-          id,
-          name: s.name,
-          description: s.description ?? '',
-          tags: s.tags,
-          priority: s.priority,
-          ...(bundleVersion !== undefined && { bundleVersion }),
-        };
-      });
+      const withSep2640 = servesSkillResources(scope);
+      const resolve = createSkillEntryResolver(skillRegistry);
+      const skills = await Promise.all(
+        page.map(async ({ metadata }) => {
+          const entry = withSep2640
+            ? await sep2640EntryOf(scope, resolve, metadata, ctx?.authInfo, withMcpSurface(scope, ctx))
+            : undefined;
+          return { ...skillSummaryOf(skillRegistry, metadata), ...entry };
+        }),
+      );
 
       const result = {
         skills,
         total: visible.length,
-        hasMore: start + page.length < visible.length,
+        hasMore: end < visible.length,
+        ...(end < visible.length && { nextCursor: encodeOffsetCursor(end) }),
       };
 
       // Validate result against schema

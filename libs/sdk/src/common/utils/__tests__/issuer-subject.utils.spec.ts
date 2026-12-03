@@ -1,5 +1,5 @@
 import { SESSION_ID_VALID_PATTERN } from '../../../context/frontmcp-context';
-import { issuerSubjectKey, resolveIssuer } from '../issuer-subject.utils';
+import { issuerSubjectKey, issuerTenantSubjectKey, resolveIssuer } from '../issuer-subject.utils';
 
 describe('resolveIssuer', () => {
   it('reads the issuer of the claims at the top level or under extra.user', () => {
@@ -32,5 +32,23 @@ describe('issuerSubjectKey', () => {
 
   it('is the subject alone, as up to 1.12.0, for a token without an issuer', () => {
     expect(issuerSubjectKey('', 'user-1')).toBe('user-1');
+  });
+});
+
+describe('issuerTenantSubjectKey (#1630)', () => {
+  it('is exactly issuerSubjectKey without a tenant', () => {
+    expect(issuerTenantSubjectKey('https://a.example', undefined, 'user-1')).toBe(
+      issuerSubjectKey('https://a.example', 'user-1'),
+    );
+    expect(issuerTenantSubjectKey('', undefined, 'user-1')).toBe('user-1');
+  });
+
+  it('gives the same subject in two tenants two keys, and none a key without a tenant has', () => {
+    const acme = issuerTenantSubjectKey('https://a.example', 'acme', 'user-1');
+    const globex = issuerTenantSubjectKey('https://a.example', 'globex', 'user-1');
+
+    expect(acme).not.toBe(globex);
+    expect(acme).not.toBe(issuerSubjectKey('https://a.example', 'user-1'));
+    expect(acme).toMatch(SESSION_ID_VALID_PATTERN);
   });
 });

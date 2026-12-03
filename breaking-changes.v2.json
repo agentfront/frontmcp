@@ -75,5 +75,38 @@
     "old": "// 1.x: the token reads as a machine, and a one-time notice names client_id\nauth: { mode: 'local', authenticate: async () => ({ ok: true, sub: 'ada', claims: { client_id: 'ada' } }) }",
     "new": "// 2.0, or future: { reservedClaims: true } in 1.15: client_id is dropped and Ada signs in as a person\nauth: { mode: 'local', authenticate: async () => ({ ok: true, sub: 'ada', claims: { upstream_client_id: 'ada' } }) }",
     "migration": "FrontMCP reads `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` (with `sub`) to tell a person from a machine. In local mode the `claims` an `auth.authenticate()` verifier returns go into the token FrontMCP issues, so a verifier that copies claims from elsewhere can make a person's token read as a machine's. In 1.15 these claims still reach the token, and the first time a verifier returns one, a one-time notice names them (#1607). In 2.0 FrontMCP drops them from the verifier's `claims` before the token is issued, on sign-in and on refresh, so the principal comes only from claims FrontMCP sets, as `future: { reservedClaims: true }` does in 1.15. FrontMCP's own `client_credentials` tokens (`auth.clientCredentials`) keep `gty: 'client_credentials'` and their `client:<id>` subject. The set is exported from `@frontmcp/auth` as `PRINCIPAL_KIND_CLAIMS`. To prepare: give such a claim a name of your own (`upstream_client_id`) and read it under that name, then set the flag."
+  },
+  {
+    "id": "BC2-008",
+    "title": "Skills serve only the MCP Skills extension (SEP-2640)",
+    "package": "@frontmcp/sdk",
+    "category": "removal",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "// 1.x: the draft skills surface, with a one-time notice for each part\nawait client.readResource({ uri: 'skill://index.json' });\nawait client.request({ method: 'skills/list', params: { offset: 0, limit: 20 } });",
+    "new": "// 2.0: the SEP-2640 surface, served in 1.15 already\nconst page = await client.request({ method: 'skills/list', params: { cursor } });\nawait client.readResource({ uri: page.skills[0].uri });",
+    "migration": "FrontMCP 1.15 serves the final MCP Skills extension (SEP-2640) beside the draft surface it served before (#1642): `skills/list` entries carry `uri`, `frontmatter` and a `resources` manifest and page with `cursor` and `nextCursor`, `skills/get` and `resources/directory/read` are served, and a skill registered at runtime whose name breaks the Agent Skills rules is published under a name derived from its id. 2.0 removes the draft surface (#1647): `skill://index.json` and its template and archive entries, the `experimental` copy of the capability, `notifications/skills/list_changed`, the `skills/list` params `offset`, `limit`, `tags`, `sortBy`, `sortOrder` and `includeHidden` and the result fields `id`, `name`, `description`, `tags`, `priority`, `bundleVersion`, `total` and `hasMore`, the name-form and id-form alias URIs of a skill, and the `_meta[\"io.modelcontextprotocol.skills/path\"]` key. An unknown skill or directory answers `-32602` instead of `-32002` or `-32003`, the Agent Skills name and description rules are enforced on every registration path (Skilled OpenAPI bundles included), and `skillDir()` files are served byte-for-byte. A generated CLI's `skills list --output json`, which prints the `skill://index.json` document in 1.x with each skill's `skills/list` fields added to its entry, prints the `skills/list` entries in 2.0, and its `skills read <name>`, which reads the `SKILL.md` at the skill's name-form URI in 1.x as 1.15.0 did, reads the skill's published URI. In 1.15 `skill://index.json`, `notifications/skills/list_changed`, the legacy `skills/list` params and the alias URIs each log a one-time notice the first time they are used, and registering a skill whose name breaks the rules logs a warning with the URI it is published at. To prepare: list skills with `skills/list` and its cursor, fetch one with `skills/get`, read its files at the URIs its entry lists, watch `notifications/resources/list_changed`, and give skills you register at runtime names that follow the rules."
+  },
+  {
+    "id": "BC2-009",
+    "title": "AuthProvidersAccessor requires the credential lifecycle methods",
+    "package": "@frontmcp/auth",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: compiles without the lifecycle methods\nconst accessor: AuthProvidersAccessor = {\n  get,\n  getMany,\n  headers,\n  headersMany,\n  refresh,\n  has,\n  isRegistered,\n  invalidate,\n  invalidateAll,\n  listProviders,\n  listAvailable,\n};",
+    "new": "// 2.0: AuthProvidersAccessor also requires set, rotate, revoke and revokeAll\nconst accessor: AuthProvidersAccessor = { ...accessorOf115, set, rotate, revoke, revokeAll };",
+    "migration": "FrontMCP 1.15 adds `set()`, `rotate()`, `revoke()` and `revokeAll()` to `this.authProviders` (#1631). So that an object written against the 1.15.0 `AuthProvidersAccessor` (a test double, or an accessor of your own registered under `AUTH_PROVIDERS_ACCESSOR`) still compiles, they are on `AuthProvidersLifecycleAccessor`, which extends it, and `this.authProviders` is typed as that. In 2.0 the four methods join `AuthProvidersAccessor` itself, and `AuthProvidersLifecycleAccessor` stays as an alias. To prepare: give an object typed as `AuthProvidersAccessor` the four methods, or type it as `AuthProvidersLifecycleAccessor` now."
+  },
+  {
+    "id": "BC2-010",
+    "title": "authProviders credentials go only to the origins their provider lists",
+    "package": "@frontmcp/auth",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "// 1.x: the credential goes to any URL a tool passes\n{ name: 'crm', scope: 'user', loading: 'lazy', factory }",
+    "new": "// 2.0, and 1.15 with origins: the credential goes only to the listed origins\n{ name: 'crm', scope: 'user', loading: 'lazy', factory, origins: ['https://api.crm.example'] }",
+    "migration": "In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's credential to any URL the tool passes, unless the provider lists `origins` in `authProvidersVault`; with `origins`, a request to any other origin, or to a loopback, private or link-local address it does not list, is refused. At startup, 1.15 logs one notice per provider without `origins`. In 2.0 a provider without `origins` sends its credential nowhere through `this.fetch()`. To prepare: give each provider the origins its credential is meant for (`https://api.example.com`, or `https://*.example.com` for every subdomain)."
   }
 ]

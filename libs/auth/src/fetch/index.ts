@@ -16,11 +16,14 @@ export {
   queryApplier,
 } from './fetch-credential-middleware';
 
+export { isCredentialOriginAllowed, CredentialOriginNotAllowedError } from './credential-origins';
+
 export type {
   FetchCredentialApplier,
   TokenAccessor,
   CredentialApplier,
   CredentialApplyResult,
+  CredentialSend,
   FrontMcpCredentials,
   FrontMcpFetchInit,
 } from './fetch-credential-middleware';

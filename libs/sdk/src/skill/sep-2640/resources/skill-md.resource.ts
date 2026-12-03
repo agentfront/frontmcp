@@ -4,14 +4,17 @@ import { type ReadResourceResult } from '@frontmcp/protocol';
 
 import { ResourceTemplate } from '../../../common';
 import { ResourceContext, type ResourceCompletionResult, type SkillContent } from '../../../common/interfaces';
-import { assertSkillAuthorized, filterSkillsByAuthorities } from '../../skill-authorities.helper';
-import { filterServableSkills } from '../../skill-filter.helper';
+import { ResourceNotFoundError } from '../../../errors';
+import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
+import { filterServableSkills, isSkillServable } from '../../skill-filter.helper';
 import { SKILL_MD_MIME_TYPE } from '../sep-2640.constants';
 import {
+  assertSkillReadable,
   findAndLoadSkillByPath,
+  findExternalProviderSkill,
   findSkillByPath,
   getSepVisibleSkills,
-  loadExternalProviderSkill,
+  publishedSkillContent,
   renderSkillMd,
 } from '../sep-2640.resource-helpers';
 
@@ -67,15 +70,26 @@ export class Sep2640SkillMdResource extends ResourceContext<Params> {
 
   /** A registered skill at `skillPath`, or else one a read-only external provider serves there. */
   private async readSkill(skillPath: string): Promise<SkillContent> {
-    if (!findSkillByPath(this.scope, skillPath)) {
-      const providerSkill = await loadExternalProviderSkill(this.scope, skillPath);
-      if (providerSkill) return providerSkill;
+    const entry = findSkillByPath(this.scope, skillPath);
+    const authInfo = this.getAuthInfo() as Record<string, unknown>;
+    const uri = `skill://${skillPath}/SKILL.md`;
+    if (!entry) {
+      const external = await findExternalProviderSkill(this.scope, skillPath);
+      if (external) {
+        // Judged as a registered skill is: not found when the caller may not see it, else its authorities
+        if (!(await isSkillServable(this.scope, external.entry))) throw new ResourceNotFoundError(uri);
+        await assertSkillReadable(this.scope, external.entry, authInfo, uri);
+        return external.content;
+      }
     }
+    // A hidden skill is judged before it loads, so a caller it is not for can't tell a failed load from an unknown skill
+    if (entry?.metadata.hideFromDiscovery === true) await assertSkillReadable(this.scope, entry, authInfo, uri);
     const { loadResult, instance } = await findAndLoadSkillByPath(this.scope, skillPath);
     // Deny direct reads of authority-gated skills (mirrors a denied tool call:
     // AuthorityDeniedError, MCP code -32003). No-op when the skill has no
     // `authorities` or no engine is configured.
-    await assertSkillAuthorized(this.scope, instance, this.getAuthInfo() as Record<string, unknown>);
-    return loadResult.skill;
+    await assertSkillReadable(this.scope, instance, authInfo, uri);
+    // A deprecated alias serves the SKILL.md it served before
+    return skillPath === instance.getSkillPath() ? publishedSkillContent(instance, loadResult.skill) : loadResult.skill;
   }
 }

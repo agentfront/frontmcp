@@ -25,7 +25,7 @@ describe('SkillRegistry — SEP-2640 conformance', () => {
     expect(caps).toEqual({});
   });
 
-  it('declares SEP-2640 extension under both `experimental` and `extensions` when skills exist', async () => {
+  it('declares SEP-2640 extension, with directoryRead, under both `experimental` and `extensions` when skills exist', async () => {
     const providers = await createProviderRegistryWithScope();
     const aSkill = skill({
       name: 'demo',
@@ -36,8 +36,8 @@ describe('SkillRegistry — SEP-2640 conformance', () => {
     await registry.ready;
 
     const caps = registry.getCapabilities() as Record<string, Record<string, unknown>>;
-    expect(caps['experimental']).toEqual({ [SEP_2640_EXTENSION_ID]: {} });
-    expect(caps['extensions']).toEqual({ [SEP_2640_EXTENSION_ID]: {} });
+    expect(caps['experimental']).toEqual({ [SEP_2640_EXTENSION_ID]: { directoryRead: true } });
+    expect(caps['extensions']).toEqual({ [SEP_2640_EXTENSION_ID]: { directoryRead: true } });
   });
 
   it('returns empty index template / archive arrays by default', async () => {

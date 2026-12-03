@@ -14,6 +14,15 @@ import type { PartitionKey, PartitionKeyContext } from './types';
 const UNRESOLVED_IP_PARTITION = 'ip:unresolved';
 
 /**
+ * Bucket for callers without a tenant under `partitionBy: 'tenant'`: one shared budget, outside the `tenant:` keys of
+ * named tenants, so no tenant's name reaches it.
+ */
+const UNRESOLVED_TENANT_PARTITION = 'no-tenant';
+
+/** What the user partition of a caller with a tenant starts with. */
+const TENANT_USER_MARK = '~';
+
+/**
  * Resolve a partition key string from the given strategy and context.
  */
 export function resolvePartitionKey(
@@ -46,7 +55,12 @@ export function resolvePartitionKey(
     case 'session':
       return ctx.sessionId;
     case 'userId':
-      return ctx.userId ?? ctx.sessionId;
+      if (ctx.userId === undefined) return ctx.sessionId;
+      // A user id is its partition as before; one in a tenant is marked (a user id of that form shares its bucket)
+      if (ctx.tenant !== undefined) return `${TENANT_USER_MARK}${JSON.stringify([ctx.tenant, ctx.userId])}`;
+      return ctx.userId;
+    case 'tenant':
+      return ctx.tenant === undefined ? UNRESOLVED_TENANT_PARTITION : `tenant:${ctx.tenant}`;
     default:
       return 'global';
   }

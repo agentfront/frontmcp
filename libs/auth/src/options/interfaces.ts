@@ -8,6 +8,9 @@
 // IMPORTANT: Keep these interfaces in sync with the Zod schemas.
 // The typecheck.ts file will fail to compile if they get out of sync.
 
+import type { StorageAdapter } from '@frontmcp/utils';
+
+import type { TenantResolver } from '../authorities/authorities.context';
 import type { CimdConfigInput } from '../cimd';
 import type { AuthLogger } from '../common';
 import { type JSONWebKeySet, type JWK } from '../common/jwt.types';
@@ -232,8 +235,13 @@ export interface TokenStorageSqliteConfig {
  * - `'memory'` — in-memory storage (default; lost on restart).
  * - `{ redis: RedisConfig }` — Redis-backed persistence.
  * - `{ sqlite: TokenStorageSqliteConfig }` — local SQLite-file persistence.
+ * - `{ adapter: StorageAdapter }` — a store you built; it must offer `deleteIfEquals` for single-use codes.
  */
-export type TokenStorageConfig = 'memory' | { redis: RedisConfig } | { sqlite: TokenStorageSqliteConfig };
+export type TokenStorageConfig =
+  | 'memory'
+  | { redis: RedisConfig }
+  | { sqlite: TokenStorageSqliteConfig }
+  | { adapter: StorageAdapter };
 
 // ============================================
 // SECURE STORE CONFIG (#470)
@@ -971,6 +979,15 @@ export interface TransparentAuthOptionsInterface {
    *   (`idtyp: 'app'`) or a token whose `sub` is its client (`client_id`, `azp`, `cid`, `appid`), else a person
    */
   principal?: PrincipalResolver;
+  /**
+   * How to read the caller's tenant from a verified token: a claim name (a dot path such as `org.id`, or a namespaced
+   * claim), or a function of the token's claims. The tenant is `this.auth.user.tenantId`, the authorities'
+   * `user.tenantId`, and part of the key of every per-user store: Remember's `user` scope, the cache plugin's caller,
+   * `authProviders` `user` credentials, the secure store's `user` scope, `this.credentials`, the `userId` rate-limit
+   * partition, and session-scoped storage of a caller without a verified session. Without it those keys are unchanged.
+   * @default no tenant
+   */
+  tenant?: TenantResolver;
   allowAnonymous?: boolean;
   anonymousScopes?: string[];
   publicAccess?: PublicAccessConfig;
@@ -1026,6 +1043,15 @@ export interface LocalAuthOptionsInterface {
    *   (`idtyp: 'app'`) or a token whose `sub` is its client (`client_id`, `azp`, `cid`, `appid`), else a person
    */
   principal?: PrincipalResolver;
+  /**
+   * How to read the caller's tenant from a verified token: a claim name (a dot path such as `org.id`, or a namespaced
+   * claim), or a function of the token's claims. The tenant is `this.auth.user.tenantId`, the authorities'
+   * `user.tenantId`, and part of the key of every per-user store: Remember's `user` scope, the cache plugin's caller,
+   * `authProviders` `user` credentials, the secure store's `user` scope, `this.credentials`, the `userId` rate-limit
+   * partition, and session-scoped storage of a caller without a verified session. Without it those keys are unchanged.
+   * @default no tenant
+   */
+  tenant?: TenantResolver;
   incrementalAuth?: IncrementalAuthConfig;
   /**
    * Require the OAuth client to be registered (DCR / pre-registered) or a CIMD
@@ -1181,6 +1207,8 @@ export interface RemoteAuthOptionsInterface {
   expectedAudience?: string | string[];
   /** Decides who a verified token speaks for. See {@link LocalAuthOptionsInterface.principal}. */
   principal?: PrincipalResolver;
+  /** How to read the caller's tenant from a verified token. See {@link LocalAuthOptionsInterface.tenant}. */
+  tenant?: TenantResolver;
   incrementalAuth?: IncrementalAuthConfig;
   /**
    * Require the OAuth client to be registered (DCR / pre-registered) or a CIMD

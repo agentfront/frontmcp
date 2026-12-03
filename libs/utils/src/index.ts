@@ -323,6 +323,7 @@ export {
   isSecretKeyData,
   isAsymmetricKeyData,
   KeyPersistence,
+  PlaintextKeyStorageError,
   createKeyPersistence,
   createKeyPersistenceWithStorage,
   LocalStorageKeyLostError,

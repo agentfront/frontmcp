@@ -163,3 +163,83 @@ auth: { mode: 'local', authenticate: async () => ({ ok: true, sub: 'ada', claims
 ```
 
 **Automatic fix:** no
+
+## BC2-008: Skills serve only the MCP Skills extension (SEP-2640)
+
+**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** medium
+
+FrontMCP 1.15 serves the final MCP Skills extension (SEP-2640) beside the draft surface it served before (#1642): `skills/list` entries carry `uri`, `frontmatter` and a `resources` manifest and page with `cursor` and `nextCursor`, `skills/get` and `resources/directory/read` are served, and a skill registered at runtime whose name breaks the Agent Skills rules is published under a name derived from its id. 2.0 removes the draft surface (#1647): `skill://index.json` and its template and archive entries, the `experimental` copy of the capability, `notifications/skills/list_changed`, the `skills/list` params `offset`, `limit`, `tags`, `sortBy`, `sortOrder` and `includeHidden` and the result fields `id`, `name`, `description`, `tags`, `priority`, `bundleVersion`, `total` and `hasMore`, the name-form and id-form alias URIs of a skill, and the `_meta["io.modelcontextprotocol.skills/path"]` key. An unknown skill or directory answers `-32602` instead of `-32002` or `-32003`, the Agent Skills name and description rules are enforced on every registration path (Skilled OpenAPI bundles included), and `skillDir()` files are served byte-for-byte. A generated CLI's `skills list --output json`, which prints the `skill://index.json` document in 1.x with each skill's `skills/list` fields added to its entry, prints the `skills/list` entries in 2.0, and its `skills read <name>`, which reads the `SKILL.md` at the skill's name-form URI in 1.x as 1.15.0 did, reads the skill's published URI. In 1.15 `skill://index.json`, `notifications/skills/list_changed`, the legacy `skills/list` params and the alias URIs each log a one-time notice the first time they are used, and registering a skill whose name breaks the rules logs a warning with the URI it is published at. To prepare: list skills with `skills/list` and its cursor, fetch one with `skills/get`, read its files at the URIs its entry lists, watch `notifications/resources/list_changed`, and give skills you register at runtime names that follow the rules.
+
+**Before:**
+
+```typescript
+// 1.x: the draft skills surface, with a one-time notice for each part
+await client.readResource({ uri: 'skill://index.json' });
+await client.request({ method: 'skills/list', params: { offset: 0, limit: 20 } });
+```
+
+**After:**
+
+```typescript
+// 2.0: the SEP-2640 surface, served in 1.15 already
+const page = await client.request({ method: 'skills/list', params: { cursor } });
+await client.readResource({ uri: page.skills[0].uri });
+```
+
+**Automatic fix:** no
+
+## BC2-009: AuthProvidersAccessor requires the credential lifecycle methods
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+FrontMCP 1.15 adds `set()`, `rotate()`, `revoke()` and `revokeAll()` to `this.authProviders` (#1631). So that an object written against the 1.15.0 `AuthProvidersAccessor` (a test double, or an accessor of your own registered under `AUTH_PROVIDERS_ACCESSOR`) still compiles, they are on `AuthProvidersLifecycleAccessor`, which extends it, and `this.authProviders` is typed as that. In 2.0 the four methods join `AuthProvidersAccessor` itself, and `AuthProvidersLifecycleAccessor` stays as an alias. To prepare: give an object typed as `AuthProvidersAccessor` the four methods, or type it as `AuthProvidersLifecycleAccessor` now.
+
+**Before:**
+
+```typescript
+// 1.x: compiles without the lifecycle methods
+const accessor: AuthProvidersAccessor = {
+  get,
+  getMany,
+  headers,
+  headersMany,
+  refresh,
+  has,
+  isRegistered,
+  invalidate,
+  invalidateAll,
+  listProviders,
+  listAvailable,
+};
+```
+
+**After:**
+
+```typescript
+// 2.0: AuthProvidersAccessor also requires set, rotate, revoke and revokeAll
+const accessor: AuthProvidersAccessor = { ...accessorOf115, set, rotate, revoke, revokeAll };
+```
+
+**Automatic fix:** no
+
+## BC2-010: authProviders credentials go only to the origins their provider lists
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's credential to any URL the tool passes, unless the provider lists `origins` in `authProvidersVault`; with `origins`, a request to any other origin, or to a loopback, private or link-local address it does not list, is refused. At startup, 1.15 logs one notice per provider without `origins`. In 2.0 a provider without `origins` sends its credential nowhere through `this.fetch()`. To prepare: give each provider the origins its credential is meant for (`https://api.example.com`, or `https://*.example.com` for every subdomain).
+
+**Before:**
+
+```typescript
+// 1.x: the credential goes to any URL a tool passes
+{ name: 'crm', scope: 'user', loading: 'lazy', factory }
+```
+
+**After:**
+
+```typescript
+// 2.0, and 1.15 with origins: the credential goes only to the listed origins
+{ name: 'crm', scope: 'user', loading: 'lazy', factory, origins: ['https://api.crm.example'] }
+```
+
+**Automatic fix:** no

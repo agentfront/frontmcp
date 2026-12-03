@@ -55,18 +55,31 @@ describe('buildPartitionContext', () => {
     expect(context).toEqual({ sessionId: 'anonymous', clientIp: undefined, userId: undefined });
   });
 
+  it("adds the caller's tenant only when its auth info carries one (#1630)", () => {
+    const withTenant = buildPartitionContext({
+      sessionId: 's',
+      authInfo: { clientId: 'user-1', extra: { tenant: 'acme' } },
+    });
+    const without = buildPartitionContext({ sessionId: 's', authInfo: { clientId: 'user-1' } });
+
+    expect(withTenant?.tenant).toBe('acme');
+    expect(without).toEqual({ sessionId: 'user:user-1', clientIp: undefined, userId: 'user-1' });
+    expect(without).not.toHaveProperty('tenant');
+  });
+
   it('returns undefined without a request context', () => {
     expect(buildPartitionContext(undefined)).toBeUndefined();
   });
 });
 
 describe('partitionsByIdentity', () => {
-  it('is true for session, user and custom partitions', () => {
+  it('is true for session, user, tenant and custom partitions', () => {
     expect([
       partitionsByIdentity('session'),
       partitionsByIdentity('userId'),
+      partitionsByIdentity('tenant'),
       partitionsByIdentity(() => 'key'),
-    ]).toEqual([true, true, true]);
+    ]).toEqual([true, true, true, true]);
   });
 
   it('is false for ip and global partitions', () => {
@@ -161,4 +174,16 @@ describe('enforceGlobalRateLimit', () => {
     expect(output.status).toBe(503);
     expect(output.headers?.['Retry-After']).toBe('1');
   });
+
+  it.each(['session', 'userId', 'tenant'])(
+    'does not count a request before its caller is verified under %p',
+    async (partitionBy) => {
+      const checkGlobalRateLimit = jest.fn();
+      const manager = { config: { global: { maxRequests: 1, windowMs: 1000, partitionBy } }, checkGlobalRateLimit };
+
+      await enforceGlobalRateLimit({ rateLimitManager: manager as unknown as GuardManager }, undefined);
+
+      expect(checkGlobalRateLimit).not.toHaveBeenCalled();
+    },
+  );
 });

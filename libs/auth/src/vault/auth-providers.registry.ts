@@ -8,7 +8,7 @@
 
 import { Token } from '@frontmcp/di';
 
-import { CredentialProviderAlreadyRegisteredError } from '../errors/auth-internal.errors';
+import { AuthInvalidInputError, CredentialProviderAlreadyRegisteredError } from '../errors/auth-internal.errors';
 import type { Credential } from '../session';
 import type {
   AuthProvidersVaultOptions,
@@ -24,11 +24,14 @@ export interface NormalizedProviderConfig<T extends Credential = Credential>
   extends Required<Pick<CredentialProviderConfig<T>, 'name' | 'scope' | 'loading'>> {
   description?: string;
   cacheTtl: number;
+  storedTtl?: number;
   factory: CredentialProviderConfig<T>['factory'];
   refresh?: CredentialProviderConfig<T>['refresh'];
   toHeaders?: CredentialProviderConfig<T>['toHeaders'];
+  origins?: string[];
   metadata?: Record<string, unknown>;
   required: boolean;
+  connect?: CredentialProviderConfig<T>['connect'];
 }
 
 /**
@@ -58,6 +61,8 @@ export class AuthProvidersRegistry {
     if (this.providers.has(config.name)) {
       throw new CredentialProviderAlreadyRegisteredError(config.name);
     }
+    if (config.connect !== undefined) assertConnect(config.name, config.scope, config.connect);
+    for (const origin of config.origins ?? []) assertOrigin(config.name, origin);
 
     const normalized = this.normalize(config);
     // Cast to base type for storage - generic is preserved on retrieval via get<T>()
@@ -178,12 +183,46 @@ export class AuthProvidersRegistry {
       scope: config.scope,
       loading: config.loading,
       cacheTtl: config.cacheTtl ?? this.defaultCacheTtl,
+      storedTtl: config.storedTtl,
       factory: config.factory,
       refresh: config.refresh,
       toHeaders: config.toHeaders,
+      origins: config.origins,
       metadata: config.metadata,
       required: config.required ?? false,
+      connect: config.connect,
     };
+  }
+}
+
+/** Refuse a `connect` that is not a page for a `user` provider with a `verify` function. */
+function assertConnect(name: string, scope: CredentialScope, connect: unknown): void {
+  const page = connect as { label?: unknown; verify?: unknown } | null;
+  const problem =
+    scope !== 'user'
+      ? 'connect is for a provider whose scope is user'
+      : typeof page?.verify !== 'function'
+        ? 'connect.verify must be a function'
+        : page.label !== undefined && (typeof page.label !== 'string' || page.label === '')
+          ? 'connect.label must be a non-empty string'
+          : undefined;
+  if (problem) throw new AuthInvalidInputError(`Credential provider "${name}": ${problem}`);
+}
+
+/** Refuse an `origins` entry that is neither an origin nor `<scheme>://*.<host>`. */
+function assertOrigin(name: string, origin: string): void {
+  const host = /^([a-z][a-z0-9+.-]*:\/\/)\*\.(.+)$/i.exec(origin);
+  let parsed: URL | undefined;
+  try {
+    parsed = new URL(host ? `${host[1]}${host[2]}` : origin);
+  } catch {
+    parsed = undefined;
+  }
+  const expected = parsed && (host ? `${parsed.protocol}//*.${parsed.host}` : parsed.origin);
+  if (!parsed || expected !== origin) {
+    throw new AuthInvalidInputError(
+      `Credential provider "${name}": origins entry "${origin}" is not an origin such as https://api.example.com or https://*.example.com`,
+    );
   }
 }
 

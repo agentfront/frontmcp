@@ -157,6 +157,6 @@ test.describe('a server whose bundle server is down when it starts', () => {
     expect(listed.map((skill) => skill.bundleVersion)).toEqual(['1.0.0', '1.0.0']);
     expect(found).toContainEqual(expect.objectContaining({ id: 'invoices', bundleVersion: '1.0.0' }));
     expect(statelessListed).toEqual(listed);
-    expect(JSON.stringify(index.result)).toContain('skill://Invoices/SKILL.md');
+    expect(JSON.stringify(index.result)).toContain('skill://invoices/SKILL.md');
   });
 });

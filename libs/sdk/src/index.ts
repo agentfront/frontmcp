@@ -31,6 +31,7 @@ export { assertStaticStartupConfig } from './front-mcp/static-startup.check';
 export { registerOptionalModule } from './scope/optional-dependency.util';
 export { refusePluginStoreInBrowser, type PluginStoreInBrowser } from './scope/browser-stores';
 export {
+  getServerlessConfig,
   getServerlessHandler,
   getServerlessHandlerAsync,
   setServerlessHandler,
@@ -468,6 +469,17 @@ export type {
 } from './event';
 export { EVENTS_EXTENSION_ID } from '@frontmcp/protocol';
 export type { EventDefinition, EventDeliveryMode, EventOccurrence } from '@frontmcp/protocol';
+// The client side of the MCP Skills extension (SEP-2640): list, get and read skills, each file checked
+export {
+  SkillsExtensionClient,
+  SkillVerificationError,
+  skillEntryProblems,
+  type SkillDirectoryResource,
+  type SkillFile,
+  type SkillsClientTransport,
+  type SkillsPage,
+  type SkillVerificationReason,
+} from './skill-client';
 // The client side of MCP Events: subscribe as a client, and receive webhook deliveries
 export {
   EventsClient,
@@ -543,6 +555,8 @@ export {
   SkillValidationError,
   // A plugin's runtime skills aren't loaded yet: the skill surfaces answer with it, retryable
   SkillBundleNotLoadedError,
+  // The per-skill limits of the MCP Skills extension (SEP-2640)
+  SKILL_LIMITS,
 } from './skill';
 export type {
   SkillAuditFactory,
@@ -595,6 +609,8 @@ export type {
   SkillValidationResult,
   SyncResult,
   SkillSessionManager,
+  SkillsExtensionEntry,
+  SkillFileEntry,
 } from './skill';
 
 // Agent exports - only user-facing APIs
@@ -910,6 +926,7 @@ export type { CreateInMemoryServerOptions, InMemoryServerResult } from './transp
 // Web-standard fetch handler (Cloudflare Workers / Deno / Bun) — no Express/Node shim
 export {
   createDeferredServerBuild,
+  createServerFetchHandler,
   createWebFetchHandler,
   runHttpRequestFlowWeb,
   startupFailureResponse,
@@ -1016,3 +1033,15 @@ export { InMemoryOrchestratedTokenStore, type InMemoryOrchestratedTokenStoreOpti
 // Whether a subject names no signed-in caller (missing, empty, or an `anon:…` placeholder), for
 // plugins that key state by the caller the way the SDK does
 export { isAnonymousSubject } from '@frontmcp/auth';
+
+// The caller's tenant (`auth.tenant`), which every per-user store adds to its key when the server sets it
+export { tenantOf } from '@frontmcp/auth';
+
+// The changes to callers' kept authProviders credentials, which a plugin can listen to
+export { CREDENTIAL_CHANGES, CredentialChanges } from './auth/vault/credential-changes';
+export type {
+  CredentialChangeEvent,
+  CredentialChangeListener,
+  CredentialChangeType,
+  CredentialPrincipal,
+} from '@frontmcp/auth';

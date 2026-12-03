@@ -1,0 +1,115 @@
+/**
+ * A credential change invalidates the caller's entries, and fails closed (#1631): until the store renews the caller's
+ * generation, their calls neither read nor store cache entries, and each one tries the renewal again.
+ */
+import type { CredentialChangeEvent, FrontMcpLogger } from '@frontmcp/sdk';
+
+import { CredentialChangeInvalidation } from '../cache.credential-changes';
+import { identitiesOfUser } from '../cache.keys';
+import type { CacheStoreInterface } from '../cache.types';
+
+const revokedForAlice: CredentialChangeEvent = {
+  type: 'revoked',
+  providers: ['crm'],
+  caller: { user: { sub: 'alice' } },
+  at: Date.now(),
+};
+
+/** A store with the required methods of the contract only: no generations. */
+const contractOnlyStore = (): CacheStoreInterface => ({
+  setValue: async () => undefined,
+  getValue: async () => undefined,
+  delete: async () => undefined,
+  exists: async () => false,
+  close: async () => undefined,
+});
+
+function invalidationOn(store: CacheStoreInterface) {
+  const logger = { warn: jest.fn() } as unknown as FrontMcpLogger & { warn: jest.Mock };
+  return {
+    invalidation: new CredentialChangeInvalidation(
+      store,
+      () => undefined,
+      () => 300,
+      logger,
+    ),
+    logger,
+  };
+}
+
+describe('CredentialChangeInvalidation', () => {
+  it("renews the caller's generation and keeps the cache open to them", async () => {
+    const renewGenerations = jest.fn(async () => undefined);
+    const { invalidation } = invalidationOn({ ...contractOnlyStore(), renewGenerations });
+
+    await invalidation.onChange(revokedForAlice);
+
+    expect(renewGenerations).toHaveBeenCalledWith([expect.any(String), expect.any(String)], 300);
+    expect(await invalidation.allows('client:alice')).toBe(true);
+  });
+
+  it('closes the cache to the caller on a store that keeps no generations, and only to them', async () => {
+    const { invalidation, logger } = invalidationOn(contractOnlyStore());
+
+    await invalidation.onChange(revokedForAlice);
+
+    expect({
+      alice: await invalidation.allows('client:alice'),
+      aliceAsUser: await invalidation.allows('user:alice'),
+      bob: await invalidation.allows('client:bob'),
+      shared: await invalidation.allows(undefined),
+    }).toEqual({ alice: false, aliceAsUser: false, bob: true, shared: true });
+    expect(logger.warn).toHaveBeenCalled();
+  });
+
+  it("tries a failed renewal again on the caller's next call, and opens the cache once it succeeds", async () => {
+    const renewGenerations = jest
+      .fn<Promise<void>, [readonly string[], number | undefined]>()
+      .mockRejectedValueOnce(new Error('store unavailable'))
+      .mockResolvedValue(undefined);
+    const { invalidation } = invalidationOn({ ...contractOnlyStore(), renewGenerations });
+
+    await invalidation.onChange(revokedForAlice);
+    const afterRetry = await invalidation.allows('client:alice');
+
+    expect({ afterRetry, renewals: renewGenerations.mock.calls.length }).toEqual({ afterRetry: true, renewals: 2 });
+    expect(await invalidation.allows('client:alice')).toBe(true);
+  });
+});
+
+describe('CredentialChangeInvalidation with changes that overlap', () => {
+  it('keeps a later change pending when an earlier renewal succeeds after it', async () => {
+    let finishFirst: () => void = () => undefined;
+    const renewGenerations = jest
+      .fn<Promise<void>, [readonly string[], number | undefined]>()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (finishFirst = resolve)))
+      .mockRejectedValueOnce(new Error('store unavailable'))
+      .mockResolvedValue(undefined);
+    const { invalidation } = invalidationOn({ ...contractOnlyStore(), renewGenerations });
+
+    const first = invalidation.onChange(revokedForAlice);
+    await invalidation.onChange({ ...revokedForAlice, type: 'set' });
+    finishFirst();
+    await first;
+    const allowed = await invalidation.allows('client:alice');
+
+    expect({ allowed, renewals: renewGenerations.mock.calls.length }).toEqual({ allowed: true, renewals: 3 });
+  });
+});
+
+describe('identitiesOfUser', () => {
+  it('names a user of an additional issuer by that issuer, given as issuer or as principalIssuer', () => {
+    const additional = 'https://b.example.com';
+
+    expect(identitiesOfUser({ sub: 'alice', principalIssuer: additional })).toEqual(
+      identitiesOfUser({ sub: 'alice', issuer: additional }),
+    );
+    expect(identitiesOfUser({ sub: 'alice', principalIssuer: additional })).not.toEqual(
+      identitiesOfUser({ sub: 'alice' }),
+    );
+  });
+
+  it('counts an empty principalIssuer as none', () => {
+    expect(identitiesOfUser({ sub: 'alice', principalIssuer: '' })).toEqual(identitiesOfUser({ sub: 'alice' }));
+  });
+});
