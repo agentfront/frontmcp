@@ -862,6 +862,13 @@ export interface FutureOptions {
    * @default false
    */
   uniqueEntryNames?: boolean;
+  /**
+   * The 2.0 check of `throttle.storage`. A storage config with keys the storage factory does not read
+   * (`{ provider: 'redis', host }`) stops the server at startup, instead of a warning and a storage built from the
+   * keys it reads, which with none of them is auto-detected: per-instance memory without `REDIS_URL`.
+   * @default false
+   */
+  strictThrottleStorage?: boolean;
 }
 
 const futureOptionsSchema = z.object({
@@ -872,6 +879,7 @@ const futureOptionsSchema = z.object({
   finalizeAfterStream: z.boolean().optional(),
   strictAvailableWhen: z.boolean().optional(),
   uniqueEntryNames: z.boolean().optional(),
+  strictThrottleStorage: z.boolean().optional(),
 });
 
 export const frontMcpBaseSchema = z.object({

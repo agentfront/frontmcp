@@ -716,6 +716,7 @@ export class Scope extends ScopeEntry {
         ? createGuardManager({
             config: { ...throttleConfig, storage: guardStorageInBrowser(throttleConfig.storage, this.logger) },
             logger: this.logger,
+            rejectUnknownStorageKeys: this.metadata.future?.strictThrottleStorage === true,
           }).then((mgr) => {
             this._rateLimitManager = mgr;
           })
@@ -2138,6 +2139,7 @@ export class Scope extends ScopeEntry {
         storage: guardStorageInBrowser(throttleConfig?.storage, this.logger),
       },
       logger: this.logger,
+      rejectUnknownStorageKeys: this.metadata.future?.strictThrottleStorage === true,
     });
   }
 
@@ -2151,6 +2153,7 @@ export class Scope extends ScopeEntry {
     this._publicAccessGuard = await createGuardManager({
       config: { enabled: true, storage: guardStorageInBrowser(storage, this.logger) },
       logger: this.logger,
+      rejectUnknownStorageKeys: this.metadata.future?.strictThrottleStorage === true,
     });
   }
 
