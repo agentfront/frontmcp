@@ -822,12 +822,20 @@ export interface FutureOptions {
    * @default false
    */
   finalizeHookAnswers?: boolean;
+  /**
+   * The 2.0 flow names. `scope.registryFlows()` refuses a flow class whose name another class already registered,
+   * a built-in flow such as `tools:list-tools` included, with `FlowNameConflictError`. Off, the new class replaces
+   * the registered flow, and a warning names the flow once. Registering the same class again is allowed either way.
+   * @default false
+   */
+  uniqueFlowNames?: boolean;
 }
 
 const futureOptionsSchema = z.object({
   builtInHost: z.boolean().optional(),
   reservedClaims: z.boolean().optional(),
   finalizeHookAnswers: z.boolean().optional(),
+  uniqueFlowNames: z.boolean().optional(),
 });
 
 export const frontMcpBaseSchema = z.object({
