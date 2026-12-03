@@ -37,7 +37,7 @@ import { ResourceKind } from '../../common/records/resource.record';
 import type ResourceRegistry from '../../resource/resource.registry';
 import type { SkillRegistryInterface } from '../skill.registry';
 import { SEP_2640_META_NAMESPACE, SKILL_MD_MIME_TYPE, SKILL_MD_PRIORITY } from './sep-2640.constants';
-import { findAndLoadSkillByPath, renderSkillMd } from './sep-2640.resource-helpers';
+import { findAndLoadSkillByPath, publishedSkillContent, renderSkillMd } from './sep-2640.resource-helpers';
 import { buildSkillUri } from './sep-2640.uri';
 
 /**
@@ -61,7 +61,7 @@ function skillExtensionMetadata(skill: SkillEntry): Record<string, unknown> {
  * the skill via `findAndLoadSkillByPath` and emits raw SKILL.md.
  *
  * The record carries SEP-conformant metadata:
- *   - `name` = skill's frontmatter name
+ *   - `name` = skill's frontmatter name, the last segment of its path
  *   - `description` = skill's frontmatter description (what a `build()` override returns, once loaded)
  *   - `mimeType` = `text/markdown`
  *   - `annotations.audience` = `["assistant"]`, unless `resourceAnnotations` is `'off'`
@@ -89,7 +89,7 @@ export function buildPerSkillResourceRecord(
   const metadata: ResourceMetadata = {
     ...skillExtensionMetadata(skill),
     uri,
-    name: skill.metadata.name,
+    name: skillPathSegments[skillPathSegments.length - 1],
     description: skill.getDescription(),
     mimeType: SKILL_MD_MIME_TYPE,
     ...(annotations && { annotations }),
@@ -104,13 +104,13 @@ export function buildPerSkillResourceRecord(
   // resolution always uses the live SkillRegistry — supporting hot-swap
   // without re-registering the resource.
   const handler = async (_uri: string, _params: unknown, ctx: ResourceContext): Promise<ReadResourceResult> => {
-    const { loadResult } = await findAndLoadSkillByPath(scope, skillPath);
+    const { loadResult, instance } = await findAndLoadSkillByPath(scope, skillPath);
     return {
       contents: [
         {
           uri,
           mimeType: SKILL_MD_MIME_TYPE,
-          text: await renderSkillMd(scope, loadResult.skill, ctx.getAuthInfo()),
+          text: await renderSkillMd(scope, publishedSkillContent(instance, loadResult.skill), ctx.getAuthInfo()),
         },
       ],
     };
