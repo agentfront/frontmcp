@@ -11,6 +11,7 @@ import AppRegistry from '../app/app.registry';
 import type { AuthUiRegistry } from '../auth/auth-ui';
 import { AuthRegistry, type PrimaryAuthFactory } from '../auth/auth.registry';
 import { DirectPublicAuth } from '../auth/direct-public-auth';
+import { CREDENTIAL_CHANGES } from '../auth/vault/credential-changes.token';
 import { type ChannelNotificationService } from '../channel/channel-notification.service';
 import type ChannelRegistry from '../channel/channel.registry';
 import { normalizeChannel } from '../channel/channel.utils';
@@ -1595,6 +1596,19 @@ export class Scope extends ScopeEntry {
         provide: OffloadService,
         useValue: new OffloadService(this.metadata.offload, this.logger),
       },
+      // Built before the apps, so a plugin can listen; loaded only on a server with authProvidersVault
+      ...(this.metadata.authProvidersVault
+        ? [
+            {
+              scope: ProviderScope.GLOBAL,
+              name: 'CredentialChanges',
+              provide: CREDENTIAL_CHANGES,
+              inject: () => [] as const,
+              useFactory: async () =>
+                new (await import('../auth/vault/credential-changes.js')).CredentialChanges(this.logger),
+            },
+          ]
+        : []),
       // Providers, duties and workers are built before events are registered: they take this publisher
       ...eventPublisherProviders(this),
     ];

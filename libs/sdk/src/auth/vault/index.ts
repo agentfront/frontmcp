@@ -11,3 +11,6 @@ export {
   LAZY_CREDENTIAL_LOADER,
   registerAuthProvidersVault,
 } from './auth-providers.providers';
+
+// Credential changes
+export { CREDENTIAL_CHANGES, CredentialChanges } from './credential-changes';

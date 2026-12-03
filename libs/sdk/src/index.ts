@@ -1036,3 +1036,12 @@ export { isAnonymousSubject } from '@frontmcp/auth';
 
 // The caller's tenant (`auth.tenant`), which every per-user store adds to its key when the server sets it
 export { tenantOf } from '@frontmcp/auth';
+
+// The changes to callers' kept authProviders credentials, which a plugin can listen to
+export { CREDENTIAL_CHANGES, CredentialChanges } from './auth/vault/credential-changes';
+export type {
+  CredentialChangeEvent,
+  CredentialChangeListener,
+  CredentialChangeType,
+  CredentialPrincipal,
+} from '@frontmcp/auth';
