@@ -100,6 +100,7 @@ export class JobInstance<
       attempt?: number;
       signal?: AbortSignal;
       onProgress?: JobCtorArgs<In>['onProgress'];
+      runId?: string;
     },
   ): JobContext<InSchema, OutSchema, In, Out> {
     const metadata = this.metadata;
@@ -119,6 +120,7 @@ export class JobInstance<
       attempt: extra.attempt ?? 1,
       signal: extra.signal,
       onProgress: extra.onProgress,
+      ...(extra.runId !== undefined && { runId: extra.runId }),
     };
 
     switch (this.record.kind) {

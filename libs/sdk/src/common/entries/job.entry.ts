@@ -83,6 +83,8 @@ export abstract class JobEntry<
       attempt?: number;
       signal?: AbortSignal;
       onProgress?: JobCtorArgs<In>['onProgress'];
+      /** The id of the run the attempt belongs to (a workflow step's: its workflow run's), as `this.runId`. */
+      runId?: string;
     },
   ): JobContext<InSchema, OutSchema, In, Out>;
 

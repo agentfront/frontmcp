@@ -47,12 +47,13 @@ export abstract class JobContext<
   declare readonly signal?: AbortSignal;
 
   constructor(args: JobCtorArgs<In>) {
-    const { metadata, input, providers, logger, attempt, signal, onProgress } = args;
+    const { metadata, input, providers, logger, attempt, signal, onProgress, runId } = args;
     super({
       providers,
       logger: logger.child(`job:${metadata.id ?? metadata.name}`),
       authInfo: args.authInfo,
       signal,
+      runId,
     });
     this.jobName = metadata.name;
     this.jobId = metadata.id ?? metadata.name;

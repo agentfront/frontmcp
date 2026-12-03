@@ -794,6 +794,7 @@ export class JobExecutionManager {
         authInfo: {},
         contextProviders,
         attempt: record.attempt,
+        runId: record.runId,
       });
       await runJobCleanup(job, instance, reason, this.logger);
     } catch (error) {

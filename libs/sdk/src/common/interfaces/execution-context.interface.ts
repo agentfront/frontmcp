@@ -45,6 +45,8 @@ export type ExecutionContextBaseArgs = {
   logger: FrontMcpLogger;
   authInfo: Partial<AuthInfo>;
   signal?: AbortSignal;
+  /** The id of the run this execution belongs to, when it has a stored one (a job's run); unset, a fresh id. */
+  runId?: string;
 };
 
 /**
@@ -59,7 +61,7 @@ export abstract class ExecutionContextBase<Out = unknown> {
    */
   private readonly _authInfo: Partial<AuthInfo>;
 
-  /** Unique identifier for this execution run */
+  /** Unique identifier for this execution run: a job's is the id of its stored run (and a workflow step's, its workflow run's). */
   protected readonly runId: string;
   protected readonly logger: FrontMcpLogger;
 
@@ -80,7 +82,7 @@ export abstract class ExecutionContextBase<Out = unknown> {
 
   constructor(args: ExecutionContextBaseArgs) {
     const { providers, logger, authInfo, signal } = args;
-    this.runId = randomUUID();
+    this.runId = args.runId ?? randomUUID();
     this.providers = providers;
     this.logger = logger;
     this._authInfo = authInfo;
