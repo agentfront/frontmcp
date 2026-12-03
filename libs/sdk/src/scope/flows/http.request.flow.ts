@@ -444,6 +444,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
           orchestratedTokenStore?: OrchestratedTokenStore;
           options?: { mode?: string };
           providerTokenRefresher?: () => TokenRefreshCallback | undefined;
+          remoteProviderId?: string;
         }
       | undefined;
     // Only local/remote (orchestrated) modes carry an upstream token store.
@@ -474,6 +475,8 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       // An expired provider token is renewed with its refresh token (`refresh`).
       onTokenRefresh: auth.providerTokenRefresher?.(),
       providers,
+      // Remote mode has one provider, so `getToken()` without an id means it.
+      ...(mode === 'remote' && auth.remoteProviderId ? { primaryProviderId: auth.remoteProviderId } : {}),
     });
 
     ctx.setContextToken(ORCHESTRATED_AUTH_ACCESSOR, new OrchestratedAuthAccessorAdapter(authorization));

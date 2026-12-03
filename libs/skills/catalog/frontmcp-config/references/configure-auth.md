@@ -421,7 +421,9 @@ class Server {}
   unless overridden via `providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}`, or read
   from the provider's metadata with `providerConfig.discoveryEnabled: true` (since 1.15.2; 2.0's default).
 - `clientId` -- the OAuth client identifier **pre-registered** with the provider.
-- `providerConfig.id` -- stable id used by tools: `this.orchestration.getToken('idp')`.
+- `providerConfig.id` -- stable id used by tools: `this.orchestration.getToken('idp')`. Remote mode has one
+  provider, so `getToken()` and `tryGetToken()` without an id read it too (since 1.15.2; up to 1.15.1
+  `getToken()` threw `NoProviderIdError` and `tryGetToken()` answered `null`).
 
 Tools read the upstream IdP token (never exposed to the LLM) via the orchestration
 accessor:
