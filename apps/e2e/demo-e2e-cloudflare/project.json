@@ -14,7 +14,8 @@
         { "projects": ["observability"], "target": "build" },
         { "projects": ["edge"], "target": "build" },
         { "projects": ["plugin-skilled-openapi"], "target": "build" },
-        { "projects": ["plugin-codecall"], "target": "build" }
+        { "projects": ["plugin-codecall"], "target": "build" },
+        { "projects": ["testing"], "target": "build" }
       ],
       "options": {
         "jestConfig": "apps/e2e/demo-e2e-cloudflare/jest.e2e.config.ts",
@@ -31,7 +32,8 @@
         { "projects": ["observability"], "target": "build" },
         { "projects": ["edge"], "target": "build" },
         { "projects": ["plugin-skilled-openapi"], "target": "build" },
-        { "projects": ["plugin-codecall"], "target": "build" }
+        { "projects": ["plugin-codecall"], "target": "build" },
+        { "projects": ["testing"], "target": "build" }
       ],
       "options": {
         "jestConfig": "apps/e2e/demo-e2e-cloudflare/jest.e2e.config.ts",

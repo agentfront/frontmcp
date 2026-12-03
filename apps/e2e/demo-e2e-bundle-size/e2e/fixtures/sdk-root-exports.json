@@ -786,6 +786,7 @@
   "createSkillInstance": "function",
   "createSkillStorageProvider": "function",
   "createTaskStore": "function",
+  "createServerFetchHandler": "function",
   "createWebFetchHandler": "function",
   "decideIntent": "function",
   "decisionSchema": "object",
