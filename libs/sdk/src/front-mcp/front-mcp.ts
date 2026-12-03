@@ -62,6 +62,12 @@ import { redirectConsoleToStderr } from './stdio-console';
  */
 export type ConfigOrServerClass = FrontMcpConfigInput | (abstract new (...args: never[]) => unknown);
 
+/**
+ * A `@FrontMcp`-decorated server class. Entry points take it in an overload of its own, before the one for the
+ * config object, so `Parameters<typeof FrontMcpInstance.createDirect>[0]` stays the config type.
+ */
+type ServerClass = abstract new (...args: never[]) => unknown;
+
 /** A Node request listener whose `close()` shuts its server down, as `shutdown()` does. */
 export type FrontMcpRequestListener = RequestListener & { close(): Promise<void> };
 
@@ -79,17 +85,22 @@ let stdioServing = false;
  * `@FrontMcp`-decorated class. Mirrors `connect()` so every entry point accepts
  * the same inputs (#450). A class is resolved to the config the decorator
  * stored under its reflect-metadata key.
+ *
+ * @param entryPoint The entry point called, named in the error for a class without the decorator.
  */
-function resolveConfigInput(optionsOrClass: ConfigOrServerClass): FrontMcpConfigInput {
+function resolveConfigInput<T extends object = FrontMcpConfigInput>(
+  optionsOrClass: T | ServerClass,
+  entryPoint = 'runStdio()',
+): T {
   if (typeof optionsOrClass === 'function') {
     const stored = getDecoratorConfig(optionsOrClass);
     // `getDecoratorConfig` returns the decorator's already-parsed metadata
     // (schema output), which is a valid input to `frontMcpMetadataSchema.parse`
     // — the same round-trip `bootstrap()` relies on. The cast bridges the
     // output→input shape; callers re-parse it, so it is safe.
-    if (stored) return stored as unknown as FrontMcpConfigInput;
+    if (stored) return stored as unknown as T;
     throw new InternalMcpError(
-      'runStdio() received a class without @FrontMcp() metadata. Pass a ' +
+      `${entryPoint} received a class without @FrontMcp() metadata. Pass a ` +
         '@FrontMcp-decorated class, or the same config object you pass to @FrontMcp().',
     );
   }
@@ -453,10 +464,13 @@ export class FrontMcpInstance implements FrontMcpInterface {
     }
   }
 
+  public static bootstrap(serverClass: ServerClass): Promise<FrontMcpInstance | undefined>;
+  public static bootstrap(options: FrontMcpConfigInput | FrontMcpConfigType): Promise<FrontMcpInstance | undefined>;
   public static async bootstrap(
-    options: FrontMcpConfigInput | FrontMcpConfigType,
+    optionsOrClass: FrontMcpConfigInput | FrontMcpConfigType | ServerClass,
   ): Promise<FrontMcpInstance | undefined> {
     if (isSchemaExtraction()) return undefined;
+    const options = resolveConfigInput<FrontMcpConfigInput | FrontMcpConfigType>(optionsOrClass, 'bootstrap()');
     if (getRuntimeContext().runtime === 'browser') {
       const { BrowserEntryPointUnavailableError } = await import('../errors/browser-entry-point.errors.js');
       throw new BrowserEntryPointUnavailableError('bootstrap');
@@ -513,8 +527,13 @@ export class FrontMcpInstance implements FrontMcpInterface {
    *
    * export default FrontMcpInstance.createHandler(config);
    */
-  public static async createHandler(options: FrontMcpConfigInput | FrontMcpConfigType): Promise<unknown> {
-    const { server } = await FrontMcpInstance.preparedServer(options, 'a serverless handler (createHandler)');
+  public static createHandler(serverClass: ServerClass): Promise<unknown>;
+  public static createHandler(options: FrontMcpConfigInput | FrontMcpConfigType): Promise<unknown>;
+  public static async createHandler(options: FrontMcpConfigInput | FrontMcpConfigType | ServerClass): Promise<unknown> {
+    const { server } = await FrontMcpInstance.preparedServer(
+      resolveConfigInput<FrontMcpConfigInput | FrontMcpConfigType>(options, 'createHandler()'),
+      'a serverless handler (createHandler)',
+    );
     return server.getHandler();
   }
 
@@ -526,11 +545,15 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * @example
    * http.createServer(await FrontMcpInstance.createRequestListener(config)).listen(3000);
    */
-  public static async createRequestListener(
+  public static createRequestListener(serverClass: ServerClass): Promise<FrontMcpRequestListener>;
+  public static createRequestListener(
     options: FrontMcpConfigInput | FrontMcpConfigType,
+  ): Promise<FrontMcpRequestListener>;
+  public static async createRequestListener(
+    options: FrontMcpConfigInput | FrontMcpConfigType | ServerClass,
   ): Promise<FrontMcpRequestListener> {
     const { instance, server } = await FrontMcpInstance.preparedServer(
-      options,
+      resolveConfigInput<FrontMcpConfigInput | FrontMcpConfigType>(options, 'createRequestListener()'),
       'a request listener (createRequestListener)',
     );
     try {
@@ -611,10 +634,22 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * @param handlerOptions.sessionRouter - Offers the primary scope's MCP requests to a stateful
    *   session host first, such as `@frontmcp/edge`'s Durable Object router.
    */
-  public static async createFetchHandler(
+  public static createFetchHandler(
+    serverClass: ServerClass,
+    handlerOptions?: { sessionRouter?: WebFetchSessionRouter },
+  ): Promise<WebFetchHandler>;
+  public static createFetchHandler(
     options: FrontMcpConfigInput | FrontMcpConfigType,
     handlerOptions?: { sessionRouter?: WebFetchSessionRouter },
+  ): Promise<WebFetchHandler>;
+  public static async createFetchHandler(
+    optionsOrClass: FrontMcpConfigInput | FrontMcpConfigType | ServerClass,
+    handlerOptions?: { sessionRouter?: WebFetchSessionRouter },
   ): Promise<WebFetchHandler> {
+    const options = resolveConfigInput<FrontMcpConfigInput | FrontMcpConfigType>(
+      optionsOrClass,
+      'createFetchHandler()',
+    );
     const { createDeferredServerBuild, createServerFetchHandler, startupFailureResponse } = await import(
       '../transport/web-fetch-handler.js'
     );
@@ -709,7 +744,10 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * const instance = await FrontMcpInstance.createForGraph(config);
    * const scopes = instance.getScopes();
    */
-  public static async createForGraph(options: FrontMcpConfigInput): Promise<FrontMcpInstance> {
+  public static createForGraph(serverClass: ServerClass): Promise<FrontMcpInstance>;
+  public static createForGraph(options: FrontMcpConfigInput): Promise<FrontMcpInstance>;
+  public static async createForGraph(optionsOrClass: ConfigOrServerClass): Promise<FrontMcpInstance> {
+    const options = resolveConfigInput(optionsOrClass, 'createForGraph()');
     // Never listens, so no HTTP host: a browser build has no Express
     const parsedConfig = frontMcpMetadataSchema.parse({ ...options, serve: false });
     const frontMcp = new FrontMcpInstance(parsedConfig);
@@ -792,12 +830,20 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * await server.dispose();
    * ```
    */
-  public static async createDirect(
+  public static createDirect(serverClass: ServerClass, endpoint?: { app?: string }): Promise<DirectMcpServer>;
+  public static createDirect(
     options: FrontMcpConfigInput & DirectServerOptions,
+    endpoint?: { app?: string },
+  ): Promise<DirectMcpServer>;
+  public static async createDirect(
+    options: (FrontMcpConfigInput & DirectServerOptions) | ServerClass,
     endpoint?: { app?: string },
   ): Promise<DirectMcpServer> {
     // `workerEnv` is the direct server's default bindings (#706), held by the server, not config
-    const { workerEnv, ...config } = options;
+    const { workerEnv, ...config } = resolveConfigInput<FrontMcpConfigInput & DirectServerOptions>(
+      options,
+      'createDirect()',
+    );
     // Parse config through Zod to apply defaults, then disable HTTP server
     const parsedConfig = parseSetConfigKeys({
       ...config,
@@ -1201,7 +1247,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
    */
   public static async runShared(optionsOrClass: ConfigOrServerClass, shared: SharedServerOptions): Promise<void> {
     if (isSchemaExtraction()) return;
-    const options = resolveConfigInput(optionsOrClass);
+    const options = resolveConfigInput(optionsOrClass, 'runShared()');
     // The shared server, and a session's own, start detached runs by running this entry again
     const detachedRunId = detachedJobRunId();
     if (detachedRunId) return exitAfterDetachedRun(options, detachedRunId);
