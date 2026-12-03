@@ -80,6 +80,9 @@ function isLive(credential: Credential | null | undefined): credential is Creden
  * AuthProvidersAccessorImpl - Runtime implementation
  */
 export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor, CredentialOriginsSource {
+  /** How many times this request revoked credentials no change mark records: those of a caller with no identity. */
+  private revocations = 0;
+
   constructor(
     private readonly registry: AuthProvidersRegistry,
     private readonly vault: AuthProvidersVault,
@@ -272,10 +275,14 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
       const scope = this.registry.get(name)?.scope;
       return scope === 'session' || (scope === 'user' && this.userId) ? [this.sourceRequest(name, scope)] : [];
     });
+    // A caller with neither a user nor a verified session keeps nothing in the vault: only the credential source is asked
+    const inVault = this.userId !== undefined || !this.context.sessionId.startsWith(UNIDENTIFIED_SESSION_PREFIX);
     return this.oneChangeAtATime(async () => {
       const failures = await this.deleteFromSource(requests, 'revoke');
+      // No change mark is written for such a caller, so this request's own loads still running are dropped here
+      if (!inVault) this.revocations++;
       if (failures.length > 0) {
-        const all = [...failures, ...(await this.revokeDeletedFromSource(requests, failures))];
+        const all = [...failures, ...(await this.revokeDeletedFromSource(requests, failures, inVault))];
         throw all.length === 1
           ? all[0].error
           : new AggregateError(
@@ -284,7 +291,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
             );
       }
       this.cache.invalidateAll();
-      return this.vault.revokeAllCredentials(this.context.sessionId, this.userId, this.caller);
+      return inVault ? this.vault.revokeAllCredentials(this.context.sessionId, this.userId, this.caller) : [];
     });
   }
 
@@ -353,7 +360,10 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
 
   /**
    * Run a change once the caller's earlier changes on this instance are done, so the source and the vault never end up
-   * with the credentials of two different changes.
+   * with the credentials of two different changes. With a credential source, a change also holds the caller's change
+   * lock in the store, which makes that unlikely across instances but not certain: a change that outlives `lockTtl`
+   * keeps writing after another took the lock, and a change runs without it after waiting twice `lockTtl`, or when the
+   * store can't take it atomically or fails to.
    */
   private oneChangeAtATime<T>(change: () => Promise<T>): Promise<T> {
     let queues = changeQueuesOfVaults.get(this.vault);
@@ -364,7 +374,10 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     const callerKey =
       this.userId !== undefined ? `user:${JSON.stringify(this.userId)}` : `session:${this.context.sessionId}`;
     const earlier = queues.get(callerKey) ?? Promise.resolve();
-    const run = earlier.then(change, change);
+    const locked = this.source
+      ? () => this.withStoreLock(() => this.vault.lockChanges(this.context.sessionId, this.userId), change)
+      : change;
+    const run = earlier.then(locked, locked);
     const settled = run.then(
       () => undefined,
       () => undefined,
@@ -505,12 +518,14 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
   private async revokeDeletedFromSource(
     requests: CredentialSourceRequest[],
     failures: SourceDeleteFailure[],
+    inVault: boolean,
   ): Promise<SourceDeleteFailure[]> {
     const failed = new Set(failures.map(({ provider }) => provider));
     const vaultFailures: SourceDeleteFailure[] = [];
     for (const { provider, scope } of requests) {
       if (failed.has(provider)) continue;
       this.cache.invalidate(provider);
+      if (!inVault) continue;
       await this.vault
         .revokeCredential(this.context.sessionId, provider, scope, this.userId, this.caller)
         .catch((error: unknown) => vaultFailures.push({ provider, error }));
@@ -619,9 +634,11 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
 
   /** The change mark, or a value no other read equals when it cannot be read: the load is then taken as overtaken. */
   private changeMarkOf(config: { scope: CredentialScope }): Promise<string | null | symbol> {
-    return this.vault
-      .changeMark(this.context.sessionId, config.scope, this.userId)
-      .catch(() => Symbol('unreadable change mark'));
+    const revocations = this.revocations;
+    return this.vault.changeMark(this.context.sessionId, config.scope, this.userId).then(
+      (mark) => (revocations === 0 ? mark : JSON.stringify([revocations, mark])),
+      () => Symbol('unreadable change mark'),
+    );
   }
 
   /**
