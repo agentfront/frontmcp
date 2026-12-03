@@ -27,6 +27,8 @@ export interface Authorization {
    * `additionalIssuers` or `verifyIssuer: false`): its subject names a principal only together with it.
    */
   principalIssuer?: string;
+  /** The caller's tenant, read from the verified token as the auth options' `tenant` says; undefined without one. */
+  tenant?: string;
 }
 
 export const sessionIdSchema = z.object({
@@ -41,4 +43,5 @@ export const authorizationSchema = z.object({
   user: userClaimSchema,
   principal: z.custom<AuthPrincipal>(isAuthPrincipal).optional(),
   principalIssuer: z.string().optional(),
+  tenant: z.string().optional(),
 } satisfies RawZodShape<Authorization>);

@@ -65,8 +65,11 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +269 and +269: the skills extension declared only where skill:// resources are served, with directoryRead, and
   // the call that publishes a runtime skill under a name the Agent Skills rules allow, removing a superseded skill at
   // its path (#1642); the rest of the SEP-2640 code loads on first use
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_370_441 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_377_632 },
+  // Then +600 and +597: the caller's tenant (auth.tenant, #1630) on the auth info, this.auth.user.tenantId, the
+  // authorities' user.tenantId, the tenant in per-user keys and partitionBy: 'tenant'; reading it from the token loads
+  // with session verification
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_371_041 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_378_229 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -82,7 +85,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // review follow-ups of the 1.14 stack. Then +256: the auth.clientCredentials option and its dcr.clients fields (#1574). Then
 // +41: measured once the 1.15 branches were stacked on one another. Then +102: future.reservedClaims and the notice naming
 // verifier claims that tell a person from a machine (#1574). Then -41: auth's schemas from @frontmcp/auth/schemas (#948)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 796_323;
+// Then +659: the caller's tenant (auth.tenant, #1630). Then +69: sign-in credentials kept for the caller's tenant
+const VITE_INITIAL_CHUNK_MAX_BYTES = 797_051;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

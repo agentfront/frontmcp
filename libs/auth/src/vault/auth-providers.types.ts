@@ -96,6 +96,13 @@ export interface CredentialFactoryContext {
   sessionId: string;
   /** User subject identifier (from JWT sub claim) */
   userSub?: string;
+  /**
+   * The caller's subject qualified by issuer and/or tenant, when `user`-scoped credentials are kept for that rather
+   * than `userSub`: with `auth.tenant`, the caller's issuer, tenant and subject together; for a token from another
+   * issuer than the server's own, its issuer and subject. Such credentials live under keys of their own (`q:user:`),
+   * apart from every bare subject's.
+   */
+  userKey?: string;
   /** User email */
   userEmail?: string;
   /** User name */

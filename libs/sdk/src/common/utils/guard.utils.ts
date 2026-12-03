@@ -1,4 +1,4 @@
-import { isAnonymousSubject } from '@frontmcp/auth';
+import { isAnonymousSubject, tenantOf } from '@frontmcp/auth';
 import {
   ConcurrencyLimitError,
   GuardStorageUnavailableError,
@@ -43,7 +43,7 @@ export interface PartitionSource {
   /** The session the server verified for the request (`FrontMcpContext.verifiedSessionId`). */
   verifiedSessionId?: string;
   metadata?: { clientIp?: string };
-  authInfo?: { clientId?: unknown; sessionId?: unknown; extra?: { sessionId?: unknown } };
+  authInfo?: { clientId?: unknown; sessionId?: unknown; extra?: { sessionId?: unknown; tenant?: unknown } };
 }
 
 /**
@@ -52,17 +52,20 @@ export interface PartitionSource {
  * Only a session the server verified is a partition: the client picks the `mcp-session-id`
  * it sends, and a request without one gets a per-request placeholder (`anon:…`), so keying on
  * either would give each request a fresh budget. Other requests fall back to the signed-in
- * user, or to one shared `anonymous` partition. An anonymous subject is never a user id.
+ * user, or to one shared `anonymous` partition. An anonymous subject is never a user id. The caller's tenant
+ * (`auth.tenant`) is given when its token names one.
  */
 export function buildPartitionContext(source: PartitionSource | undefined): PartitionKeyContext | undefined {
   if (!source) return undefined;
   const clientId = source.authInfo?.clientId;
   const userId = isAnonymousSubject(clientId) ? undefined : String(clientId);
   const callerKey = userId ? `user:${userId}` : 'anonymous';
+  const tenant = tenantOf(source.authInfo);
   return {
     sessionId: verifiedSessionOf(source) ?? callerKey,
     clientIp: source.metadata?.clientIp,
     userId,
+    ...(tenant !== undefined && { tenant }),
   };
 }
 
@@ -82,13 +85,18 @@ function verifiedSessionOf(source: PartitionSource): string | undefined {
  * request is authorized.
  */
 export function partitionsByIdentity(partitionBy: PartitionKey | undefined): boolean {
-  return partitionBy === 'session' || partitionBy === 'userId' || typeof partitionBy === 'function';
+  return (
+    partitionBy === 'session' ||
+    partitionBy === 'userId' ||
+    partitionBy === 'tenant' ||
+    typeof partitionBy === 'function'
+  );
 }
 
 /**
  * `throttle.global` for the HTTP flows that serve no MCP request (OAuth, discovery, skills, `@HttpRoute`s), from the
- * `acquireQuota` stage each starts with. They run before any caller is verified, so a `'session'` or
- * `'userId'` limit does not count them; any other limit does, a function partition resolved with the
+ * `acquireQuota` stage each starts with. They run before any caller is verified, so a `'session'`, `'userId'`
+ * or `'tenant'` limit does not count them; any other limit does, a function partition resolved with the
  * request's IP and no verified identity, and answers 429 once reached. With `callerVerified`, called once
  * the flow verified its caller (a bearer `@HttpRoute`), every limit counts the request under that caller.
  */
@@ -101,7 +109,9 @@ export async function enforceGlobalRateLimit(
   const globalConfig = manager?.config?.global;
   const partitionBy = globalConfig?.partitionBy;
   if (!manager || !globalConfig) return;
-  if (!options.callerVerified && (partitionBy === 'session' || partitionBy === 'userId')) return;
+  if (!options.callerVerified && (partitionBy === 'session' || partitionBy === 'userId' || partitionBy === 'tenant')) {
+    return;
+  }
   let result: Awaited<ReturnType<typeof manager.checkGlobalRateLimit>>;
   try {
     result = await manager.checkGlobalRateLimit(buildPartitionContext(context));

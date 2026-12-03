@@ -1,4 +1,4 @@
-import { isAnonymousSubject, resolvePrincipal } from '@frontmcp/sdk';
+import { isAnonymousSubject, resolvePrincipal, tenantOf } from '@frontmcp/sdk';
 import { sha256Hex } from '@frontmcp/utils';
 
 import type { CacheInvalidation } from './cache.types';
@@ -40,11 +40,12 @@ const ANY_APP = 'any-app:';
  */
 export function callerIdentityOf({ authInfo, verifiedSessionId }: CallerSource): string | undefined {
   const issuer = verifiedIssuerOf(authInfo);
+  const tenant = tenantOf(authInfo);
 
   // An `anon:` id is minted per request or per session, so it names no one; the session below still can.
   const subject = authInfo?.extra?.['sub'] ?? authInfo?.extra?.['userId'];
-  if (!isAnonymousSubject(subject)) return subjectIdentity('user', subject, issuer);
-  if (!isAnonymousSubject(authInfo?.clientId)) return subjectIdentity('client', authInfo?.clientId, issuer);
+  if (!isAnonymousSubject(subject)) return subjectIdentity('user', subject, issuer, tenant);
+  if (!isAnonymousSubject(authInfo?.clientId)) return subjectIdentity('client', authInfo?.clientId, issuer, tenant);
 
   // Stateless, per-request and unaccepted client session ids identify no one; only a verified session does.
   if (verifiedSessionId) return `session:${verifiedSessionId}`;
@@ -154,9 +155,15 @@ function verifiedIssuerOf(authInfo: unknown): string | undefined {
 
 /**
  * A signed-in caller's identity: `<kind>:<subject>`, paired with the issuer of its token when the token names one,
- * since a subject is unique only within its issuer.
+ * since a subject is unique only within its issuer, and with its tenant when the server sets `auth.tenant`.
  */
-function subjectIdentity(kind: 'user' | 'client', subject: unknown, issuer: string | undefined): string {
+function subjectIdentity(
+  kind: 'user' | 'client',
+  subject: unknown,
+  issuer: string | undefined,
+  tenant: string | undefined,
+): string {
   const identity = `${kind}:${subject}`;
+  if (tenant !== undefined) return JSON.stringify({ issuer: issuer ?? '', tenant, identity });
   return issuer === undefined ? identity : JSON.stringify([issuer, identity]);
 }

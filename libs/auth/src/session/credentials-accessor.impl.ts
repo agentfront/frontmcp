@@ -12,6 +12,7 @@
 import { escapeControlCharacters } from '@frontmcp/utils';
 
 import { noopAuthLogger, type AuthLogger } from '../common/auth-logger.interface';
+import { type UserStoreOwner } from '../utils/user-store-owner';
 import { buildCredentialResumeUrl, signCredentialResumeToken } from './credential-resume-link';
 import {
   type CredentialsAccessor,
@@ -28,10 +29,10 @@ export interface CredentialsAccessorDeps {
   /** The per-session credential vault. */
   vault: SessionCredentialVault;
   /**
-   * Resolve the current request's authenticated subject. Returns undefined for
-   * anonymous/unauthenticated requests (no credentials are exposed then).
+   * Resolve the current request's authenticated subject (qualified by issuer or tenant when the server keys it so).
+   * Returns undefined for anonymous/unauthenticated requests (no credentials are exposed then).
    */
-  resolveSub: () => string | undefined;
+  resolveSub: () => UserStoreOwner | undefined;
   /** Server HMAC signing secret used for resume tokens. */
   signingSecret: string;
   /** Auth scope base path used to build the resume URL (e.g. `https://host/mcp`). */
@@ -44,7 +45,7 @@ export interface CredentialsAccessorDeps {
 
 export class CredentialsAccessorImpl implements CredentialsAccessor {
   private readonly vault: SessionCredentialVault;
-  private readonly resolveSub: () => string | undefined;
+  private readonly resolveSub: () => UserStoreOwner | undefined;
   private readonly signingSecret: string;
   private readonly basePath: string;
   private readonly resumeTtlMs?: number;

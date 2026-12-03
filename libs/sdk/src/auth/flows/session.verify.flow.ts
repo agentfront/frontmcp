@@ -32,10 +32,12 @@ import {
   extractBearerToken,
   isJwt,
   JwksService,
+  resolveTenant,
   validateAudience,
   type AuthPrincipal,
   type PrincipalResolver,
   type ProviderVerifyRef,
+  type TenantResolver,
   type VerifyResult,
 } from '@frontmcp/auth';
 import {
@@ -81,6 +83,8 @@ const stateSchema = z.object({
   principalIssuer: z.string().optional(),
   // Who the verified token speaks for, as the claims name it or the auth options' `principal` resolver decides
   principal: z.custom<AuthPrincipal>(isAuthPrincipal).optional(),
+  // The caller's tenant, as the auth options' `tenant` reads it from the verified token (#1630)
+  tenant: z.string().optional(),
 });
 
 const UnauthorizedSchema = z
@@ -775,6 +779,10 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     }
     this.state.set('user', user);
     this.state.set('principal', await this.principalOf(this.state.required.jwtPayload ?? {}));
+    const tenantResolver = (this.scope.auth?.options as { tenant?: TenantResolver } | undefined)?.tenant;
+    if (tenantResolver !== undefined) {
+      this.state.set('tenant', resolveTenant(this.state.required.jwtPayload ?? {}, tenantResolver));
+    }
   }
 
   /** Who the verified token speaks for: as its claims name it, or as the auth options' `principal` resolver decides. */
@@ -810,6 +818,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       session,
       principalIssuer,
       principal,
+      tenant,
     } = this.state;
 
     this.logger.verbose('Session verified successfully', {
@@ -825,6 +834,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
         principal: principal ?? detectPrincipal(user),
         session,
         ...(principalIssuer !== undefined && { principalIssuer }),
+        ...(tenant !== undefined && { tenant }),
       },
     });
   }

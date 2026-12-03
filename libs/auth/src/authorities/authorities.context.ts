@@ -92,6 +92,25 @@ export function resolveAuthUser(authInfo: Partial<AuthInfoLike> | undefined): No
 }
 
 /**
+ * How `auth.tenant` reads a caller's tenant from a verified token: a claim name (a dot path, or a namespaced claim
+ * such as `https://example.com/tenant`), or a function of the token's claims.
+ */
+export type TenantResolver = string | ((claims: Readonly<Record<string, unknown>>) => string | undefined);
+
+/** The tenant `resolver` reads from a verified token's claims: a string or a number, else undefined. */
+export function resolveTenant(claims: Record<string, unknown>, resolver: TenantResolver): string | undefined {
+  const value = typeof resolver === 'function' ? resolver(claims) : resolveDotPath(claims, resolver);
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+/** The caller's tenant, which session verification puts on its auth info when the server sets `auth.tenant`. */
+export function tenantOf(authInfo: object | undefined): string | undefined {
+  const tenant = (authInfo as { extra?: Record<string, unknown> } | undefined)?.extra?.['tenant'];
+  return typeof tenant === 'string' && tenant !== '' ? tenant : undefined;
+}
+
+/**
  * Whether a subject names no signed-in caller: missing, not a string, empty, or an anonymous placeholder (`anon:…`).
  */
 export function isAnonymousSubject(sub: unknown): boolean {
@@ -183,12 +202,14 @@ export class AuthoritiesContextBuilder {
       const resolved = this.claimsResolver(authInfo);
       const user = resolveAuthUser(authInfo);
       const sub = signedInSubject(user.sub);
+      const tenantId = tenantOf(authInfo);
       return {
         user: {
           sub,
           roles: resolved.roles,
           permissions: resolved.permissions,
           claims: resolved.claims,
+          ...(tenantId !== undefined && { tenantId }),
           principal: principalKindOf(authInfo, mergedClaimsOf(authInfo, user), sub),
         },
         input,
@@ -239,7 +260,7 @@ export class AuthoritiesContextBuilder {
         roles,
         permissions,
         claims: rawClaims,
-        tenantId: typeof mappedTenantId === 'string' && mappedTenantId !== '' ? mappedTenantId : undefined,
+        tenantId: typeof mappedTenantId === 'string' && mappedTenantId !== '' ? mappedTenantId : tenantOf(authInfo),
         principal: principalKindOf(authInfo, rawClaims, sub),
       },
       input,

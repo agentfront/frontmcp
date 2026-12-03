@@ -6,12 +6,13 @@ Partition key resolution for request bucketing in rate limiting and concurrency 
 
 A partition key determines how requests are grouped into buckets. Built-in strategies:
 
-| Strategy    | Key Source                            | Fallback            |
-| ----------- | ------------------------------------- | ------------------- |
-| `'global'`  | Returns the literal string `'global'` | --                  |
-| `'ip'`      | `context.clientIp`                    | `'unknown-ip'`      |
-| `'session'` | `context.sessionId`                   | -- (always present) |
-| `'userId'`  | `context.userId`                      | `context.sessionId` |
+| Strategy    | Key Source                                         | Fallback            |
+| ----------- | -------------------------------------------------- | ------------------- |
+| `'global'`  | Returns the literal string `'global'`              | --                  |
+| `'ip'`      | `context.clientIp`                                 | `'unknown-ip'`      |
+| `'session'` | `context.sessionId`                                | -- (always present) |
+| `'userId'`  | `context.userId` (with `context.tenant`, when set) | `context.sessionId` |
+| `'tenant'`  | `context.tenant`                                   | `'no-tenant'`       |
 
 If `partitionBy` is `undefined`, it defaults to `'global'`.
 

@@ -25,6 +25,7 @@ import {
   builtInAuthPageHeaders,
   escapeHtml,
   isAnonymousSubject,
+  resumeOwnerOf,
   toLoginExtraFields,
   verifyCredentialResumeToken,
   type AuthenticateContext,
@@ -220,9 +221,10 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       return;
     }
 
-    const vaultId = await vault.ensureVault(payload.sub);
+    const owner = resumeOwnerOf(payload);
+    const vaultId = await vault.ensureVault(owner);
     for (const credential of storableCredentials) {
-      await vault.store(payload.sub, vaultId, credential.key, {
+      await vault.store(owner, vaultId, credential.key, {
         secret: credential.secret,
         metadata: credential.metadata,
       });

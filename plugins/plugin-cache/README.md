@@ -127,7 +127,8 @@ leaves the old entry in place.
 ## Who gets which entry
 
 With `keyByIdentity: true`, the default, each caller gets their own entries: a signed-in user is keyed by their token's
-subject, so one user never gets another user's cached answer.
+subject, so one user never gets another user's cached answer. When the server sets `auth.tenant`, the caller's tenant
+is part of the key too, so the same subject in two tenants gets two entries; without it the key is unchanged.
 
 - **A caller with no identity skips the cache.** A caller without a token subject, a client id or a session the server
   verified, such as an MCP 2026-07-28 client without authentication, runs the tool on every call, and the plugin
