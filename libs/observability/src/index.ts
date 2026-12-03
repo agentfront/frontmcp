@@ -22,6 +22,7 @@ export {
   createOTelContextFromTrace,
   FrontMcpPropagator,
   setupOTel,
+  registerOtlpTracerProviderFromEnv,
   // Span creators
   startSpan,
   endSpanOk,
