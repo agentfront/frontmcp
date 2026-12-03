@@ -29,17 +29,26 @@ export interface TraceContext {
  *
  * Priority:
  * 1. W3C traceparent header
- * 2. x-frontmcp-trace-id custom header
- * 3. Generate new trace context
+ * 2. `traceparent` in the JSON-RPC request's `params._meta` (SEP-414), the only carrier over stdio
+ * 3. x-frontmcp-trace-id custom header
+ * 4. Generate new trace context
  *
  * @param headers - HTTP headers object
+ * @param body - The request body, read for a JSON-RPC request's `params._meta.traceparent`
  * @returns Parsed or generated TraceContext
  */
-export function parseTraceContext(headers: Record<string, unknown>): TraceContext {
+export function parseTraceContext(headers: Record<string, unknown>, body?: unknown): TraceContext {
   // Priority 1: W3C traceparent header
   const traceparent = getHeader(headers, 'traceparent');
   if (traceparent) {
     const parsed = parseTraceparent(traceparent);
+    if (parsed) return parsed;
+  }
+
+  // Priority 2: traceparent in the request's _meta
+  const metaTraceparent = metaTraceparentOf(body);
+  if (metaTraceparent) {
+    const parsed = parseTraceparent(metaTraceparent);
     if (parsed) return parsed;
   }
 
@@ -130,6 +139,17 @@ export function generateTraceContext(): TraceContext {
     traceFlags: 0x01, // sampled
     raw: `00-${traceId}-${parentId}-01`,
   };
+}
+
+/** The `params._meta.traceparent` string of a single JSON-RPC request body, if it has one. */
+function metaTraceparentOf(body: unknown): string | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined;
+  const params = (body as Record<string, unknown>)['params'];
+  if (!params || typeof params !== 'object') return undefined;
+  const meta = (params as Record<string, unknown>)['_meta'];
+  if (!meta || typeof meta !== 'object') return undefined;
+  const traceparent = (meta as Record<string, unknown>)['traceparent'];
+  return typeof traceparent === 'string' ? traceparent : undefined;
 }
 
 /**

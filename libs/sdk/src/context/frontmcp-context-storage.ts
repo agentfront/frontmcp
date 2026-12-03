@@ -113,11 +113,16 @@ export class FrontMcpContextStorage {
    */
   runFromHeaders<T>(
     headers: Record<string, unknown>,
-    args: Omit<FrontMcpContextArgs, 'traceContext' | 'metadata'> & { peerAddress?: string; serverUrl?: string },
+    args: Omit<FrontMcpContextArgs, 'traceContext' | 'metadata'> & {
+      peerAddress?: string;
+      serverUrl?: string;
+      /** The request body, for a `traceparent` in its `params._meta` when the headers carry none. */
+      body?: unknown;
+    },
     fn: () => T | Promise<T>,
   ): T | Promise<T> {
-    const { peerAddress, serverUrl, ...contextArgs } = args;
-    const traceContext = parseTraceContext(headers);
+    const { peerAddress, serverUrl, body, ...contextArgs } = args;
+    const traceContext = parseTraceContext(headers, body);
     // The socket peer is the only client address a caller cannot forge; forwarding headers
     // are used in its place only behind a trusted proxy (GHSA-p3qf-fcwm-35x4).
     const metadata = extractMetadata(headers, { ...this.metadataOptions, peerAddress });
@@ -144,7 +149,12 @@ export class FrontMcpContextStorage {
    * @returns Result of the callback
    */
   runForHttpRequest<T>(
-    request: { headers?: Record<string, unknown>; socket?: { remoteAddress?: string }; protocol?: string },
+    request: {
+      headers?: Record<string, unknown>;
+      socket?: { remoteAddress?: string };
+      protocol?: string;
+      body?: unknown;
+    },
     scopeId: string,
     fn: () => T | Promise<T>,
   ): T | Promise<T> {
@@ -167,6 +177,7 @@ export class FrontMcpContextStorage {
         peerAddress: request.socket?.remoteAddress,
         platformEnv,
         serverUrl,
+        body: request.body,
         unverifiedRequest: fromStdio ? undefined : request,
       },
       fn,
