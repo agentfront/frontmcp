@@ -8,7 +8,8 @@ import 'reflect-metadata';
 import { getMachineId, resetRuntimeContext } from '@frontmcp/utils';
 
 import { FlowControl, httpOutputSchema, ServerRequestTokens } from '../../../common';
-import { SessionEndUnconfirmedError } from '../../../errors';
+import { InvalidTransportSessionError, SessionEndUnconfirmedError } from '../../../errors';
+import { NotificationService } from '../../../notification/notification.service';
 import HttpRequestFlow from '../http.request.flow';
 
 type TransportServiceStub = {
@@ -31,7 +32,10 @@ function createStage(
   };
   const response = { setHeader: jest.fn() };
   Object.assign(stage, {
-    scope: { transportService, notifications: { terminateSession: jest.fn() } },
+    scope: {
+      transportService,
+      notifications: { terminateSession: jest.fn(), terminationEpoch: jest.fn(), markSessionEnded: jest.fn() },
+    },
     metadata: { outputSchema: httpOutputSchema },
     logger: { verbose: jest.fn(), warn: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn() },
     requestId: 'req-1',
@@ -176,7 +180,11 @@ describe('http:request handleDeleteSession', () => {
 
 describe('http:request, a DELETE sent again while the holder has not confirmed (#1446)', () => {
   /** A DELETE run through the router and handleDeleteSession stages, as the flow runs them. */
-  async function deleteThroughStages(transportService: TransportServiceStub, terminated: Set<string>) {
+  async function deleteThroughStages(
+    transportService: TransportServiceStub,
+    terminated: Set<string>,
+    ended = new Set<string>(),
+  ) {
     const stage = Object.create(HttpRequestFlow.prototype) as HttpRequestFlow & Record<string, unknown>;
     const authorization = { token: '', session: { id: 'sess-1', payload: { protocol: 'streamable-http' } } };
     const state = new Map<string, unknown>();
@@ -187,8 +195,14 @@ describe('http:request, a DELETE sent again while the holder has not confirmed (
         transportService,
         notifications: {
           terminateSession: (sessionId: string) => terminated.add(sessionId),
+          terminationEpoch: () => undefined,
           isSessionTerminated: (sessionId: string) => terminated.has(sessionId),
-          unmarkTerminated: (sessionId: string) => terminated.delete(sessionId),
+          unmarkTerminated: (sessionId: string) => {
+            terminated.delete(sessionId);
+            ended.delete(sessionId);
+          },
+          markSessionEnded: (sessionId: string) => terminated.has(sessionId) && ended.add(sessionId),
+          isSessionEnded: (sessionId: string) => ended.has(sessionId),
         },
       },
       metadata: { outputSchema: httpOutputSchema },
@@ -225,6 +239,188 @@ describe('http:request, a DELETE sent again while the holder has not confirmed (
     expect(terminated.has('sess-1')).toBe(true);
     expect(transportService.endSessionOnOtherInstances).toHaveBeenCalledTimes(2);
     expect(transportService.destroyTransporter).toHaveBeenCalledTimes(4);
+  });
+
+  it('answers 204 once the holder confirms a DELETE sent again, then 404 to the next one', async () => {
+    const transportService = transportServiceStub();
+    transportService.endSessionOnOtherInstances.mockRejectedValueOnce(
+      new SessionEndUnconfirmedError('1 of 1 other instances', 5, 'no answer', 'timed-out'),
+    );
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+
+    const statuses: unknown[] = [];
+    for (let i = 0; i < 3; i++) statuses.push((await deleteThroughStages(transportService, terminated, ended))?.status);
+
+    expect(statuses).toEqual([503, 204, 404]);
+    expect(transportService.endSessionOnOtherInstances).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('http:request, a DELETE of a session already ended', () => {
+  async function deleteThroughStages(
+    notifications: Record<string, (sessionId: string) => unknown>,
+    prepare: (transportService: TransportServiceStub) => void = () => undefined,
+    skillSession?: { endSession: (sessionId: string) => Promise<void> },
+  ) {
+    const stage = Object.create(HttpRequestFlow.prototype) as HttpRequestFlow & Record<string, unknown>;
+    const authorization = { token: '', session: { id: 'sess-1', payload: { protocol: 'streamable-http' } } };
+    const state = new Map<string, unknown>();
+    const request = { method: 'DELETE', path: '/', headers: { 'mcp-session-id': 'sess-1' }, query: {} };
+    const transportService = transportServiceStub();
+    prepare(transportService);
+    Object.assign(stage, {
+      scope: { metadata: { transport: { protocol: 'modern' } }, transportService, notifications, skillSession },
+      metadata: { outputSchema: httpOutputSchema },
+      logger: { verbose: jest.fn(), warn: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn() },
+      requestId: 'req-1',
+      requestStartTime: Date.now(),
+      state: {
+        required: { verifyResult: { kind: 'authorized', authorization } },
+        set: (key: string, value: unknown) => state.set(key, value),
+        get: (key: string) => state.get(key),
+      },
+      rawInput: { request, response: { setHeader: jest.fn() } },
+    });
+    const routed = await runStage(stage, 'router');
+    const output = routed?.output ?? (await runStage(stage, 'handleDeleteSession'))?.output;
+    return { output, transportService };
+  }
+
+  function notificationsOf(terminated: Set<string>, ended: Set<string>) {
+    return {
+      terminateSession: (sessionId: string) => terminated.add(sessionId),
+      terminationEpoch: () => undefined,
+      isSessionTerminated: (sessionId: string) => terminated.has(sessionId),
+      unmarkTerminated: (sessionId: string) => {
+        terminated.delete(sessionId);
+        ended.delete(sessionId);
+      },
+      markSessionEnded: (sessionId: string) => terminated.has(sessionId) && ended.add(sessionId),
+      isSessionEnded: (sessionId: string) => ended.has(sessionId),
+    };
+  }
+
+  it('answers 404 Session not found, as for an unknown id, and touches nothing', async () => {
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+    const notifications = notificationsOf(terminated, ended);
+
+    const first = await deleteThroughStages(notifications);
+    const second = await deleteThroughStages(notifications);
+
+    expect(first.output).toMatchObject({ status: 204 });
+    expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
+    expect(second.transportService.destroyTransporter).not.toHaveBeenCalled();
+    expect(second.transportService.deleteStoredSession).not.toHaveBeenCalled();
+  });
+
+  it('clears the skill state of an ended session again, since a save in flight can have written it back', async () => {
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+    const notifications = notificationsOf(terminated, ended);
+    const skillSession = { endSession: jest.fn().mockResolvedValue(undefined) };
+
+    await deleteThroughStages(notifications, undefined, skillSession);
+    const second = await deleteThroughStages(notifications, undefined, skillSession);
+
+    expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
+    expect(skillSession.endSession).toHaveBeenCalledWith('sess-1');
+    expect(second.transportService.destroyTransporter).not.toHaveBeenCalled();
+  });
+
+  it('still answers 404 when clearing the skill state again fails', async () => {
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+    const notifications = notificationsOf(terminated, ended);
+    const skillSession = { endSession: jest.fn().mockRejectedValue(new Error('store unavailable')) };
+
+    await deleteThroughStages(notifications);
+    const second = await deleteThroughStages(notifications, undefined, skillSession);
+
+    expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
+  });
+
+  it('answers 404 after a DELETE that found no transport left to close', async () => {
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+    const notifications = notificationsOf(terminated, ended);
+
+    const first = await deleteThroughStages(notifications, (transportService) =>
+      transportService.destroyTransporter.mockRejectedValue(
+        new InvalidTransportSessionError('Invalid session: cannot destroy non-existent transporter.'),
+      ),
+    );
+    const second = await deleteThroughStages(notifications);
+
+    expect(first.output).toMatchObject({ status: 204 });
+    expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
+  });
+
+  it('lets a DELETE try again when the first could not tell whether a transport still runs', async () => {
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+    const notifications = notificationsOf(terminated, ended);
+
+    const first = await deleteThroughStages(notifications, (transportService) =>
+      transportService.destroyTransporter.mockRejectedValue(new Error('bus lookup failed: connection reset')),
+    );
+    expect(first.output).toMatchObject({ status: 204 });
+    expect(ended.has('sess-1')).toBe(false);
+
+    const second = await deleteThroughStages(notifications);
+    expect(second.output).toMatchObject({ status: 204 });
+    expect(second.transportService.destroyTransporter).toHaveBeenCalledTimes(2);
+    expect(ended.has('sess-1')).toBe(true);
+  });
+
+  it('never lets a slow DELETE record the end of a later termination that is still unconfirmed', async () => {
+    const service = new NotificationService({
+      logger: { child: () => ({ verbose: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }) },
+      providers: { cleanupSession: jest.fn() },
+      resources: { subscribe: () => () => undefined },
+      tools: { subscribe: () => () => undefined },
+      prompts: { subscribe: () => () => undefined },
+    } as never);
+    const notifications = service as unknown as Record<string, (sessionId: string) => unknown>;
+    let finishFirstCleanup: () => void = () => undefined;
+    let firstStarted: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => (firstStarted = resolve));
+
+    const first = deleteThroughStages(notifications, (transportService) =>
+      transportService.destroyTransporter.mockImplementationOnce(() => {
+        firstStarted();
+        return new Promise<void>((resolve) => (finishFirstCleanup = resolve));
+      }),
+    );
+    await started;
+    service.unmarkTerminated('sess-1');
+    const second = await deleteThroughStages(notifications, (transportService) =>
+      transportService.endSessionOnOtherInstances.mockRejectedValue(
+        new SessionEndUnconfirmedError('1 of 1 other instances', 5, 'no answer', 'timed-out'),
+      ),
+    );
+    finishFirstCleanup();
+
+    expect(second.output).toMatchObject({ status: 503 });
+    expect((await first).output).toMatchObject({ status: 204 });
+    expect(service.isSessionEnded('sess-1')).toBe(false);
+    const retry = await deleteThroughStages(notifications);
+    expect(retry.output).toMatchObject({ status: 204 });
+    expect(retry.transportService.endSessionOnOtherInstances).toHaveBeenCalled();
+    expect(service.isSessionEnded('sess-1')).toBe(true);
+  });
+
+  it('ends a session re-initialized after its DELETE again', async () => {
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+    const notifications = notificationsOf(terminated, ended);
+
+    await deleteThroughStages(notifications);
+    notifications.unmarkTerminated('sess-1');
+    const again = await deleteThroughStages(notifications);
+
+    expect(again.output).toMatchObject({ status: 204 });
   });
 });
 

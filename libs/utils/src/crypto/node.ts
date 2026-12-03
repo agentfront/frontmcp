@@ -93,7 +93,8 @@ export const nodeCrypto: CryptoProvider = {
     tag: Uint8Array,
     additionalData?: Uint8Array,
   ): Uint8Array {
-    const decipher = crypto.createDecipheriv('aes-256-gcm', Buffer.from(key), Buffer.from(iv));
+    // Node accepts a shorter tag (4 to 16 bytes) unless the length is pinned; only the full 16-byte tag is valid here.
+    const decipher = crypto.createDecipheriv('aes-256-gcm', Buffer.from(key), Buffer.from(iv), { authTagLength: 16 });
     if (additionalData) decipher.setAAD(Buffer.from(additionalData));
     decipher.setAuthTag(Buffer.from(tag));
     const decrypted = Buffer.concat([decipher.update(Buffer.from(ciphertext)), decipher.final()]);
