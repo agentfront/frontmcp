@@ -619,7 +619,7 @@ export interface LoginSubjectConfig {
  *
  * Set any of these to tailor the default `/oauth/authorize` login page without
  * replacing the OAuth flow. When `render` is provided it fully overrides the
- * built-in page; otherwise `fields` extend the default email/name form.
+ * built-in page; otherwise `fields` replace the default email/name inputs.
  */
 export interface LoginConfig {
   /** Page heading. Defaults to "Sign In". */
@@ -629,9 +629,13 @@ export interface LoginConfig {
   /** Logo image URL shown above the form. */
   logoUri?: string;
   /**
-   * Extra fields appended to the login form, keyed by field name. The
-   * submitted values are forwarded to {@link LocalAuthOptionsInterface.authenticate}
-   * as `input.fields[name]`.
+   * Fields of the login form, keyed by field name. They replace the built-in
+   * email and name inputs, and the submitted values are forwarded to
+   * {@link LocalAuthOptionsInterface.authenticate} as `input.fields[name]`.
+   *
+   * Without `authenticate`, the callback still requires an email (see
+   * {@link LocalAuthOptionsInterface.requireEmail}): include a field named
+   * `email`, or set `requireEmail: false`, or every sign-in is refused.
    */
   fields?: Record<string, LoginFieldConfig>;
   /**
@@ -1093,7 +1097,9 @@ export interface LocalAuthOptionsInterface {
    * single-operator local setups (e.g. Claude Code against `mode: 'local'`)
    * where a login should mint a code without prompting for an email; the
    * callback then derives a stable anonymous `sub` from
-   * {@link LocalAuthOptionsInterface.anonymousSubject}.
+   * {@link LocalAuthOptionsInterface.anonymousSubject}. A custom `login.fields`
+   * form has no email input unless it names a field `email`, so without
+   * `authenticate` it needs one of the two.
    *
    * @default true
    */

@@ -287,6 +287,8 @@ The token's `sub` is `client:<client id>`, its `client_id` the client id and its
 class Server {}
 ```
 
+`login.fields` replace the built-in page's email and name inputs. Without `authenticate`, the callback still requires an email, so include a field named `email` or set `requireEmail: false`; otherwise every sign-in is refused with `400 Email is required`, and the server says so in a warning at startup (since 1.15.2).
+
 ### Per-session credential vault (`this.credentials`)
 
 An `{ ok: true }` result may return `credentials: Array<{ key; secret; metadata? }>`. FrontMCP **persists** these into a built-in, **AES-256-GCM-encrypted**, per-session vault keyed by the authenticated `sub`, and exposes them to tools via `this.credentials`. The vault is enabled automatically in `local` (and `remote`) modes — no wiring required. (This is distinct from `this.authProviders`, which is opt-in scaffolding for downstream OAuth providers — see below.)

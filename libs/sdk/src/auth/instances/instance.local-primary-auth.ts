@@ -606,8 +606,24 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       const cimdConfig = options.cimd;
       this.cimdService = new CimdService(this.logger, cimdConfig);
     }
+    if (isLocalMode(options)) this.noteLoginWithoutEmail(options);
 
     this.ready = this.initialize();
+  }
+
+  /**
+   * `login.fields` replace the email input of the built-in sign-in page. Without an `authenticate` verifier, a field
+   * named `email` or `requireEmail: false`, nothing can satisfy the email the callback requires, so say so at startup.
+   */
+  private noteLoginWithoutEmail(options: LocalAuthOptions): void {
+    const { login } = options;
+    if (!login?.fields || login.render || options.authenticate || options.requireEmail === false) return;
+    if ('email' in login.fields) return;
+    this.logger.warn(
+      'auth.login.fields replace the email input of the built-in sign-in page, and no authenticate verifier is ' +
+        "set, so every sign-in is refused with 'Email is required'. Add authenticate to verify the fields, a " +
+        'field named email, or requireEmail: false.',
+    );
   }
 
   /**
