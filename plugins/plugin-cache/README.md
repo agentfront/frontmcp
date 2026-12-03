@@ -124,6 +124,12 @@ app's, and `{ tool, allApps: true }` the tool of that name in every app. A call 
 leaves nothing readable behind. The bypass header doesn't replace an entry: a call with it runs the tool and
 leaves the old entry in place.
 
+With `invalidation: true`, when a caller's `authProviders` credential changes (`this.authProviders.set()`, `rotate()`,
+`revoke()` or `revokeAll()`), the plugin invalidates every entry of that caller, as `{ caller: 'current' }` does.
+`deleteUser()` on the credentials vault invalidates the entries of the user it names. Entries of other callers stay.
+With `invalidation` off, entries stay until they expire, and a server with an `authProvidersVault` says so once at
+startup.
+
 ## Who gets which entry
 
 With `keyByIdentity: true`, the default, each caller gets their own entries: a signed-in user is keyed by their token's

@@ -1,4 +1,5 @@
 import {
+  CREDENTIAL_CHANGES,
   DynamicPlugin,
   FRONTMCP_CONTEXT,
   FrontMcpConfig,
@@ -11,6 +12,7 @@ import {
   ScopeEntry,
   storeProvider,
   ToolHook,
+  type CredentialChanges,
   type FlowCtxOf,
   type FrontMcpConfigType,
   type FrontMcpContext,
@@ -23,9 +25,11 @@ import {
 import { sha256Hex, type RedisClientInput } from '@frontmcp/utils';
 
 import { CacheAccessor, generationKeysOfTargets, INVALIDATION_OFF_MESSAGE } from './cache.accessor';
+import { CredentialChangeInvalidation } from './cache.credential-changes';
 import { CachePluginConfigurationError } from './cache.errors';
 import {
   appOfTool,
+  callerGenerationKey,
   callerIdentityOf,
   generationKeysOfCall,
   keyByValue,
@@ -35,7 +39,7 @@ import {
   type ValidatedInputs,
 } from './cache.keys';
 import { SingleFlight } from './cache.single-flight';
-import { CacheAccessorToken, CacheNoticesToken, CacheStoreToken } from './cache.symbol';
+import { CacheAccessorToken, CacheCredentialChangesToken, CacheNoticesToken, CacheStoreToken } from './cache.symbol';
 import {
   type CacheInputFunction,
   type CacheKeyBy,
@@ -167,6 +171,54 @@ function logDefaultsChangingIn2(options: CachePluginOptions, logger: FrontMcpLog
       'granted scopes and authorities, #1644, so 1.x entries are missed once). Set singleFlight: true and ' +
       'keyBy: keyByGrants (from @frontmcp/plugin-cache) to switch now, or singleFlight: false to keep each miss running.',
   );
+}
+
+/** Whether the server keeps `authProviders` credentials: `authProvidersVault` enabled, or with providers listed. */
+function hasCredentialVault(scope: ScopeEntry): boolean {
+  const vault = scope.metadata.authProvidersVault;
+  if (!vault || vault.enabled === false) return false;
+  return vault.enabled === true || (vault.providers?.length ?? 0) > 0;
+}
+
+/** The issuers a caller named by subject alone may have: the server's own, and `direct` for direct calls. */
+function ownIssuersOf(scope: ScopeEntry): string[] {
+  let issuer: unknown;
+  try {
+    issuer = (scope.auth as { issuer?: unknown } | undefined)?.issuer;
+  } catch {
+    issuer = undefined;
+  }
+  return [...new Set([...(typeof issuer === 'string' && issuer !== '' ? [issuer] : []), 'direct'])];
+}
+
+/**
+ * Invalidate a caller's entries when their `authProviders` credentials change, with `invalidation` on. Off, nothing
+ * listens, and a server that keeps credentials says so once at startup.
+ */
+function listenToCredentialChanges(
+  options: CachePluginOptions,
+  store: CacheStoreInterface,
+  contextStorage: FrontMcpContextStorage,
+  scope: ScopeEntry,
+  logger: FrontMcpLogger,
+): CredentialChangeInvalidation | undefined {
+  if (!hasCredentialVault(scope)) return undefined;
+  if (options.invalidation) {
+    const invalidation = new CredentialChangeInvalidation(
+      store,
+      () => contextStorage.getStore(),
+      () => generationTtlOf(options, scope),
+      logger,
+      () => ownIssuersOf(scope),
+    );
+    scope.providers.get<CredentialChanges>(CREDENTIAL_CHANGES).on(invalidation.onChange);
+    return invalidation;
+  }
+  logger.info(
+    'CachePlugin keeps cached results when an authProviders credential is set, rotated or revoked, since its ' +
+      "invalidation is off: set CachePlugin.init({ invalidation: true }) to drop the caller's entries then.",
+  );
+  return undefined;
 }
 
 /**
@@ -309,6 +361,17 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       useFactory: (logger: FrontMcpLogger) => logDefaultsChangingIn2(options, logger),
     });
     providers.push({
+      name: 'cache:credential-changes',
+      provide: CacheCredentialChangesToken,
+      inject: () => [CacheStoreToken, FrontMcpContextStorage, ScopeEntry, FrontMcpLogger] as const,
+      useFactory: (
+        store: CacheStoreInterface,
+        contextStorage: FrontMcpContextStorage,
+        scope: ScopeEntry,
+        logger: FrontMcpLogger,
+      ) => listenToCredentialChanges(options, store, contextStorage, scope, logger),
+    });
+    providers.push({
       name: 'cache:accessor',
       provide: CacheAccessorToken,
       scope: ProviderScope.CONTEXT,
@@ -339,6 +402,10 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   private readonly unkeyableTools = new Set<string>();
   /** The key each call read under, which its write uses. */
   private readonly readKeys = new WeakMap<object, CallKey | typeof NOT_CACHED>();
+  /** The calls whose read a pending credential change refused. */
+  private readonly refusedReads = new WeakSet<object>();
+  /** The generation of each call's caller before the call read its credentials. */
+  private readonly callerGenerations = new WeakMap<object, string | null>();
   private readonly singleFlight: SingleFlight | undefined;
 
   constructor(options: CachePluginOptions = CachePlugin.defaultOptions) {
@@ -426,13 +493,11 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
 
     // Check if tool should be cached (via metadata or tools list)
     // Check both fullName (includes app owner) and name (just namespace:tool) for pattern matching
-    if (
-      (!this.shouldCacheTool(tool.fullName, cache) && !this.shouldCacheTool(tool.name, cache)) ||
-      typeof toolContext.input === 'undefined'
-    ) {
+    if (!this.cachesTool(tool, cache) || typeof toolContext.input === 'undefined') {
       return;
     }
 
+    if (!(await this.credentialChangesAllow(toolContext, 'read'))) return;
     const cacheStore = this.get(CacheStoreToken);
     const callKey = await this.resolveKey(cacheStore, tool, toolContext, callSurfaceOf(flowCtx), cache);
     // A lookup that resolved no key stores nothing either: its write must not resolve a newer one
@@ -459,12 +524,15 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
         await cacheStore.setValue(hash, cached, this.getTtl(cache));
       }
 
+      // A credential change that came while the entry was read or refreshed: the tool runs instead
+      if (!(await this.credentialChangesAllow(toolContext, 'read'))) return;
       serveFromCache(flowCtx, toolContext, cached);
       return;
     }
 
     const shared = await this.singleFlight?.join(cacheStore, hash, toolContext);
     if (shared !== undefined && shared !== null && isServable(tool, shared)) {
+      if (!(await this.credentialChangesAllow(toolContext, 'read'))) return;
       serveFromCache(flowCtx, toolContext, shared);
     }
   }
@@ -495,6 +563,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       return;
     }
 
+    if (!(await this.credentialChangesAllow(toolContext, 'write'))) return;
     // The key the call read under, so an invalidation that came while the tool ran leaves what it computed unread
     const cacheStore = this.get(CacheStoreToken);
     const readKey = this.readKeys.get(toolContext);
@@ -574,6 +643,67 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
         return;
       }
     }
+  }
+
+  /**
+   * Whether the caller's entries may be read and stored: no credential change of theirs waits for an invalidation. A
+   * call refused at its read stores nothing either, even when the invalidation succeeds while it runs.
+   */
+  private async credentialChangesAllow(toolContext: object, at: 'read' | 'write'): Promise<boolean> {
+    if (this.refusedReads.has(toolContext)) return false;
+    const invalidation = this.get(CacheCredentialChangesToken);
+    if (!(invalidation instanceof CredentialChangeInvalidation)) return true;
+    const identity = callerIdentityOf(callerSourceOf(toolContext));
+    const allowed = (await invalidation.allows(identity)) && (await this.callerUnchanged(toolContext, identity));
+    if (!allowed && at === 'read') this.refusedReads.add(toolContext);
+    return allowed;
+  }
+
+  /**
+   * Note the caller's generation before the call reads its credentials (the `authProviders` check), so a credential
+   * change between that read and the cache read keeps the call's result out of the cache.
+   */
+  @ToolHook.Will('checkToolCredentials', { priority: 1000 })
+  async noteCallerGeneration(flowCtx: FlowCtxOf<'tools:call-tool'>) {
+    const { tool, toolContext } = flowCtx.state;
+    const invalidation = this.get(CacheCredentialChangesToken);
+    if (!tool || !toolContext || !(invalidation instanceof CredentialChangeInvalidation)) return;
+    if (this.shouldBypassCache(flowCtx) || !this.cachesTool(tool, toolContext.metadata.cache)) return;
+    const identity = callerIdentityOf(callerSourceOf(toolContext));
+    const store = this.get(CacheStoreToken);
+    if (identity === undefined || !store.readGenerations) return;
+    try {
+      // A renewal still pending for the caller is tried first, so the generation noted is the one it gives
+      await invalidation.allows(identity);
+      const [generation] = await store.readGenerations([callerGenerationKey(identity)]);
+      this.callerGenerations.set(toolContext, generation ?? null);
+    } catch (error) {
+      // Without the generation, the call can't tell a credential change from none: it neither reads nor stores
+      this.refusedReads.add(toolContext);
+      this.get(FrontMcpLogger).warn(
+        "CachePlugin does not cache this call: reading the caller's cache generation failed",
+        {
+          error: error instanceof Error ? error.name : typeof error,
+        },
+      );
+    }
+  }
+
+  /** Whether the caller's generation is the one noted before the call read its credentials. */
+  private async callerUnchanged(toolContext: object, identity: string | undefined): Promise<boolean> {
+    if (identity === undefined || !this.callerGenerations.has(toolContext)) return true;
+    const store = this.get(CacheStoreToken);
+    try {
+      const [current] = (await store.readGenerations?.([callerGenerationKey(identity)])) ?? [null];
+      return (current ?? null) === this.callerGenerations.get(toolContext);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether the tool's calls are cached, by its `cache` metadata or the plugin's tool list. */
+  private cachesTool(tool: { fullName: string; name: string }, cache: unknown): boolean {
+    return this.shouldCacheTool(tool.fullName, cache as never) || this.shouldCacheTool(tool.name, cache as never);
   }
 
   /**
