@@ -275,14 +275,15 @@ export class EsmCacheManager {
     if (this.cacheDir) {
       try {
         const path = require('node:path');
-        const { writeFile, ensureDir, writeJSON } = require('@frontmcp/utils');
+        const { writeFileAtomic, ensureDir } = require('@frontmcp/utils');
 
         const entryDir = this.getEntryDir(packageName, version);
         await ensureDir(entryDir);
 
+        // Atomic writes: a parallel put() of this version never leaves a reader with a half-written file
         const cachedBundle = toCachedBundle(bundleContent);
         bundlePath = path.join(entryDir, cachedBundle.fileName);
-        await writeFile(bundlePath, cachedBundle.content);
+        await writeFileAtomic(bundlePath, cachedBundle.content);
 
         const diskEntry: EsmCacheEntry = {
           packageUrl,
@@ -294,7 +295,7 @@ export class EsmCacheManager {
         };
 
         const metaPath = path.join(entryDir, 'meta.json');
-        await writeJSON(metaPath, diskEntry);
+        await writeFileAtomic(metaPath, JSON.stringify(diskEntry, null, 2) + '\n');
       } catch {
         // Disk write failed (browser or restricted env) — memory cache is sufficient
       }

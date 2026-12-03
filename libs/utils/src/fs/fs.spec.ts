@@ -32,6 +32,7 @@ import {
   unlink,
   watchFile,
   writeFile,
+  writeFileAtomic,
   writeJSON,
 } from './fs';
 
@@ -405,6 +406,60 @@ describe('FS Utils', () => {
 
       expect(await fs.promises.readFile(filePath, 'utf8')).toBe('first');
       if (process.platform !== 'win32') expect((await fs.promises.stat(filePath)).mode & 0o777).toBe(0o600);
+    });
+  });
+
+  describe('writeFileAtomic', () => {
+    it('writes the file and leaves nothing else in its directory', async () => {
+      const filePath = path.join(tempDir, 'bundle.mjs');
+
+      await writeFileAtomic(filePath, 'export default 1;');
+
+      expect(await fs.promises.readFile(filePath, 'utf8')).toBe('export default 1;');
+      expect(await fs.promises.readdir(tempDir)).toEqual(['bundle.mjs']);
+    });
+
+    it('replaces an existing file with a new one, so a reader that opened the old one keeps reading it whole', async () => {
+      const filePath = path.join(tempDir, 'bundle.mjs');
+      await fs.promises.writeFile(filePath, 'old content');
+      const openedBefore = await fs.promises.open(filePath, 'r');
+
+      try {
+        await writeFileAtomic(filePath, 'new content');
+
+        expect(await openedBefore.readFile('utf8')).toBe('old content');
+        expect(await fs.promises.readFile(filePath, 'utf8')).toBe('new content');
+      } finally {
+        await openedBefore.close();
+      }
+    });
+
+    it('gives the file the requested mode', async () => {
+      const filePath = path.join(tempDir, 'secret.json');
+
+      await writeFileAtomic(filePath, '{}', { mode: 0o600 });
+
+      if (process.platform !== 'win32') expect((await fs.promises.stat(filePath)).mode & 0o777).toBe(0o600);
+    });
+
+    it('keeps every parallel write whole', async () => {
+      const filePath = path.join(tempDir, 'bundle.mjs');
+      const contents = Array.from({ length: 20 }, (_, index) => `${index}`.repeat(50_000));
+
+      await Promise.all(contents.map((content) => writeFileAtomic(filePath, content)));
+
+      expect(contents).toContain(await fs.promises.readFile(filePath, 'utf8'));
+      expect(await fs.promises.readdir(tempDir)).toEqual(['bundle.mjs']);
+    });
+
+    it('removes its temporary file and throws when the rename fails', async () => {
+      const directoryInTheWay = path.join(tempDir, 'taken');
+      await fs.promises.mkdir(directoryInTheWay);
+      await fs.promises.writeFile(path.join(directoryInTheWay, 'child'), 'x');
+
+      await expect(writeFileAtomic(directoryInTheWay, 'content')).rejects.toThrow();
+
+      expect(await fs.promises.readdir(tempDir)).toEqual(['taken']);
     });
   });
 
