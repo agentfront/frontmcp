@@ -180,6 +180,30 @@ describe('SEP-2640 surfaces gate skills as the listing does', () => {
     );
   });
 
+  it.each([
+    'skill://ops-runbook',
+    'skill://secret-ops',
+    'skill://secret-ops/references',
+    'skill://flagged-skill',
+    'skill://agent-only',
+  ])('resources/directory/read answers %s as an unknown directory to a caller who may not see it', async (uri) => {
+    const missing = 'skill://no-such-skill';
+
+    expect(withoutUri(await viewer.request('resources/directory/read', { uri }), uri)).toEqual(
+      withoutUri(await viewer.request('resources/directory/read', { uri: missing }), missing),
+    );
+  });
+
+  it('resources/directory/read lists an authority-gated skill, listed or hidden, to a caller it is for', async () => {
+    for (const uri of ['skill://ops-runbook', 'skill://secret-ops/references']) {
+      const reply = await admin.request('resources/directory/read', { uri });
+      expect(reply.error).toBeUndefined();
+      expect(reply.result?.['resources']).toEqual(
+        expect.arrayContaining([expect.objectContaining({ uri: expect.any(String) })]),
+      );
+    }
+  });
+
   it('keeps the codes reads of listed skills answer today', async () => {
     const denied = await viewer.request('resources/read', { uri: 'skill://ops-runbook/SKILL.md' });
     const filtered = await viewer.request('resources/read', { uri: 'skill://flagged-skill/SKILL.md' });
