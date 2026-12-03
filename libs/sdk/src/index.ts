@@ -468,6 +468,17 @@ export type {
 } from './event';
 export { EVENTS_EXTENSION_ID } from '@frontmcp/protocol';
 export type { EventDefinition, EventDeliveryMode, EventOccurrence } from '@frontmcp/protocol';
+// The client side of the MCP Skills extension (SEP-2640): list, get and read skills, each file checked
+export {
+  SkillsExtensionClient,
+  SkillVerificationError,
+  skillEntryProblems,
+  type SkillDirectoryResource,
+  type SkillFile,
+  type SkillsClientTransport,
+  type SkillsPage,
+  type SkillVerificationReason,
+} from './skill-client';
 // The client side of MCP Events: subscribe as a client, and receive webhook deliveries
 export {
   EventsClient,
@@ -543,6 +554,8 @@ export {
   SkillValidationError,
   // A plugin's runtime skills aren't loaded yet: the skill surfaces answer with it, retryable
   SkillBundleNotLoadedError,
+  // The per-skill limits of the MCP Skills extension (SEP-2640)
+  SKILL_LIMITS,
 } from './skill';
 export type {
   SkillAuditFactory,
@@ -595,6 +608,8 @@ export type {
   SkillValidationResult,
   SyncResult,
   SkillSessionManager,
+  SkillsExtensionEntry,
+  SkillFileEntry,
 } from './skill';
 
 // Agent exports - only user-facing APIs

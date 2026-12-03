@@ -19,6 +19,8 @@ import type {
 } from '@frontmcp/protocol';
 
 import type { EventsClient, EventsClientOptions } from '../event-client';
+import type { SkillDirectoryResource, SkillFile } from '../skill-client';
+import type { SkillsExtensionEntry } from '../skill/sep-2640/sep-2640.skill-entry';
 import type { DirectWorkerEnv } from './direct.types';
 import type { FormattedToolResult, FormattedTools } from './llm-platform';
 
@@ -230,6 +232,8 @@ export interface ListSkillsOptions {
   sortOrder?: 'asc' | 'desc';
   /** Include hidden skills */
   includeHidden?: boolean;
+  /** Opaque cursor from a previous page's `nextCursor` (SEP-2640), in place of `offset` */
+  cursor?: string;
 }
 
 /**
@@ -237,19 +241,23 @@ export interface ListSkillsOptions {
  */
 export interface ListSkillsResult {
   /** List of skills */
-  skills: Array<{
-    id: string;
-    name: string;
-    description: string;
-    tags?: string[];
-    priority?: number;
-    /** Version of the bundle a skill registered at runtime came from, such as a Skilled OpenAPI bundle skill */
-    bundleVersion?: string;
-  }>;
+  skills: Array<
+    {
+      id: string;
+      name: string;
+      description: string;
+      tags?: string[];
+      priority?: number;
+      /** Version of the bundle a skill registered at runtime came from, such as a Skilled OpenAPI bundle skill */
+      bundleVersion?: string;
+    } & Partial<SkillsExtensionEntry>
+  >;
   /** Total number of skills matching the filter */
   total: number;
   /** Whether there are more skills beyond this page */
   hasMore: boolean;
+  /** The cursor of the next page (SEP-2640), when there is one */
+  nextCursor?: string;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -680,6 +688,22 @@ export interface DirectClient {
   listSkills(options?: ListSkillsOptions): Promise<ListSkillsResult>;
 
   /**
+   * One skill's SEP-2640 entry by its `SKILL.md` URI, listed or hidden from discovery. Throws a
+   * `SkillVerificationError` when the server returns an invalid entry or another skill.
+   */
+  getSkill(uri: string): Promise<SkillsExtensionEntry>;
+
+  /**
+   * Read one file of a skill (`ref` relative to its directory, its `SKILL.md` by default) and check it against the
+   * skill's entry: listed, with the listed size and digest, and for `SKILL.md` the entry's frontmatter. Throws a
+   * `SkillVerificationError` when a check fails.
+   */
+  readSkill(skill: SkillsExtensionEntry, ref?: string): Promise<SkillFile>;
+
+  /** The direct children of a skill directory (`resources/directory/read`), every page walked. */
+  readDirectory(uri: string): Promise<SkillDirectoryResource[]>;
+
+  /**
    * SEP-2640 convenience wrapper: read the well-known
    * `skill://index.json` discovery document and return the parsed entries.
    *
@@ -696,6 +720,8 @@ export interface DirectClient {
    * present rather than throwing.
    *
    * @returns Parsed list of `SkillIndexEntry` objects
+   * @deprecated `skill://index.json` is removed in 2.0: use {@link listSkills}, whose entries carry each skill's
+   *   `SKILL.md` URI and files.
    */
   listSep2640Skills(): Promise<Sep2640IndexEntry[]>;
 

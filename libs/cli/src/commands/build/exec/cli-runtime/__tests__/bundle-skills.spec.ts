@@ -5,8 +5,8 @@ import {
   shellCommandLine,
   type BundleSkill,
   type BundleSkillCommands,
+  type BundleSkillsClient,
 } from '../bundle-skills';
-import type { SkilledClient } from '../skilled-commands';
 
 const ALL_TOOLS = ['search_skill', 'load_skill', 'execute_action', 'run_workflow'];
 
@@ -153,7 +153,7 @@ describe('readBundleSkills', () => {
     index: Array<{ type: string; name?: string }>;
     skills: Record<string, Record<string, unknown>>;
     searchError?: string;
-  }): SkilledClient & { loads: string[][] } {
+  }): BundleSkillsClient & { loads: string[][] } {
     const loads: string[][] = [];
     return {
       loads,
