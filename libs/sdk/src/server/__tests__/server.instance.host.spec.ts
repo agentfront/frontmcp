@@ -189,6 +189,32 @@ describe('FrontMcpServerInstance hosts', () => {
     shutdown.mockRestore();
   });
 
+  it('shuts the server down when its host fails to prepare, also with serve: false', async () => {
+    const shutdown = jest.spyOn(FrontMcpInstance.prototype, 'shutdown');
+    const failure = new Error('the host could not prepare');
+    const host = {
+      prepare: jest.fn(() => {
+        throw failure;
+      }),
+      registerRoute: jest.fn(),
+      registerMiddleware: jest.fn(),
+      start: jest.fn(),
+      stop: jest.fn(),
+      getHandler: jest.fn(),
+    };
+
+    await expect(
+      FrontMcpInstance.createHandler({
+        info: { name: 'unprepared', version: '1.0.0' },
+        apps: [EmptyApp],
+        serve: false,
+        http: { hostFactory: host },
+      }),
+    ).rejects.toBe(failure);
+    expect(shutdown).toHaveBeenCalledTimes(1);
+    shutdown.mockRestore();
+  });
+
   it('writes its notices through the SDK logger', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 

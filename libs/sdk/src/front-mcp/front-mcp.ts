@@ -570,16 +570,22 @@ export class FrontMcpInstance implements FrontMcpInterface {
       throw new ServerNotFoundError();
     }
 
-    // Wire health service for serverless mode
-    await frontMcp.wireHealthService(server);
+    try {
+      // Wire health service for serverless mode
+      await frontMcp.wireHealthService(server);
 
-    frontMcp.wireClientIpCheck(server);
+      frontMcp.wireClientIpCheck(server);
 
-    // Wire metrics service for serverless mode (issue #397)
-    await frontMcp.wireMetricsService(server);
+      // Wire metrics service for serverless mode (issue #397)
+      await frontMcp.wireMetricsService(server);
 
-    server.prepare();
-    await frontMcp.emitProvidersReady();
+      server.prepare();
+      await frontMcp.emitProvidersReady();
+    } catch (error) {
+      // shutdown() logs any step that fails; the caller needs the reason no handler was returned
+      await frontMcp.shutdown().catch(() => undefined);
+      throw error;
+    }
     warnUserContentIgnored(frontMcp.log, frontMcp.config.http, entry);
     frontMcp.log?.info('FrontMCP handler created (serverless mode)');
     return { instance: frontMcp, server };
