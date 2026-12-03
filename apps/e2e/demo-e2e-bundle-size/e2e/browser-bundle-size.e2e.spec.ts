@@ -91,8 +91,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +236 and +236: a session id accepted only as the server spelled it, and a second DELETE of an ended session refused
   // Then +289 and +289: a DELETE records the end only of its own termination, and only after a certain cleanup
   // Then +111 and +111: the authProvidersVault key ring, so a rotated VAULT_SECRET keeps stored credentials
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_373_123 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_380_307 },
+  // Then +83 and +83: createHandler() and createRequestListener() build their HTTP host with serve: false too, and
+  // shut the server down when preparing it fails
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_373_206 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_380_390 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
