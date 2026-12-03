@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/nestjs",
-  "version": "1.15.0",
+  "version": "1.15.1",
   "description": "Run a FrontMCP server inside a NestJS application, on the Express or the Fastify platform",
   "author": "AgentFront <info@agentfront.dev>",
   "homepage": "https://frontmcp.dev",
@@ -45,7 +45,7 @@
     "node": ">=24.0.0"
   },
   "peerDependencies": {
-    "@frontmcp/sdk": "1.15.0",
+    "@frontmcp/sdk": "1.15.1",
     "@nestjs/common": "^11.0.0 || ^12.0.0",
     "@nestjs/core": "^11.0.0 || ^12.0.0"
   },
