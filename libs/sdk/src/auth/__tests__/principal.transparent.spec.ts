@@ -16,7 +16,7 @@ import {
   rpc20260728,
   type TestFetchServer,
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
-import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
+import { callToolWithToken, disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 
@@ -188,6 +188,27 @@ describe('the principal of a verified token', () => {
     const { result } = await call(server, 'whoami', await idpToken({ sub: 'guest-7', azp: 'desk-app' }));
 
     expect(result?.structuredContent).toMatchObject({ principal: { kind: 'anonymous', sub: 'guest-7' } });
+  });
+
+  it('answers 401 to a provider token whose subject is in the anon: namespace when the server admits no anonymous caller', async () => {
+    const unset = await serverWith();
+    const off = await serverWith({ allowAnonymous: false });
+    const token = await idpToken({ sub: 'anon:guest-7' });
+
+    for (const server of [unset, off]) {
+      const answer = await callToolWithToken(server.handler, 'whoami', token);
+
+      expect(answer.status).toBe(401);
+      expect(answer.wwwAuthenticate).toContain('invalid_token');
+    }
+  });
+
+  it('serves a provider token whose subject is in the anon: namespace as anonymous when the server admits anonymous callers', async () => {
+    const server = await serverWith({ allowAnonymous: true });
+
+    const { result } = await call(server, 'whoami', await idpToken({ sub: 'anon:guest-7' }));
+
+    expect(result?.structuredContent).toMatchObject({ principal: { kind: 'anonymous' }, mode: 'public' });
   });
 
   it('names a static key caller a machine', async () => {
