@@ -148,11 +148,11 @@ export default class GetExpenseTool extends ToolContext {
 
 ## 🧹 Invalidation Strategies
 
-| Strategy                | Use When                   | Notes                                    |
-| ----------------------- | -------------------------- | ---------------------------------------- |
-| **Time-based**          | Data changes often         | Use short TTLs                           |
-| **Input Shaping**       | Input determines freshness | Include the fields the result depends on |
-| **Manual Invalidation** | You need explicit control  | Extend or wrap the plugin to delete keys |
+| Strategy                | Use When                   | Notes                                                                                                               |
+| ----------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **Time-based**          | Data changes often         | Use short TTLs                                                                                                      |
+| **Input Shaping**       | Input determines freshness | Include the fields the result depends on                                                                            |
+| **Manual Invalidation** | You need explicit control  | With `invalidation: true`: `this.cache.invalidate()`, `tags`, `invalidates` (see the package README's Invalidation) |
 
 ---
 

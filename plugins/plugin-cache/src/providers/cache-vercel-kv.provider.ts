@@ -1,5 +1,5 @@
 import { Provider, ProviderScope } from '@frontmcp/sdk';
-import { createVercelKvClient, type VercelKvConnection } from '@frontmcp/utils';
+import { createVercelKvClient, randomUUID, type VercelKvConnection } from '@frontmcp/utils';
 
 import { type CacheStoreInterface } from '../cache.types';
 
@@ -16,6 +16,7 @@ interface VercelKvClient {
   get(key: string): Promise<unknown>;
   del(key: string): Promise<void>;
   exists(key: string): Promise<number>;
+  mget(...keys: string[]): Promise<unknown[]>;
 }
 
 @Provider({
@@ -102,6 +103,22 @@ export default class CacheVercelKvProvider implements CacheStoreInterface {
   async exists(key: string): Promise<boolean> {
     const kv = await this.kv();
     return (await kv.exists(this.prefixKey(key))) === 1;
+  }
+
+  /** One MGET request. */
+  async readGenerations(generationKeys: readonly string[]): Promise<(string | null)[]> {
+    const kv = await this.kv();
+    const values = await kv.mget(...generationKeys.map((generationKey) => this.prefixKey(generationKey)));
+    return values.map((value) => (typeof value === 'string' ? value : null));
+  }
+
+  /** A random value per key, for `ttlSeconds`, or without expiry when it is undefined. */
+  async renewGenerations(generationKeys: readonly string[], ttlSeconds?: number): Promise<void> {
+    const kv = await this.kv();
+    const options = ttlSeconds === undefined ? undefined : { ex: ttlSeconds };
+    await Promise.all(
+      generationKeys.map((generationKey) => kv.set(this.prefixKey(generationKey), randomUUID(), options)),
+    );
   }
 
   /** Gracefully close the provider (no-op for Vercel KV - stateless REST API) */

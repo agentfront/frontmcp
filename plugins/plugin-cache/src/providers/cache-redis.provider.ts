@@ -1,5 +1,5 @@
 import { Provider, ProviderScope } from '@frontmcp/sdk';
-import { adoptRedisClient, createRedisConnection, type FrontMcpRedisClient } from '@frontmcp/utils';
+import { adoptRedisClient, createRedisConnection, randomUUID, type FrontMcpRedisClient } from '@frontmcp/utils';
 
 import { type CacheStoreInterface, type RedisCacheOptions } from '../cache.types';
 
@@ -74,6 +74,21 @@ export default class CacheRedisProvider implements CacheStoreInterface {
   /** Check if a key exists */
   async exists(key: string): Promise<boolean> {
     return (await this.client.exists(this.keyPrefix + key)) === 1;
+  }
+
+  /** One MGET; on a cluster, whose MGET takes one slot, a GET per key sent together. */
+  async readGenerations(generationKeys: readonly string[]): Promise<(string | null)[]> {
+    const keys = generationKeys.map((generationKey) => this.keyPrefix + generationKey);
+    if (this.client.isCluster) return Promise.all(keys.map((key) => this.client.get(key)));
+    return this.client.mget(...keys);
+  }
+
+  /** A random value per key, for `ttlSeconds`, or without expiry when it is undefined. */
+  async renewGenerations(generationKeys: readonly string[], ttlSeconds?: number): Promise<void> {
+    const expiry = ttlSeconds === undefined ? [] : ['EX', ttlSeconds];
+    await Promise.all(
+      generationKeys.map((generationKey) => this.client.set(this.keyPrefix + generationKey, randomUUID(), ...expiry)),
+    );
   }
 
   /** Gracefully close the Redis connection (a client you passed in stays open: it is yours) */
