@@ -73,6 +73,8 @@ export abstract class ExecutionContextBase<Out = unknown> {
 
   /** Cached auth context (built lazily on first access) */
   private _authContext?: FrontMcpAuthContext;
+  /** The request context `_authContext` was built from: a context that outlives one request rebuilds it for the next */
+  private _authContextSource?: FrontMcpContext;
 
   /**
    * Aborts when the call is stopped: the request is cancelled, or a timeout of the entry passes. Pass it to `fetch`
@@ -123,7 +125,9 @@ export abstract class ExecutionContextBase<Out = unknown> {
    * ```
    */
   get auth(): FrontMcpAuthContext {
-    if (this._authContext) return this._authContext;
+    const source = this.tryGetContext();
+    if (this._authContext && this._authContextSource === source) return this._authContext;
+    this._authContextSource = source;
 
     // The request context is the source of truth (it is populated as the request is authenticated);
     // the constructor's copy only fills what the request context does not carry.
@@ -154,6 +158,7 @@ export abstract class ExecutionContextBase<Out = unknown> {
     const authorities = this.scope.metadata.authorities;
     const pipes = authorities?.pipes;
     if (!pipes?.length) return;
+    this._authContextSource = this.tryGetContext();
     this._authContext = await buildAuthContext(
       this.resolveAuthSource(),
       authorities?.claimsMapping,
