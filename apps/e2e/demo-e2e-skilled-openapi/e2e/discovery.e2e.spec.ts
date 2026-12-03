@@ -189,12 +189,12 @@ test.describe('skill:// resources (C5)', () => {
     const anonymousUris = (await mcp.resources.list()).map((resource) => resource.uri).sort();
     const adminUris = (await (await asAdmin({ server, auth })).resources.list()).map((resource) => resource.uri).sort();
 
-    expect(anonymousUris).toEqual(['skill://Invoices/SKILL.md', 'skill://Reports/SKILL.md', 'skill://index.json']);
+    expect(anonymousUris).toEqual(['skill://index.json', 'skill://invoices/SKILL.md', 'skill://reports/SKILL.md']);
     expect(adminUris).toEqual([
-      'skill://Billing%20administration/SKILL.md',
-      'skill://Invoices/SKILL.md',
-      'skill://Reports/SKILL.md',
+      'skill://billing-admin/SKILL.md',
       'skill://index.json',
+      'skill://invoices/SKILL.md',
+      'skill://reports/SKILL.md',
     ]);
   });
 
@@ -207,9 +207,9 @@ test.describe('skill:// resources (C5)', () => {
   test('SKILL.md has an Actions section listing the actions the caller may run, as load_skill does', async ({
     mcp,
   }) => {
-    const skillMd = (await mcp.resources.read('skill://Reports/SKILL.md')).text() ?? '';
+    const skillMd = (await mcp.resources.read('skill://reports/SKILL.md')).text() ?? '';
 
-    expect(skillMd).toMatch(/^---\nname: Reports\n/);
+    expect(skillMd).toMatch(/^---\nname: reports\n/);
     expect(skillMd).toContain(
       '## Actions\n\nRun one with `execute_action` ({ actionId, input }), or chain several with `run_workflow`: ' +
         'in its script, `await callTool(actionId, input)` calls an action',

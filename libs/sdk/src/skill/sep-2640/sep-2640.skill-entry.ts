@@ -19,6 +19,7 @@ import { SKILL_MD_MIME_TYPE } from './sep-2640.constants';
 import {
   findExternalProviderSkill,
   getSepServedSkills,
+  publishedSkillContent,
   readSkillFileByPath,
   renderSkillMd,
   type SkillFileReadResult,
@@ -277,7 +278,7 @@ async function servedSkill(
   content: SkillContent,
   authInfo: unknown,
 ): Promise<ServedSkill> {
-  const skillMd = await renderSkillMd(scope, content, authInfo);
+  const skillMd = await renderSkillMd(scope, publishedSkillContent(skill, content), authInfo);
   const skillMdFile = servedFile('SKILL.md', skillMdUriOf(skill), SKILL_MD_MIME_TYPE, textBytes(skillMd));
   return { skillMd, files: [skillMdFile, ...(await otherFilesOf(skill))] };
 }

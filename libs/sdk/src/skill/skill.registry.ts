@@ -332,6 +332,10 @@ export interface SkillRegistryInterface {
    * {@link listSkills}, {@link count}, and {@link getSkills}. They participate
    * in `notifications/skills/list_changed` broadcasts.
    *
+   * A skill whose name breaks the Agent Skills rules keeps it in the registry, but its `skill://` URIs
+   * use a name derived from its id (`Pet catalog`, id `pet_catalog`, at `skill://pet-catalog/SKILL.md`),
+   * suffixed when another skill has it. Its name-form and id-form URIs still read, as deprecated aliases.
+   *
    * A skill whose id is another skill's `skill://` path (or whose path is another skill's id) is
    * refused, since `skill://<id>/SKILL.md` would serve one for the other. `opts.supersedes` names
    * the dynamically-registered skills that the caller replaces or removes as part of the same change,
@@ -1537,6 +1541,8 @@ export default class SkillRegistry
     }
 
     const id = content.id;
+    // The SEP-2640 name rules, loaded with the first skill registered at runtime
+    const naming = await import('./sep-2640/sep-2640.skill-name.js');
 
     // Synthesize a SkillValueRecord from the SkillContent
     const metadata: SkillMetadata = {
@@ -1593,6 +1599,7 @@ export default class SkillRegistry
     const leaving = new Set<SkillEntry>(
       this.dynamicRows.filter((r) => r.instance.name === id || superseded.has(r.instance.name)).map((r) => r.instance),
     );
+    const sharingPath = naming.publishRuntimeSkill(instance, this.namespacesServingThis(), leaving);
     for (const skills of this.namespacesServingThis()) {
       const collision = findIdPathCollision([...skills.filter((other) => !leaving.has(other)), instance]);
       if (collision) {
@@ -1607,7 +1614,11 @@ export default class SkillRegistry
     // the new skill.
     const mutable = this.asMutableProvider(storage);
     const removed = this.dynamicRows
-      .filter((r) => superseded.has(r.instance.name) && findIdPathCollision([r.instance, instance]))
+      .filter(
+        (r) =>
+          superseded.has(r.instance.name) &&
+          (sharingPath.includes(r.instance) || findIdPathCollision([r.instance, instance])),
+      )
       .map((r) => r.instance.name);
     for (const removedId of removed) {
       this.withdrawDynamicSkill(removedId, mutable);
@@ -1676,6 +1687,7 @@ export default class SkillRegistry
     this.scope.logger.debug(
       `[SkillRegistry] Registered dynamic skill ${id}${opts?.source ? ` (source: ${opts.source})` : ''}`,
     );
+    naming.announceRuntimeSkill(this.scope.logger, instance);
 
     return { id, unregister, removed };
   }

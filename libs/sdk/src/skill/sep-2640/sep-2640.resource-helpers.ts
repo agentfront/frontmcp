@@ -23,6 +23,7 @@ import { isSkillServable } from '../skill-filter.helper';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
 import { serializeSkillMd } from './sep-2640.builders';
+import { isAgentSkillName, skillAliases } from './sep-2640.skill-name';
 
 /**
  * Get all skills visible under MCP that the SEP-2640 transport binding
@@ -88,11 +89,12 @@ export async function loadExternalProviderSkill(
  * supporting clients that pass `skill://my-skill/SKILL.md` for skills
  * registered without an explicit `metadata.skillPath`.
  *
- * A single-segment path may also be the id of such a skill: `skills/list`, `skills/search` and the
- * Skilled OpenAPI meta-tools report skills by id, and a bundle skill's id (`invoices`) is not its
- * name (`Invoices`). The canonical URI, the one `skill://index.json` and `resources/list` list,
- * stays the name form SEP-2640 requires; the id form is only accepted. The registry refuses a skill
- * whose id is another skill's path, so the id form names one skill.
+ * A single-segment path may also be a deprecated alias: the id of such a skill (`skills/search` and the
+ * Skilled OpenAPI meta-tools report skills by id), or the name or id of a skill registered at runtime
+ * whose name breaks the Agent Skills rules, which is published under a name derived from its id
+ * (`Invoices` at `skill://invoices/SKILL.md`). Aliases read, are never listed, log a deprecation warning
+ * once, and stop resolving in 2.0. The registry refuses a skill whose id is another skill's path, so an
+ * alias names one skill.
  */
 export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntry | undefined {
   const registry = scope.skills;
@@ -111,9 +113,33 @@ export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntr
   const byName = visible.find((s) => s.name === lastSegment && s.getSkillPath() === lastSegment);
   if (byName) return byName;
 
-  // Last: a single segment naming the id of a skill addressed by its name (no explicit skillPath).
   if (segments.length !== 1) return undefined;
-  return visible.find((s) => s.metadata.id === lastSegment && s.getSkillPath() === s.metadata.name);
+  const byAlias = visible.find((s) => skillAliases(s).includes(lastSegment));
+  if (byAlias) warnAliasRead(scope, lastSegment, byAlias);
+  return byAlias;
+}
+
+/** Aliases already reported as read, so each is warned about once per process. */
+const reportedAliases = new Set<string>();
+
+function warnAliasRead(scope: ScopeEntry, alias: string, skill: SkillEntry): void {
+  if (reportedAliases.has(alias)) return;
+  reportedAliases.add(alias);
+  scope.logger.warn(
+    `skill://${alias}/ is a deprecated alias of skill://${skill.getSkillPath()}/ and will stop resolving in 2.0; ` +
+      `read the skill at the URI skills/list and resources/list give`,
+  );
+}
+
+/**
+ * A skill's content as its own `SKILL.md` URI serves it: named by the last segment of its path, which
+ * differs from its registry name only for a skill registered at runtime under a name the Agent Skills
+ * rules refuse.
+ */
+export function publishedSkillContent(skill: SkillEntry, content: SkillContent): SkillContent {
+  const segments = skill.getSkillPathSegments();
+  const name = segments[segments.length - 1];
+  return content.name === name || isAgentSkillName(content.name) ? content : { ...content, name };
 }
 
 /**

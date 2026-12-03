@@ -234,7 +234,9 @@ describe('search_skill and the tools/list catalog only show skills the caller ma
 });
 
 describe("the SDK's skill surfaces hide a bundle skill the caller may not use", () => {
-  const ADMIN_SKILL_MD = 'skill://Billing%20administration/SKILL.md';
+  // Published under a name derived from its id, as its own name breaks the Agent Skills rules
+  const ADMIN_SKILL_MD = 'skill://billing-admin/SKILL.md';
+  const ADMIN_NAME_ALIAS = 'skill://Billing%20administration/SKILL.md';
   const text = (result: Awaited<ReturnType<DirectMcpServer['readResource']>>) =>
     result.contents.map((c) => ('text' in c ? c.text : '')).join('');
 
@@ -250,18 +252,22 @@ describe("the SDK's skill surfaces hide a bundle skill the caller may not use", 
     expect(asMallory).toContain('Invoices');
     expect(asMallory).not.toContain('Billing administration');
     expect(asAlice).toContain('Billing administration');
+    expect(asAlice).toContain(ADMIN_SKILL_MD);
   });
 
-  it("its SKILL.md is not found for a caller who doesn't satisfy its requiredAuthorities", async () => {
-    await expect(server.readResource(ADMIN_SKILL_MD, { authContext: MALLORY })).rejects.toThrow(/not found/i);
-    expect(text(await server.readResource(ADMIN_SKILL_MD, { authContext: ALICE }))).toContain('Secret runbook');
-  });
+  it.each([ADMIN_SKILL_MD, ADMIN_NAME_ALIAS])(
+    "its SKILL.md is not found at %s for a caller who doesn't satisfy its requiredAuthorities",
+    async (uri) => {
+      await expect(server.readResource(uri, { authContext: MALLORY })).rejects.toThrow(/not found/i);
+      expect(text(await server.readResource(uri, { authContext: ALICE }))).toContain('Secret runbook');
+    },
+  );
 
   it('resources/list lists its SKILL.md only for a caller who satisfies its requiredAuthorities', async () => {
     const listed = async (caller: DirectAuthContext) =>
       (await server.listResources({ authContext: caller })).resources.map((resource) => resource.uri);
 
-    expect(await listed(MALLORY)).toContain('skill://Invoices/SKILL.md');
+    expect(await listed(MALLORY)).toContain('skill://invoices/SKILL.md');
     expect(await listed(MALLORY)).not.toContain(ADMIN_SKILL_MD);
     expect(await listed(ALICE)).toContain(ADMIN_SKILL_MD);
     expect(await listed(MALLORY)).not.toContain(ADMIN_SKILL_MD);
@@ -274,12 +280,6 @@ describe("the SDK's skill surfaces hide a bundle skill the caller may not use", 
     expect(await listed(MALLORY)).toContain('skill://server-notes/SKILL.md');
     expect(await listed(MALLORY)).not.toContain('skill://ops-runbook/SKILL.md');
     expect(await listed(ALICE)).toContain('skill://ops-runbook/SKILL.md');
-  });
-
-  it('is refused the same way at the URI with its id', async () => {
-    const byId = 'skill://billing-admin/SKILL.md';
-    await expect(server.readResource(byId, { authContext: MALLORY })).rejects.toThrow(/not found/i);
-    expect(text(await server.readResource(byId, { authContext: ALICE }))).toContain('Secret runbook');
   });
 });
 
