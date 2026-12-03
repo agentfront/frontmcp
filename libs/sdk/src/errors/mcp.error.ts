@@ -263,8 +263,11 @@ export class ToolNotFoundError extends PublicMcpError {
  * the call-tool flow skips the check entirely so the default (allow-all)
  * behavior is preserved.
  *
- * Mapped to JSON-RPC -32003 (FORBIDDEN) so clients can distinguish a
- * deliberately-withheld tool from a missing one (-32601 / 404).
+ * Thrown inside `tools/call`, which answers it, like every tool error, with an
+ * `isError: true` result whose `_meta.code` is `'TOOL_NOT_CONSENTED'`, so
+ * clients can tell a deliberately-withheld tool from a missing one.
+ * `toJsonRpcError()` gives its JSON-RPC form, -32003 (FORBIDDEN), for code
+ * that answers it as a JSON-RPC error itself.
  */
 export class ToolNotConsentedError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
@@ -301,6 +304,11 @@ export class ToolNotConsentedError extends PublicMcpError {
  * Issue #417 — the error data now carries `missingAxes` so clients can
  * surface "this tool isn't reachable because surface=mcp / provider=vercel
  * / target=cli / …" without parsing the prose message.
+ *
+ * `tools/call` answers it, like every tool error, with an `isError: true`
+ * result whose `_meta.code` is `'ENTRY_UNAVAILABLE'`; a request that answers
+ * errors as JSON-RPC errors (`resources/read`, `prompts/get`) gets -32003
+ * (FORBIDDEN) with this data.
  */
 export class EntryUnavailableError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
@@ -765,8 +773,9 @@ export class QuotaExceededError extends PublicMcpError {
 }
 
 /**
- * An anonymous caller asked for a tool or prompt that `publicAccess` does not list.
- * Mapped to JSON-RPC -32003 (FORBIDDEN): the entry exists, signed-in callers may use it.
+ * An anonymous caller asked for a tool or prompt that `publicAccess` does not list: the entry exists, signed-in
+ * callers may use it. `tools/call` answers it with an `isError: true` result whose `_meta.code` is
+ * `'PUBLIC_ACCESS_DENIED'`; `prompts/get` and `completion/complete` answer JSON-RPC -32003 (FORBIDDEN).
  */
 export class PublicAccessDeniedError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
@@ -983,7 +992,8 @@ export function isPublicError(error: any): error is PublicMcpError {
 
 /**
  * An authorities policy refused the caller. Public, so the caller and the model learn why.
- * Mapped to JSON-RPC -32003 (FORBIDDEN).
+ * `tools/call` answers it with an `isError: true` result whose `_meta.code` is `'AUTHORITY_DENIED'`; a request
+ * that answers errors as JSON-RPC errors (`resources/read`, `prompts/get`) gets -32003 (FORBIDDEN).
  */
 export class AuthorityDeniedMcpError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;

@@ -411,8 +411,8 @@ export class Scope extends ScopeEntry {
     // TransportService — pass the bus for distributed mode.
     // Auto-thread top-level `sqlite` into transport persistence when the user
     // hasn't explicitly configured `transport.persistence` (issue #401).
-    // Top-level `redis` is left alone here so existing Redis-only users keep
-    // the same behavior — they opt into transport persistence explicitly.
+    // A top-level `redis` was already threaded into `persistence` when the
+    // config was parsed (`applyAutoTransportPersistence`), so it wins here.
     let effectivePersistence = transportConfig?.persistence;
     if (effectivePersistence === undefined && resolvedTopLevelSqlite) {
       effectivePersistence = { sqlite: resolvedTopLevelSqlite };

@@ -123,14 +123,22 @@ export interface ProtocolConfig {
  *
  * **Auto-enable contract** (issue #401):
  * 1. `persistence: false` always wins — disables transport persistence.
- * 2. Otherwise, if `persistence` is omitted and a top-level `sqlite`
+ * 2. Otherwise, a top-level `redis` on `@FrontMcp` is threaded into
+ *    transport persistence when the config is parsed: an omitted
+ *    `persistence` becomes `{ redis }`, and a `persistence` object without
+ *    its own `redis` takes the top-level one.
+ * 3. Otherwise, if `persistence` is omitted and a top-level `sqlite`
  *    block is configured on `@FrontMcp`, transport persistence
  *    auto-enables using SQLite.
- * 3. Top-level `redis` is NOT auto-threaded into transport persistence
- *    — opt in explicitly via `persistence.redis` if you want a
- *    Redis-backed transport session store.
  * 4. Schema-level refine rejects setting both `redis` and `sqlite` on
  *    the same `persistence` block.
+ *
+ * @example Use global redis (auto-configured)
+ * ```typescript
+ * // At @FrontMcp level:
+ * redis: { host: 'localhost', port: 6379 },
+ * // transport persistence auto-enabled using Redis
+ * ```
  *
  * @example Use global sqlite (auto-configured)
  * ```typescript
@@ -483,7 +491,7 @@ export interface TransportOptionsInterface {
    *
    * - `false`: Explicitly disable persistence
    * - `object`: Enable with custom config (redis override, TTL)
-   * - `undefined`: Auto-enable when global redis exists
+   * - `undefined`: Auto-enable when global redis exists (or, without it, a top-level `sqlite`)
    */
   persistence?: false | PersistenceConfig;
 

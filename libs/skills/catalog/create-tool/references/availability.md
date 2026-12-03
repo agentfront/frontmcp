@@ -54,7 +54,7 @@ On Linux / Windows servers, this tool simply doesn't exist — it's not in `tool
 
 ## Error shape on mismatch
 
-When the constraint fails at call time, FrontMCP throws `EntryUnavailableError` (string code `'ENTRY_UNAVAILABLE'`, JSON-RPC `-32003` FORBIDDEN, HTTP 403). Its `data` carries `missingAxes: string[]` (since #417) so clients can surface a specific reason without parsing prose, and a `remedy` naming the environment the entry needs (none when an axis allows no value, such as `env: []`):
+When the constraint fails at call time, FrontMCP throws `EntryUnavailableError` (string code `'ENTRY_UNAVAILABLE'`, HTTP 403; JSON-RPC `-32003` FORBIDDEN outside `tools/call`). Its `data` carries `missingAxes: string[]` (since #417) so clients can surface a specific reason without parsing prose, and a `remedy` naming the environment the entry needs (none when an axis allows no value, such as `env: []`):
 
 ```json
 {
