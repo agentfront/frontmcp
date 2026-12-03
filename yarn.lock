@@ -3097,7 +3097,6 @@ __metadata:
   resolution: "@frontmcp/ui@workspace:libs/ui"
   dependencies:
     "@frontmcp/uipack": "npm:1.15.1"
-    "@types/dompurify": "npm:^3.0.0"
     "@types/katex": "npm:^0.16.0"
     "@types/leaflet": "npm:^1.9.0"
     "@types/react": "npm:^19.0.0"
@@ -7498,15 +7497,6 @@ __metadata:
     "@types/node": "npm:*"
     "@types/ssh2": "npm:*"
   checksum: 10c0/d504d5568624e629663633da9df4a88757d55548e399f2001c478bcdc55ee2e2a4c2fc8a903c4616ebe820a411e256ad5a5caa9c0fb244dca0a5dbc0eb333e45
-  languageName: node
-  linkType: hard
-
-"@types/dompurify@npm:^3.0.0":
-  version: 3.2.0
-  resolution: "@types/dompurify@npm:3.2.0"
-  dependencies:
-    dompurify: "npm:*"
-  checksum: 10c0/e83fec586ffbb1b43f7c8479f2a99c223814d240db912d53fb126aaeea52a4091deceeb75632b5d76004d88ef0fbf444984887b121dece6fa69f4172ed4b2b07
   languageName: node
   linkType: hard
 
@@ -12077,7 +12067,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"dompurify@npm:*, dompurify@npm:^3.3.3, dompurify@npm:^3.4.10":
+"dompurify@npm:^3.3.3, dompurify@npm:^3.4.10":
   version: 3.5.1
   resolution: "dompurify@npm:3.5.1"
   dependencies:
