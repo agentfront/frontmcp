@@ -696,8 +696,21 @@ export class DirectClientImpl implements DirectClient {
   // Job Operations (via MCP tools)
   // ─────────────────────────────────────────────────────────────────────────────
 
-  private async callToolAndParseJson<T>(toolName: string, args: Record<string, unknown>): Promise<T> {
+  /**
+   * Call one of the job or workflow tools and parse its JSON answer. A failed call rejects with `ToolCallError`, with
+   * the tool's error result; `whenNotServed` answers instead when the server has no such tool (it serves no jobs or
+   * workflows).
+   */
+  private async callToolAndParseJson<T>(
+    toolName: string,
+    args: Record<string, unknown>,
+    whenNotServed?: () => T,
+  ): Promise<T> {
     const result = await this.mcpClient.callTool({ name: toolName, arguments: args });
+    if (result.isError) {
+      if (whenNotServed && result._meta?.code === 'TOOL_NOT_FOUND') return whenNotServed();
+      throw new ToolCallError(toolName, result as CallToolResult);
+    }
     const textContent = result.content?.find((c: { type: string }) => c.type === 'text');
     if (!textContent?.text) {
       throw new PublicMcpError(`No text content from ${toolName}`, 'EMPTY_RESPONSE', 500);
@@ -706,7 +719,7 @@ export class DirectClientImpl implements DirectClient {
   }
 
   async listJobs(options?: ListJobsOptions): Promise<ListJobsResult> {
-    return this.callToolAndParseJson('list_jobs', { ...options });
+    return this.callToolAndParseJson('list_jobs', { ...options }, () => ({ jobs: [], count: 0 }));
   }
 
   async executeJob(
@@ -730,7 +743,7 @@ export class DirectClientImpl implements DirectClient {
   // ─────────────────────────────────────────────────────────────────────────────
 
   async listWorkflows(options?: ListWorkflowsOptions): Promise<ListWorkflowsResult> {
-    return this.callToolAndParseJson('list_workflows', { ...options });
+    return this.callToolAndParseJson('list_workflows', { ...options }, () => ({ workflows: [], count: 0 }));
   }
 
   async executeWorkflow(
