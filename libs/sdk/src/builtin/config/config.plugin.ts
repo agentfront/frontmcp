@@ -7,6 +7,16 @@ import { loadConfig } from './providers/config-loader';
 import { ConfigService } from './providers/config.service';
 import { loadEnvFiles, populateProcessEnv, processEnvEntries } from './providers/env-loader';
 
+/** The warning for variables whose `.env` value wins over the process environment's without a schema. */
+function fileWinsWarning(keys: readonly string[]): string {
+  return (
+    `[config] ${keys.join(', ')} ${keys.length === 1 ? 'is' : 'are'} set both in the environment and in a .env file, ` +
+    'with different values; without a schema ConfigPlugin serves the .env value. ' +
+    "Set envPrecedence: 'file' to keep that, or 'process' to let the environment win, as it does with a schema. " +
+    "The default becomes 'process' in 2.0."
+  );
+}
+
 /**
  * ConfigPlugin - Environment variable management for FrontMCP.
  *
@@ -134,6 +144,7 @@ export default class ConfigPlugin<TConfig extends object = Record<string, string
             loadEnv: pluginConfig.loadEnv,
             loadYaml: pluginConfig.loadYaml,
             populateProcessEnv: pluginConfig.populateProcessEnv,
+            envPrecedence: pluginConfig.envPrecedence,
             strict: pluginConfig.strict,
             onInvalid: (error) =>
               logger.warn(`[config] ${error.message}; strict is false, so the settings are used as read`),
@@ -149,8 +160,14 @@ export default class ConfigPlugin<TConfig extends object = Record<string, string
           env = await loadEnvFiles(basePath, pluginConfig.envPath, pluginConfig.localEnvPath);
         }
 
-        // Merge with existing process.env (the env files win here)
-        const merged = { ...processEnvEntries(), ...env };
+        // Merge with existing process.env. The env files win here unless `envPrecedence` is 'process',
+        // which is the order with a schema: 2.0 makes it the default, so say where the two orders differ.
+        const processEnv = processEnvEntries();
+        const merged = pluginConfig.envPrecedence === 'process' ? { ...env, ...processEnv } : { ...processEnv, ...env };
+        if (pluginConfig.envPrecedence === undefined) {
+          const differing = Object.keys(env).filter((key) => key in processEnv && processEnv[key] !== env[key]);
+          if (differing.length > 0) logger.warn(fileWinsWarning(differing));
+        }
 
         // Populate process.env if enabled
         if (pluginConfig.populateProcessEnv) {

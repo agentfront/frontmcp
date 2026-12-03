@@ -52,6 +52,20 @@ export interface ConfigPluginOptions<TConfig extends object = Record<string, str
   populateProcessEnv?: boolean;
 
   /**
+   * Which value `ConfigService` serves when a variable is set both in the process environment (the
+   * shell, the container, the CLI) and in a `.env` file.
+   * - `'process'`: the process environment wins, as `process.env` itself keeps it.
+   * - `'file'`: the `.env` files win.
+   *
+   * Unset, the order depends on the mode: with a `schema` the process environment wins; without one
+   * the `.env` files win, and the plugin logs a warning naming the variables set in both with
+   * different values. In 2.0 the default becomes `'process'` in both modes.
+   *
+   * It doesn't change `process.env`: `populateProcessEnv` never overwrites a variable already set.
+   */
+  envPrecedence?: 'process' | 'file';
+
+  /**
    * Whether settings that don't match the schema stop the server (`ConfigValidationError`).
    * With `false`, the plugin logs a warning and serves the settings as read, without the schema's defaults.
    * @default true
