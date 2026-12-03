@@ -203,6 +203,8 @@ export {
   getKey,
   encryptJson,
   decryptSessionJson,
+  isCanonicalBase64url,
+  isCanonicalSessionId,
   safeDecrypt,
   resetCachedKey,
   isSessionSecretConfigured,
