@@ -89,18 +89,14 @@ describe('Structured logging', () => {
 The plugin's hook functions are not part of the public API surface — only top-level helpers from `@frontmcp/observability` are. To verify auto-instrumentation, drive a real tool through the SDK with an isolated tracer and assert spans on the exporter:
 
 ```typescript
-import { trace } from '@opentelemetry/api';
-
 import { createTestTracer, findSpan, getFinishedSpans } from '@frontmcp/observability';
 
 // ...your test harness for invoking a FrontMCP tool, e.g. via the SDK's
 // in-process server or your transport adapter under test.
 
 it('should create RPC + tool spans for a tool call', async () => {
-  const { tracer, exporter, cleanup } = createTestTracer();
-  // Register the tracer for the duration of the test so the plugin's hooks
-  // see a TracerProvider (without it, all OTel calls are no-ops).
-  trace.setGlobalTracerProvider(tracer);
+  // createTestTracer() registers its provider globally until cleanup(), so the plugin's spans reach the exporter
+  const { exporter, cleanup } = createTestTracer();
 
   try {
     // Drive a real tool call through your server / harness.
@@ -112,7 +108,7 @@ it('should create RPC + tool spans for a tool call', async () => {
     expect(findSpan(spans, 'tools/call')).toBeTruthy();
     expect(findSpan(spans, 'tool my_tool')).toBeTruthy();
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 ```
@@ -125,18 +121,18 @@ Each test should:
 
 1. Call `exporter.reset()` in `beforeEach` to clear previous spans
 2. Call `cleanup()` in `afterAll` to shut down the provider
-3. Use `createTestTracer()` which does NOT register globally (safe for parallel tests)
+3. Know that `createTestTracer()` registers its provider globally until `cleanup()`, so FrontMCP's spans reach its exporter; a later `createTestTracer()` takes over, and a provider your test registered itself is left in place (then only `tracer`'s spans reach the exporter). Jest runs each test file in its own worker, so files do not share it.
 
 ## API Reference
 
-| Function                                  | Purpose                                             |
-| ----------------------------------------- | --------------------------------------------------- |
-| `createTestTracer(name?)`                 | Create isolated tracer + exporter (not global)      |
-| `getFinishedSpans(exporter)`              | Get all exported spans                              |
-| `assertSpanExists(spans, name)`           | Assert span exists, return it (throws if not found) |
-| `assertSpanAttribute(span, key, value)`   | Assert attribute value on a span                    |
-| `findSpan(spans, name)`                   | Find span by name (returns undefined if not found)  |
-| `findSpansByAttribute(spans, key, value)` | Find all spans with matching attribute              |
+| Function                                  | Purpose                                                           |
+| ----------------------------------------- | ----------------------------------------------------------------- |
+| `createTestTracer(name?)`                 | Create a tracer + exporter, registered globally until `cleanup()` |
+| `getFinishedSpans(exporter)`              | Get all exported spans                                            |
+| `assertSpanExists(spans, name)`           | Assert span exists, return it (throws if not found)               |
+| `assertSpanAttribute(span, key, value)`   | Assert attribute value on a span                                  |
+| `findSpan(spans, name)`                   | Find span by name (returns undefined if not found)                |
+| `findSpansByAttribute(spans, key, value)` | Find all spans with matching attribute                            |
 
 ## Examples
 
