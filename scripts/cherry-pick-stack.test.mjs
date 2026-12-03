@@ -7,24 +7,36 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  decideLocalRun,
+  findHandoffIssue,
+  handoffIssueKey,
+  isTransientFailure,
   localCommand,
   localPreflight,
   localSteps,
   parsePullRequestList,
   planStack,
+  refreshLockfile,
   renderCreatedComment,
+  renderHandoff,
+  renderHandoffIssue,
+  renderHandoffWarning,
   renderIssue,
   renderLocalConflict,
   renderPullRequest,
+  renderRefusal,
   renderSingleCreatedComment,
   renderSinglePullRequest,
   renderWorkflowFilesHandoff,
+  runQuietly,
   shellQuote,
   singleBranch,
   singleStackNote,
   stackBranch,
   stackMode,
+  withRetry,
   workflowFiles,
+  worktreeHolding,
 } from './cherry-pick-stack.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -436,6 +448,7 @@ describe('workflow files', () => {
       base: 'main',
       branch: stackBranch(1668, 'main'),
       files: ['.github/workflows/cloudflare-deploy-gate.yml', '.github/workflows/publish-release.yml'],
+      releaseBranch: 'release/1.15.x',
     });
     assert.equal(
       body,
@@ -449,10 +462,10 @@ describe('workflow files', () => {
         '',
         "GitHub Actions' own token can't push changes to workflow files, so this run did not push `cherry-pick/stack-1668-main` or open its PR.",
         '',
-        'To finish it, a maintainer runs this from a clean checkout of the repository, signed in to git and `gh`:',
+        'To finish it, a maintainer runs one command. Run it from the root of a clean checkout of agentfront/frontmcp, on a branch that already has the merged change (for example an up-to-date `release/1.15.x`), signed in to git and `gh`:',
         '',
         '```bash',
-        'node scripts/cherry-pick-stack.mjs local 1668',
+        'cd <path-to-your-frontmcp-checkout> && node scripts/cherry-pick-stack.mjs local 1668',
         '```',
         '',
         "It makes the same branch from `main`, cherry-picks the same commits, re-pins the internal versions, pushes the branch, opens the cherry-pick PR and comments on the stack's top PR, as this workflow would have.",
@@ -472,7 +485,10 @@ describe('workflow files', () => {
       single,
       /The cherry-pick of #1667 onto `main` changes workflow files:\n\n- `\.github\/workflows\/push\.yml`\n/,
     );
-    assert.match(single, /```bash\nnode scripts\/cherry-pick-stack\.mjs local-pr 1667\n```/);
+    assert.match(
+      single,
+      /```bash\ncd <path-to-your-frontmcp-checkout> && node scripts\/cherry-pick-stack\.mjs local-pr 1667\n```/,
+    );
     assert.match(single, /comments on #1667, as this workflow would have\.$/);
 
     const some = renderWorkflowFilesHandoff({
@@ -483,7 +499,7 @@ describe('workflow files', () => {
       files: ['.github/workflows/push.yml'],
       selected: [1651],
     });
-    assert.match(some, /\nnode scripts\/cherry-pick-stack\.mjs local 1668 --pull-requests 1651\n/);
+    assert.match(some, / && node scripts\/cherry-pick-stack\.mjs local 1668 --pull-requests 1651\n/);
     assert.match(some, /opens the cherry-pick PR, as this workflow would have\.$/);
   });
 
@@ -497,7 +513,7 @@ describe('workflow files', () => {
       assert.equal(res.status, 0, res.stderr);
       assert.match(res.stdout, /^## Cherry-pick needs a maintainer\n/);
       assert.match(res.stdout, /\n- `\.github\/workflows\/publish-release\.yml`\n/);
-      assert.match(res.stdout, /\nnode scripts\/cherry-pick-stack\.mjs local 1668\n/);
+      assert.match(res.stdout, / && node scripts\/cherry-pick-stack\.mjs local 1668\n/);
     } finally {
       await fs.rm(scratch, { recursive: true, force: true });
     }
@@ -505,17 +521,9 @@ describe('workflow files', () => {
 });
 
 describe('local runs', () => {
-  test('refuse a dirty tree, then a branch origin already has, then a local branch of that name', () => {
-    const branch = 'cherry-pick/stack-1668-main';
-    assert.match(
-      localPreflight({ dirty: ' M package.json', branch }),
-      /working tree has changes[\s\S]* M package\.json/,
-    );
-    const remote = localPreflight({ branch, remoteBranchExists: true, localBranchExists: true });
-    assert.match(remote, /^origin already has the branch cherry-pick\/stack-1668-main\./);
-    assert.match(remote, /git push origin --delete cherry-pick\/stack-1668-main/);
-    assert.match(localPreflight({ branch, localBranchExists: true }), /git branch -D cherry-pick\/stack-1668-main/);
-    assert.equal(localPreflight({ branch }), null);
+  test('refuse a dirty tree', () => {
+    assert.match(localPreflight({ dirty: ' M package.json' }), /working tree has changes[\s\S]* M package\.json/);
+    assert.equal(localPreflight({ dirty: '' }), null);
   });
 
   test('take the steps the workflow takes, on the same branch, and never force-push', () => {
@@ -525,10 +533,11 @@ describe('local runs', () => {
       'git fetch origin',
       'node scripts/cherry-pick-stack.mjs plan 1668 --pull-requests "" --wait 0',
     ]);
-    assert.ok(steps.includes('git checkout -b cherry-pick/stack-1668-main origin/main'));
+    assert.ok(steps.includes('git checkout --detach origin/main'));
+    assert.ok(steps.some((step) => step.endsWith('neither, git switch -c cherry-pick/stack-1668-main')));
     assert.ok(steps.includes('git push origin cherry-pick/stack-1668-main'));
     assert.ok(steps.some((step) => step.startsWith('node scripts/normalize-internal-versions.mjs && yarn install')));
-    assert.ok(steps.some((step) => step.endsWith('--label cherry-pick --label auto-cherry-pick')));
+    assert.ok(steps.some((step) => step.includes('--label cherry-pick --label auto-cherry-pick   (up to 3 tries')));
     assert.ok(steps.some((step) => step.startsWith("gh pr comment <the stack's top PR>")));
     assert.ok(!steps.join('\n').includes('--force'));
     const some = localSteps('stack', { number: 1668, defaultBranch: 'main', selected: [1651] });
@@ -671,4 +680,283 @@ describe("the single-PR job's names and texts", () => {
       ].join('\n'),
     );
   });
+});
+
+describe('the hand-off: warning and issue', () => {
+  const handoff = {
+    kind: 'pull-request',
+    number: 1686,
+    base: 'main',
+    branch: 'fix/cherry-pick-workflow-files-cherry-pick-main',
+    files: ['.github/workflows/cherry-pick-prompt.yml'],
+    releaseBranch: 'release/1.15.x',
+  };
+
+  test('the warning is one annotation line that names the files and the command', () => {
+    assert.equal(
+      renderHandoffWarning(handoff),
+      "::warning title=Cherry-pick not pushed::The cherry-pick of #1686 onto main changes .github/workflows/cherry-pick-prompt.yml. GitHub Actions' own token can't push workflow files, so nothing was pushed and no PR was opened. To finish it, from the root of a clean agentfront/frontmcp checkout: node scripts/cherry-pick-stack.mjs local-pr 1686",
+    );
+    const odd = renderHandoffWarning({ ...handoff, files: ['.github/workflows/100%\nx.yml'] });
+    assert.equal(odd.split('\n').length, 1);
+    assert.match(odd, /100%25%0Ax\.yml/);
+    assert.match(
+      renderHandoffWarning({ ...handoff, kind: 'stack', number: 1668, selected: [1651] }),
+      /of stack #1668 onto main .* local 1668 --pull-requests 1651$/,
+    );
+  });
+
+  test('the issue is titled after the PR or stack, and its body is the hand-off with a key to find it by', () => {
+    const { title, body } = renderHandoffIssue(handoff);
+    assert.equal(title, 'Cherry-pick of #1686 to main needs a maintainer (workflow files)');
+    assert.ok(body.startsWith('## Cherry-pick needs a maintainer\n'));
+    assert.match(body, /cd <path-to-your-frontmcp-checkout> && node scripts\/cherry-pick-stack\.mjs local-pr 1686/);
+    assert.match(body, /up-to-date `release\/1\.15\.x`/);
+    assert.match(body, /### Decision Required\n- \[ \] Cherry-pick is needed - run the command above\n/);
+    assert.ok(body.endsWith('\n<!-- cherry-pick-handoff: pull-request 1686 -->'));
+    assert.equal(
+      renderHandoffIssue({ ...handoff, kind: 'stack', number: 1668 }).title,
+      'Cherry-pick of stack #1668 to main needs a maintainer (workflow files)',
+    );
+  });
+
+  test('an open issue for the same PR or stack is found by its key or its title, and no other', () => {
+    const key = handoffIssueKey('pull-request', 1686);
+    const byKey = { url: 'https://example.test/issues/1', title: 'renamed by hand', body: `text\n${key}` };
+    const byTitle = {
+      url: 'https://example.test/issues/2',
+      title: 'Cherry-pick of #1686 to main needs a maintainer (workflow files)',
+      body: '',
+    };
+    const others = [
+      {
+        url: 'https://example.test/issues/3',
+        title: 'Manual cherry-pick needed: x',
+        body: handoffIssueKey('stack', 1686),
+      },
+      { url: 'https://example.test/issues/4', title: 'y', body: handoffIssueKey('pull-request', 16860) },
+      { url: 'https://example.test/issues/5', title: 'z', body: null },
+    ];
+    assert.equal(findHandoffIssue([...others, byKey], handoff), byKey);
+    assert.equal(findHandoffIssue([...others, byTitle], handoff), byTitle);
+    assert.equal(findHandoffIssue(others, handoff), null);
+    assert.equal(renderHandoff(handoff, [byKey]).existingIssue, byKey.url);
+    assert.equal(renderHandoff(handoff).existingIssue, null);
+  });
+
+  test('render handoff prints the comment, the warning, the issue and an open issue as JSON', async () => {
+    const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'cherry-pick-handoff-json-'));
+    try {
+      const files = path.join(scratch, 'workflow-files.txt');
+      const issues = path.join(scratch, 'open-issues.json');
+      await fs.writeFile(files, '.github/workflows/cherry-pick-prompt.yml\n');
+      const existing = {
+        url: 'https://example.test/issues/9',
+        title: 't',
+        body: handoffIssueKey('pull-request', 1686),
+      };
+      await fs.writeFile(issues, JSON.stringify([existing]));
+      const args = ['render', 'handoff', 'pull-request', '1686', 'main', handoff.branch, files];
+      const res = spawnSync(
+        process.execPath,
+        [scriptPath, ...args, '--release-branch', 'release/1.15.x', '--open-issues', issues],
+        { encoding: 'utf8' },
+      );
+      assert.equal(res.status, 0, res.stderr);
+      const out = JSON.parse(res.stdout);
+      assert.equal(out.comment, renderHandoffIssue(handoff).body.split('\n\n### Decision Required')[0]);
+      assert.equal(out.warning, renderHandoffWarning(handoff));
+      assert.equal(out.issue.title, 'Cherry-pick of #1686 to main needs a maintainer (workflow files)');
+      assert.equal(out.existingIssue, existing.url);
+    } finally {
+      await fs.rm(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test('the workflow warns instead of noting, and opens the issue from render handoff in both jobs', async () => {
+    const workflow = await fs.readFile(workflowPath, 'utf8');
+    assert.ok(!workflow.includes('::notice::'));
+    assert.equal(workflow.match(/render handoff (pull-request|stack) /g).length, 2);
+    assert.equal(workflow.match(/jq -r \.warning "\$HANDOFF"/g).length, 2);
+    assert.equal(workflow.match(/\.existingIssue \/\/ ""/g).length, 2);
+  });
+});
+
+describe('local runs: reuse, resume and refusals', () => {
+  test('stop early when an open PR already uses the pushed branch, and pick otherwise', () => {
+    const url = 'https://example.test/pull/1';
+    assert.deepEqual(decideLocalRun({ remote: { tree: 'a' }, openPullRequest: url }), { action: 'done', url });
+    assert.deepEqual(decideLocalRun({}), { action: 'pick' });
+    assert.deepEqual(decideLocalRun({ local: { tree: 'a' } }), { action: 'pick' });
+  });
+
+  test('push a fresh branch, or a leftover local branch that holds the same picks', () => {
+    assert.deepEqual(decideLocalRun({ fresh: 'a' }), { action: 'push', from: 'fresh' });
+    assert.deepEqual(decideLocalRun({ local: { tree: 'a' }, fresh: 'a' }), { action: 'push', from: 'local' });
+    assert.deepEqual(decideLocalRun({ local: { tree: 'b' }, fresh: 'a' }), {
+      action: 'refuse',
+      reason: 'local-differs',
+    });
+  });
+
+  test('open the PR for a pushed branch with the same picks and no PR, after a failed gh pr create', () => {
+    assert.deepEqual(decideLocalRun({ remote: { tree: 'a' }, fresh: 'a' }), { action: 'open-pull-request' });
+    assert.deepEqual(decideLocalRun({ remote: { tree: 'b' }, local: { tree: 'b' }, fresh: 'a' }), {
+      action: 'open-pull-request',
+    });
+    assert.deepEqual(decideLocalRun({ remote: { tree: 'b' }, local: { tree: 'c' }, fresh: 'a' }), {
+      action: 'refuse',
+      reason: 'remote-differs',
+    });
+  });
+
+  test('find the worktree that has a branch checked out', () => {
+    const porcelain = [
+      'worktree /repos/frontmcp',
+      'HEAD 1111111111111111111111111111111111111111',
+      'branch refs/heads/main',
+      '',
+      'worktree /repos/wt/cherry',
+      'HEAD 2222222222222222222222222222222222222222',
+      'branch refs/heads/fix/x-cherry-pick-main',
+      '',
+      'worktree /repos/wt/detached',
+      'HEAD 3333333333333333333333333333333333333333',
+      'detached',
+      '',
+    ].join('\n');
+    assert.equal(worktreeHolding(porcelain, 'fix/x-cherry-pick-main'), '/repos/wt/cherry');
+    assert.equal(worktreeHolding(porcelain, 'main'), '/repos/frontmcp');
+    assert.equal(worktreeHolding(porcelain, 'fix/x'), null);
+  });
+
+  test('a refusal says how to go on, switching a worktree off the branch first', () => {
+    const base = {
+      branch: 'fix/x-cherry-pick-main',
+      subject: '#1686',
+      command: 'node scripts/cherry-pick-stack.mjs local-pr 1686',
+      releaseBranch: 'release/1.15.x',
+    };
+    assert.equal(
+      renderRefusal({ ...base, reason: 'local-differs', worktree: '/repos/wt/cherry' }),
+      [
+        'A local branch fix/x-cherry-pick-main already exists, and it differs from a fresh cherry-pick of #1686.',
+        'If nothing on it is needed, delete it and run this again:',
+        "  git -C '/repos/wt/cherry' checkout --detach origin/release/1.15.x   # the worktree that has it checked out",
+        '  git branch -D fix/x-cherry-pick-main',
+        '  node scripts/cherry-pick-stack.mjs local-pr 1686',
+        'To keep it, rename it instead: git branch -m fix/x-cherry-pick-main fix/x-cherry-pick-main-old',
+      ].join('\n'),
+    );
+    assert.ok(!renderRefusal({ ...base, reason: 'local-differs' }).includes('git -C'));
+    assert.equal(
+      renderRefusal({ ...base, reason: 'remote-differs' }),
+      [
+        'origin already has the branch fix/x-cherry-pick-main, no open PR uses it, and it differs from a fresh cherry-pick of #1686.',
+        'Check that nothing on it is needed, then delete it and run this again:',
+        '  git push origin --delete fix/x-cherry-pick-main',
+        '  node scripts/cherry-pick-stack.mjs local-pr 1686',
+      ].join('\n'),
+    );
+  });
+});
+
+describe('local runs: retries and quiet yarn', () => {
+  const noWait = async () => {};
+
+  test('tell a transient gh failure from one that would fail again', () => {
+    assert.ok(isTransientFailure('gh pr create failed: Post "https://api.github.com/graphql": unexpected EOF'));
+    assert.ok(isTransientFailure('HTTP 502: Bad Gateway'));
+    assert.ok(isTransientFailure('read tcp: i/o timeout'));
+    assert.ok(!isTransientFailure('a pull request for branch "x" into branch "main" already exists'));
+    assert.ok(!isTransientFailure('HTTP 422: Validation Failed'));
+  });
+
+  test('retry a transient failure up to three tries in all', async () => {
+    const calls = [];
+    const waits = [];
+    const logs = [];
+    const result = await withRetry(
+      (attempt) => {
+        calls.push(attempt);
+        if (attempt < 3) throw new Error('gh pr create failed: unexpected EOF');
+        return 'https://example.test/pull/2';
+      },
+      { wait: async (ms) => waits.push(ms), log: (line) => logs.push(line), label: 'gh pr create', delayMs: 10 },
+    );
+    assert.equal(result, 'https://example.test/pull/2');
+    assert.deepEqual(calls, [1, 2, 3]);
+    assert.deepEqual(waits, [10, 20]);
+    assert.deepEqual(logs, [
+      'gh pr create failed (unexpected EOF); trying again, 2 of 3',
+      'gh pr create failed (unexpected EOF); trying again, 3 of 3',
+    ]);
+  });
+
+  test('give up after three transient failures, and at once on any other', async () => {
+    let calls = 0;
+    await assert.rejects(
+      withRetry(
+        () => {
+          calls += 1;
+          throw new Error('unexpected EOF');
+        },
+        { wait: noWait, log: () => {} },
+      ),
+      /unexpected EOF/,
+    );
+    assert.equal(calls, 3);
+    calls = 0;
+    await assert.rejects(
+      withRetry(
+        () => {
+          calls += 1;
+          throw new Error('HTTP 422: Validation Failed');
+        },
+        { wait: noWait, log: () => {} },
+      ),
+      /422/,
+    );
+    assert.equal(calls, 1);
+  });
+
+  test("keep yarn's output back, and print one line about the lockfile", () => {
+    const peerWarnings = Array.from({ length: 90 }, (_, i) => `➤ YN0002: peer warning ${i}`).join('\n');
+    for (const [diffStatus, line] of [
+      [0, 'lockfile unchanged'],
+      [1, 'lockfile updated'],
+    ]) {
+      const calls = [];
+      const logs = [];
+      const runner = (command, args) => {
+        calls.push([command, ...args].join(' '));
+        return command === 'yarn' ? { status: 0, stdout: peerWarnings, stderr: '' } : { status: diffStatus };
+      };
+      assert.equal(refreshLockfile({ runner, log: (text) => logs.push(text) }), diffStatus === 1);
+      assert.deepEqual(logs, [line]);
+      assert.deepEqual(calls, ['yarn install --mode=update-lockfile', 'git diff --quiet -- yarn.lock']);
+    }
+  });
+
+  test("show yarn's output when it fails", () => {
+    const runner = () => ({ status: 1, stdout: '➤ YN0002: peer warning\n', stderr: '➤ YN0001: RequestError\n' });
+    assert.throws(
+      () => refreshLockfile({ runner, log: () => assert.fail('nothing is logged on a failure') }),
+      /yarn install --mode=update-lockfile failed:\n➤ YN0002: peer warning\n➤ YN0001: RequestError$/,
+    );
+    assert.deepEqual(
+      runQuietly('true', [], () => ({ status: 0, stdout: 'hidden' })),
+      { status: 0, stdout: 'hidden' },
+    );
+  });
+});
+
+test('--help says where to run the local commands', () => {
+  const res = spawnSync(process.execPath, [scriptPath, '--help'], { cwd: os.tmpdir(), encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /local-pr <pr-number> \[--dry-run\]/);
+  assert.match(
+    res.stdout,
+    /Run them from the root of a clean checkout of agentfront\/frontmcp, on a branch that already has the merged change \(for example an up-to-date release\/<line>\.x\)/,
+  );
 });

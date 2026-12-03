@@ -10,10 +10,11 @@
  *   node scripts/cherry-pick-stack.mjs render <pull-request|issue> <result.json> <default-branch> <branch> [--not-pushed]
  *   node scripts/cherry-pick-stack.mjs render comment <stack-number> <default-branch> <pr-url>
  *   node scripts/cherry-pick-stack.mjs workflow-files <base-ref>
- *   node scripts/cherry-pick-stack.mjs render workflow-files <stack|pull-request> <number> <base> <branch> <files.txt>
- *     [--pull-requests <numbers>]
+ *   node scripts/cherry-pick-stack.mjs render <workflow-files|handoff> <stack|pull-request> <number> <base> <branch>
+ *     <files.txt> [--pull-requests <numbers>] [--release-branch <branch>] [--open-issues <issues.json>]
  *   node scripts/cherry-pick-stack.mjs local <stack-number> [--pull-requests <numbers>] [--dry-run]
  *   node scripts/cherry-pick-stack.mjs local-pr <pr-number> [--dry-run]
+ *   node scripts/cherry-pick-stack.mjs --help
  *
  * `mode` prints `mode=`, `stack=` and `top=` lines for $GITHUB_OUTPUT. The mode is `single` for a PR in no stack
  * of two or more PRs (it gets its own cherry-pick), `stack-top` for the stack's top PR, whose run makes the stack's
@@ -30,17 +31,25 @@
  * cherry-pick PR, or of the issue for a conflict, as JSON; `render comment` prints the comment for the stack's top PR.
  *
  * `workflow-files` prints the files under .github/workflows/ that HEAD changes compared with the base ref, one per
- * line. GitHub Actions' own token can't push those, so the workflow then posts `render workflow-files` instead of
- * pushing: it names the files and gives the one command a maintainer runs to finish the cherry-pick.
+ * line. GitHub Actions' own token can't push those, so the workflow then hands the cherry-pick to a maintainer
+ * instead of pushing. `render handoff` prints, as JSON, the comment (also `render workflow-files`), the warning
+ * annotation and the issue that name the files and the one command that finishes the cherry-pick, and the URL of an
+ * open hand-off issue for the same PR or stack among `--open-issues`, so a second run doesn't open another.
  *
  * `local` and `local-pr` are that command. They do what the workflow does for a stack, or for a single PR, with the
  * maintainer's own git and `gh` login: plan, cherry-pick onto a new branch, re-pin the internal versions, push, open
  * the cherry-pick PR with the same branch name, text and labels, and comment on the PR as the workflow does. They
- * refuse a dirty working tree and a cherry-pick branch that already exists, never force-push, and stop at a conflict.
- * `--dry-run` prints the steps without running them.
+ * work in the checkout this script is in: run them from the root of a clean checkout of agentfront/frontmcp, on a
+ * branch that already has the merged change (for example an up-to-date release/<line>.x). They refuse a dirty
+ * working tree, pick onto a detached HEAD, and then: push a new branch; push a leftover local branch that holds the
+ * same picks; open the PR for a pushed branch that holds them and has no PR yet; or refuse a branch that differs,
+ * saying how to remove it. They never force-push, stop at a conflict, try `gh pr create` and `gh pr comment` up to
+ * three times on a failure that looks transient, and show yarn's output only when it fails. `--dry-run` prints the
+ * steps without running them.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -403,7 +412,21 @@ export function localCommand(kind, number, selected = []) {
   return `${SCRIPT} local ${number}${only}`;
 }
 
-export function renderWorkflowFilesHandoff({ kind, number, base, branch, files, selected = [] }) {
+/** Where the local commands run: they and the scripts they call live in this repository. */
+export const WHERE_TO_RUN =
+  'Run it from the root of a clean checkout of agentfront/frontmcp, on a branch that already has the merged change';
+
+function whereToRun(releaseBranch) {
+  const example = releaseBranch ? `an up-to-date \`${releaseBranch}\`` : 'an up-to-date `release/<line>.x`';
+  return `${WHERE_TO_RUN} (for example ${example}), signed in to git and \`gh\`:`;
+}
+
+/** The command as the hand-off prints it: the `cd` makes a paste in another directory fail at once, not halfway. */
+export function handoffCommand(kind, number, selected = []) {
+  return `cd <path-to-your-frontmcp-checkout> && ${localCommand(kind, number, selected)}`;
+}
+
+export function renderWorkflowFilesHandoff({ kind, number, base, branch, files, selected = [], releaseBranch = '' }) {
   const subject = kind === 'stack' ? `stack #${number}` : `#${number}`;
   const commented = kind === 'stack' ? "the stack's top PR" : `#${number}`;
   // A run for some of a stack's PRs makes no comment, as the workflow run by hand makes none.
@@ -417,34 +440,196 @@ export function renderWorkflowFilesHandoff({ kind, number, base, branch, files, 
     '',
     `GitHub Actions' own token can't push changes to workflow files, so this run did not push \`${branch}\` or open its PR.`,
     '',
-    'To finish it, a maintainer runs this from a clean checkout of the repository, signed in to git and `gh`:',
+    `To finish it, a maintainer runs one command. ${whereToRun(releaseBranch)}`,
     '',
     '```bash',
-    localCommand(kind, number, selected),
+    handoffCommand(kind, number, selected),
     '```',
     '',
     `It makes the same branch from \`${base}\`, cherry-picks the same commits, re-pins the internal versions, pushes the branch, opens the cherry-pick PR${commentClause}, as this workflow would have.`,
   ].join('\n');
 }
 
+/** A workflow command's message: `%`, CR and LF escaped, so the whole text stays one annotation. */
+function annotationData(text) {
+  return text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+}
+
+/** The warning annotation the hand-off prints: it shows at the top of the run page and on the PR's checks. */
+export function renderHandoffWarning({ kind, number, base, files, selected = [] }) {
+  const subject = kind === 'stack' ? `stack #${number}` : `#${number}`;
+  const message = [
+    `The cherry-pick of ${subject} onto ${base} changes ${files.join(', ')}.`,
+    "GitHub Actions' own token can't push workflow files, so nothing was pushed and no PR was opened.",
+    `To finish it, from the root of a clean agentfront/frontmcp checkout: ${localCommand(kind, number, selected)}`,
+  ].join(' ');
+  return `::warning title=Cherry-pick not pushed::${annotationData(message)}`;
+}
+
+/** What marks the hand-off issue of one PR or stack, so a second run finds it instead of opening another. */
+export function handoffIssueKey(kind, number) {
+  return `<!-- cherry-pick-handoff: ${kind} ${number} -->`;
+}
+
+export function handoffIssueTitle(kind, number, base) {
+  const subject = kind === 'stack' ? `stack #${number}` : `#${number}`;
+  return `Cherry-pick of ${subject} to ${base} needs a maintainer (workflow files)`;
+}
+
+export function renderHandoffIssue(handoff) {
+  const body = [
+    renderWorkflowFilesHandoff(handoff),
+    '',
+    '### Decision Required',
+    '- [ ] Cherry-pick is needed - run the command above',
+    '- [ ] Cherry-pick is NOT needed - close this issue',
+    '',
+    '---',
+    '_This issue was automatically created by the cherry-pick workflow._',
+    '',
+    handoffIssueKey(handoff.kind, handoff.number),
+  ];
+  return { title: handoffIssueTitle(handoff.kind, handoff.number, handoff.base), body: body.join('\n') };
+}
+
+/** The open hand-off issue for this PR or stack among `issues` (`gh issue list --json number,title,body,url`). */
+export function findHandoffIssue(issues, { kind, number, base }) {
+  const key = handoffIssueKey(kind, number);
+  const title = handoffIssueTitle(kind, number, base);
+  return issues.find((issue) => (issue.body ?? '').includes(key) || issue.title === title) ?? null;
+}
+
+/** Everything the workflow's hand-off step posts, as one JSON object. */
+export function renderHandoff(handoff, openIssues = []) {
+  const existing = findHandoffIssue(openIssues, handoff);
+  return {
+    comment: renderWorkflowFilesHandoff(handoff),
+    warning: renderHandoffWarning(handoff),
+    issue: renderHandoffIssue(handoff),
+    existingIssue: existing ? existing.url : null,
+  };
+}
+
 // Local runs: `local` and `local-pr`.
 
 /** Why a local run can't start, or null. */
-export function localPreflight({ dirty = '', remoteBranchExists = false, localBranchExists = false, branch }) {
+export function localPreflight({ dirty = '' }) {
   if (dirty) {
     return `The working tree has changes. Commit or discard them first, then run this again:\n${dirty}`;
   }
-  if (remoteBranchExists) {
-    return [
-      `origin already has the branch ${branch}.`,
-      'If its cherry-pick PR is open, review that one instead.',
-      `To start over, check that nothing on it is needed, delete it with \`git push origin --delete ${branch}\`, and run this again.`,
-    ].join('\n');
+  return null;
+}
+
+/**
+ * What a local run does with the cherry-pick branch. `remote` is origin's branch ({ tree }) or null, `local` the
+ * local branch ({ tree }) or null, `openPullRequest` the URL of an open PR from the branch or null, and `fresh` the
+ * tree of the fresh pick, undefined before the pick.
+ */
+export function decideLocalRun({ remote = null, local = null, openPullRequest = null, fresh }) {
+  if (remote && openPullRequest) return { action: 'done', url: openPullRequest };
+  if (fresh === undefined) return { action: 'pick' };
+  if (remote) {
+    // A run whose push worked and whose `gh pr create` failed: open the PR for what is already pushed.
+    const same = remote.tree === fresh || (local !== null && remote.tree === local.tree);
+    return same ? { action: 'open-pull-request' } : { action: 'refuse', reason: 'remote-differs' };
   }
-  if (localBranchExists) {
-    return `A local branch ${branch} already exists. If nothing on it is needed, delete it with \`git branch -D ${branch}\`, then run this again.`;
+  if (local) {
+    // A run interrupted before its push: the leftover branch holds the same picks.
+    return local.tree === fresh ? { action: 'push', from: 'local' } : { action: 'refuse', reason: 'local-differs' };
+  }
+  return { action: 'push', from: 'fresh' };
+}
+
+/** The worktree that has `branch` checked out, from `git worktree list --porcelain`, or null. */
+export function worktreeHolding(porcelain, branch) {
+  let path = null;
+  for (const line of porcelain.split('\n')) {
+    if (line.startsWith('worktree ')) path = line.slice('worktree '.length);
+    else if (line === `branch refs/heads/${branch}`) return path;
   }
   return null;
+}
+
+export function renderRefusal({ reason, branch, subject, command, worktree = null, releaseBranch }) {
+  if (reason === 'remote-differs') {
+    return [
+      `origin already has the branch ${branch}, no open PR uses it, and it differs from a fresh cherry-pick of ${subject}.`,
+      'Check that nothing on it is needed, then delete it and run this again:',
+      `  git push origin --delete ${branch}`,
+      `  ${command}`,
+    ].join('\n');
+  }
+  return [
+    `A local branch ${branch} already exists, and it differs from a fresh cherry-pick of ${subject}.`,
+    'If nothing on it is needed, delete it and run this again:',
+    ...(worktree
+      ? [
+          `  git -C ${shellQuote(worktree)} checkout --detach origin/${releaseBranch}   # the worktree that has it checked out`,
+        ]
+      : []),
+    `  git branch -D ${branch}`,
+    `  ${command}`,
+    `To keep it, rename it instead: git branch -m ${branch} ${branch}-old`,
+  ].join('\n');
+}
+
+const TRANSIENT_FAILURE =
+  /unexpected EOF|timed? ?out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|socket hang up|connection reset|TLS handshake|HTTP 50[0234]|Bad Gateway|Service Unavailable|Gateway Timeout/i;
+
+/** Whether a failed `gh` call looks like it could pass when tried again. */
+export function isTransientFailure(message = '') {
+  return TRANSIENT_FAILURE.test(message);
+}
+
+/** The last line of a failure, without the command that failed. */
+function failureReason(message) {
+  const lines = message.trim().split('\n');
+  return lines[lines.length - 1].split('failed: ').pop();
+}
+
+/** `gh` with a short error: the command's own arguments (a PR body, say) stay out of the message. */
+function gh(label, args) {
+  const res = spawnSync('gh', args, { encoding: 'utf8' });
+  if (res.status !== 0) throw new Error(`${label} failed: ${(res.stderr || res.stdout).trim()}`);
+  return res.stdout.trim();
+}
+
+/** Runs `action(attempt)`, again up to `attempts` times in all while it fails in a way that looks transient. */
+export async function withRetry(
+  action,
+  { attempts = 3, delayMs = 2000, wait = sleep, log = console.error, label = '' } = {},
+) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await action(attempt);
+    } catch (err) {
+      if (attempt >= attempts || !isTransientFailure(err.message)) throw err;
+      log(`${label} failed (${failureReason(err.message)}); trying again, ${attempt + 1} of ${attempts}`);
+      await wait(delayMs * attempt);
+    }
+  }
+}
+
+function capture(command, args) {
+  return spawnSync(command, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+}
+
+/** Runs a command with its output kept back, and shows that output only when the command fails. */
+export function runQuietly(command, args, runner = capture) {
+  const res = runner(command, args);
+  if (res.status !== 0) {
+    const output = `${res.stdout ?? ''}${res.stderr ?? ''}`.trim();
+    throw new Error(`${command} ${args.join(' ')} failed:\n${output}`);
+  }
+  return res;
+}
+
+/** `yarn install --mode=update-lockfile`, reported in one line unless it fails. Returns whether yarn.lock changed. */
+export function refreshLockfile({ runner = capture, log = console.error } = {}) {
+  runQuietly('yarn', ['install', '--mode=update-lockfile'], runner);
+  const changed = runner('git', ['diff', '--quiet', '--', 'yarn.lock']).status !== 0;
+  log(changed ? 'lockfile updated' : 'lockfile unchanged');
+  return changed;
 }
 
 function repinMessage(defaultBranch, releaseBranch) {
@@ -489,37 +674,35 @@ export function renderLocalConflict({ kind, number, branch, base, defaultBranch,
 /** The steps a local run takes, for `--dry-run`. */
 export function localSteps(kind, { number, defaultBranch, selected = [] }) {
   const labels = LABELS.map((label) => `--label ${label}`).join(' ');
-  if (kind === 'stack') {
-    const branch = stackBranch(number, defaultBranch);
-    return [
-      'Refuse unless `git status --porcelain` is empty',
-      'git fetch origin',
-      `${SCRIPT} plan ${number} --pull-requests "${selected.join(',')}" --wait 0`,
-      `Refuse if origin or this clone already has the branch ${branch}`,
-      `git checkout -b ${branch} origin/${defaultBranch}`,
-      `${SCRIPT} apply <plan>   (stop at a conflict, print what to do, push nothing)`,
-      'node scripts/normalize-internal-versions.mjs && yarn install --mode=update-lockfile   (commit only if anything changed)',
-      `git push origin ${branch}`,
-      `gh pr create --base ${defaultBranch} --head ${branch} --title <render pull-request> --body <render pull-request> ${labels}`,
-      selected.length > 0
-        ? 'No comment on the top PR: a run for some of the stack only, as the workflow run by hand'
-        : `gh pr comment <the stack's top PR> --body <render comment>`,
-      'Print the PR URL',
-    ];
-  }
-  const branch = `<head branch of #${number}>-cherry-pick-main`;
+  const stack = kind === 'stack';
+  const branch = stack ? stackBranch(number, defaultBranch) : `<head branch of #${number}>-cherry-pick-main`;
+  const base = stack
+    ? defaultBranch
+    : `<${defaultBranch}, or the open cherry-pick of the PR #${number} was stacked on>`;
+  const repinCommit = stack ? 'commit only if anything changed' : 'amend the commit only if anything changed';
   return [
-    'Refuse unless `git status --porcelain` is empty',
+    'Work in the agentfront/frontmcp checkout this script is in; refuse unless `git status --porcelain` is empty',
     'git fetch origin',
-    `gh api repos/{owner}/{repo}/pulls/${number}   (refuse unless merged into a release/* or next/* line)`,
-    `node scripts/cherry-pick-commits.mjs <merge commit> ${number}`,
-    `Refuse if origin or this clone already has the branch ${branch}`,
-    `git checkout -b ${branch} origin/<${defaultBranch}, or the open cherry-pick of the PR #${number} was stacked on>`,
-    'git cherry-pick --no-commit <commits> && git commit   (stop at a conflict, print what to do, push nothing)',
-    'node scripts/normalize-internal-versions.mjs && yarn install --mode=update-lockfile   (amend the commit only if anything changed)',
+    ...(stack
+      ? [`${SCRIPT} plan ${number} --pull-requests "${selected.join(',')}" --wait 0`]
+      : [
+          `gh api repos/{owner}/{repo}/pulls/${number}   (refuse unless merged into a release/* or next/* line)`,
+          `node scripts/cherry-pick-commits.mjs <merge commit> ${number}`,
+        ]),
+    `If origin has ${branch} and an open PR uses it: print that PR and stop`,
+    `git checkout --detach origin/${base}`,
+    stack
+      ? `${SCRIPT} apply <plan>   (stop at a conflict, print what to do, push nothing)`
+      : 'git cherry-pick --no-commit <commits> && git commit   (stop at a conflict, print what to do, push nothing)',
+    `node scripts/normalize-internal-versions.mjs && yarn install --mode=update-lockfile   (yarn's output only if it fails; ${repinCommit})`,
+    `Compare the result with ${branch}: on origin and the same, open its PR without pushing; only local and the same, push it; different, stop and say how to delete it; neither, git switch -c ${branch}`,
     `git push origin ${branch}`,
-    `gh pr create --base <base> --head ${branch} --title "Cherry-pick: <title>" --body <the workflow's body> ${labels}`,
-    `gh pr comment ${number} --body <the workflow's "Cherry-pick Created" comment>`,
+    `gh pr create --base ${stack ? defaultBranch : '<base>'} --head ${branch} --title ${stack ? '<render pull-request>' : '"Cherry-pick: <title>"'} --body ${stack ? '<render pull-request>' : "<the workflow's body>"} ${labels}   (up to 3 tries on a transient failure)`,
+    stack
+      ? selected.length > 0
+        ? 'No comment on the top PR: a run for some of the stack only, as the workflow run by hand'
+        : "gh pr comment <the stack's top PR> --body <render comment>   (up to 3 tries)"
+      : `gh pr comment ${number} --body <the workflow's "Cherry-pick Created" comment>   (up to 3 tries)`,
     'Print the PR URL',
   ];
 }
@@ -540,37 +723,60 @@ function defaultBranchOf(dryRun) {
   return head.status === 0 && head.stdout.trim() ? head.stdout.trim().replace(/^origin\//, '') : 'main';
 }
 
-function startLocal() {
-  process.chdir(run('git', ['rev-parse', '--show-toplevel']));
-  const dirty = run('git', ['status', '--porcelain']);
-  const refusal = localPreflight({ dirty });
-  if (refusal) throw new Error(refusal);
-  progress('git fetch origin');
-  run('git', ['fetch', '--quiet', 'origin']);
+/** The repository this script is in: the local commands work there, wherever they are started from. */
+function repositoryRoot() {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const top = spawnSync('git', ['-C', root, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  if (top.status !== 0 || realpathSync(top.stdout.trim()) !== realpathSync(root)) {
+    throw new Error(`${root} is not the root of a git checkout. ${WHERE_TO_RUN}.`);
+  }
+  return root;
 }
 
-function checkoutBranch(branch, base) {
-  if (!succeeds('git', ['check-ref-format', '--branch', branch])) throw new Error(`Invalid branch name: ${branch}`);
-  const refusal = localPreflight({
-    branch,
-    remoteBranchExists: run('git', ['ls-remote', '--heads', 'origin', branch]) !== '',
-    localBranchExists: succeeds('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]),
-  });
+function startLocal() {
+  process.chdir(repositoryRoot());
+  const refusal = localPreflight({ dirty: run('git', ['status', '--porcelain']) });
   if (refusal) throw new Error(refusal);
-  progress(`git checkout -b ${branch} origin/${base}`);
-  run('git', ['checkout', '--quiet', '-b', branch, `origin/${base}`]);
+  progress('git fetch origin');
+  run('git', ['fetch', '--quiet', '--prune', 'origin']);
+}
+
+function treeOf(ref) {
+  const res = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{tree}`], { encoding: 'utf8' });
+  return res.status === 0 ? res.stdout.trim() : null;
+}
+
+function findOpenPullRequest(branch) {
+  return (
+    run('gh', ['pr', 'list', '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url // ""']) || null
+  );
+}
+
+/** The cherry-pick branch as it is before the pick: on origin, here, and with an open PR or not. */
+function branchState(branch) {
+  if (!succeeds('git', ['check-ref-format', '--branch', branch])) throw new Error(`Invalid branch name: ${branch}`);
+  const onOrigin = run('git', ['ls-remote', '--heads', 'origin', branch]) !== '';
+  if (onOrigin) run('git', ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
+  const localTree = treeOf(`refs/heads/${branch}`);
+  return {
+    remote: onOrigin ? { tree: treeOf(`refs/remotes/origin/${branch}`) } : null,
+    local: localTree ? { tree: localTree } : null,
+    openPullRequest: onOrigin ? findOpenPullRequest(branch) : null,
+  };
+}
+
+/** Where HEAD is now, to come back to when a run stops before it pushes. */
+function currentRef() {
+  const res = spawnSync('git', ['symbolic-ref', '--quiet', '--short', 'HEAD'], { encoding: 'utf8' });
+  return res.status === 0 ? res.stdout.trim() : run('git', ['rev-parse', 'HEAD']);
 }
 
 /** Re-pins the internal versions; returns whether that changed anything (staged, not committed). */
 function repin() {
   progress('node scripts/normalize-internal-versions.mjs && yarn install --mode=update-lockfile');
-  for (const [command, args] of [
-    ['node', ['scripts/normalize-internal-versions.mjs']],
-    ['yarn', ['install', '--mode=update-lockfile']],
-  ]) {
-    const res = spawnSync(command, args, { stdio: ['ignore', 2, 2] });
-    if (res.status !== 0) throw new Error(`${command} ${args.join(' ')} failed`);
-  }
+  const normalize = spawnSync('node', ['scripts/normalize-internal-versions.mjs'], { stdio: ['ignore', 2, 2] });
+  if (normalize.status !== 0) throw new Error('node scripts/normalize-internal-versions.mjs failed');
+  refreshLockfile();
   if (run('git', ['status', '--porcelain']) === '') {
     console.error('No version drift introduced by this cherry-pick.');
     return false;
@@ -579,23 +785,101 @@ function repin() {
   return true;
 }
 
-function pushAndOpen({ branch, base, title, body }) {
-  progress(`git push origin ${branch}`);
-  const push = spawnSync('git', ['push', 'origin', branch], { stdio: ['ignore', 2, 2] });
-  if (push.status !== 0) throw new Error(`git push origin ${branch} failed`);
+/**
+ * Picks onto a detached HEAD at the base, then pushes, reuses or refuses the cherry-pick branch as
+ * `decideLocalRun` says. Returns the URL of the PR to comment on, or null when the run stopped.
+ */
+async function pickAndPublish({ kind, number, selected = [], branch, base, defaultBranch, releaseBranch, pick }) {
+  const before = branchState(branch);
+  const first = decideLocalRun(before);
+  if (first.action === 'done') {
+    console.error(`\nThe cherry-pick PR is already open: ${first.url}`);
+    console.log(first.url);
+    return null;
+  }
+
+  const startedOn = currentRef();
+  progress(`git checkout --detach origin/${base}`);
+  run('git', ['checkout', '--quiet', '--detach', `origin/${base}`]);
+  const picked = pick();
+  if (picked.conflict) {
+    if (before.local) {
+      console.error(`\nA local branch ${branch} already exists, so the picks so far stay on this detached HEAD.`);
+      console.error(`Keep them with \`git switch -c ${branch}-retry\`, or go back with \`git checkout ${startedOn}\`.`);
+    } else {
+      run('git', ['switch', '--quiet', '-c', branch]);
+    }
+    console.error(`\n${renderLocalConflict({ kind, number, branch, base, defaultBranch, selected, ...picked })}`);
+    process.exitCode = 1;
+    return null;
+  }
+  if (picked.nothing) {
+    run('git', ['checkout', '--quiet', startedOn]);
+    console.error(`\n${picked.nothing}`);
+    return null;
+  }
+
+  const decision = decideLocalRun({ ...before, fresh: treeOf('HEAD') });
+  const subject = kind === 'stack' ? `stack #${number}` : `#${number}`;
+  if (decision.action === 'refuse') {
+    run('git', ['checkout', '--quiet', startedOn]);
+    const worktree = worktreeHolding(run('git', ['worktree', 'list', '--porcelain']), branch);
+    const command = localCommand(kind, number, selected);
+    throw new Error(renderRefusal({ reason: decision.reason, branch, subject, command, worktree, releaseBranch }));
+  }
+  if (decision.action === 'open-pull-request') {
+    console.error(`\norigin already has ${branch} with these picks and no open PR: opening the PR without pushing.`);
+  } else {
+    if (decision.from === 'fresh') {
+      run('git', ['switch', '--quiet', '-c', branch]);
+    } else {
+      console.error(`\nThe local branch ${branch} holds the same picks: pushing it.`);
+    }
+    progress(`git push origin ${branch}`);
+    const push = spawnSync('git', ['push', 'origin', `refs/heads/${branch}:refs/heads/${branch}`], {
+      stdio: ['ignore', 2, 2],
+    });
+    if (push.status !== 0) throw new Error(`git push origin ${branch} failed`);
+  }
+
+  if (decision.action === 'open-pull-request' || decision.from === 'local') {
+    console.error(`HEAD is detached at the fresh pick; \`git checkout ${startedOn}\` goes back to where you were.`);
+  }
+
   progress(`gh pr create --base ${base} --head ${branch}`);
   const labels = LABELS.flatMap((label) => ['--label', label]);
-  return run('gh', ['pr', 'create', '--base', base, '--head', branch, '--title', title, '--body', body, ...labels]);
+  const { title, body } = picked.pullRequest;
+  try {
+    return await withRetry(
+      (attempt) =>
+        // A create that failed after GitHub made the PR leaves it open: use it instead of making a second one.
+        (attempt > 1 && findOpenPullRequest(branch)) ||
+        gh('gh pr create', [
+          'pr',
+          'create',
+          '--base',
+          base,
+          '--head',
+          branch,
+          '--title',
+          title,
+          '--body',
+          body,
+          ...labels,
+        ]),
+      { label: 'gh pr create' },
+    );
+  } catch (err) {
+    const command = localCommand(kind, number, selected);
+    throw new Error(`${err.message}\n\n${branch} is pushed. Run \`${command}\` again to open its PR.`);
+  }
 }
 
-function comment(prNumber, body) {
+async function comment(prNumber, body) {
   progress(`gh pr comment ${prNumber}`);
-  run('gh', ['pr', 'comment', String(prNumber), '--body', body]);
-}
-
-function stopAtConflict(details) {
-  console.error(`\n${renderLocalConflict(details)}`);
-  process.exitCode = 1;
+  await withRetry(() => gh('gh pr comment', ['pr', 'comment', String(prNumber), '--body', body]), {
+    label: 'gh pr comment',
+  });
 }
 
 async function localStack(stackNumber, selected, dryRun) {
@@ -608,37 +892,35 @@ async function localStack(stackNumber, selected, dryRun) {
   progress(`${SCRIPT} plan ${stackNumber} --pull-requests "${selected.join(',')}" --wait 0`);
   const plan = await planWithCommits(stackNumber, selected, 0);
   const branch = stackBranch(plan.stack, defaultBranch);
-  checkoutBranch(branch, defaultBranch);
 
-  progress(`${SCRIPT} apply <plan>`);
-  const result = applyPlan(plan);
-  const pullRequest = renderPullRequest(result, defaultBranch);
-  if (result.conflict) {
-    const base = defaultBranch;
-    stopAtConflict({
-      kind: 'stack',
-      number: plan.stack,
-      branch,
-      base,
-      defaultBranch,
-      result,
-      selected,
-      ...pullRequest,
-    });
-    return;
-  }
-  if (result.picked.length === 0) {
-    const applied = result.alreadyApplied.map((entry) => `#${entry.number}`).join(', ');
-    console.error(`\n${defaultBranch} already has the changes of ${applied} (stack #${plan.stack}): nothing to push.`);
-    return;
-  }
-  if (repin()) {
-    run('git', ['commit', '--quiet', ...repinMessage(defaultBranch, plan.releaseBranch).flatMap((m) => ['-m', m])]);
-  }
-
-  const prUrl = pushAndOpen({ branch, base: defaultBranch, ...pullRequest });
+  const prUrl = await pickAndPublish({
+    kind: 'stack',
+    number: plan.stack,
+    selected,
+    branch,
+    base: defaultBranch,
+    defaultBranch,
+    releaseBranch: plan.releaseBranch,
+    pick: () => {
+      progress(`${SCRIPT} apply <plan>`);
+      const result = applyPlan(plan);
+      const pullRequest = renderPullRequest(result, defaultBranch);
+      if (result.conflict) return { conflict: true, result, title: pullRequest.title };
+      if (result.picked.length === 0) {
+        const applied = result.alreadyApplied.map((entry) => `#${entry.number}`).join(', ');
+        return {
+          nothing: `${defaultBranch} already has the changes of ${applied} (stack #${plan.stack}): nothing to push.`,
+        };
+      }
+      if (repin()) {
+        run('git', ['commit', '--quiet', ...repinMessage(defaultBranch, plan.releaseBranch).flatMap((m) => ['-m', m])]);
+      }
+      return { pullRequest };
+    },
+  });
+  if (!prUrl) return;
   if (selected.length === 0 && plan.pullRequests.some((entry) => entry.number === plan.top)) {
-    comment(plan.top, renderCreatedComment(plan.stack, defaultBranch, prUrl));
+    await comment(plan.top, renderCreatedComment(plan.stack, defaultBranch, prUrl));
   }
   console.log(prUrl);
 }
@@ -684,29 +966,42 @@ async function localPullRequest(prNumber, dryRun) {
   const { releaseBranch, cherryBase } = singleTarget(pr, defaultBranch);
   const commits = cherryPickCommits(pr.merge_commit_sha, prNumber);
   console.error(`Commits holding the change of #${prNumber}: ${commits.join(' ')}`);
-  const branch = singleBranch(pr.head.ref);
-  checkoutBranch(branch, cherryBase);
-
-  progress(`git cherry-pick --no-commit ${commits.join(' ')}`);
   const entry = { number: prNumber, title: pr.title, author: pr.user.login, authorId: pr.user.id, commits };
-  const result = applyPlan({ releaseBranch, pullRequests: [entry] });
   const stackNote = singleStackNote(cherryBase, defaultBranch, prNumber);
   const pullRequest = renderSinglePullRequest({ ...entry, releaseBranch, defaultBranch, stackNote });
-  if (result.conflict) {
-    const details = { kind: 'pull-request', number: prNumber, branch, base: cherryBase, defaultBranch, result };
-    stopAtConflict({ ...details, title: pullRequest.title });
-    return;
-  }
-  if (result.picked.length === 0) {
-    console.error(`\n${cherryBase} already has the changes of #${prNumber}: nothing to push.`);
-    return;
-  }
-  if (repin()) run('git', ['commit', '--quiet', '--amend', '--no-edit']);
 
-  const prUrl = pushAndOpen({ branch, base: cherryBase, ...pullRequest });
-  comment(prNumber, renderSingleCreatedComment(defaultBranch));
+  const prUrl = await pickAndPublish({
+    kind: 'pull-request',
+    number: prNumber,
+    branch: singleBranch(pr.head.ref),
+    base: cherryBase,
+    defaultBranch,
+    releaseBranch,
+    pick: () => {
+      progress(`git cherry-pick --no-commit ${commits.join(' ')}`);
+      const result = applyPlan({ releaseBranch, pullRequests: [entry] });
+      if (result.conflict) return { conflict: true, result, title: pullRequest.title };
+      if (result.picked.length === 0)
+        return { nothing: `${cherryBase} already has the changes of #${prNumber}: nothing to push.` };
+      if (repin()) run('git', ['commit', '--quiet', '--amend', '--no-edit']);
+      return { pullRequest };
+    },
+  });
+  if (!prUrl) return;
+  await comment(prNumber, renderSingleCreatedComment(defaultBranch));
   console.log(prUrl);
 }
+
+const USAGE = [
+  'Usage:',
+  `  ${SCRIPT} local <stack-number> [--pull-requests <numbers>] [--dry-run]`,
+  `  ${SCRIPT} local-pr <pr-number> [--dry-run]`,
+  '',
+  `  ${WHERE_TO_RUN.replace('Run it', 'Run them')} (for example an up-to-date release/<line>.x), signed in to git and gh.`,
+  '  They make the cherry-pick to the default branch that the Cherry-pick to main workflow makes, and open its PR.',
+  '',
+  `  The workflow's own commands (mode, plan, apply, render, workflow-files) are described in scripts/cherry-pick-stack.mjs.`,
+].join('\n');
 
 function readLines(file) {
   return existsSync(file) ? readFileSync(file, 'utf8').split('\n') : [];
@@ -728,9 +1023,16 @@ async function main() {
       wait: { type: 'string', default: '0' },
       'not-pushed': { type: 'boolean', default: false },
       'dry-run': { type: 'boolean', default: false },
+      'release-branch': { type: 'string', default: '' },
+      'open-issues': { type: 'string', default: '' },
+      help: { type: 'boolean', short: 'h', default: false },
     },
   });
   const [command, ...args] = positionals;
+  if (values.help || command === 'help') {
+    console.log(USAGE);
+    return;
+  }
   const selected = parsePullRequestList(values['pull-requests']);
   if (command === 'mode') {
     printMode(parseNumber(args[0]));
@@ -749,10 +1051,20 @@ async function main() {
   } else if (command === 'render' && args[0] === 'comment') {
     const [, stack, defaultBranch, prUrl] = args;
     console.log(renderCreatedComment(parseNumber(stack), defaultBranch, prUrl));
-  } else if (command === 'render' && args[0] === 'workflow-files' && ['stack', 'pull-request'].includes(args[1])) {
-    const [, kind, number, base, branch, filesFile] = args;
+  } else if (
+    command === 'render' &&
+    (args[0] === 'workflow-files' || args[0] === 'handoff') &&
+    ['stack', 'pull-request'].includes(args[1])
+  ) {
+    const [format, kind, number, base, branch, filesFile] = args;
     const files = workflowFiles(readLines(filesFile));
-    console.log(renderWorkflowFilesHandoff({ kind, number: parseNumber(number), base, branch, files, selected }));
+    const releaseBranch = values['release-branch'];
+    const handoff = { kind, number: parseNumber(number), base, branch, files, selected, releaseBranch };
+    if (format === 'workflow-files') {
+      console.log(renderWorkflowFilesHandoff(handoff));
+    } else {
+      print(renderHandoff(handoff, values['open-issues'] ? readJson(values['open-issues']) : []));
+    }
   } else if (command === 'workflow-files' && args[0]) {
     process.stdout.write(
       changedWorkflowFiles(args[0])
@@ -764,9 +1076,7 @@ async function main() {
   } else if (command === 'local-pr') {
     await localPullRequest(parseNumber(args[0]), values['dry-run']);
   } else {
-    console.error(
-      'Usage: node scripts/cherry-pick-stack.mjs <mode|plan|apply|render|workflow-files|local|local-pr> ... (see the file header)',
-    );
+    console.error(USAGE);
     process.exit(2);
   }
 }
