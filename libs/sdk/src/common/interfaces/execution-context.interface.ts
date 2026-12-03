@@ -286,7 +286,11 @@ export abstract class ExecutionContextBase<Out = unknown> {
    * @param name Tool name, or one qualified with its app's id: `owner:name` or `owner.name`.
    * @param args Tool arguments — validated by the tool's input schema.
    * @param opts Optional progress token / abort signal forwarded into `_meta`.
-   * @returns The tool's `CallToolResult`.
+   * @returns The tool's `CallToolResult`, also when it is an error result (`isError: true`).
+   * @throws What the called tool failed with. After its `this.fail(error)`: a `FlowControl` of type `'fail'` whose
+   *   message is the error's, with the error itself (and its `code`) on `originalError`. Otherwise the error it
+   *   threw, or `InvalidInputError` (`INVALID_INPUT`) when `args` fail its input schema. Uncaught, it fails this
+   *   caller with the called tool's error, so an `INVALID_INPUT` reads as if this caller's own arguments were wrong.
    */
   async callTool(
     name: string,
