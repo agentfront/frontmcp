@@ -592,6 +592,10 @@ const llmConfigSchema = z.union([
   builtinAdapterConfigSchema,
   adapterConfigSchema,
   z.custom<symbol>((v) => typeof v === 'symbol', { message: 'Must be a symbol token' }), // Token<AgentLlmAdapter>
+  // A provider class used as its own token (`llm: MyAdapterProvider`); `isClass` from @frontmcp/di
+  z.custom<Type>((v) => typeof v === 'function' && !!(v as { prototype?: unknown }).prototype, {
+    message: 'Must be a class token',
+  }),
   // Allow direct adapter instances (must have completion method)
   z.custom<AgentLlmAdapterLocal>(
     (v) =>

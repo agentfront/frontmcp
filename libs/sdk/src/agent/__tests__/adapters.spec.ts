@@ -1314,6 +1314,21 @@ describe('LLM Adapters', () => {
       expect(adapter).toBe(mockAdapter);
     });
 
+    it('should resolve adapter from a provider class token', () => {
+      class AdapterProvider {
+        completion = jest.fn();
+      }
+      const instance = new AdapterProvider();
+      const mockProviderResolver = {
+        get: jest.fn().mockReturnValue(instance),
+        tryGet: jest.fn(),
+      };
+
+      const adapter = createAdapter(AdapterProvider, { providerResolver: mockProviderResolver });
+      expect(mockProviderResolver.get).toHaveBeenCalledWith(AdapterProvider);
+      expect(adapter).toBe(instance);
+    });
+
     it('should throw when DI token not found', () => {
       const token = Symbol('MISSING_ADAPTER');
       const mockProviderResolver = {

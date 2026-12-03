@@ -1,3 +1,4 @@
+import { isClass, type Type } from '@frontmcp/di';
 import { getEnv } from '@frontmcp/utils';
 
 import {
@@ -218,10 +219,10 @@ export function isAdapterConfig(config: AgentLlmConfig): config is AgentLlmAdapt
 }
 
 /**
- * Check if config is a DI token.
+ * Check if config is a DI token: a symbol, or a provider class used as its own token.
  */
-export function isTokenConfig(config: AgentLlmConfig): config is symbol {
-  return typeof config === 'symbol';
+export function isTokenConfig(config: AgentLlmConfig): config is symbol | Type<AgentLlmAdapter> {
+  return typeof config === 'symbol' || isClass(config);
 }
 
 /**
@@ -278,7 +279,7 @@ export interface CreateAdapterOptions {
  * - Provider shorthand (`{ provider: 'openai', model: 'gpt-4o', ... }`) - recommended
  * - Direct adapter instance (`{ adapter: new OpenAIAdapter(...) }`)
  * - Factory function (`{ adapter: (providers) => new OpenAIAdapter(...) }`)
- * - DI token (`LLM_ADAPTER` symbol)
+ * - DI token (`LLM_ADAPTER` symbol, or a provider class registered under its own class)
  *
  * @example Provider shorthand (recommended)
  * ```typescript
