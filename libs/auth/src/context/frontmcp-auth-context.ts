@@ -68,6 +68,8 @@ export interface FrontMcpAuthUser {
   readonly email?: string;
   /** Avatar URL */
   readonly picture?: string;
+  /** The caller's tenant, read from the verified token as the server's `auth.tenant` says; absent without it */
+  readonly tenantId?: string;
 }
 
 /**

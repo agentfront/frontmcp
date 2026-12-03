@@ -23,6 +23,8 @@ export interface AuthorizationAuthInfo {
     principalIssuer: Authorization['principalIssuer'];
     /** Who the token speaks for (see `Authorization.principal`); read by `this.auth.principal` and the authorities. */
     principal: AuthPrincipal;
+    /** The caller's tenant (`auth.tenant`), present only when the token names one. */
+    tenant?: string;
   };
 }
 
@@ -67,7 +69,7 @@ export function authInfoFromAuthorization(
   authorization: Authorization,
   presentedSessionId?: string,
 ): AuthorizationAuthInfo {
-  const { token, user, session, principalIssuer, principal } = authorization;
+  const { token, user, session, principalIssuer, principal, tenant } = authorization;
   const verifiedSession =
     session !== undefined && presentedSessionId !== undefined && session.id === presentedSessionId
       ? session
@@ -84,6 +86,7 @@ export function authInfoFromAuthorization(
       sessionPayload: verifiedSession?.payload,
       principalIssuer,
       principal: principal ?? detectPrincipal(user ?? {}),
+      ...(tenant !== undefined && { tenant }),
     },
   };
 }

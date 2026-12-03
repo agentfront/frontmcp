@@ -6,10 +6,11 @@
  * Built-in partition key strategies.
  * - 'ip': partition by client IP
  * - 'session': partition by session ID
- * - 'userId': partition by authenticated user ID
+ * - 'userId': partition by authenticated user ID (with the caller's tenant, when the server sets `auth.tenant`)
+ * - 'tenant': partition by the caller's tenant (`auth.tenant`); callers without one share one partition
  * - 'global': no partition — shared limit across all callers
  */
-export type PartitionKeyStrategy = 'ip' | 'session' | 'userId' | 'global';
+export type PartitionKeyStrategy = 'ip' | 'session' | 'userId' | 'tenant' | 'global';
 
 /**
  * Custom partition key resolver function.
@@ -23,6 +24,8 @@ export interface PartitionKeyContext {
   sessionId: string;
   clientIp?: string;
   userId?: string;
+  /** The caller's tenant, when the server sets `auth.tenant` and the caller's token names one */
+  tenant?: string;
 }
 
 /**

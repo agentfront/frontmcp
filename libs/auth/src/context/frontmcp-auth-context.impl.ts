@@ -10,6 +10,7 @@ import {
   resolveAuthUser,
   resolveDotPath,
   signedInSubject,
+  tenantOf,
   type ClaimsResolverFn,
 } from '../authorities/authorities.context';
 import type { AuthoritiesClaimsMapping } from '../authorities/authorities.profiles';
@@ -112,11 +113,13 @@ export class FrontMcpAuthContextImpl implements FrontMcpAuthContext {
     const signedInSub = signedInSubject(rawUser.sub, mappedSub);
     const sub = signedInSub ?? (typeof rawUser.sub === 'string' ? rawUser.sub : '');
 
+    const tenantId = tenantOf(source);
     this.user = Object.freeze({
       sub,
       name: rawUser.name,
       email: rawUser.email,
       picture: rawUser.picture,
+      ...(tenantId !== undefined && { tenantId }),
     });
 
     // -- Anonymous detection -------------------------------------------
