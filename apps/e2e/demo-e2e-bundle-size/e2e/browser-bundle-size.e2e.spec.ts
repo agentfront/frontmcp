@@ -86,6 +86,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +89 and +89: the browser's check of authProvidersVault.storage skips a vault that is off (#1631)
   // Then +51 and +51: this.fetch() sends a credential through the fetch its destination check answers, and one caller's
   // credential changes run one after another (#1631)
+  // Then +10 and +10: LocalStorageAdapter.writesPlaintext, which KeyPersistence reads before it stores key material
+  // Then measured at the top of the 1.15.x batch, with every branch stacked: 10 bytes below the budgets summed above
   { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_372_487 },
   { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_379_671 },
 ];

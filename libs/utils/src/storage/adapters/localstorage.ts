@@ -107,6 +107,11 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
     this.encryptionKey = encryptionKey;
   }
 
+  /** True without an `encryptionKey`: values are written to localStorage as clear text. */
+  get writesPlaintext(): boolean {
+    return this.encryptionKey === undefined && this.allowPlaintext;
+  }
+
   private assertAvailable(): void {
     if (typeof localStorage === 'undefined') {
       throw new Error('localStorage is not available in this environment');
