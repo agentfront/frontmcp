@@ -605,8 +605,10 @@ the factory again, until it expires,
 or, for a credential without an expiry, until the provider's `cacheTtl` passes (default `defaultCacheTtl`, one hour).
 With a Redis or SQLite `tokenStorage`, the credentials go to that store, encrypted with a key derived from
 `VAULT_SECRET`, else `JWT_SECRET`, so every instance on the store and a restart find them; without either secret the
-key is random to the process, and startup logs a warning. Otherwise, or with
-`authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory. A `session` credential
+key is random to the process, and startup logs a warning. `VAULT_SECRET_PREVIOUS` (comma-separated) or
+`authProvidersVault.keys` (the current secret first, earlier ones after it; it replaces both variables) lists
+earlier secrets, so a credential written under one is still read, and encrypted again under the current secret; see "Rotating the vault secret" in the `create-tool` auth-providers reference. Otherwise, or
+with `authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory. A `session` credential
 of an anonymous caller without a verified session isn't kept.
 
 On a server without `authProvidersVault`, `get()` and `headers()` throw `AuthProvidersNotConfiguredError`, naming

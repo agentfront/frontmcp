@@ -22,6 +22,7 @@ import {
   LazyCredentialLoader,
   UNIDENTIFIED_SESSION_PREFIX,
   type AuthorizationVault,
+  type AuthProvidersVaultKey,
   type AuthProvidersVaultOptions,
   type CredentialChangeCaller,
   type CredentialFactoryContext,
@@ -53,11 +54,19 @@ import { CREDENTIAL_CHANGES } from './credential-changes.token';
  */
 export const LAZY_CREDENTIAL_LOADER = Symbol.for('frontmcp:LAZY_CREDENTIAL_LOADER') as Token<LazyCredentialLoader>;
 
-/** Where the vault keeps credentials between requests, and the secret their encryption key is derived from */
+/** Where the vault keeps credentials between requests, and the secrets their encryption keys are derived from */
 export interface AuthProvidersVaultStore {
   storage: StorageAdapter;
   pepper?: string;
+  /** Earlier secrets, which still decrypt what was written under them */
+  previousPeppers?: string[];
+  /** `authProvidersVault.keys`, in place of `pepper` and `previousPeppers` */
+  keys?: AuthProvidersVaultKey[];
 }
+
+type VaultSecrets = Omit<AuthProvidersVaultStore, 'storage'>;
+
+let jwtSecretFallbackNoted = false;
 
 const CONNECT_LINK_KEY_INFO = new TextEncoder().encode('frontmcp-authproviders-connect-link-v1');
 
@@ -102,6 +111,8 @@ export function createAuthProvidersProviders(
         namespace: options.namespace,
         defaultCacheTtl: options.defaultCacheTtl,
         pepper: store.pepper,
+        previousPeppers: store.previousPeppers,
+        keys: store.keys,
         logger,
         onChange: (event) => changes?.emit(event),
         source: options.source,
@@ -250,11 +261,13 @@ export async function registerAuthProvidersVault(
     throw new AuthInvalidInputError('authProvidersVault.source must implement CredentialSource: get(request) at least');
   }
   noteProvidersWithoutOrigins(options, logger);
-  const { storage, pepper, close } = await vaultStoreOf(options, tokenStorage, logger);
+  const { close, ...store } = await vaultStoreOf(options, tokenStorage, logger);
   try {
-    await providers.addDynamicProviders(createAuthProvidersProviders(options, { storage, pepper }));
+    await providers.addDynamicProviders(createAuthProvidersProviders(options, store));
     const connectSite = connectSiteOf(providers, options, logger);
-    if (connectSite) await providers.addDynamicProviders([createAuthProvidersConnectProvider(storage, connectSite)]);
+    if (connectSite) {
+      await providers.addDynamicProviders([createAuthProvidersConnectProvider(store.storage, connectSite)]);
+    }
   } catch (error) {
     // A store the vault opened is closed when its providers cannot be registered
     await close?.();
@@ -283,11 +296,12 @@ async function vaultStoreOf(
 ): Promise<AuthProvidersVaultStore & { close?: () => Promise<void> }> {
   if (options.storage !== undefined) {
     const { storage, ownedByServer } = await connectAuthProvidersVaultStorage(options.storage);
-    const pepper = options.storage === 'memory' ? undefined : sharedStorePepper('authProvidersVault.storage', logger);
-    return { storage, pepper, close: ownedByServer ? () => storage.disconnect() : undefined };
+    const secrets =
+      options.storage === 'memory' ? {} : sharedStoreSecrets(options, 'authProvidersVault.storage', logger);
+    return { storage, ...secrets, close: ownedByServer ? () => storage.disconnect() : undefined };
   }
   if (tokenStorage && options.useSharedStorage !== false) {
-    return { storage: tokenStorage, pepper: sharedStorePepper('auth.tokenStorage', logger) };
+    return { storage: tokenStorage, ...sharedStoreSecrets(options, 'auth.tokenStorage', logger) };
   }
   const storage = await createStorage({ type: 'memory' });
   return { storage, close: () => storage.disconnect() };
@@ -321,14 +335,34 @@ function connectSiteOf(
   };
 }
 
-/** The secret credentials in a shared store are encrypted with: `VAULT_SECRET`, else `JWT_SECRET`; warns without one. */
-function sharedStorePepper(store: string, logger: FrontMcpLogger): string | undefined {
-  const pepper = getEnv('VAULT_SECRET') || getEnv('JWT_SECRET');
+/**
+ * The secrets credentials in a shared store are encrypted with: `authProvidersVault.keys`, else `VAULT_SECRET` (else
+ * `JWT_SECRET`, noted once per process) with the comma-separated `VAULT_SECRET_PREVIOUS`; warns without one.
+ */
+function sharedStoreSecrets(options: AuthProvidersVaultOptions, store: string, logger: FrontMcpLogger): VaultSecrets {
+  if (options.keys?.length) return { keys: options.keys };
+  const vaultSecret = getEnv('VAULT_SECRET');
+  const pepper = vaultSecret || getEnv('JWT_SECRET');
+  const previousPeppers = (getEnv('VAULT_SECRET_PREVIOUS') ?? '')
+    .split(',')
+    .map((secret) => secret.trim())
+    .filter(Boolean);
+  if (!pepper && previousPeppers.length > 0) {
+    throw new AuthInvalidInputError(
+      'VAULT_SECRET_PREVIOUS needs a current secret: set VAULT_SECRET (or JWT_SECRET) to the secret to encrypt with',
+    );
+  }
   if (!pepper) {
     logger.warn(
       `authProvidersVault keeps credentials in ${store}, but neither VAULT_SECRET nor JWT_SECRET is set: ` +
         'they are encrypted with a random key of this process, so other instances and a restart do not find them.',
     );
+  } else if (!vaultSecret && !jwtSecretFallbackNoted) {
+    jwtSecretFallbackNoted = true;
+    logger.warn(
+      `authProvidersVault encrypts the credentials in ${store} with a key derived from JWT_SECRET, since VAULT_SECRET ` +
+        'is not set. 2.0 requires VAULT_SECRET: set it to the value of JWT_SECRET to keep reading them.',
+    );
   }
-  return pepper;
+  return { pepper, previousPeppers };
 }

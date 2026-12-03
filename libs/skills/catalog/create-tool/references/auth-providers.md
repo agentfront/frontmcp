@@ -49,8 +49,9 @@ export default class Server {}
 - Without `storage`, with a Redis or SQLite `auth.tokenStorage` (`local` and `remote` modes), the credentials go to that store,
   encrypted with a key derived from `VAULT_SECRET`, else `JWT_SECRET`, so every instance on the store and a restart
   find them. Set the same secret on every instance: without either, the key is random to the process, and startup
-  logs a warning. Servers that share a store but not their providers each set their own
-  `authProvidersVault.namespace` (default `authproviders:`). Otherwise, or with
+  logs a warning. Falling back to `JWT_SECRET` logs a startup warning too, since 2.0 requires `VAULT_SECRET`. To change
+  the secret without losing stored credentials, see "Rotating the vault secret" below. Servers that share a store but
+  not their providers each set their own `authProvidersVault.namespace` (default `authproviders:`). Otherwise, or with
   `authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory.
 - `origins: ['https://api.example.com', 'https://*.example.com']` on a provider limits where
   `this.fetch(url, { credentials: { provider } })` sends its credential: any other origin, or a loopback, private or
@@ -315,6 +316,61 @@ const nangoSource: CredentialSource = {
   providers on `revokeAll()`, the others are revoked and the failure is thrown, so it can be retried.
 - `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does. Without it only the vault changes.
 - One caller's changes run one after another on an instance, so the source and the vault keep the same credential.
+
+## Rotating the vault secret
+
+Credentials in a shared store are encrypted with a key derived from the vault secret. A key ring lets you change it
+without asking every user to connect again: the first secret encrypts, and every secret decrypts.
+
+- `VAULT_SECRET_PREVIOUS`: a comma-separated list of earlier secrets, read only to decrypt.
+- `VAULT_SECRET_PREVIOUS` needs a current secret: without `VAULT_SECRET` (or `JWT_SECRET`), startup fails rather
+  than encrypt with a random key no restart could read.
+- Or `authProvidersVault.keys: [{ kid, secret }]`, in place of both variables: the first entry is the current secret,
+  which encrypts, and later entries are previous secrets, which only decrypt. `kid` is optional and defaults to a hash
+  of the key. Use it for a secret that contains a comma, or to load secrets from your
+  own configuration.
+- On a store with compare-and-set (memory, Redis, SQLite), a credential read with an earlier secret is encrypted
+  again under the current one, keeping its expiry; a credential that changed after it was read is not overwritten. On
+  other stores, and whenever that write fails, the credential stays under the earlier secret, so a successful read
+  never means it moved.
+- A credential no secret decrypts reads as missing, so its user connects again. The vault logs one warning the first
+  time, naming the likely cause (the secret changed) and the setting that fixes it, and counts the rest
+  (`AuthProvidersVault.undecryptableCount`). Logs never contain a credential, a secret or a stored value.
+- With only `VAULT_SECRET` (or `JWT_SECRET`) set, nothing changes: credentials keep the key id earlier releases wrote,
+  so instances on an earlier 1.15 release read what newer ones write.
+
+Runbook, with every instance on this release or later:
+
+1. Generate the new secret, for example `openssl rand -base64 32`.
+2. Deploy every instance with `VAULT_SECRET=<old>` and `VAULT_SECRET_PREVIOUS=<new>`. Every instance now decrypts
+   with both, and still encrypts with the old one. You can skip this step when every instance restarts at once;
+   otherwise an instance still on the old secret can't read what the others write with the new one, and its users
+   connect again there.
+3. Deploy every instance with `VAULT_SECRET=<new>` and `VAULT_SECRET_PREVIOUS=<old>`. Credentials written under the
+   old secret are still read, and each one read is encrypted again under the new one.
+4. Keep the old secret in `VAULT_SECRET_PREVIOUS` until every credential written under it has expired: at least the
+   longest credential lifetime you use (`defaultCacheTtl`, a provider's `cacheTtl`, or a credential's own
+   `expiresAt`), longer for credentials kept until revoked. A read does not prove a credential moved: one whose
+   re-encryption failed, or that sits on a store without compare-and-set, is still under the old secret.
+5. Remove it. A credential still under it now reads as missing, and the warning above says so.
+
+Moving from `JWT_SECRET` to `VAULT_SECRET`: set `VAULT_SECRET` to the value of `JWT_SECRET`, which derives the same
+key, then rotate as above if you want a new secret.
+
+```typescript
+@FrontMcp({
+  authProvidersVault: {
+    providers: [
+      /* … */
+    ],
+    keys: [
+      { kid: '2026-12', secret: process.env.VAULT_SECRET_2026_12! }, // encrypts
+      { kid: '2026-06', secret: process.env.VAULT_SECRET_2026_06! }, // decrypts only
+    ],
+  },
+})
+export default class Server {}
+```
 
 ## Credential vault
 

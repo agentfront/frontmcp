@@ -21,6 +21,7 @@ export type {
   CredentialCacheEntry,
   VaultStorageKey,
   AuthProvidersVaultOptions,
+  AuthProvidersVaultKey,
   AuthProvidersVaultStorage,
   CredentialEventType,
   CredentialEvent,
