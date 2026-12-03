@@ -813,11 +813,21 @@ export interface FutureOptions {
    * @default false
    */
   reservedClaims?: boolean;
+  /**
+   * The 2.0 hook answers on `tools:call-tool`. A hook's `ctx.respond(value)` before the call has an output (the tool
+   * did not run, or did not return) answers with `value` as the tool's output, as `ctx.state.toolContext.respond()`
+   * does: it is checked against `outputSchema` and sent as `content` and `structuredContent`, and a `CallToolResult`
+   * with a `content` array is sent as it is. Off, the value is sent as a whole result, so a bare output value reaches
+   * the client with an empty `content`, and a warning names the tool once.
+   * @default false
+   */
+  finalizeHookAnswers?: boolean;
 }
 
 const futureOptionsSchema = z.object({
   builtInHost: z.boolean().optional(),
   reservedClaims: z.boolean().optional(),
+  finalizeHookAnswers: z.boolean().optional(),
 });
 
 export const frontMcpBaseSchema = z.object({
