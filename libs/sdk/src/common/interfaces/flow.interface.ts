@@ -63,15 +63,20 @@ export class FlowControl extends Error {
     return isBrandedInstance(this, value);
   }
 
+  /**
+   * @param message The signal's `message`: a fail carries the message of the error passed to `this.fail()`, so a
+   *   `catch` around a call that failed (`this.callTool()`, an `Around` hook's `next()`) reads why.
+   */
   constructor(
     public readonly type: FlowControlType,
     public readonly output: any,
+    message?: string,
   ) {
     // A respond, next or handled signal is not an error: capturing a stack for each one costs every request.
     const stackTraceLimit = Error.stackTraceLimit;
     const skipStack = typeof stackTraceLimit === 'number' && type !== 'fail' && type !== 'abort';
     if (skipStack) setStackTraceLimit(0);
-    super();
+    super(message);
     if (skipStack) setStackTraceLimit(stackTraceLimit);
   }
 
@@ -92,8 +97,8 @@ export class FlowControl extends Error {
     // downstream formatters can extract `PublicMcpError.getPublicMessage()`
     // (or walk the cause/originalError chain). Keeping `output.error` as the
     // message string maintains backwards compatibility with existing
-    // callers that read it directly.
-    const fc = new FlowControl('fail', { error: error.message });
+    // callers that read it directly. The signal's own message is the error's too.
+    const fc = new FlowControl('fail', { error: error.message }, error.message);
     (fc as { originalError?: Error }).originalError = error;
     throw fc;
   }
