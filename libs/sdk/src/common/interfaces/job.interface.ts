@@ -24,6 +24,8 @@ export type JobCtorArgs<In> = ExecutionContextBaseArgs & {
    * JSON-RPC id of the call that runs the job inline. A background run has none.
    */
   progressTarget?: JobProgressTarget;
+  /** Keeps each line `log()` writes on the attempt's run as it is written; a workflow step has none. */
+  onLog?: (line: string) => void;
 };
 
 /** The call a job's `progress()` notifies about: its progress token, and its JSON-RPC request id. */
@@ -48,6 +50,7 @@ export abstract class JobContext<
   private readonly _logs: string[] = [];
   private readonly onProgress?: JobCtorArgs<In>['onProgress'];
   private readonly progressTarget?: JobProgressTarget;
+  private readonly onLog?: (line: string) => void;
 
   /**
    * Aborted when the attempt stops before it finishes, with the reason as `signal.reason`: a
@@ -59,7 +62,7 @@ export abstract class JobContext<
   declare readonly signal?: AbortSignal;
 
   constructor(args: JobCtorArgs<In>) {
-    const { metadata, input, providers, logger, attempt, signal, onProgress, runId, progressTarget } = args;
+    const { metadata, input, providers, logger, attempt, signal, onProgress, runId, progressTarget, onLog } = args;
     super({
       providers,
       logger: logger.child(`job:${metadata.id ?? metadata.name}`),
@@ -74,6 +77,7 @@ export abstract class JobContext<
     this._attempt = attempt;
     this.onProgress = onProgress;
     this.progressTarget = progressTarget;
+    this.onLog = onLog;
   }
 
   abstract execute(input: In): Promise<Out>;
@@ -104,7 +108,9 @@ export abstract class JobContext<
 
   /** Log a message within the job execution. A functional job calls it as `ctx.log()`. */
   log(message: string): void {
-    this._logs.push(`[${new Date().toISOString()}] ${message}`);
+    const line = `[${new Date().toISOString()}] ${message}`;
+    this._logs.push(line);
+    this.onLog?.(line);
     this.logger.info(message);
   }
 
@@ -164,6 +170,7 @@ export abstract class JobContext<
   /** @internal Keep the log lines the job wrote where `execute()` ran, a worker thread. */
   keepLogs(lines: readonly string[]): void {
     this._logs.push(...lines);
+    for (const line of lines) this.onLog?.(line);
   }
 
   /** A job (or a workflow step running it) calls tools on the `'job'` surface. */

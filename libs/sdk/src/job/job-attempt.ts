@@ -42,6 +42,8 @@ export interface JobRunRecorder {
   recordAttempt(outcome: JobAttemptOutcome): Promise<void>;
   /** Keep the progress the job reported on the run record, and notify about it. */
   recordProgress?(progress: JobRunProgress): Promise<void>;
+  /** Keep a line the job logged on the run record while the run goes on. */
+  recordLog?(line: string): void;
 }
 
 /** The workflow step an attempt runs for. */

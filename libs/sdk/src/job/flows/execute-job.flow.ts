@@ -242,6 +242,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
       // `this.runId` is the stored run's id: the job's run, or a step's workflow run
       runId: ctx.run?.runId ?? ctx.workflow?.runId,
       progressTarget: ctx.progressTarget,
+      onLog: logsUntilAborted(ctx.run, attemptAbort.signal),
     });
     // `authorities.pipes` may be async: run them before any hook or execute() reads `this.auth`.
     await jobContext.loadAuthContext();
@@ -379,6 +380,15 @@ function abortControllerFollowing(...signals: Array<AbortSignal | undefined>): A
     signal?.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
   }
   return controller;
+}
+
+/** What the attempt's `this.log()` keeps on its run while it runs, until it is aborted; a workflow step keeps none. */
+function logsUntilAborted(run: JobRunRecorder | undefined, signal: AbortSignal): ((line: string) => void) | undefined {
+  const record = run?.recordLog?.bind(run);
+  if (!record) return undefined;
+  return (line) => {
+    if (!signal.aborted) record(line);
+  };
 }
 
 /** What the attempt's `this.progress()` keeps on its run, until the attempt is aborted; a workflow step keeps none. */

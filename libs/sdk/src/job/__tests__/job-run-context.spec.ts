@@ -7,6 +7,8 @@
  *   stream for a 2026-07-28 client, to the session otherwise. It used to send to the session only, with the job's
  *   name as the token, so a 2026-07-28 client got nothing. A background run's progress is kept on the run, which
  *   `get_job_status` now serves too.
+ * - The run keeps every line the job logs: while it runs, when it fails, and from every attempt of a retried run.
+ *   Only a completed attempt's lines used to be kept, and a retried run kept only its last attempt's.
  */
 import 'reflect-metadata';
 
@@ -38,10 +40,43 @@ class HalfwayJob extends JobContext {
   }
 }
 
+@Job({ name: 'fails', inputSchema: {}, outputSchema: {} })
+class FailsJob extends JobContext {
+  async execute(): Promise<Record<string, never>> {
+    this.log('about to fail');
+    throw new Error('broken');
+  }
+}
+
+@Job({ name: 'flaky', inputSchema: {}, outputSchema: { attempt: z.number() }, retry: { maxAttempts: 2, backoffMs: 0 } })
+class FlakyJob extends JobContext {
+  async execute() {
+    this.log(`attempt ${this.attempt}`);
+    if (this.attempt === 1) throw new Error('first attempt fails');
+    return { attempt: this.attempt };
+  }
+}
+
+let releaseSlow: () => void = () => undefined;
+
+@Job({ name: 'slow', inputSchema: {}, outputSchema: {} })
+class SlowJob extends JobContext {
+  async execute() {
+    this.log('started');
+    await new Promise<void>((resolve) => (releaseSlow = resolve));
+    return {};
+  }
+}
+
 @Workflow({ name: 'whoami-flow', steps: [{ id: 'ask', jobName: 'whoami' }] })
 class WhoAmIWorkflow {}
 
-@App({ id: 'runs', name: 'Runs', jobs: [WhoAmIJob, HalfwayJob], workflows: [WhoAmIWorkflow] })
+@App({
+  id: 'runs',
+  name: 'Runs',
+  jobs: [WhoAmIJob, HalfwayJob, FailsJob, FlakyJob, SlowJob],
+  workflows: [WhoAmIWorkflow],
+})
 class RunsApp {}
 
 describe('a job run, as its job sees it', () => {
@@ -95,6 +130,49 @@ describe('a job run, as its job sees it', () => {
       };
 
       expect(result.stepResults['ask']?.outputs.runId).toBe(runId);
+    });
+  });
+
+  describe('the run logs', () => {
+    const lines = (logs: unknown) => (logs as string[]).map((line) => line.replace(/^\[[^\]]+\] /, ''));
+
+    async function status(runId: string) {
+      const response = await server.callTool('get_job_status', { runId });
+      return response.structuredContent as { state: string; logs: string[] };
+    }
+
+    it('keeps the lines of a run that failed', async () => {
+      const started = await server.callTool('execute_job', { name: 'fails', background: true });
+      const { runId } = started.structuredContent as { runId: string };
+      await waitForRun(runId);
+
+      expect(lines((await status(runId)).logs)).toEqual(['about to fail']);
+    });
+
+    it('keeps the lines of every attempt of a retried run, and answers them inline', async () => {
+      const response = await server.callTool('execute_job', { name: 'flaky' });
+      const { runId, logs } = response.structuredContent as { runId: string; logs: string[] };
+
+      expect(lines(logs)).toEqual(['attempt 1', 'attempt 2']);
+      expect(lines((await status(runId)).logs)).toEqual(['attempt 1', 'attempt 2']);
+    });
+
+    it('shows the lines of a run while it runs', async () => {
+      const started = await server.callTool('execute_job', { name: 'slow', background: true });
+      const { runId } = started.structuredContent as { runId: string };
+      try {
+        let seen: string[] = [];
+        for (let i = 0; i < 100 && seen.length === 0; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          seen = lines((await status(runId)).logs);
+        }
+        expect(seen).toEqual(['started']);
+        expect((await status(runId)).state).toBe('running');
+      } finally {
+        releaseSlow();
+      }
+      await waitForRun(runId);
+      expect(lines((await status(runId)).logs)).toEqual(['started']);
     });
   });
 

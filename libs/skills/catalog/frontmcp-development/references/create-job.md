@@ -118,7 +118,7 @@ class GenerateReportJob extends JobContext {
 
 - `execute(input: In): Promise<Out>` -- the main method you implement. Receives validated input, must return a value matching `outputSchema`: a result that doesn't fails the run with `INVALID_OUTPUT` (not retried, since `execute()` already ran and a retry would repeat its side effects), and fields the schema doesn't declare are stripped.
 - `this.progress(pct: number, total?: number, msg?: string)` -- report progress. `pct` is the current value, `total` is the maximum (default 100), `msg` is an optional status message. It is kept on the run record (`progress` in `get_job_status` and on `job://runs/{runId}`, whose subscribers are told), and for a run `execute_job` runs inline it is sent to the caller as a `notifications/progress` under the progress token the call sent (`_meta.progressToken`); a call without one, and a background run, get no notification.
-- `this.log(message: string)` -- append a log entry to the job's log. Persisted with the job state and retrievable after completion.
+- `this.log(message: string)` -- append a log entry to the job's log. Kept on the run (`logs` in `get_job_status` and `job://runs/{runId}`) while the job runs (written every 500 ms at most), when it fails, and across the attempts of a retried run.
 - `this.respond(value: Out)` -- end the run with `value` as the job's result (checked against `outputSchema` like a returned one). Alternatively, return the value from `execute()`.
 - `this.getLogs(): string[]` -- retrieve all log entries recorded so far.
 - `this.get(token)` -- resolve a dependency from DI (throws if not found).

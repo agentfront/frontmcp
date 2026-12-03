@@ -102,6 +102,7 @@ export class JobInstance<
       onProgress?: JobCtorArgs<In>['onProgress'];
       runId?: string;
       progressTarget?: JobCtorArgs<In>['progressTarget'];
+      onLog?: JobCtorArgs<In>['onLog'];
     },
   ): JobContext<InSchema, OutSchema, In, Out> {
     const metadata = this.metadata;
@@ -123,6 +124,7 @@ export class JobInstance<
       onProgress: extra.onProgress,
       ...(extra.runId !== undefined && { runId: extra.runId }),
       ...(extra.progressTarget && { progressTarget: extra.progressTarget }),
+      ...(extra.onLog && { onLog: extra.onLog }),
     };
 
     switch (this.record.kind) {

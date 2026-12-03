@@ -87,6 +87,8 @@ export abstract class JobEntry<
       runId?: string;
       /** The call `progress()` notifies before protocol 2026-07-28: an inline run's caller. */
       progressTarget?: JobCtorArgs<In>['progressTarget'];
+      /** Keeps each line the job logs on its run as it is written. */
+      onLog?: JobCtorArgs<In>['onLog'];
     },
   ): JobContext<InSchema, OutSchema, In, Out>;
 
