@@ -6,10 +6,29 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { parsePullRequestList, planStack, renderIssue, renderPullRequest, stackMode } from './cherry-pick-stack.mjs';
+import {
+  localCommand,
+  localPreflight,
+  localSteps,
+  parsePullRequestList,
+  planStack,
+  renderCreatedComment,
+  renderIssue,
+  renderLocalConflict,
+  renderPullRequest,
+  renderSingleCreatedComment,
+  renderSinglePullRequest,
+  renderWorkflowFilesHandoff,
+  singleBranch,
+  singleStackNote,
+  stackBranch,
+  stackMode,
+  workflowFiles,
+} from './cherry-pick-stack.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const scriptPath = path.join(__dirname, 'cherry-pick-stack.mjs');
+const workflowPath = path.join(__dirname, '..', '.github', 'workflows', 'cherry-pick-prompt.yml');
 
 function entry(number, state = 'merged') {
   return {
@@ -86,6 +105,12 @@ describe('planStack', () => {
       [1072, 1074],
     );
     assert.deepEqual(plan.open, [1075]);
+  });
+
+  test("names the stack's top PR, past a top PR closed without merging, whatever PRs are kept", () => {
+    assert.equal(planStack(stackOf([entry(1072), entry(1073), entry(1074)]), [1072]).top, 1074);
+    assert.equal(planStack(stackOf([entry(1072), entry(1073), entry(1074, 'closed')])).top, 1073);
+    assert.equal(planStack(stackOf([entry(1072, 'closed')])).top, null);
   });
 
   test('refuses a PR that is not in the stack, and a stack that is not on a release branch', () => {
@@ -288,6 +313,25 @@ describe('render', () => {
     );
     assert.match(body, /`stack: 1084`/);
   });
+
+  test('an issue for picks that change workflow files starts from the target branch, as nothing was pushed', () => {
+    const result = {
+      ...base,
+      picked: picked.slice(0, 1),
+      alreadyApplied: [],
+      conflict: picked[1],
+      remaining: picked.slice(1),
+    };
+    const { body } = renderIssue(result, 'main', 'cherry-pick/stack-1084-main', { pushed: false });
+
+    assert.match(body, /\*\*Picked so far:\*\* #1072, not pushed: the picks change workflow files/);
+    assert.match(body, /git checkout -b cherry-pick\/stack-1084-main origin\/main\n/);
+    assert.match(
+      body,
+      /# Cherry-pick the PRs in order[^\n]*\ngit cherry-pick sha1072 {2}# #1072\ngit cherry-pick sha1073 {2}# #1073\n/,
+    );
+    assert.match(body, /then run `node scripts\/cherry-pick-stack\.mjs local 1084`/);
+  });
 });
 
 test('the command line refuses an unknown command and a bad number', () => {
@@ -295,4 +339,309 @@ test('the command line refuses an unknown command and a bad number', () => {
   const badNumber = spawnSync(process.execPath, [scriptPath, 'mode', 'abc'], { encoding: 'utf8' });
   assert.equal(badNumber.status, 1);
   assert.match(badNumber.stderr, /Expected a stack or pull request number/);
+});
+
+describe('workflow files', () => {
+  test('keeps the paths under .github/workflows/, sorted and without repeats', () => {
+    const paths = [
+      '.github/workflows/publish-release.yml',
+      'libs/sdk/src/index.ts',
+      '.github/actions/setup-node-yarn/action.yml',
+      'docs/.github/workflows/example.yml',
+      '.github/workflows/cloudflare-deploy-gate.yml',
+      '.github/workflows/publish-release.yml',
+      '',
+    ];
+    assert.deepEqual(workflowFiles(paths), [
+      '.github/workflows/cloudflare-deploy-gate.yml',
+      '.github/workflows/publish-release.yml',
+    ]);
+    assert.deepEqual(workflowFiles(['yarn.lock', 'package.json']), []);
+  });
+
+  describe('the workflow-files command', () => {
+    let repo;
+
+    function git(...args) {
+      const res = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+      assert.equal(res.status, 0, res.stderr);
+      return res.stdout.trim();
+    }
+
+    function changed(baseRef) {
+      const res = spawnSync(process.execPath, [scriptPath, 'workflow-files', baseRef], { cwd: repo, encoding: 'utf8' });
+      assert.equal(res.status, 0, res.stderr);
+      return res.stdout;
+    }
+
+    before(async () => {
+      repo = await fs.mkdtemp(path.join(os.tmpdir(), 'cherry-pick-workflow-files-'));
+      git('init', '-q', '-b', 'main');
+      git('config', 'user.email', 'test@example.com');
+      git('config', 'user.name', 'Test');
+      await fs.mkdir(path.join(repo, '.github', 'workflows'), { recursive: true });
+      await fs.writeFile(path.join(repo, '.github', 'workflows', 'old.yml'), 'name: old\non: push\n');
+      await fs.writeFile(path.join(repo, 'code.txt'), 'code\n');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'chore: start');
+    });
+
+    after(async () => {
+      await fs.rm(repo, { recursive: true, force: true });
+    });
+
+    test('prints nothing when the branch changes no workflow file', async () => {
+      git('checkout', '-q', '-B', 'code-only', 'main');
+      await fs.writeFile(path.join(repo, 'code.txt'), 'changed\n');
+      git('commit', '-q', '-am', 'fix: code');
+      assert.equal(changed('main'), '');
+    });
+
+    test('lists the workflow files the branch changes, a rename under both names', async () => {
+      git('checkout', '-q', '-B', 'workflows', 'main');
+      git('mv', '.github/workflows/old.yml', '.github/workflows/renamed.yml');
+      await fs.writeFile(path.join(repo, '.github', 'workflows', 'added.yml'), 'name: added\non: push\n');
+      await fs.writeFile(path.join(repo, 'code.txt'), 'changed\n');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'ci: workflows');
+      assert.equal(
+        changed('main'),
+        '.github/workflows/added.yml\n.github/workflows/old.yml\n.github/workflows/renamed.yml\n',
+      );
+    });
+  });
+
+  test('the command for a maintainer names the stack, its kept PRs, or the single PR', () => {
+    assert.equal(localCommand('stack', 1668), 'node scripts/cherry-pick-stack.mjs local 1668');
+    assert.equal(
+      localCommand('stack', 1668, [1651, 1679]),
+      'node scripts/cherry-pick-stack.mjs local 1668 --pull-requests 1651,1679',
+    );
+    assert.equal(localCommand('pull-request', 1667), 'node scripts/cherry-pick-stack.mjs local-pr 1667');
+  });
+
+  test("the stack's hand-off names the files, why the run stopped, and the one command", () => {
+    const body = renderWorkflowFilesHandoff({
+      kind: 'stack',
+      number: 1668,
+      base: 'main',
+      branch: stackBranch(1668, 'main'),
+      files: ['.github/workflows/cloudflare-deploy-gate.yml', '.github/workflows/publish-release.yml'],
+    });
+    assert.equal(
+      body,
+      [
+        '## Cherry-pick needs a maintainer',
+        '',
+        'The cherry-pick of stack #1668 onto `main` changes workflow files:',
+        '',
+        '- `.github/workflows/cloudflare-deploy-gate.yml`',
+        '- `.github/workflows/publish-release.yml`',
+        '',
+        "GitHub Actions' own token can't push changes to workflow files, so this run did not push `cherry-pick/stack-1668-main` or open its PR.",
+        '',
+        'To finish it, a maintainer runs this from a clean checkout of the repository, signed in to git and `gh`:',
+        '',
+        '```bash',
+        'node scripts/cherry-pick-stack.mjs local 1668',
+        '```',
+        '',
+        "It makes the same branch from `main`, cherry-picks the same commits, re-pins the internal versions, pushes the branch, opens the cherry-pick PR and comments on the stack's top PR, as this workflow would have.",
+      ].join('\n'),
+    );
+  });
+
+  test("a single PR's hand-off gives local-pr, and a run for some of a stack keeps those PRs", () => {
+    const single = renderWorkflowFilesHandoff({
+      kind: 'pull-request',
+      number: 1667,
+      base: 'main',
+      branch: 'fix/esm-once-cherry-pick-main',
+      files: ['.github/workflows/push.yml'],
+    });
+    assert.match(
+      single,
+      /The cherry-pick of #1667 onto `main` changes workflow files:\n\n- `\.github\/workflows\/push\.yml`\n/,
+    );
+    assert.match(single, /```bash\nnode scripts\/cherry-pick-stack\.mjs local-pr 1667\n```/);
+    assert.match(single, /comments on #1667, as this workflow would have\.$/);
+
+    const some = renderWorkflowFilesHandoff({
+      kind: 'stack',
+      number: 1668,
+      base: 'main',
+      branch: 'cherry-pick/stack-1668-main',
+      files: ['.github/workflows/push.yml'],
+      selected: [1651],
+    });
+    assert.match(some, /\nnode scripts\/cherry-pick-stack\.mjs local 1668 --pull-requests 1651\n/);
+    assert.match(some, /opens the cherry-pick PR, as this workflow would have\.$/);
+  });
+
+  test('the render workflow-files command reads the files the check step wrote', async () => {
+    const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'cherry-pick-handoff-'));
+    try {
+      const files = path.join(scratch, 'workflow-files.txt');
+      await fs.writeFile(files, '.github/workflows/publish-release.yml\n');
+      const args = ['render', 'workflow-files', 'stack', '1668', 'main', 'cherry-pick/stack-1668-main', files];
+      const res = spawnSync(process.execPath, [scriptPath, ...args, '--pull-requests', ''], { encoding: 'utf8' });
+      assert.equal(res.status, 0, res.stderr);
+      assert.match(res.stdout, /^## Cherry-pick needs a maintainer\n/);
+      assert.match(res.stdout, /\n- `\.github\/workflows\/publish-release\.yml`\n/);
+      assert.match(res.stdout, /\nnode scripts\/cherry-pick-stack\.mjs local 1668\n/);
+    } finally {
+      await fs.rm(scratch, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('local runs', () => {
+  test('refuse a dirty tree, then a branch origin already has, then a local branch of that name', () => {
+    const branch = 'cherry-pick/stack-1668-main';
+    assert.match(
+      localPreflight({ dirty: ' M package.json', branch }),
+      /working tree has changes[\s\S]* M package\.json/,
+    );
+    const remote = localPreflight({ branch, remoteBranchExists: true, localBranchExists: true });
+    assert.match(remote, /^origin already has the branch cherry-pick\/stack-1668-main\./);
+    assert.match(remote, /git push origin --delete cherry-pick\/stack-1668-main/);
+    assert.match(localPreflight({ branch, localBranchExists: true }), /git branch -D cherry-pick\/stack-1668-main/);
+    assert.equal(localPreflight({ branch }), null);
+  });
+
+  test('take the steps the workflow takes, on the same branch, and never force-push', () => {
+    const steps = localSteps('stack', { number: 1668, defaultBranch: 'main' });
+    assert.equal(stackBranch(1668, 'main'), 'cherry-pick/stack-1668-main');
+    assert.deepEqual(steps.slice(1, 3), [
+      'git fetch origin',
+      'node scripts/cherry-pick-stack.mjs plan 1668 --pull-requests "" --wait 0',
+    ]);
+    assert.ok(steps.includes('git checkout -b cherry-pick/stack-1668-main origin/main'));
+    assert.ok(steps.includes('git push origin cherry-pick/stack-1668-main'));
+    assert.ok(steps.some((step) => step.startsWith('node scripts/normalize-internal-versions.mjs && yarn install')));
+    assert.ok(steps.some((step) => step.endsWith('--label cherry-pick --label auto-cherry-pick')));
+    assert.ok(steps.some((step) => step.startsWith("gh pr comment <the stack's top PR>")));
+    assert.ok(!steps.join('\n').includes('--force'));
+    const some = localSteps('stack', { number: 1668, defaultBranch: 'main', selected: [1651] });
+    assert.ok(!some.some((step) => step.startsWith('gh pr comment')));
+    assert.ok(!localSteps('pull-request', { number: 1667, defaultBranch: 'main' }).join('\n').includes('--force'));
+  });
+
+  test('--dry-run prints the steps and runs none of them', () => {
+    const res = spawnSync(process.execPath, [scriptPath, 'local', '1668', '--dry-run'], {
+      cwd: os.tmpdir(),
+      encoding: 'utf8',
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /\ngit push origin cherry-pick\/stack-1668-main\n/);
+    const single = spawnSync(process.execPath, [scriptPath, 'local-pr', '1667', '--dry-run'], {
+      cwd: os.tmpdir(),
+      encoding: 'utf8',
+    });
+    assert.equal(single.status, 0, single.stderr);
+    assert.match(single.stdout, /gh pr comment 1667 /);
+  });
+
+  test('stop at a conflict with the commands that finish by hand', () => {
+    const pullRequests = [11, 13, 14].map((number) => ({
+      ...planStack(stackOf([entry(number)])).pullRequests[0],
+      commits: [`sha${number}`],
+    }));
+    const result = {
+      stack: 1084,
+      releaseBranch: 'release/1.11.x',
+      pullRequests,
+      open: [],
+      closed: [],
+      picked: pullRequests.slice(0, 1),
+      alreadyApplied: [],
+      conflict: pullRequests[1],
+      remaining: pullRequests.slice(1),
+    };
+    const branch = 'cherry-pick/stack-1084-main';
+    const title = renderPullRequest(result, 'main').title;
+    const text = renderLocalConflict({
+      kind: 'stack',
+      number: 1084,
+      branch,
+      base: 'main',
+      defaultBranch: 'main',
+      result,
+      title,
+    });
+    assert.match(text, /^#13 fix\(sdk\): change 13 conflicts with `main`\. Nothing was pushed\.\n/);
+    assert.match(text, /Picked so far, on the local branch cherry-pick\/stack-1084-main: #11\n/);
+    assert.match(text, / {2}git cherry-pick sha13 {2}# #13\n {2}git cherry-pick sha14 {2}# #14\n/);
+    assert.match(text, /git commit -m "Cherry-pick: re-pin internal versions to the main line"/);
+    assert.match(
+      text,
+      /gh pr create --base main --head cherry-pick\/stack-1084-main --title "Cherry-pick: stack #1084 \(#11–#14\)" --label cherry-pick --label auto-cherry-pick/,
+    );
+    assert.match(text, /run `node scripts\/cherry-pick-stack\.mjs local 1084` again\.$/);
+
+    const single = renderLocalConflict({
+      kind: 'pull-request',
+      number: 13,
+      branch: 'fix/x-cherry-pick-main',
+      base: 'main',
+      defaultBranch: 'main',
+      result: { ...result, picked: [], remaining: [pullRequests[1]] },
+      title: 'Cherry-pick: fix(sdk): change 13',
+    });
+    assert.ok(!single.includes('Picked so far'));
+    assert.match(single, /git commit --amend --no-edit/);
+  });
+});
+
+describe("the single-PR job's names and texts", () => {
+  test('names the branch after the head branch, as the workflow does', () => {
+    assert.equal(singleBranch('fix/esm-once'), 'fix/esm-once-cherry-pick-main');
+    assert.equal(singleBranch('feat/a b+c'), 'feat/a-b-c-cherry-pick-main');
+    assert.equal(singleBranch('x'.repeat(120)), 'x'.repeat(100));
+  });
+
+  test("match the workflow's own PR body and comment", async () => {
+    const workflow = (await fs.readFile(workflowPath, 'utf8'))
+      .split('\n')
+      .map((line) => line.trim())
+      .join('\n');
+    const escaped = (text) => text.replaceAll('`', '\\`');
+    const { title, body } = renderSinglePullRequest({
+      number: '$ORIGINAL_PR',
+      title: '$PR_TITLE',
+      author: '$PR_AUTHOR',
+      releaseBranch: '$RELEASE_BRANCH',
+      defaultBranch: '$DEFAULT_BRANCH',
+      stackNote: '$STACK_NOTE',
+    });
+    assert.equal(title, 'Cherry-pick: $PR_TITLE');
+    assert.ok(
+      workflow.includes(escaped(body)),
+      'the PR body of the cherry-pick job changed: update renderSinglePullRequest',
+    );
+    assert.ok(
+      workflow.includes(escaped(renderSingleCreatedComment('$DEFAULT_BRANCH'))),
+      'the success comment of the cherry-pick job changed: update renderSingleCreatedComment',
+    );
+    assert.ok(
+      workflow.includes(escaped(singleStackNote('$CHERRY_BASE', '$DEFAULT_BRANCH', '$ORIGINAL_PR'))),
+      'the stack note of the cherry-pick job changed: update singleStackNote',
+    );
+    assert.equal(singleStackNote('main', 'main', 1667), '');
+  });
+
+  test("the stack's success comment links the cherry-pick PR", () => {
+    assert.equal(
+      renderCreatedComment(1668, 'main', 'https://github.com/agentfront/frontmcp/pull/1682'),
+      [
+        '## Cherry-pick Created',
+        '',
+        'One cherry-pick PR to `main` carries the merged PRs of stack #1668: https://github.com/agentfront/frontmcp/pull/1682',
+        '',
+        '**Please review and merge if these changes should also be in `main`.**',
+        '',
+        'If the cherry-pick is not needed, close the PR.',
+      ].join('\n'),
+    );
+  });
 });

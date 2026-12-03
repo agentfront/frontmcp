@@ -26,6 +26,8 @@
     "coverage:all": "yarn test:unit:coverage && yarn test:e2e:coverage && yarn coverage:merge",
     "coverage:check": "npx nyc check-coverage --temp-dir=coverage/merged",
     "fix:imports": "node scripts/fix-unused-imports.mjs",
+    "cherry-pick:stack": "node scripts/cherry-pick-stack.mjs local",
+    "cherry-pick:pr": "node scripts/cherry-pick-stack.mjs local-pr",
     "generate:types": "npx tsx scripts/generate-schema-types.mjs",
     "build:ui": "nx run-many -t build --projects='@frontmcp/ui'",
     "publish:ui": "nx run-many -t publish --projects='@frontmcp/ui'"
