@@ -911,6 +911,15 @@ export interface PublicAuthOptionsInterface {
    * @default HS256 with `JWT_SECRET`
    */
   signKey?: JWK | Uint8Array;
+  /**
+   * What a request whose bearer is a JWT this server does not verify (signed by another issuer, expired, or
+   * for another resource) gets. `'reject'` answers 401, as earlier releases did, and logs a warning the first
+   * time. `'anonymous'` serves it as an anonymous caller, exactly as a request without a token, or with a bearer
+   * that is not a JWT, is served: it never gets more than an anonymous caller. A JWT this server verifies is
+   * honored either way. 2.0 makes `'anonymous'` the default.
+   * @default 'reject'
+   */
+  foreignTokens?: 'reject' | 'anonymous';
 }
 
 /**

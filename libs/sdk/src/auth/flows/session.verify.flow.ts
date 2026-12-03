@@ -17,6 +17,7 @@ import {
   userClaimSchema,
   type FlowPlan,
   type FlowRunOptions,
+  type PublicAuthOptions,
   type StaticAuthOptions,
   type TransparentAuthOptions,
 } from '../../common';
@@ -177,6 +178,19 @@ function buildStaticChallenge(options: StaticAuthOptions, description?: string):
     parts.push('error="invalid_token"', `error_description="${quoteHeaderParam(description)}"`);
   }
   return parts.join(', ');
+}
+
+let foreignTokenRefusalNoted = false;
+
+/** Say once per process that public mode refused a JWT it does not verify, and how to serve it anonymously. */
+function noteForeignTokenRefused(logger: { warn(message: string): void }): void {
+  if (foreignTokenRefusalNoted) return;
+  foreignTokenRefusalNoted = true;
+  logger.warn(
+    'A public-mode request carried a JWT this server does not verify and was answered 401. Set ' +
+      "auth.foreignTokens to 'anonymous' to serve such a request as an anonymous caller, as one without a " +
+      "token is; 2.0 makes 'anonymous' the default.",
+  );
 }
 
 /** Public mode's `sessionTtl` when the options were not parsed with its default. */
@@ -533,8 +547,11 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     }
 
     this.logger.verbose('handlePublicMode: allowing anonymous access (public mode)');
+    this.servePublicAnonymously(authOptions);
+  }
 
-    // Use shared helper for anonymous session creation
+  /** Serve the request as public mode's anonymous caller, as a request without a token is served. */
+  private servePublicAnonymously(authOptions: PublicAuthOptions): void {
     this.createAnonymousSession({
       authMode: 'public',
       issuer: 'public',
@@ -747,6 +764,16 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       }
 
       return;
+    }
+    if (isPublicMode(authOptions)) {
+      // A JWT this public server does not verify is not its own: with `foreignTokens: 'anonymous'` it is
+      // ignored like a bearer that is not a JWT, and the request gets exactly what one without a token gets.
+      if (authOptions.foreignTokens === 'anonymous') {
+        this.logger.verbose('verifyIfJwt: serving a JWT this server does not verify as an anonymous caller');
+        this.servePublicAnonymously(authOptions);
+        return;
+      }
+      noteForeignTokenRefused(this.logger);
     }
     this.logger.warn('verifyIfJwt: JWT verification failed', { error: result.error });
     this.respond({
