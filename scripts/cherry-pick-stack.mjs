@@ -292,7 +292,7 @@ export function renderIssue(result, defaultBranch, branch, { pushed = true } = {
     '',
     '# Push and create PR',
     `git push origin ${branch}`,
-    `gh pr create --base ${defaultBranch} --title "${pullRequestTitle(result)}"`,
+    `gh pr create --base ${defaultBranch} --title ${shellQuote(pullRequestTitle(result))}`,
     '```',
     '',
     pushed
@@ -378,6 +378,11 @@ export function renderSingleCreatedComment(defaultBranch) {
 // Workflow files: GitHub Actions' own token can't create or update files under .github/workflows/, and no
 // `permissions:` key grants that. A cherry-pick that changes them is handed to a maintainer instead.
 
+/** `text` as one single-quoted shell word, so a PR title can't run anything when a maintainer pastes a command. */
+export function shellQuote(text) {
+  return `'${String(text).replaceAll("'", "'\\''")}'`;
+}
+
 /** The paths under .github/workflows/, sorted and without repeats. */
 export function workflowFiles(paths) {
   const found = paths.map((file) => file.trim()).filter((file) => file.startsWith(WORKFLOWS_DIR));
@@ -387,7 +392,7 @@ export function workflowFiles(paths) {
 /** The workflow files HEAD changes compared with `baseRef`, renames listed under both names. */
 function changedWorkflowFiles(baseRef) {
   return workflowFiles(
-    run('git', ['diff', '--name-only', '--no-renames', `${baseRef}...HEAD`, '--', WORKFLOWS_DIR]).split('\n'),
+    run('git', ['diff', '-z', '--name-only', '--no-renames', `${baseRef}...HEAD`, '--', WORKFLOWS_DIR]).split('\0'),
   );
 }
 
@@ -455,7 +460,7 @@ export function renderLocalConflict({ kind, number, branch, base, defaultBranch,
   const picked = result.picked.map((pullRequest) => `#${pullRequest.number}`).join(', ');
   const repin =
     kind === 'stack'
-      ? `git add -A && (git diff --cached --quiet || git commit -m "${repinMessage(defaultBranch, result.releaseBranch)[0]}")`
+      ? `git add -A && (git diff --cached --quiet || git commit -m ${shellQuote(repinMessage(defaultBranch, result.releaseBranch)[0])})`
       : 'git add -A && (git diff --cached --quiet || git commit --amend --no-edit)';
   return [
     `#${conflict.number} ${conflict.title} conflicts with \`${base}\`. Nothing was pushed.`,
@@ -475,7 +480,7 @@ export function renderLocalConflict({ kind, number, branch, base, defaultBranch,
     `  ${repin}`,
     '',
     `  git push origin ${branch}`,
-    `  gh pr create --base ${base} --head ${branch} --title "${title}" ${LABELS.map((label) => `--label ${label}`).join(' ')}`,
+    `  gh pr create --base ${base} --head ${branch} --title ${shellQuote(title)} ${LABELS.map((label) => `--label ${label}`).join(' ')}`,
     '',
     `Or fix the conflict on \`${base}\`, delete this branch (git checkout - && git branch -D ${branch}), and run \`${localCommand(kind, number, selected)}\` again.`,
   ].join('\n');

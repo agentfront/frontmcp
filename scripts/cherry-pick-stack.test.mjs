@@ -19,6 +19,7 @@ import {
   renderSingleCreatedComment,
   renderSinglePullRequest,
   renderWorkflowFilesHandoff,
+  shellQuote,
   singleBranch,
   singleStackNote,
   stackBranch,
@@ -409,6 +410,14 @@ describe('workflow files', () => {
         '.github/workflows/added.yml\n.github/workflows/old.yml\n.github/workflows/renamed.yml\n',
       );
     });
+
+    test('lists a workflow file whose name git would quote', async () => {
+      git('checkout', '-q', '-B', 'quoted', 'main');
+      await fs.writeFile(path.join(repo, '.github', 'workflows', 'déploy "x".yml'), 'name: d\non: push\n');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'ci: quoted name');
+      assert.equal(changed('main'), '.github/workflows/déploy "x".yml\n');
+    });
   });
 
   test('the command for a maintainer names the stack, its kept PRs, or the single PR', () => {
@@ -572,10 +581,10 @@ describe('local runs', () => {
     assert.match(text, /^#13 fix\(sdk\): change 13 conflicts with `main`\. Nothing was pushed\.\n/);
     assert.match(text, /Picked so far, on the local branch cherry-pick\/stack-1084-main: #11\n/);
     assert.match(text, / {2}git cherry-pick sha13 {2}# #13\n {2}git cherry-pick sha14 {2}# #14\n/);
-    assert.match(text, /git commit -m "Cherry-pick: re-pin internal versions to the main line"/);
+    assert.match(text, /git commit -m 'Cherry-pick: re-pin internal versions to the main line'/);
     assert.match(
       text,
-      /gh pr create --base main --head cherry-pick\/stack-1084-main --title "Cherry-pick: stack #1084 \(#11–#14\)" --label cherry-pick --label auto-cherry-pick/,
+      /gh pr create --base main --head cherry-pick\/stack-1084-main --title 'Cherry-pick: stack #1084 \(#11–#14\)' --label cherry-pick --label auto-cherry-pick/,
     );
     assert.match(text, /run `node scripts\/cherry-pick-stack\.mjs local 1084` again\.$/);
 
@@ -589,8 +598,26 @@ describe('local runs', () => {
       title: 'Cherry-pick: fix(sdk): change 13',
     });
     assert.ok(!single.includes('Picked so far'));
+
+    const hostile = renderLocalConflict({
+      kind: 'pull-request',
+      number: 13,
+      branch: 'fix/x-cherry-pick-main',
+      base: 'main',
+      defaultBranch: 'main',
+      result: { ...result, picked: [], remaining: [pullRequests[1]] },
+      title: "Cherry-pick: fix: $(touch /tmp/title-proof) `id` it's",
+    });
+    assert.ok(hostile.includes(`--title 'Cherry-pick: fix: $(touch /tmp/title-proof) \`id\` it'\\''s'`));
     assert.match(single, /git commit --amend --no-edit/);
   });
+});
+
+test('shellQuote makes one inert word of any text', () => {
+  for (const text of ['plain', "it's", '$(id) `id` $HOME "q" \\ ;|&', '']) {
+    const res = spawnSync('bash', ['-c', `printf %s ${shellQuote(text)}`], { encoding: 'utf8' });
+    assert.equal(res.stdout, text);
+  }
 });
 
 describe("the single-PR job's names and texts", () => {
