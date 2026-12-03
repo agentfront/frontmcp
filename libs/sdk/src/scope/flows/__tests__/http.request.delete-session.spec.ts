@@ -261,6 +261,7 @@ describe('http:request, a DELETE of a session already ended', () => {
   async function deleteThroughStages(
     notifications: Record<string, (sessionId: string) => unknown>,
     prepare: (transportService: TransportServiceStub) => void = () => undefined,
+    skillSession?: { endSession: (sessionId: string) => Promise<void> },
   ) {
     const stage = Object.create(HttpRequestFlow.prototype) as HttpRequestFlow & Record<string, unknown>;
     const authorization = { token: '', session: { id: 'sess-1', payload: { protocol: 'streamable-http' } } };
@@ -269,7 +270,7 @@ describe('http:request, a DELETE of a session already ended', () => {
     const transportService = transportServiceStub();
     prepare(transportService);
     Object.assign(stage, {
-      scope: { metadata: { transport: { protocol: 'modern' } }, transportService, notifications },
+      scope: { metadata: { transport: { protocol: 'modern' } }, transportService, notifications, skillSession },
       metadata: { outputSchema: httpOutputSchema },
       logger: { verbose: jest.fn(), warn: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn() },
       requestId: 'req-1',
@@ -312,6 +313,32 @@ describe('http:request, a DELETE of a session already ended', () => {
     expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
     expect(second.transportService.destroyTransporter).not.toHaveBeenCalled();
     expect(second.transportService.deleteStoredSession).not.toHaveBeenCalled();
+  });
+
+  it('clears the skill state of an ended session again, since a save in flight can have written it back', async () => {
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+    const notifications = notificationsOf(terminated, ended);
+    const skillSession = { endSession: jest.fn().mockResolvedValue(undefined) };
+
+    await deleteThroughStages(notifications, undefined, skillSession);
+    const second = await deleteThroughStages(notifications, undefined, skillSession);
+
+    expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
+    expect(skillSession.endSession).toHaveBeenCalledWith('sess-1');
+    expect(second.transportService.destroyTransporter).not.toHaveBeenCalled();
+  });
+
+  it('still answers 404 when clearing the skill state again fails', async () => {
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+    const notifications = notificationsOf(terminated, ended);
+    const skillSession = { endSession: jest.fn().mockRejectedValue(new Error('store unavailable')) };
+
+    await deleteThroughStages(notifications);
+    const second = await deleteThroughStages(notifications, undefined, skillSession);
+
+    expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
   });
 
   it('answers 404 after a DELETE that found no transport left to close', async () => {

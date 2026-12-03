@@ -651,6 +651,10 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
           // A DELETE already ended this session: there is none left to end, so this one is answered as an
           // unknown id is. A DELETE that answered a retryable error is not counted, so its retry proceeds.
           this.logger.warn(`[${this.requestId}] DELETE session denied: the session was already ended`);
+          // A skill state save still in flight when the session ended can write it back, so it is cleared again
+          await this.scope.skillSession?.endSession(deleteAuthz.sessionId).catch((error: unknown) => {
+            this.logger.warn(`[${this.requestId}] Failed to forget the skill session again: ${String(error)}`);
+          });
           this.respond(httpRespond.notFound('Session not found'));
           return;
         }
