@@ -70,6 +70,10 @@ const inputSchema = z.object({
     timeoutMs: z.number().int().nonnegative().optional(),
     /** The attempt's admission slot, freed by the caller once the flow ends. */
     admission: z.custom<JobAdmissionSlot>().optional(),
+    /** The call the job's `progress()` notifies before protocol 2026-07-28: an inline run's caller. */
+    progressTarget: z
+      .object({ token: z.union([z.string(), z.number()]), requestId: z.union([z.string(), z.number()]).optional() })
+      .optional(),
   }),
 });
 
@@ -237,6 +241,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
       onProgress: progressUntilAborted(ctx.run, attemptAbort.signal),
       // `this.runId` is the stored run's id: the job's run, or a step's workflow run
       runId: ctx.run?.runId ?? ctx.workflow?.runId,
+      progressTarget: ctx.progressTarget,
     });
     // `authorities.pipes` may be async: run them before any hook or execute() reads `this.auth`.
     await jobContext.loadAuthContext();

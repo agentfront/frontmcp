@@ -62,9 +62,11 @@ describe.each(['class_report', 'function_report'])('the %s job', (jobName) => {
     expect(withoutTimestamps(execution.logs)).toEqual(['running 2 steps']);
   });
 
-  it("sends its progress() calls as progress notifications to the caller's session", async () => {
-    await client.executeJob(jobName, { steps: 2 });
+  it('keeps its progress() calls on the run, and sends no notification under a token the caller never sent', async () => {
+    const execution = await client.executeJob(jobName, { steps: 2 });
 
-    expect(progressNotifications.mock.calls).toEqual([[expect.any(String), jobName, 1, 2, 'first step']]);
+    // The job's name used to go out as the progress token, which the client never sent
+    expect(progressNotifications).not.toHaveBeenCalled();
+    expect(execution.result).toEqual({ sent: true });
   });
 });

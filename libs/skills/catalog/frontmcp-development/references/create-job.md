@@ -117,7 +117,7 @@ class GenerateReportJob extends JobContext {
 ### Methods
 
 - `execute(input: In): Promise<Out>` -- the main method you implement. Receives validated input, must return a value matching `outputSchema`: a result that doesn't fails the run with `INVALID_OUTPUT` (not retried, since `execute()` already ran and a retry would repeat its side effects), and fields the schema doesn't declare are stripped.
-- `this.progress(pct: number, total?: number, msg?: string)` -- report progress. `pct` is the current value, `total` is the maximum (default 100), `msg` is an optional status message. It is kept on the run record (`progress` on `job://runs/{runId}`, whose subscribers are told) and sent to the caller's session as a progress notification.
+- `this.progress(pct: number, total?: number, msg?: string)` -- report progress. `pct` is the current value, `total` is the maximum (default 100), `msg` is an optional status message. It is kept on the run record (`progress` in `get_job_status` and on `job://runs/{runId}`, whose subscribers are told), and for a run `execute_job` runs inline it is sent to the caller as a `notifications/progress` under the progress token the call sent (`_meta.progressToken`); a call without one, and a background run, get no notification.
 - `this.log(message: string)` -- append a log entry to the job's log. Persisted with the job state and retrievable after completion.
 - `this.respond(value: Out)` -- end the run with `value` as the job's result (checked against `outputSchema` like a returned one). Alternatively, return the value from `execute()`.
 - `this.getLogs(): string[]` -- retrieve all log entries recorded so far.
@@ -223,7 +223,7 @@ The backoff is capped at `maxBackoffMs` (60000ms), so no delay exceeds 60 second
 
 ## Progress Tracking
 
-Use `this.progress(pct, total?, msg?)` to report job progress. The last report is kept on the run (`progress: { progress, total, message }`), so `job://runs/{runId}` shows it and its subscribers get `notifications/resources/updated`; it is also sent to the caller's session as a progress notification.
+Use `this.progress(pct, total?, msg?)` to report job progress. The last report is kept on the run (`progress: { progress, total, message }`), so `job://runs/{runId}` shows it and its subscribers get `notifications/resources/updated`; `get_job_status` returns it too. For a run `execute_job` runs inline, it is also sent to the caller as a `notifications/progress` under the call's `_meta.progressToken` (on the call's own stream for a 2026-07-28 client); a call without a progress token, and a background run, whose call has ended, get no notification. `this.runId` is the run's `runId` (a workflow step's is its workflow run's).
 
 ```typescript
 @Job({

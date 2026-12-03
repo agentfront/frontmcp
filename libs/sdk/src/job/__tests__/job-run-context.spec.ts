@@ -3,14 +3,24 @@
  *
  * - `this.runId` is the id of the stored run (`execute_job`'s `runId`); a workflow step's is its workflow run's. It
  *   used to be a fresh id of its own, which matched nothing.
+ * - `this.progress()` notifies the caller of an inline run under the progress token it sent: on the call's own
+ *   stream for a 2026-07-28 client, to the session otherwise. It used to send to the session only, with the job's
+ *   name as the token, so a 2026-07-28 client got nothing. A background run's progress is kept on the run, which
+ *   `get_job_status` now serves too.
  */
 import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 
+import {
+  createTestFetchServer,
+  rpc20260728,
+  type TestFetchServer,
+} from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, Job, JobContext, LogLevel, Workflow } from '../../common';
 import { type DirectMcpServer } from '../../direct/direct.types';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { NotificationService } from '../../notification';
 import { type Scope } from '../../scope/scope.instance';
 import { jobExecutionManagerOf } from '../job-run-access';
 
@@ -21,10 +31,17 @@ class WhoAmIJob extends JobContext {
   }
 }
 
+@Job({ name: 'halfway', inputSchema: {}, outputSchema: { sent: z.boolean() } })
+class HalfwayJob extends JobContext {
+  async execute() {
+    return { sent: await this.progress(1, 2, 'halfway') };
+  }
+}
+
 @Workflow({ name: 'whoami-flow', steps: [{ id: 'ask', jobName: 'whoami' }] })
 class WhoAmIWorkflow {}
 
-@App({ id: 'runs', name: 'Runs', jobs: [WhoAmIJob], workflows: [WhoAmIWorkflow] })
+@App({ id: 'runs', name: 'Runs', jobs: [WhoAmIJob, HalfwayJob], workflows: [WhoAmIWorkflow] })
 class RunsApp {}
 
 describe('a job run, as its job sees it', () => {
@@ -79,5 +96,97 @@ describe('a job run, as its job sees it', () => {
 
       expect(result.stepResults['ask']?.outputs.runId).toBe(runId);
     });
+  });
+
+  describe('this.progress(), before protocol 2026-07-28', () => {
+    let sent: jest.SpyInstance;
+
+    beforeEach(() => {
+      sent = jest.spyOn(NotificationService.prototype, 'sendProgressNotification');
+    });
+
+    afterEach(() => {
+      sent.mockRestore();
+    });
+
+    function halfway() {
+      const job = scope.jobs?.findByName('halfway');
+      if (!job) throw new Error('no halfway job');
+      return job;
+    }
+
+    it("notifies an inline run's caller under its progress token and request id", async () => {
+      const manager = jobExecutionManagerOf(scope);
+      const run = await manager?.executeJob(
+        halfway(),
+        {},
+        {
+          sessionId: 'session-1',
+          authInfo: { sessionId: 'session-1' },
+          progressTarget: { token: 'tok-1', requestId: 7 },
+        },
+      );
+
+      expect(sent.mock.calls).toEqual([['session-1', 'tok-1', 1, 2, 'halfway', 7]]);
+      expect(run).toMatchObject({ state: 'completed' });
+    });
+
+    it('keeps the progress of a background run on the run, where get_job_status reads it', async () => {
+      const started = await server.callTool('execute_job', { name: 'halfway', background: true });
+      const { runId } = started.structuredContent as { runId: string };
+      await waitForRun(runId);
+
+      expect(sent).not.toHaveBeenCalled();
+      const status = await server.callTool('get_job_status', { runId });
+      expect(status.structuredContent).toMatchObject({ progress: { progress: 1, total: 2, message: 'halfway' } });
+    });
+
+    it('sends nothing for a background run started with a progress token, whose call has ended', async () => {
+      const manager = jobExecutionManagerOf(scope);
+      const started = await manager?.executeJob(
+        halfway(),
+        {},
+        {
+          background: true,
+          sessionId: 'session-1',
+          authInfo: { sessionId: 'session-1' },
+          progressTarget: { token: 'tok-2' },
+        },
+      );
+      await waitForRun((started as { runId: string }).runId);
+
+      expect(sent).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('this.progress() with a 2026-07-28 client', () => {
+  let fetchServer: TestFetchServer;
+
+  beforeAll(async () => {
+    fetchServer = await createTestFetchServer({ info: { name: 'job-progress', version: '1.0.0' }, apps: [RunsApp] });
+  });
+
+  it('sends a notifications/progress on the call stream under the token the client sent', async () => {
+    const { message, notifications } = await rpc20260728(
+      fetchServer.handler,
+      'tools/call',
+      { name: 'execute_job', arguments: { name: 'halfway' } },
+      { meta: { progressToken: 'tok-3' } },
+    );
+
+    expect(message.result?.['isError']).not.toBe(true);
+    expect(notifications.filter((n) => n.method === 'notifications/progress').map((n) => n.params)).toEqual([
+      { progressToken: 'tok-3', progress: 1, total: 2, message: 'halfway' },
+    ]);
+  });
+
+  it('sends nothing when the client sent no progress token', async () => {
+    const { notifications } = await rpc20260728(fetchServer.handler, 'tools/call', {
+      name: 'execute_job',
+      arguments: { name: 'halfway' },
+    });
+
+    expect(notifications.filter((n) => n.method === 'notifications/progress')).toEqual([]);
   });
 });

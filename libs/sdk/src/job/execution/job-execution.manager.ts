@@ -3,6 +3,7 @@ import { getHostname, randomUUID, runRequestExclusive } from '@frontmcp/utils';
 import { type ScopeEntry } from '../../common';
 import { type JobEntry } from '../../common/entries/job.entry';
 import { type WorkflowEntry } from '../../common/entries/workflow.entry';
+import { type JobProgressTarget } from '../../common/interfaces/job.interface';
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { type WorkflowExecutionResult } from '../../common/interfaces/workflow.interface';
 import { type JobInterruptReason, type JobPermission, type JobRunner } from '../../common/metadata/job.metadata';
@@ -134,6 +135,12 @@ export interface ExecuteJobOptions {
    * live.
    */
   authoritiesContextBuilder?: import('@frontmcp/auth').AuthoritiesContextBuilder;
+  /**
+   * The progress token (`_meta.progressToken`) and JSON-RPC id of the call that runs the job, which the job's
+   * `progress()` notifies under before protocol 2026-07-28. Only an inline run uses it: a background run's call
+   * has ended.
+   */
+  progressTarget?: JobProgressTarget;
 }
 
 export interface ExecuteWorkflowOptions extends ExecuteJobOptions {
@@ -907,6 +914,7 @@ export class JobExecutionManager {
           signal,
           timeoutMs,
           admission: this.options.admission,
+          progressTarget: opts.progressTarget,
         });
       } catch (err) {
         const error = toJobError(err);
@@ -1171,6 +1179,8 @@ export class JobExecutionManager {
  * (a trigger, in-process code), a fresh context for its auth and session in scope `scopeId`.
  */
 function withBackgroundContext<Options extends ExecuteJobOptions>(opts: Options, scopeId: string): Options {
+  // The call ends before the run does: progress is kept on the run, not sent under the call's token
+  opts = { ...opts, progressTarget: undefined };
   if (opts.context) return { ...opts, context: detachedRunContext(opts.context) };
   const sessionFromAuth = opts.authInfo?.['sessionId'];
   const sessionId =

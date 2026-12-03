@@ -49,6 +49,9 @@ export default class ExecuteJobTool extends ToolContext {
       authInfo: this.authInfo,
       context: this.context,
       authoritiesContextBuilder: this.scope.authoritiesContextBuilder,
+      ...(this._progressTokenInternal !== undefined && {
+        progressTarget: { token: this._progressTokenInternal, requestId: this._jsonRpcRequestIdInternal },
+      }),
     });
 
     return { ...result, uri: jobRunUri(result.runId) };
