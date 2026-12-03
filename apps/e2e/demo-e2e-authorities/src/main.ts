@@ -43,6 +43,8 @@ const authConfig =
         },
       },
     },
+    // The OAuth scopes that would grant a refused call, named in its refusal
+    scopeMapping: { roles: { admin: ['admin:all'] } },
   },
 })
 export default class Server {}

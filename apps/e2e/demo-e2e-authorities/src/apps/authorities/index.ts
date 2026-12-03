@@ -4,6 +4,7 @@ import AdminConfigResource from './resources/admin-config.resource';
 import PublicInfoResource from './resources/public-info.resource';
 import TenantReportRoute from './routes/tenant-report.route';
 import AdminOnlyTool from './tools/admin-only.tool';
+import AuditedExportTool, { AuditedExportGuardRunsTool } from './tools/audited-export.tool';
 import CombinatorTool from './tools/combinator.tool';
 import EditorOrAdminTool from './tools/editor-or-admin.tool';
 import PermissionsTool from './tools/permissions.tool';
@@ -24,6 +25,8 @@ import TenantScopedTool from './tools/tenant-scoped.tool';
     ProfileMultiTool,
     PermissionsTool,
     CombinatorTool,
+    AuditedExportTool,
+    AuditedExportGuardRunsTool,
   ],
   resources: [AdminConfigResource, PublicInfoResource],
   routes: [TenantReportRoute],

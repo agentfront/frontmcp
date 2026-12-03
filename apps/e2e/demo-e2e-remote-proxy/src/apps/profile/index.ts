@@ -4,13 +4,14 @@
 import { App } from '@frontmcp/sdk';
 
 import { FlowAccessPlugin } from '../flow-access/flow-access.plugin';
+import { CallerTool } from './tools/caller.tool';
 import { WhoamiTool } from './tools/whoami.tool';
 
 @App({
   id: 'profile',
   name: 'Profile',
   description: 'Reads the upstream IdP token via orchestration in remote-proxy mode',
-  tools: [WhoamiTool],
+  tools: [WhoamiTool, CallerTool],
   plugins: [FlowAccessPlugin],
 })
 export class ProfileApp {}

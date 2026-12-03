@@ -1,0 +1,213 @@
+/**
+ * E2E: remote mode's provider options, through a real sign-in against a `MockOAuthServer`.
+ *
+ * - `providerConfig.discoveryEnabled`: the endpoints come from the provider's metadata, so a sign-in works with no
+ *   endpoint set. Without it, an endpoint not set is the provider URL plus a standard path (`/authorize`), and one
+ *   warning names the option.
+ * - `providerConfig.forwardClaims`: the named provider claims reach FrontMCP's token; the others stay out, and a claim
+ *   FrontMCP sets itself (`roles`) is never taken from the provider. Without it, none do, and one warning names it.
+ * - `this.orchestration.getToken()` without an id reads remote mode's one provider.
+ */
+import { decodeJwt } from 'jose';
+
+import { expect, MockOAuthServer, test, TestTokenFactory } from '@frontmcp/testing';
+
+import { browserFetch } from './browser-fetch';
+
+let upstreamServer: MockOAuthServer;
+
+const upstreamUser = {
+  sub: 'upstream-user-321',
+  email: 'operator@enterprise.example.com',
+  name: 'Enterprise Operator',
+  claims: { tenant: 'acme', groups: ['support'], roles: ['owner'] },
+};
+
+const ENDPOINTS_NOTE = 'Set providerConfig.discoveryEnabled';
+const CLAIMS_NOTE = 'List the ones to add in providerConfig.forwardClaims';
+const JWT_SECRET = 'remote-proxy-e2e-shared-secret-0123456789';
+const REDIRECT_URI = 'http://127.0.0.1:65010/callback';
+
+beforeAll(async () => {
+  upstreamServer = new MockOAuthServer(new TestTokenFactory({ issuer: 'https://upstream.mock.local' }), {
+    autoApprove: true,
+    testUser: upstreamUser,
+    clientId: 'remote-proxy-client',
+    validRedirectUris: ['http://localhost:*/oauth/provider/upstream/callback'],
+    debug: process.env['DEBUG'] === '1',
+  });
+  await upstreamServer.start();
+  process.env['UPSTREAM_ISSUER'] = upstreamServer.info.issuer;
+  process.env['UPSTREAM_CLIENT_ID'] = 'remote-proxy-client';
+});
+
+afterAll(async () => {
+  delete process.env['UPSTREAM_ISSUER'];
+  delete process.env['UPSTREAM_CLIENT_ID'];
+  await upstreamServer?.stop();
+});
+
+async function authorize(baseUrl: string, codeChallenge: string): Promise<Response> {
+  const url = new URL(`${baseUrl}/oauth/authorize`);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('client_id', 'e2e-client');
+  url.searchParams.set('redirect_uri', REDIRECT_URI);
+  url.searchParams.set('code_challenge', codeChallenge);
+  url.searchParams.set('code_challenge_method', 'S256');
+  url.searchParams.set('scope', 'openid profile email');
+  url.searchParams.set('state', 'e2e-remote-state');
+  return browserFetch(url.toString(), { redirect: 'manual' });
+}
+
+/** Approve the client on FrontMCP's approval page, as the user would. */
+async function approveClient(pageUrl: string, page: Response): Promise<Response> {
+  const html = await page.text();
+  const field = (name: string) => new RegExp(`name="${name}" value="([^"]*)"`).exec(html)?.[1] ?? '';
+  const action = /<form method="POST" action="([^"]*)"/.exec(html)?.[1] ?? '';
+  return browserFetch(new URL(action, pageUrl).toString(), {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ csrf: field('csrf'), consent_session: field('consent_session') }).toString(),
+  });
+}
+
+/** Sign in through the upstream IdP and return the FrontMCP access token. */
+async function signIn(baseUrl: string): Promise<string> {
+  const { generateCodeVerifier, sha256Base64url } = await import('@frontmcp/utils');
+  const verifier = generateCodeVerifier();
+  let current = (await authorize(baseUrl, sha256Base64url(verifier))).headers.get('location');
+  let code: string | undefined;
+  for (let hop = 0; hop < 10 && current; hop++) {
+    let res = await browserFetch(current, { redirect: 'manual' });
+    if (res.status === 200) res = await approveClient(current, res);
+    const location = res.headers.get('location');
+    if (!location) throw new Error(`Expected a redirect at hop ${hop}, got ${res.status}`);
+    const next = new URL(location, current);
+    if (next.origin === 'http://127.0.0.1:65010') {
+      code = next.searchParams.get('code') ?? undefined;
+      break;
+    }
+    current = next.toString();
+  }
+  expect(code).toBeDefined();
+  const tokenRes = await browserFetch(`${baseUrl}/oauth/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: code!,
+      redirect_uri: REDIRECT_URI,
+      client_id: 'e2e-client',
+      code_verifier: verifier,
+    }).toString(),
+  });
+  expect(tokenRes.status).toBe(200);
+  return ((await tokenRes.json()) as { access_token: string }).access_token;
+}
+
+interface CallerResult {
+  tenant: unknown;
+  groups: unknown;
+  roles: string[];
+  defaultTokenReceived: boolean;
+}
+
+test.describe('remote mode with endpoints set and no forwardClaims (defaults)', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-remote-proxy/src/main.ts',
+    project: 'demo-e2e-remote-proxy',
+    env: { JWT_SECRET },
+  });
+
+  test('adds no provider claim beyond sub, email and name, and warns once naming forwardClaims', async ({ server }) => {
+    const first = decodeJwt(await signIn(server.info.baseUrl));
+    const second = decodeJwt(await signIn(server.info.baseUrl));
+
+    for (const claims of [first, second]) {
+      expect(claims['tenant']).toBeUndefined();
+      expect(claims['groups']).toBeUndefined();
+      expect(claims['roles']).toBeUndefined();
+    }
+    expect(server.getLogs().filter((line) => line.includes(CLAIMS_NOTE))).toHaveLength(1);
+  });
+
+  test("reads remote mode's provider token with getToken() and no id", async ({ server }) => {
+    const client = await server.createClient({ token: await signIn(server.info.baseUrl) });
+    try {
+      const result = await client.tools.call('caller', {});
+      expect(result).toBeSuccessful();
+      expect(result.json<CallerResult>()).toMatchObject({ defaultTokenReceived: true, tenant: null, roles: [] });
+    } finally {
+      await client.disconnect();
+    }
+  });
+});
+
+test.describe('remote mode with forwardClaims', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-remote-proxy/src/main.ts',
+    project: 'demo-e2e-remote-proxy',
+    env: { JWT_SECRET, UPSTREAM_FORWARD_CLAIMS: 'tenant,roles' },
+  });
+
+  test('adds the named claims only, and never the provider roles', async ({ server }) => {
+    const token = await signIn(server.info.baseUrl);
+    const claims = decodeJwt(token);
+
+    expect(claims['tenant']).toBe('acme');
+    expect(claims['groups']).toBeUndefined();
+    expect(claims['roles']).toBeUndefined();
+    expect(server.getLogs().filter((line) => line.includes(CLAIMS_NOTE))).toHaveLength(0);
+
+    const client = await server.createClient({ token });
+    try {
+      const result = await client.tools.call('caller', {});
+      expect(result.json<CallerResult>()).toMatchObject({ tenant: 'acme', groups: null, roles: [] });
+    } finally {
+      await client.disconnect();
+    }
+  });
+});
+
+test.describe('remote mode with providerConfig.discoveryEnabled and no endpoint set', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-remote-proxy/src/main.ts',
+    project: 'demo-e2e-remote-proxy',
+    env: { JWT_SECRET, UPSTREAM_ENDPOINTS: 'discover' },
+  });
+
+  test("signs in through the endpoints of the provider's metadata, without the endpoints warning", async ({
+    server,
+  }) => {
+    const { generatePkcePair } = await import('@frontmcp/utils');
+    const { codeChallenge } = await generatePkcePair();
+    const redirect = await authorize(server.info.baseUrl, codeChallenge);
+    const target = new URL(redirect.headers.get('location')!);
+
+    expect(`${target.origin}${target.pathname}`).toBe(`${upstreamServer.info.baseUrl}/oauth/authorize`);
+    expect(decodeJwt(await signIn(server.info.baseUrl)).sub).toEqual(expect.any(String));
+    expect(server.getLogs().filter((line) => line.includes(ENDPOINTS_NOTE))).toHaveLength(0);
+  });
+});
+
+test.describe('remote mode with no endpoint set and no discovery (default)', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-remote-proxy/src/main.ts',
+    project: 'demo-e2e-remote-proxy',
+    env: { JWT_SECRET, UPSTREAM_ENDPOINTS: 'appended' },
+  });
+
+  test('sends the browser to the provider URL plus /authorize, and warns once naming discoveryEnabled', async ({
+    server,
+  }) => {
+    const { generatePkcePair } = await import('@frontmcp/utils');
+    const { codeChallenge } = await generatePkcePair();
+    const redirect = await authorize(server.info.baseUrl, codeChallenge);
+    const target = new URL(redirect.headers.get('location')!);
+
+    expect(redirect.status).toBe(302);
+    expect(`${target.origin}${target.pathname}`).toBe(`${upstreamServer.info.baseUrl}/authorize`);
+    expect(server.getLogs().filter((line) => line.includes(ENDPOINTS_NOTE))).toHaveLength(1);
+  });
+});
