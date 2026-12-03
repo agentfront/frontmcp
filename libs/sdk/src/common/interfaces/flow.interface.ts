@@ -200,8 +200,10 @@ export abstract class FlowBase<N extends FlowName = FlowName> {
     await this.retargetEntryHooks?.(ownerId, entryClass);
   }
 
+  /** End the run with `output`, parsed by the flow's `outputSchema` when it declares one and sent as it is otherwise. */
   respond(output: FlowOutputOf<N>) {
-    throw FlowControl.respond((this.metadata.outputSchema as z.ZodObject<any>).parse(output));
+    const outputSchema = this.metadata.outputSchema as z.ZodObject<any> | undefined;
+    throw FlowControl.respond(outputSchema ? outputSchema.parse(output) : output);
   }
 
   fail(error: Error) {
