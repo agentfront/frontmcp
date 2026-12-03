@@ -47,6 +47,8 @@ export default class JobRegistry
   private localRows: IndexedJob[] = [];
   private dynamicRows: IndexedJob[] = [];
   private byName = new Map<string, IndexedJob>();
+  /** Entries whose `id` replaced their `name`, by that declared `name`. */
+  private byDeclaredName = new Map<string, IndexedJob>();
   private byId = new Map<string, IndexedJob>();
 
   private version = 0;
@@ -137,8 +139,12 @@ export default class JobRegistry
     return all.filter((j) => j.metadata.hideFromDiscovery !== true || includeHidden);
   }
 
+  /**
+   * The job named `name`: its id when it has one (the name it runs under), or else its declared `name`, so
+   * `@Job({ id: 'a', name: 'b' })` is found as `a` and as `b`.
+   */
   findByName(name: string): JobEntry | undefined {
-    return this.byName.get(name)?.instance;
+    return (this.byName.get(name) ?? this.byDeclaredName.get(name))?.instance;
   }
 
   findById(id: string): JobEntry | undefined {
@@ -256,6 +262,7 @@ export default class JobRegistry
 
   private reindex() {
     this.byName.clear();
+    this.byDeclaredName.clear();
     this.byId.clear();
     const effective = [...this.localRows, ...this.dynamicRows];
     for (const r of effective) {
@@ -263,6 +270,8 @@ export default class JobRegistry
         this.logger?.warn(`JobRegistry: duplicate job name "${r.baseName}" detected during reindex; later entry wins`);
       }
       this.byName.set(r.baseName, r);
+      const declared = r.instance.metadata.name;
+      if (declared && declared !== r.baseName) this.byDeclaredName.set(declared, r);
 
       const idKey = r.instance.metadata.id ?? r.baseName;
       if (this.byId.has(idKey)) {

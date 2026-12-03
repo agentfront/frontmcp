@@ -122,7 +122,8 @@ export interface WorkflowScheduleConfig {
  */
 export interface WorkflowMetadata extends ExtendFrontMcpWorkflowMetadata {
   /**
-   * Optional unique identifier for the workflow.
+   * Optional unique identifier for the workflow. When set, it is the name the workflow runs under (its
+   * runs' `workflowName`, its entry in `list_workflows`); `execute_workflow` finds it by its `name` too.
    */
   id?: string;
 
