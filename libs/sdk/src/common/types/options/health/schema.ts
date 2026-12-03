@@ -35,6 +35,7 @@ export const healthReadyzOptionsSchema = z.object({
  */
 export const healthOptionsSchema = z.object({
   enabled: z.boolean().optional().default(true),
+  keepLegacyRoute: z.boolean().optional(),
   healthzPath: z.string().optional().default('/healthz'),
   readyzPath: z.string().optional().default('/readyz'),
   probes: z.array(z.any()).optional().default([]),
