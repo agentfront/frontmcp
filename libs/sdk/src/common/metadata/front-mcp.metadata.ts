@@ -57,6 +57,7 @@ import {
   type OffloadOptionsInput,
   type OutboundFetchOptionsInput,
   type PaginationOptions,
+  type PaginationOptionsInput,
   type PubsubOptionsInput,
   type RawZodShape,
   type RedisOptionsInput,
@@ -257,7 +258,9 @@ export interface FrontMcpBaseMetadata {
 
   /**
    * Pagination configuration for list operations.
-   * Currently only tool list pagination is supported (tools/list endpoint).
+   * Currently only tool list pagination is supported (tools/list endpoint). The config `@FrontMcp()` takes
+   * ({@link FrontMcpMetadataInput}) may leave fields out: `{ tools: { mode: 'auto' } }` pages 40 tools at a time
+   * past 40 tools.
    */
   pagination?: PaginationOptions;
 
@@ -1063,6 +1066,17 @@ const frontMcpSplitByAppSchema = frontMcpBaseSchema.extend({
 } satisfies RawZodShape<FrontMcpSplitByAppMetadata, FrontMcpBaseMetadata>);
 
 export type FrontMcpMetadata = FrontMcpMultiAppMetadata | FrontMcpSplitByAppMetadata;
+
+/** `T` with each `pagination` field optional, as the config schema fills them in. */
+type WithPaginationInput<T> = Omit<T, 'pagination'> & { pagination?: PaginationOptionsInput };
+
+/**
+ * The config `@FrontMcp()` takes: {@link FrontMcpMetadata} with each `pagination` field optional, since the config
+ * is parsed and its defaults filled in before the server reads it as `FrontMcpMetadata`.
+ */
+export type FrontMcpMetadataInput =
+  | WithPaginationInput<FrontMcpMultiAppMetadata>
+  | WithPaginationInput<FrontMcpSplitByAppMetadata>;
 
 /**
  * Type guard for persistence object shape (simplified - no enabled flag)
