@@ -364,13 +364,35 @@ jobs:
           ORIGINAL_PR: ${{ github.event.pull_request.number }}
           CHERRY_BASE: ${{ steps.target.outputs.cherry_base }}
           CHERRY_BRANCH: ${{ steps.prepare.outputs.cherry_branch }}
+          RELEASE_BRANCH: ${{ steps.target.outputs.release_branch }}
+          ASSIGNEE: ${{ github.event.pull_request.user.login }}
         run: |
           set -euo pipefail
           MESSAGE="$RUNNER_TEMP/message.md"
-          node scripts/cherry-pick-stack.mjs render workflow-files pull-request "$ORIGINAL_PR" "$CHERRY_BASE" "$CHERRY_BRANCH" "$RUNNER_TEMP/workflow-files.txt" > "$MESSAGE"
-          cat "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"
-          echo "::notice::The cherry-pick changes workflow files, so it was not pushed. To finish it: node scripts/cherry-pick-stack.mjs local-pr $ORIGINAL_PR"
-          gh pr comment "$ORIGINAL_PR" --body-file "$MESSAGE"
+          HANDOFF="$RUNNER_TEMP/handoff.json"
+          OPEN_ISSUES="$RUNNER_TEMP/open-issues.json"
+          gh issue list --state open --label cherry-pick --limit 200 --json number,title,body,url > "$OPEN_ISSUES" || echo '[]' > "$OPEN_ISSUES"
+          node scripts/cherry-pick-stack.mjs render handoff pull-request "$ORIGINAL_PR" "$CHERRY_BASE" "$CHERRY_BRANCH" "$RUNNER_TEMP/workflow-files.txt" \
+            --release-branch "$RELEASE_BRANCH" --open-issues "$OPEN_ISSUES" > "$HANDOFF"
+          # A warning, not a notice: it shows at the top of the run page and on the PR's checks.
+          jq -r .warning "$HANDOFF"
+          jq -r .comment "$HANDOFF" > "$MESSAGE"
+          { cat "$MESSAGE"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          gh pr comment "$ORIGINAL_PR" --body-file "$MESSAGE" || echo "::warning::Could not comment on #$ORIGINAL_PR"
+          # An issue, as for a conflict, unless an open one already tracks this hand-off. Nothing here fails the job.
+          ISSUE_URL=$(jq -r '.existingIssue // ""' "$HANDOFF")
+          if [ -n "$ISSUE_URL" ]; then
+            echo "An open issue already tracks this hand-off: $ISSUE_URL" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif ISSUE_URL=$(gh issue create \
+            --title "$(jq -r .issue.title "$HANDOFF")" \
+            --body "$(jq -r .issue.body "$HANDOFF")" \
+            --label "cherry-pick" \
+            --label "needs-attention"); then
+            echo "Created issue for the hand-off: $ISSUE_URL" | tee -a "$GITHUB_STEP_SUMMARY"
+            gh issue edit "$ISSUE_URL" --add-assignee "$ASSIGNEE" || echo "Could not assign to $ASSIGNEE, skipping assignment"
+          else
+            echo "::warning::Could not create the hand-off issue. The PR comment and the step summary have the command."
+          fi
 
       - name: Comment on original PR (already applied)
         if: steps.prepare.outputs.already_applied == 'true'
@@ -658,15 +680,38 @@ jobs:
           STACK: ${{ steps.plan.outputs.stack }}
           CHERRY_BRANCH: ${{ steps.plan.outputs.cherry_branch }}
           PULL_REQUESTS: ${{ inputs.pull_requests }}
+          RELEASE_BRANCH: ${{ steps.plan.outputs.release_branch }}
           EVENT_NAME: ${{ github.event_name }}
+          # The top PR's author, as the conflict issue assigns the conflict's author; for a run by hand, who ran it.
+          ASSIGNEE: ${{ github.event.pull_request.user.login || github.actor }}
         run: |
           set -euo pipefail
           MESSAGE="$RUNNER_TEMP/message.md"
-          node scripts/cherry-pick-stack.mjs render workflow-files stack "$STACK" "$DEFAULT_BRANCH" "$CHERRY_BRANCH" "$RUNNER_TEMP/workflow-files.txt" --pull-requests "$PULL_REQUESTS" > "$MESSAGE"
-          cat "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"
-          echo "::notice::The cherry-pick changes workflow files, so it was not pushed. The step summary has the one command that finishes it."
+          HANDOFF="$RUNNER_TEMP/handoff.json"
+          OPEN_ISSUES="$RUNNER_TEMP/open-issues.json"
+          gh issue list --state open --label cherry-pick --limit 200 --json number,title,body,url > "$OPEN_ISSUES" || echo '[]' > "$OPEN_ISSUES"
+          node scripts/cherry-pick-stack.mjs render handoff stack "$STACK" "$DEFAULT_BRANCH" "$CHERRY_BRANCH" "$RUNNER_TEMP/workflow-files.txt" \
+            --pull-requests "$PULL_REQUESTS" --release-branch "$RELEASE_BRANCH" --open-issues "$OPEN_ISSUES" > "$HANDOFF"
+          # A warning, not a notice: it shows at the top of the run page and on the PR's checks.
+          jq -r .warning "$HANDOFF"
+          jq -r .comment "$HANDOFF" > "$MESSAGE"
+          { cat "$MESSAGE"; echo; } >> "$GITHUB_STEP_SUMMARY"
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            gh pr comment "$TOP_PR" --body-file "$MESSAGE"
+            gh pr comment "$TOP_PR" --body-file "$MESSAGE" || echo "::warning::Could not comment on #$TOP_PR"
+          fi
+          # An issue, as for a conflict, unless an open one already tracks this hand-off. Nothing here fails the job.
+          ISSUE_URL=$(jq -r '.existingIssue // ""' "$HANDOFF")
+          if [ -n "$ISSUE_URL" ]; then
+            echo "An open issue already tracks this hand-off: $ISSUE_URL" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif ISSUE_URL=$(gh issue create \
+            --title "$(jq -r .issue.title "$HANDOFF")" \
+            --body "$(jq -r .issue.body "$HANDOFF")" \
+            --label "cherry-pick" \
+            --label "needs-attention"); then
+            echo "Created issue for the hand-off: $ISSUE_URL" | tee -a "$GITHUB_STEP_SUMMARY"
+            gh issue edit "$ISSUE_URL" --add-assignee "$ASSIGNEE" || echo "Could not assign to $ASSIGNEE, skipping assignment"
+          else
+            echo "::warning::Could not create the hand-off issue. The PR comment and the step summary have the command."
           fi
 
       - name: Report a stack the target branch already has
