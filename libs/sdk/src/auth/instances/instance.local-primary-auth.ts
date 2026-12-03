@@ -764,11 +764,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         });
       }
 
-      const backend: 'sqlite' | 'redis' | 'unknown' = isSqliteTokenStorage(this.tokenStorage)
+      const backend: 'sqlite' | 'redis' | 'adapter' = isSqliteTokenStorage(this.tokenStorage)
         ? 'sqlite'
         : isRedisTokenStorage(this.tokenStorage)
           ? 'redis'
-          : 'unknown';
+          : 'adapter';
       this.logger.info(`Token storage initialized with persistent backend: ${backend}`);
     } catch (err) {
       // Persistence was explicitly requested; failing closed (rather than

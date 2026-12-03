@@ -8,6 +8,8 @@
 // IMPORTANT: Keep these interfaces in sync with the Zod schemas.
 // The typecheck.ts file will fail to compile if they get out of sync.
 
+import type { StorageAdapter } from '@frontmcp/utils';
+
 import type { TenantResolver } from '../authorities/authorities.context';
 import type { CimdConfigInput } from '../cimd';
 import type { AuthLogger } from '../common';
@@ -233,8 +235,13 @@ export interface TokenStorageSqliteConfig {
  * - `'memory'` — in-memory storage (default; lost on restart).
  * - `{ redis: RedisConfig }` — Redis-backed persistence.
  * - `{ sqlite: TokenStorageSqliteConfig }` — local SQLite-file persistence.
+ * - `{ adapter: StorageAdapter }` — a store you built; it must offer `deleteIfEquals` for single-use codes.
  */
-export type TokenStorageConfig = 'memory' | { redis: RedisConfig } | { sqlite: TokenStorageSqliteConfig };
+export type TokenStorageConfig =
+  | 'memory'
+  | { redis: RedisConfig }
+  | { sqlite: TokenStorageSqliteConfig }
+  | { adapter: StorageAdapter };
 
 // ============================================
 // SECURE STORE CONFIG (#470)

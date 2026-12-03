@@ -2,6 +2,7 @@
 // Shared configuration schemas used across auth modes
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
+import type { StorageAdapter } from '@frontmcp/utils';
 
 import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
@@ -520,11 +521,19 @@ export type TokenStorageSqliteConfig = z.infer<typeof tokenStorageSqliteSchema>;
  * - `'memory'` — in-memory storage (default; lost on restart).
  * - `{ redis }` — Redis-backed persistence.
  * - `{ sqlite }` — local SQLite-file persistence (survives restart, no Redis).
+ * - `{ adapter }` — a `StorageAdapter` you built, such as `@frontmcp/edge`'s Durable Object store.
  */
 export const tokenStorageConfigSchema = z.union([
   z.literal('memory'),
   z.object({ redis: redisConfigSchema }),
   z.object({ sqlite: tokenStorageSqliteSchema }),
+  z.object({
+    adapter: z.custom<StorageAdapter>((value) =>
+      ['connect', 'disconnect', 'get', 'set', 'delete', 'keys'].every(
+        (method) => typeof (value as Record<string, unknown> | null)?.[method] === 'function',
+      ),
+    ),
+  }),
 ]);
 
 export type TokenStorageConfig = z.infer<typeof tokenStorageConfigSchema>;

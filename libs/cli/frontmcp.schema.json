@@ -758,6 +758,23 @@
                   }
                 },
                 "additionalProperties": false
+              },
+              "authStore": {
+                "description": "Keep local and remote auth's pending sign-ins and refresh tokens in a Durable Object every isolate reaches (needs @frontmcp/edge). The build exports the class and writes its binding and migration into wrangler.toml.",
+                "type": "object",
+                "properties": {
+                  "binding": {
+                    "description": "Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_AUTH_STORE.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                  },
+                  "className": {
+                    "description": "Name the entry exports the Durable Object class under. Defaults to FrontMcpAuthStore.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "required": ["target"],

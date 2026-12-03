@@ -266,6 +266,14 @@ export interface CloudflareSessionsConfig {
   className?: string;
 }
 
+/** The Durable Object that keeps `local` and `remote` auth state for every isolate (needs `@frontmcp/edge`). */
+export interface CloudflareAuthStoreConfig {
+  /** Durable Object binding name in `wrangler.toml`. @default 'FRONTMCP_AUTH_STORE' */
+  binding?: string;
+  /** Name the entry exports the Durable Object class under. @default 'FrontMcpAuthStore' */
+  className?: string;
+}
+
 export interface CloudflareDeployment extends DeploymentBase {
   target: 'cloudflare';
   /** Server config (no port — platform-managed, but cors/csp/cookies apply). */
@@ -277,6 +285,11 @@ export interface CloudflareDeployment extends DeploymentBase {
    * entry and writes its `[[durable_objects.bindings]]` and migration into `wrangler.toml`.
    */
   sessions?: CloudflareSessionsConfig;
+  /**
+   * Keep `local` and `remote` auth's pending sign-ins, codes and refresh tokens in a
+   * Durable Object every isolate reaches, unless `@FrontMcp` sets `auth.tokenStorage`.
+   */
+  authStore?: CloudflareAuthStoreConfig;
 }
 
 export interface BrowserDeployment extends DeploymentBase {
