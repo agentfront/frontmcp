@@ -6,7 +6,9 @@ import type { JobExecutionManager } from '../../job/execution/job-execution.mana
 
 @Tool({
   name: 'execute_workflow',
-  description: 'Execute a registered workflow by name. Supports inline and background execution.',
+  description:
+    'Execute a registered workflow by name (list_workflows lists the workflows you may run). Supports inline and ' +
+    'background execution.',
   inputSchema: {
     name: z.string().describe('Workflow name to execute'),
     input: z

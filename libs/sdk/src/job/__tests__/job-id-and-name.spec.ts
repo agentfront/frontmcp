@@ -1,6 +1,8 @@
 /**
  * A job's or workflow's `id` is the name it runs under, but `execute_job`, `execute_workflow` and workflow steps
  * find it by its declared `name` too: `@Job({ id: 'a', name: 'b' })` used to be refused as `b`.
+ *
+ * A model finds the jobs and workflows to run with `list_jobs` and `list_workflows`, which `tools/list` used to hide.
  */
 import 'reflect-metadata';
 
@@ -71,5 +73,15 @@ describe('a job or workflow whose id differs from its name', () => {
 
   it('still refuses a name no job has', async () => {
     await expect(server.callTool('execute_job', { name: 'missing' })).rejects.toThrow('not found or not permitted');
+  });
+
+  it('lists list_jobs and list_workflows in tools/list, and names them in the execute tools', async () => {
+    const { tools } = await server.listTools();
+    const byName = new Map(tools.map((tool) => [tool.name, tool]));
+
+    expect(byName.has('list_jobs')).toBe(true);
+    expect(byName.has('list_workflows')).toBe(true);
+    expect(byName.get('execute_job')?.description).toContain('list_jobs');
+    expect(byName.get('execute_workflow')?.description).toContain('list_workflows');
   });
 });
