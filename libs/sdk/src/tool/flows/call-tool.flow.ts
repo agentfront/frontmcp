@@ -1810,6 +1810,13 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     }
 
     if (rawOutput === undefined || this.state.flowError) {
+      // A hook that skipped the tool (an Around hook that does not call next()) and set the typed
+      // `output` answers with it, as `respond()` would have
+      const { output } = this.state;
+      if (rawOutput === undefined && !this.state.flowError && output !== undefined) {
+        this.logger.verbose('finalize: answering with the output a hook set');
+        this.respond(output);
+      }
       // No output, or a failed run (whatever output respond() recorded before the failure): skip finalization
       // The original error will be propagated by the flow framework
       this.logger.verbose('finalize: skipping (no output, or the call failed)');
