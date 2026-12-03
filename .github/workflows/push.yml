@@ -202,8 +202,9 @@ jobs:
           TOTAL=$(echo $PROJECTS_JSON | jq 'length')
           echo "Found $TOTAL E2E projects"
 
-          # Chunk projects into groups of 4 to reduce API rate limit pressure
-          CHUNK_SIZE=4
+          # Chunk projects into groups of 2: a chunk takes as long as its slowest projects, and groups of 4
+          # made the slowest chunk the longest e2e job (about 11 minutes)
+          CHUNK_SIZE=2
           CHUNKS=$(echo $PROJECTS_JSON | jq -c --argjson n "$CHUNK_SIZE" '[range(0; length; $n) as $i | .[$i:$i+$n]] | to_entries | map({index: .key, projects: .value})')
           CHUNK_COUNT=$(echo $CHUNKS | jq 'length')
           echo "Created $CHUNK_COUNT chunks of up to $CHUNK_SIZE projects each"
@@ -239,11 +240,12 @@ jobs:
           fi
           echo "Found $(echo "$PROJECTS_JSON" | jq 'length') unit-test projects"
           # sdk dominates the unit suite (about 14 minutes with coverage on a runner, against 2-4
-          # for everything else), so it is split with jest --shard into 4 parallel chunks. auth
+          # for everything else), so it is split with jest --shard into 8 parallel chunks: with 4,
+          # its shards took 11 to 18 minutes each and were the longest unit jobs. auth
           # runs alone, and the remaining projects are split round-robin (sorted ->
           # deterministic) over 3 chunks. Each chunk has `projects` and, for a sharded project,
           # `shard` ("i/N"); `index` keeps artifact names unique.
-          CHUNKS=$(echo "$PROJECTS_JSON" | jq -c --argjson shards 4 --argjson groups 3 '
+          CHUNKS=$(echo "$PROJECTS_JSON" | jq -c --argjson shards 8 --argjson groups 3 '
             (if index("sdk") then [range(1; $shards + 1)] | map({ projects: ["sdk"], shard: "\(.)/\($shards)" }) else [] end) as $sdk
             | ([.[] | select(. == "auth")] | map({ projects: [.], shard: "" })) as $auth
             | [.[] | select(. != "sdk" and . != "auth")] as $rest
