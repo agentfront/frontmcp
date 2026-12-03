@@ -182,7 +182,8 @@ export default class ResourceTemplatesListFlow extends FlowBase<typeof name> {
 
       this.logger.verbose(`findTemplates: total templates collected=${templates.length}`);
       if (templates.length === 0) {
-        this.logger.warn('findTemplates: no resource templates found');
+        // Not a warning: most servers have no templates, and each listing (an agent's list_resources included) asks
+        this.logger.verbose('findTemplates: no resource templates found');
       }
 
       this.state.set('templates', templates);
