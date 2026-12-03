@@ -384,6 +384,10 @@ export abstract class ExecutionContextBase<Out = unknown> {
 
   /**
    * Fail the execution and trigger error handling.
+   *
+   * @throws Always: a `FlowControl` of type `'fail'` carrying `err`'s message, with `err` on `originalError`.
+   *   A surrounding `try`/`catch` catches it like any error, so rethrow a `FlowControl` there, or call
+   *   `this.fail()` outside the `try`.
    */
   protected fail(err: Error): never {
     this._error = err;
