@@ -96,8 +96,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +10,500 and +10,502: the 1.15.2 fixes (error reporting, entry points, hooks, providers,
   // registries, agents, jobs, skills, channels, auth modes, observability, types and packaging), measured together
   // Then +111 and +111: jobs.defaultWorkflowTimeoutMs sets the timeout of every workflow that sets none
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_383_817 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_391_003 },
+  // Then +3,620 and +3,618: zod 4.6.1 -> 4.6.7
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_387_437 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_394_621 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -124,7 +125,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +236: a session id accepted only as the server spelled it, and a second DELETE of an ended session refused
 // Then +304: a DELETE records the end only of its own termination, and only after a certain cleanup
 // Then +2,632: the 1.15.2 fixes, measured together
-const VITE_INITIAL_CHUNK_MAX_BYTES = 801_304;
+// Then +2,714: zod 4.6.1 -> 4.6.7
+const VITE_INITIAL_CHUNK_MAX_BYTES = 804_018;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

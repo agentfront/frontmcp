@@ -58,7 +58,7 @@
     "reflect-metadata": "^0.2.2",
     "vectoriadb": "^2.3.4",
     "yaml": "^2.9.0",
-    "zod": "^4.6.1"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^0.104.1",
@@ -157,7 +157,7 @@
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "test-exclude": "^7.0.1",
-    "zod": "4.6.1"
+    "zod": "4.6.7"
   },
   "workspaces": [
     "apps/*",
