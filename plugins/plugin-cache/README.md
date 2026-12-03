@@ -64,6 +64,66 @@ A tool is cached when it has `cache`, or its name matches `toolPatterns`. Nothin
 The key is a SHA-256 hash of the caller (see below), the tool (`<app id>:<tool name>`), and the validated arguments
 with object keys sorted. A result the tool returns with `isError: true` isn't stored.
 
+## Invalidation
+
+Entries go away when they expire, or when something invalidates them. A target is a tool name (every entry of that
+tool), `{ tool, input }` (that tool's entries for those arguments, for every caller), `{ tag }`, or
+`{ caller: 'current' }` (every entry of the caller making the call). On Redis and Vercel KV this holds for every server
+instance that shares the store.
+
+Invalidation is off until you set `invalidation: true`; off, a lookup makes the same store calls as in 1.15.0, and
+`this.cache.invalidate()`, `cache.tags` and `cache.invalidates` throw `CachePluginConfigurationError`.
+
+An invalidation renews a generation of the tool, call, caller or tag, and a cache key holds the generations of its
+call, so invalidated entries are no longer found and expire unread. A target's `input` is validated by the tool first,
+defaults included, as a call's is. With `invalidation: true` each lookup reads those generations first, in one more
+round trip (one MGET; one GET per key, sent together, on a Redis Cluster).
+
+A generation is kept for the longest entry TTL (`defaultTTL`, or a tool's longer `ttl`) and five minutes, and never
+less than 30 days, so it outlives the entries it hid, including those of instances that share the store with other TTL
+settings. An instance that keeps entries longer than 30 days must not share a store with instances whose longest TTL
+is shorter than its own. A call that started before an invalidation and stores its result afterwards deletes it again.
+Every instance that shares a store must set the same `invalidation`: an instance with it off reads the key a call had
+before any invalidation, and can serve an entry another instance invalidated. For the same reason, turning
+`invalidation` off again makes invalidated entries readable until they expire: change the store's `keyPrefix` (or clear
+its cache keys) when you turn it off. A target with an `input` needs the named tool on the instance that invalidates, to
+validate the input as the calls that cached entries did; a tool named alone does not.
+
+A write tool's `invalidates` targets are worked out from its input before it runs. If the store does not take the
+invalidation after the write, the write still answers, and that instance skips those entries until it can renew them.
+Until something is invalidated the key is the one 1.15.0 built.
+
+```ts
+CachePlugin.init({ type: 'redis', config: { host, port }, invalidation: true });
+
+@Tool({
+  name: 'get_customer',
+  inputSchema: { id: z.string() },
+  cache: { ttl: 300, tags: (input) => [`customer:${input.id}`] },
+})
+class GetCustomerTool extends ToolContext {
+  /* ... */
+}
+
+@Tool({
+  name: 'update_customer',
+  inputSchema: { id: z.string(), name: z.string() },
+  // Applied after each successful call; a tool that declares invalidates is never cached itself
+  cache: { invalidates: (input) => [{ tool: 'get_customer', input: { id: input.id } }, 'list_customers'] },
+})
+class UpdateCustomerTool extends ToolContext {
+  /* ... */
+}
+
+// From a tool, a resource, a prompt or an agent
+await this.cache.invalidate({ tag: `customer:${id}` });
+```
+
+A tool is named as it's declared (`get_customer`) and means the calling app's tool: `{ tool, app }` names another
+app's, and `{ tool, allApps: true }` the tool of that name in every app. A call that started before an invalidation
+leaves nothing readable behind. The bypass header doesn't replace an entry: a call with it runs the tool and
+leaves the old entry in place.
+
 ## Who gets which entry
 
 With `keyByIdentity: true`, the default, each caller gets their own entries: a signed-in user is keyed by their token's
@@ -83,6 +143,7 @@ subject, so one user never gets another user's cached answer.
 | --------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `type`          | `'memory'`                   | Where entries are kept: `'memory'`, `'redis'`, `'redis-client'` or `'global-store'`. Required when you pass options. Any other value makes `init()` throw a `CachePluginConfigurationError`. |
 | `defaultTTL`    | `86400` (a day)              | Seconds an entry lives when the tool's `cache` gives no `ttl`, and for tools matched by `toolPatterns`.                                                                                      |
+| `invalidation`  | `false`                      | Turn on `this.cache.invalidate()`, `cache.tags` and `cache.invalidates`. Each lookup then reads the generations of its call first. See [Invalidation](#invalidation).                        |
 | `keyByIdentity` | `true`                       | Keep separate entries per caller. See [Who gets which entry](#who-gets-which-entry).                                                                                                         |
 | `toolPatterns`  | `[]`                         | Cache these tools too, without `cache` in their metadata. A tool name or `<app id>:<tool name>`, where `*` matches anything: `'catalog:*'`, `'get_*'`.                                       |
 | `bypassHeader`  | `'x-frontmcp-disable-cache'` | A request header that skips the cache for that call when its value is `true` or `1`. It must start with `x-frontmcp-`, or `init()` throws a `CachePluginConfigurationError`.                 |

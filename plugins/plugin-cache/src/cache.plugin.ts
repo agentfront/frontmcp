@@ -1,16 +1,19 @@
 import {
   DynamicPlugin,
+  FRONTMCP_CONTEXT,
   FrontMcpConfig,
   FrontMcpContextStorage,
+  FrontMcpLogger,
   getGlobalStoreConfig,
-  isAnonymousSubject,
   isVercelKvProvider,
   Plugin,
-  resolvePrincipal,
+  ProviderScope,
+  ScopeEntry,
   storeProvider,
   ToolHook,
   type FlowCtxOf,
   type FrontMcpConfigType,
+  type FrontMcpContext,
   type PluginStoreInBrowser,
   type PluginStoreServer,
   type ProviderType,
@@ -18,9 +21,24 @@ import {
 } from '@frontmcp/sdk';
 import { sha256Hex, type RedisClientInput } from '@frontmcp/utils';
 
+import { CacheAccessor, generationKeysOfTargets, INVALIDATION_OFF_MESSAGE } from './cache.accessor';
 import { CachePluginConfigurationError } from './cache.errors';
-import { CacheStoreToken } from './cache.symbol';
-import { type CachePluginOptions, type GlobalStoreCachePluginOptions } from './cache.types';
+import {
+  appOfTool,
+  callerIdentityOf,
+  generationKeysOfCall,
+  stableValue,
+  type CallerSource,
+  type ValidatedInputs,
+} from './cache.keys';
+import { CacheAccessorToken, CacheStoreToken } from './cache.symbol';
+import {
+  type CacheInputFunction,
+  type CachePluginOptions,
+  type CachePluginToolOptions,
+  type CacheStoreInterface,
+  type GlobalStoreCachePluginOptions,
+} from './cache.types';
 import CacheMemoryProvider from './providers/cache-memory.provider';
 import CacheRedisProvider from './providers/cache-redis.provider';
 import CacheVercelKvProvider from './providers/cache-vercel-kv.provider';
@@ -73,6 +91,40 @@ function assertMemoryLimits(options: CachePluginOptions): void {
   }
 }
 
+/** What a call's lookup records when it resolved no key: its write stores nothing. */
+const NOT_CACHED = Symbol('not cached');
+
+/** How often a write's renewal of the generations it invalidates is tried, and the wait before the next try. */
+const RENEWAL_ATTEMPTS = 3;
+const RENEWAL_RETRY_MS = 50;
+
+/** Added to the longest entry TTL a generation is kept for, so it outlives every entry it hid. */
+const GENERATION_TTL_MARGIN_SECONDS = 5 * 60;
+
+/**
+ * The least a generation is kept: instances that share a store may keep entries longer than this one does, so a
+ * generation outlives their entries too unless one keeps an entry for more than 30 days.
+ */
+const GENERATION_TTL_FLOOR_SECONDS = 30 * 24 * 60 * 60;
+
+const DEFAULT_TTL_SECONDS = 60 * 60 * 24;
+
+/**
+ * How long a renewed generation is kept: the longest an entry can live (the plugin's `defaultTTL`, or a tool's longer
+ * `ttl`) and a margin, and never less than 30 days, so it expires only once every entry it hid has, on this instance
+ * and on others that share the store with other TTLs. Undefined, no expiry, when entries never expire.
+ */
+function generationTtlOf(options: CachePluginOptions, scope: ScopeEntry): number | undefined {
+  const defaultTtl = options.defaultTTL ?? DEFAULT_TTL_SECONDS;
+  if (defaultTtl <= 0) return undefined;
+  const toolTtls = scope.tools.getTools(true).map((tool) => {
+    const cache = (tool.metadata as { cache?: CachePluginToolOptions | true }).cache;
+    return typeof cache === 'object' && cache.ttl !== undefined ? cache.ttl : 0;
+  });
+  const longestEntryTtl = Math.max(defaultTtl, ...toolTtls);
+  return Math.max(longestEntryTtl + GENERATION_TTL_MARGIN_SECONDS, GENERATION_TTL_FLOOR_SECONDS);
+}
+
 /**
  * Check if a tool name matches any of the provided patterns.
  * Supports exact names and glob patterns with wildcards (*).
@@ -105,6 +157,13 @@ function matchesToolPattern(toolName: string, patterns: string[]): boolean {
       provide: CacheStoreToken,
       inject: () => [] as const,
       useFactory: () => new CacheMemoryProvider(),
+    },
+  ],
+  contextExtensions: [
+    {
+      property: 'cache',
+      token: CacheAccessorToken,
+      errorMessage: 'CachePlugin is not installed. Add CachePlugin.init() to your plugins array.',
     },
   ],
 })
@@ -189,6 +248,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
         break;
       }
       case 'memory':
+      default:
         providers.push({
           name: 'cache:memory',
           provide: CacheStoreToken,
@@ -198,6 +258,20 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
         });
         break;
     }
+    providers.push({
+      name: 'cache:accessor',
+      provide: CacheAccessorToken,
+      scope: ProviderScope.CONTEXT,
+      inject: () => [CacheStoreToken, FRONTMCP_CONTEXT, ScopeEntry] as const,
+      useFactory: (store: CacheStoreInterface, context: FrontMcpContext, scope: ScopeEntry) =>
+        new CacheAccessor(
+          store,
+          context,
+          options.invalidation
+            ? { generationTtl: () => generationTtlOf(options, scope), validatedInputs: validatedInputsOf(scope) }
+            : undefined,
+        ),
+    });
     return providers;
   };
 
@@ -205,6 +279,14 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     type: 'memory',
   };
   options: CachePluginOptions;
+  /** The generations each call of a tool that declares `invalidates` renews once it succeeds. */
+  private readonly plannedInvalidations = new WeakMap<object, string[]>();
+  /** Generations a write invalidated that the store did not take; this instance skips their entries meanwhile. */
+  private readonly unrenewedGenerations = new Map<string, number>();
+  /** Counts the renewals the store did not take, so a renewal clears only the markers set before it started. */
+  private renewalFailures = 0;
+  /** The key each call read under, which its write uses. */
+  private readonly readKeys = new WeakMap<object, CallKey | typeof NOT_CACHED>();
 
   constructor(options: CachePluginOptions = CachePlugin.defaultOptions) {
     super();
@@ -212,7 +294,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     assertReadableBypassHeader(options.bypassHeader);
     assertMemoryLimits(options);
     this.options = {
-      defaultTTL: 60 * 60 * 24,
+      defaultTTL: DEFAULT_TTL_SECONDS,
       ...options,
     };
   }
@@ -220,10 +302,10 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   /**
    * Check if a tool should be cached based on metadata or tools list.
    */
-  private shouldCacheTool(
-    toolName: string,
-    cacheMetadata?: boolean | { ttl?: number; slideWindow?: boolean },
-  ): boolean {
+  private shouldCacheTool(toolName: string, cacheMetadata?: CachePluginToolOptions | true): boolean {
+    // A tool that makes entries stale changes something, so its own result is never served from the cache
+    if (typeof cacheMetadata === 'object' && cacheMetadata.invalidates !== undefined) return false;
+
     // `ttl: 0` (or less) turns caching off, over the tool patterns too. It used to count as
     // "cache this", and a TTL of 0 is an entry that never expires (#647).
     if (typeof cacheMetadata === 'object' && cacheMetadata.ttl !== undefined && cacheMetadata.ttl <= 0) {
@@ -267,7 +349,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   /**
    * Get TTL for a tool, with metadata taking precedence over defaults.
    */
-  private getTtl(cacheMetadata?: boolean | { ttl?: number; slideWindow?: boolean }): number {
+  private getTtl(cacheMetadata?: CachePluginToolOptions | true): number {
     if (typeof cacheMetadata === 'object' && cacheMetadata.ttl !== undefined) {
       return cacheMetadata.ttl;
     }
@@ -278,6 +360,8 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   async willReadCache(flowCtx: FlowCtxOf<'tools:call-tool'>) {
     const { tool, toolContext } = flowCtx.state;
     if (!tool || !toolContext) return;
+    assertInvalidationFor(toolContext.metadata.cache, this.options);
+    this.planInvalidation(flowCtx);
 
     // Check bypass header
     if (this.shouldBypassCache(flowCtx)) {
@@ -295,10 +379,13 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       return;
     }
 
-    const hash = this.buildCacheKey(tool.fullName, toolContext, callSurfaceOf(flowCtx));
-    if (hash === undefined) return;
-
     const cacheStore = this.get(CacheStoreToken);
+    const callKey = await this.resolveKey(cacheStore, tool, toolContext, callSurfaceOf(flowCtx), cache);
+    // A lookup that resolved no key stores nothing either: its write must not resolve a newer one
+    this.readKeys.set(toolContext, callKey ?? NOT_CACHED);
+    if (callKey === undefined) return;
+    const hash = callKey.key;
+
     const cached = await cacheStore.getValue(hash);
 
     if (cached !== undefined && cached !== null) {
@@ -357,70 +444,130 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       return;
     }
 
-    const hash = this.buildCacheKey(tool.fullName, toolContext, callSurfaceOf(flowCtx));
-    if (hash === undefined) return;
-
+    // The key the call read under, so an invalidation that came while the tool ran leaves what it computed unread
     const cacheStore = this.get(CacheStoreToken);
-    await cacheStore.setValue(hash, toolContext.output, this.getTtl(cache));
+    const readKey = this.readKeys.get(toolContext);
+    this.readKeys.delete(toolContext);
+    if (readKey === NOT_CACHED) return;
+    const callKey = readKey ?? (await this.resolveKey(cacheStore, tool, toolContext, callSurfaceOf(flowCtx), cache));
+    if (callKey === undefined) return;
+
+    await cacheStore.setValue(callKey.key, toolContext.output, this.getTtl(cache));
+    // An invalidation that came while the tool ran must not have its entry found again once its generation expires
+    if (callKey.generationKeys && callKey.generations) {
+      const current = await cacheStore.readGenerations?.(callKey.generationKeys);
+      if (!sameGenerations(callKey.generations, current)) await cacheStore.delete(callKey.key);
+    }
   }
 
   /**
-   * The identity a cache entry belongs to (GHSA-r6v6-p4r8-p936).
-   *
-   * Most caches sit in front of tools whose output depends on who is asking. Without this the
-   * key was the tool plus its arguments, so the first caller's response was served to every
-   * later one: `getProfile({})` is the same key for everybody.
-   *
-   * The session is the last resort rather than the first choice, because an authenticated
-   * caller can hold several sessions and should share their own cached entries across them.
-   *
-   * Undefined for a caller with none of these: no later call could build its key again.
+   * The generations a tool that declares `invalidates` renews after it succeeds, worked out from its validated input
+   * before it runs, so a target it cannot name fails the call before the tool changes anything.
    */
-  private resolveCallerIdentity(toolContext: unknown): string | undefined {
-    const ctx = toolContext as {
-      authInfo?: { extra?: Record<string, unknown>; clientId?: string };
-      tryGetContext?: () => {
-        verifiedSessionId?: string;
-        authInfo?: { extra?: Record<string, unknown>; clientId?: string };
-      };
+  private planInvalidation(flowCtx: FlowCtxOf<'tools:call-tool'>): void {
+    const { tool, toolContext } = flowCtx.state;
+    const cache = toolContext?.metadata.cache;
+    if (!tool || !toolContext || typeof cache !== 'object' || cache.invalidates === undefined) return;
+    const source = {
+      callerIdentity: callerIdentityOf(callerSourceOf(toolContext)),
+      callingApp: appOfTool(tool.fullName, tool.name),
+      validatedInputs: validatedInputsOf(this.get(ScopeEntry)),
     };
-
-    const requestContext = ctx.tryGetContext?.();
-    const authInfo = ctx.authInfo ?? requestContext?.authInfo;
-    const issuer = verifiedIssuerOf(authInfo);
-
-    // An `anon:` id is minted per request or per session, so it names no one; the session below still can.
-    const subject = authInfo?.extra?.['sub'] ?? authInfo?.extra?.['userId'];
-    if (!isAnonymousSubject(subject)) return subjectIdentity('user', subject, issuer);
-    if (!isAnonymousSubject(authInfo?.clientId)) return subjectIdentity('client', authInfo?.clientId, issuer);
-
-    // Stateless, per-request and unaccepted client session ids identify no one; only a verified session does.
-    const sessionId = requestContext?.verifiedSessionId;
-    if (sessionId) return `session:${sessionId}`;
-
-    return undefined;
+    const targets = resolveFromInput(cache.invalidates, toolContext.input);
+    this.plannedInvalidations.set(toolContext, generationKeysOfTargets(targets, source));
   }
 
   /**
-   * Build the storage key for a tool call, or undefined when the caller has no identity to key by:
-   * such a call is neither served from the cache nor stored in it.
+   * After a successful call of a tool that declares `invalidates`, invalidate the entries it names. The call has already
+   * changed something, so a store that does not answer never turns it into an error: the renewal is tried again, and
+   * failing that, this instance neither serves nor stores those generations' entries, and renews them on its next lookup.
+   */
+  @ToolHook.Did('execute', { priority: 1000 })
+  async invalidateAfterWrite(flowCtx: FlowCtxOf<'tools:call-tool'>) {
+    const { toolContext } = flowCtx.state;
+    const generationKeys = toolContext ? this.plannedInvalidations.get(toolContext) : undefined;
+    if (!toolContext || !generationKeys) return;
+    this.plannedInvalidations.delete(toolContext);
+    if (isErrorResult(toolContext.output) || generationKeys.length === 0) return;
+    await this.renewGenerations(generationKeys);
+  }
+
+  /** Renew generations, trying again on a failure; ones the store never takes are kept to renew on the next lookup. */
+  private async renewGenerations(generationKeys: readonly string[]): Promise<void> {
+    const cacheStore = this.get(CacheStoreToken);
+    const ttl = generationTtlOf(this.options, this.get(ScopeEntry));
+    const failuresBefore = this.renewalFailures;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await cacheStore.renewGenerations?.(generationKeys, ttl);
+        for (const generationKey of generationKeys) {
+          const markedAt = this.unrenewedGenerations.get(generationKey);
+          if (markedAt !== undefined && markedAt <= failuresBefore) this.unrenewedGenerations.delete(generationKey);
+        }
+        return;
+      } catch (error) {
+        if (attempt < RENEWAL_ATTEMPTS) {
+          await delay(RENEWAL_RETRY_MS * attempt);
+          continue;
+        }
+        this.renewalFailures += 1;
+        for (const generationKey of generationKeys) this.unrenewedGenerations.set(generationKey, this.renewalFailures);
+        this.get(FrontMcpLogger).warn(
+          'CachePlugin could not renew the generations a write invalidates; this instance skips their entries ' +
+            'and tries again on its next lookup',
+          { error: error instanceof Error ? error.message : String(error) },
+        );
+        return;
+      }
+    }
+  }
+
+  /**
+   * The storage key of a tool call, or undefined when the caller has no identity to key by: such a call is neither
+   * served from the cache nor stored in it.
    *
    * Read and write both go through here. They used to build the key at two separate call
    * sites, and a key that differs between them silently disables the cache rather than
    * failing visibly. The call's surface is part of it: what a tool acting for the caller
-   * (CodeCall's search and describe) returns depends on it.
+   * (CodeCall's search and describe) returns depends on it. So are the generations of its
+   * tool, call, caller and tags once one was invalidated: renewing one gives the call a new key.
    */
-  private buildCacheKey(
-    toolFullName: string,
+  private async resolveKey(
+    cacheStore: CacheStoreInterface,
+    tool: { name: string; fullName: string },
     toolContext: { input?: unknown },
     surface: string | undefined,
-  ): string | undefined {
-    const identity = this.options.keyByIdentity === false ? 'shared' : this.resolveCallerIdentity(toolContext);
+    cache: CachePluginToolOptions | true | undefined,
+  ): Promise<CallKey | undefined> {
+    const shared = this.options.keyByIdentity === false;
+    const identity = shared ? 'shared' : callerIdentityOf(callerSourceOf(toolContext));
     if (identity === undefined) return undefined;
+
+    const { input } = toolContext;
+    // Off, a lookup reads nothing more than in 1.15.0
+    const generationKeys = this.options.invalidation
+      ? generationKeysOfEntry(tool, input, shared ? undefined : identity, cache)
+      : undefined;
+    if (generationKeys && this.unrenewedGenerations.size > 0) {
+      await this.renewGenerations([...this.unrenewedGenerations.keys()]);
+      if (generationKeys.some((generationKey) => this.unrenewedGenerations.has(generationKey))) return undefined;
+    }
+    const generations = generationKeys && (await cacheStore.readGenerations?.(generationKeys));
+    // Left out until one is renewed, so the key of a call nothing invalidated is the key 1.15.0 built
+    const invalidated = generations?.some((generation) => generation !== null) ? generations : undefined;
 
     // Digest rather than concatenate: `hashObject` joined keys and values with `:` and `;`,
     // so distinct inputs could produce the same string, and the key grew with the payload.
-    return sha256Hex(JSON.stringify({ identity, tool: toolFullName, input: stableValue(toolContext.input), surface }));
+    const key = sha256Hex(
+      JSON.stringify({
+        identity,
+        tool: tool.fullName,
+        input: stableValue(input),
+        surface,
+        ...(invalidated && { generations: invalidated }),
+      }),
+    );
+    return { key, generationKeys, generations };
   }
 
   /**
@@ -439,19 +586,92 @@ function callSurfaceOf(flowCtx: FlowCtxOf<'tools:call-tool'>): string | undefine
   return typeof surface === 'string' ? surface : undefined;
 }
 
-/** The issuer of the caller's verified token, or undefined when it names none. */
-function verifiedIssuerOf(authInfo: unknown): string | undefined {
-  const issuer = resolvePrincipal(authInfo as Partial<Record<string, unknown>> | undefined).claims['iss'];
-  return typeof issuer === 'string' && issuer.length > 0 ? issuer : undefined;
+function delay(ms: number): Promise<void> {
+  return new Promise((settle) => setTimeout(settle, ms));
+}
+
+/** A call's storage key, with the generations it holds and their keys when invalidation is on. */
+interface CallKey {
+  key: string;
+  generationKeys: string[] | undefined;
+  generations: (string | null)[] | undefined;
+}
+
+/** The generation keys of a call's tool, call, caller and tags. */
+function generationKeysOfEntry(
+  tool: { name: string; fullName: string },
+  input: unknown,
+  identity: string | undefined,
+  cache: CachePluginToolOptions | true | undefined,
+): string[] {
+  const tags = typeof cache === 'object' ? resolveFromInput(cache.tags, input) : [];
+  return generationKeysOfCall({ toolName: tool.name, toolFullName: tool.fullName, input, identity, tags });
+}
+
+/** Whether the generations read now are the ones the call read before running; none read counts as unchanged. */
+function sameGenerations(read: (string | null)[], current: (string | null)[] | undefined): boolean {
+  return current === undefined || read.every((generation, index) => generation === current[index]);
 }
 
 /**
- * A signed-in caller's identity: `<kind>:<subject>`, paired with the issuer of its token when the token names one,
- * since a subject is unique only within its issuer.
+ * The calls a target's `input` names: for each of the server's tools it names, the tool's full name and the input once
+ * the tool validated it (as a call's input is before it is cached).
+ *
+ * @throws CachePluginConfigurationError when the server has no tool it names, which could tell what the input becomes,
+ *   or when no tool it names takes the input
  */
-function subjectIdentity(kind: 'user' | 'client', subject: unknown, issuer: string | undefined): string {
-  const identity = `${kind}:${subject}`;
-  return issuer === undefined ? identity : JSON.stringify([issuer, identity]);
+function validatedInputsOf(scope: ScopeEntry): ValidatedInputs {
+  return (toolName, app, input) => {
+    const tools = scope.tools
+      .getTools(true)
+      .filter((tool) => tool.name === toolName && (app === undefined || appOfTool(tool.fullName, tool.name) === app));
+    if (tools.length === 0) {
+      throw new CachePluginConfigurationError(
+        `CachePlugin invalidation names tool "${toolName}" with an input, and this server has no such tool to ` +
+          'validate it: name the tool without an input, or invalidate from a server that has it.',
+      );
+    }
+    const calls = tools.flatMap((tool) => {
+      try {
+        return [{ toolFullName: tool.fullName, input: tool.parseInput({ name: tool.name, arguments: input }) }];
+      } catch {
+        return [];
+      }
+    });
+    if (calls.length === 0) {
+      throw new CachePluginConfigurationError(
+        `CachePlugin invalidation input is not an input tool "${toolName}" takes.`,
+      );
+    }
+    return calls;
+  };
+}
+
+/** Refuse `cache.tags` or `cache.invalidates` on a tool while `invalidation` is off, before the tool runs. */
+function assertInvalidationFor(cache: CachePluginToolOptions | true | undefined, options: CachePluginOptions): void {
+  if (options.invalidation || typeof cache !== 'object') return;
+  if (cache.tags !== undefined || cache.invalidates !== undefined) {
+    throw new CachePluginConfigurationError(INVALIDATION_OFF_MESSAGE);
+  }
+}
+
+/** The auth info and verified session of a tool call, from its own auth info or its request context. */
+function callerSourceOf(toolContext: unknown): CallerSource {
+  const ctx = toolContext as {
+    authInfo?: CallerSource['authInfo'];
+    tryGetContext?: () => CallerSource | undefined;
+  };
+  const requestContext = ctx.tryGetContext?.();
+  return { authInfo: ctx.authInfo ?? requestContext?.authInfo, verifiedSessionId: requestContext?.verifiedSessionId };
+}
+
+/** A metadata list given as is, or as a function of the call's input. */
+function resolveFromInput<Item>(
+  value: readonly Item[] | CacheInputFunction<readonly Item[]> | undefined,
+  input: unknown,
+): readonly Item[] {
+  if (value === undefined) return [];
+  return typeof value === 'function' ? value(input as Record<string, unknown>) : value;
 }
 
 /**
@@ -462,24 +682,4 @@ function isErrorResult(output: unknown): boolean {
   if (typeof output !== 'object' || output === null) return false;
   const result = output as { content?: unknown; isError?: unknown };
   return result.isError === true && Array.isArray(result.content);
-}
-
-/**
- * Reduce a value to a form whose JSON encoding does not depend on key insertion order, so the
- * same arguments always produce the same key.
- */
-function stableValue(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(stableValue);
-  }
-  if (typeof value === 'object' && value !== null) {
-    const source = value as Record<string, unknown>;
-    return Object.keys(source)
-      .sort()
-      .reduce<Record<string, unknown>>((acc, key) => {
-        acc[key] = stableValue(source[key]);
-        return acc;
-      }, {});
-  }
-  return value;
 }

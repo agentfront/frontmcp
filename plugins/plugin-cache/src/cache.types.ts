@@ -21,7 +21,50 @@ export interface CachePluginToolOptions {
    * Default is false.
    */
   slideWindow?: boolean;
+
+  /**
+   * Tags this tool's entries are filed under, or a function of the call's input that returns them, so
+   * `this.cache.invalidate({ tag })` or another tool's `invalidates` can invalidate them.
+   *
+   * @example
+   * ```typescript
+   * cache: { ttl: 300, tags: (input) => [`customer:${input.id}`] }
+   * ```
+   */
+  tags?: readonly string[] | CacheInputFunction<readonly string[]>;
+
+  /**
+   * Entries this tool makes stale, invalidated after each successful call: tool names, other targets, or a function of
+   * the call's input that returns them. A tool that declares `invalidates` is never cached itself.
+   *
+   * @example
+   * ```typescript
+   * cache: { invalidates: (input) => [{ tool: 'get_customer', input: { id: input.id } }, 'list_customers'] }
+   * ```
+   */
+  invalidates?: readonly CacheInvalidation[] | CacheInputFunction<readonly CacheInvalidation[]>;
 }
+
+/** A function of a tool call's validated input. */
+export type CacheInputFunction<Result> = {
+  // A method, so a function that declares its own input type is accepted
+  fromInput(input: Record<string, unknown>): Result;
+}['fromInput'];
+
+/**
+ * Cache entries to invalidate:
+ * - a tool name, or `{ tool }`: every entry of that tool;
+ * - `{ tool, input }`: the entries of that tool for these arguments, for every caller;
+ * - `{ tag }`: every entry filed under the tag;
+ * - `{ caller: 'current' }`: every entry of the caller making this call.
+ *
+ * A tool is the calling app's: `app` names another app, and `allApps: true` means the tool of that name in every app.
+ */
+export type CacheInvalidation =
+  | string
+  | { tool: string; input?: Record<string, unknown>; app?: string; allApps?: boolean }
+  | { tag: string }
+  | { caller: 'current' };
 
 export interface BaseCachePluginOptions {
   /**
@@ -78,6 +121,15 @@ export interface BaseCachePluginOptions {
    * @default true
    */
   keyByIdentity?: boolean;
+
+  /**
+   * Turn on invalidation: `this.cache.invalidate()`, a tool's `cache.tags` and a write tool's `cache.invalidates`.
+   * Each lookup then reads the generations of its tool, call, caller and tags first, one more round trip to Redis or
+   * Vercel KV. Off, a lookup makes the same store calls as in 1.15.0, and the invalidation APIs throw
+   * `CachePluginConfigurationError`.
+   * @default false
+   */
+  invalidation?: boolean;
 }
 
 export interface RedisClientCachePluginOptions extends BaseCachePluginOptions {
@@ -165,4 +217,16 @@ export interface CacheStoreInterface {
   exists(key: string): Promise<boolean>;
 
   close(): Promise<void>;
+
+  /**
+   * The current generation of each key: null for one never renewed. A cache key holds the generations of its tool,
+   * call, caller and tags, so renewing one gives every entry under it a new key.
+   */
+  readGenerations?(generationKeys: readonly string[]): Promise<(string | null)[]>;
+
+  /**
+   * Give each key a new generation, kept for `ttlSeconds` (no expiry when undefined): the entries whose keys held the
+   * old one are no longer found. It may expire once every entry it hid has expired.
+   */
+  renewGenerations?(generationKeys: readonly string[], ttlSeconds?: number): Promise<void>;
 }
