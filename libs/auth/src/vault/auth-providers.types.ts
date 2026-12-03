@@ -368,6 +368,12 @@ export interface CredentialSource {
   deleteUser?(user: CredentialPrincipal): Promise<void>;
 }
 
+/** A secret the vault encrypts credentials with; `kid` defaults to a hash of the key derived from the secret. */
+export interface AuthProvidersVaultKey {
+  kid?: string;
+  secret: string;
+}
+
 /**
  * Configuration options for AuthProviders vault
  */
@@ -398,6 +404,13 @@ export interface AuthProvidersVaultOptions {
 
   /** Credential providers to register */
   providers?: CredentialProviderConfig[];
+
+  /**
+   * The secrets credentials in a shared store are encrypted with, in place of `VAULT_SECRET` and
+   * `VAULT_SECRET_PREVIOUS`: the first encrypts, and every one decrypts, so a credential written under an earlier
+   * secret is still read, and encrypted again under the first.
+   */
+  keys?: AuthProvidersVaultKey[];
 }
 
 export const authProvidersVaultOptionsSchema = z
@@ -412,6 +425,10 @@ export const authProvidersVaultOptionsSchema = z
     defaultCacheTtl: z.number().nonnegative().optional().default(3600000),
     maxCredentialsPerSession: z.number().positive().optional().default(100),
     providers: z.array(credentialProviderConfigSchema).optional(),
+    keys: z
+      .array(z.object({ kid: z.string().min(1).optional(), secret: z.string().min(1) }).strict())
+      .min(1)
+      .optional(),
   })
   .strict();
 
