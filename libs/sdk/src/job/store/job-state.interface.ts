@@ -75,7 +75,8 @@ export interface WorkflowRunRecord extends JobRunRecord {
     string,
     {
       jobName: string;
-      state: JobExecutionState;
+      /** How the step ended: `completed`, `failed`, or `skipped` (by its `condition`, or a failed dependency). */
+      state: JobExecutionState | 'skipped';
       outputs?: Record<string, unknown>;
       error?: { message: string; name?: string };
       startedAt: number;

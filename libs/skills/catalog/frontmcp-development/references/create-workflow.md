@@ -127,6 +127,8 @@ Steps form a directed acyclic graph (DAG) based on their `dependsOn` declaration
 3. Runs newly unblocked steps in parallel
 4. Continues until every step has run or been skipped. A step that fails (without `continueOnError`) skips every step that depends on it, directly or not; the steps that don't depend on it still run, and the run ends `failed`
 
+Each step's result (`state`, `outputs`, and `error` for a failed step) reaches the run record as the step ends, so `get_workflow_status` returns the steps that ended while the run goes on, and keeps them when it fails, times out or is cancelled.
+
 A step is tried as many times as its `retry` says, else its job's `retry`; with neither it is tried once, as `execute_job` runs the job. Up to 1.11.2 a step whose job had no `retry` was tried 3 times, and a failed step skipped only the steps that named it in `dependsOn`: their own dependents still ran.
 
 ### Parallel Steps

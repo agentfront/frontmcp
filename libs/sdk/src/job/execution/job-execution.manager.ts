@@ -21,7 +21,7 @@ import {
 } from '../../errors';
 import { outlasts } from '../../provider/provider.lifecycle';
 import { isAlive } from '../../task/helpers/process-liveness';
-import { WorkflowEngine } from '../../workflow/engine/workflow.engine';
+import { WorkflowEngine, type WorkflowStepRunResult } from '../../workflow/engine/workflow.engine';
 import { parseWorkflowInput } from '../../workflow/workflow.utils';
 import { type JobAdmissionGate } from '../job-admission';
 import {
@@ -1043,7 +1043,7 @@ export class JobExecutionManager {
    */
   private async writeEnd(
     runId: string,
-    update: Partial<JobRunRecord> & { state: JobExecutionState },
+    update: Partial<JobRunRecord | WorkflowRunRecord> & { state: JobExecutionState },
   ): Promise<JobExecutionState | undefined> {
     if (await this.write(runId, update)) return update.state;
     return (await this.stateStore.getRun(runId))?.state === 'cancelled' ? 'cancelled' : undefined;
@@ -1086,9 +1086,20 @@ export class JobExecutionManager {
       }
       await status('running');
 
+      // Each step's result reaches the run record as the step ends, so `get_workflow_status` shows the run's steps
+      // while it goes on, and keeps them when the run fails, times out or is cancelled
+      const stepResults: WorkflowRunRecord['stepResults'] = {};
+      const onStepResult = (stepId: string, step: WorkflowStepRunResult) => {
+        stepResults[stepId] = step;
+        this.updateState(runId, { stepResults: { ...stepResults } }).catch((error: unknown) =>
+          this.logger.warn(`Could not record step "${stepId}" of run ${runId}: ${toJobError(error).message}`),
+        );
+      };
+
       let result: WorkflowExecutionResult;
       try {
         const engine = new WorkflowEngine(workflow.metadata, jobRegistry, this.logger, {
+          onStepResult,
           authInfo: opts.authInfo ?? {},
           contextProviders: opts.contextProviders,
           context: opts.context,
@@ -1102,14 +1113,16 @@ export class JobExecutionManager {
       } catch (err) {
         const error = toJobError(err);
         const state = await this.withRunLock(runId, () =>
-          this.writeWorkflowEnd(runId, { state: finishedStateOf(error), error }),
+          this.writeWorkflowEnd(runId, { state: finishedStateOf(error), error, stepResults }),
         );
         if (state) await status(state);
         throw error;
       }
 
       const ended = result.state === 'completed' ? 'completed' : 'failed';
-      const state = await this.withRunLock(runId, () => this.writeWorkflowEnd(runId, { state: ended, result }));
+      const state = await this.withRunLock(runId, () =>
+        this.writeWorkflowEnd(runId, { state: ended, result, stepResults }),
+      );
       if (state) await status(state);
       if (state === ended) return { runId, result, state, logs: [] };
       // Another end won the write: answer what the store keeps
@@ -1126,11 +1139,20 @@ export class JobExecutionManager {
    */
   private async writeWorkflowEnd(
     runId: string,
-    outcome: { state: JobExecutionState; result?: WorkflowExecutionResult; error?: Error },
+    outcome: {
+      state: JobExecutionState;
+      result?: WorkflowExecutionResult;
+      error?: Error;
+      stepResults: WorkflowRunRecord['stepResults'];
+    },
   ): Promise<JobExecutionState | undefined> {
-    if (await this.cancelRequested(runId)) return this.writeEnd(runId, cancelledUpdate(new JobCancelledError(runId)));
+    const steps = { stepResults: { ...outcome.stepResults } };
+    if (await this.cancelRequested(runId)) {
+      return this.writeEnd(runId, { ...cancelledUpdate(new JobCancelledError(runId)), ...steps });
+    }
     const { error } = outcome;
     return this.writeEnd(runId, {
+      ...steps,
       state: outcome.state,
       ...(outcome.result === undefined ? {} : { result: outcome.result }),
       ...(error ? { error: storedRunError(error) } : {}),

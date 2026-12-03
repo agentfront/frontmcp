@@ -17,6 +17,18 @@ import { toJobError } from '../../job/job-attempt';
 import { type JobRegistryInterface } from '../../job/job.registry';
 import { WorkflowStepExecutor, type WorkflowStepExecutorExtra } from './workflow-step.executor';
 
+/** A step's result as the run record keeps it: with its job, and when it started and ended. */
+export interface WorkflowStepRunResult extends WorkflowStepResult {
+  jobName: string;
+  startedAt: number;
+  completedAt: number;
+}
+
+export interface WorkflowEngineExtra extends WorkflowStepExecutorExtra {
+  /** Told as each step ends (completed, failed or skipped), so the run record shows the steps while the run goes on. */
+  onStepResult?: (stepId: string, result: WorkflowStepRunResult) => void;
+}
+
 /**
  * DAG-based workflow execution engine.
  *
@@ -39,17 +51,19 @@ export class WorkflowEngine {
   private readonly maxConcurrency: number;
   /** The run's signal: once it aborts, no step starts, and the run ends with its reason. */
   private readonly signal?: AbortSignal;
+  private readonly onStepResult?: WorkflowEngineExtra['onStepResult'];
 
   constructor(
     metadata: WorkflowMetadata,
     jobRegistry: JobRegistryInterface,
     logger: FrontMcpLogger,
-    extra: WorkflowStepExecutorExtra,
+    { onStepResult, ...extra }: WorkflowEngineExtra,
   ) {
     this.metadata = metadata;
     this.logger = logger;
     this.maxConcurrency = metadata.maxConcurrency ?? 5;
     this.signal = extra.signal;
+    this.onStepResult = onStepResult;
     this.stepExecutor = new WorkflowStepExecutor(jobRegistry, logger, {
       ...extra,
       workflowName: extra.workflowName ?? metadata.name,
@@ -71,6 +85,19 @@ export class WorkflowEngine {
 
     // Step results store
     const stepResults = new Map<string, WorkflowStepResult>();
+    const record = (step: WorkflowStep, result: WorkflowStepResult, stepStartedAt = Date.now()) => {
+      stepResults.set(step.id, result);
+      try {
+        this.onStepResult?.(step.id, {
+          ...result,
+          jobName: step.jobName,
+          startedAt: stepStartedAt,
+          completedAt: Date.now(),
+        });
+      } catch (error) {
+        this.logger.warn(`Could not report the result of step "${step.id}": ${toJobError(error).message}`);
+      }
+    };
 
     // Build step context accessor
     const stepsContext: WorkflowStepContext = {
@@ -121,7 +148,7 @@ export class WorkflowEngine {
           if (hasFailedDep) {
             skipped.add(step.id);
             blocked.add(step.id);
-            stepResults.set(step.id, { outputs: {}, state: 'skipped' });
+            record(step, { outputs: {}, state: 'skipped' });
             this.logger.info(`Skipping step "${step.id}" due to failed dependency`);
           }
         }
@@ -132,7 +159,7 @@ export class WorkflowEngine {
           // Deadlock: mark all remaining steps as skipped
           for (const step of remaining) {
             skipped.add(step.id);
-            stepResults.set(step.id, { outputs: {}, state: 'skipped' });
+            record(step, { outputs: {}, state: 'skipped' });
             this.logger.info(`Skipping step "${step.id}" — unreachable due to deadlock`);
           }
           break;
@@ -152,19 +179,20 @@ export class WorkflowEngine {
               const shouldRun = step.condition(stepsContext, workflowInput);
               if (!shouldRun) {
                 skipped.add(step.id);
-                stepResults.set(step.id, { outputs: {}, state: 'skipped' });
+                record(step, { outputs: {}, state: 'skipped' });
                 this.logger.info(`Skipping step "${step.id}" (condition returned false)`);
                 return;
               }
             } catch (err) {
               this.logger.warn(`Step "${step.id}" condition evaluation failed: ${err}`);
               skipped.add(step.id);
-              stepResults.set(step.id, { outputs: {}, state: 'skipped' });
+              record(step, { outputs: {}, state: 'skipped' });
               return;
             }
           }
 
           // Execute step
+          const stepStartedAt = Date.now();
           try {
             // Compute input
             const input =
@@ -174,12 +202,12 @@ export class WorkflowEngine {
 
             const result = await this.stepExecutor.executeStep(step, input);
             completed.add(step.id);
-            stepResults.set(step.id, result);
+            record(step, result, stepStartedAt);
             this.logger.info(`Step "${step.id}" completed successfully`);
           } catch (err) {
             // The step's result says why it failed, as a failed job run's `error` does
             const { name, message } = toJobError(err);
-            stepResults.set(step.id, { outputs: {}, state: 'failed', error: { name, message } });
+            record(step, { outputs: {}, state: 'failed', error: { name, message } }, stepStartedAt);
             if (step.continueOnError) {
               completed.add(step.id);
               this.logger.warn(`Step "${step.id}" failed but continueOnError=true: ${err}`);
