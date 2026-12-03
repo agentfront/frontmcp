@@ -80,7 +80,7 @@ export class WorkflowEngine {
     const steps = this.metadata.steps;
 
     // Validate DAG
-    this.validateDag(steps);
+    validateWorkflowDag(steps);
 
     // Step results store
     const stepResults = new Map<string, WorkflowStepResult>();
@@ -257,51 +257,53 @@ export class WorkflowEngine {
       this.signal?.removeEventListener('abort', followRun);
     }
   }
+}
 
-  /**
-   * Validate the DAG: detect cycles and missing step references.
-   */
-  private validateDag(steps: WorkflowStep[]): void {
-    const ids = new Set(steps.map((s) => s.id));
+/**
+ * Validate a workflow's steps: unique ids, a `dependsOn` that names only its own steps, and no cycle.
+ *
+ * @throws WorkflowDagValidationError naming the first problem
+ */
+export function validateWorkflowDag(steps: WorkflowStep[]): void {
+  const ids = new Set(steps.map((s) => s.id));
 
-    // Check for duplicate IDs
-    if (ids.size !== steps.length) {
-      throw new WorkflowDagValidationError('Workflow has duplicate step IDs');
-    }
+  // Check for duplicate IDs
+  if (ids.size !== steps.length) {
+    throw new WorkflowDagValidationError('Workflow has duplicate step IDs');
+  }
 
-    // Check for missing dependencies
-    for (const step of steps) {
-      for (const dep of step.dependsOn ?? []) {
-        if (!ids.has(dep)) {
-          throw new WorkflowDagValidationError(`Step "${step.id}" depends on unknown step "${dep}"`);
-        }
+  // Check for missing dependencies
+  for (const step of steps) {
+    for (const dep of step.dependsOn ?? []) {
+      if (!ids.has(dep)) {
+        throw new WorkflowDagValidationError(`Step "${step.id}" depends on unknown step "${dep}"`);
       }
     }
+  }
 
-    // Detect cycles using DFS
-    const stepMap = new Map(steps.map((s) => [s.id, s]));
-    const visiting = new Set<string>();
-    const visited = new Set<string>();
+  // Detect cycles using DFS
+  const stepMap = new Map(steps.map((s) => [s.id, s]));
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
 
-    const dfs = (id: string): void => {
-      if (visited.has(id)) return;
-      if (visiting.has(id)) {
-        throw new WorkflowDagValidationError(`Workflow has a cycle involving step "${id}"`);
-      }
-      visiting.add(id);
-      const step = stepMap.get(id);
-      if (!step) {
-        throw new WorkflowDagValidationError(`Step "${id}" not found during cycle detection`);
-      }
-      for (const dep of step.dependsOn ?? []) {
-        dfs(dep);
-      }
-      visiting.delete(id);
-      visited.add(id);
-    };
-
-    for (const step of steps) {
-      dfs(step.id);
+  const dfs = (id: string): void => {
+    if (visited.has(id)) return;
+    if (visiting.has(id)) {
+      throw new WorkflowDagValidationError(`Workflow has a cycle involving step "${id}"`);
     }
+    visiting.add(id);
+    const step = stepMap.get(id);
+    if (!step) {
+      throw new WorkflowDagValidationError(`Step "${id}" not found during cycle detection`);
+    }
+    for (const dep of step.dependsOn ?? []) {
+      dfs(dep);
+    }
+    visiting.delete(id);
+    visited.add(id);
+  };
+
+  for (const step of steps) {
+    dfs(step.id);
   }
 }

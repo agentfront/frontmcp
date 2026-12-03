@@ -14,9 +14,11 @@ import { type JobType } from '../common/interfaces/job.interface';
 import { type FrontMcpLogger } from '../common/interfaces/logger.interface';
 import { type WorkflowType } from '../common/interfaces/workflow.interface';
 import { type JobRunner } from '../common/metadata/job.metadata';
+import { type WorkflowStep } from '../common/metadata/workflow.metadata';
 import type FlowRegistry from '../flows/flow.registry';
 import { FrontMcpConfig } from '../front-mcp/front-mcp.tokens';
 import type ProviderRegistry from '../provider/provider.registry';
+import { validateWorkflowDag } from '../workflow/engine/workflow.engine';
 import ExecuteWorkflowTool from '../workflow/tools/execute-workflow.tool';
 import GetWorkflowStatusTool from '../workflow/tools/get-workflow-status.tool';
 import ListWorkflowsTool from '../workflow/tools/list-workflows.tool';
@@ -236,6 +238,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
     await definitionStore.dispose();
     throw error;
   }
+  warnInvalidWorkflowDags(workflowRegistry.getWorkflows(true), logger);
 
   // Machine-wide admission keeps its leases in the job store, which a memory store shares with no other process
   let admission: ReturnType<typeof createJobAdmission>;
@@ -535,5 +538,23 @@ function completionStatusOf(state: unknown): JobCompletionEvent['status'] | unde
       return 'cancelled';
     default:
       return undefined;
+  }
+}
+
+/**
+ * Warn at startup about each workflow whose steps every run of it fails on (a duplicate step id, a `dependsOn` that
+ * names no step of it, or a cycle), which used to show only when a run started. The server still starts.
+ */
+function warnInvalidWorkflowDags(
+  workflows: readonly { name: string; metadata: { steps: WorkflowStep[] } }[],
+  logger: FrontMcpLogger,
+): void {
+  for (const workflow of workflows) {
+    try {
+      validateWorkflowDag(workflow.metadata.steps);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      logger.warn(`Workflow "${workflow.name}" fails every run: ${reason}`);
+    }
   }
 }
