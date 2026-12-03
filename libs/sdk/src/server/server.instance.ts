@@ -76,6 +76,8 @@ export class FrontMcpServerInstance extends FrontMcpServer {
   /** Write the host's notices to the SDK's logger, those given before it included. */
   setLogger(log: HostNoticeLog): void {
     this.notices.attach(log);
+    // A `hostFactory` host may be any FrontMcpServer, without the method
+    (this.host as Partial<HostServerAdapter>).setStartupLog?.((message) => log.info(message));
   }
 
   private setupDefaults() {

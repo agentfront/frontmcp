@@ -336,11 +336,13 @@ export class HttpListener {
   /**
    * Listen; `onBound` runs inside the `listening` callback, so what it sets is in place before any request.
    * Resolves `true` once listening, or `false` when `close()` cancelled this start before it finished.
+   * `announce` writes the `MCP HTTP (…) on …` line once listening: the console unless the host is given a logger.
    */
   async listen(
     portOrSocketPath: number | string,
     bindAddress: string | undefined,
     onBound: OnListenerBound,
+    announce: (message: string) => void = (message) => console.log(message),
   ): Promise<boolean> {
     const server = this.createServer();
     this.server = server;
@@ -370,7 +372,7 @@ export class HttpListener {
         }
       }
       if (this.server !== server) return false;
-      console.log(`MCP HTTP (${this.label}) on unix://${portOrSocketPath}`);
+      announce(`MCP HTTP (${this.label}) on unix://${portOrSocketPath}`);
       return true;
     }
 
@@ -401,7 +403,7 @@ export class HttpListener {
     if (this.server !== server) return false;
     this.names = loopbackNamesOf(boundAddress, partner);
     onBound(boundPort, boundAddress, this.names);
-    console.log(`MCP HTTP (${this.label}) on ${host}:${boundPort}`);
+    announce(`MCP HTTP (${this.label}) on ${host}:${boundPort}`);
     return true;
   }
 
