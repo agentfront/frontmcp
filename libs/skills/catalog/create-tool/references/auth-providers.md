@@ -53,6 +53,16 @@ export default class Server {}
   the secret without losing stored credentials, see "Rotating the vault secret" below. Servers that share a store but
   not their providers each set their own `authProvidersVault.namespace` (default `authproviders:`). Otherwise, or with
   `authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory.
+- `this.authProviders.refresh(name)` runs once per caller and provider, across requests and instances that share the
+  store: the first takes a lock in the vault store (set only when absent, with a TTL) and calls the provider's
+  `refresh` (else its `factory`) with a copy of the credential the vault keeps as `existingCredential`; the others wait
+  and answer what it kept. The result is written only while the vault still keeps the credential it was refreshed
+  from (one compare-and-set step on memory, Redis, Upstash, Vercel KV and SQLite stores), so a later refresh never
+  replaces a newer refresh token, and a `set()`, `rotate()` or `revoke()` that lands meanwhile wins. A lock lasts at
+  most `lockTtl` (default 15 seconds), an optional constructor option of `AuthProvidersVault`, not an `@FrontMcp` or
+  `authProvidersVault` setting; a waiter refreshes without the lock after twice that. On a store without an atomic
+  set-if-absent (Cloudflare KV, or an adapter without `expireIfEquals`), refreshes run one at a time per instance only,
+  with a debug log.
 - `origins: ['https://api.example.com', 'https://*.example.com']` on a provider limits where
   `this.fetch(url, { credentials: { provider } })` sends its credential: any other origin, or a loopback, private or
   link-local address not listed exactly, is refused with `CredentialOriginNotAllowedError`. On Node.js a host a
