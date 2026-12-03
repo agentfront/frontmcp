@@ -845,6 +845,13 @@ export interface FutureOptions {
    * @default false
    */
   strictAvailableWhen?: boolean;
+  /**
+   * The 2.0 entry names. Two tools, or two prompts, of one app (or of the server) declared under the same name and
+   * both available fail startup with `EntryValidationError`. Off, only the first is listed and called, as in 1.x,
+   * and a warning names them once. Versions of an entry whose `availableWhen` keeps them apart are allowed either way.
+   * @default false
+   */
+  uniqueEntryNames?: boolean;
 }
 
 const futureOptionsSchema = z.object({
@@ -854,6 +861,7 @@ const futureOptionsSchema = z.object({
   uniqueFlowNames: z.boolean().optional(),
   finalizeAfterStream: z.boolean().optional(),
   strictAvailableWhen: z.boolean().optional(),
+  uniqueEntryNames: z.boolean().optional(),
 });
 
 export const frontMcpBaseSchema = z.object({

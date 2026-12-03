@@ -172,6 +172,56 @@ function reportUnknownAvailabilityValues<T extends { name: string; metadata: { a
   }
 }
 
+/** Whether two entries can both be offered to one call: neither limits `surface`, or their surfaces share one. */
+function surfacesOverlap(first: EntryAvailability | undefined, second: EntryAvailability | undefined): boolean {
+  if (!first?.surface || !second?.surface) return true;
+  return first.surface.some((surface) => second.surface?.includes(surface));
+}
+
+/** The entries already reported as declared twice, by the first of the two. */
+const reportedDuplicates = new WeakSet<object>();
+
+/**
+ * Report two entries of one owner (an app, the server) declared under the same name that are both available here:
+ * only the first is listed and called. Entries whose `availableWhen` keeps them apart (versions of a tool for
+ * different runtimes, or surfaces) are not reported. Under `future.uniqueEntryNames` (`strict`) startup fails with
+ * `EntryValidationError`; otherwise a warning names the entry once.
+ */
+export function reportDuplicateEntryNames<
+  T extends { name: string; owner?: { kind: string; id: string }; metadata: { availableWhen?: EntryAvailability } },
+>(entryType: string, entries: readonly T[], logger: FrontMcpLogger, strict: boolean): void {
+  const ctx = getRuntimeContext();
+  const byOwnerAndName = new Map<string, T[]>();
+  for (const entry of entries) {
+    if (!isEntryAvailable(entry.metadata.availableWhen, ctx)) continue;
+    const key = `${entry.owner?.kind ?? ''}:${entry.owner?.id ?? ''}\u0000${entry.name}`;
+    const named = byOwnerAndName.get(key) ?? [];
+    named.push(entry);
+    byOwnerAndName.set(key, named);
+  }
+
+  const problems: string[] = [];
+  for (const [first, ...others] of byOwnerAndName.values()) {
+    const shadowed = others.filter((other) =>
+      surfacesOverlap(first.metadata.availableWhen, other.metadata.availableWhen),
+    );
+    if (shadowed.length === 0) continue;
+    const where = first.owner ? ` in ${first.owner.kind} "${first.owner.id}"` : '';
+    const problem = `${entryType} "${first.name}" is declared ${shadowed.length + 1} times${where}`;
+    if (strict) {
+      problems.push(problem);
+      continue;
+    }
+    if (reportedDuplicates.has(first.metadata)) continue;
+    reportedDuplicates.add(first.metadata);
+    logger.warn(
+      `${problem}: only the first is listed and called. Give each its own name, or make their availableWhen ` +
+        'exclusive. Set future: { uniqueEntryNames: true } in @FrontMcp to refuse it at startup; 2.0 refuses it by default.',
+    );
+  }
+  if (problems.length > 0) throw new EntryValidationError(entryType, problems.join('; '));
+}
+
 /**
  * Log availability filtering results for a set of entries at registry boot time.
  *

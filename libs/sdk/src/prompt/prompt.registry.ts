@@ -15,7 +15,7 @@ import {
   type PromptType,
   type ScopeEntry,
 } from '../common';
-import { logAvailabilityFiltering } from '../common/availability';
+import { logAvailabilityFiltering, reportDuplicateEntryNames } from '../common/availability';
 import { externalEntryAfterStartup } from '../common/utils/external-entry.utils';
 import {
   EntryValidationError,
@@ -177,6 +177,13 @@ export default class PromptRegistry extends RegistryAbstract<
     logAvailabilityFiltering('PromptRegistry', this.listAllInstances(), scope.logger, {
       strictValues: scope.metadata?.future?.strictAvailableWhen,
     });
+    // Two of the registry's own entries under one name: only the first is listed and called
+    reportDuplicateEntryNames(
+      'Prompt',
+      this.localRows.map((row) => row.instance),
+      scope.logger,
+      scope.metadata.future?.uniqueEntryNames === true,
+    );
 
     this.bump('reset');
 
