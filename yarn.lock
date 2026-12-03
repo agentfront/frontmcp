@@ -12428,7 +12428,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"esbuild@npm:0.27.3, esbuild@npm:^0.27.3, esbuild@npm:~0.27.0":
+"esbuild@npm:0.27.3, esbuild@npm:~0.27.0":
   version: 0.27.3
   resolution: "esbuild@npm:0.27.3"
   dependencies:
@@ -13684,7 +13684,7 @@ __metadata:
     "@types/yauzl": "npm:^2.10.3"
     "@types/yazl": "npm:^2.4.5"
     commander: "npm:^13.0.0"
-    esbuild: "npm:^0.27.3"
+    esbuild: "npm:^0.28.1"
     js-yaml: "npm:^4.3.2"
     jsonc-parser: "npm:^3.2.0"
     tslib: "npm:^2.3.0"

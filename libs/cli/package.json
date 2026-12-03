@@ -42,7 +42,7 @@
     "@frontmcp/utils": "1.15.1",
     "@rspack/core": "^1.7.6",
     "commander": "^13.0.0",
-    "esbuild": "^0.27.3",
+    "esbuild": "^0.28.1",
     "js-yaml": "^4.3.2",
     "jsonc-parser": "^3.2.0",
     "tslib": "^2.3.0",
