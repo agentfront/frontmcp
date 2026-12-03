@@ -66,6 +66,50 @@ describe('createVercelKvClient', () => {
     await expect(createVercelKvClient()).rejects.toBeInstanceOf(errors.StorageConfigError);
   });
 
+  describe('the deprecation of @vercel/kv', () => {
+    let warn: jest.SpiedFunction<typeof console.warn>;
+
+    beforeEach(() => {
+      warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    it('is said once per process, naming Upstash and 2.0, however many clients are built', async () => {
+      const { createVercelKvClient } = load(() => ({ createClient: jest.fn(() => client) }));
+
+      await createVercelKvClient({ url: 'https://kv.example.com', token: 't' });
+      await createVercelKvClient({ url: 'https://kv.example.com', token: 't' });
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toEqual(expect.stringContaining('@vercel/kv is deprecated'));
+      expect(warn.mock.calls[0][0]).toEqual(expect.stringContaining('FrontMCP 2.0 removes'));
+      expect(warn.mock.calls[0][0]).toEqual(expect.stringContaining('@upstash/redis'));
+    });
+
+    it('is not said when the client is not built', async () => {
+      delete process.env['KV_REST_API_URL'];
+      delete process.env['KV_REST_API_TOKEN'];
+      const { createVercelKvClient } = load(() => ({ createClient: jest.fn(() => client) }));
+
+      await expect(createVercelKvClient()).rejects.toThrow();
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('is said by the storage adapter when it connects', async () => {
+      jest.resetModules();
+      jest.doMock('@vercel/kv', () => ({ createClient: jest.fn(() => ({ exists: jest.fn(async () => 0) })) }));
+      const { VercelKvStorageAdapter } = require('../vercel-kv') as AdapterModule;
+
+      await new VercelKvStorageAdapter({ url: 'https://kv.example.com', token: 't' }).connect();
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toEqual(expect.stringContaining('@vercel/kv is deprecated'));
+    });
+  });
+
   it('says to install @vercel/kv when it cannot be loaded', async () => {
     const { createVercelKvClient } = load(() => {
       throw new Error("Cannot find module '@vercel/kv'");
