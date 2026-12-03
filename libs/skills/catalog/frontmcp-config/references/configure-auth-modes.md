@@ -180,7 +180,11 @@ auth: {
 Endpoints are derived from `provider` using standard OIDC paths
 (`/authorize`, `/token`, `/userinfo`, `/.well-known/jwks.json`). For
 non-standard IdPs, override them with
-`providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}`.
+`providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}`, or set
+`providerConfig.discoveryEnabled: true` (since 1.15.2) to read them from the
+provider's RFC 8414 or OpenID metadata at startup (the document whose `issuer`
+is `provider`; startup fails without one). Without it, a server with a derived
+endpoint logs a warning once, and 2.0 makes discovery the default.
 The code exchange and the refresh at the token endpoint follow no redirect (a
 redirect answers `provider_error`), and the userinfo request follows one only
 within its origin, so set these to the provider's final addresses. Up to 1.13

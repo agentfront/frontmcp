@@ -418,7 +418,8 @@ class Server {}
 
 - `provider` -- the upstream OAuth 2.1 authorization server base URL. Endpoints are
   derived from it (`/authorize`, `/token`, `/userinfo`, `/.well-known/jwks.json`)
-  unless overridden via `providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}`.
+  unless overridden via `providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}`, or read
+  from the provider's metadata with `providerConfig.discoveryEnabled: true` (since 1.15.2; 2.0's default).
 - `clientId` -- the OAuth client identifier **pre-registered** with the provider.
 - `providerConfig.id` -- stable id used by tools: `this.orchestration.getToken('idp')`.
 

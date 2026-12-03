@@ -145,6 +145,17 @@ export const providerConfigSchema = z.object({
 
   /** User info endpoint override */
   userInfoEndpoint: z.string().url().optional(),
+
+  /**
+   * Remote mode: read the provider's authorization, token, userinfo and JWKS endpoints from its RFC 8414 or
+   * OpenID metadata at startup (the document whose `issuer` is `provider`); `authEndpoint`, `tokenEndpoint`,
+   * `userInfoEndpoint` and `jwksUri` still override them. Startup fails when no such document is found. When
+   * `false`, each endpoint not overridden is `provider` followed by `/authorize`, `/token`, `/userinfo` and
+   * `/.well-known/jwks.json`, as in earlier releases, and a warning says so once. 2.0 makes `true` the default.
+   * Ignored in transparent mode.
+   * @default false
+   */
+  discoveryEnabled: z.boolean().optional(),
 });
 
 export type ProviderConfig = z.infer<typeof providerConfigSchema>;
