@@ -414,6 +414,10 @@ export class MemorySkillProvider implements MutableSkillStorageProvider {
       });
     }
 
+    // Results come back ordered by score. Among equal scores, a higher `priority`
+    // goes first; `sort` is stable, so equal priorities keep their order.
+    searchResults.sort((a, b) => b.score - a.score || (b.metadata.priority ?? 0) - (a.metadata.priority ?? 0));
+
     return searchResults;
   }
 
