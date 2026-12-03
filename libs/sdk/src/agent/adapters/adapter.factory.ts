@@ -375,7 +375,7 @@ function createBuiltinAdapter(
   const baseUrl = config.baseUrl
     ? resolveStringValue(config.baseUrl as string | WithConfig<string>, configResolver, entityContext)
     : undefined;
-  const { temperature, maxTokens } = config;
+  const { temperature, maxTokens, keepThinking } = config;
 
   return createProviderAdapterSync({
     provider: provider as 'openai' | 'anthropic',
@@ -384,5 +384,6 @@ function createBuiltinAdapter(
     baseUrl,
     temperature,
     maxTokens,
+    ...(keepThinking !== undefined && { keepThinking }),
   });
 }

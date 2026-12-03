@@ -487,11 +487,12 @@ export class AgentExecutionLoop {
           completion.toolCalls.map((tc) => tc.name),
         );
 
-        // Add assistant message with tool calls
+        // Add assistant message with tool calls (and the thinking that led to them, sent back with the results)
         const assistantMessage: AgentMessage = {
           role: 'assistant',
           content: completion.content,
           toolCalls: completion.toolCalls,
+          ...(completion.thinking?.length && { thinking: completion.thinking }),
         };
         messages.push(assistantMessage);
         callbacks.onIteration(iteration, assistantMessage);
@@ -580,11 +581,12 @@ export class AgentExecutionLoop {
           toolCalls.map((tc) => tc.name),
         );
 
-        // Add assistant message with tool calls
+        // Add assistant message with tool calls (and the thinking that led to them, sent back with the results)
         const assistantMessage: AgentMessage = {
           role: 'assistant',
           content: completion.content,
           toolCalls,
+          ...(completion.thinking?.length && { thinking: completion.thinking }),
         };
         messages.push(assistantMessage);
         this.config.onIteration?.(iteration, assistantMessage);
@@ -695,6 +697,7 @@ export class AgentExecutionLoop {
         finishReason: done?.finishReason ?? (toolCalls.length > 0 ? 'tool_calls' : 'stop'),
         ...(toolCalls.length > 0 && { toolCalls }),
         ...(done?.usage && { usage: done.usage }),
+        ...(done?.thinking?.length && { thinking: done.thinking }),
       };
     } else {
       completion = await adapter.completion(prompt, tools, options);

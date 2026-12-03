@@ -636,13 +636,19 @@ export type {
   AgentPrompt,
   AgentMessage,
   AgentCompletion,
+  AgentThinkingBlock,
   AgentToolCall,
   AgentToolDefinition,
 } from './agent';
 
 // LLM Adapters (direct SDK wrappers)
 export { OpenAIAdapter, AnthropicAdapter } from './agent/adapters';
-export type { OpenAIAdapterConfig, OpenAIApiMode, AnthropicAdapterConfig } from './agent/adapters';
+export type {
+  OpenAIAdapterConfig,
+  OpenAIApiMode,
+  AnthropicAdapterConfig,
+  AnthropicAdapterOptions,
+} from './agent/adapters';
 
 export const ToolHook = /* @__PURE__ */ FlowHooksOf('tools:call-tool');
 export const ListToolsHook = /* @__PURE__ */ FlowHooksOf('tools:list-tools');
