@@ -51,7 +51,7 @@ describe('CachePlugin', () => {
         const providers = CachePlugin.dynamicProviders({ type: 'memory' });
         const provider = providers[0] as MemoryFactoryProvider;
 
-        expect(providers).toHaveLength(3);
+        expect(providers).toHaveLength(4);
         expect(provider.name).toBe('cache:memory');
         expect(provider.provide).toBe(CacheStoreToken);
         expect(provider.useFactory()).toBeInstanceOf(CacheMemoryProvider);
@@ -64,7 +64,7 @@ describe('CachePlugin', () => {
         });
         const provider = providers[0] as MemoryFactoryProvider;
 
-        expect(providers).toHaveLength(3);
+        expect(providers).toHaveLength(4);
         expect(provider.useFactory()).toBeInstanceOf(CacheMemoryProvider);
       });
 
@@ -88,7 +88,7 @@ describe('CachePlugin', () => {
         });
         const provider = providers[0] as FactoryProvider;
 
-        expect(providers).toHaveLength(3);
+        expect(providers).toHaveLength(4);
         expect(provider.name).toBe('cache:redis');
         expect(provider.provide).toBe(CacheStoreToken);
         expect(provider.useFactory()).toBeInstanceOf(CacheRedisProvider);
@@ -102,7 +102,7 @@ describe('CachePlugin', () => {
         });
         const provider = providers[0] as FactoryProvider;
 
-        expect(providers).toHaveLength(3);
+        expect(providers).toHaveLength(4);
         expect(provider.useFactory()).toBeInstanceOf(CacheRedisProvider);
       });
     });
@@ -124,7 +124,7 @@ describe('CachePlugin', () => {
         });
         const provider = providers[0] as FactoryProvider;
 
-        expect(providers).toHaveLength(3);
+        expect(providers).toHaveLength(4);
         expect(provider.name).toBe('cache:redis');
         expect(provider.useFactory()).toBeInstanceOf(CacheRedisProvider);
       });
@@ -135,7 +135,7 @@ describe('CachePlugin', () => {
         const providers = CachePlugin.dynamicProviders({ type: 'global-store' });
         const provider = providers[0] as FactoryProvider;
 
-        expect(providers).toHaveLength(3);
+        expect(providers).toHaveLength(4);
         expect(provider.name).toBe('cache:global-store');
         expect(provider.provide).toBe(CacheStoreToken);
         expect(provider.inject).toBeDefined();
