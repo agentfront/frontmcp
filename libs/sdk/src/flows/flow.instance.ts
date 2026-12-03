@@ -635,6 +635,8 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
       appendContextHooks,
       mergedDeps,
       retargetEntryHooks,
+      // `ctx.get()` falls back to the providers of the app whose entry the run serves, after a switch too
+      () => entryTarget.ownerId,
     );
 
     // Now injections can materialize

@@ -8,6 +8,7 @@ import type { ClientInfo } from '../../notification';
 import { type HookEntry, type ScopeEntry } from '../entries';
 import { type FlowMetadata, type FlowName } from '../metadata';
 import { type TransportProtocolType } from '../types';
+import { type ProviderRegistryInterface } from './internal';
 import { FlowState, type FlowStateOf } from './internal/flow.utils';
 import { type FrontMcpLogger } from './logger.interface';
 
@@ -146,14 +147,33 @@ export abstract class FlowBase<N extends FlowName = FlowName> {
     protected readonly appendContextHooks: (hooks: Array<Pick<HookEntry, 'metadata'>>) => void,
     protected readonly deps: ReadonlyMap<Token, unknown> = new Map(),
     private readonly retargetEntryHooks?: (ownerId: string | undefined, entryClass: Token | undefined) => Promise<void>,
+    private readonly entryOwnerId?: () => string | undefined,
   ) {
     this.input = (metadata.inputSchema as any)?.parse?.(rawInput);
     this.scopeLogger = scope.logger;
   }
 
+  /**
+   * A provider for a hook or stage: one of the run's own (its request's context providers included), else one of
+   * the server's, else one of the app that owns the entry the run serves (its tool, resource, prompt or job).
+   */
   get<T>(token: Token<T>): T {
     if (this.deps.has(token)) return this.deps.get(token) as T;
-    return this.scope.providers.get(token);
+    try {
+      return this.scope.providers.get(token);
+    } catch (error) {
+      // The server's own providers win, so a token both register resolves as it always has
+      const appProviders = this.entryAppProviders();
+      if (!appProviders) throw error;
+      return appProviders.get(token);
+    }
+  }
+
+  /** The providers of the app that owns the run's entry, when it has one. */
+  private entryAppProviders(): ProviderRegistryInterface | undefined {
+    const ownerId = this.entryOwnerId?.();
+    if (ownerId === undefined) return undefined;
+    return this.scope.apps.getApps().find((app) => app.id === ownerId)?.providers;
   }
 
   /** The request this run serves; its fields are undefined when the run has no request context. */
