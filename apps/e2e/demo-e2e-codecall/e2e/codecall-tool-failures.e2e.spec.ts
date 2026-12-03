@@ -1,0 +1,50 @@
+/**
+ * E2E: a script reads the message of a public error a tool passes to `this.fail()`, as an MCP client
+ * calling the tool reads it, whether it catches the failure or asks for it with `throwOnError: false`.
+ */
+import { expect, test } from '@frontmcp/testing';
+
+interface CodeCallExecuteResult<T> {
+  status: string;
+  result?: T;
+  error?: unknown;
+}
+
+test.describe('CodeCall tool failures E2E', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-codecall/src/main.ts',
+    project: 'demo-e2e-codecall',
+    publicMode: true,
+  });
+
+  test('gives a script the message of a public error the tool passed to this.fail()', async ({ mcp }) => {
+    const result = await mcp.tools.call('codecall:execute', {
+      script: `
+        const asked = await callTool('tickets-get', { id: 'T-9' }, { throwOnError: false });
+        let caught;
+        try {
+          await callTool('tickets-get', { id: 'T-9' });
+        } catch (error) {
+          caught = error.message;
+        }
+        return { asked: asked.error, caught };
+      `,
+    });
+
+    expect(result).toBeSuccessful();
+    const run = result.json<CodeCallExecuteResult<{ asked: { code: string; message: string }; caught: string }>>();
+    expect(run.status).toBe('ok');
+    expect(run.result?.asked).toMatchObject({ code: 'EXECUTION', message: "There's no ticket T-9." });
+    expect(run.result?.caught).toBe("There's no ticket T-9.");
+  });
+
+  test('reports the same message when the script does not catch the failure', async ({ mcp }) => {
+    const result = await mcp.tools.call('codecall:execute', {
+      script: `return await callTool('tickets-get', { id: 'T-9' });`,
+    });
+
+    const run = result.json<CodeCallExecuteResult<unknown>>();
+    expect(run.status).toBe('tool_error');
+    expect(run.error).toMatchObject({ toolName: 'tickets-get', message: "There's no ticket T-9." });
+  });
+});
