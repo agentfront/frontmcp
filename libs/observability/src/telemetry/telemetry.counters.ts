@@ -75,6 +75,8 @@ function snapshotKey(name: string, attributes: Record<string, string>): string {
 interface CounterRegistry {
   /** Every increment so far, by counter name and attributes. */
   snapshots: Map<string, SnapshotEntry>;
+  /** Each counter's description, by name: its `# HELP` line on `/metrics`. */
+  help?: Map<string, string>;
 }
 
 /**
@@ -87,6 +89,8 @@ const registry: CounterRegistry = ((globalThis as Record<symbol, CounterRegistry
   snapshots: new Map(),
 });
 const snapshotStore = registry.snapshots;
+// A copy from before descriptions were kept may have made the registry
+const counterHelp = (registry.help ??= new Map());
 
 class TelemetryCounterImpl implements TelemetryCounter {
   constructor(
@@ -129,6 +133,7 @@ export function createCounter(name: string, description?: string): TelemetryCoun
   const existing = counterCache.get(name);
   if (existing) return existing;
 
+  if (description) counterHelp.set(name, description);
   const meter = metrics.getMeter(METER_NAME);
   const otelCounter = meter.createCounter(name, description ? { description } : undefined);
   const counter = new TelemetryCounterImpl(name, otelCounter);
@@ -159,6 +164,14 @@ export function getMetricSnapshot(): CounterSnapshotEntry[] {
     count: entry.count,
     attributes: { ...entry.attributes },
   }));
+}
+
+/**
+ * The description each counter was created with, by counter name: the `# HELP` text `/metrics` prints
+ * (`renderPrometheusExposition`'s `counterHelp`). A counter created without one is absent.
+ */
+export function getCounterHelp(): Record<string, string> {
+  return Object.fromEntries(counterHelp);
 }
 
 /**

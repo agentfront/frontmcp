@@ -34,3 +34,18 @@ export class MetricsTokenNotConfiguredError extends InternalMcpError {
     this.tokenEnv = tokenEnv;
   }
 }
+
+/**
+ * Raised when `metrics.enabled` is on but `@frontmcp/observability`, which keeps the counters and
+ * renders the scrape, is not installed.
+ */
+export class MetricsObservabilityMissingError extends InternalMcpError {
+  constructor(cause?: unknown) {
+    super(
+      'metrics.enabled needs @frontmcp/observability, which keeps the counters and renders /metrics, ' +
+        'and it is not installed. Install it with: npm install @frontmcp/observability',
+      'METRICS_OBSERVABILITY_MISSING',
+    );
+    if (cause !== undefined) (this as { cause?: unknown }).cause = cause;
+  }
+}

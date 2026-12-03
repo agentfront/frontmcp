@@ -7,6 +7,7 @@ export { TelemetryFactory } from './telemetry.factory';
 export {
   createCounter,
   getMetricSnapshot,
+  getCounterHelp,
   getCounterTotal,
   resetMetricSnapshot,
   resetTelemetrySnapshotForTesting,

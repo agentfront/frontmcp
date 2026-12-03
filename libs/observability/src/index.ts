@@ -105,6 +105,7 @@ export {
   TELEMETRY_FACTORY,
   createCounter,
   getMetricSnapshot,
+  getCounterHelp,
   getCounterTotal,
   resetMetricSnapshot,
   resetTelemetrySnapshotForTesting,
