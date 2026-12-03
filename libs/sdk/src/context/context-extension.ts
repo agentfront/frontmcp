@@ -28,8 +28,12 @@ import { ExecutionContextBase } from '../common/interfaces/execution-context.int
 import type { ContextExtension } from '../common/metadata/plugin.metadata';
 import { ContextExtensionNotAvailableError } from '../errors';
 
-// Track installed extensions to avoid duplicates
-const installedExtensions = new Set<string>();
+/**
+ * The tokens each installed property resolves, newest first. A module imported again in the same process (a hot
+ * reload) declares the extension with a new class or `Symbol()` token; the getter tries it before the ones it replaces,
+ * which a server still running on the old module keeps resolving.
+ */
+const installedExtensions = new Map<string, Token<unknown>[]>();
 
 /**
  * Install context extensions declared by a plugin.
@@ -44,8 +48,10 @@ export function installContextExtensions(pluginName: string, extensions: Context
   for (const ext of extensions) {
     const { property, token, errorMessage } = ext;
 
-    // Skip if already installed (idempotent)
-    if (installedExtensions.has(property)) {
+    // Already installed: the getter resolves this token too, before the ones installed earlier
+    const installedTokens = installedExtensions.get(property);
+    if (installedTokens) {
+      if (!installedTokens.includes(token as Token<unknown>)) installedTokens.unshift(token as Token<unknown>);
       continue;
     }
 
@@ -58,21 +64,30 @@ export function installContextExtensions(pluginName: string, extensions: Context
     // Create default error message
     const defaultErrorMessage = errorMessage ?? `${pluginName} is not installed or '${property}' is not configured.`;
 
+    const tokens: Token<unknown>[] = [token as Token<unknown>];
+
     // Add lazy getter to ExecutionContextBase.prototype (for ToolContext, ResourceContext, etc.)
     Object.defineProperty(ExecutionContextBase.prototype, property, {
       get: function (this: ExecutionContextBase): unknown {
-        try {
-          return this.get(token as Token<unknown>);
-        } catch (err) {
-          // Preserve original error as cause for debugging
-          throw new ContextExtensionNotAvailableError(defaultErrorMessage, err instanceof Error ? err : undefined);
+        let firstError: unknown;
+        for (const candidate of tokens) {
+          try {
+            return this.get(candidate);
+          } catch (err) {
+            firstError ??= err;
+          }
         }
+        // Preserve the newest token's error as cause for debugging
+        throw new ContextExtensionNotAvailableError(
+          defaultErrorMessage,
+          firstError instanceof Error ? firstError : undefined,
+        );
       },
       configurable: true,
       enumerable: false,
     });
 
-    installedExtensions.add(property);
+    installedExtensions.set(property, tokens);
   }
 }
 
@@ -96,5 +111,5 @@ export function isContextExtensionInstalled(property: string): boolean {
  * @internal
  */
 export function getInstalledContextExtensions(): string[] {
-  return [...installedExtensions];
+  return [...installedExtensions.keys()];
 }
