@@ -53,7 +53,8 @@ import { connectClaude, connectLangChain, connectOpenAI, connectVercelAI } from 
 import TranslateSDK from './server';
 
 async function main() {
-  // OpenAI format: [{ type: 'function', function: { name, description, parameters, strict: true } }]
+  // OpenAI format: [{ type: 'function', function: { name, description, parameters, strict } }]
+  // (strict is true when every argument is required, as OpenAI's strict mode needs)
   const openaiClient = await connectOpenAI(TranslateSDK, {
     clientInfo: { name: 'my-app', version: '1.0' },
     session: { id: 'session-1', user: { sub: 'user-1', name: 'Alice' } },
