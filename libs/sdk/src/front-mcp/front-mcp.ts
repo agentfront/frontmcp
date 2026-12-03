@@ -961,7 +961,9 @@ export class FrontMcpInstance implements FrontMcpInterface {
   /**
    * Runs the FrontMCP server over **stdio** (stdin/stdout JSON-RPC) for local
    * MCP clients such as Claude Desktop, Claude Code, and Cursor. Connects the
-   * transport and returns only when the connection closes. **No TCP port is
+   * transport and resolves once it is connected, with the server running: it
+   * keeps serving until the connection closes, then shuts down (see below). Code
+   * after `await runStdio(...)` runs while the server serves. **No TCP port is
    * bound** — the HTTP server is disabled for this entry point (#451).
    *
    * One connection serves every revision: `initialize` opens a session, a 2026-07-28 request is served statelessly.
