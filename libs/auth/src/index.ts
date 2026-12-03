@@ -229,6 +229,7 @@ export {
   consentRecordKey,
   // Token-storage adapter factory
   createTokenStorageAdapter,
+  isAdapterTokenStorage,
   isRedisTokenStorage,
   isSqliteTokenStorage,
   isPersistentTokenStorage,

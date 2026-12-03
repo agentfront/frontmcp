@@ -1,6 +1,6 @@
 # @frontmcp/edge
 
-Run a FrontMCP server on Cloudflare Workers from a plain configuration object. The Worker's entry file calls `createEdgeMcp()` with the configuration you'd give `@FrontMcp` and exports what it returns; `wrangler` bundles that file as it is, with no `frontmcp build` step and no `@FrontMcp` class. Compared with `frontmcp build --target cloudflare`, it adds sessions kept in a Durable Object and a managed mode that pulls a Skilled OpenAPI bundle, refreshes it from a Cron Trigger, and can take bundles pushed to it.
+Run a FrontMCP server on Cloudflare Workers from a plain configuration object. The Worker's entry file calls `createEdgeMcp()` with the configuration you'd give `@FrontMcp` and exports what it returns; `wrangler` bundles that file as it is, with no `frontmcp build` step and no `@FrontMcp` class. Compared with `frontmcp build --target cloudflare`, it adds a managed mode that pulls a Skilled OpenAPI bundle, refreshes it from a Cron Trigger, and can take bundles pushed to it. Both can keep sessions in a Durable Object: the build target does it through this package when `frontmcp.config` sets `deployments[].sessions`.
 
 [![npm](https://img.shields.io/npm/v/@frontmcp/edge.svg)](https://www.npmjs.com/package/@frontmcp/edge) [![License](https://img.shields.io/npm/l/@frontmcp/edge.svg)](https://github.com/agentfront/frontmcp/blob/main/LICENSE)
 
@@ -247,6 +247,18 @@ It returns:
 | `SessionDurableObject`          | The Durable Object class for `sessions`. Export it only when you use it                                |
 | `PushReplayDurableObject`       | The Durable Object class for `managed.enableWebhook`, as above                                         |
 | `scheduled(event?, env?, ctx?)` | With `managed` only: the Cron Trigger handler, which pulls the bundle and throws when it isn't applied |
+
+### `createDecoratedWorker(options)`
+
+What `frontmcp build --target cloudflare` puts in `index.js` when `frontmcp.config` sets `deployments[].sessions` or `deployments[].authStore`. It serves the `@FrontMcp` server the entry imported, as the build's own entry does, and returns `fetch`, `SessionDurableObject` and `AuthStoreDurableObject`.
+
+| Option      | Type           | Description                                                                                                                                                       |
+| ----------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessions`  | `{ binding? }` | Keep each session in a Durable Object (default binding `FRONTMCP_SESSIONS`)                                                                                       |
+| `authStore` | `{ binding? }` | Keep `local` and `remote` auth's pending sign-ins, codes and refresh tokens in one Durable Object every isolate reaches (default binding `FRONTMCP_AUTH_STORE`) |
+| `bridgeEnv` | `(env) => void` | Copies the Worker's string bindings into `process.env` inside the Durable Objects                                                                                |
+
+The auth store is used only when `@FrontMcp` doesn't set `auth.tokenStorage` itself. Set `JWT_SECRET` as a secret too, so every isolate signs and checks tokens with the same key.
 
 Other exports: `kvBundleCacheFromEnv`, `createKvBundleCache`, `kvSkillIndexCacheFromEnv`, `createKvSkillIndexCache`, `buildManagedOpenApiPluginOptions`, and the `EdgeMcp`, `EdgeMcpConfig`, `ManagedEdgeOptions`, `EdgePushReplayStore` and `EdgePushReplayStoreFactory` types.
 

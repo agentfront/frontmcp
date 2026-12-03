@@ -90,6 +90,7 @@ describe('frontmcpConfigSchema', () => {
         deployments: [
           { target: 'cloudflare', sessions: {} },
           { target: 'cloudflare', outDir: 'dist/desk', sessions: { binding: 'DESK_SESSIONS', className: 'DeskSession' } },
+          { target: 'cloudflare', outDir: 'dist/auth', authStore: { binding: 'DESK_AUTH', className: 'DeskAuthStore' } },
         ],
       });
       expect(result.success).toBe(true);
@@ -336,6 +337,14 @@ describe('frontmcpConfigSchema', () => {
       const result = frontmcpConfigSchema.safeParse({
         name: 'my-server',
         deployments: [{ target: 'node', sessions: {} }],
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it('should reject an authStore binding that is not an identifier', () => {
+      const result = frontmcpConfigSchema.safeParse({
+        name: 'my-server',
+        deployments: [{ target: 'cloudflare', authStore: { binding: 'desk auth' } }],
       });
       expect(result.success).toBe(false);
     });

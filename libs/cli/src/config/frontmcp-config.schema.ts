@@ -245,6 +245,21 @@ export const cloudflareSessionsSchema = z
   })
   .strict();
 
+export const cloudflareAuthStoreSchema = z
+  .object({
+    binding: z
+      .string()
+      .regex(WORKER_IDENTIFIER)
+      .optional()
+      .describe('Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_AUTH_STORE.'),
+    className: z
+      .string()
+      .regex(WORKER_IDENTIFIER)
+      .optional()
+      .describe('Name the entry exports the Durable Object class under. Defaults to FrontMcpAuthStore.'),
+  })
+  .strict();
+
 const deploymentBaseSchema = z.object({
   outDir: z.string().optional().describe('Output directory override (default dist/<target>).'),
   env: z
@@ -304,6 +319,11 @@ export const cloudflareDeploymentSchema = deploymentBaseSchema
       .optional()
       .describe(
         'Keep each session in a Durable Object (needs @frontmcp/edge). The build exports the class and writes its binding and migration into wrangler.toml.',
+      ),
+    authStore: cloudflareAuthStoreSchema
+      .optional()
+      .describe(
+        "Keep local and remote auth's pending sign-ins and refresh tokens in a Durable Object every isolate reaches (needs @frontmcp/edge). The build exports the class and writes its binding and migration into wrangler.toml.",
       ),
   })
   .strict();

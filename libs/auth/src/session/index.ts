@@ -344,6 +344,7 @@ export type { StorageConsentStoreOptions } from './storage-consent.store';
 // Token-storage adapter factory (memory / Redis / SQLite)
 export {
   createTokenStorageAdapter,
+  isAdapterTokenStorage,
   isRedisTokenStorage,
   isSqliteTokenStorage,
   isPersistentTokenStorage,
