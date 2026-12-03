@@ -153,10 +153,12 @@
   "resolutions": {
     "@jest/reporters": "30.2.0",
     "@jest/test-result": "30.2.0",
+    "axios": "^1.20.0",
     "body-parser": "^2.2.1",
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "test-exclude": "^7.0.1",
+    "websocket-driver": "^0.8.2",
     "zod": "4.6.7"
   },
   "workspaces": [
