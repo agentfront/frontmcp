@@ -468,6 +468,13 @@ export interface TransportConfig {
   http?: {
     /** Default HTTP port. */
     port?: number;
+    /**
+     * `frontmcp dev` listens on `PORT` from the shell, when it is set, before `port`, as its
+     * `PORT=<other-port> frontmcp dev` hint says. `--port` still wins over both. Without it, `port` wins over `PORT`,
+     * with a one-time warning when they differ; 2.0 makes `PORT` win by default.
+     * @default false
+     */
+    preferEnvPort?: boolean;
     /** Mount path (e.g., '/mcp'). */
     path?: string;
     /** Host in the `clients.<name>.url` that `eject-mcp-config` derives (default `127.0.0.1`); not the address the server listens on (`security.bindAddress` or `FRONTMCP_BIND_ADDRESS`). */
