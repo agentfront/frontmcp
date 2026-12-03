@@ -926,6 +926,7 @@ export type { CreateInMemoryServerOptions, InMemoryServerResult } from './transp
 // Web-standard fetch handler (Cloudflare Workers / Deno / Bun) — no Express/Node shim
 export {
   createDeferredServerBuild,
+  createServerFetchHandler,
   createWebFetchHandler,
   runHttpRequestFlowWeb,
   startupFailureResponse,

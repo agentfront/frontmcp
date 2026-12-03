@@ -122,6 +122,20 @@ export type {
 } from './host-conformance';
 
 // ═══════════════════════════════════════════════════════════════════
+// RUNTIME MATRIX (one suite on in-process, stdio, Node HTTP and Workers)
+// ═══════════════════════════════════════════════════════════════════
+
+export { describeRuntimes, RuntimeStartError, startRuntime, wranglerDevCommand } from './runtime-matrix';
+export type {
+  RuntimeConnectOptions,
+  RuntimeContext,
+  RuntimeMatrixOptions,
+  RuntimeServer,
+  StartedRuntime,
+  TestRuntime,
+} from './runtime-matrix';
+
+// ═══════════════════════════════════════════════════════════════════
 // WEBHOOK RECEIVER (MCP Events)
 // ═══════════════════════════════════════════════════════════════════
 
