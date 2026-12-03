@@ -1319,10 +1319,9 @@ export default class SkillRegistry
   /**
    * Get MCP capabilities for skills.
    *
-   * Declares the SEP-2640 (Skills Extension) capability when any skills are
-   * registered, so conformant clients know to look for `skill://` resources
-   * and `skill://index.json`. The extension carries no settings today; an
-   * empty object signals support.
+   * Declares the SEP-2640 (Skills Extension) capability when the scope serves
+   * skills as `skill://` resources: none is declared under
+   * `skillsConfig.mcpResources: false`, where no `skill://` resource exists.
    *
    * The SEP itself targets `capabilities.extensions[<id>]` (per the
    * forthcoming SEP-2133 extensions surface). Until the upstream MCP
@@ -1332,7 +1331,7 @@ export default class SkillRegistry
    * of the schema cutover see the declaration.
    */
   getCapabilities(): Partial<ServerCapabilities> {
-    if (!this.servesSkills()) return {};
+    if (!this.servesSkills() || this.scope.metadata?.skillsConfig?.mcpResources === false) return {};
     return {
       experimental: {
         [SEP_2640_EXTENSION_ID]: {},

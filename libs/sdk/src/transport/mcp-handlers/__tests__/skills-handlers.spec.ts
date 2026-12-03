@@ -100,6 +100,10 @@ describe('Skills MCP Handlers', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // The `skills:filter` flow keeps every skill unless a test says otherwise
+    mockRunFlowForOutput.mockImplementation(async (_flow: string, input: { skills: unknown[] }) => ({
+      skills: input.skills,
+    }));
   });
 
   // ============================================
@@ -618,7 +622,9 @@ describe('Skills MCP Handlers', () => {
 
     beforeEach(() => {
       mockSkillRegistry.findByName.mockImplementation((id: string) => (id === 'skill-1' ? droppedSkill : undefined));
-      mockRunFlowForOutput.mockResolvedValue({ skills: [] });
+      mockRunFlowForOutput.mockImplementation(async (_flow: string, input: { skills: Array<{ name: string }> }) => ({
+        skills: input.skills.filter((skill) => skill.name !== 'skill-1'),
+      }));
     });
 
     afterEach(() => {
@@ -652,8 +658,12 @@ describe('Skills MCP Handlers', () => {
       );
 
       // The handler passes its context on tagged with the request's surface.
+      // An external result is judged too, on an entry made from its metadata
       expect(mockRunFlowForOutput).toHaveBeenCalledWith('skills:filter', {
-        skills: [droppedSkill],
+        skills: [
+          droppedSkill,
+          expect.objectContaining({ metadata: expect.objectContaining({ id: 'external-skill' }) }),
+        ],
         ctx: { ...ctx, surface: 'mcp' },
       });
       expect(result.skills.map((skill) => skill.id)).toEqual(['external-skill']);
@@ -897,10 +907,12 @@ describe('Skills MCP Handlers', () => {
         createContext() as any,
       );
 
-      expect(result.skills).toEqual([
+      // The fields skills/list has always had; the SEP-2640 ones sit beside them
+      expect(result.skills).toMatchObject([
         { id: 'invoices', name: 'Invoices', description: 'Look up invoices.', bundleVersion: '2.1.0' },
         { id: 'local', name: 'local', description: 'A local skill.' },
       ]);
+      expect(result.skills[1]).not.toHaveProperty('bundleVersion');
     });
 
     it("searches once they have loaded, with each bundle skill's bundleVersion", async () => {

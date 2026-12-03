@@ -16,7 +16,9 @@ import type { SkillContent } from '../../common/interfaces';
 import type { SkillMetadata } from '../../common/metadata/skill.metadata';
 import { PublicMcpError, ResourceNotFoundError } from '../../errors';
 import { SkillBundleNotLoadedError } from '../errors/skill-bundle-not-loaded.error';
+import { assertSkillAuthorized, filterSkillsByAuthorities } from '../skill-authorities.helper';
 import { findSkillCatalogSource, readySkillCatalog } from '../skill-catalog-source';
+import { externalSkillEntry } from '../skill-external-entry';
 import { isSkillServable } from '../skill-filter.helper';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
@@ -33,6 +35,19 @@ export function getSepVisibleSkills(scope: ScopeEntry): SkillEntry[] {
 }
 
 /**
+ * Every skill a `skill://` URI may address: the MCP-visible ones, then those hidden from discovery
+ * (`hideFromDiscovery`), which `skills/get` and `resources/read` still serve. Listings use
+ * {@link getSepVisibleSkills}.
+ */
+export function getSepServedSkills(scope: ScopeEntry): SkillEntry[] {
+  const registry = scope.skills;
+  if (!registry || !registry.hasAny()) return [];
+  const served = registry.getSkills({ visibility: 'mcp', includeHidden: true });
+  const isHidden = (skill: SkillEntry) => skill.metadata.hideFromDiscovery === true;
+  return [...served.filter((skill) => !isHidden(skill)), ...served.filter(isHidden)];
+}
+
+/**
  * Skills a read-only external provider (`skillsConfig.externalProvider`) serves that no registered skill
  * shadows. They have no directory or nested path, so each is addressed by its name.
  */
@@ -41,6 +56,18 @@ export async function getExternalProviderSkills(scope: ScopeEntry): Promise<Skil
   if (registry?.getExternalProvider()?.isReadOnly() !== true) return [];
   const { skills } = await registry.listSkills({ limit: Number.MAX_SAFE_INTEGER });
   return skills.filter((metadata) => !registry.findByName(metadata.name));
+}
+
+/**
+ * The skill a read-only external provider serves at a single-segment `skillPath`, with the entry the visibility rules
+ * judge it by (its authorities, `availableWhen` and the `skills:filter` flow), unless a registered skill owns it.
+ */
+export async function findExternalProviderSkill(
+  scope: ScopeEntry,
+  skillPath: string,
+): Promise<{ content: SkillContent; entry: SkillEntry } | undefined> {
+  const content = await loadExternalProviderSkill(scope, skillPath);
+  return content && { content, entry: externalSkillEntry(scope, content) };
 }
 
 /** The skill a read-only external provider serves at a single-segment `skillPath`, unless a registered skill owns it. */
@@ -72,7 +99,7 @@ export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntr
   if (!registry || !registry.hasAny()) return undefined;
   if (typeof skillPath !== 'string' || skillPath.length === 0) return undefined;
 
-  const visible = getSepVisibleSkills(scope);
+  const visible = getSepServedSkills(scope);
   // Exact path match first (multi-segment paths)
   const byPath = visible.find((s) => s.getSkillPath() === skillPath);
   if (byPath) return byPath;
@@ -121,6 +148,22 @@ export async function findAndLoadSkillByPath(
   }
 
   return { loadResult, instance: entry as SkillInstance };
+}
+
+/**
+ * Refuse a read of a skill the caller may not use. A skill hidden from discovery, which 1.15.0 served to no one,
+ * answers as not found, so a caller it is not for learns nothing of it; any other skill answers as a denied call
+ * (AuthorityDeniedError, -32003), as before.
+ */
+export async function assertSkillReadable(
+  scope: ScopeEntry,
+  skill: SkillEntry,
+  authInfo: Record<string, unknown>,
+  uri: string,
+): Promise<void> {
+  if (skill.metadata.hideFromDiscovery !== true) return assertSkillAuthorized(scope, skill, authInfo);
+  const [authorized] = await filterSkillsByAuthorities(scope, [skill], authInfo);
+  if (!authorized) throw new ResourceNotFoundError(uri);
 }
 
 /**

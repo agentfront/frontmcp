@@ -15,6 +15,7 @@
 import { MCP_20260728_META, type Implementation } from '@frontmcp/protocol';
 
 import { isEnabledSource, type FlowName, type ListChangedKind, type ScopeEntry } from '../../common';
+import { findSkillCatalogSource } from '../../skill/skill-catalog-source';
 import { switchesOf, type SwitchedEntry, type SwitchesScope } from '../../surface/entry-enabled';
 import { CACHEABLE_METHODS, DEFAULT_CACHE_TTL_MS } from './protocol-20260728.constants';
 
@@ -118,7 +119,12 @@ const RESULT_SHAPING_FLOWS: Record<string, readonly FlowName[]> = {
   'prompts/list': ['prompts:list-prompts'],
   'resources/read': ['resources:read-resource', 'skills:filter'],
   'server/discover': ['skills:filter'],
+  'skills/list': ['skills:filter'],
+  'skills/get': ['skills:filter'],
 };
+
+/** Results that carry a skill's `SKILL.md` or its digest, which a plugin's skill source may render for the caller. */
+const SKILL_MD_METHODS = ['resources/read', 'skills/list', 'skills/get'];
 
 /** The list whose entries' `enabled` filters each list result, or gates each read. */
 const LIVE_LIST_KINDS: Record<string, ListChangedKind> = {
@@ -142,11 +148,13 @@ function hasEnabledSource(scope: SwitchesScope, kind: ListChangedKind, entry: Sw
  * caller, when `clients` profiles shape results for the caller's `clientInfo.name`, or when any
  * hook runs in a flow that builds the result: feature flags, skill visibility and custom filters
  * all decide there, for the caller. So does a list or read of entries whose `enabled` is a source, their own or the
- * one the server's `enabled` maps them to.
+ * one the server's `enabled` maps them to, and a `SKILL.md` a plugin's skill source renders for the caller (the
+ * actions Skilled OpenAPI lists), read or digested.
  * Methods not listed count as per-caller.
  */
 export function isShapedPerCaller(
-  scope: Pick<ScopeEntry, 'hooks' | 'authoritiesEngine' | 'metadata' | 'tools' | 'resources' | 'prompts'> &
+  scope: Pick<ScopeEntry, 'hooks' | 'authoritiesEngine' | 'metadata' | 'tools' | 'resources' | 'prompts' | 'logger'> &
+    Partial<Pick<ScopeEntry, 'providers'>> &
     SwitchesScope,
   method: string,
 ): boolean {
@@ -155,6 +163,7 @@ export function isShapedPerCaller(
   const flows = RESULT_SHAPING_FLOWS[method];
   if (!flows) return true;
   if (flows.some((flow) => scope.hooks.getFlowHooks(flow).length > 0)) return true;
+  if (SKILL_MD_METHODS.includes(method) && findSkillCatalogSource(scope)?.actions) return true;
   const kind = LIVE_LIST_KINDS[method];
   if (!kind) return false;
   return scope[kind].listAllInstances().some((entry: SwitchedEntry) => hasEnabledSource(scope, kind, entry));
