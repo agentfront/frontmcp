@@ -52,6 +52,12 @@ export default class Server {}
   logs a warning. Servers that share a store but not their providers each set their own
   `authProvidersVault.namespace` (default `authproviders:`). Otherwise, or with
   `authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory.
+- `origins: ['https://api.example.com', 'https://*.example.com']` on a provider limits where
+  `this.fetch(url, { credentials: { provider } })` sends its credential: any other origin, or a loopback, private or
+  link-local address not listed exactly, is refused with `CredentialOriginNotAllowedError`. On Node.js a host a
+  wildcard entry names is resolved first: one resolving to such an address is refused too, and a request with a string
+  body or none connects only to the addresses checked. A provider without
+  `origins` sends it anywhere, and startup warns once per such provider; 2.0 requires `origins` (BC2-010).
 - A `session` credential of an anonymous caller without a verified session isn't kept, since no later request can
   belong to that session.
 - A provider name listed twice is refused at startup (`CredentialProviderAlreadyRegisteredError`), and so is a
@@ -278,6 +284,37 @@ with a signed-in user (`transparent` and `remote` included):
 - Links are signed with `VAULT_SECRET`, else `JWT_SECRET`; with neither, a random key of the process (startup warns).
   The link names the URL the request reached, or `FRONTMCP_PUBLIC_URL`: set it in production.
 - `connect` on a `global` or `session` provider stops the server from starting.
+
+## Credentials kept outside the vault
+
+`authProvidersVault.source` reads credentials from a connection platform (such as Nango) or a secret manager (such as
+HashiCorp Vault or OpenBao) through an object you write; FrontMCP ships no vendor SDK:
+
+```typescript
+import type { CredentialSource } from '@frontmcp/auth';
+
+const nangoSource: CredentialSource = {
+  // { provider, scope, user?: { sub, issuer?, tenantId? }, sessionId }
+  get: async ({ provider, user }) => (user ? await connectionTokenOf(provider, user.sub) : null),
+  delete: async ({ provider, user }) => {
+    if (user) await deleteConnection(provider, user.sub); // optional
+  },
+};
+
+@FrontMcp({ authProvidersVault: { providers: [crm], source: nangoSource } })
+```
+
+- `get()` is asked when the vault has no credential, before the provider's factory; what it returns is kept as a
+  factory's credential is. An expired credential counts as none.
+- `set()` (optional) gets the caller's `set()` and `rotate()` after the vault keeps the credential. When it fails, the
+  credential stays in the vault and in use, and the call throws `CredentialStorageError`: set it again to store it in
+  the source too. Without `set()` only the vault changes.
+- `delete()` (optional) gets the caller's `revoke()` and `revokeAll()` before the vault does. Without it, a revocation
+  is refused with `CredentialChangeRefusedError`, and the vault is left unchanged, when `get()` still answers a live
+  credential for the caller: the next read would take it from the source again. When `delete()` fails for some
+  providers on `revokeAll()`, the others are revoked and the failure is thrown, so it can be retried.
+- `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does. Without it only the vault changes.
+- One caller's changes run one after another on an instance, so the source and the vault keep the same credential.
 
 ## Credential vault
 

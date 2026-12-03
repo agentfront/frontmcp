@@ -25,6 +25,7 @@ import type {
   CredentialChangeType,
   CredentialPrincipal,
   CredentialScope,
+  CredentialSource,
 } from './auth-providers.types';
 import { extractCredentialExpiry } from './credential-helpers';
 
@@ -49,6 +50,8 @@ export interface AuthProvidersVaultStorageOptions {
   logger?: AuthLogger;
   /** Told of each change `replaceCredential()`, `revokeCredential()`, `revokeAllCredentials()` and `deleteUser()` make */
   onChange?: CredentialChangeListener;
+  /** Told by `deleteUser()` to delete the user's credentials too */
+  source?: CredentialSource;
 }
 
 /** A credential as stored, encrypted with the key it was written under, so a record copied to another key isn't read */
@@ -94,6 +97,7 @@ export class AuthProvidersVault {
   private readonly defaultCacheTtl: number;
   private readonly logger?: AuthLogger;
   private readonly onChange?: CredentialChangeListener;
+  private readonly source?: CredentialSource;
 
   constructor(storage: StorageAdapter | NamespacedStorage, options: AuthProvidersVaultStorageOptions = {}) {
     this.storage = storage;
@@ -104,6 +108,7 @@ export class AuthProvidersVault {
     this.defaultCacheTtl = positiveOr(options.defaultCacheTtl, DEFAULT_CREDENTIAL_TTL_MS);
     this.logger = options.logger;
     this.onChange = options.onChange;
+    this.source = options.source;
   }
 
   /**
@@ -195,12 +200,14 @@ export class AuthProvidersVault {
   }
 
   /**
-   * Delete every `user` credential of a user, as when their account is deleted, and report it as `user-deleted`
+   * Delete every `user` credential of a user, as when their account is deleted, and report it as `user-deleted`; a
+   * `source` with `deleteUser` deletes theirs first
    *
    * @param principal - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`
    * @returns The providers whose credential was deleted
    */
   async deleteUser(principal: CredentialPrincipal): Promise<string[]> {
+    await this.source?.deleteUser?.(principal);
     const vaultKey = this.buildVaultKey('', 'user', credentialUserOwner(principal));
     await this.markChange(vaultKey);
     return this.deleteAndReport([vaultKey], 'user-deleted', { user: principal });

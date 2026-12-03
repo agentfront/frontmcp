@@ -50,9 +50,7 @@ export function isSqliteTokenStorage(
 /**
  * Narrow a {@link TokenStorageConfig} to a `StorageAdapter` the server was given.
  */
-export function isAdapterTokenStorage(
-  config: TokenStorageConfig | undefined,
-): config is { adapter: StorageAdapter } {
+export function isAdapterTokenStorage(config: TokenStorageConfig | undefined): config is { adapter: StorageAdapter } {
   return typeof config === 'object' && 'adapter' in config;
 }
 

@@ -8,6 +8,7 @@
  */
 
 import {
+  connectAccountOf,
   CREDENTIALS_ACCESSOR,
   CredentialsAccessorImpl,
   qualifiedUser,
@@ -87,6 +88,10 @@ export function createCredentialsProviders(opts: {
       new CredentialsAccessorImpl({
         vault,
         resolveSub: () => resolveRequestSub(ctx),
+        resolveAccount: () => {
+          const user = ctx.authInfo?.user;
+          return user?.sub ? connectAccountOf({ ...user, sub: user.sub }) : undefined;
+        },
         signingSecret,
         basePath,
         resumeTtlMs,
