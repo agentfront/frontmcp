@@ -61,8 +61,8 @@ export interface AuthProvidersVaultStorageOptions {
   /** Told by `deleteUser()` to delete the user's credentials too */
   source?: CredentialSource;
   /**
-   * How long one refresh of a caller's credential holds its lock at most, in ms (default: 15000): a refresh that
-   * stopped never makes the others wait longer
+   * How long one refresh of a caller's credential, or one change of them with a credential source, holds its lock at
+   * most, in ms (default: 15000): one that stopped never makes the others wait longer
    */
   lockTtl?: number;
 }
@@ -311,6 +311,17 @@ export class AuthProvidersVault {
   }
 
   /**
+   * Take the lock on changing the caller's credentials (`set`, `rotate`, `revoke`), kept for the user when there is one,
+   * else for the session; as {@link lockRefresh} answers. Writes are not checked against it: a holder that outlives
+   * `lockTtl` keeps writing after another took it.
+   */
+  async lockChanges(sessionId: string, userId?: UserStoreOwner): Promise<CredentialVaultLock | null | undefined> {
+    if (!userId && sessionId.startsWith(UNIDENTIFIED_SESSION_PREFIX)) return undefined;
+    const vaultKey = userId ? this.buildVaultKey(sessionId, 'user', userId) : this.buildVaultKey(sessionId, 'session');
+    return this.takeLock(`${vaultKey}#changing`);
+  }
+
+  /**
    * Get a credential from the vault
    *
    * @param sessionId - Current session ID
@@ -517,7 +528,9 @@ export class AuthProvidersVault {
     const reason = unsupported
       ? 'cannot take a lock atomically'
       : `could not take a lock (${error instanceof Error ? error.name : typeof error})`;
-    this.logger?.debug(`The credentials store ${reason}: credential refreshes run one at a time on this instance only`);
+    this.logger?.debug(
+      `The credentials store ${reason}: credential refreshes and changes run one at a time on this instance only`,
+    );
   }
 
   private async markChange(vaultKey: string): Promise<void> {
