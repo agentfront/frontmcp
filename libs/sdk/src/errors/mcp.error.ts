@@ -515,6 +515,8 @@ export class ResourceReadError extends InternalMcpError {
 
 /**
  * Invalid resource URI error
+ *
+ * @deprecated Nothing in FrontMCP throws it: throw `InvalidInputError` or `ResourceNotFoundError` instead. Removed in the next major.
  */
 export class InvalidResourceUriError extends PublicMcpError {
   constructor(uri: string, reason?: string) {
@@ -895,8 +897,10 @@ export class PromptExecutionError extends InternalMcpError {
 // ============================================================================
 
 /**
- * Session missing error - thrown when a request is made without a valid session.
+ * Session missing error, for a request made without a valid session.
  * This is a public error as the client needs to know they need to authenticate.
+ *
+ * @deprecated Nothing in FrontMCP throws it: throw `UnauthorizedError` instead. Removed in the next major.
  */
 export class SessionMissingError extends PublicMcpError {
   constructor(message = 'Unauthorized: missing session') {
