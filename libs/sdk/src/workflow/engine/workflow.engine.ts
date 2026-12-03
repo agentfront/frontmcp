@@ -46,10 +46,11 @@ export interface WorkflowEngineExtra extends WorkflowStepExecutorExtra {
  */
 export class WorkflowEngine {
   private readonly metadata: WorkflowMetadata;
-  private readonly stepExecutor: WorkflowStepExecutor;
+  private readonly jobRegistry: JobRegistryInterface;
+  private readonly executorExtra: WorkflowStepExecutorExtra;
   private readonly logger: FrontMcpLogger;
   private readonly maxConcurrency: number;
-  /** The run's signal: once it aborts, no step starts, and the run ends with its reason. */
+  /** The run's signal: once it aborts, no step starts, the running steps' attempts are aborted, and the run ends with its reason. */
   private readonly signal?: AbortSignal;
   private readonly onStepResult?: WorkflowEngineExtra['onStepResult'];
 
@@ -64,10 +65,8 @@ export class WorkflowEngine {
     this.maxConcurrency = metadata.maxConcurrency ?? 5;
     this.signal = extra.signal;
     this.onStepResult = onStepResult;
-    this.stepExecutor = new WorkflowStepExecutor(jobRegistry, logger, {
-      ...extra,
-      workflowName: extra.workflowName ?? metadata.name,
-    });
+    this.jobRegistry = jobRegistry;
+    this.executorExtra = { ...extra, workflowName: extra.workflowName ?? metadata.name };
   }
 
   /**
@@ -118,126 +117,145 @@ export class WorkflowEngine {
     const blocked = new Set<string>();
     const allStepIds = new Set(steps.map((s) => s.id));
 
-    // Timeout handling
+    // Timeout handling: the run stops where it is when its `timeout` passes, as a cancel stops it. No step starts
+    // after it, and the running steps' attempts are aborted with `WorkflowTimeoutError`, which those steps fail
+    // with; the steps that ended keep their results.
     const timeoutMs = this.metadata.timeout ?? 600000;
     const deadline = startedAt + timeoutMs;
+    const stop = new AbortController();
+    const followRun = () => stop.abort(this.signal?.reason);
+    if (this.signal?.aborted) followRun();
+    else this.signal?.addEventListener('abort', followRun, { once: true });
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => stop.abort(new WorkflowTimeoutError(this.metadata.name, timeoutMs)), timeoutMs)
+        : undefined;
+    const stepExecutor = new WorkflowStepExecutor(this.jobRegistry, this.logger, {
+      ...this.executorExtra,
+      signal: stop.signal,
+    });
 
-    while (completed.size + failed.size + skipped.size < allStepIds.size) {
-      // A cancelled or interrupted run starts no more steps
-      this.signal?.throwIfAborted();
-      if (Date.now() > deadline) {
-        throw new WorkflowTimeoutError(this.metadata.name, timeoutMs);
-      }
+    try {
+      while (completed.size + failed.size + skipped.size < allStepIds.size) {
+        // A cancelled, interrupted or timed-out run starts no more steps
+        stop.signal.throwIfAborted();
+        if (Date.now() > deadline) {
+          throw new WorkflowTimeoutError(this.metadata.name, timeoutMs);
+        }
 
-      // Find ready steps: all dependsOn are completed, or skipped by their condition
-      const ready = steps.filter((step) => {
-        if (completed.has(step.id) || failed.has(step.id) || skipped.has(step.id)) return false;
-        const deps = step.dependsOn ?? [];
-        return deps.every((d) => completed.has(d) || (skipped.has(d) && !blocked.has(d)));
-      });
-
-      if (ready.length === 0) {
-        // Capture size before skip propagation to detect progress
-        const sizeBefore = completed.size + failed.size + skipped.size;
-
-        // Check if we have unresolvable steps (deps on failed steps, or on steps skipped for one)
-        const remaining = steps.filter((s) => !completed.has(s.id) && !failed.has(s.id) && !skipped.has(s.id));
-        for (const step of remaining) {
+        // Find ready steps: all dependsOn are completed, or skipped by their condition
+        const ready = steps.filter((step) => {
+          if (completed.has(step.id) || failed.has(step.id) || skipped.has(step.id)) return false;
           const deps = step.dependsOn ?? [];
-          const hasFailedDep = deps.some((d) => failed.has(d) || blocked.has(d));
-          if (hasFailedDep) {
-            skipped.add(step.id);
-            blocked.add(step.id);
-            record(step, { outputs: {}, state: 'skipped' });
-            this.logger.info(`Skipping step "${step.id}" due to failed dependency`);
-          }
-        }
+          return deps.every((d) => completed.has(d) || (skipped.has(d) && !blocked.has(d)));
+        });
 
-        // If no progress after skip propagation, break to avoid infinite loop
-        const sizeAfter = completed.size + failed.size + skipped.size;
-        if (sizeAfter === sizeBefore) {
-          // Deadlock: mark all remaining steps as skipped
+        if (ready.length === 0) {
+          // Capture size before skip propagation to detect progress
+          const sizeBefore = completed.size + failed.size + skipped.size;
+
+          // Check if we have unresolvable steps (deps on failed steps, or on steps skipped for one)
+          const remaining = steps.filter((s) => !completed.has(s.id) && !failed.has(s.id) && !skipped.has(s.id));
           for (const step of remaining) {
-            skipped.add(step.id);
-            record(step, { outputs: {}, state: 'skipped' });
-            this.logger.info(`Skipping step "${step.id}" — unreachable due to deadlock`);
+            const deps = step.dependsOn ?? [];
+            const hasFailedDep = deps.some((d) => failed.has(d) || blocked.has(d));
+            if (hasFailedDep) {
+              skipped.add(step.id);
+              blocked.add(step.id);
+              record(step, { outputs: {}, state: 'skipped' });
+              this.logger.info(`Skipping step "${step.id}" due to failed dependency`);
+            }
           }
-          break;
-        }
-        continue;
-      }
 
-      // Execute ready steps in parallel, bounded by maxConcurrency. Without native async context (a
-      // browser build) two steps running at once share one request's context stacks, which can't tell
-      // them apart and refuse to answer (`AsyncContextOverlapError`), so there they run one at a time.
-      const batch = ready.slice(0, getAsyncContextMode() === 'serialized' ? 1 : this.maxConcurrency);
-      await Promise.allSettled(
-        batch.map(async (step) => {
-          // Evaluate condition
-          if (step.condition) {
-            try {
-              const shouldRun = step.condition(stepsContext, workflowInput);
-              if (!shouldRun) {
-                skipped.add(step.id);
-                record(step, { outputs: {}, state: 'skipped' });
-                this.logger.info(`Skipping step "${step.id}" (condition returned false)`);
-                return;
-              }
-            } catch (err) {
-              this.logger.warn(`Step "${step.id}" condition evaluation failed: ${err}`);
+          // If no progress after skip propagation, break to avoid infinite loop
+          const sizeAfter = completed.size + failed.size + skipped.size;
+          if (sizeAfter === sizeBefore) {
+            // Deadlock: mark all remaining steps as skipped
+            for (const step of remaining) {
               skipped.add(step.id);
               record(step, { outputs: {}, state: 'skipped' });
-              return;
+              this.logger.info(`Skipping step "${step.id}" — unreachable due to deadlock`);
             }
+            break;
           }
+          continue;
+        }
 
-          // Execute step
-          const stepStartedAt = Date.now();
-          try {
-            // Compute input
-            const input =
-              typeof step.input === 'function'
-                ? step.input(stepsContext, workflowInput)
-                : (step.input ?? workflowInput);
+        // Execute ready steps in parallel, bounded by maxConcurrency. Without native async context (a
+        // browser build) two steps running at once share one request's context stacks, which can't tell
+        // them apart and refuse to answer (`AsyncContextOverlapError`), so there they run one at a time.
+        const batch = ready.slice(0, getAsyncContextMode() === 'serialized' ? 1 : this.maxConcurrency);
+        await Promise.allSettled(
+          batch.map(async (step) => {
+            // Evaluate condition
+            if (step.condition) {
+              try {
+                const shouldRun = step.condition(stepsContext, workflowInput);
+                if (!shouldRun) {
+                  skipped.add(step.id);
+                  record(step, { outputs: {}, state: 'skipped' });
+                  this.logger.info(`Skipping step "${step.id}" (condition returned false)`);
+                  return;
+                }
+              } catch (err) {
+                this.logger.warn(`Step "${step.id}" condition evaluation failed: ${err}`);
+                skipped.add(step.id);
+                record(step, { outputs: {}, state: 'skipped' });
+                return;
+              }
+            }
 
-            const result = await this.stepExecutor.executeStep(step, input);
-            completed.add(step.id);
-            record(step, result, stepStartedAt);
-            this.logger.info(`Step "${step.id}" completed successfully`);
-          } catch (err) {
-            // The step's result says why it failed, as a failed job run's `error` does
-            const { name, message } = toJobError(err);
-            record(step, { outputs: {}, state: 'failed', error: { name, message } }, stepStartedAt);
-            if (step.continueOnError) {
+            // Execute step
+            const stepStartedAt = Date.now();
+            try {
+              // Compute input
+              const input =
+                typeof step.input === 'function'
+                  ? step.input(stepsContext, workflowInput)
+                  : (step.input ?? workflowInput);
+
+              const result = await stepExecutor.executeStep(step, input);
               completed.add(step.id);
-              this.logger.warn(`Step "${step.id}" failed but continueOnError=true: ${err}`);
-            } else {
-              failed.add(step.id);
-              this.logger.error(`Step "${step.id}" failed: ${err}`);
+              record(step, result, stepStartedAt);
+              this.logger.info(`Step "${step.id}" completed successfully`);
+            } catch (err) {
+              // The step's result says why it failed, as a failed job run's `error` does
+              const { name, message } = toJobError(err);
+              record(step, { outputs: {}, state: 'failed', error: { name, message } }, stepStartedAt);
+              if (step.continueOnError) {
+                completed.add(step.id);
+                this.logger.warn(`Step "${step.id}" failed but continueOnError=true: ${err}`);
+              } else {
+                failed.add(step.id);
+                this.logger.error(`Step "${step.id}" failed: ${err}`);
+              }
             }
-          }
-        }),
-      );
+          }),
+        );
+      }
+
+      // The last steps' attempts were aborted: the run ends as the signal says, not as failed
+      stop.signal.throwIfAborted();
+      const completedAt = Date.now();
+      const hasFailed = failed.size > 0;
+
+      // Convert Map to Record
+      const resultRecord: Record<string, WorkflowStepResult> = {};
+      for (const [k, v] of stepResults) {
+        resultRecord[k] = v;
+      }
+
+      return {
+        workflowName: this.metadata.name,
+        state: hasFailed ? 'failed' : 'completed',
+        stepResults: resultRecord,
+        startedAt,
+        completedAt,
+      };
+    } finally {
+      clearTimeout(timer);
+      this.signal?.removeEventListener('abort', followRun);
     }
-
-    // The last steps' attempts were aborted: the run ends as the signal says, not as failed
-    this.signal?.throwIfAborted();
-    const completedAt = Date.now();
-    const hasFailed = failed.size > 0;
-
-    // Convert Map to Record
-    const resultRecord: Record<string, WorkflowStepResult> = {};
-    for (const [k, v] of stepResults) {
-      resultRecord[k] = v;
-    }
-
-    return {
-      workflowName: this.metadata.name,
-      state: hasFailed ? 'failed' : 'completed',
-      stepResults: resultRecord,
-      startedAt,
-      completedAt,
-    };
   }
 
   /**

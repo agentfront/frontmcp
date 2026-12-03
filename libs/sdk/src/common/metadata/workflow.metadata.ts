@@ -176,7 +176,9 @@ export interface WorkflowMetadata extends ExtendFrontMcpWorkflowMetadata {
   runner?: WorkflowRunner;
 
   /**
-   * Maximum total execution time in ms. Default: 600000 (10 min).
+   * Maximum total execution time in ms. When it passes, the running steps' attempts are aborted and those steps fail
+   * with `WorkflowTimeoutError`, no step starts after it, and the run fails; the steps that ended keep their results.
+   * Default: 600000 (10 min).
    */
   timeout?: number;
 
