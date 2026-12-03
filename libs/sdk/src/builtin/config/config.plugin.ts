@@ -72,13 +72,8 @@ function fileWinsWarning(keys: readonly string[]): string {
   name: 'config',
   description: 'Environment variable management with typed access',
   providers: [],
-  contextExtensions: [
-    {
-      property: 'config',
-      token: ConfigService,
-      errorMessage: 'ConfigPlugin is not installed. Add ConfigPlugin.init() to your plugins array.',
-    },
-  ],
+  // No `contextExtensions`: `this.config` is a getter of `ExecutionContextBase` itself, and declaring
+  // the extension only logged that the property already exists.
 })
 export default class ConfigPlugin<TConfig extends object = Record<string, string>> extends DynamicPlugin<
   ConfigPluginOptions<TConfig>,
