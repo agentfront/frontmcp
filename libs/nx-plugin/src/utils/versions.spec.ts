@@ -47,7 +47,7 @@ describe('versions', () => {
 
   describe('getNxVersion', () => {
     it('should return the nx version string', () => {
-      expect(getNxVersion()).toBe('22.6.4');
+      expect(getNxVersion()).toBe('22.7.12');
     });
   });
 

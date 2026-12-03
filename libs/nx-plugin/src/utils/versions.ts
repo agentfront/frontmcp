@@ -59,7 +59,7 @@ export function getJestDevDependencies(): Record<string, string> {
   };
 }
 
-const NX_VERSION = '22.6.4';
+const NX_VERSION = '22.7.12';
 
 /**
  * The esbuild the generated workspace installs. It must satisfy the `esbuild` peer range of
