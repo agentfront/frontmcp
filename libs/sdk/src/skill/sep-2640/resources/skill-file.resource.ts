@@ -5,10 +5,11 @@ import { type ReadResourceResult } from '@frontmcp/protocol';
 import { ResourceTemplate } from '../../../common';
 import { ResourceContext, type ResourceCompletionResult } from '../../../common/interfaces';
 import { ResourceNotFoundError } from '../../../errors';
-import { assertSkillAuthorized, filterSkillsByAuthorities } from '../../skill-authorities.helper';
+import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
 import { filterServableSkills, isSkillServable } from '../../skill-filter.helper';
 import type { SkillInstance } from '../../skill.instance';
 import {
+  assertSkillReadable,
   findAndLoadSkillByPath,
   findSkillByPath,
   getSepVisibleSkills,
@@ -103,7 +104,9 @@ export class Sep2640SkillFileResource extends ResourceContext<Params> {
     const instance = entry as SkillInstance;
     // Deny reads of files inside an authority-gated skill the caller can't
     // access (mirrors a denied tool call: AuthorityDeniedError, code -32003).
-    await assertSkillAuthorized(this.scope, instance, this.getAuthInfo() as Record<string, unknown>);
+    // A hidden skill the caller may not use answers as an unknown skill's files do: not found, naming its SKILL.md
+    const skillMdUri = `skill://${params.skillPath}/SKILL.md`;
+    await assertSkillReadable(this.scope, instance, this.getAuthInfo() as Record<string, unknown>, skillMdUri);
     const result = await readSkillFileByPath(instance, params.filePath);
 
     // Emit the MCP `TextResourceContents` branch for text files and the
