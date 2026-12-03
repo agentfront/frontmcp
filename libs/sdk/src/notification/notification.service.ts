@@ -457,6 +457,9 @@ export class NotificationService {
    * no session left to end. A subset of `terminatedSessions`, evicted with it.
    */
   private readonly endedSessions = new Set<string>();
+  /** Which termination of each terminated session is current, so a DELETE records only the end it made. */
+  private readonly terminationEpochs = new Map<string, number>();
+  private terminationCount = 0;
   /** Maximum number of terminated sessions to track before eviction */
   private static readonly MAX_TERMINATED_SESSIONS = 10000;
 
@@ -612,10 +615,12 @@ export class NotificationService {
       if (oldest) {
         this.terminatedSessions.delete(oldest);
         this.endedSessions.delete(oldest);
+        this.terminationEpochs.delete(oldest);
         this.logger.verbose(`Evicted oldest terminated session to make room: ${oldest.slice(0, 20)}...`);
       }
     }
     this.terminatedSessions.add(sessionId);
+    this.terminationEpochs.set(sessionId, ++this.terminationCount);
     this.logger.verbose(
       `Terminated session: ${sessionId.slice(0, 20)}... (total terminated: ${this.terminatedSessions.size})`,
     );
@@ -641,15 +646,24 @@ export class NotificationService {
   unmarkTerminated(sessionId: string): void {
     this.terminatedSessions.delete(sessionId);
     this.endedSessions.delete(sessionId);
+    this.terminationEpochs.delete(sessionId);
+  }
+
+  /** The current termination of a terminated session, to hand to `markSessionEnded`; undefined when not terminated. */
+  terminationEpoch(sessionId: string): number | undefined {
+    return this.terminationEpochs.get(sessionId);
   }
 
   /**
    * Record that a DELETE ended a terminated session and confirmed it, so a later DELETE of the same
    * id is answered as one naming no session. A DELETE answered with a retryable error is not
-   * recorded: its retry still has the end to confirm.
+   * recorded: its retry still has the end to confirm. With `epoch`, the end is recorded only while that
+   * termination is still current, so a slow DELETE never records the end of a later lifetime of the id.
    */
-  markSessionEnded(sessionId: string): void {
-    if (this.terminatedSessions.has(sessionId)) this.endedSessions.add(sessionId);
+  markSessionEnded(sessionId: string, epoch?: number): void {
+    if (!this.terminatedSessions.has(sessionId)) return;
+    if (epoch !== undefined && this.terminationEpochs.get(sessionId) !== epoch) return;
+    this.endedSessions.add(sessionId);
   }
 
   /** Whether a DELETE already ended this session (and it was not re-initialized since). */
@@ -1371,6 +1385,7 @@ export class NotificationService {
     this.logLevels.clear();
     this.terminatedSessions.clear();
     this.endedSessions.clear();
+    this.terminationEpochs.clear();
 
     this.logger.info('Notification service destroyed');
   }

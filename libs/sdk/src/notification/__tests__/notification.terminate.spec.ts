@@ -140,6 +140,28 @@ describe('NotificationService - terminateSession', () => {
       expect(service.isSessionEnded('reinit-session')).toBe(false);
     });
 
+    it('records the end only for the termination it names', () => {
+      expect(service.terminationEpoch('epoch-session')).toBeUndefined();
+      service.terminateSession('epoch-session');
+      const first = service.terminationEpoch('epoch-session');
+      service.unmarkTerminated('epoch-session');
+      expect(service.terminationEpoch('epoch-session')).toBeUndefined();
+      service.terminateSession('epoch-session');
+      const second = service.terminationEpoch('epoch-session');
+
+      expect(second).not.toBe(first);
+      service.markSessionEnded('epoch-session', first);
+      expect(service.isSessionEnded('epoch-session')).toBe(false);
+      service.markSessionEnded('epoch-session', second);
+      expect(service.isSessionEnded('epoch-session')).toBe(true);
+    });
+
+    it('records the end without an epoch, as before', () => {
+      service.terminateSession('plain-session');
+      service.markSessionEnded('plain-session');
+      expect(service.isSessionEnded('plain-session')).toBe(true);
+    });
+
     it('evicts the end with its terminated session', () => {
       service = new NotificationService(mockScope as never, { maxTerminatedSessions: 2 });
       for (const id of ['end-0', 'end-1', 'end-2']) {

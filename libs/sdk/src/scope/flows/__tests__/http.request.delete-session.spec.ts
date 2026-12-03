@@ -9,6 +9,7 @@ import { getMachineId, resetRuntimeContext } from '@frontmcp/utils';
 
 import { FlowControl, httpOutputSchema, ServerRequestTokens } from '../../../common';
 import { InvalidTransportSessionError, SessionEndUnconfirmedError } from '../../../errors';
+import { NotificationService } from '../../../notification/notification.service';
 import HttpRequestFlow from '../http.request.flow';
 
 type TransportServiceStub = {
@@ -31,7 +32,10 @@ function createStage(
   };
   const response = { setHeader: jest.fn() };
   Object.assign(stage, {
-    scope: { transportService, notifications: { terminateSession: jest.fn(), markSessionEnded: jest.fn() } },
+    scope: {
+      transportService,
+      notifications: { terminateSession: jest.fn(), terminationEpoch: jest.fn(), markSessionEnded: jest.fn() },
+    },
     metadata: { outputSchema: httpOutputSchema },
     logger: { verbose: jest.fn(), warn: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn() },
     requestId: 'req-1',
@@ -191,6 +195,7 @@ describe('http:request, a DELETE sent again while the holder has not confirmed (
         transportService,
         notifications: {
           terminateSession: (sessionId: string) => terminated.add(sessionId),
+          terminationEpoch: () => undefined,
           isSessionTerminated: (sessionId: string) => terminated.has(sessionId),
           unmarkTerminated: (sessionId: string) => {
             terminated.delete(sessionId);
@@ -284,6 +289,7 @@ describe('http:request, a DELETE of a session already ended', () => {
   function notificationsOf(terminated: Set<string>, ended: Set<string>) {
     return {
       terminateSession: (sessionId: string) => terminated.add(sessionId),
+      terminationEpoch: () => undefined,
       isSessionTerminated: (sessionId: string) => terminated.has(sessionId),
       unmarkTerminated: (sessionId: string) => {
         terminated.delete(sessionId);
@@ -339,6 +345,43 @@ describe('http:request, a DELETE of a session already ended', () => {
     expect(second.output).toMatchObject({ status: 204 });
     expect(second.transportService.destroyTransporter).toHaveBeenCalledTimes(2);
     expect(ended.has('sess-1')).toBe(true);
+  });
+
+  it('never lets a slow DELETE record the end of a later termination that is still unconfirmed', async () => {
+    const service = new NotificationService({
+      logger: { child: () => ({ verbose: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }) },
+      providers: { cleanupSession: jest.fn() },
+      resources: { subscribe: () => () => undefined },
+      tools: { subscribe: () => () => undefined },
+      prompts: { subscribe: () => () => undefined },
+    } as never);
+    const notifications = service as unknown as Record<string, (sessionId: string) => unknown>;
+    let finishFirstCleanup: () => void = () => undefined;
+    let firstStarted: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => (firstStarted = resolve));
+
+    const first = deleteThroughStages(notifications, (transportService) =>
+      transportService.destroyTransporter.mockImplementationOnce(() => {
+        firstStarted();
+        return new Promise<void>((resolve) => (finishFirstCleanup = resolve));
+      }),
+    );
+    await started;
+    service.unmarkTerminated('sess-1');
+    const second = await deleteThroughStages(notifications, (transportService) =>
+      transportService.endSessionOnOtherInstances.mockRejectedValue(
+        new SessionEndUnconfirmedError('1 of 1 other instances', 5, 'no answer', 'timed-out'),
+      ),
+    );
+    finishFirstCleanup();
+
+    expect(second.output).toMatchObject({ status: 503 });
+    expect((await first).output).toMatchObject({ status: 204 });
+    expect(service.isSessionEnded('sess-1')).toBe(false);
+    const retry = await deleteThroughStages(notifications);
+    expect(retry.output).toMatchObject({ status: 204 });
+    expect(retry.transportService.endSessionOnOtherInstances).toHaveBeenCalled();
+    expect(service.isSessionEnded('sess-1')).toBe(true);
   });
 
   it('ends a session re-initialized after its DELETE again', async () => {

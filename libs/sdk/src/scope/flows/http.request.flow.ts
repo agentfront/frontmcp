@@ -1076,6 +1076,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       // (resetForReinitialization doesn't re-register it), so wasRegistered can be false
       // for a session that has a live transport. We always proceed with transport cleanup.
       this.scope.notifications.terminateSession(sessionId);
+      const termination = this.scope.notifications.terminationEpoch(sessionId);
 
       // Destroy the transport and the stored session. Public and anonymous sessions carry an empty token (#713).
       // Wherever the session is held, closing its transport stops its calls in flight; the DELETE answers 204
@@ -1128,7 +1129,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       if (cleanupUncertain) {
         this.logger.warn(`[${this.requestId}] Session ${sessionId.slice(0, 20)}... ended, transport cleanup uncertain`);
       } else {
-        this.scope.notifications.markSessionEnded(sessionId);
+        this.scope.notifications.markSessionEnded(sessionId, termination);
       }
       this.respond(httpRespond.noContent());
     } catch (error) {
