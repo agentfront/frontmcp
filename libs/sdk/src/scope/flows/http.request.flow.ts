@@ -152,6 +152,9 @@ declare global {
   },
 })
 export default class HttpRequestFlow extends FlowBase<typeof name> {
+  /** An MCP 2026-07-28 request answered with an SSE stream closes once the stream ends (`future.finalizeAfterStream`). */
+  static override readonly closesAfterStreamedAnswer = true;
+
   logger = this.scope.logger.child('HttpRequestFlow');
   private requestStartTime = 0;
   private requestId = '';

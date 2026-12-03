@@ -136,6 +136,12 @@ export abstract class FlowBase<N extends FlowName = FlowName> {
   /** The run's answer carries the dev hook trace, `_meta['frontmcp/trace']`, when the server has it on. */
   static readonly tracesHooksInAnswer?: boolean;
 
+  /**
+   * Under `future.finalizeAfterStream`, a run answered with an SSE stream the host drains after the run returns
+   * runs its closing (`finalize`) stages once the stream ends, rather than before the stream starts.
+   */
+  static readonly closesAfterStreamedAnswer?: boolean;
+
   protected input: FlowInputOf<N>;
   state: FlowStateOf<N> = FlowState.create({});
   scopeLogger: FrontMcpLogger;

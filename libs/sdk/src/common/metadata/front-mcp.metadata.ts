@@ -829,6 +829,15 @@ export interface FutureOptions {
    * @default false
    */
   uniqueFlowNames?: boolean;
+  /**
+   * The 2.0 closing stages of a streamed request. Under MCP 2026-07-28, a request answered with an SSE stream (a tool
+   * call that reports progress or logs, `subscriptions/listen`) runs the closing stages of `http:request` (`audit`,
+   * `metrics`, `releaseSemaphore`, `releaseQuota`, `finalize`) and their hooks once the stream ends, so after the
+   * tool's work. Off, they run before the stream starts, so before the tool runs, and a warning names the option
+   * once when a hook joins them.
+   * @default false
+   */
+  finalizeAfterStream?: boolean;
 }
 
 const futureOptionsSchema = z.object({
@@ -836,6 +845,7 @@ const futureOptionsSchema = z.object({
   reservedClaims: z.boolean().optional(),
   finalizeHookAnswers: z.boolean().optional(),
   uniqueFlowNames: z.boolean().optional(),
+  finalizeAfterStream: z.boolean().optional(),
 });
 
 export const frontMcpBaseSchema = z.object({
