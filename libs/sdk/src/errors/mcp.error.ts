@@ -106,7 +106,8 @@ export abstract class McpError extends Error {
   }
 
   /**
-   * Convert to MCP error response format
+   * Convert to MCP error response format: the text a client reads, the same in development and production for a
+   * public error. Development adds an internal error's own message and `_meta.stack`.
    */
   toMcpError(isDevelopment = false): {
     content: Array<{ type: 'text'; text: string }>;
@@ -120,7 +121,9 @@ export abstract class McpError extends Error {
       retryable?: boolean;
     };
   } {
-    const message = isDevelopment ? this.getInternalMessage() : this.getPublicMessage();
+    // The text a resource's or prompt's JSON-RPC error carries too: a public error's public message, and an
+    // internal one's own message only in development. The stack is `_meta.stack`, and the log has the rest.
+    const message = isDevelopment && !this.isPublic ? this.message : this.getPublicMessage();
 
     return {
       content: [
