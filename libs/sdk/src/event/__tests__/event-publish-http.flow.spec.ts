@@ -58,7 +58,16 @@ interface Answer {
   body: Record<string, unknown>;
 }
 
-let signedSecondsAgo = 0;
+let lastSignedAt = 0;
+
+/**
+ * A timestamp no signed request had before, near now. Counting back from the clock repeated one whenever a second
+ * passed between two requests, so a retry with the same body carried the same signature and was refused as a replay.
+ */
+function freshTimestamp(): string {
+  lastSignedAt = Math.max(Math.floor(Date.now() / 1000), lastSignedAt + 1);
+  return String(lastSignedAt);
+}
 
 /** A publish request signed with the endpoint's secret; each one gets a timestamp of its own, so none is a replay. */
 function signedRequest(
@@ -66,7 +75,7 @@ function signedRequest(
   options: { secret?: string; timestamp?: string; path?: string; headers?: Record<string, string> } = {},
 ): Request {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
-  const timestamp = options.timestamp ?? String(Math.floor(Date.now() / 1000) - signedSecondsAgo++);
+  const timestamp = options.timestamp ?? freshTimestamp();
   return new Request(`http://localhost${options.path ?? '/events/publish'}`, {
     method: 'POST',
     headers: {
@@ -220,7 +229,7 @@ describe('events:publish-http with a secret', () => {
     });
 
     it('the same signed request sent twice', async () => {
-      const timestamp = String(Math.floor(Date.now() / 1000) + 5);
+      const timestamp = freshTimestamp();
 
       const first = await send(server, signedRequest(order, { timestamp }));
       const second = await send(server, signedRequest(order, { timestamp }));
@@ -390,6 +399,9 @@ describe('events:publish-http with a secret', () => {
       const request = { ...order, eventId: 'repeat-4' };
 
       const failed = await send(server, signedRequest(request));
+      // the retry comes a second later, as it can on a slow run
+      const now = Date.now();
+      jest.spyOn(Date, 'now').mockReturnValue(now + 1000);
       const retried = await send(server, signedRequest(request));
 
       expect(failed.status).toBe(500);
