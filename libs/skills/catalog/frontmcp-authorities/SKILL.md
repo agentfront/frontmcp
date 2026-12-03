@@ -219,7 +219,10 @@ For dynamic, async authorization that does not warrant a reusable custom evaluat
 `guards` field. Each guard receives the same `AuthoritiesEvaluationContext` and returns
 `true` on grant, or `false`/a denial string on deny. Only `true` grants: anything else
 (`undefined` from a guard that forgot to `return`, `null`, `0`, an object) denies. Guards run
-in sequence and combine with other policy fields via `operator` (default AND).
+in sequence and combine with other policy fields via `operator` (default AND). Under AND, the
+fields run in order (`roles`, `permissions`, `attributes`, `relationships`, `custom`, `guards`,
+then `allOf`, `anyOf`, `not`) and stop at the first that refuses the caller, so a guard does not
+run for a caller `roles` already refused (since 1.15.2; up to 1.15.1 every field ran).
 
 ```typescript
 import type { AuthorityGuardFn } from '@frontmcp/auth';
