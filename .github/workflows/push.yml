@@ -430,13 +430,8 @@ jobs:
         with:
           name: dist
 
-      - name: Restore Nx cache
-        uses: ./.github/actions/nx-cache-restore
-
-      # The artifact holds the libraries; the specs also load built plugins, which the cache restores.
-      - name: Build what the tests load
-        run: npx nx run-many -t build --parallel 5
-
+      # The artifact holds the built libraries and plugins the specs load, so nothing is built here. Rebuilding
+      # them took about 13 of this job's 17 minutes; the tests themselves take about 2.
       - name: Run the security tests
         run: node scripts/security-tests.mjs --specs --summary
 
