@@ -10,6 +10,7 @@ import { externalSkillEntry } from '../../skill-external-entry';
 import { filterServableSkills } from '../../skill-filter.helper';
 import { buildResourceTemplateIndexEntry, buildSkillIndex, buildSkillMdIndexEntry } from '../sep-2640.builders';
 import { SKILL_INDEX_MIME_TYPE, SKILL_INDEX_URI } from '../sep-2640.constants';
+import { warnSkillsDeprecation } from '../sep-2640.deprecations';
 import { getExternalProviderSkills, getSepVisibleSkills } from '../sep-2640.resource-helpers';
 
 /**
@@ -46,6 +47,7 @@ import { getExternalProviderSkills, getSepVisibleSkills } from '../sep-2640.reso
 })
 export class Sep2640SkillIndexResource extends ResourceContext {
   async execute(uri: string): Promise<ReadResourceResult> {
+    warnSkillsDeprecation(this.scope.logger, 'indexJson');
     // A plugin's runtime skills that haven't loaded answer a retryable error, not an empty index.
     await assertSkillCatalogLoaded(this.scope);
     // Hide skills the caller is not authorized to discover (mirrors

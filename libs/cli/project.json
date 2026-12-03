@@ -17,7 +17,8 @@
         "{workspaceRoot}/breaking-changes.v2.json",
         "{workspaceRoot}/BREAKING_CHANGES.v2.md",
         "{workspaceRoot}/libs/sdk/src/server/adapters/host-notices.ts",
-        "{workspaceRoot}/libs/auth/src/session/utils/reserved-claims.ts"
+        "{workspaceRoot}/libs/auth/src/session/utils/reserved-claims.ts",
+        "{workspaceRoot}/libs/sdk/src/skill/sep-2640/sep-2640.deprecations.ts"
       ],
       "options": {
         "jestConfig": "libs/cli/jest.config.ts"

@@ -23,6 +23,7 @@ import { isSkillServable } from '../skill-filter.helper';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
 import { serializeSkillMd } from './sep-2640.builders';
+import { warnSkillAliasRead } from './sep-2640.deprecations';
 import { isAgentSkillName, skillAliases } from './sep-2640.skill-name';
 
 /**
@@ -115,20 +116,8 @@ export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntr
 
   if (segments.length !== 1) return undefined;
   const byAlias = visible.find((s) => skillAliases(s).includes(lastSegment));
-  if (byAlias) warnAliasRead(scope, lastSegment, byAlias);
+  if (byAlias) warnSkillAliasRead(scope.logger, lastSegment, byAlias.getSkillPath());
   return byAlias;
-}
-
-/** Aliases already reported as read, so each is warned about once per process. */
-const reportedAliases = new Set<string>();
-
-function warnAliasRead(scope: ScopeEntry, alias: string, skill: SkillEntry): void {
-  if (reportedAliases.has(alias)) return;
-  reportedAliases.add(alias);
-  scope.logger.warn(
-    `skill://${alias}/ is a deprecated alias of skill://${skill.getSkillPath()}/ and will stop resolving in 2.0; ` +
-      `read the skill at the URI skills/list and resources/list give`,
-  );
 }
 
 /**
