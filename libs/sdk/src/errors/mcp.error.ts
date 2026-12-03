@@ -371,6 +371,24 @@ export class EntryUnavailableError extends PublicMcpError {
       },
     };
   }
+
+  /** A tool's error result carries the axes too, in `_meta`, as `data` does for a resource or prompt. */
+  override toMcpError(isDevelopment = false): ReturnType<PublicMcpError['toMcpError']> & {
+    _meta?: { missingAxes: string[]; constraint?: unknown; context?: unknown };
+  } {
+    const response = super.toMcpError(isDevelopment);
+    if (!response._meta) return response as ReturnType<EntryUnavailableError['toMcpError']>;
+    const { missingAxes, constraint, context } = this.toJsonRpcError().data;
+    return {
+      ...response,
+      _meta: {
+        ...response._meta,
+        missingAxes,
+        ...(constraint ? { constraint } : {}),
+        ...(context ? { context } : {}),
+      },
+    };
+  }
 }
 
 /**
