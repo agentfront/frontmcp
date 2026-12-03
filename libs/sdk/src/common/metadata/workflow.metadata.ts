@@ -188,6 +188,15 @@ export interface WorkflowMetadata extends ExtendFrontMcpWorkflowMetadata {
   maxConcurrency?: number;
 
   /**
+   * Start each step as soon as the steps it depends on are done (and a `maxConcurrency` slot is free). Off by
+   * default in 1.x, where the steps that are ready together run as a batch, and a step one of them makes ready
+   * waits until the whole batch ended, however long its other steps take: the first time a run of the workflow
+   * keeps a ready step waiting, a warning names this option. On by default in 2.0.
+   * @default false
+   */
+  startStepsWhenReady?: boolean;
+
+  /**
    * Tags for categorization and filtering.
    */
   tags?: string[];
@@ -281,6 +290,7 @@ export const frontMcpWorkflowMetadataSchema = z
     runner: z.enum(['inline', 'detached'], { message: "runner must be 'inline' or 'detached'" }).optional(),
     timeout: z.number().int().min(0).optional().default(600000),
     maxConcurrency: z.number().int().min(1).optional().default(5),
+    startStepsWhenReady: z.boolean().optional(),
     tags: z.array(z.string().min(1)).optional(),
     labels: z.record(z.string(), z.string()).optional(),
     hideFromDiscovery: z.boolean().optional().default(false),

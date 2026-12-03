@@ -29,6 +29,9 @@ export interface WorkflowEngineExtra extends WorkflowStepExecutorExtra {
   onStepResult?: (stepId: string, result: WorkflowStepRunResult) => void;
 }
 
+/** The workflows whose runs have warned that a ready step waited for its batch, once per process each. */
+const warnedBatchWaits = new Set<string>();
+
 /**
  * DAG-based workflow execution engine.
  *
@@ -40,7 +43,8 @@ export interface WorkflowEngineExtra extends WorkflowStepExecutorExtra {
  *       depends on a failed step, directly or not, is skipped
  *    b. Evaluate conditions
  *    c. Compute inputs
- *    d. Execute ready steps in parallel (bounded by maxConcurrency)
+ *    d. Execute ready steps in parallel (bounded by maxConcurrency): by default as a batch, whose steps all end
+ *       before more start; with `startStepsWhenReady`, a step starts as soon as its dependencies are done
  *    e. Record results
  * 4. Return WorkflowExecutionResult
  */
@@ -135,6 +139,62 @@ export class WorkflowEngine {
       signal: stop.signal,
     });
 
+    const startWhenReady = this.metadata.startStepsWhenReady === true;
+    const limit = getAsyncContextMode() === 'serialized' ? 1 : this.maxConcurrency;
+    // The steps running now, each settling once it ended and was recorded
+    const running = new Map<string, Promise<void>>();
+    const readySteps = () =>
+      steps.filter((step) => {
+        if (completed.has(step.id) || failed.has(step.id) || skipped.has(step.id) || running.has(step.id)) {
+          return false;
+        }
+        const deps = step.dependsOn ?? [];
+        return deps.every((d) => completed.has(d) || (skipped.has(d) && !blocked.has(d)));
+      });
+    const runStep = async (step: WorkflowStep): Promise<void> => {
+      // Evaluate condition
+      if (step.condition) {
+        try {
+          const shouldRun = step.condition(stepsContext, workflowInput);
+          if (!shouldRun) {
+            skipped.add(step.id);
+            record(step, { outputs: {}, state: 'skipped' });
+            this.logger.info(`Skipping step "${step.id}" (condition returned false)`);
+            return;
+          }
+        } catch (err) {
+          this.logger.warn(`Step "${step.id}" condition evaluation failed: ${err}`);
+          skipped.add(step.id);
+          record(step, { outputs: {}, state: 'skipped' });
+          return;
+        }
+      }
+
+      // Execute step
+      const stepStartedAt = Date.now();
+      try {
+        // Compute input
+        const input =
+          typeof step.input === 'function' ? step.input(stepsContext, workflowInput) : (step.input ?? workflowInput);
+
+        const result = await stepExecutor.executeStep(step, input);
+        completed.add(step.id);
+        record(step, result, stepStartedAt);
+        this.logger.info(`Step "${step.id}" completed successfully`);
+      } catch (err) {
+        // The step's result says why it failed, as a failed job run's `error` does
+        const { name, message } = toJobError(err);
+        record(step, { outputs: {}, state: 'failed', error: { name, message } }, stepStartedAt);
+        if (step.continueOnError) {
+          completed.add(step.id);
+          this.logger.warn(`Step "${step.id}" failed but continueOnError=true: ${err}`);
+        } else {
+          failed.add(step.id);
+          this.logger.error(`Step "${step.id}" failed: ${err}`);
+        }
+      }
+    };
+
     try {
       while (completed.size + failed.size + skipped.size < allStepIds.size) {
         // A cancelled, interrupted or timed-out run starts no more steps
@@ -144,13 +204,15 @@ export class WorkflowEngine {
         }
 
         // Find ready steps: all dependsOn are completed, or skipped by their condition
-        const ready = steps.filter((step) => {
-          if (completed.has(step.id) || failed.has(step.id) || skipped.has(step.id)) return false;
-          const deps = step.dependsOn ?? [];
-          return deps.every((d) => completed.has(d) || (skipped.has(d) && !blocked.has(d)));
-        });
+        const ready = readySteps();
 
         if (ready.length === 0) {
+          // Steps still run: wait for one to end, which may make others ready
+          if (running.size > 0) {
+            await Promise.race(running.values());
+            continue;
+          }
+
           // Capture size before skip propagation to detect progress
           const sizeBefore = completed.size + failed.size + skipped.size;
 
@@ -181,57 +243,23 @@ export class WorkflowEngine {
           continue;
         }
 
-        // Execute ready steps in parallel, bounded by maxConcurrency. Without native async context (a
-        // browser build) two steps running at once share one request's context stacks, which can't tell
-        // them apart and refuse to answer (`AsyncContextOverlapError`), so there they run one at a time.
-        const batch = ready.slice(0, getAsyncContextMode() === 'serialized' ? 1 : this.maxConcurrency);
-        await Promise.allSettled(
-          batch.map(async (step) => {
-            // Evaluate condition
-            if (step.condition) {
-              try {
-                const shouldRun = step.condition(stepsContext, workflowInput);
-                if (!shouldRun) {
-                  skipped.add(step.id);
-                  record(step, { outputs: {}, state: 'skipped' });
-                  this.logger.info(`Skipping step "${step.id}" (condition returned false)`);
-                  return;
-                }
-              } catch (err) {
-                this.logger.warn(`Step "${step.id}" condition evaluation failed: ${err}`);
-                skipped.add(step.id);
-                record(step, { outputs: {}, state: 'skipped' });
-                return;
-              }
-            }
-
-            // Execute step
-            const stepStartedAt = Date.now();
-            try {
-              // Compute input
-              const input =
-                typeof step.input === 'function'
-                  ? step.input(stepsContext, workflowInput)
-                  : (step.input ?? workflowInput);
-
-              const result = await stepExecutor.executeStep(step, input);
-              completed.add(step.id);
-              record(step, result, stepStartedAt);
-              this.logger.info(`Step "${step.id}" completed successfully`);
-            } catch (err) {
-              // The step's result says why it failed, as a failed job run's `error` does
-              const { name, message } = toJobError(err);
-              record(step, { outputs: {}, state: 'failed', error: { name, message } }, stepStartedAt);
-              if (step.continueOnError) {
-                completed.add(step.id);
-                this.logger.warn(`Step "${step.id}" failed but continueOnError=true: ${err}`);
-              } else {
-                failed.add(step.id);
-                this.logger.error(`Step "${step.id}" failed: ${err}`);
-              }
-            }
-          }),
-        );
+        // Start ready steps, up to maxConcurrency running at once. Without native async context (a browser build)
+        // two steps running at once share one request's context stacks, which can't tell them apart and refuse to
+        // answer (`AsyncContextOverlapError`), so there they run one at a time.
+        const room = limit - running.size;
+        for (const step of ready.slice(0, Math.max(room, 0))) {
+          running.set(
+            step.id,
+            runStep(step).finally(() => {
+              running.delete(step.id);
+              if (!startWhenReady && running.size > 0) this.warnIfStepsWait(readySteps());
+            }),
+          );
+        }
+        // By default the steps started together all end before more start (a batch); with `startStepsWhenReady`,
+        // each step that ends lets the steps it made ready start at once
+        if (startWhenReady) await Promise.race(running.values());
+        else await Promise.allSettled(running.values());
       }
 
       // The last steps' attempts were aborted: the run ends as the signal says, not as failed
@@ -253,9 +281,26 @@ export class WorkflowEngine {
         completedAt,
       };
     } finally {
+      // A run that stopped ends once the attempts of its running steps did, as in a batch
+      await Promise.allSettled(running.values());
       clearTimeout(timer);
       this.signal?.removeEventListener('abort', followRun);
     }
+  }
+
+  /**
+   * Warn once per workflow, the first time a run of it keeps a ready step waiting for the other steps of its batch,
+   * which `startStepsWhenReady` would have started.
+   */
+  private warnIfStepsWait(ready: WorkflowStep[]): void {
+    const name = this.metadata.name;
+    if (ready.length === 0 || warnedBatchWaits.has(name)) return;
+    warnedBatchWaits.add(name);
+    this.logger.warn(
+      `Workflow "${name}": step "${ready[0].id}" is ready but waits for the other steps started with it to end. ` +
+        'Set startStepsWhenReady: true to start each step as soon as its dependencies are done; it becomes the ' +
+        'default in 2.0.',
+    );
   }
 }
 
