@@ -171,7 +171,9 @@ export default class ToolRegistry extends RegistryAbstract<
 
     // Log availability filtering results at boot time.
     // This is a REGISTRY-LEVEL concern — not HTTP/flow-level auth or rule-based filtering.
-    logAvailabilityFiltering('ToolRegistry', this.listAllInstances(), scope.logger);
+    logAvailabilityFiltering('ToolRegistry', this.listAllInstances(), scope.logger, {
+      strictValues: scope.metadata?.future?.strictAvailableWhen,
+    });
 
     this.bump('reset');
 

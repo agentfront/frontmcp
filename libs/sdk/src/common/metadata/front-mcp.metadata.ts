@@ -838,6 +838,13 @@ export interface FutureOptions {
    * @default false
    */
   finalizeAfterStream?: boolean;
+  /**
+   * The 2.0 `availableWhen` check. An entry whose `availableWhen` lists a value FrontMCP never reports for its axis
+   * (`runtime: ["nodejs"]`, `os: ["macos"]`; `env` is not checked) fails startup with `EntryValidationError`. Off,
+   * such an entry is never available, as in 1.x, and a warning names it once.
+   * @default false
+   */
+  strictAvailableWhen?: boolean;
 }
 
 const futureOptionsSchema = z.object({
@@ -846,6 +853,7 @@ const futureOptionsSchema = z.object({
   finalizeHookAnswers: z.boolean().optional(),
   uniqueFlowNames: z.boolean().optional(),
   finalizeAfterStream: z.boolean().optional(),
+  strictAvailableWhen: z.boolean().optional(),
 });
 
 export const frontMcpBaseSchema = z.object({

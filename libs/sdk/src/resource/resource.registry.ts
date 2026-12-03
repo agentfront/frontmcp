@@ -228,7 +228,9 @@ export default class ResourceRegistry extends RegistryAbstract<
     this.reindex();
 
     // Log availability filtering at boot (registry-level, not HTTP/flow-level auth)
-    logAvailabilityFiltering('ResourceRegistry', this.listAllInstances(), scope.logger);
+    logAvailabilityFiltering('ResourceRegistry', this.listAllInstances(), scope.logger, {
+      strictValues: scope.metadata?.future?.strictAvailableWhen,
+    });
 
     this.bump('reset');
 

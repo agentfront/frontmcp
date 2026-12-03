@@ -25,6 +25,7 @@ import {
 } from '@frontmcp/utils';
 
 import { EntryUnavailableError } from '../../errors/mcp.error';
+import { EntryValidationError } from '../../errors/registry.errors';
 import type { FrontMcpLogger } from '../interfaces/logger.interface';
 
 /** Who is calling (`availableWhen.surface`): the one axis that varies per call. */
@@ -95,6 +96,82 @@ export function entryUnavailableError(
   return new EntryUnavailableError(entryType, entryName, availability, { ...ctx, surface }, missingAxes);
 }
 
+/** The OS values FrontMCP reports: Node's `process.platform` values, and `'browser'` in its browser build. */
+const KNOWN_OS = [
+  'aix',
+  'android',
+  'darwin',
+  'freebsd',
+  'haiku',
+  'linux',
+  'openbsd',
+  'sunos',
+  'win32',
+  'cygwin',
+  'netbsd',
+  'browser',
+];
+
+/** The values each process-wide axis can take; `env` is whatever NODE_ENV is set to, so it is not checked. */
+const KNOWN_AVAILABILITY_VALUES: Readonly<Partial<Record<keyof EntryAvailability, readonly string[]>>> = {
+  os: KNOWN_OS,
+  platform: KNOWN_OS,
+  runtime: ['node', 'bun', 'deno', 'edge', 'browser'],
+  deployment: ['distributed', 'serverless', 'standalone', 'browser'],
+  provider: ['bare', 'docker', 'vercel', 'lambda', 'cloudflare', 'netlify', 'azure', 'gcp', 'fly', 'render', 'railway'],
+  target: ['unknown', 'node', 'distributed', 'cli', 'vercel', 'lambda', 'cloudflare', 'browser', 'sdk', 'mcpb'],
+};
+
+/** The values of `availableWhen` FrontMCP never reports, as `axis: "value"`; such a value never matches. */
+export function unknownAvailabilityValues(availability: EntryAvailability | undefined): string[] {
+  if (!availability) return [];
+  const unknown: string[] = [];
+  for (const [axis, known] of Object.entries(KNOWN_AVAILABILITY_VALUES)) {
+    for (const value of (availability[axis as keyof EntryAvailability] as string[] | undefined) ?? []) {
+      if (!known?.includes(value)) unknown.push(`${axis}: ${JSON.stringify(value)}`);
+    }
+  }
+  return unknown;
+}
+
+/** The entries already reported for unknown `availableWhen` values: an app's entries reach the scope's registry too. */
+const reportedUnknownValues = new WeakSet<object>();
+
+/**
+ * Report the entries whose `availableWhen` has a value FrontMCP never reports, such as `runtime: ["nodejs"]`: they are
+ * never available. Under `future.strictAvailableWhen` (`strict`) startup fails with `EntryValidationError`; otherwise a
+ * warning names each entry once.
+ */
+function reportUnknownAvailabilityValues<T extends { name: string; metadata: { availableWhen?: EntryAvailability } }>(
+  registryKind: string,
+  entries: readonly T[],
+  logger: FrontMcpLogger,
+  strict: boolean,
+): void {
+  const problems: string[] = [];
+  for (const entry of entries) {
+    const unknown = unknownAvailabilityValues(entry.metadata.availableWhen);
+    if (unknown.length === 0) continue;
+    if (strict) {
+      problems.push(`"${entry.name}" (${unknown.join(', ')})`);
+      continue;
+    }
+    if (reportedUnknownValues.has(entry.metadata)) continue;
+    reportedUnknownValues.add(entry.metadata);
+    logger.warn(
+      `[${registryKind}] "${entry.name}" has availableWhen values FrontMCP never reports (${unknown.join(', ')}), ` +
+        'so it is never available there. Set future: { strictAvailableWhen: true } in @FrontMcp to refuse them at ' +
+        'startup; 2.0 refuses them by default.',
+    );
+  }
+  if (problems.length > 0) {
+    throw new EntryValidationError(
+      registryKind.replace(/Registry$/, ''),
+      `availableWhen has values FrontMCP never reports: ${problems.join('; ')}`,
+    );
+  }
+}
+
 /**
  * Log availability filtering results for a set of entries at registry boot time.
  *
@@ -103,6 +180,7 @@ export function entryUnavailableError(
  *   - info:    summary line "X/Y entries available (Z filtered by availableWhen)"
  *   - verbose: per-entry detail for filtered entries
  *   - warn:    entries with empty constraint arrays (always filtered, likely a bug)
+ *   - warn:    entries with values FrontMCP never reports, once each (`options.strictValues`: throws instead)
  *
  * @param registryKind - e.g. 'ToolRegistry', 'ResourceRegistry'
  * @param entries - all entries (local + adopted) with their metadata
@@ -112,7 +190,9 @@ export function logAvailabilityFiltering<T extends { name: string; metadata: { a
   registryKind: string,
   entries: readonly T[],
   logger: FrontMcpLogger,
+  options: { strictValues?: boolean } = {},
 ): void {
+  reportUnknownAvailabilityValues(registryKind, entries, logger, options.strictValues === true);
   const ctx = getRuntimeContext();
   const constrained: T[] = [];
   const filtered: T[] = [];
