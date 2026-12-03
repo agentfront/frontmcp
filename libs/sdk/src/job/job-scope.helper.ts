@@ -71,6 +71,8 @@ export interface JobsConfig {
   store?: JobsStoreConfig | false;
   /** How long an attempt of a job that sets no `timeout` may run, in ms; 0 for no limit. @default 300000 */
   defaultTimeoutMs?: number;
+  /** How long a run of a workflow that sets no `timeout` may run, in ms; 0 for no limit. @default 600000 */
+  defaultWorkflowTimeoutMs?: number;
   /** When job attempts may start: at most `concurrency` at once, each claiming `memoryMb`, waiting up to `maxWaitMs`. */
   admission?: JobAdmissionOptions;
   /** Where the attempts of a job that sets no `runner` run. @default 'inline' */
@@ -272,6 +274,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
     scope,
     {
       defaultTimeoutMs: jobsConfig.defaultTimeoutMs,
+      defaultWorkflowTimeoutMs: jobsConfig.defaultWorkflowTimeoutMs,
       admission,
       // A store other processes share can carry a cancel this process must notice
       cancelPollMs: stateStoreType === 'memory' ? undefined : jobWorker ? DETACHED_FLUSH_MS : CANCEL_POLL_MS,

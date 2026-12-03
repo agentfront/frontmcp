@@ -2,6 +2,7 @@ import { getAsyncContextMode } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { type WorkflowExecutionResult } from '../../common/interfaces/workflow.interface';
+import { MAX_JOB_TIMER_MS } from '../../common/metadata/job.metadata';
 import {
   type WorkflowMetadata,
   type WorkflowStep,
@@ -27,7 +28,12 @@ export interface WorkflowStepRunResult extends WorkflowStepResult {
 export interface WorkflowEngineExtra extends WorkflowStepExecutorExtra {
   /** Told as each step ends (completed, failed or skipped), so the run record shows the steps while the run goes on. */
   onStepResult?: (stepId: string, result: WorkflowStepRunResult) => void;
+  /** The timeout of a workflow that sets none (`jobs.defaultWorkflowTimeoutMs`); unset, 600000 ms. `0` sets no limit. */
+  defaultWorkflowTimeoutMs?: number;
 }
+
+/** A workflow's timeout when neither the workflow nor `jobs.defaultWorkflowTimeoutMs` sets one: 10 minutes. */
+export const DEFAULT_WORKFLOW_TIMEOUT_MS = 600_000;
 
 /** The workflows whose runs have warned that a ready step waited for its batch, once per process each. */
 const warnedBatchWaits = new Set<string>();
@@ -57,18 +63,20 @@ export class WorkflowEngine {
   /** The run's signal: once it aborts, no step starts, the running steps' attempts are aborted, and the run ends with its reason. */
   private readonly signal?: AbortSignal;
   private readonly onStepResult?: WorkflowEngineExtra['onStepResult'];
+  private readonly defaultWorkflowTimeoutMs?: number;
 
   constructor(
     metadata: WorkflowMetadata,
     jobRegistry: JobRegistryInterface,
     logger: FrontMcpLogger,
-    { onStepResult, ...extra }: WorkflowEngineExtra,
+    { onStepResult, defaultWorkflowTimeoutMs, ...extra }: WorkflowEngineExtra,
   ) {
     this.metadata = metadata;
     this.logger = logger;
     this.maxConcurrency = metadata.maxConcurrency ?? 5;
     this.signal = extra.signal;
     this.onStepResult = onStepResult;
+    this.defaultWorkflowTimeoutMs = defaultWorkflowTimeoutMs;
     this.jobRegistry = jobRegistry;
     this.executorExtra = { ...extra, workflowName: extra.workflowName ?? metadata.name };
   }
@@ -123,15 +131,16 @@ export class WorkflowEngine {
 
     // Timeout handling: the run stops where it is when its `timeout` passes, as a cancel stops it. No step starts
     // after it, and the running steps' attempts are aborted with `WorkflowTimeoutError`, which those steps fail
-    // with; the steps that ended keep their results.
-    const timeoutMs = this.metadata.timeout ?? 600000;
-    const deadline = startedAt + timeoutMs;
+    // with; the steps that ended keep their results. `0` sets no limit. A timeout longer than a timer can hold is
+    // checked between steps only.
+    const timeoutMs = this.metadata.timeout ?? this.defaultWorkflowTimeoutMs ?? DEFAULT_WORKFLOW_TIMEOUT_MS;
+    const deadline = timeoutMs > 0 ? startedAt + timeoutMs : Number.POSITIVE_INFINITY;
     const stop = new AbortController();
     const followRun = () => stop.abort(this.signal?.reason);
     if (this.signal?.aborted) followRun();
     else this.signal?.addEventListener('abort', followRun, { once: true });
     const timer =
-      timeoutMs > 0
+      timeoutMs > 0 && timeoutMs <= MAX_JOB_TIMER_MS
         ? setTimeout(() => stop.abort(new WorkflowTimeoutError(this.metadata.name, timeoutMs)), timeoutMs)
         : undefined;
     const stepExecutor = new WorkflowStepExecutor(this.jobRegistry, this.logger, {

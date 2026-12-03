@@ -12,7 +12,7 @@ import { WorkflowTimeoutError } from '../../../errors/workflow.errors';
 import { FrontMcpInstance } from '../../../front-mcp/front-mcp';
 import type { JobRegistryInterface } from '../../../job/job.registry';
 import { type Scope } from '../../../scope/scope.instance';
-import { WorkflowEngine } from '../workflow.engine';
+import { DEFAULT_WORKFLOW_TIMEOUT_MS, WorkflowEngine } from '../workflow.engine';
 
 const logger = {
   warn: jest.fn(),
@@ -109,6 +109,36 @@ describe('a workflow timeout', () => {
     ).rejects.toBeInstanceOf(WorkflowTimeoutError);
 
     expect(ran).toEqual(['sleepy']);
+  });
+
+  const runWith = (steps: WorkflowStep[], timeout: number | undefined, defaultWorkflowTimeoutMs?: number) =>
+    new WorkflowEngine({ name: 'pipeline', steps, timeout } as WorkflowMetadata, registry, logger, {
+      authInfo: {},
+      defaultWorkflowTimeoutMs,
+    }).execute();
+
+  it('uses jobs.defaultWorkflowTimeoutMs for a workflow that sets no timeout', async () => {
+    const error = await runWith([{ id: 'only', jobName: 'sleepy' }], undefined, 100).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(WorkflowTimeoutError);
+    expect((error as Error).message).toContain('timed out after 100ms');
+  });
+
+  it("lets a workflow's own timeout win over jobs.defaultWorkflowTimeoutMs", async () => {
+    const error = await runWith([{ id: 'only', jobName: 'sleepy' }], 120, 60_000).catch((e: unknown) => e);
+
+    expect((error as Error).message).toContain('timed out after 120ms');
+  });
+
+  it('sets no limit for a timeout of 0, from the workflow or from jobs.defaultWorkflowTimeoutMs', async () => {
+    await expect(runWith([{ id: 'only', jobName: 'quick' }], 0)).resolves.toMatchObject({ state: 'completed' });
+    await expect(runWith([{ id: 'only', jobName: 'quick' }], undefined, 0)).resolves.toMatchObject({
+      state: 'completed',
+    });
+  });
+
+  it('defaults to 10 minutes when neither sets a timeout', () => {
+    expect(DEFAULT_WORKFLOW_TIMEOUT_MS).toBe(600_000);
   });
 
   it('keeps the results of the steps that ended, and why the running one failed', async () => {

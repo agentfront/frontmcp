@@ -69,6 +69,8 @@ const DETACHED_WATCH_MS = 1_000;
 export interface JobExecutionManagerOptions {
   /** How long an attempt of a job that sets no `timeout` may run, in ms; 0 for no limit. @default 300000 */
   defaultTimeoutMs?: number;
+  /** How long a run of a workflow that sets no `timeout` may run, in ms; 0 for no limit. @default 600000 */
+  defaultWorkflowTimeoutMs?: number;
   /** When attempts may start (`jobs.admission`); unset admits every attempt at once. */
   admission?: JobAdmissionGate;
   /** How often an active run reads the store for a cancel another process wrote, in ms; unset never reads it. */
@@ -1107,6 +1109,7 @@ export class JobExecutionManager {
           workflowRunId: runId,
           admission: this.options.admission,
           defaultTimeoutMs: this.options.defaultTimeoutMs,
+          defaultWorkflowTimeoutMs: this.options.defaultWorkflowTimeoutMs,
           signal,
         });
         result = await engine.execute(opts.workflowInput);

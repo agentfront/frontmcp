@@ -178,7 +178,7 @@ export interface WorkflowMetadata extends ExtendFrontMcpWorkflowMetadata {
   /**
    * Maximum total execution time in ms. When it passes, the running steps' attempts are aborted and those steps fail
    * with `WorkflowTimeoutError`, no step starts after it, and the run fails; the steps that ended keep their results.
-   * Default: 600000 (10 min).
+   * `0` sets no limit. Default: the server's `jobs.defaultWorkflowTimeoutMs`, which defaults to 600000 (10 min).
    */
   timeout?: number;
 
@@ -288,7 +288,7 @@ export const frontMcpWorkflowMetadataSchema = z
     event: z.string().min(1).optional(),
     schedule: workflowScheduleConfigSchema.optional(),
     runner: z.enum(['inline', 'detached'], { message: "runner must be 'inline' or 'detached'" }).optional(),
-    timeout: z.number().int().min(0).optional().default(600000),
+    timeout: z.number().int().min(0).optional(),
     maxConcurrency: z.number().int().min(1).optional().default(5),
     startStepsWhenReady: z.boolean().optional(),
     tags: z.array(z.string().min(1)).optional(),
