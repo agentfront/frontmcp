@@ -129,6 +129,31 @@ describe('FrontMcpServerInstance hosts', () => {
     warn.mockRestore();
   });
 
+  it('createRequestListener() returns a working listener with serve: false (#1619)', async () => {
+    const listener = await FrontMcpInstance.createRequestListener({
+      info: { name: 'library', version: '1.0.0' },
+      apps: [EmptyApp],
+      serve: false,
+    });
+
+    expect(await get(listener, '/health')).toBe(200);
+    await listener.close();
+  });
+
+  it('createHandler() returns a working handler with serve: false (#1619)', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const handler = await FrontMcpInstance.createHandler({
+      info: { name: 'library', version: '1.0.0' },
+      apps: [EmptyApp],
+      serve: false,
+    });
+
+    expect(typeof handler).toBe('function');
+    expect(await get(handler as http.RequestListener, '/health')).toBe(200);
+    warn.mockRestore();
+  });
+
   it("createRequestListener()'s close() shuts the server down once, running its providers' onShutdown()", async () => {
     const onShutdown = jest.fn();
     const listener = await FrontMcpInstance.createRequestListener({
@@ -160,6 +185,32 @@ describe('FrontMcpServerInstance hosts', () => {
         http: { hostFactory: host },
       }),
     ).rejects.toBeInstanceOf(HttpHostFeatureError);
+    expect(shutdown).toHaveBeenCalledTimes(1);
+    shutdown.mockRestore();
+  });
+
+  it('shuts the server down when its host fails to prepare, also with serve: false', async () => {
+    const shutdown = jest.spyOn(FrontMcpInstance.prototype, 'shutdown');
+    const failure = new Error('the host could not prepare');
+    const host = {
+      prepare: jest.fn(() => {
+        throw failure;
+      }),
+      registerRoute: jest.fn(),
+      registerMiddleware: jest.fn(),
+      start: jest.fn(),
+      stop: jest.fn(),
+      getHandler: jest.fn(),
+    };
+
+    await expect(
+      FrontMcpInstance.createHandler({
+        info: { name: 'unprepared', version: '1.0.0' },
+        apps: [EmptyApp],
+        serve: false,
+        http: { hostFactory: host },
+      }),
+    ).rejects.toBe(failure);
     expect(shutdown).toHaveBeenCalledTimes(1);
     shutdown.mockRestore();
   });
