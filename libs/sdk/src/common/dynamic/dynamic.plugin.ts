@@ -81,10 +81,11 @@ export function initOptionsOf(instance: object): { options: unknown } | undefine
 /**
  * Base class for plugins that support dynamic configuration.
  *
- * @template TOptions - The resolved options type (after parsing with defaults applied)
+ * @template TOptions - The resolved options type (after parsing with defaults applied). Defaults to `object`, for a
+ *   plugin that takes no options: `class AuditPlugin extends DynamicPlugin {}`.
  * @template TInput - The input options type (what users provide to init()). Defaults to TOptions for backwards compatibility.
  */
-export abstract class DynamicPlugin<TOptions extends object, TInput extends object = TOptions> {
+export abstract class DynamicPlugin<TOptions extends object = object, TInput extends object = TOptions> {
   /**
    * `instanceof DynamicPlugin` also recognises a plugin built on another copy of the SDK in the
    * process, such as the CommonJS copy `@frontmcp/observability` loads in an ES-module project (#802).
