@@ -866,7 +866,15 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     };
 
     const runFinalizeStage = async (options?: { suppressErrors?: boolean }) => {
-      const res = await runStageGroup((plan as any).finalize, false);
+      const finalizeGroup: string[] | undefined = (plan as any).finalize;
+      if (!finalizeGroup || finalizeGroup.length === 0) {
+        // A flow without a finalize stage still runs its Finally('finalize') hooks once it ends, however it
+        // ended: they are where a plugin closes what it opened for the run, such as a tracing span.
+        const finallyKey = stageKeysOf('finalize').finally;
+        if (hasEntries(finallyKey)) await runList(finallyKey, { ignoreThrows: true });
+        return { outcome: 'ok' } as StageResult;
+      }
+      const res = await runStageGroup(finalizeGroup, false);
       // Handle finalize stage errors
       if (res.outcome === 'unknown_error' || res.outcome === 'fail') {
         const finalizeError = res.control ?? new InternalMcpError('Finalize stage failed');
