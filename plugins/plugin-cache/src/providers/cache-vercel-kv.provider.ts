@@ -2,6 +2,7 @@ import { Provider, ProviderScope } from '@frontmcp/sdk';
 import { createVercelKvClient, randomUUID, type VercelKvConnection } from '@frontmcp/utils';
 
 import { type CacheStoreInterface } from '../cache.types';
+import { RELEASE_LOCK_SCRIPT } from './cache-lock.script';
 
 export interface CacheVercelKvProviderOptions {
   url?: string;
@@ -12,11 +13,12 @@ export interface CacheVercelKvProviderOptions {
 
 /** Minimal interface for Vercel KV client operations used by the cache provider */
 interface VercelKvClient {
-  set(key: string, value: string, options?: { ex?: number }): Promise<void>;
+  set(key: string, value: string, options?: { ex?: number; px?: number; nx?: boolean }): Promise<unknown>;
   get(key: string): Promise<unknown>;
   del(key: string): Promise<void>;
   exists(key: string): Promise<number>;
   mget(...keys: string[]): Promise<unknown[]>;
+  eval(script: string, keys: string[], args: string[]): Promise<unknown>;
 }
 
 @Provider({
@@ -119,6 +121,19 @@ export default class CacheVercelKvProvider implements CacheStoreInterface {
     await Promise.all(
       generationKeys.map((generationKey) => kv.set(this.prefixKey(generationKey), randomUUID(), options)),
     );
+  }
+
+  /** Takes the lock unless another call holds it: the token, or undefined. */
+  async acquireLock(key: string, ttlMs: number): Promise<string | undefined> {
+    const kv = await this.kv();
+    const token = randomUUID();
+    const reply = await kv.set(this.prefixKey(key), token, { px: ttlMs, nx: true });
+    return reply === 'OK' ? token : undefined;
+  }
+
+  async releaseLock(key: string, token: string): Promise<void> {
+    const kv = await this.kv();
+    await kv.eval(RELEASE_LOCK_SCRIPT, [this.prefixKey(key)], [token]);
   }
 
   /** Gracefully close the provider (no-op for Vercel KV - stateless REST API) */

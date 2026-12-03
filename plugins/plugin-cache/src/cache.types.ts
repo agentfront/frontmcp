@@ -130,6 +130,15 @@ export interface BaseCachePluginOptions {
    * @default false
    */
   invalidation?: boolean;
+
+  /**
+   * Run concurrent identical cache misses once: the first call runs the tool and the others wait for the entry it
+   * stores. On Redis and Vercel KV the first call takes a lock, so calls on other instances wait too. A wait ends
+   * after `waitMs` (default 10 seconds), and the call then runs the tool itself.
+   *
+   * Off by default in 1.x; on by default from 2.0 (#1643).
+   */
+  singleFlight?: boolean | { waitMs?: number };
 }
 
 export interface RedisClientCachePluginOptions extends BaseCachePluginOptions {
@@ -229,4 +238,10 @@ export interface CacheStoreInterface {
    * old one are no longer found. It may expire once every entry it hid has expired.
    */
   renewGenerations?(generationKeys: readonly string[], ttlSeconds?: number): Promise<void>;
+
+  /** Takes the lock `key` for `ttlMs` unless it is held; resolves the token that releases it, or undefined. */
+  acquireLock?(key: string, ttlMs: number): Promise<string | undefined>;
+
+  /** Releases the lock `key` if `token` still holds it. */
+  releaseLock?(key: string, token: string): Promise<void>;
 }
