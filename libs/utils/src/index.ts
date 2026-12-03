@@ -93,6 +93,7 @@ export {
   readFileSync,
   readFileBuffer,
   writeFile,
+  writeFileAtomic,
   appendFile,
   mkdir,
   rename,
