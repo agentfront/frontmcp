@@ -21,6 +21,35 @@ test.describe('Config Plugin E2E', () => {
     logLevel: DEBUG ? 'debug' : 'warn',
   });
 
+  test.describe('Server Info', () => {
+    test("sends info.description in the initialize result's serverInfo", async ({ server }) => {
+      const response = await fetch(`${server.info.baseUrl}/`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-06-18',
+            capabilities: {},
+            clientInfo: { name: 'config-e2e', version: '1.0.0' },
+          },
+        }),
+      });
+      // The answer may come as JSON or as one SSE `message` event.
+      const text = await response.text();
+      const json = text.trimStart().startsWith('{') ? text : (/^data: (.*)$/m.exec(text)?.[1] ?? '{}');
+      const body = JSON.parse(json) as { result?: { serverInfo?: Record<string, unknown> } };
+
+      expect(response.status).toBe(200);
+      expect(body.result?.serverInfo).toMatchObject({
+        name: 'Demo E2E Config',
+        description: 'Reads configuration from the environment.',
+      });
+    });
+  });
+
   test.describe('Tool Discovery', () => {
     test('should list all config tools', async ({ mcp }) => {
       const tools = await mcp.tools.list();
