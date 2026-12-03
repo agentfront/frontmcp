@@ -361,6 +361,7 @@ export const transportOptionsSchema = z.object({
       maxSessions: z
         .union([z.number().int().nonnegative('transport.sessions.maxSessions must be 0 or more'), z.literal(false)])
         .optional(),
+      missingSessionStatus: z.union([z.literal(200), z.literal(400)]).optional(),
     } satisfies RawZodShape<TransportSessionsOptions>)
     .optional(),
 } satisfies RawZodShape<TransportOptionsInterface>);

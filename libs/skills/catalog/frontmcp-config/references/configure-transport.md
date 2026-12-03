@@ -197,6 +197,11 @@ transport: {
   stream. `{ idleTimeoutMs: false, maxSessions: false }` turns idle and capacity release off; a public-mode
   session is still released when its `auth.sessionTtl` ends.
 
+A JSON-RPC request other than `initialize` that carries no `Mcp-Session-Id`, on a server that needs one, is
+answered with the JSON-RPC error `-32600` (`Session not initialized`) and HTTP `200`. The MCP spec says a server
+SHOULD answer `400`: set `transport: { sessions: { missingSessionStatus: 400 } }` to do so. The body is the same
+either way. **Since 1.15.2**; the first `200` logs a warning, and 2.0 makes `400` the default.
+
 ## Target-Specific Recommendations
 
 | Target                   | Recommended Preset | Persistence | Event Store |

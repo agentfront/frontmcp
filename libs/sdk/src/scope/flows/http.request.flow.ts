@@ -126,6 +126,19 @@ export const httpRequestStateSchema = z.object({
   verifyResult: sessionVerifyOutputSchema,
 });
 
+let missingSessionStatusNoted = false;
+
+/** Say once per process that a request without a session id was answered 200, and how to answer 400. */
+function noteMissingSessionStatus(logger: { warn(message: string): void }): void {
+  if (missingSessionStatusNoted) return;
+  missingSessionStatusNoted = true;
+  logger.warn(
+    'A JSON-RPC request without a session id was answered with HTTP 200 and the JSON-RPC error -32600. ' +
+      'Set transport.sessions.missingSessionStatus to 400 to answer 400, as the MCP spec recommends; ' +
+      '2.0 makes 400 the default.',
+  );
+}
+
 const name = 'http:request' as const;
 const { Stage } = FlowHooksOf('http:request');
 
@@ -584,12 +597,14 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
         routerBody['method'] !== 'initialize';
       const respondNoSession = (): never => {
         const requestId = (routerBody?.['id'] as string | number | null | undefined) ?? null;
+        const status = this.scope.metadata.transport?.sessions?.missingSessionStatus ?? 200;
+        if (status === 200) noteMissingSessionStatus(this.logger);
         // `this.respond(...)` always throws a FlowControl envelope; we cast the
         // call to `never` rather than emitting an unreachable Error so the
         // dependency on FlowControl semantics is explicit.
         return this.respond({
           kind: 'json',
-          status: 200,
+          status,
           contentType: 'application/json; charset=utf-8',
           body: {
             jsonrpc: '2.0',
