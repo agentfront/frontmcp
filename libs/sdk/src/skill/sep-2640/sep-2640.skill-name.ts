@@ -7,6 +7,7 @@
 
 import type { FrontMcpLogger, SkillEntry } from '../../common';
 import { PublicMcpError } from '../../errors';
+import { SKILLS_ENTRY_IN_2, warnSkillsDeprecation } from './sep-2640.deprecations';
 import { buildSkillUri } from './sep-2640.uri';
 
 /** The longest name the Agent Skills rules allow. */
@@ -110,10 +111,12 @@ export function publishRuntimeSkill(
 const reportedSkillIds = new Set<string>();
 
 /**
- * Warn about a skill registered at runtime: for each alias withheld from it, which skill:// URI it does not answer
- * to; and once per skill id, that it is published under a name derived from its id.
+ * Say what 2.0 changes for a skill registered at runtime: once per process, that the change it makes is announced
+ * with the deprecated `notifications/skills/list_changed`; for each alias withheld from it, which skill:// URI it
+ * does not answer to; and once per skill id, that it is published under a name derived from its id.
  */
 export function announceRuntimeSkill(logger: Pick<FrontMcpLogger, 'warn'>, skill: SkillEntry): void {
+  warnSkillsDeprecation(logger, 'skillsListChanged');
   const id = skill.metadata.id ?? skill.metadata.name;
   for (const alias of withheldAliases.get(skill) ?? []) {
     logger.warn(
@@ -128,6 +131,6 @@ export function announceRuntimeSkill(logger: Pick<FrontMcpLogger, 'warn'>, skill
     `Skill "${skill.metadata.name}" (id "${id}") has a name that breaks the Agent Skills rules (lowercase ` +
       `letters, digits and single hyphens, up to 64 characters), so it is published at ` +
       `${buildSkillUri(skill.getSkillPathSegments(), 'SKILL.md')}. ${aliases.join(' and ')} still read, but ` +
-      `are deprecated and will stop resolving in 2.0, which also refuses such names.`,
+      `are deprecated and will stop resolving in 2.0, which also refuses such names. See ${SKILLS_ENTRY_IN_2}`,
   );
 }
