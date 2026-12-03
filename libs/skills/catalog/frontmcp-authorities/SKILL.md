@@ -246,11 +246,10 @@ export default class PremiumFeatureTool extends ToolContext { ... }
 Use `guards` for one-off async checks; promote to a registered custom evaluator when the
 same logic is reused across many entries (see `references/custom-evaluators.md`).
 
-### Optional: Map Denials to OAuth Scope Challenges (`scopeMapping`)
+### Optional: Name the Scopes That Would Grant a Refused Call (`scopeMapping`)
 
-If your transport layer issues OAuth scope challenges (RFC 6750 `insufficient_scope`),
-declare a `scopeMapping` so authority denials are converted into the right `WWW-Authenticate`
-challenge with the required scopes. Mapping is explicit only — no automatic
+Declare a `scopeMapping` so an authority denial names the OAuth scopes that would grant it,
+for a client that asks for them (step-up authorization). Mapping is explicit only — no automatic
 permission-to-scope inference.
 
 ```typescript
@@ -263,8 +262,11 @@ authorities: {
 }
 ```
 
-When a request is denied because the user lacks role `admin`, the response surfaces
-the `admin:all` scope as the required challenge.
+When a request is denied because the user lacks role `admin`, the refusal names `admin:all`:
+in `data.requiredScopes` of the JSON-RPC error of a refused `resources/read`, `prompts/get` or
+skill, and in `_meta.requiredScopes` of the error result of a refused `tools/call` (since
+1.15.2; up to 1.15.1 a tool result left them out). No HTTP `insufficient_scope` challenge is
+sent: the response keeps its status, and `WWW-Authenticate` is not set.
 
 ### Optional: Extract Custom Auth Context Fields (`pipes`)
 

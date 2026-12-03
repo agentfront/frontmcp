@@ -997,6 +997,19 @@ export class AuthorityDeniedMcpError extends PublicMcpError {
   toJsonRpcError(): { code: number; message: string; data?: Record<string, unknown> } {
     return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.denialData };
   }
+
+  /**
+   * A refused `tools/call` answers with a result, not a JSON-RPC error: its `_meta` carries the scopes
+   * `authorities.scopeMapping` says would grant the call, as a refused read or prompt carries them in `data`.
+   */
+  override toMcpError(
+    isDevelopment = false,
+  ): ReturnType<PublicMcpError['toMcpError']> & { _meta?: { requiredScopes?: string[] } } {
+    const response = super.toMcpError(isDevelopment);
+    const requiredScopes = this.denialData?.['requiredScopes'] as string[] | undefined;
+    if (!requiredScopes || !response._meta) return response;
+    return { ...response, _meta: { ...response._meta, requiredScopes } };
+  }
 }
 
 /**
