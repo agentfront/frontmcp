@@ -68,6 +68,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +600 and +597: the caller's tenant (auth.tenant, #1630) on the auth info, this.auth.user.tenantId, the
   // authorities' user.tenantId, the tenant in per-user keys and partitionBy: 'tenant'; reading it from the token loads
   // with session verification
+  // Then +10 and +10: the serverless decorator records its config, which a Worker's session Durable Object builds from
+  // (#1620); the session router and the Worker code are in @frontmcp/edge
   { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_371_041 },
   { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_378_229 },
 ];

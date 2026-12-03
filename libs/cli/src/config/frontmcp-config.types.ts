@@ -258,12 +258,25 @@ export interface LambdaDeployment extends DeploymentBase {
   server?: ServerDefaults;
 }
 
+/** Durable Object sessions of a Cloudflare Worker (needs `@frontmcp/edge`). */
+export interface CloudflareSessionsConfig {
+  /** Durable Object binding name in `wrangler.toml`. @default 'FRONTMCP_SESSIONS' */
+  binding?: string;
+  /** Name the entry exports the Durable Object class under. @default 'FrontMcpSession' */
+  className?: string;
+}
+
 export interface CloudflareDeployment extends DeploymentBase {
   target: 'cloudflare';
   /** Server config (no port — platform-managed, but cors/csp/cookies apply). */
   server?: ServerDefaults;
   /** Wrangler configuration. */
   wrangler?: WranglerConfig;
+  /**
+   * Keep each session in a Durable Object. The build exports the class from the
+   * entry and writes its `[[durable_objects.bindings]]` and migration into `wrangler.toml`.
+   */
+  sessions?: CloudflareSessionsConfig;
 }
 
 export interface BrowserDeployment extends DeploymentBase {

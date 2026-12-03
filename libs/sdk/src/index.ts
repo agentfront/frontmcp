@@ -31,6 +31,7 @@ export { assertStaticStartupConfig } from './front-mcp/static-startup.check';
 export { registerOptionalModule } from './scope/optional-dependency.util';
 export { refusePluginStoreInBrowser, type PluginStoreInBrowser } from './scope/browser-stores';
 export {
+  getServerlessConfig,
   getServerlessHandler,
   getServerlessHandlerAsync,
   setServerlessHandler,
