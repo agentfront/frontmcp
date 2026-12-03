@@ -38,7 +38,7 @@ describe('FeatureFlagPlugin', () => {
         flags: { 'flag-a': true, 'flag-b': false },
       }) as ProviderEntry[];
 
-      expect(providers.length).toBe(3); // adapter + config + accessor
+      expect(providers.length).toBe(4); // adapter + config + session cache + accessor
       expect(await buildAdapter(providers)).toBeInstanceOf(StaticFeatureFlagAdapter);
     });
 
