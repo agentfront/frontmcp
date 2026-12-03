@@ -2,10 +2,22 @@
 
 <a href="https://frontmcp.dev">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentfront/frontmcp/v1.9.6/.github/assets/readme/hero.svg">
-  <img src="https://raw.githubusercontent.com/agentfront/frontmcp/v1.9.6/.github/assets/readme/hero.light.svg" alt="FrontMCP - The TypeScript way to build MCP servers" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentfront/frontmcp/main/.github/assets/readme/hero.svg">
+  <img src="https://raw.githubusercontent.com/agentfront/frontmcp/main/.github/assets/readme/hero.light.svg" alt="FrontMCP - The TypeScript way to build MCP servers" width="100%">
 </picture>
 </a>
+
+[![NPM](https://img.shields.io/npm/v/frontmcp.svg?style=flat-square&color=16A34A&labelColor=0b1117&label=npm)](https://www.npmjs.com/package/frontmcp)
+[![Node](https://img.shields.io/badge/node-%E2%89%A5%2024-16A34A?style=flat-square&labelColor=0b1117&logo=node.js&logoColor=white)](https://nodejs.org)
+[![License](https://img.shields.io/github/license/agentfront/frontmcp.svg?style=flat-square&color=16A34A&labelColor=0b1117)](https://github.com/agentfront/frontmcp/blob/main/LICENSE)
+[![Discord](https://img.shields.io/badge/discord-join-16A34A?style=flat-square&labelColor=0b1117&logo=discord&logoColor=white)](https://discord.gg/53AHnJnmwR)
+
+**[frontmcp.dev](https://frontmcp.dev)** &nbsp;&middot;&nbsp; **[Learn](https://frontmcp.dev/learn)** &nbsp;&middot;&nbsp; **[Reference](https://frontmcp.dev/reference)** &nbsp;&middot;&nbsp; **[Examples](https://frontmcp.dev/examples)** &nbsp;&middot;&nbsp; **[Playground](https://frontmcp.dev/playground)** &nbsp;&middot;&nbsp; **[Compare](https://frontmcp.dev/compare)** &nbsp;&middot;&nbsp; **[Blog](https://frontmcp.dev/blog)**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentfront/frontmcp/main/.github/assets/readme/terminal.svg">
+  <img src="https://raw.githubusercontent.com/agentfront/frontmcp/main/.github/assets/readme/terminal.light.svg" alt="npx frontmcp create my-app, then cd my-app &amp;&amp; npm install and npm run dev: an MCP server running on localhost:3000" width="760">
+</picture>
 
 </div>
 
@@ -19,10 +31,6 @@ background, installs MCP apps, and installs FrontMCP's skills for coding agents.
 [Model Context Protocol](https://modelcontextprotocol.io) (MCP) servers: you write tools, resources and prompts as
 decorated classes with [`@frontmcp/sdk`](https://www.npmjs.com/package/@frontmcp/sdk), and this package is the tooling
 around them.
-
-[![npm](https://img.shields.io/npm/v/frontmcp.svg)](https://www.npmjs.com/package/frontmcp)
-[![Node](https://img.shields.io/node/v/frontmcp.svg)](https://nodejs.org)
-[![License](https://img.shields.io/npm/l/frontmcp.svg)](https://github.com/agentfront/frontmcp/blob/main/LICENSE)
 
 ## Quick start
 
