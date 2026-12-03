@@ -2,7 +2,7 @@ import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
 
-import { mkdtemp, rm } from '@frontmcp/utils';
+import { mkdtemp, rm, sha256Hex } from '@frontmcp/utils';
 
 import { generateDaemonClientSource } from '../cli-runtime/daemon-client';
 
@@ -12,6 +12,8 @@ interface DaemonClient {
   listResources(): Promise<unknown>;
   loadSkills(ids: string[], options?: { format?: string }): Promise<unknown>;
   listJobs(): Promise<unknown>;
+  listSkills(params?: { cursor?: string }): Promise<unknown>;
+  readSkill(skill: Record<string, unknown>): Promise<{ text?: string; verified: boolean }>;
   close(): Promise<void>;
 }
 
@@ -37,6 +39,24 @@ interface ReceivedRequest {
 type Reply = (res: http.ServerResponse, message: { id?: number; method?: string; params?: Record<string, unknown> }) => void;
 
 const SESSION_ID = 'session-1';
+
+const NOTES_SKILL_MD = '---\nname: notes\ndescription: Notes\n---\n\nTake notes.\n';
+
+/** The SEP-2640 entry of the notes skill, with the digest and size of `NOTES_SKILL_MD` unless given others. */
+function notesEntry(file: { digest?: string; size?: number } = {}): Record<string, unknown> {
+  const bytes = Buffer.from(NOTES_SKILL_MD);
+  return {
+    uri: 'skill://notes/SKILL.md',
+    frontmatter: { name: 'notes', description: 'Notes' },
+    resources: [
+      {
+        uri: 'skill://notes/SKILL.md',
+        digest: file.digest ?? `sha256:${sha256Hex(bytes)}`,
+        size: file.size ?? bytes.byteLength,
+      },
+    ],
+  };
+}
 
 /** The question the `confirm` tool asks; its id is the call's own, which only the method tells apart. */
 const CONFIRM_QUESTION = {
@@ -99,6 +119,11 @@ const replies: Record<string, Reply> = {
     replyJson(res, { jsonrpc: '2.0', id: message.id, result });
   },
   'skills/load': (res, message) => replyJson(res, { jsonrpc: '2.0', id: message.id, result: { skills: [] } }),
+  'skills/list': (res, message) => replyJson(res, { jsonrpc: '2.0', id: message.id, result: { skills: [] } }),
+  'resources/read': (res, message) => {
+    const contents = [{ uri: message.params?.['uri'], mimeType: 'text/markdown', text: NOTES_SKILL_MD }];
+    replyJson(res, { jsonrpc: '2.0', id: message.id, result: { contents } });
+  },
 };
 
 describe('generateDaemonClientSource', () => {
@@ -207,6 +232,25 @@ describe('generateDaemonClientSource', () => {
     await client.loadSkills(['invoices'], { format: 'markdown' });
 
     expect(received[2].body?.params).toEqual({ skillIds: ['invoices'], format: 'markdown' });
+  });
+
+  it('lists skills with the params it is given, as skills/list takes them', async () => {
+    const client = createDaemonClient(socketPath, { entryPath: '/mcp' });
+    await client.connect();
+    await client.listSkills({ cursor: 'next' });
+
+    expect(received[2].body?.params).toEqual({ cursor: 'next' });
+  });
+
+  it("reads a skill's SKILL.md and checks it against the skill's entry", async () => {
+    const client = createDaemonClient(socketPath, { entryPath: '/mcp' });
+    await client.connect();
+
+    await expect(client.readSkill(notesEntry())).resolves.toMatchObject({ text: NOTES_SKILL_MD, verified: true });
+    await expect(client.readSkill(notesEntry({ size: 1 }))).rejects.toMatchObject({ reason: 'size' });
+    await expect(client.readSkill(notesEntry({ digest: `sha256:${'0'.repeat(64)}` }))).rejects.toMatchObject({
+      reason: 'digest',
+    });
   });
 
   it('lists jobs through the list_jobs tool, as the in-process client does', async () => {

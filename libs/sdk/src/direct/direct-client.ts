@@ -4,6 +4,7 @@
  * Connects to a FrontMCP server as an MCP client with LLM-aware response formatting.
  */
 
+import { internalZ as z } from '@frontmcp/lazy-zod';
 import {
   ElicitRequestSchema,
   ResourceUpdatedNotificationSchema,
@@ -28,6 +29,8 @@ import { ELICITATION_META_KEY } from '../elicitation/elicitation-meta';
 import { PublicMcpError, ToolCallError } from '../errors';
 import { EventsClient } from '../event-client';
 import type { Scope } from '../scope/scope.instance';
+import { SkillsExtensionClient, type SkillDirectoryResource, type SkillFile } from '../skill-client';
+import type { SkillsExtensionEntry } from '../skill/sep-2640/sep-2640.skill-entry';
 import {
   SkillsListResultSchema,
   SkillsLoadResultSchema,
@@ -75,6 +78,9 @@ import {
 } from './llm-platform';
 import { authInfoForToken } from './token-auth-info';
 
+/** Any JSON-RPC result: the skills client checks what it reads itself. */
+const anyResultSchema = z.record(z.string(), z.unknown());
+
 /**
  * DirectClient implementation that wraps an MCP client.
  *
@@ -114,6 +120,9 @@ export class DirectClientImpl implements DirectClient {
   /** MCP Events: list event types and subscribe to them over this connection. */
   readonly events: EventsClient;
 
+  /** The MCP Skills extension (SEP-2640) over this connection, each skill file checked against its entry. */
+  private readonly skills: SkillsExtensionClient;
+
   private constructor(
     mcpClient: any,
     sessionId: string,
@@ -130,6 +139,9 @@ export class DirectClientImpl implements DirectClient {
     this.capabilities = capabilities;
     const transport = directEventsTransport(mcpClient, (handler) => this.onNotification(handler));
     this.events = new EventsClient(transport, eventsOptions);
+    this.skills = new SkillsExtensionClient({
+      request: (method, params) => mcpClient.request({ method, params }, anyResultSchema),
+    });
   }
 
   /**
@@ -492,8 +504,9 @@ export class DirectClientImpl implements DirectClient {
   /**
    * List available skills with optional filtering and pagination.
    *
-   * @param options - Optional list parameters (offset, limit, tags, sortBy, sortOrder)
-   * @returns Paginated list of skills
+   * @param options - Optional list parameters: `cursor` from a previous page's `nextCursor`, or the deprecated
+   *   `offset`, `limit`, `tags`, `sortBy`, `sortOrder` and `includeHidden`
+   * @returns One page of skills, each with its SEP-2640 `uri`, `frontmatter` and `resources` when the server serves them
    *
    * @remarks
    * Response is validated using `SkillsListResultSchema`.
@@ -506,6 +519,18 @@ export class DirectClientImpl implements DirectClient {
       },
       SkillsListResultSchema,
     );
+  }
+
+  async getSkill(uri: string): Promise<SkillsExtensionEntry> {
+    return this.skills.get(uri);
+  }
+
+  async readSkill(skill: SkillsExtensionEntry, ref?: string): Promise<SkillFile> {
+    return this.skills.read(skill, ref);
+  }
+
+  async readDirectory(uri: string): Promise<SkillDirectoryResource[]> {
+    return this.skills.readDirectory(uri);
   }
 
   /**

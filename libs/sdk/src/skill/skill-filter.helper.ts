@@ -14,6 +14,7 @@ import type { EntryAvailability } from '@frontmcp/utils';
 import { isPubliclyListed, publicAccessFor } from '../auth/public-access.utils';
 import type { ScopeEntry, SkillEntry } from '../common';
 import { availabilityForCall, callSurfaceOf, isOfferedOnSurface, type CallSurface } from '../common/availability';
+import type { SkillMetadata } from '../common/metadata';
 import { getCallSurface } from '../context/call-surface';
 import type { FrontMcpContext } from '../context/frontmcp-context';
 import { isListedByAuthorities } from '../surface/entry-authorized';
@@ -41,7 +42,10 @@ function callerSurface(ctx: unknown, surface: CallSurface | undefined): CallSurf
 type SkillFilterScope = Pick<ScopeEntry, 'runFlowForOutput'>;
 
 type SkillDiscoveryScope = SkillFilterScope &
-  Pick<ScopeEntry, 'authoritiesEngine' | 'authoritiesContextBuilder' | 'authoritiesScopeMapping'>;
+  Pick<
+    ScopeEntry,
+    'authoritiesEngine' | 'authoritiesContextBuilder' | 'authoritiesScopeMapping' | 'providers' | 'skills'
+  >;
 
 /**
  * The skills, in their order, that the current caller may see: those `availableWhen` offers to the
@@ -88,13 +92,15 @@ export interface SkillDiscoveryCaller {
   ctx?: unknown;
   /** The caller's surface, when neither `ctx` nor the call being served carries it (the HTTP endpoints). */
   surface?: CallSurface;
+  /** Keep an external provider's skills hidden from discovery, as a listing with `includeHidden` keeps registered ones. */
+  includeHidden?: boolean;
 }
 
 /**
- * Filter search or list results, whose projected metadata only carries an id and name, down to the
- * skills the caller may discover. Each result is resolved to its registered entry once, and the skill
- * authorities and then the `skills:filter` flow judge that same entry. Results without a registered
- * entry (external skills) are kept, as they carry no metadata a gate could judge.
+ * Filter search or list results down to the skills the caller may discover. Each result is resolved to its
+ * registered entry once, and the skill authorities and then the `skills:filter` flow judge that same entry. A result
+ * an external provider serves is judged the same way, on an entry made from the metadata it carries, and one hidden
+ * from discovery is left out unless the caller asks for hidden skills.
  */
 export async function filterDiscoverableSkillResults<T extends { metadata: { id?: string; name: string } }>(
   scope: SkillDiscoveryScope,
@@ -103,14 +109,24 @@ export async function filterDiscoverableSkillResults<T extends { metadata: { id?
   caller: SkillDiscoveryCaller = {},
 ): Promise<T[]> {
   const resolve = createSkillEntryResolver(registry);
-  const entries = results.map((result) => resolve(skillResultId(result)));
-  const registered = [...new Set(entries.filter((entry): entry is SkillEntry => entry !== undefined))];
-  const authorized = await filterSkillsByAuthorities(scope, registered, caller.authInfo ?? {});
+  const resolved = results.map((result) => resolve(skillResultId(result)));
+  const external = new Set<SkillEntry>();
+  let entries = resolved as SkillEntry[];
+  if (resolved.includes(undefined)) {
+    const { externalSkillEntry } = await import('./skill-external-entry.js');
+    entries = resolved.map((entry, index) => {
+      if (entry) return entry;
+      const made = externalSkillEntry(scope, results[index].metadata as SkillMetadata);
+      external.add(made);
+      return made;
+    });
+  }
+  const judged = [...new Set(entries)].filter(
+    (entry) => caller.includeHidden || !external.has(entry) || entry.metadata.hideFromDiscovery !== true,
+  );
+  const authorized = await filterSkillsByAuthorities(scope, judged, caller.authInfo ?? {});
   const servable = new Set<SkillEntry>(await filterServableSkills(scope, authorized, caller.ctx, caller.surface));
-  return results.filter((_, index) => {
-    const entry = entries[index];
-    return entry === undefined || servable.has(entry);
-  });
+  return results.filter((_, index) => servable.has(entries[index]));
 }
 
 /** The part of a tool registry a skill load needs to judge its tools' `availableWhen.surface`. */

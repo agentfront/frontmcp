@@ -7,10 +7,18 @@
  * subject (from {@link FrontMcpContext}) before reading the vault.
  */
 
-import { CREDENTIALS_ACCESSOR, CredentialsAccessorImpl, type SessionCredentialVault } from '@frontmcp/auth';
+import {
+  connectAccountOf,
+  CREDENTIALS_ACCESSOR,
+  CredentialsAccessorImpl,
+  qualifiedUser,
+  tenantOf,
+  type SessionCredentialVault,
+  type UserStoreOwner,
+} from '@frontmcp/auth';
 import { ProviderScope, type Token } from '@frontmcp/di';
 
-import { FrontMcpLogger, type ProviderType } from '../../common';
+import { FrontMcpLogger, issuerTenantSubjectKey, resolveIssuer, type ProviderType } from '../../common';
 import { type FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 
@@ -27,15 +35,25 @@ export const SESSION_CREDENTIAL_VAULT = Symbol.for(
  * auth info. The HTTP request flow stores the verified JWT user under
  * `authInfo.extra.user`; the JWT `sub` is the credential-vault key. Anonymous
  * sessions (`sub` empty or `anon:` prefixed) yield undefined so no credentials
- * are exposed.
+ * are exposed. A caller with a tenant (`auth.tenant`) is a qualified user (its
+ * issuer, tenant and subject together), which every store keeps apart from all
+ * bare subjects; without one, the subject alone, keyed as before.
  */
-export function resolveRequestSub(ctx: FrontMcpContext): string | undefined {
+export function resolveRequestSub(ctx: FrontMcpContext): UserStoreOwner | undefined {
   const extra = ctx.authInfo?.extra as { user?: { sub?: unknown } } | undefined;
   const sub = extra?.user?.sub;
   if (typeof sub !== 'string' || sub.length === 0 || sub.startsWith('anon:')) {
     return undefined;
   }
-  return sub;
+  return userStoreOwnerOf(sub, resolveIssuer(ctx.authInfo as Partial<Record<string, unknown>>), tenantOf(ctx.authInfo));
+}
+
+/**
+ * Who `this.credentials` and the secure store keep a signed-in caller's records for: with a tenant, the qualified user
+ * of its issuer, tenant and subject; without one, the subject alone.
+ */
+export function userStoreOwnerOf(sub: string, issuer: string, tenant: string | undefined): UserStoreOwner {
+  return tenant === undefined ? sub : qualifiedUser(sub, issuerTenantSubjectKey(issuer, tenant, sub));
 }
 
 /**
@@ -70,6 +88,10 @@ export function createCredentialsProviders(opts: {
       new CredentialsAccessorImpl({
         vault,
         resolveSub: () => resolveRequestSub(ctx),
+        resolveAccount: () => {
+          const user = ctx.authInfo?.user;
+          return user?.sub ? connectAccountOf({ ...user, sub: user.sub }) : undefined;
+        },
         signingSecret,
         basePath,
         resumeTtlMs,

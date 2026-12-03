@@ -1,9 +1,11 @@
+import { createRequire } from 'module';
 import * as path from 'path';
 
 import type { CloudflareDeployment, DeploymentTarget } from '../../../config/frontmcp-config.types';
 import type { AdapterBuildContext, AdapterTemplate } from '../types';
 import { securityHeadersEnvSetupLines } from '../../../config/security-headers-env';
 import { entryPathEnvLine } from './http-entry-path';
+import { addDurableObjectBindings, type DurableObjectClassBinding } from './wrangler-durable-objects';
 import {
   mergeWranglerToml,
   readWranglerCompatibilityDate,
@@ -44,6 +46,51 @@ const DEFAULT_WORKER_NAME = 'frontmcp-worker';
 
 const DEFAULT_WORKER_MAIN = 'dist/cloudflare/index.js';
 
+const EDGE_PACKAGE = '@frontmcp/edge';
+
+const DEFAULT_SESSION_BINDING = 'FRONTMCP_SESSIONS';
+
+const DEFAULT_SESSION_CLASS = 'FrontMcpSession';
+
+const DEFAULT_AUTH_STORE_BINDING = 'FRONTMCP_AUTH_STORE';
+
+const DEFAULT_AUTH_STORE_CLASS = 'FrontMcpAuthStore';
+
+/** The sessions Durable Object of a deployment that turns `sessions` on. */
+function sessionsDurableObject(deployment?: DeploymentTarget): DurableObjectClassBinding | undefined {
+  const sessions = (deployment as CloudflareDeployment | undefined)?.sessions;
+  if (!sessions) return undefined;
+  return {
+    binding: sessions.binding ?? DEFAULT_SESSION_BINDING,
+    className: sessions.className ?? DEFAULT_SESSION_CLASS,
+  };
+}
+
+/** The auth store Durable Object of a deployment that turns `authStore` on. */
+function authStoreDurableObject(deployment?: DeploymentTarget): DurableObjectClassBinding | undefined {
+  const authStore = (deployment as CloudflareDeployment | undefined)?.authStore;
+  if (!authStore) return undefined;
+  return {
+    binding: authStore.binding ?? DEFAULT_AUTH_STORE_BINDING,
+    className: authStore.className ?? DEFAULT_AUTH_STORE_CLASS,
+  };
+}
+
+function durableObjectsOf(deployment?: DeploymentTarget): DurableObjectClassBinding[] {
+  return [sessionsDurableObject(deployment), authStoreDurableObject(deployment)].filter(
+    (durableObject): durableObject is DurableObjectClassBinding => durableObject !== undefined,
+  );
+}
+
+function isEdgeInstalled(cwd: string): boolean {
+  try {
+    createRequire(path.join(cwd, 'package.json')).resolve(`${EDGE_PACKAGE}/package.json`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function resolveWorkerMain(cwd: string, outDir?: string): string {
   if (!outDir) return DEFAULT_WORKER_MAIN;
   return path.relative(cwd, path.join(outDir, 'index.js')).split(path.sep).join('/');
@@ -81,10 +128,12 @@ function resolveManagedFields(main: string, deployment?: CloudflareDeployment): 
  * SDK's web-fetch handler (`getServerlessHandlerAsync` in worker mode) — no
  * Express, no Node `req`/`res` shim.
  *
- * NOTE: this decorator-build path does NOT emit KV / Durable Object / R2 / D1
- * bindings or `[triggers] crontabs` into `wrangler.toml` — but since #535 it no
- * longer deletes ones you add by hand either. Workers needing the managed
- * auto-update Cron (`scheduled`) should use `@frontmcp/edge` `createEdgeMcp`.
+ * NOTE: this decorator-build path emits no KV / R2 / D1 bindings or `[triggers]
+ * crontabs`, and since #535 it no longer deletes ones you add by hand. It writes
+ * Durable Object bindings and a migration only for `deployments[].sessions` and
+ * `deployments[].authStore` (#1620).
+ * Workers needing the managed auto-update Cron (`scheduled`) should use
+ * `@frontmcp/edge` `createEdgeMcp`.
  * See https://frontmcp.dev/reference/deployment/cloudflare-workers.
  *
  * @see https://developers.cloudflare.com/workers/
@@ -173,6 +222,46 @@ function bridgeEnvToProcess(env) {
     const sdkImports = optionalPeers.length
       ? 'getServerlessHandlerAsync, registerOptionalModule'
       : 'getServerlessHandlerAsync';
+
+    const sessions = sessionsDurableObject(deployment);
+    const authStore = authStoreDurableObject(deployment);
+    if (sessions || authStore) {
+      const sdkImport = optionalPeers.length ? "import { registerOptionalModule } from '@frontmcp/sdk';\n" : '';
+      const workerOptions = [
+        sessions && `sessions: { binding: '${sessions.binding}' }`,
+        authStore && `authStore: { binding: '${authStore.binding}' }`,
+        bridgeEnv && 'bridgeEnv: bridgeEnvToProcess',
+      ].filter(Boolean);
+      const description = [
+        sessions &&
+          `// Sessions are on (deployments[].sessions): each session's requests reach the\n` +
+            `// Durable Object bound as ${sessions.binding}, which keeps its server and transport.\n`,
+        authStore &&
+          `// The auth store is on (deployments[].authStore): local and remote auth keep\n` +
+            `// pending sign-ins and refresh tokens in the Durable Object bound as ${authStore.binding}.\n`,
+      ].join('');
+      const classExports = [
+        sessions && `export const ${sessions.className} = worker.SessionDurableObject;\n`,
+        authStore && `export const ${authStore.className} = worker.AuthStoreDurableObject;\n`,
+      ].join('');
+      return `// Auto-generated Cloudflare Workers entry point (ES Module / Module Worker).
+// Generated by: frontmcp build --target cloudflare
+//
+${description}import './serverless-setup.js';
+${optionalPeerImports}import '${mainModulePath}';
+${sdkImport}import { createDecoratedWorker } from '${EDGE_PACKAGE}';
+
+${optionalPeerRegistrations}${bridgeDeclaration}
+const worker = createDecoratedWorker({ ${workerOptions.join(', ')} });
+
+${classExports}
+export default {
+  async fetch(request, env, ctx) {
+${bridgeCall}    return worker.fetch(request, env, ctx);
+  },
+};
+`;
+    }
 
     return `// Auto-generated Cloudflare Workers entry point (ES Module / Module Worker).
 // Generated by: frontmcp build --target cloudflare
@@ -282,6 +371,25 @@ ${bridgeCall}    if (!handlerPromise) {
       }
     }
 
+    const durableObjects = durableObjectsOf(info?.deployment);
+    if (durableObjects.length > 0) {
+      if (!isEdgeInstalled(info?.cwd ?? process.cwd())) {
+        errors.push(
+          `deployments[].sessions and deployments[].authStore use @frontmcp/edge's Durable Objects, but ${EDGE_PACKAGE} ` +
+            `is not installed. Install it: npm install ${EDGE_PACKAGE}`,
+        );
+      }
+      if (info?.existingConfig !== undefined) addDurableObjectBindings(info.existingConfig, durableObjects);
+    }
+
+    const authMode = (decoratorConfig?.['auth'] as Record<string, unknown> | undefined)?.['mode'];
+    if (authStoreDurableObject(info?.deployment) && decoratorConfig && authMode !== 'local' && authMode !== 'remote') {
+      warnings.push(
+        `deployments[].authStore keeps the state of local and remote auth, but @FrontMcp auth mode is ` +
+          `${authMode === undefined ? 'not set' : `"${authMode}"`}, which keeps none: the auth store stays empty.`,
+      );
+    }
+
     if (errors.length) {
       throw new Error(
         `[--target cloudflare] config incompatible with Cloudflare Workers:\n  - ${errors.join('\n  - ')}`,
@@ -320,14 +428,19 @@ ${bridgeCall}    if (!handlerPromise) {
   // declared in the user's config actually reach `wrangler deploy`. Defaults
   // preserved when the field is absent or no deployment was matched.
   getConfig: (cwd, deployment, outDir) =>
-    renderWranglerToml(resolveManagedFields(resolveWorkerMain(cwd, outDir), deployment as CloudflareDeployment)),
+    addDurableObjectBindings(
+      renderWranglerToml(resolveManagedFields(resolveWorkerMain(cwd, outDir), deployment as CloudflareDeployment)),
+      durableObjectsOf(deployment),
+    ),
 
-  mergeConfig: (existing, cwd, deployment, outDir) =>
-    mergeWranglerToml(
+  mergeConfig: (existing, cwd, deployment, outDir) => {
+    const merged = mergeWranglerToml(
       existing,
       resolveManagedFields(resolveWorkerMain(cwd, outDir), deployment as CloudflareDeployment),
       resolveCompatibilityFlags,
-    ),
+    );
+    return { ...merged, content: addDurableObjectBindings(merged.content, durableObjectsOf(deployment)) };
+  },
 
   configFileName: 'wrangler.toml',
 };

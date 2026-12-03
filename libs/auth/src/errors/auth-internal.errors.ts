@@ -237,3 +237,16 @@ export class AuthFlowError extends AuthInternalError {
     super(message, code);
   }
 }
+
+/**
+ * Thrown when `this.authProviders.set()`, `rotate()`, `revoke()` or `revokeAll()` cannot change the caller's credential.
+ * The message names the provider and the reason, never a credential.
+ */
+export class CredentialChangeRefusedError extends AuthInternalError {
+  constructor(providerName: string, operation: string, reason: string) {
+    super(
+      `Cannot ${operation} the credential of auth provider "${providerName}": ${reason}`,
+      'CREDENTIAL_CHANGE_REFUSED',
+    );
+  }
+}

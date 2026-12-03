@@ -55,6 +55,8 @@ describe('breaking-changes catalog', () => {
     const noticeFiles = [
       'libs/sdk/src/server/adapters/host-notices.ts',
       'libs/auth/src/session/utils/reserved-claims.ts',
+      'libs/sdk/src/skill/sep-2640/sep-2640.deprecations.ts',
+      'libs/sdk/src/auth/vault/auth-providers.providers.ts',
     ];
     const linked = noticeFiles.flatMap((file) =>
       [...fs.readFileSync(path.join(REPO_ROOT, file), 'utf8').matchAll(/#(bc2-[\w-]+)/g)].map((match) => match[1]),

@@ -764,11 +764,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         });
       }
 
-      const backend: 'sqlite' | 'redis' | 'unknown' = isSqliteTokenStorage(this.tokenStorage)
+      const backend: 'sqlite' | 'redis' | 'adapter' = isSqliteTokenStorage(this.tokenStorage)
         ? 'sqlite'
         : isRedisTokenStorage(this.tokenStorage)
           ? 'redis'
-          : 'unknown';
+          : 'adapter';
       this.logger.info(`Token storage initialized with persistent backend: ${backend}`);
     } catch (err) {
       // Persistence was explicitly requested; failing closed (rather than
@@ -857,6 +857,16 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     } catch (error) {
       this.logger.warn(`Replay guard unavailable: ${String(error)}`);
       return false;
+    }
+  }
+
+  /** Whether {@link claimOnce} claimed `key` and it has not expired; true when that cannot be read. */
+  async isClaimed(key: string): Promise<boolean> {
+    try {
+      return (await (await this.getTicketReplayStorage()).get(key)) !== null;
+    } catch (error) {
+      this.logger.warn(`Replay guard unavailable: ${String(error)}`);
+      return true;
     }
   }
 
@@ -1122,16 +1132,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * Sign an access token for an authenticated user
+   * The claims an access token for `user` carries before `iss`, `iat`, `exp`, `aud` and `jti`: its subject, scopes and
+   * profile, the consent metadata and the custom claims of an `authenticate()` verifier, reserved ones dropped.
    */
-  async signAccessToken(
+  accessTokenClaims(
     user: UserInfo,
     scopes: string[],
-    audience?: string,
     consentMetadata?: ConsentMetadata,
-    /** The issuer to name (`iss`): {@link issuerFor} the request. Default: the boot-time issuer. */
-    issuer?: string,
-  ): Promise<string> {
+    warn: (message: string) => void = (message) => this.logger.warn(message),
+  ): Record<string, unknown> {
     const claims: Record<string, unknown> = {
       sub: user.sub,
       scope: scopes.join(' '),
@@ -1173,17 +1182,32 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       if (consentMetadata.customClaims) {
         const verifierClaims = reservePrincipalClaims(consentMetadata.customClaims, {
           reserved: this.reservedClaims,
-          warn: (message) => this.logger.warn(message),
+          warn,
         });
         for (const [key, value] of Object.entries(verifierClaims)) {
           if (RESERVED_JWT_CLAIMS.has(key)) {
-            this.logger.warn(`Dropping reserved claim "${key}" from authenticate() custom claims`);
+            warn(`Dropping reserved claim "${key}" from authenticate() custom claims`);
             continue;
           }
           claims[key] = value;
         }
       }
     }
+    return claims;
+  }
+
+  /**
+   * Sign an access token for an authenticated user
+   */
+  async signAccessToken(
+    user: UserInfo,
+    scopes: string[],
+    audience?: string,
+    consentMetadata?: ConsentMetadata,
+    /** The issuer to name (`iss`): {@link issuerFor} the request. Default: the boot-time issuer. */
+    issuer?: string,
+  ): Promise<string> {
+    const claims = this.accessTokenClaims(user, scopes, consentMetadata);
 
     const { SignJWT } = await loadJose();
     const jwt = new SignJWT(claims)

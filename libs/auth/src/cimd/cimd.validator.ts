@@ -289,7 +289,7 @@ export function fetchPinnedTo(addresses: readonly LookupAddress[] | undefined): 
  * with `setGlobalDispatcher` (a proxy, or an `Agent` with options such as a SOCKS connector or a CA), or the one
  * `NODE_USE_ENV_PROXY` installs when a proxy is set in the environment.
  */
-function fetchHasOwnDispatcher(): boolean {
+export function fetchHasOwnDispatcher(): boolean {
   const dispatcher = (globalThis as Record<symbol, Record<symbol, unknown> | undefined>)[
     Symbol.for('undici.globalDispatcher.1')
   ];

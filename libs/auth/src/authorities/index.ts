@@ -57,8 +57,8 @@ export { AuthoritiesEngine } from './authorities.engine';
 export { findAuthoritiesRuleProblems, findAuthoritiesProfileProblems } from './authorities.validation';
 
 // Context builder
-export { AuthoritiesContextBuilder, isAnonymousSubject } from './authorities.context';
-export type { ClaimsResolverFn } from './authorities.context';
+export { AuthoritiesContextBuilder, isAnonymousSubject, resolveTenant, tenantOf } from './authorities.context';
+export type { ClaimsResolverFn, TenantResolver } from './authorities.context';
 
 // Registries
 export { AuthoritiesEvaluatorRegistry, AuthoritiesProfileRegistry } from './authorities.registry';

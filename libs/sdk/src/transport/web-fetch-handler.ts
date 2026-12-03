@@ -496,8 +496,8 @@ function buildWebFetchHandler(
  * A fetch handler for every scope of a server, each served at its path (`<entryPath>`, or `<entryPath>/<appId>` for a
  * `splitByApp` or `standalone` app's own scope), exactly where the Node server serves it: with `splitByApp` nothing is
  * served at the entry path itself. A request goes to the scope whose path is the longest prefix of the request's, else
- * to the scope at the entry path, else to `primary`, which also answers the health probes and `/metrics`. A scope's
- * `@HttpRoute` claims its request first. A 404 lists every scope's path.
+ * to the scope at the entry path, else to `primary`, which also answers the health probes and `/metrics` and is the
+ * only scope offered to `sessionRouter`. A scope's `@HttpRoute` claims its request first. A 404 lists every scope's path.
  */
 export function createServerFetchHandler(
   primary: Scope,
@@ -512,7 +512,11 @@ export function createServerFetchHandler(
     .sort((a, b) => b.basePath.length - a.basePath.length);
   const endpointPaths = routes.map(({ basePath }) => basePath || '/');
   const handlers = routes.map(({ scope, basePath }) => {
-    const scopeOptions = { ...options, entryPath: basePath || '/', ...(scope !== primary && { metrics: undefined }) };
+    const scopeOptions = {
+      ...options,
+      entryPath: basePath || '/',
+      ...(scope !== primary && { metrics: undefined, sessionRouter: undefined }),
+    };
     return { scope, basePath, handler: buildWebFetchHandler(scope, scopeOptions, endpointPaths) };
   });
   const primaryRoute = handlers.find((route) => route.scope === primary) ?? handlers[handlers.length - 1];

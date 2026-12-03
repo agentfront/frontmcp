@@ -1,3 +1,4 @@
+import type { FrontMcpConfigInput, FrontMcpConfigType } from '../common/metadata/front-mcp.metadata';
 import { ServerlessHandlerNotInitializedError } from '../errors/sdk.errors';
 
 /**
@@ -8,6 +9,7 @@ import { ServerlessHandlerNotInitializedError } from '../errors/sdk.errors';
 let globalHandler: unknown = null;
 let globalHandlerPromise: Promise<unknown> | null = null;
 let globalHandlerError: Error | null = null;
+let globalServerConfig: FrontMcpConfigInput | FrontMcpConfigType | undefined;
 
 /**
  * Store the serverless handler (called by decorator after handler is ready)
@@ -58,4 +60,20 @@ export async function getServerlessHandlerAsync(): Promise<unknown> {
     throw new ServerlessHandlerNotInitializedError();
   }
   return globalHandler;
+}
+
+/**
+ * Store the config of the decorated server (called by the decorator in serverless mode)
+ */
+export function setServerlessConfig(config: FrontMcpConfigInput | FrontMcpConfigType): void {
+  globalServerConfig = config;
+}
+
+/**
+ * The config of the `@FrontMcp` server loaded in serverless mode, so a worker
+ * entry can build its own handler or Durable Object from it.
+ * Returns undefined when no decorated server was loaded.
+ */
+export function getServerlessConfig(): FrontMcpConfigInput | FrontMcpConfigType | undefined {
+  return globalServerConfig;
 }

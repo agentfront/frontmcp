@@ -2,6 +2,7 @@
 
 import {
   createTokenStorageAdapter,
+  isAdapterTokenStorage,
   isPersistentTokenStorage,
   isRedisTokenStorage,
   isSqliteTokenStorage,
@@ -118,7 +119,25 @@ describe('token-storage.factory', () => {
     });
   });
 
+  describe('isAdapterTokenStorage', () => {
+    it('returns true for an adapter config and false for the others', () => {
+      const adapter = { connect: jest.fn() } as never;
+      expect(isAdapterTokenStorage({ adapter })).toBe(true);
+      expect(isAdapterTokenStorage('memory')).toBe(false);
+      expect(isAdapterTokenStorage(undefined)).toBe(false);
+      expect(isAdapterTokenStorage({ redis: { host: 'localhost' } })).toBe(false);
+      expect(isPersistentTokenStorage({ adapter })).toBe(true);
+    });
+  });
+
   describe('createTokenStorageAdapter', () => {
+    it('connects and returns the adapter it was given', async () => {
+      const adapter = { connect: jest.fn().mockResolvedValue(undefined) };
+      await expect(createTokenStorageAdapter({ adapter } as never)).resolves.toBe(adapter);
+      expect(adapter.connect).toHaveBeenCalledTimes(1);
+      expect(mockMemoryStorageAdapterCtor).not.toHaveBeenCalled();
+    });
+
     it('returns a connected memory adapter for undefined config', async () => {
       const adapter = (await createTokenStorageAdapter(undefined)) as unknown as { __kind: string };
       expect(adapter.__kind).toBe('memory');

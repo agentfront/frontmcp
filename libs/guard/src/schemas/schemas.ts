@@ -9,8 +9,8 @@ import { z } from '@frontmcp/lazy-zod';
 // ============================================
 
 export const partitionKeySchema = z.union([
-  z.enum(['ip', 'session', 'userId', 'global']),
-  z.custom<(ctx: { sessionId: string; clientIp?: string; userId?: string }) => string>(
+  z.enum(['ip', 'session', 'userId', 'tenant', 'global']),
+  z.custom<(ctx: { sessionId: string; clientIp?: string; userId?: string; tenant?: string }) => string>(
     (val) => typeof val === 'function',
   ),
 ]);

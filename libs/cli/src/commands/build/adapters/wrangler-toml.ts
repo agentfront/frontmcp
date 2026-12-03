@@ -42,11 +42,11 @@ interface KeySpan {
  */
 const SECTION_HEADER = /^\[\[?[A-Za-z0-9_.\-"' ]+\]\]?\s*(#.*)?$/;
 
-function isSectionHeader(line: string): boolean {
+export function isSectionHeader(line: string): boolean {
   return SECTION_HEADER.test(line.trim());
 }
 
-function isComment(line: string): boolean {
+export function isComment(line: string): boolean {
   return line.trim().startsWith('#');
 }
 
@@ -55,7 +55,7 @@ function isComment(line: string): boolean {
  * trailing comments. Used to tell "inside a multi-line value" from "at the top
  * level", so an array element is never mistaken for a table header.
  */
-function countUnclosedBrackets(line: string): number {
+export function countUnclosedBrackets(line: string): number {
   let depth = 0;
   let quote: string | undefined;
   for (let index = 0; index < line.length; index++) {

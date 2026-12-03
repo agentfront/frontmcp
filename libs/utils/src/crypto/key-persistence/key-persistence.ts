@@ -49,6 +49,20 @@ import type { AnyKeyData, AsymmetricKeyData, CreateSecretOptions, KeyPersistence
  * const kids = await keys.list();
  * ```
  */
+/** Whether this process already warned that key material goes to browser storage as clear text. */
+let plaintextStorageWarned = false;
+
+/** Raised by `requireEncryptedStorage` for a storage that would write key material as clear text into browser storage. */
+export class PlaintextKeyStorageError extends Error {
+  constructor() {
+    super(
+      'KeyPersistence storage writes key material as clear text into browser storage: give the LocalStorageAdapter ' +
+        'an encryptionKey, or use createKeyPersistence({ type: "localstorage" }).',
+    );
+    this.name = 'PlaintextKeyStorageError';
+  }
+}
+
 export class KeyPersistence {
   private readonly storage: StorageAdapter;
   private readonly cache = new Map<string, AnyKeyData>();
@@ -59,6 +73,7 @@ export class KeyPersistence {
     this.storage = options.storage;
     this.enableCache = options.enableCache ?? true;
     this.throwOnInvalid = options.throwOnInvalid ?? false;
+    if (options.requireEncryptedStorage && this.storage.writesPlaintext) throw new PlaintextKeyStorageError();
   }
 
   /**
@@ -143,6 +158,13 @@ export class KeyPersistence {
       throw new Error(`Invalid key data: ${validation.error}`);
     }
 
+    if (this.storage.writesPlaintext && !plaintextStorageWarned) {
+      plaintextStorageWarned = true;
+      console.warn(
+        '[frontmcp] KeyPersistence writes key material as clear text into localStorage: give the LocalStorageAdapter ' +
+          'an encryptionKey, use createKeyPersistence({ type: "localstorage" }), or set requireEncryptedStorage: true.',
+      );
+    }
     await this.storage.set(key.kid, JSON.stringify(key, null, 2));
 
     // Update cache

@@ -161,6 +161,13 @@ function createDaemonClient(socketPath, options) {
     return page();
   }
 
+  // The MCP Skills extension (SEP-2640) over the socket, each skill file checked against its entry
+  var skills;
+  function skillsClient() {
+    skills = skills || new (require('@frontmcp/sdk').SkillsExtensionClient)({ request: call });
+    return skills;
+  }
+
   function callToolJson(name, args) {
     return call('tools/call', { name: name, arguments: args }).then(function(result) {
       var text = (result.content || []).find(function(c) { return c.type === 'text'; });
@@ -200,8 +207,17 @@ function createDaemonClient(socketPath, options) {
     loadSkills: function(ids, options) {
       return call('skills/load', Object.assign({ skillIds: ids }, options));
     },
-    listSkills: function() {
-      return call('skills/list');
+    listSkills: function(params) {
+      return call('skills/list', params || {});
+    },
+    getSkill: function(uri) {
+      return skillsClient().get(uri);
+    },
+    readSkill: function(skill, ref) {
+      return skillsClient().read(skill, ref);
+    },
+    readDirectory: function(uri) {
+      return skillsClient().readDirectory(uri);
     },
     listJobs: function() {
       return callToolJson('list_jobs', {});

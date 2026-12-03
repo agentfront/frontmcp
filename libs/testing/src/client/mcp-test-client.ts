@@ -13,9 +13,19 @@ import {
   type LoggingLevel,
   type SubscriptionFilter,
 } from '@frontmcp/protocol';
-import { EventRequestError, EventsClient, type EventsClientTransport } from '@frontmcp/sdk';
+import {
+  EventRequestError,
+  EventsClient,
+  SkillsExtensionClient,
+  type EventsClientTransport,
+  type SkillDirectoryResource,
+  type SkillFile,
+  type SkillsExtensionEntry,
+  type SkillsPage,
+} from '@frontmcp/sdk';
 import { trimSlashes } from '@frontmcp/utils';
 
+import { McpProtocolError } from '../errors';
 import {
   DefaultInterceptorChain,
   mockResponse,
@@ -581,6 +591,47 @@ export class McpTestClient {
       const response = await this.request('resources/unsubscribe', { uri });
       if (!response.success) throw new Error(`Failed to unsubscribe from ${uri}: ${response.error?.message}`);
     },
+  };
+
+  // ═══════════════════════════════════════════════════════════════════
+  // SKILLS API (MCP Skills extension, SEP-2640)
+  // ═══════════════════════════════════════════════════════════════════
+
+  private skillsClient?: SkillsExtensionClient;
+
+  /** The skills client over this connection: a failed request throws an McpProtocolError. */
+  private get skillsExtension(): SkillsExtensionClient {
+    this.skillsClient ??= new SkillsExtensionClient({
+      request: async (method, params) => {
+        const response = await this.request<unknown>(method, params);
+        if (!response.success) {
+          const { code, message, data } = response.error as McpErrorInfo;
+          throw new McpProtocolError(message, code, data);
+        }
+        return response.data;
+      },
+    });
+    return this.skillsClient;
+  }
+
+  /**
+   * The server's skills, read and checked as the official SDK's `SkillsClient` checks them: each entry follows
+   * SEP-2640, and each file read has the size, digest and (for `SKILL.md`) frontmatter its entry lists. A failed
+   * check throws a `SkillVerificationError`.
+   */
+  readonly skills = {
+    /** Every skill `skills/list` lists, every page walked; one page when given a cursor. */
+    list: async (params: { cursor?: string } = {}): Promise<SkillsPage> => this.skillsExtension.list(params),
+
+    /** One skill by its `SKILL.md` URI, listed or hidden from discovery. */
+    get: async (uri: string): Promise<SkillsExtensionEntry> => this.skillsExtension.get(uri),
+
+    /** One file of a skill, `ref` relative to its directory (its `SKILL.md` by default), checked against its entry. */
+    read: async (skill: SkillsExtensionEntry, ref?: string): Promise<SkillFile> =>
+      this.skillsExtension.read(skill, ref),
+
+    /** The direct children of a skill directory, every page walked. */
+    readDirectory: async (uri: string): Promise<SkillDirectoryResource[]> => this.skillsExtension.readDirectory(uri),
   };
 
   // ═══════════════════════════════════════════════════════════════════

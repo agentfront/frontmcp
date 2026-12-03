@@ -20,6 +20,9 @@ import {
 /** The most skills one `load_skill` call loads. */
 const SKILLS_PER_LOAD = 10;
 
+
+/** The calls `readBundleSkills` makes: the plugin's meta-tools and `skill://index.json`. */
+export type BundleSkillsClient = Pick<SkilledClient, 'callTool' | 'readResource'>;
 export interface BundleSkillAction extends SkillAction {
   description?: string;
 }
@@ -71,7 +74,7 @@ interface LoadSkillsOutput {
  * may run: the skills `skill://index.json` lists for the caller, loaded with `load_skill`. A skill with no bundle
  * version, such as the server's own `@Skill`, is left out. Throws when no bundle is loaded.
  */
-export async function readBundleSkills(client: SkilledClient): Promise<BundleSkill[]> {
+export async function readBundleSkills(client: BundleSkillsClient): Promise<BundleSkill[]> {
   // Fails when no bundle is loaded, so a missing bundle is never taken for one with no skills
   const probe = await client.callTool(SKILLED_OPENAPI_TOOLS.search, { query: 'skills', limit: 1 });
   if (probe.isError) throw new Error(toolErrorText(probe));

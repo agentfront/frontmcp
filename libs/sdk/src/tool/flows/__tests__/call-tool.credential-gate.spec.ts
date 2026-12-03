@@ -26,6 +26,7 @@ import { AUTH_PROVIDERS_ACCESSOR, CREDENTIALS_ACCESSOR } from '@frontmcp/auth';
 import type { Token } from '@frontmcp/di';
 
 import { createMockScopeEntry } from '../../../__test-utils__';
+import { AUTH_PROVIDERS_CONNECT } from '../../../auth/vault/auth-providers.connect';
 import { ToolCredentialsRequiredError } from '../../../errors';
 import CallToolFlow from '../call-tool.flow';
 
@@ -180,6 +181,33 @@ describe('call-tool credential gate (checkToolCredentials)', () => {
     });
 
     await expect(flow.checkToolCredentials()).resolves.toBeUndefined();
+  });
+
+  describe('a provider with a connect page', () => {
+    const PAGE_URL = 'https://server/oauth/connect?token=page';
+    const withConnectPage = (connected: Record<string, boolean>) =>
+      new Map<Token, unknown>([
+        [CREDENTIALS_ACCESSOR, credentialsWith(connected)],
+        [AUTH_PROVIDERS_CONNECT, { linkFor: () => ({ url: PAGE_URL }) }],
+      ]);
+
+    it('allows the call of a caller connected through this.credentials under the same name', async () => {
+      const flow = makeFlow({
+        tool: { ...TOOL_BASE, metadata: { name: 'deploy', authProviders: ['github'] } },
+        accessors: withConnectPage({ github: true }),
+      });
+
+      await expect(flow.checkToolCredentials()).resolves.toBeUndefined();
+    });
+
+    it('answers a caller connected by neither with the connect page', async () => {
+      const flow = makeFlow({
+        tool: { ...TOOL_BASE, metadata: { name: 'deploy', authProviders: ['github'] } },
+        accessors: withConnectPage({}),
+      });
+
+      expect((await gateErrorOf(flow)).toJsonRpcError().data.authUrl).toBe(PAGE_URL);
+    });
   });
 
   it('does NOT gate a required:false provider even when its credential is absent', async () => {

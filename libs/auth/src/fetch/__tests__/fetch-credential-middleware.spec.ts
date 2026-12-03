@@ -4,6 +4,7 @@
  * Tests that the middleware correctly injects upstream provider tokens into
  * outgoing fetch requests and handles all edge cases gracefully.
  */
+import { CredentialOriginNotAllowedError, isCredentialOriginAllowed } from '../credential-origins';
 import {
   FetchCredentialMiddleware,
   providerHeadersCredentials,
@@ -322,5 +323,92 @@ describe('providerHeadersCredentials', () => {
     const { init } = await applier.applyCredentials('https://x.example.com', { credentials: 'include' });
 
     expect(init.credentials).toBe('include');
+  });
+});
+
+describe('isCredentialOriginAllowed', () => {
+  const origins = ['https://api.example.com', 'https://*.files.example.com', 'http://10.0.0.7:8080'];
+
+  it.each([
+    ['https://api.example.com/v1', true],
+    ['https://eu.files.example.com/x', true],
+    ['https://a.b.files.example.com/x', true],
+    ['http://10.0.0.7:8080/health', true],
+    ['https://files.example.com/x', false],
+    ['http://api.example.com/v1', false],
+    ['https://api.example.com:8443/v1', false],
+    ['https://evil.example/x', false],
+    ['http://10.0.0.8:8080/', false],
+    ['http://192.168.1.2/', false],
+    ['http://172.20.0.1/', false],
+    ['http://169.254.169.254/', false],
+    ['http://[fd00::1]/', false],
+    ['http://[::ffff:127.0.0.1]/', false],
+    ['not a url', false],
+  ])('%s is %s', (url, allowed) => {
+    expect(isCredentialOriginAllowed(url, origins)).toBe(allowed);
+  });
+});
+
+describe('providerHeadersCredentials with origins', () => {
+  it('refuses a request to an origin the provider does not list, before resolving its headers', async () => {
+    const resolveHeaders = jest.fn(async () => ({ Authorization: 'Bearer t' }));
+    const applier = providerHeadersCredentials(resolveHeaders, () => ['https://api.example.com']);
+
+    await expect(
+      applier.applyCredentials('https://other.example/x', { credentials: { provider: 'crm' } }),
+    ).rejects.toThrow(CredentialOriginNotAllowedError);
+    expect(resolveHeaders).not.toHaveBeenCalled();
+  });
+});
+
+describe('providerHeadersCredentials with a wildcard origin', () => {
+  const dns = jest.requireActual<typeof import('node:dns')>('node:dns');
+  const origins = ['https://api.example.com', 'https://*.files.example.com'];
+  let lookup: jest.SpyInstance;
+
+  beforeEach(() => {
+    lookup = jest
+      .spyOn(dns.promises, 'lookup')
+      .mockImplementation((async (hostname: string) =>
+        hostname === 'metadata.files.example.com'
+          ? [{ address: '169.254.169.254', family: 4 }]
+          : [{ address: '203.0.113.10', family: 4 }]) as unknown as typeof dns.promises.lookup);
+  });
+
+  afterEach(() => lookup.mockRestore());
+
+  it('resolves no host an exact origin names, and sends with fetch', async () => {
+    const applier = providerHeadersCredentials(
+      async () => ({ Authorization: 'Bearer t' }),
+      () => origins,
+    );
+
+    const result = await applier.applyCredentials('https://api.example.com/v1', { credentials: { provider: 'crm' } });
+
+    expect({ send: result.send, lookups: lookup.mock.calls.length }).toEqual({ send: undefined, lookups: 0 });
+  });
+
+  it('refuses a host a wildcard names that resolves to a link-local address, before resolving its headers', async () => {
+    const resolveHeaders = jest.fn(async () => ({ Authorization: 'Bearer t' }));
+    const applier = providerHeadersCredentials(resolveHeaders, () => origins);
+
+    await expect(
+      applier.applyCredentials('https://metadata.files.example.com/latest', { credentials: { provider: 'crm' } }),
+    ).rejects.toThrow(/resolves to a loopback, private or link-local address/);
+    expect(resolveHeaders).not.toHaveBeenCalled();
+  });
+
+  it('answers a fetch that connects to the address it checked for a host a wildcard names', async () => {
+    const applier = providerHeadersCredentials(
+      async () => ({ Authorization: 'Bearer t' }),
+      () => origins,
+    );
+
+    const result = await applier.applyCredentials('https://eu.files.example.com/f', {
+      credentials: { provider: 'crm' },
+    });
+
+    expect(typeof result.send).toBe('function');
   });
 });

@@ -42,12 +42,22 @@ export default class Server {}
   So the factory runs once per scope, not once per call.
 - A kept credential lasts until it expires (its `expiresAt`). One without an expiry lasts for the provider's
   `cacheTtl`, which defaults to `authProvidersVault.defaultCacheTtl` (one hour). Then the factory runs again.
-- With a Redis or SQLite `auth.tokenStorage` (`local` and `remote` modes), the credentials go to that store,
+- `authProvidersVault.storage` picks the store in any auth mode, `transparent` included: `'memory'`, `{ redis }`,
+  `{ vercelKv }`, `{ upstash }`, `{ sqlite }`, or `{ adapter }` (a `StorageAdapter` you built and close, such as
+  `@frontmcp/edge`'s Durable Object store). It wins over `auth.tokenStorage` and `useSharedStorage`, and is encrypted
+  the same way.
+- Without `storage`, with a Redis or SQLite `auth.tokenStorage` (`local` and `remote` modes), the credentials go to that store,
   encrypted with a key derived from `VAULT_SECRET`, else `JWT_SECRET`, so every instance on the store and a restart
   find them. Set the same secret on every instance: without either, the key is random to the process, and startup
   logs a warning. Servers that share a store but not their providers each set their own
   `authProvidersVault.namespace` (default `authproviders:`). Otherwise, or with
   `authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory.
+- `origins: ['https://api.example.com', 'https://*.example.com']` on a provider limits where
+  `this.fetch(url, { credentials: { provider } })` sends its credential: any other origin, or a loopback, private or
+  link-local address not listed exactly, is refused with `CredentialOriginNotAllowedError`. On Node.js a host a
+  wildcard entry names is resolved first: one resolving to such an address is refused too, and a request with a string
+  body or none connects only to the addresses checked. A provider without
+  `origins` sends it anywhere, and startup warns once per such provider; 2.0 requires `origins` (BC2-010).
 - A `session` credential of an anonymous caller without a verified session isn't kept, since no later request can
   belong to that session.
 - A provider name listed twice is refused at startup (`CredentialProviderAlreadyRegisteredError`), and so is a
@@ -218,6 +228,93 @@ const resolved = await this.authProviders.get('github');
 ```
 
 Use the highest-level API that works (headers > full credential record via `get`) — `headers()` can short-circuit refresh / vault round-trips and formats the auth header for you.
+
+## Changing the caller's credential
+
+`set`, `rotate`, `revoke` and `revokeAll` change what is kept for the caller, on every instance that shares
+`authProvidersVault.storage`:
+
+```typescript
+await this.authProviders.set('crm', { type: 'api_key', key, headerName: 'X-Api-Key' }); // keep it for this caller
+await this.authProviders.rotate('crm', { type: 'api_key', key: newKey, headerName: 'X-Api-Key' }); // replace it
+await this.authProviders.revoke('crm'); // delete it; the next get() runs the factory again
+const revoked = await this.authProviders.revokeAll(); // every user and session credential; global ones stay
+```
+
+- A `user` provider's credential is kept for the signed-in user, a `session` one for the verified session. A `global`
+  provider, an unknown name, or a caller the credential can't be kept for throws `CredentialChangeRefusedError`.
+- On account deletion, `this.get(AUTH_PROVIDERS_VAULT).deleteUser({ sub, issuer?, tenantId?, principalIssuer? })`
+  (from `@frontmcp/auth`) deletes every `user` credential of that user. With `auth.tenant`, pass the token's `iss` and
+  the tenant, since the same `sub` in another tenant is another user. For a user whose tokens come from an issuer in
+  `additionalIssuers`, pass it as `principalIssuer`: their credentials are kept under it.
+- Each change is reported to `this.get(CREDENTIAL_CHANGES).on(listener)` (from `@frontmcp/sdk`) as
+  `{ type: 'set' | 'rotated' | 'revoked' | 'user-deleted', providers, caller, at }`. Events name providers, never a
+  credential.
+- Each request reads the kept credential again, so a revoke on another instance is seen by the next request.
+- `this.authProviders` is typed as `AuthProvidersLifecycleAccessor`, which extends `AuthProvidersAccessor` with these
+  four methods; they join `AuthProvidersAccessor` itself in 2.0 (BC2-009).
+
+## A connect page for a user credential
+
+A `user` provider can declare `connect`, so a caller without a credential gets a page to enter one, in every auth mode
+with a signed-in user (`transparent` and `remote` included):
+
+```typescript
+{
+  name: 'crm',
+  scope: 'user',
+  loading: 'lazy',
+  factory: async () => null, // nothing to acquire: the user connects it
+  connect: {
+    label: 'CRM API key',
+    verify: async ({ value, userSub, tenantId }) =>
+      (await crm.isValidKey(value))
+        ? { ok: true, credential: { type: 'api_key', key: value, headerName: 'X-Api-Key' } }
+        : { ok: false, message: "That isn't a CRM API key." },
+  },
+}
+```
+
+- A tool that lists `crm` in `authProviders` and has none is refused with JSON-RPC error `-32001`, whose
+  `data.authUrl` is `<server>/oauth/connect?token=…`, or with a URL-mode elicitation when the client takes one. A caller
+  who isn't signed in gets `signInRequired: true` and no link.
+- The link is signed for the caller (subject, issuer and tenant) and the provider, works once, and lasts ten minutes.
+  `{ ok: false, message }` shows the page again with the message and leaves the link usable. What `verify` returns is
+  kept with `set()`, so the change is reported and the cache plugin drops the caller's entries.
+- Links are signed with `VAULT_SECRET`, else `JWT_SECRET`; with neither, a random key of the process (startup warns).
+  The link names the URL the request reached, or `FRONTMCP_PUBLIC_URL`: set it in production.
+- `connect` on a `global` or `session` provider stops the server from starting.
+
+## Credentials kept outside the vault
+
+`authProvidersVault.source` reads credentials from a connection platform (such as Nango) or a secret manager (such as
+HashiCorp Vault or OpenBao) through an object you write; FrontMCP ships no vendor SDK:
+
+```typescript
+import type { CredentialSource } from '@frontmcp/auth';
+
+const nangoSource: CredentialSource = {
+  // { provider, scope, user?: { sub, issuer?, tenantId? }, sessionId }
+  get: async ({ provider, user }) => (user ? await connectionTokenOf(provider, user.sub) : null),
+  delete: async ({ provider, user }) => {
+    if (user) await deleteConnection(provider, user.sub); // optional
+  },
+};
+
+@FrontMcp({ authProvidersVault: { providers: [crm], source: nangoSource } })
+```
+
+- `get()` is asked when the vault has no credential, before the provider's factory; what it returns is kept as a
+  factory's credential is. An expired credential counts as none.
+- `set()` (optional) gets the caller's `set()` and `rotate()` after the vault keeps the credential. When it fails, the
+  credential stays in the vault and in use, and the call throws `CredentialStorageError`: set it again to store it in
+  the source too. Without `set()` only the vault changes.
+- `delete()` (optional) gets the caller's `revoke()` and `revokeAll()` before the vault does. Without it, a revocation
+  is refused with `CredentialChangeRefusedError`, and the vault is left unchanged, when `get()` still answers a live
+  credential for the caller: the next read would take it from the source again. When `delete()` fails for some
+  providers on `revokeAll()`, the others are revoked and the failure is thrown, so it can be retried.
+- `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does. Without it only the vault changes.
+- One caller's changes run one after another on an instance, so the source and the vault keep the same credential.
 
 ## Credential vault
 

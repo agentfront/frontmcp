@@ -332,6 +332,10 @@ export interface SkillRegistryInterface {
    * {@link listSkills}, {@link count}, and {@link getSkills}. They participate
    * in `notifications/skills/list_changed` broadcasts.
    *
+   * A skill whose name breaks the Agent Skills rules keeps it in the registry, but its `skill://` URIs
+   * use a name derived from its id (`Pet catalog`, id `pet_catalog`, at `skill://pet-catalog/SKILL.md`),
+   * suffixed when another skill has it. Its name-form and id-form URIs still read, as deprecated aliases.
+   *
    * A skill whose id is another skill's `skill://` path (or whose path is another skill's id) is
    * refused, since `skill://<id>/SKILL.md` would serve one for the other. `opts.supersedes` names
    * the dynamically-registered skills that the caller replaces or removes as part of the same change,
@@ -1319,10 +1323,10 @@ export default class SkillRegistry
   /**
    * Get MCP capabilities for skills.
    *
-   * Declares the SEP-2640 (Skills Extension) capability when any skills are
-   * registered, so conformant clients know to look for `skill://` resources
-   * and `skill://index.json`. The extension carries no settings today; an
-   * empty object signals support.
+   * Declares the SEP-2640 (Skills Extension) capability when the scope serves
+   * skills as `skill://` resources: none is declared under
+   * `skillsConfig.mcpResources: false`, where no `skill://` resource exists.
+   * `directoryRead: true` says `resources/directory/read` lists a skill's directories.
    *
    * The SEP itself targets `capabilities.extensions[<id>]` (per the
    * forthcoming SEP-2133 extensions surface). Until the upstream MCP
@@ -1332,15 +1336,16 @@ export default class SkillRegistry
    * of the schema cutover see the declaration.
    */
   getCapabilities(): Partial<ServerCapabilities> {
-    if (!this.servesSkills()) return {};
+    if (!this.servesSkills() || this.scope.metadata?.skillsConfig?.mcpResources === false) return {};
+    const settings = { directoryRead: true };
     return {
       experimental: {
-        [SEP_2640_EXTENSION_ID]: {},
+        [SEP_2640_EXTENSION_ID]: settings,
       },
       // `extensions` is forward-compat: ignored by clients that don't know
       // it, recognised by SEP-2640-aware clients once SEP-2133 lands.
       extensions: {
-        [SEP_2640_EXTENSION_ID]: {},
+        [SEP_2640_EXTENSION_ID]: settings,
       },
     } as Partial<ServerCapabilities>;
   }
@@ -1536,6 +1541,8 @@ export default class SkillRegistry
     }
 
     const id = content.id;
+    // The SEP-2640 name rules, loaded with the first skill registered at runtime
+    const naming = await import('./sep-2640/sep-2640.skill-name.js');
 
     // Synthesize a SkillValueRecord from the SkillContent
     const metadata: SkillMetadata = {
@@ -1592,6 +1599,7 @@ export default class SkillRegistry
     const leaving = new Set<SkillEntry>(
       this.dynamicRows.filter((r) => r.instance.name === id || superseded.has(r.instance.name)).map((r) => r.instance),
     );
+    const sharingPath = naming.publishRuntimeSkill(instance, this.namespacesServingThis(), leaving);
     for (const skills of this.namespacesServingThis()) {
       const collision = findIdPathCollision([...skills.filter((other) => !leaving.has(other)), instance]);
       if (collision) {
@@ -1606,7 +1614,11 @@ export default class SkillRegistry
     // the new skill.
     const mutable = this.asMutableProvider(storage);
     const removed = this.dynamicRows
-      .filter((r) => superseded.has(r.instance.name) && findIdPathCollision([r.instance, instance]))
+      .filter(
+        (r) =>
+          superseded.has(r.instance.name) &&
+          (sharingPath.includes(r.instance) || findIdPathCollision([r.instance, instance])),
+      )
       .map((r) => r.instance.name);
     for (const removedId of removed) {
       this.withdrawDynamicSkill(removedId, mutable);
@@ -1675,6 +1687,7 @@ export default class SkillRegistry
     this.scope.logger.debug(
       `[SkillRegistry] Registered dynamic skill ${id}${opts?.source ? ` (source: ${opts.source})` : ''}`,
     );
+    naming.announceRuntimeSkill(this.scope.logger, instance);
 
     return { id, unregister, removed };
   }

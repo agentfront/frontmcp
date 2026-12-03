@@ -62,6 +62,21 @@ function isDenoOrBunRuntime(): boolean {
   return 'Deno' in globalThis || 'Bun' in globalThis;
 }
 
+export {
+  createDecoratedWorker,
+  DEFAULT_AUTH_STORE_BINDING,
+  DEFAULT_DECORATED_SESSION_BINDING,
+  withAuthTokenStorage,
+  type DecoratedWorker,
+  type DecoratedWorkerOptions,
+} from './decorated-worker';
+export {
+  AuthStoreCallError,
+  AuthStoreDurableObject,
+  DurableObjectStorageAdapter,
+  DurableObjectStorageClient,
+  type DurableObjectKeyValueStorage,
+} from './auth-store';
 export type { ManagedEdgeOptions } from './managed';
 export { buildManagedOpenApiPluginOptions } from './managed';
 export {

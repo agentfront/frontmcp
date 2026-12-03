@@ -62,8 +62,34 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +272 and +272: a fetched Response without the encoding headers fetch decoded, and a failed cancel handled. Then
   // +298 and +297: zstd counted as decoded only where the runtime's fetch() decodes it
   // Then -123 and -160: auth's schemas from @frontmcp/auth/schemas, and createDirect parsing only the options given (#948)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_370_172 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_377_363 },
+  // Then +269 and +269: the skills extension declared only where skill:// resources are served, with directoryRead, and
+  // the call that publishes a runtime skill under a name the Agent Skills rules allow, removing a superseded skill at
+  // its path (#1642); the rest of the SEP-2640 code loads on first use
+  // Then +600 and +597: the caller's tenant (auth.tenant, #1630) on the auth info, this.auth.user.tenantId, the
+  // authorities' user.tenantId, the tenant in per-user keys and partitionBy: 'tenant'; reading it from the token loads
+  // with session verification
+  // Then +10 and +10: the serverless decorator records its config, which a Worker's session Durable Object builds from
+  // (#1620); the session router and the Worker code are in @frontmcp/edge
+  // Then +63 and +63: auth.tokenStorage takes { adapter }, a StorageAdapter such as the Worker's auth store (#1620)
+  // Then +63 and +63: auth.tokenStorage takes { adapter }, a StorageAdapter such as the Worker's auth store (#1620),
+  // then +59 and +59: the adapter's lifecycle and storage methods checked, so a partial one is refused at startup
+  // Then +253 and +253: authProvidersVault.storage taken as given, checked when the vault connects it, and the browser's
+  // refusal of a Redis or SQLite storage (#1631)
+  // Then +385 and +385: on a server with authProvidersVault, the CredentialChanges a plugin listens to, loaded with
+  // import() then, and the lifecycle methods of this.authProviders on a server without it (#1631)
+  // Then +53 and +53: the storedTtl option of a provider (#1631)
+  // Then +288 and +284: a tool's authProviders check answers with the connect page of a provider that declares connect,
+  // which the server serves when one does (#1631)
+  // Then +29 and +29: the authProvidersVault.source option, checked when the vault starts (#1631)
+  // Then +176 and +176: a connect link used once with five tries, and the origins option of an auth provider, whose
+  // check loads with the first request that sends a credential to a listed origin (#1631)
+  // Then +89 and +89: the browser's check of authProvidersVault.storage skips a vault that is off (#1631)
+  // Then +51 and +51: this.fetch() sends a credential through the fetch its destination check answers, and one caller's
+  // credential changes run one after another (#1631)
+  // Then +10 and +10: LocalStorageAdapter.writesPlaintext, which KeyPersistence reads before it stores key material
+  // Then measured at the top of the 1.15.x batch, with every branch stacked: 10 bytes below the budgets summed above
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_372_487 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_379_671 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -79,7 +105,15 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // review follow-ups of the 1.14 stack. Then +256: the auth.clientCredentials option and its dcr.clients fields (#1574). Then
 // +41: measured once the 1.15 branches were stacked on one another. Then +102: future.reservedClaims and the notice naming
 // verifier claims that tell a person from a machine (#1574). Then -41: auth's schemas from @frontmcp/auth/schemas (#948)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 796_323;
+// Then +659: the caller's tenant (auth.tenant, #1630). Then +69: sign-in credentials kept for the caller's tenant
+// Then +63: auth.tokenStorage takes { adapter }, a StorageAdapter such as the Worker's auth store (#1620)
+// Then +63: auth.tokenStorage takes { adapter }, a StorageAdapter such as the Worker's auth store (#1620), then +59:
+// the adapter's lifecycle and storage methods checked
+// Then +399: authProvidersVault.storage taken as given, and the browser's refusal of a Redis or SQLite storage (#1631)
+// Then +229: CredentialChanges on a server with authProvidersVault, and this.authProviders' lifecycle methods (#1631)
+// Then +272: a connect link used once with five tries, and the origins option of an auth provider (#1631)
+// Then +59: this.fetch() sends a credential through the fetch its destination check answers (#1631)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 798_132;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

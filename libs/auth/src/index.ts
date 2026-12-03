@@ -229,6 +229,7 @@ export {
   consentRecordKey,
   // Token-storage adapter factory
   createTokenStorageAdapter,
+  isAdapterTokenStorage,
   isRedisTokenStorage,
   isSqliteTokenStorage,
   isPersistentTokenStorage,
@@ -247,7 +248,16 @@ export {
   createSessionCredentialVault,
   // Credential resume-link signing
   signCredentialResumeToken,
+  ConnectLinkGuard,
+  CONNECT_LINK_MAX_ATTEMPTS,
+  storageConnectLinkClaims,
+  type ConnectLinkClaims,
+  type ConnectLinkRefusal,
+  type ConnectLinkRef,
+  connectAccountOf,
+  CREDENTIAL_RESUME_KIND,
   verifyCredentialResumeToken,
+  resumeOwnerOf,
   buildCredentialResumeUrl,
   DEFAULT_RESUME_TTL_MS,
   // Incremental-authorization ticket signing (GHSA-2c4g-9c8x-6m8g)
@@ -518,6 +528,7 @@ export {
   SecureStoreConfigError,
   AuthInvalidInputError,
   CredentialStorageError,
+  CredentialChangeRefusedError,
 } from './errors';
 
 // ============================================
@@ -582,8 +593,20 @@ export {
   scopesFromClaims,
   // Redirect URIs
   isLoopbackRedirectUri,
+  // Caller keys
+  issuerSubjectKey,
+  issuerTenantSubjectKey,
+  // Per-user store owners
+  isQualifiedUser,
+  isSameOwner,
+  QUALIFIED_USER_FAMILY,
+  qualifiedUser,
+  subjectOfOwner,
+  userStoreKeyPart,
 } from './utils';
 export type {
+  QualifiedUser,
+  UserStoreOwner,
   BearerErrorCode,
   ResourceScopeOptions,
   WwwAuthenticateOptions,
@@ -605,12 +628,22 @@ export {
   type CredentialRefreshFn,
   type CredentialHeadersFn,
   type CredentialProviderConfig,
+  type CredentialConnectConfig,
+  type CredentialConnectResult,
   type AuthProviderMapping,
   type CredentialCacheEntry,
   type VaultStorageKey,
   type AuthProvidersVaultOptions,
+  type AuthProvidersVaultStorage,
   type CredentialEventType,
   type CredentialEvent,
+  type CredentialPrincipal,
+  type CredentialChangeCaller,
+  type CredentialChangeType,
+  type CredentialChangeEvent,
+  type CredentialChangeListener,
+  type CredentialSource,
+  type CredentialSourceRequest,
   type CacheStats,
   // Schemas
   credentialScopeSchema,
@@ -619,12 +652,18 @@ export {
   credentialProviderConfigSchema,
   authProviderMappingSchema,
   authProvidersVaultOptionsSchema,
+  authProvidersVaultStorageSchema,
   // Helpers
   extractCredentialExpiry,
+  // Storage
+  connectAuthProvidersVaultStorage,
+  type ConnectedVaultStorage,
   // Cache
   CredentialCache,
   // Accessor
   type AuthProvidersAccessor,
+  type AuthProvidersLifecycleAccessor,
+  type CredentialOriginsSource,
   AUTH_PROVIDERS_ACCESSOR,
   AuthProvidersAccessorImpl,
   // Registry
@@ -635,6 +674,7 @@ export {
   AuthProvidersVault,
   AUTH_PROVIDERS_VAULT,
   UNIDENTIFIED_SESSION_PREFIX,
+  credentialUserOwner,
   type AuthProvidersVaultStorageOptions,
   // Credential Loaders
   EagerCredentialLoader,
@@ -725,6 +765,8 @@ export {
   basicApplier,
   headerApplier,
   queryApplier,
+  isCredentialOriginAllowed,
+  CredentialOriginNotAllowedError,
 } from './fetch';
 export type {
   FetchCredentialApplier,

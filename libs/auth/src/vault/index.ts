@@ -15,12 +15,22 @@ export type {
   CredentialRefreshFn,
   CredentialHeadersFn,
   CredentialProviderConfig,
+  CredentialConnectConfig,
+  CredentialConnectResult,
   AuthProviderMapping,
   CredentialCacheEntry,
   VaultStorageKey,
   AuthProvidersVaultOptions,
+  AuthProvidersVaultStorage,
   CredentialEventType,
   CredentialEvent,
+  CredentialPrincipal,
+  CredentialChangeCaller,
+  CredentialChangeType,
+  CredentialChangeEvent,
+  CredentialChangeListener,
+  CredentialSource,
+  CredentialSourceRequest,
 } from './auth-providers.types';
 
 // Schemas
@@ -33,6 +43,13 @@ export {
   authProvidersVaultOptionsSchema,
 } from './auth-providers.types';
 
+// Storage
+export {
+  authProvidersVaultStorageSchema,
+  connectAuthProvidersVaultStorage,
+  type ConnectedVaultStorage,
+} from './auth-providers.storage';
+
 // Helpers
 export { extractCredentialExpiry } from './credential-helpers';
 
@@ -40,7 +57,11 @@ export { extractCredentialExpiry } from './credential-helpers';
 export { CredentialCache, type CacheStats } from './credential-cache';
 
 // Accessor
-export type { AuthProvidersAccessor } from './auth-providers.accessor';
+export type {
+  AuthProvidersAccessor,
+  AuthProvidersLifecycleAccessor,
+  CredentialOriginsSource,
+} from './auth-providers.accessor';
 export { AUTH_PROVIDERS_ACCESSOR } from './auth-providers.accessor';
 export { AuthProvidersAccessorImpl } from './auth-providers.accessor.impl';
 
@@ -53,6 +74,7 @@ export {
   AuthProvidersVault,
   AUTH_PROVIDERS_VAULT,
   UNIDENTIFIED_SESSION_PREFIX,
+  credentialUserOwner,
   type AuthProvidersVaultStorageOptions,
 } from './auth-providers.vault';
 

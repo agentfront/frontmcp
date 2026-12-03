@@ -40,7 +40,7 @@ import type { SharedServerOptions } from '../shared/shared-server.options';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { computeTaskCapabilities } from '../task/task-scope.helper';
 import { createMcpServer } from '../transport/mcp-server.factory';
-import type { FetchHandlerCtx, WebFetchHandler } from '../transport/web-fetch-handler';
+import type { FetchHandlerCtx, WebFetchHandler, WebFetchSessionRouter } from '../transport/web-fetch-handler';
 import { detachedJobRunId, markEntryServer } from './detached-job.flag';
 import { markDirectOnly } from './direct-only.flag';
 import { createMcpGlobalProviders } from './front-mcp.providers';
@@ -596,8 +596,14 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * // worker entry
    * const handler = await FrontMcpInstance.createFetchHandler(config);
    * export default { fetch: (request) => handler(request) };
+   *
+   * @param handlerOptions.sessionRouter - Offers the primary scope's MCP requests to a stateful
+   *   session host first, such as `@frontmcp/edge`'s Durable Object router.
    */
-  public static async createFetchHandler(options: FrontMcpConfigInput | FrontMcpConfigType): Promise<WebFetchHandler> {
+  public static async createFetchHandler(
+    options: FrontMcpConfigInput | FrontMcpConfigType,
+    handlerOptions?: { sessionRouter?: WebFetchSessionRouter },
+  ): Promise<WebFetchHandler> {
     const { createDeferredServerBuild, createServerFetchHandler, startupFailureResponse } = await import(
       '../transport/web-fetch-handler.js'
     );
@@ -640,11 +646,10 @@ export class FrontMcpInstance implements FrontMcpInterface {
         'a fetch handler for Workers and edge runtimes (createFetchHandler)',
       );
       frontMcp.log?.info('FrontMCP fetch handler created (web-standard transport)');
-      return createServerFetchHandler(
-        scope,
-        frontMcp.getScopes() as Scope[],
-        metricsService && metricsConfig ? { metrics: { service: metricsService, config: metricsConfig } } : {},
-      );
+      return createServerFetchHandler(scope, frontMcp.getScopes() as Scope[], {
+        ...(metricsService && metricsConfig && { metrics: { service: metricsService, config: metricsConfig } }),
+        ...handlerOptions,
+      });
     };
 
     // Where the runtime allows it, build now, so a misconfigured server fails where it is created.

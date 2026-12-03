@@ -2,7 +2,9 @@
 // Shared configuration schemas used across auth modes
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
+import type { StorageAdapter } from '@frontmcp/utils';
 
+import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
@@ -519,11 +521,19 @@ export type TokenStorageSqliteConfig = z.infer<typeof tokenStorageSqliteSchema>;
  * - `'memory'` — in-memory storage (default; lost on restart).
  * - `{ redis }` — Redis-backed persistence.
  * - `{ sqlite }` — local SQLite-file persistence (survives restart, no Redis).
+ * - `{ adapter }` — a `StorageAdapter` you built, such as `@frontmcp/edge`'s Durable Object store.
  */
 export const tokenStorageConfigSchema = z.union([
   z.literal('memory'),
   z.object({ redis: redisConfigSchema }),
   z.object({ sqlite: tokenStorageSqliteSchema }),
+  z.object({
+    adapter: z.custom<StorageAdapter>((value) =>
+      ['connect', 'disconnect', 'get', 'set', 'delete', 'keys'].every(
+        (method) => typeof (value as Record<string, unknown> | null)?.[method] === 'function',
+      ),
+    ),
+  }),
 ]);
 
 export type TokenStorageConfig = z.infer<typeof tokenStorageConfigSchema>;
@@ -851,6 +861,12 @@ export {
 
 // Re-export types used from external modules
 export type { RedisConfig };
+
+/** `auth.tenant` of a mode that verifies tokens: a claim name, or a function of the claims. */
+export const tenantResolverSchema = z.custom<TenantResolver>(
+  (value) => (typeof value === 'string' && value !== '') || typeof value === 'function',
+  { message: 'auth.tenant must be a claim name or a function of the claims' },
+);
 
 /** The `principal` resolver of a mode that verifies tokens: a function of the claims and the detected principal. */
 export const principalResolverSchema = z.custom<PrincipalResolver>((value) => typeof value === 'function', {

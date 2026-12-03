@@ -1,5 +1,6 @@
 import type { Redis as RedisClient, RedisOptions } from 'ioredis';
 
+import type { ToolContext } from '@frontmcp/sdk';
 import type { RedisClientInput, RedisClusterOption } from '@frontmcp/utils';
 
 declare global {
@@ -8,7 +9,33 @@ declare global {
   }
 }
 
-export interface CachePluginToolOptions {
+/** Application context for a cache key, from the call's tool context; it may return a promise. */
+export type CacheKeyBy = (ctx: ToolContext) => unknown;
+
+/** What keeps cache entries apart beyond the tool, its arguments and the caller. */
+export interface CacheKeyOptions {
+  /**
+   * Add application context to the key: entries are kept apart for each value it returns, such as the caller's
+   * connected account. A plugin's and a tool's `keyBy` both apply. `keyByGrants` and `keyByCredential(provider)` are
+   * ready-made.
+   *
+   * @example
+   * ```typescript
+   * cache: { keyBy: (ctx) => ctx.auth.claims['account_id'] }
+   * ```
+   */
+  keyBy?: CacheKeyBy;
+
+  /**
+   * `'token'` keys entries by a hash of the caller's bearer token instead of the caller, so each token gets its own
+   * entries: the strictest isolation. A call without a token is not cached. A tool's `partition` wins over the
+   * plugin's.
+   * @default 'caller'
+   */
+  partition?: 'caller' | 'token';
+}
+
+export interface CachePluginToolOptions extends CacheKeyOptions {
   /**
    * Time to live in seconds. Default is 1 day.
    */
@@ -21,9 +48,52 @@ export interface CachePluginToolOptions {
    * Default is false.
    */
   slideWindow?: boolean;
+
+  /**
+   * Tags this tool's entries are filed under, or a function of the call's input that returns them, so
+   * `this.cache.invalidate({ tag })` or another tool's `invalidates` can invalidate them.
+   *
+   * @example
+   * ```typescript
+   * cache: { ttl: 300, tags: (input) => [`customer:${input.id}`] }
+   * ```
+   */
+  tags?: readonly string[] | CacheInputFunction<readonly string[]>;
+
+  /**
+   * Entries this tool makes stale, invalidated after each successful call: tool names, other targets, or a function of
+   * the call's input that returns them. A tool that declares `invalidates` is never cached itself.
+   *
+   * @example
+   * ```typescript
+   * cache: { invalidates: (input) => [{ tool: 'get_customer', input: { id: input.id } }, 'list_customers'] }
+   * ```
+   */
+  invalidates?: readonly CacheInvalidation[] | CacheInputFunction<readonly CacheInvalidation[]>;
 }
 
-export interface BaseCachePluginOptions {
+/** A function of a tool call's validated input. */
+export type CacheInputFunction<Result> = {
+  // A method, so a function that declares its own input type is accepted
+  fromInput(input: Record<string, unknown>): Result;
+}['fromInput'];
+
+/**
+ * Cache entries to invalidate:
+ * - a tool name, or `{ tool }`: every entry of that tool;
+ * - `{ tool, input }`: the entries of that tool for these arguments, for every caller;
+ * - `{ tag }`: every entry filed under the tag;
+ * - `{ caller: 'current' }`: every entry of the caller making this call.
+ *
+ * A tool is the calling app's: `app` names another app, and `allApps: true` means the tool of that name in every app.
+ */
+export type CacheInvalidation =
+  | string
+  | { tool: string; input?: Record<string, unknown>; app?: string; allApps?: boolean }
+  | { tag: string }
+  | { caller: 'current' };
+
+export interface BaseCachePluginOptions extends CacheKeyOptions {
   /**
    * Default time to live in seconds. Default is 1 day (86400 seconds).
    */
@@ -78,6 +148,24 @@ export interface BaseCachePluginOptions {
    * @default true
    */
   keyByIdentity?: boolean;
+
+  /**
+   * Turn on invalidation: `this.cache.invalidate()`, a tool's `cache.tags` and a write tool's `cache.invalidates`.
+   * Each lookup then reads the generations of its tool, call, caller and tags first, one more round trip to Redis or
+   * Vercel KV. Off, a lookup makes the same store calls as in 1.15.0, and the invalidation APIs throw
+   * `CachePluginConfigurationError`.
+   * @default false
+   */
+  invalidation?: boolean;
+
+  /**
+   * Run concurrent identical cache misses once: the first call runs the tool and the others wait for the entry it
+   * stores. On Redis and Vercel KV the first call takes a lock, so calls on other instances wait too. A wait ends
+   * after `waitMs` (default 10 seconds), and the call then runs the tool itself.
+   *
+   * Off by default in 1.x; on by default from 2.0 (#1643).
+   */
+  singleFlight?: boolean | { waitMs?: number };
 }
 
 export interface RedisClientCachePluginOptions extends BaseCachePluginOptions {
@@ -165,4 +253,22 @@ export interface CacheStoreInterface {
   exists(key: string): Promise<boolean>;
 
   close(): Promise<void>;
+
+  /**
+   * The current generation of each key: null for one never renewed. A cache key holds the generations of its tool,
+   * call, caller and tags, so renewing one gives every entry under it a new key.
+   */
+  readGenerations?(generationKeys: readonly string[]): Promise<(string | null)[]>;
+
+  /**
+   * Give each key a new generation, kept for `ttlSeconds` (no expiry when undefined): the entries whose keys held the
+   * old one are no longer found. It may expire once every entry it hid has expired.
+   */
+  renewGenerations?(generationKeys: readonly string[], ttlSeconds?: number): Promise<void>;
+
+  /** Takes the lock `key` for `ttlMs` unless it is held; resolves the token that releases it, or undefined. */
+  acquireLock?(key: string, ttlMs: number): Promise<string | undefined>;
+
+  /** Releases the lock `key` if `token` still holds it. */
+  releaseLock?(key: string, token: string): Promise<void>;
 }

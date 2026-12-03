@@ -24,6 +24,16 @@ export type { AudienceValidationResult, AudienceValidatorOptions } from './audie
 export { deriveAuthorizationId } from './authorization-id.utils';
 
 export {
+  isQualifiedUser,
+  isSameOwner,
+  QUALIFIED_USER_FAMILY,
+  qualifiedUser,
+  subjectOfOwner,
+  userStoreKeyPart,
+} from './user-store-owner';
+export type { QualifiedUser, UserStoreOwner } from './user-store-owner';
+
+export {
   advertisedScopes,
   DEFAULT_ALLOWED_SCOPES,
   grantScopes,
@@ -32,3 +42,4 @@ export {
 } from './scope-grant.utils';
 export { isLoopbackRedirectUri } from './redirect-uri.utils';
 export { scopesFromClaims } from './token-scopes.utils';
+export { issuerSubjectKey, issuerTenantSubjectKey } from './issuer-subject-key';
