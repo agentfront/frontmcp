@@ -253,6 +253,32 @@ describe.each(stateBackends)('%s job state store', (_backend, open) => {
   });
 });
 
+describe('redis job state store indexes', () => {
+  it('drops the ids of expired runs from a job or session index when it lists them', async () => {
+    const client = fakeRedis();
+    const store = new RedisJobStateStore(client, undefined);
+    await store.createRun(run('expired'));
+    await store.createRun(run('live', { startedAt: 2_000 }));
+    // Redis expires the run's key, not its id in the index sets
+    await client.del('mcp:jobs:run:expired');
+
+    expect((await store.listRuns({ jobId: 'report' })).map((r) => r.runId)).toEqual(['live']);
+    expect(await client.smembers('mcp:jobs:idx:jobId:report')).toEqual(['live']);
+    expect((await store.listRuns({ sessionId: 'session-1' })).map((r) => r.runId)).toEqual(['live']);
+    expect(await client.smembers('mcp:jobs:idx:sessionId:session-1')).toEqual(['live']);
+  });
+
+  it('reads an index an earlier release wrote, with the same keys', async () => {
+    const client = fakeRedis();
+    const store = new RedisJobStateStore(client, undefined);
+    await client.set('mcp:jobs:run:earlier', JSON.stringify(run('earlier')), 'EX', 60);
+    await client.sadd('mcp:jobs:idx:jobId:report', 'earlier', 'gone');
+
+    expect((await store.listRuns({ jobId: 'report' })).map((r) => r.runId)).toEqual(['earlier']);
+    expect(await client.smembers('mcp:jobs:idx:jobId:report')).toEqual(['earlier']);
+  });
+});
+
 describe('sqlite job state store across processes', () => {
   it('lets one of two stores on the file create a run, and keeps its claim out of what they read', async () => {
     const first = (await createJobStateStore({ sqlite: { path: dbPath } })).store;

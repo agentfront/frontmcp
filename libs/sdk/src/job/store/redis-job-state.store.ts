@@ -102,7 +102,11 @@ export class RedisJobStateStore implements JobStateStore {
     return true;
   }
 
-  /** Index the run by jobId and sessionId for queries; an index lives as long as its newest run. */
+  /**
+   * Index the run by jobId and sessionId for queries; an index lives as long as its newest run. Its members
+   * outlive the runs they name (each new run renews the set's TTL), so {@link listRuns} drops the ones whose
+   * run expired.
+   */
   private async indexRun(record: JobRunRecord | WorkflowRunRecord): Promise<void> {
     if (record.jobId) await this.index(this.indexKey('jobId', record.jobId), record.runId);
     if (record.sessionId) await this.index(this.indexKey('sessionId', record.sessionId), record.runId);
@@ -145,11 +149,14 @@ export class RedisJobStateStore implements JobStateStore {
     limit?: number;
   }): Promise<(JobRunRecord | WorkflowRunRecord)[]> {
     let runIds: string[];
+    let indexKey: string | undefined;
 
     if (opts?.jobId) {
-      runIds = await this.client.smembers(this.indexKey('jobId', opts.jobId));
+      indexKey = this.indexKey('jobId', opts.jobId);
+      runIds = await this.client.smembers(indexKey);
     } else if (opts?.sessionId) {
-      runIds = await this.client.smembers(this.indexKey('sessionId', opts.sessionId));
+      indexKey = this.indexKey('sessionId', opts.sessionId);
+      runIds = await this.client.smembers(indexKey);
     } else {
       // Scan for all run keys (expensive, use with caution)
       const keys = await scanRedisKeys(this.client, `${this.keyPrefix}run:*`);
@@ -157,12 +164,19 @@ export class RedisJobStateStore implements JobStateStore {
     }
 
     const results: (JobRunRecord | WorkflowRunRecord)[] = [];
+    const expired: string[] = [];
     for (const runId of runIds) {
       const record = await this.getRun(runId);
-      if (!record) continue;
+      if (!record) {
+        expired.push(runId);
+        continue;
+      }
       if (opts?.state && record.state !== opts.state) continue;
       results.push(record);
     }
+
+    // A run is stored before it is indexed, so an id without a run names one that expired or was removed
+    if (indexKey && expired.length > 0) await this.dropFromIndex(indexKey, expired);
 
     results.sort((a, b) => b.startedAt - a.startedAt);
 
@@ -171,6 +185,16 @@ export class RedisJobStateStore implements JobStateStore {
     }
 
     return results;
+  }
+
+  /** Drop the ids of runs that are gone from an index; a failure only leaves them for the next listing. */
+  private async dropFromIndex(indexKey: string, runIds: string[]): Promise<void> {
+    try {
+      await this.client.srem(indexKey, ...runIds);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger?.warn(`Could not drop ${runIds.length} expired run(s) from ${indexKey}: ${message}`);
+    }
   }
 
   async cleanup(olderThanMs: number): Promise<number> {
