@@ -1,5 +1,10 @@
 import { deferredFlow } from '../../flows/deferred-flow';
 
+/** The connect pages: of `this.credentials` in local and remote mode, and of the `authProvidersVault` providers that declare `connect`. */
+export const oauthConnectFlow = deferredFlow({ name: 'oauth:connect', middleware: { path: '/oauth/connect' } }, () =>
+  import('./oauth.connect.flow.js').then((flow) => flow.OauthConnectFlow),
+);
+
 /** The OAuth flows, in route order. Each is registered by name and route, and loads with its first request. */
 export const oauthFlows = [
   deferredFlow({ name: 'oauth:authorize', middleware: { method: 'GET', path: '/oauth/authorize' } }, () =>
@@ -14,9 +19,7 @@ export const oauthFlows = [
   deferredFlow({ name: 'oauth:callback', middleware: { path: '/oauth/callback' } }, () =>
     import('./oauth.callback.flow.js').then((flow) => flow.OauthCallbackFlow),
   ),
-  deferredFlow({ name: 'oauth:connect', middleware: { path: '/oauth/connect' } }, () =>
-    import('./oauth.connect.flow.js').then((flow) => flow.OauthConnectFlow),
-  ),
+  oauthConnectFlow,
   deferredFlow({ name: 'oauth:register', middleware: { method: 'POST', path: '/oauth/register' } }, () =>
     import('./oauth.register.flow.js').then((flow) => flow.OauthRegisterFlow),
   ),

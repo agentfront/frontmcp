@@ -3,6 +3,7 @@ import { JwksService } from '@frontmcp/auth';
 import { FrontMcpAuth, isPublicUrlPinned, ProviderScope, type ScopeEntry, type ServerRequest } from '../../common';
 import { type TransparentAuthOptions } from '../../common/types/options/auth';
 import type ProviderRegistry from '../../provider/provider.registry';
+import { oauthConnectFlow } from '../flows/oauth-flows';
 import SessionVerifyFlow from '../flows/session.verify.flow';
 import WellKnownJwksFlow from '../flows/well-known.jwks.flow';
 import WellKnownAsFlow from '../flows/well-known.oauth-authorization-server.flow';
@@ -104,5 +105,9 @@ export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
       WellKnownJwksFlow /** /.well-known/jwks.json */,
       SessionVerifyFlow /** Session verification flow */,
     );
+    // The connect pages of the authProvidersVault providers that declare connect
+    if (scope.metadata.authProvidersVault?.providers?.some((provider) => provider.connect)) {
+      await scope.registryFlows(oauthConnectFlow);
+    }
   }
 }

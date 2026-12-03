@@ -620,6 +620,8 @@ export {
   type CredentialRefreshFn,
   type CredentialHeadersFn,
   type CredentialProviderConfig,
+  type CredentialConnectConfig,
+  type CredentialConnectResult,
   type AuthProviderMapping,
   type CredentialCacheEntry,
   type VaultStorageKey,
