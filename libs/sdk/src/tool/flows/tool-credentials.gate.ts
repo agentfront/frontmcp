@@ -18,6 +18,8 @@
  *     `connected` and, when absent, returns a framework-signed `resumeUrl` we
  *     surface as the `authUrl`, or `signInRequired` for a caller that isn't
  *     signed in.
+ *     When neither has the credential and the provider declares `connect`, the provider's connect page
+ *     ({@link AUTH_PROVIDERS_CONNECT}) gives the `authUrl` instead, in every auth mode.
  *
  * When NEITHER accessor is configured (public mode, no auth, or the vault
  * subsystem simply isn't enabled), the gate reports "no checker" and the stage
@@ -31,8 +33,10 @@ import { AUTH_PROVIDERS_ACCESSOR, CREDENTIALS_ACCESSOR } from '@frontmcp/auth';
 import type { Token } from '@frontmcp/di';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
+import { AUTH_PROVIDERS_CONNECT, type AuthProvidersConnect } from '../../auth/vault/auth-providers.connect';
 import type { NormalizedToolAuthProvider } from '../../common/metadata/tool.metadata';
 import type { FrontMcpContext } from '../../context';
+import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 import { performElicit } from '../../elicitation/helpers/elicit.helper';
 import { InputRequiredSignal, ToolCredentialsRequiredError } from '../../errors';
 import { supportsElicitation, type ClientCapabilities } from '../../notification';
@@ -105,13 +109,24 @@ export async function evaluateToolCredentialGate(
     return { evaluated: false, missing: [] };
   }
 
+  const connectPages = connectPagesOf(tryGet);
   const missing: MissingProvider[] = [];
   for (const provider of required) {
-    const missingProvider = await missingProviderOf(provider.name, authProviders, credentials);
+    const missingProvider = await missingProviderOf(provider.name, authProviders, credentials, connectPages);
     if (missingProvider) missing.push(missingProvider);
   }
 
   return { evaluated: true, missing };
+}
+
+/** The connect page of a provider for the caller, when a provider declares `connect`. */
+function connectPagesOf(
+  tryGet: <T>(token: Token<T>) => T | undefined,
+): ((name: string) => ReturnType<AuthProvidersConnect['linkFor']>) | undefined {
+  const connect = tryGet(AUTH_PROVIDERS_CONNECT);
+  if (!connect) return undefined;
+  const context = tryGet(FRONTMCP_CONTEXT);
+  return (name) => connect.linkFor(name, context);
 }
 
 /**
@@ -137,6 +152,7 @@ async function missingProviderOf(
   name: string,
   authProviders: AuthProvidersLike | undefined,
   credentials: CredentialsLike | undefined,
+  connectPages: ((name: string) => ReturnType<AuthProvidersConnect['linkFor']>) | undefined,
 ): Promise<MissingProvider | undefined> {
   // 1. authProviders vault — get() triggers load; non-null ⇒ available.
   if (authProviders) {
@@ -151,22 +167,28 @@ async function missingProviderOf(
   }
 
   // 2. credentials vault — requireConnect reports connectivity + a resume URL.
+  let viaCredentials: MissingProvider | undefined;
   if (credentials) {
     try {
       const res = await credentials.requireConnect({ key: name });
       if (res.connected) {
         return undefined;
       }
-      return {
+      viaCredentials = {
         name,
         ...(res.resumeUrl ? { authUrl: res.resumeUrl } : {}),
         ...(res.signInRequired ? { signInRequired: true } : {}),
       };
     } catch {
       // Resolver failure ⇒ treat as unavailable with no URL.
-      return { name };
+      viaCredentials = { name };
     }
   }
+
+  // 3. The provider's connect page, for a caller connected by neither
+  const connectPage = connectPages?.(name);
+  if (connectPage) return 'url' in connectPage ? { name, authUrl: connectPage.url } : { name, signInRequired: true };
+  if (viaCredentials) return viaCredentials;
 
   // authProviders existed but returned null and no credentials fallback.
   return { name };

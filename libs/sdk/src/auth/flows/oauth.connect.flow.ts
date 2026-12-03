@@ -14,6 +14,9 @@
  *     stored no credential, or a restart of an in-memory vault).
  *   - A link signed for an anonymous caller is refused on both: there is no
  *     signed-in subject to store a credential for.
+ *   - A link to the connect page of an `authProvidersVault` provider that
+ *     declares `connect` is served in every auth mode: its `connect.verify`
+ *     turns the value into the user's credential, and the link works once.
  *
  * This is auth-internal: it lives on the existing OAuth flow surface (registered
  * by LocalPrimaryAuth), not via the public custom-route feature.
@@ -51,6 +54,11 @@ import {
   type ServerRequest,
 } from '../../common';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
+import {
+  AUTH_PROVIDERS_CONNECT,
+  type AuthProvidersConnect,
+  type AuthProvidersConnectLink,
+} from '../vault/auth-providers.connect';
 
 const inputSchema = httpInputSchema;
 
@@ -87,6 +95,8 @@ const Stage = StageHookOf(name);
 
 /** Reserved params that must never be treated as the credential field value. */
 const RESERVED_CONNECT_PARAMS = new Set<string>(['token', 'csrf', 'action']);
+/** The input of a provider's connect page: one name for every provider, so none takes a reserved name. */
+const PROVIDER_CONNECT_FIELD = 'value';
 
 @Flow({
   name,
@@ -136,8 +146,15 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       return;
     }
 
+    const connectPages = this.providerConnectPages();
+    const connectLink = connectPages?.verify(token);
+    if (connectPages && connectLink) {
+      await this.handleProviderConnect(connectPages, connectLink, method, token, fields ?? {});
+      return;
+    }
+
     const localAuth = this.scope.auth as LocalPrimaryAuth;
-    const payload = this.verifyToken(token, localAuth);
+    const payload = localAuth.secret ? this.verifyToken(token, localAuth) : null;
     if (!payload) {
       this.respond(
         this.htmlPage(
@@ -237,6 +254,60 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     this.notifyResourcesUpdated(payload.key);
 
     this.respond(this.htmlPage(buildConnectSuccessPage({ key: payload.key })));
+  }
+
+  /** The connect pages of the `authProvidersVault` providers that declare `connect`, when one does. */
+  private providerConnectPages(): AuthProvidersConnect | undefined {
+    try {
+      return this.get(AUTH_PROVIDERS_CONNECT);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The connect page of an `authProvidersVault` provider: GET renders it, POST keeps the credential `verify` gives. */
+  private async handleProviderConnect(
+    connectPages: AuthProvidersConnect,
+    link: AuthProvidersConnectLink,
+    method: string | undefined,
+    token: string,
+    fields: Record<string, string>,
+  ): Promise<void> {
+    const render = (error?: string) =>
+      this.htmlPage(
+        buildConnectPage({
+          token,
+          field: toLoginExtraFields({
+            [PROVIDER_CONNECT_FIELD]: {
+              type: 'password',
+              label: connectPages.labelOf(link),
+              required: true,
+              placeholder: 'Enter value',
+            },
+          })[0],
+          action: `${this.scope.fullPath}/oauth/connect`,
+          title: `Connect ${link.provider}`,
+          subtitle: `For ${link.account}`,
+          error,
+        }),
+      );
+
+    if (method === 'GET') {
+      this.respond(render());
+      return;
+    }
+    if (method !== 'POST') {
+      this.respond(this.htmlPage(this.renderError('invalid_request', 'Method not allowed. Use GET or POST.'), 405));
+      return;
+    }
+
+    const result = await connectPages.complete(link, fields[PROVIDER_CONNECT_FIELD] ?? '');
+    if (!result.ok) {
+      this.respond(render(result.message));
+      return;
+    }
+    this.logger.info(`Connected the credential of auth provider "${link.provider}"`);
+    this.respond(this.htmlPage(buildConnectSuccessPage({ key: link.provider })));
   }
 
   // ============================================

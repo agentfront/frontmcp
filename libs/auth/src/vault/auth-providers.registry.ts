@@ -8,7 +8,7 @@
 
 import { Token } from '@frontmcp/di';
 
-import { CredentialProviderAlreadyRegisteredError } from '../errors/auth-internal.errors';
+import { AuthInvalidInputError, CredentialProviderAlreadyRegisteredError } from '../errors/auth-internal.errors';
 import type { Credential } from '../session';
 import type {
   AuthProvidersVaultOptions,
@@ -30,6 +30,7 @@ export interface NormalizedProviderConfig<T extends Credential = Credential>
   toHeaders?: CredentialProviderConfig<T>['toHeaders'];
   metadata?: Record<string, unknown>;
   required: boolean;
+  connect?: CredentialProviderConfig<T>['connect'];
 }
 
 /**
@@ -59,6 +60,7 @@ export class AuthProvidersRegistry {
     if (this.providers.has(config.name)) {
       throw new CredentialProviderAlreadyRegisteredError(config.name);
     }
+    if (config.connect !== undefined) assertConnect(config.name, config.scope, config.connect);
 
     const normalized = this.normalize(config);
     // Cast to base type for storage - generic is preserved on retrieval via get<T>()
@@ -185,8 +187,23 @@ export class AuthProvidersRegistry {
       toHeaders: config.toHeaders,
       metadata: config.metadata,
       required: config.required ?? false,
+      connect: config.connect,
     };
   }
+}
+
+/** Refuse a `connect` that is not a page for a `user` provider with a `verify` function. */
+function assertConnect(name: string, scope: CredentialScope, connect: unknown): void {
+  const page = connect as { label?: unknown; verify?: unknown } | null;
+  const problem =
+    scope !== 'user'
+      ? 'connect is for a provider whose scope is user'
+      : typeof page?.verify !== 'function'
+        ? 'connect.verify must be a function'
+        : page.label !== undefined && (typeof page.label !== 'string' || page.label === '')
+          ? 'connect.label must be a non-empty string'
+          : undefined;
+  if (problem) throw new AuthInvalidInputError(`Credential provider "${name}": ${problem}`);
 }
 
 /**
