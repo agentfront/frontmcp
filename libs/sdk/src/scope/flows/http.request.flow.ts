@@ -642,6 +642,13 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
           this.respond(httpRespond.notFound('Session not found'));
           return;
         }
+        if (this.scope.notifications.isSessionEnded(deleteAuthz.sessionId)) {
+          // A DELETE already ended this session: there is none left to end, so this one is answered as an
+          // unknown id is. A DELETE that answered a retryable error is not counted, so its retry proceeds.
+          this.logger.warn(`[${this.requestId}] DELETE session denied: the session was already ended`);
+          this.respond(httpRespond.notFound('Session not found'));
+          return;
+        }
         // Bind the VERIFIED authorization + session id so handleDeleteSession
         // terminates the caller's own session and can clean up its transport.
         request[ServerRequestTokens.auth] = (deleteVerify as { authorization: unknown }).authorization;
@@ -1108,6 +1115,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       }
 
       this.logger.info(`[${this.requestId}] Session terminated: ${sessionId.slice(0, 20)}...`);
+      this.scope.notifications.markSessionEnded(sessionId);
       this.respond(httpRespond.noContent());
     } catch (error) {
       // FlowControl is expected control flow, not an error

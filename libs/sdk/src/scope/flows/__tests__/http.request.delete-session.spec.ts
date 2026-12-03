@@ -31,7 +31,7 @@ function createStage(
   };
   const response = { setHeader: jest.fn() };
   Object.assign(stage, {
-    scope: { transportService, notifications: { terminateSession: jest.fn() } },
+    scope: { transportService, notifications: { terminateSession: jest.fn(), markSessionEnded: jest.fn() } },
     metadata: { outputSchema: httpOutputSchema },
     logger: { verbose: jest.fn(), warn: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn() },
     requestId: 'req-1',
@@ -176,7 +176,11 @@ describe('http:request handleDeleteSession', () => {
 
 describe('http:request, a DELETE sent again while the holder has not confirmed (#1446)', () => {
   /** A DELETE run through the router and handleDeleteSession stages, as the flow runs them. */
-  async function deleteThroughStages(transportService: TransportServiceStub, terminated: Set<string>) {
+  async function deleteThroughStages(
+    transportService: TransportServiceStub,
+    terminated: Set<string>,
+    ended = new Set<string>(),
+  ) {
     const stage = Object.create(HttpRequestFlow.prototype) as HttpRequestFlow & Record<string, unknown>;
     const authorization = { token: '', session: { id: 'sess-1', payload: { protocol: 'streamable-http' } } };
     const state = new Map<string, unknown>();
@@ -188,7 +192,12 @@ describe('http:request, a DELETE sent again while the holder has not confirmed (
         notifications: {
           terminateSession: (sessionId: string) => terminated.add(sessionId),
           isSessionTerminated: (sessionId: string) => terminated.has(sessionId),
-          unmarkTerminated: (sessionId: string) => terminated.delete(sessionId),
+          unmarkTerminated: (sessionId: string) => {
+            terminated.delete(sessionId);
+            ended.delete(sessionId);
+          },
+          markSessionEnded: (sessionId: string) => terminated.has(sessionId) && ended.add(sessionId),
+          isSessionEnded: (sessionId: string) => ended.has(sessionId),
         },
       },
       metadata: { outputSchema: httpOutputSchema },
@@ -225,6 +234,86 @@ describe('http:request, a DELETE sent again while the holder has not confirmed (
     expect(terminated.has('sess-1')).toBe(true);
     expect(transportService.endSessionOnOtherInstances).toHaveBeenCalledTimes(2);
     expect(transportService.destroyTransporter).toHaveBeenCalledTimes(4);
+  });
+
+  it('answers 204 once the holder confirms a DELETE sent again, then 404 to the next one', async () => {
+    const transportService = transportServiceStub();
+    transportService.endSessionOnOtherInstances.mockRejectedValueOnce(
+      new SessionEndUnconfirmedError('1 of 1 other instances', 5, 'no answer', 'timed-out'),
+    );
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+
+    const statuses: unknown[] = [];
+    for (let i = 0; i < 3; i++) statuses.push((await deleteThroughStages(transportService, terminated, ended))?.status);
+
+    expect(statuses).toEqual([503, 204, 404]);
+    expect(transportService.endSessionOnOtherInstances).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('http:request, a DELETE of a session already ended', () => {
+  async function deleteThroughStages(notifications: Record<string, (sessionId: string) => unknown>) {
+    const stage = Object.create(HttpRequestFlow.prototype) as HttpRequestFlow & Record<string, unknown>;
+    const authorization = { token: '', session: { id: 'sess-1', payload: { protocol: 'streamable-http' } } };
+    const state = new Map<string, unknown>();
+    const request = { method: 'DELETE', path: '/', headers: { 'mcp-session-id': 'sess-1' }, query: {} };
+    const transportService = transportServiceStub();
+    Object.assign(stage, {
+      scope: { metadata: { transport: { protocol: 'modern' } }, transportService, notifications },
+      metadata: { outputSchema: httpOutputSchema },
+      logger: { verbose: jest.fn(), warn: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn() },
+      requestId: 'req-1',
+      requestStartTime: Date.now(),
+      state: {
+        required: { verifyResult: { kind: 'authorized', authorization } },
+        set: (key: string, value: unknown) => state.set(key, value),
+        get: (key: string) => state.get(key),
+      },
+      rawInput: { request, response: { setHeader: jest.fn() } },
+    });
+    const routed = await runStage(stage, 'router');
+    const output = routed?.output ?? (await runStage(stage, 'handleDeleteSession'))?.output;
+    return { output, transportService };
+  }
+
+  function notificationsOf(terminated: Set<string>, ended: Set<string>) {
+    return {
+      terminateSession: (sessionId: string) => terminated.add(sessionId),
+      isSessionTerminated: (sessionId: string) => terminated.has(sessionId),
+      unmarkTerminated: (sessionId: string) => {
+        terminated.delete(sessionId);
+        ended.delete(sessionId);
+      },
+      markSessionEnded: (sessionId: string) => terminated.has(sessionId) && ended.add(sessionId),
+      isSessionEnded: (sessionId: string) => ended.has(sessionId),
+    };
+  }
+
+  it('answers 404 Session not found, as for an unknown id, and touches nothing', async () => {
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+    const notifications = notificationsOf(terminated, ended);
+
+    const first = await deleteThroughStages(notifications);
+    const second = await deleteThroughStages(notifications);
+
+    expect(first.output).toMatchObject({ status: 204 });
+    expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
+    expect(second.transportService.destroyTransporter).not.toHaveBeenCalled();
+    expect(second.transportService.deleteStoredSession).not.toHaveBeenCalled();
+  });
+
+  it('ends a session re-initialized after its DELETE again', async () => {
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+    const notifications = notificationsOf(terminated, ended);
+
+    await deleteThroughStages(notifications);
+    notifications.unmarkTerminated('sess-1');
+    const again = await deleteThroughStages(notifications);
+
+    expect(again.output).toMatchObject({ status: 204 });
   });
 });
 

@@ -119,6 +119,39 @@ describe('NotificationService - terminateSession', () => {
     });
   });
 
+  describe('sessions a DELETE ended', () => {
+    it('records an end only for a terminated session', () => {
+      service.markSessionEnded('never-terminated');
+      expect(service.isSessionEnded('never-terminated')).toBe(false);
+
+      service.terminateSession('ended-session');
+      expect(service.isSessionEnded('ended-session')).toBe(false);
+      service.markSessionEnded('ended-session');
+      expect(service.isSessionEnded('ended-session')).toBe(true);
+    });
+
+    it('forgets the end when the session is re-initialized', () => {
+      service.terminateSession('reinit-session');
+      service.markSessionEnded('reinit-session');
+
+      service.unmarkTerminated('reinit-session');
+
+      expect(service.isSessionTerminated('reinit-session')).toBe(false);
+      expect(service.isSessionEnded('reinit-session')).toBe(false);
+    });
+
+    it('evicts the end with its terminated session', () => {
+      service = new NotificationService(mockScope as never, { maxTerminatedSessions: 2 });
+      for (const id of ['end-0', 'end-1', 'end-2']) {
+        service.terminateSession(id);
+        service.markSessionEnded(id);
+      }
+
+      expect(service.isSessionEnded('end-0')).toBe(false);
+      expect(service.isSessionEnded('end-2')).toBe(true);
+    });
+  });
+
   describe('LRU eviction', () => {
     it('should evict oldest terminated session when exceeding max', () => {
       service = new NotificationService(mockScope as never, { maxTerminatedSessions: 10 });
