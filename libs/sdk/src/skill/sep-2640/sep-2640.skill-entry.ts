@@ -26,6 +26,9 @@ import {
 import { SKILL_LIMITS } from './sep-2640.serving';
 import { buildSkillUri } from './sep-2640.uri';
 
+/** The `mimeType` of a directory resource. */
+export const DIRECTORY_MIME_TYPE = 'inode/directory';
+
 /** One file of a skill, with what a host needs to verify it. */
 export interface SkillFileEntry {
   uri: string;
@@ -60,6 +63,20 @@ export function findSkillBySkillMdUri(scope: ScopeEntry, uri: string): SkillEntr
   const canonical = canonicalUri(uri);
   if (canonical === undefined) return undefined;
   return getSepServedSkills(scope).find((skill) => canonicalUri(skillMdUriOf(skill)) === canonical);
+}
+
+/**
+ * Whether the caller may see a skill: its authorities let it, and the `skills:filter` flow keeps it for
+ * `filterCtx` (the request context, tagged with its surface).
+ */
+export async function isSkillShownTo(
+  scope: ScopeEntry,
+  skill: SkillEntry,
+  authInfo: unknown,
+  filterCtx: object,
+): Promise<boolean> {
+  const [authorized] = await filterSkillsByAuthorities(scope, [skill], (authInfo ?? {}) as Record<string, unknown>);
+  return authorized !== undefined && (await isSkillServable(scope, skill, filterCtx));
 }
 
 /** The `skill://<skill-path>/SKILL.md` URI a registered skill is served at. */
@@ -334,6 +351,71 @@ export async function providerSkillEntry(
   const skillMd = await renderSkillMd(scope, content, authInfo);
   const uri = buildSkillUri([content.name], 'SKILL.md');
   return entryOf({ skillMd, files: [servedFile('SKILL.md', uri, SKILL_MD_MIME_TYPE, textBytes(skillMd))] });
+}
+
+/** A child of a directory resource: a subdirectory, or a file with its type and size. */
+export interface SkillDirectoryChild {
+  uri: string;
+  name: string;
+  mimeType: string;
+  size?: number;
+}
+
+/** The served skill a directory URI lies in, hidden ones included, and the directory's path inside it. */
+export function findSkillDirectory(scope: ScopeEntry, uri: string): { skill: SkillEntry; path: string } | undefined {
+  const parsed = canonicalUri(uri);
+  if (parsed === undefined) return undefined;
+  let canonical = parsed;
+  while (canonical.endsWith('/')) canonical = canonical.slice(0, -1);
+  let found: { skill: SkillEntry; path: string; rootLength: number } | undefined;
+  for (const skill of getSepServedSkills(scope)) {
+    const root = canonicalUri(buildSkillUri(skill.getSkillPathSegments()));
+    if (root === undefined || (canonical !== root && !canonical.startsWith(`${root}/`))) continue;
+    if (found && found.rootLength >= root.length) continue;
+    const path = decodePath(canonical.slice(root.length + 1));
+    if (path !== undefined) found = { skill, path, rootLength: root.length };
+  }
+  return found && { skill: found.skill, path: found.path };
+}
+
+function decodePath(encoded: string): string | undefined {
+  try {
+    return encoded
+      .split('/')
+      .filter((segment) => segment.length > 0)
+      .map(decodeURIComponent)
+      .join('/');
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The direct children of the directory at `path` inside a registered skill (`''` for its root), as this
+ * caller reads them, sorted by URI; undefined when the skill serves no directory there.
+ */
+export async function readSkillDirectory(
+  scope: ScopeEntry,
+  skill: SkillEntry,
+  path: string,
+  authInfo: unknown,
+): Promise<SkillDirectoryChild[] | undefined> {
+  const loaded = await scope.skills?.loadSkill(skill.metadata.id ?? skill.name);
+  if (!loaded) return undefined;
+  const prefix = path ? `${path}/` : '';
+  const children = new Map<string, SkillDirectoryChild>();
+  for (const file of (await servedSkill(scope, skill, loaded.skill, authInfo)).files) {
+    if (!file.path.startsWith(prefix)) continue;
+    const [name, ...below] = file.path.slice(prefix.length).split('/');
+    if (below.length === 0) {
+      children.set(name, { uri: file.uri, name, mimeType: file.mimeType, size: file.size });
+    } else if (!children.has(name)) {
+      const uri = buildSkillUri(skill.getSkillPathSegments(), `${prefix}${name}`);
+      children.set(name, { uri, name, mimeType: DIRECTORY_MIME_TYPE });
+    }
+  }
+  if (children.size === 0) return undefined;
+  return [...children.values()].sort((left, right) => (left.uri < right.uri ? -1 : left.uri > right.uri ? 1 : 0));
 }
 
 /** Warn, once per skill, when a skill serves more files or bytes than hosts must accept. */

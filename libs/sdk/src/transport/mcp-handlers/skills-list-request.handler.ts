@@ -1,5 +1,3 @@
-import { base64urlDecode, base64urlEncode } from '@frontmcp/utils';
-
 import { type ScopeEntry } from '../../common';
 import { type SkillMetadata } from '../../common/metadata';
 import { PublicMcpError } from '../../errors';
@@ -13,6 +11,7 @@ import { type SkillRegistryInterface } from '../../skill/skill.registry';
 import { toSdkMcpError } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
+import { decodeOffsetCursor, encodeOffsetCursor } from './skills-cursor';
 import {
   SkillsListRequestSchema,
   SkillsListResultSchema,
@@ -46,28 +45,6 @@ async function listAllMatching(
     if (!page.hasMore || page.skills.length === 0 || skills.length >= page.total) return skills;
     limit = Math.max(REGISTRY_PAGE_SIZE, page.total - skills.length);
   }
-}
-
-const CURSOR_PREFIX = 'offset:';
-
-/** An opaque `nextCursor` naming where the next page starts. */
-function encodeCursor(offset: number): string {
-  return base64urlEncode(new TextEncoder().encode(`${CURSOR_PREFIX}${offset}`));
-}
-
-/** Where the page a cursor names starts; an invalid cursor answers invalid params (-32602). */
-function decodeCursor(cursor: string): number {
-  let decoded = '';
-  try {
-    decoded = new TextDecoder().decode(base64urlDecode(cursor));
-  } catch {
-    // reported below
-  }
-  const offset = decoded.startsWith(CURSOR_PREFIX) ? Number(decoded.slice(CURSOR_PREFIX.length)) : NaN;
-  if (!Number.isSafeInteger(offset) || offset < 0) {
-    throw new PublicMcpError('Invalid cursor', 'INVALID_PARAMS', 400);
-  }
-  return offset;
 }
 
 /** The fields every `skills/list` and `skills/get` entry has carried since before SEP-2640. */
@@ -160,7 +137,7 @@ export default function skillsListRequestHandler({
       let start: number;
       try {
         // A fractional offset starts where slice() does, so the next cursor is a whole position
-        start = cursor !== undefined ? decodeCursor(cursor) : Math.floor(offset ?? 0);
+        start = cursor !== undefined ? decodeOffsetCursor(cursor) : Math.floor(offset ?? 0);
       } catch (error) {
         throw toSdkMcpError(error);
       }
@@ -182,7 +159,7 @@ export default function skillsListRequestHandler({
         skills,
         total: visible.length,
         hasMore: end < visible.length,
-        ...(end < visible.length && { nextCursor: encodeCursor(end) }),
+        ...(end < visible.length && { nextCursor: encodeOffsetCursor(end) }),
       };
 
       // Validate result against schema

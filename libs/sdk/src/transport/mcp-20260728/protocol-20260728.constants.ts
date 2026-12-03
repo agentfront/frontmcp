@@ -74,6 +74,7 @@ export const DEFAULT_CACHE_TTL_MS: Record<string, number> = {
   'resources/read': 0,
   'skills/list': 60_000,
   'skills/get': 60_000,
+  'resources/directory/read': 60_000,
 };
 
 /** Methods whose results MUST carry `ttlMs` + `cacheScope` (`CacheableResult`). */
