@@ -146,7 +146,7 @@
     "node": ">=24.0.0"
   },
   "peerDependencies": {
-    "@anthropic-ai/sdk": "^0.30.0 || ^0.78.0",
+    "@anthropic-ai/sdk": "^0.30.0 || ^0.78.0 || ^0.104.0",
     "@enclave-vm/core": "^2.16.0",
     "@frontmcp/host-express": "1.15.1",
     "@frontmcp/observability": "1.15.1",
