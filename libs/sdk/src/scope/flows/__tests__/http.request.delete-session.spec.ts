@@ -8,7 +8,7 @@ import 'reflect-metadata';
 import { getMachineId, resetRuntimeContext } from '@frontmcp/utils';
 
 import { FlowControl, httpOutputSchema, ServerRequestTokens } from '../../../common';
-import { SessionEndUnconfirmedError } from '../../../errors';
+import { InvalidTransportSessionError, SessionEndUnconfirmedError } from '../../../errors';
 import HttpRequestFlow from '../http.request.flow';
 
 type TransportServiceStub = {
@@ -253,12 +253,16 @@ describe('http:request, a DELETE sent again while the holder has not confirmed (
 });
 
 describe('http:request, a DELETE of a session already ended', () => {
-  async function deleteThroughStages(notifications: Record<string, (sessionId: string) => unknown>) {
+  async function deleteThroughStages(
+    notifications: Record<string, (sessionId: string) => unknown>,
+    prepare: (transportService: TransportServiceStub) => void = () => undefined,
+  ) {
     const stage = Object.create(HttpRequestFlow.prototype) as HttpRequestFlow & Record<string, unknown>;
     const authorization = { token: '', session: { id: 'sess-1', payload: { protocol: 'streamable-http' } } };
     const state = new Map<string, unknown>();
     const request = { method: 'DELETE', path: '/', headers: { 'mcp-session-id': 'sess-1' }, query: {} };
     const transportService = transportServiceStub();
+    prepare(transportService);
     Object.assign(stage, {
       scope: { metadata: { transport: { protocol: 'modern' } }, transportService, notifications },
       metadata: { outputSchema: httpOutputSchema },
@@ -302,6 +306,39 @@ describe('http:request, a DELETE of a session already ended', () => {
     expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
     expect(second.transportService.destroyTransporter).not.toHaveBeenCalled();
     expect(second.transportService.deleteStoredSession).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 after a DELETE that found no transport left to close', async () => {
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+    const notifications = notificationsOf(terminated, ended);
+
+    const first = await deleteThroughStages(notifications, (transportService) =>
+      transportService.destroyTransporter.mockRejectedValue(
+        new InvalidTransportSessionError('Invalid session: cannot destroy non-existent transporter.'),
+      ),
+    );
+    const second = await deleteThroughStages(notifications);
+
+    expect(first.output).toMatchObject({ status: 204 });
+    expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
+  });
+
+  it('lets a DELETE try again when the first could not tell whether a transport still runs', async () => {
+    const terminated = new Set<string>();
+    const ended = new Set<string>();
+    const notifications = notificationsOf(terminated, ended);
+
+    const first = await deleteThroughStages(notifications, (transportService) =>
+      transportService.destroyTransporter.mockRejectedValue(new Error('bus lookup failed: connection reset')),
+    );
+    expect(first.output).toMatchObject({ status: 204 });
+    expect(ended.has('sess-1')).toBe(false);
+
+    const second = await deleteThroughStages(notifications);
+    expect(second.output).toMatchObject({ status: 204 });
+    expect(second.transportService.destroyTransporter).toHaveBeenCalledTimes(2);
+    expect(ended.has('sess-1')).toBe(true);
   });
 
   it('ends a session re-initialized after its DELETE again', async () => {

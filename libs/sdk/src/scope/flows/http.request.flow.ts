@@ -41,7 +41,12 @@ import {
   type ServerRequest,
 } from '../../common';
 import { toLegacyProtocolFlags } from '../../common/types/options/transport/schema';
-import { SessionEndUnconfirmedError, SessionOwnerUnreachableError, SessionVerificationFailedError } from '../../errors';
+import {
+  InvalidTransportSessionError,
+  SessionEndUnconfirmedError,
+  SessionOwnerUnreachableError,
+  SessionVerificationFailedError,
+} from '../../errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
 import { isLandingPageRequest, landingPageOptionsOf } from '../../landing-page/landing-page.request';
 import { detectSkillsOnlyMode, SKILLS_ONLY_REQUEST } from '../../skill/skill-mode.utils';
@@ -1078,6 +1083,9 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       const authorization = request[ServerRequestTokens.auth] as Authorization | undefined;
       const transportService = this.scope.transportService;
       let unconfirmed: SessionEndUnconfirmedError | undefined;
+      // A transport not found here or on the bus is already gone. Any other failure (a bus lookup, a close)
+      // leaves it unknown whether the session still runs somewhere, so the end is not recorded as confirmed.
+      let cleanupUncertain = false;
       if (authorization && transportService) {
         for (const protocol of ['streamable-http', 'sse'] as const) {
           try {
@@ -1085,6 +1093,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
           } catch (error) {
             // Otherwise the transport may already be evicted or not found — non-critical
             if (error instanceof SessionEndUnconfirmedError) unconfirmed ??= error;
+            else if (!(error instanceof InvalidTransportSessionError)) cleanupUncertain = true;
           }
         }
         try {
@@ -1115,7 +1124,12 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       }
 
       this.logger.info(`[${this.requestId}] Session terminated: ${sessionId.slice(0, 20)}...`);
-      this.scope.notifications.markSessionEnded(sessionId);
+      // Only a confirmed end makes a later DELETE of this id a 404; after an uncertain cleanup it tries again.
+      if (cleanupUncertain) {
+        this.logger.warn(`[${this.requestId}] Session ${sessionId.slice(0, 20)}... ended, transport cleanup uncertain`);
+      } else {
+        this.scope.notifications.markSessionEnded(sessionId);
+      }
       this.respond(httpRespond.noContent());
     } catch (error) {
       // FlowControl is expected control flow, not an error

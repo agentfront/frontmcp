@@ -387,7 +387,8 @@ describe('session ids are accepted only as the server spelled them', () => {
         headers: { accept: 'text/event-stream' },
         signal: abort.signal,
       });
-      const reader = stream.body!.getReader();
+      if (!stream.body) throw new Error(`GET /sse answered ${stream.status} with no body to read the endpoint from`);
+      const reader = stream.body.getReader();
       const decoder = new TextDecoder();
       let buffered = '';
       for (;;) {
