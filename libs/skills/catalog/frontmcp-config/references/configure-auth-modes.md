@@ -190,6 +190,14 @@ redirect answers `provider_error`), and the userinfo request follows one only
 within its origin, so set these to the provider's final addresses. Up to 1.13
 they followed every redirect.
 
+FrontMCP's token takes the provider's `sub`, `email` and `name`. Other claims of
+its id_token or userinfo (a tenant, groups, roles) are added only when
+`providerConfig.forwardClaims` lists them (since 1.15.2): `['tenant']` adds a
+claim under its own name, `{ roles: 'idp_roles' }` under another, which
+`authorities.claimsMapping` can then read. A claim FrontMCP sets itself (`sub`,
+`iss`, `aud`, `exp`, `scope`, `roles`, …) is never overwritten. Without the
+option, the first sign-in whose provider sends other claims logs a warning.
+
 **Client approval:** the IdP signs the user in under FrontMCP's own `clientId`, so
 its screen (if it shows one) names FrontMCP, not the MCP client. Before a code goes
 to an MCP client the operator did not list, FrontMCP shows its own approval page

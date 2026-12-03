@@ -156,6 +156,17 @@ export const providerConfigSchema = z.object({
    * @default false
    */
   discoveryEnabled: z.boolean().optional(),
+
+  /**
+   * Remote mode: the claims of the provider's id_token or userinfo to add to the token FrontMCP mints, beside
+   * `sub`, `email` and `name`. A list adds each under its own name; a record maps a provider claim to the name
+   * it gets in FrontMCP's token (`{ roles: 'idp_roles' }`, read with `authorities.claimsMapping`). A name FrontMCP
+   * sets itself (`sub`, `iss`, `aud`, `exp`, `scope`, `roles`, …) is never overwritten. When unset, no other claim
+   * is added, as in earlier releases, and a warning names this option the first time a provider sends one.
+   * Ignored in transparent mode, whose tokens are the provider's own.
+   * @default none
+   */
+  forwardClaims: z.union([z.array(z.string().min(1)), z.record(z.string().min(1), z.string().min(1))]).optional(),
 });
 
 export type ProviderConfig = z.infer<typeof providerConfigSchema>;
