@@ -18,6 +18,8 @@ declare global {
 export interface WorkflowStepResult {
   outputs: Record<string, unknown>;
   state: 'completed' | 'failed' | 'skipped';
+  /** Why a failed step failed: the error its last attempt ended with. */
+  error?: { name: string; message: string };
 }
 
 export interface WorkflowStepContext {

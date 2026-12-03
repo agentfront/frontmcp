@@ -306,7 +306,7 @@ When a `condition` returns `false`, the step is marked as `skipped`. Downstream 
 
 ## Error Handling with continueOnError
 
-By default, a failed step skips every step that depends on it, directly or not, and the run ends `failed`; steps that don't depend on it still run. Set `continueOnError: true` on a step to let the steps that depend on it run even if it fails: they see its `state` as `'failed'`.
+By default, a failed step skips every step that depends on it, directly or not, and the run ends `failed`; steps that don't depend on it still run. Set `continueOnError: true` on a step to let the steps that depend on it run even if it fails: they see its `state` as `'failed'`. A failed step's result has `error: { name, message }`, the error its last attempt ended with.
 
 ```typescript
 @Workflow({

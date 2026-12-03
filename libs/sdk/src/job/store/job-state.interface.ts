@@ -77,7 +77,7 @@ export interface WorkflowRunRecord extends JobRunRecord {
       jobName: string;
       state: JobExecutionState;
       outputs?: Record<string, unknown>;
-      error?: { message: string };
+      error?: { message: string; name?: string };
       startedAt: number;
       completedAt?: number;
     }

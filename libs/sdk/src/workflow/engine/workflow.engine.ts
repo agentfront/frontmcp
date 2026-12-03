@@ -13,6 +13,7 @@ import {
   WorkflowStepNotFoundError,
   WorkflowTimeoutError,
 } from '../../errors/workflow.errors';
+import { toJobError } from '../../job/job-attempt';
 import { type JobRegistryInterface } from '../../job/job.registry';
 import { WorkflowStepExecutor, type WorkflowStepExecutorExtra } from './workflow-step.executor';
 
@@ -176,19 +177,14 @@ export class WorkflowEngine {
             stepResults.set(step.id, result);
             this.logger.info(`Step "${step.id}" completed successfully`);
           } catch (err) {
+            // The step's result says why it failed, as a failed job run's `error` does
+            const { name, message } = toJobError(err);
+            stepResults.set(step.id, { outputs: {}, state: 'failed', error: { name, message } });
             if (step.continueOnError) {
               completed.add(step.id);
-              stepResults.set(step.id, {
-                outputs: {},
-                state: 'failed',
-              });
               this.logger.warn(`Step "${step.id}" failed but continueOnError=true: ${err}`);
             } else {
               failed.add(step.id);
-              stepResults.set(step.id, {
-                outputs: {},
-                state: 'failed',
-              });
               this.logger.error(`Step "${step.id}" failed: ${err}`);
             }
           }
