@@ -261,6 +261,7 @@ export async function registerAuthProvidersVault(
     throw new AuthInvalidInputError('authProvidersVault.source must implement CredentialSource: get(request) at least');
   }
   noteProvidersWithoutOrigins(options, logger);
+  noteUnappliedProviderOptions(options, logger);
   const { close, ...store } = await vaultStoreOf(options, tokenStorage, logger);
   try {
     await providers.addDynamicProviders(createAuthProvidersProviders(options, store));
@@ -274,6 +275,20 @@ export async function registerAuthProvidersVault(
     throw error;
   }
   return close;
+}
+
+/** Say at startup, per provider, which of its options are accepted but not applied yet (`loading: 'eager'`, `required`). */
+function noteUnappliedProviderOptions(options: AuthProvidersVaultOptions, logger: FrontMcpLogger): void {
+  for (const provider of options.providers ?? []) {
+    const unapplied = [
+      ...(provider.loading === 'eager' ? ["loading: 'eager' (it loads on first access, as a lazy provider does)"] : []),
+      ...(provider.required !== undefined ? ["required (a tool's own authProviders entry decides)"] : []),
+    ];
+    if (unapplied.length === 0) continue;
+    logger.warn(
+      `authProvidersVault provider "${provider.name}" sets options not applied yet: ${unapplied.join('; ')}.`,
+    );
+  }
 }
 
 /** Say once at startup, per provider without `origins`, that `this.fetch()` sends its credential to any origin. */

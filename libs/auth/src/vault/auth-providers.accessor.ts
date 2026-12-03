@@ -33,7 +33,7 @@ export interface AuthProvidersAccessor {
    * Get a credential by provider name.
    *
    * @param providerName - Registered provider name (e.g., 'github', 'google')
-   * @param options - Retrieval options (forceRefresh, scopes, timeout)
+   * @param options - Retrieval options: `forceRefresh`. `scopes` and `timeout` are accepted but not applied yet
    * @returns Resolved credential or null if not available
    *
    * @example
