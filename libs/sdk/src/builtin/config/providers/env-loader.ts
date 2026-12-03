@@ -1,5 +1,15 @@
 import { type z } from '@frontmcp/lazy-zod';
-import { fileExists, getCwd, getEnv, getRuntimeContext, pathResolve, readFile, setEnv } from '@frontmcp/utils';
+import {
+  fileExists,
+  fileExistsSync,
+  getCwd,
+  getEnv,
+  getRuntimeContext,
+  pathResolve,
+  readFile,
+  readFileSync,
+  setEnv,
+} from '@frontmcp/utils';
 
 /**
  * Parse a .env file content into key-value pairs.
@@ -107,6 +117,52 @@ export async function loadEnvFiles(
   }
 
   return result;
+}
+
+/**
+ * The `PORT` the .env files set, read synchronously (.env.local overrides .env, as in
+ * {@link loadEnvFiles}); `undefined` when neither sets it or the files cannot be read.
+ *
+ * @param basePath - Base directory to resolve files from
+ * @param envPath - Path to base .env file (relative to basePath)
+ * @param localEnvPath - Path to local override file (relative to basePath)
+ */
+export function portFromEnvFiles(
+  basePath = getCwd(),
+  envPath = '.env',
+  localEnvPath = '.env.local',
+): string | undefined {
+  if (!canReadConfigFiles()) return undefined;
+  let port: string | undefined;
+  for (const file of [envPath, localEnvPath]) {
+    const fullPath = pathResolve(basePath, file);
+    try {
+      if (fileExistsSync(fullPath)) port = parseEnvContent(readFileSync(fullPath))['PORT'] ?? port;
+    } catch {
+      // Left to loadEnvFiles, which reads the same files when the server starts and reports the failure
+    }
+  }
+  return port;
+}
+
+/**
+ * Set `PORT` from the .env files, synchronously, when the process environment has none
+ * (`ConfigPlugin`'s `applyPort`).
+ *
+ * FrontMCP reads `PORT` as the default for `http.port` when the `@FrontMcp` options are parsed,
+ * before the ConfigPlugin provider loads the .env files at server start. `ConfigPlugin.init()` runs
+ * while those options are built, so setting `PORT` there lets the server listen on it. An
+ * `http.port` in the options still wins, and so does a `PORT` the environment already has, as with
+ * {@link populateProcessEnv}.
+ *
+ * @param basePath - Base directory to resolve files from
+ * @param envPath - Path to base .env file (relative to basePath)
+ * @param localEnvPath - Path to local override file (relative to basePath)
+ */
+export function applyPortFromEnvFiles(basePath = getCwd(), envPath = '.env', localEnvPath = '.env.local'): void {
+  if (getEnv('PORT') !== undefined) return;
+  const port = portFromEnvFiles(basePath, envPath, localEnvPath);
+  if (port !== undefined) setEnv('PORT', port);
 }
 
 /**

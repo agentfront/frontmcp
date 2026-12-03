@@ -1,11 +1,48 @@
-import { getCwd } from '@frontmcp/utils';
+import { getCwd, getEnv } from '@frontmcp/utils';
 
-import { DynamicPlugin, FrontMcpLogger, Plugin, ProviderScope, type ProviderType } from '../../common';
+import {
+  DynamicPlugin,
+  FrontMcpLogger,
+  Plugin,
+  ProviderScope,
+  type FrontMcpConfigType,
+  type ProviderType,
+} from '../../common';
+import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
 import { ConfigPluginConfigToken } from './config.symbols';
 import type { ConfigPluginOptions, ConfigPluginOptionsInput } from './config.types';
 import { loadConfig } from './providers/config-loader';
 import { ConfigService } from './providers/config.service';
-import { loadEnvFiles, populateProcessEnv, processEnvEntries } from './providers/env-loader';
+import {
+  applyPortFromEnvFiles,
+  loadEnvFiles,
+  populateProcessEnv,
+  portFromEnvFiles,
+  processEnvEntries,
+} from './providers/env-loader';
+
+/**
+ * Without `applyPort`, say once at startup when the .env files set a `PORT` the server does not listen on: it
+ * read `PORT` for `http.port` before the files loaded. Names the variable and the option, never the value.
+ */
+function warnOfUnappliedPort(
+  options: ConfigPluginOptions<object>,
+  logger: FrontMcpLogger,
+  serverConfig: FrontMcpConfigType | undefined,
+): void {
+  if (options.applyPort !== undefined || !options.loadEnv || !options.populateProcessEnv) return;
+  // A PORT already in the environment wins over the files, with the option too
+  if (getEnv('PORT') !== undefined) return;
+  const filePort = portFromEnvFiles(options.basePath ?? getCwd(), options.envPath, options.localEnvPath);
+  if (filePort === undefined) return;
+  const servedPort = serverConfig?.http?.port ?? 3000;
+  if (Number(filePort) === servedPort) return;
+  logger.warn(
+    "[config] PORT is set in a .env file but is not the server's port: FrontMCP reads PORT before ConfigPlugin " +
+      'loads the file. Set ConfigPlugin.init({ applyPort: true }) to listen on it (an http.port in @FrontMcp ' +
+      "still wins), or applyPort: false to keep this without the warning. In 2.0 the file's PORT applies by default.",
+  );
+}
 
 /** The warning for variables whose `.env` value wins over the process environment's without a schema. */
 function fileWinsWarning(keys: readonly string[]): string {
@@ -97,6 +134,12 @@ export default class ConfigPlugin<TConfig extends object = Record<string, string
       ...ConfigPlugin.defaultOptions,
       ...options,
     } as ConfigPluginOptions<TConfig>;
+
+    // The .env files load when the server starts, after FrontMCP has read PORT for `http.port`:
+    // with `applyPort`, apply that one variable now, while the server's options are still being built.
+    if (this.options.applyPort === true && this.options.loadEnv && this.options.populateProcessEnv) {
+      applyPortFromEnvFiles(this.options.basePath ?? getCwd(), this.options.envPath, this.options.localEnvPath);
+    }
   }
 
   /**
@@ -127,8 +170,14 @@ export default class ConfigPlugin<TConfig extends object = Record<string, string
       name: 'config:service',
       provide: ConfigService,
       scope: ProviderScope.GLOBAL,
-      inject: () => [ConfigPluginConfigToken, FrontMcpLogger] as const,
-      useFactory: async (pluginConfig: ConfigPluginOptions<T>, logger: FrontMcpLogger): Promise<ConfigService<T>> => {
+      inject: () => [ConfigPluginConfigToken, FrontMcpLogger, FrontMcpConfig] as const,
+      useFactory: async (
+        pluginConfig: ConfigPluginOptions<T>,
+        logger: FrontMcpLogger,
+        serverConfig?: FrontMcpConfigType,
+      ): Promise<ConfigService<T>> => {
+        warnOfUnappliedPort(pluginConfig, logger, serverConfig);
+
         // If schema provided, use the new loader with nested path support
         if (pluginConfig.schema) {
           const loadedConfig = await loadConfig(pluginConfig.schema, {
