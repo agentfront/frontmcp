@@ -129,6 +129,31 @@ describe('FrontMcpServerInstance hosts', () => {
     warn.mockRestore();
   });
 
+  it('createRequestListener() returns a working listener with serve: false (#1619)', async () => {
+    const listener = await FrontMcpInstance.createRequestListener({
+      info: { name: 'library', version: '1.0.0' },
+      apps: [EmptyApp],
+      serve: false,
+    });
+
+    expect(await get(listener, '/health')).toBe(200);
+    await listener.close();
+  });
+
+  it('createHandler() returns a working handler with serve: false (#1619)', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const handler = await FrontMcpInstance.createHandler({
+      info: { name: 'library', version: '1.0.0' },
+      apps: [EmptyApp],
+      serve: false,
+    });
+
+    expect(typeof handler).toBe('function');
+    expect(await get(handler as http.RequestListener, '/health')).toBe(200);
+    warn.mockRestore();
+  });
+
   it("createRequestListener()'s close() shuts the server down once, running its providers' onShutdown()", async () => {
     const onShutdown = jest.fn();
     const listener = await FrontMcpInstance.createRequestListener({
