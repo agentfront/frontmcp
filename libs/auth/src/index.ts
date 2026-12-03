@@ -636,6 +636,7 @@ export {
   type CredentialCacheEntry,
   type VaultStorageKey,
   type AuthProvidersVaultOptions,
+  type AuthProvidersVaultKey,
   type AuthProvidersVaultStorage,
   type CredentialEventType,
   type CredentialEvent,

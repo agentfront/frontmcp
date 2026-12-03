@@ -90,8 +90,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then measured at the top of the 1.15.x batch, with every branch stacked: 10 bytes below the budgets summed above
   // Then +236 and +236: a session id accepted only as the server spelled it, and a second DELETE of an ended session refused
   // Then +289 and +289: a DELETE records the end only of its own termination, and only after a certain cleanup
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_373_012 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_380_196 },
+  // Then +111 and +111: the authProvidersVault key ring, so a rotated VAULT_SECRET keeps stored credentials
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_373_123 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_380_307 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

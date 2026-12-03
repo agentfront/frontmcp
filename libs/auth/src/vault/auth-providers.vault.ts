@@ -4,12 +4,10 @@
 
 import type { Token } from '@frontmcp/di';
 import {
-  EncryptedTypedStorage,
-  hkdfSha256,
   MAX_TTL_SECONDS,
-  randomBytes,
   randomUUID,
   sha256Hex,
+  StorageNotSupportedError,
   type NamespacedStorage,
   type StorageAdapter,
 } from '@frontmcp/utils';
@@ -20,6 +18,7 @@ import type { AppCredential, Credential } from '../session';
 import { issuerSubjectKey, issuerTenantSubjectKey } from '../utils/issuer-subject-key';
 import { qualifiedUser, userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
 import type {
+  AuthProvidersVaultKey,
   CredentialChangeCaller,
   CredentialChangeListener,
   CredentialChangeType,
@@ -28,6 +27,7 @@ import type {
   CredentialSource,
 } from './auth-providers.types';
 import { extractCredentialExpiry } from './credential-helpers';
+import { CredentialKeyRing } from './credential-key-ring';
 
 /** Session id prefix of a caller without a verified session, whose session credentials are never stored. */
 export const UNIDENTIFIED_SESSION_PREFIX = 'unidentified:';
@@ -35,7 +35,10 @@ export const UNIDENTIFIED_SESSION_PREFIX = 'unidentified:';
 const DEFAULT_CREDENTIAL_TTL_MS = 3_600_000;
 /** How long the mark of a lifecycle change is kept: longer than any credential load runs. */
 const CHANGE_MARK_TTL_SECONDS = 3_600;
-const ENCRYPTION_KEY_INFO = new TextEncoder().encode('frontmcp-auth-providers-vault-v1');
+const UNDECRYPTABLE_WARNING =
+  'authProvidersVault found a stored credential none of its keys decrypts, so it reads as missing and its user ' +
+  'connects again. The vault secret has probably changed: list the old secret in VAULT_SECRET_PREVIOUS, or in ' +
+  'authProvidersVault.keys after the current one, to read such credentials again. Further ones are counted, not logged.';
 
 /**
  * Options of an AuthProvidersVault
@@ -47,6 +50,10 @@ export interface AuthProvidersVaultStorageOptions {
   defaultCacheTtl?: number;
   /** Secret the encryption key is derived from; without one, the key is random and only this process holds it */
   pepper?: string;
+  /** Earlier secrets, which still decrypt the credentials written under them; each one read is encrypted again */
+  previousPeppers?: string[];
+  /** The secrets in place of `pepper` and `previousPeppers`: the first encrypts, and every one decrypts */
+  keys?: AuthProvidersVaultKey[];
   logger?: AuthLogger;
   /** Told of each change `replaceCredential()`, `revokeCredential()`, `revokeAllCredentials()` and `deleteUser()` make */
   onChange?: CredentialChangeListener;
@@ -82,28 +89,22 @@ function stillKeptMessage(providers: string[]): string {
   return `The credentials of ${providers.map((provider) => `"${provider}"`).join(', ')} are still kept after the delete; calling again retries it`;
 }
 
-function encryptionKeyFrom(pepper: string | undefined): Uint8Array {
-  if (!pepper) return randomBytes(32);
-  return hkdfSha256(new TextEncoder().encode(pepper), new Uint8Array(0), ENCRYPTION_KEY_INFO, 32);
-}
-
 /**
  * AuthProvidersVault - Storage layer for auth provider credentials
  */
 export class AuthProvidersVault {
-  private readonly credentials: EncryptedTypedStorage<StoredCredential>;
+  private readonly keyRing: CredentialKeyRing;
   private readonly storage: StorageAdapter | NamespacedStorage;
   private readonly namespace: string;
   private readonly defaultCacheTtl: number;
   private readonly logger?: AuthLogger;
   private readonly onChange?: CredentialChangeListener;
   private readonly source?: CredentialSource;
+  private undecryptable = 0;
 
   constructor(storage: StorageAdapter | NamespacedStorage, options: AuthProvidersVaultStorageOptions = {}) {
     this.storage = storage;
-    this.credentials = new EncryptedTypedStorage<StoredCredential>(storage, {
-      keys: [{ kid: 'authproviders-v1', key: encryptionKeyFrom(options.pepper) }],
-    });
+    this.keyRing = new CredentialKeyRing(options);
     this.namespace = options.namespace ?? 'authproviders:';
     this.defaultCacheTtl = positiveOr(options.defaultCacheTtl, DEFAULT_CREDENTIAL_TTL_MS);
     this.logger = options.logger;
@@ -177,7 +178,7 @@ export class AuthProvidersVault {
   ): Promise<void> {
     await this.markChange(this.buildVaultKey(sessionId, scope, userId));
     const key = this.credentialKey(sessionId, providerId, scope, userId);
-    await this.credentials.delete(key);
+    await this.storage.delete(key);
     if (await this.storage.exists(key)) throw new CredentialStorageError(stillKeptMessage([providerId]));
     await this.reportChange('revoked', [providerId], caller);
   }
@@ -286,7 +287,7 @@ export class AuthProvidersVault {
     const key = this.credentialKey(sessionId, providerId, scope, userId);
 
     try {
-      await this.credentials.delete(key);
+      await this.storage.delete(key);
       this.logger?.debug(`Removed credential "${providerId}"`);
     } catch (error) {
       this.logger?.warn(`Failed to remove credential "${providerId}":`, error);
@@ -390,9 +391,13 @@ export class AuthProvidersVault {
 
   private async listCredentials(vaultKey: string): Promise<AppCredential[]> {
     try {
-      const keys = await this.credentials.keys(`${vaultKey}:*`);
-      const records = await this.credentials.mget(keys);
-      return records.flatMap((record, index) => (record?.storageKey === keys[index] ? [record.appCredential] : []));
+      const keys = await this.storage.keys(`${vaultKey}:*`);
+      if (keys.length === 0) return [];
+      const raws = await this.storage.mget(keys);
+      const credentials = await Promise.all(
+        raws.map((raw, index) => (raw === null ? null : this.openRecord(keys[index], raw))),
+      );
+      return credentials.flatMap((credential) => (credential ? [credential] : []));
     } catch {
       return [];
     }
@@ -420,7 +425,7 @@ export class AuthProvidersVault {
     caller: CredentialChangeCaller,
   ): Promise<string[]> {
     const listed = await this.credentialsUnder(vaultKeys);
-    await Promise.allSettled(listed.map(({ key }) => this.credentials.delete(key)));
+    await Promise.allSettled(listed.map(({ key }) => this.storage.delete(key)));
     const left = await this.credentialsUnder(vaultKeys).catch(() => listed);
     const leftKeys = new Set(left.map(({ key }) => key));
     const touched = uniqueProviders(listed);
@@ -433,7 +438,7 @@ export class AuthProvidersVault {
   private async credentialsUnder(vaultKeys: string[]): Promise<Array<{ key: string; provider: string }>> {
     const keysPerVaultKey = await Promise.all(
       vaultKeys.map(async (vaultKey) =>
-        (await this.credentials.keys(`${vaultKey}:*`)).map((key) => ({
+        (await this.storage.keys(`${vaultKey}:*`)).map((key) => ({
           key,
           provider: key.slice(vaultKey.length + 1),
         })),
@@ -461,9 +466,56 @@ export class AuthProvidersVault {
     };
   }
 
+  /** How many stored credentials no key of the vault decrypted since it started. */
+  get undecryptableCount(): number {
+    return this.undecryptable;
+  }
+
   private async read(key: string): Promise<AppCredential | null> {
-    const record = await this.credentials.get(key);
-    return record?.storageKey === key ? record.appCredential : null;
+    const raw = await this.storage.get(key);
+    return raw === null ? null : this.openRecord(key, raw);
+  }
+
+  /** A credential written under an earlier key is encrypted again under the current one, unless it changed meanwhile. */
+  private async openRecord(key: string, raw: string): Promise<AppCredential | null> {
+    const opened = this.keyRing.open<StoredCredential>(raw);
+    if (!opened) {
+      this.noteUndecryptable();
+      return null;
+    }
+    if (opened.value?.storageKey !== key) return null;
+    if (!opened.current) await this.reencrypt(key, raw, opened.value);
+    return opened.value.appCredential;
+  }
+
+  private async reencrypt(key: string, raw: string, record: StoredCredential): Promise<void> {
+    try {
+      const ttlSeconds = await this.storage.ttl(key);
+      if (ttlSeconds === null) return;
+      const swapped = await this.setIfUnchanged(key, raw, this.keyRing.seal(record));
+      if (swapped && ttlSeconds > 0) await this.storage.expire(key, ttlSeconds);
+    } catch {
+      this.logger?.debug('A credential written under an earlier vault key was read, but not encrypted again');
+    }
+  }
+
+  /**
+   * Swaps only while the key still holds `expected`. A store without compare-and-set is left as it is: a plain write
+   * could replace a credential changed since the read, and the record still reads under its earlier key.
+   */
+  private async setIfUnchanged(key: string, expected: string, value: string): Promise<boolean> {
+    if (!this.storage.setIfEquals) return false;
+    try {
+      return await this.storage.setIfEquals(key, expected, value);
+    } catch (error) {
+      if (error instanceof StorageNotSupportedError) return false;
+      throw error;
+    }
+  }
+
+  private noteUndecryptable(): void {
+    this.undecryptable += 1;
+    if (this.undecryptable === 1) this.logger?.warn(UNDECRYPTABLE_WARNING);
   }
 
   /** Writes until the credential expires, else for `lifetimeMs`, else with no expiry; an expired one is deleted. */
@@ -471,16 +523,16 @@ export class AuthProvidersVault {
     const ttlMs = appCredential.expiresAt === undefined ? lifetimeMs : appCredential.expiresAt - Date.now();
 
     if (ttlMs !== undefined && ttlMs <= 0) {
-      await this.credentials.delete(key);
+      await this.storage.delete(key);
       return;
     }
 
-    const record = { storageKey: key, appCredential };
+    const sealed = this.keyRing.seal({ storageKey: key, appCredential } satisfies StoredCredential);
     if (ttlMs === undefined) {
-      await this.credentials.set(key, record);
+      await this.storage.set(key, sealed);
       return;
     }
-    await this.credentials.set(key, record, { ttlSeconds: Math.min(Math.ceil(ttlMs / 1000), MAX_TTL_SECONDS) });
+    await this.storage.set(key, sealed, { ttlSeconds: Math.min(Math.ceil(ttlMs / 1000), MAX_TTL_SECONDS) });
   }
 
   private credentialKey(
