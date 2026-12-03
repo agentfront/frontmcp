@@ -24,6 +24,7 @@ export interface NormalizedProviderConfig<T extends Credential = Credential>
   extends Required<Pick<CredentialProviderConfig<T>, 'name' | 'scope' | 'loading'>> {
   description?: string;
   cacheTtl: number;
+  storedTtl?: number;
   factory: CredentialProviderConfig<T>['factory'];
   refresh?: CredentialProviderConfig<T>['refresh'];
   toHeaders?: CredentialProviderConfig<T>['toHeaders'];
@@ -178,6 +179,7 @@ export class AuthProvidersRegistry {
       scope: config.scope,
       loading: config.loading,
       cacheTtl: config.cacheTtl ?? this.defaultCacheTtl,
+      storedTtl: config.storedTtl,
       factory: config.factory,
       refresh: config.refresh,
       toHeaders: config.toHeaders,

@@ -6,6 +6,7 @@ import {
   isFrontMcpCredentials,
   providerHeadersCredentials,
   type AuthProvidersAccessor,
+  type AuthProvidersLifecycleAccessor,
   type FrontMcpAuthContext,
   type FrontMcpFetchInit,
 } from '@frontmcp/auth';
@@ -249,8 +250,10 @@ export abstract class ExecutionContextBase<Out = unknown> {
   }
 
   /** The credentials of the providers `@FrontMcp({ authProvidersVault })` registers, read for the current caller. */
-  get authProviders(): AuthProvidersAccessor {
-    return this.tryGet(AUTH_PROVIDERS_ACCESSOR) ?? unconfiguredAuthProviders;
+  get authProviders(): AuthProvidersLifecycleAccessor {
+    return (
+      (this.tryGet(AUTH_PROVIDERS_ACCESSOR) as AuthProvidersLifecycleAccessor | undefined) ?? unconfiguredAuthProviders
+    );
   }
 
   /** Publishes the server's events to their subscribers: `await this.events.publish(OrderCreated, data)`. */

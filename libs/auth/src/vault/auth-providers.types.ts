@@ -172,6 +172,12 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
   cacheTtl?: number;
 
   /**
+   * How long a credential kept with `set()`, `rotate()` or a connect page is kept, in milliseconds, when it has no
+   * `expiresAt`. Unset, it is kept until it is revoked; `cacheTtl` is for what the factory acquires.
+   */
+  storedTtl?: number;
+
+  /**
    * Factory function to acquire credentials.
    * Called on first access (lazy) or session init (eager).
    */
@@ -203,6 +209,7 @@ export const credentialProviderConfigSchema = z
     scope: credentialScopeSchema,
     loading: loadingStrategySchema,
     cacheTtl: z.number().nonnegative().optional(),
+    storedTtl: z.number().positive().optional(),
     // Functions validated at runtime, not via Zod (Zod 4 compatibility)
     factory: z.any(),
     refresh: z.any().optional(),
@@ -339,6 +346,54 @@ export const authProvidersVaultOptionsSchema = z
     providers: z.array(credentialProviderConfigSchema).optional(),
   })
   .strict();
+
+// ============================================
+// Credential changes
+// ============================================
+
+/** A signed-in user, as their credentials are kept: the subject, with the issuer and tenant of their token. */
+export interface CredentialPrincipal {
+  /** The user's subject (`sub`). */
+  sub: string;
+  /** The issuer (`iss`) of the user's token. */
+  issuer?: string;
+  /** The user's tenant, on a server with `auth.tenant`. */
+  tenantId?: string;
+  /**
+   * The issuer of a token from another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`): such
+   * a subject names a user only together with it, so their credentials are kept under both.
+   */
+  principalIssuer?: string;
+}
+
+/** Whose credentials a change is about. */
+export interface CredentialChangeCaller {
+  /** The signed-in user; undefined for a caller who isn't signed in. */
+  user?: CredentialPrincipal;
+  /** The session the server verified for the request that made the change, if any. */
+  sessionId?: string;
+}
+
+/**
+ * - `set`: a credential was kept for the caller with `set()`.
+ * - `rotated`: the caller's credential was replaced with `rotate()`.
+ * - `revoked`: the caller's credentials were deleted with `revoke()` or `revokeAll()`.
+ * - `user-deleted`: every `user` credential of a user was deleted with `deleteUser()`.
+ */
+export type CredentialChangeType = 'set' | 'rotated' | 'revoked' | 'user-deleted';
+
+/** A change to a caller's kept credentials. It names the providers, never a credential. */
+export interface CredentialChangeEvent {
+  type: CredentialChangeType;
+  /** The providers whose credential changed. */
+  providers: string[];
+  caller: CredentialChangeCaller;
+  /** When it changed, in epoch milliseconds. */
+  at: number;
+}
+
+/** Told of each change to a caller's kept credentials; the change waits for it to finish. */
+export type CredentialChangeListener = (event: CredentialChangeEvent) => void | Promise<void>;
 
 // ============================================
 // Events

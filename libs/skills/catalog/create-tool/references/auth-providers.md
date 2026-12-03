@@ -223,6 +223,31 @@ const resolved = await this.authProviders.get('github');
 
 Use the highest-level API that works (headers > full credential record via `get`) — `headers()` can short-circuit refresh / vault round-trips and formats the auth header for you.
 
+## Changing the caller's credential
+
+`set`, `rotate`, `revoke` and `revokeAll` change what is kept for the caller, on every instance that shares
+`authProvidersVault.storage`:
+
+```typescript
+await this.authProviders.set('crm', { type: 'api_key', key, headerName: 'X-Api-Key' }); // keep it for this caller
+await this.authProviders.rotate('crm', { type: 'api_key', key: newKey, headerName: 'X-Api-Key' }); // replace it
+await this.authProviders.revoke('crm'); // delete it; the next get() runs the factory again
+const revoked = await this.authProviders.revokeAll(); // every user and session credential; global ones stay
+```
+
+- A `user` provider's credential is kept for the signed-in user, a `session` one for the verified session. A `global`
+  provider, an unknown name, or a caller the credential can't be kept for throws `CredentialChangeRefusedError`.
+- On account deletion, `this.get(AUTH_PROVIDERS_VAULT).deleteUser({ sub, issuer?, tenantId?, principalIssuer? })`
+  (from `@frontmcp/auth`) deletes every `user` credential of that user. With `auth.tenant`, pass the token's `iss` and
+  the tenant, since the same `sub` in another tenant is another user. For a user whose tokens come from an issuer in
+  `additionalIssuers`, pass it as `principalIssuer`: their credentials are kept under it.
+- Each change is reported to `this.get(CREDENTIAL_CHANGES).on(listener)` (from `@frontmcp/sdk`) as
+  `{ type: 'set' | 'rotated' | 'revoked' | 'user-deleted', providers, caller, at }`. Events name providers, never a
+  credential.
+- Each request reads the kept credential again, so a revoke on another instance is seen by the next request.
+- `this.authProviders` is typed as `AuthProvidersLifecycleAccessor`, which extends `AuthProvidersAccessor` with these
+  four methods; they join `AuthProvidersAccessor` itself in 2.0 (BC2-009).
+
 ## Credential vault
 
 For session-specific secrets the user types in (vs credentials the server acquires), use the session credential

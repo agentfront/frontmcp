@@ -24,4 +24,5 @@ export {
   AuthInvalidInputError,
   CredentialStorageError,
   AuthFlowError,
+  CredentialChangeRefusedError,
 } from './auth-internal.errors';
