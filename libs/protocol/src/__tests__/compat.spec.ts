@@ -84,6 +84,25 @@ describe('Server with v1 handlers', () => {
     expect(result).toEqual({ skills: ['deploy'] });
   });
 
+  it('answers a request its schema refuses with -32602 naming the problem, not an internal error', async () => {
+    const server = new Server({ name: 'test', version: '1.0.0' });
+    const schema = z.object({ method: z.literal('skills/search'), params: z.object({ query: z.string() }) });
+    const handler = jest.fn(async () => ({ skills: [] }));
+    server.setRequestHandler(schema, handler);
+    const client = await connected(server);
+
+    const refused = await client
+      .request(
+        { method: 'skills/search', params: { query: 42 } },
+        { '~standard': { version: 1, vendor: 'test', validate: (value: unknown) => ({ value }) } },
+      )
+      .catch((error: unknown) => error as McpError);
+
+    expect(refused).toMatchObject({ code: ErrorCode.InvalidParams });
+    expect((refused as McpError).message).toContain('Invalid params: params.query:');
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it("keeps v1's tools/call result checks", async () => {
     const server = new Server({ name: 'test', version: '1.0.0' }, { capabilities: { tools: {} } });
     server.setRequestHandler(CallToolRequestSchema, async (request: { params: { name: string } }) =>

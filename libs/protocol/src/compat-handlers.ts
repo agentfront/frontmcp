@@ -94,9 +94,26 @@ export function adaptRequestHandler(
   handler: V1RequestHandler,
 ): (params: Record<string, unknown>, ctx: BaseContext) => Promise<never> {
   return async (params, ctx) => {
-    const request = schema.parse({ method, params });
+    const request = parseRequest(schema, { method, params });
     return (await handler(request as never, toV1Extra(ctx))) as never;
   };
+}
+
+/**
+ * The request a handler's schema accepts. One it refuses is a malformed request, answered `-32602` (invalid params)
+ * naming each problem, as JSON-RPC and the 2026-07-28 dispatcher answer it, rather than an internal error.
+ */
+function parseRequest(schema: MethodSchema, request: { method: string; params: Record<string, unknown> }): unknown {
+  try {
+    return schema.parse(request);
+  } catch (error) {
+    const issues = (error as { issues?: Array<{ path?: PropertyKey[]; message?: string }> }).issues;
+    if (!Array.isArray(issues)) throw error;
+    const problems = issues.map(
+      (issue) => `${(issue.path ?? []).map(String).join('.')}: ${issue.message ?? 'invalid'}`,
+    );
+    throw new McpError(ErrorCode.InvalidParams, `Invalid params: ${problems.join('; ')}`);
+  }
 }
 
 /** The v2 notification handler (params, notification) that runs a v1 handler (notification). */
