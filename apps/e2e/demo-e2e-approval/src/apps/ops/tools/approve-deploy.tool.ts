@@ -2,7 +2,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { Tool, ToolContext } from '@frontmcp/sdk';
 
 /** The gate keys approvals by the tool's full name, which includes its app id. */
-const DEPLOY_SERVICE_TOOL_ID = 'ops:deploy-service';
+const DEPLOY_SERVICE_TOOL_ID = 'ops.deploy-service';
 
 const inputSchema = {};
 

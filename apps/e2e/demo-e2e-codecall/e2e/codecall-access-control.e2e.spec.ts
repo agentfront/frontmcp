@@ -28,7 +28,7 @@ interface SearchResult {
   tools: Array<{ name: string }>;
 }
 
-const WITHHELD_TOOLS = ['admin:purge-users', 'CRM:admin:purge-users', 'system:wipe-config', 'users-export'];
+const WITHHELD_TOOLS = ['admin:purge-users', 'CRM.admin:purge-users', 'system:wipe-config', 'users-export'];
 
 test.describe('CodeCall access control E2E (GHSA-6w3j-82v5-6qrr)', () => {
   test.use({

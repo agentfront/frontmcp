@@ -1,9 +1,9 @@
 /**
  * E2E: `@Tool({ aliases })`.
  *
- * The review app's `review_list` was renamed from `review.list` and keeps that name as an alias. The
- * same app has a tool named `list`, so `review.list` also reads as the owner name `review:list`: the
- * alias wins. `alias-collision.main.ts` adds a second tool claiming the alias, which fails startup.
+ * The review app's `review_list` was renamed from `review.list` and keeps that name as an alias. Its other
+ * tools are reached by their full names `review.<name>`, so an alias equal to one of those would fail startup.
+ * `alias-collision.main.ts` adds a second tool claiming the alias, which fails startup.
  */
 import { expect, test, TestServer } from '@frontmcp/testing';
 
@@ -28,14 +28,16 @@ test.describe('Tool aliases E2E', () => {
     expect(tools.map((tool) => tool.name)).not.toContain('review.list');
   });
 
-  test('reads review.list as the alias before reading it as review:list', async ({ mcp }) => {
+  test('calls another tool of the app by its full name review.queues, not the 1.x review:queues', async ({ mcp }) => {
     const byAlias = await mcp.tools.call('review.list', {});
-    const byFullName = await mcp.tools.call('review:list', {});
+    const byFullName = await mcp.tools.call('review.queues', {});
+    const byOldName = await mcp.tools.call('review:queues', {});
 
     expect(byAlias).toHaveTextContent('reviews');
     expect(byAlias).not.toHaveTextContent('queues');
     expect(byFullName).toBeSuccessful();
     expect(byFullName).toHaveTextContent('queues');
+    expect(byOldName.isError).toBe(true);
   });
 });
 
@@ -54,7 +56,7 @@ describe('Tool alias collision E2E', () => {
     );
 
     expect(outcome).toMatch(
-      /alias "review\.list" is declared by both "review:review_list" and "archive:archived_reviews"/,
+      /alias "review\.list" is declared by both "review\.review_list" and "archive\.archived_reviews"/,
     );
   });
 });
