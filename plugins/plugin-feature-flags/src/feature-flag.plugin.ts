@@ -24,7 +24,12 @@ import type { FeatureFlagAdapter } from './adapters/feature-flag-adapter.interfa
 import { StaticFeatureFlagAdapter } from './adapters/static.adapter';
 import { FeatureFlagConfigurationError, FeatureFlagDisabledError } from './feature-flag.errors';
 import { callerFlagContext, FeatureFlagSource, flagKeyOf, isRefEnabled } from './feature-flag.source';
-import { FeatureFlagAccessorToken, FeatureFlagAdapterToken, FeatureFlagConfigToken } from './feature-flag.symbols';
+import {
+  FeatureFlagAccessorToken,
+  FeatureFlagAdapterToken,
+  FeatureFlagConfigToken,
+  FeatureFlagSessionCacheToken,
+} from './feature-flag.symbols';
 import type {
   FeatureFlagContext,
   FeatureFlagPluginOptions,
@@ -32,6 +37,7 @@ import type {
   FeatureFlagRef,
 } from './feature-flag.types';
 import { createFeatureFlagAccessor } from './providers/feature-flag-accessor.provider';
+import { FeatureFlagSessionCache } from './providers/feature-flag-session-cache';
 
 // Local hook references for prompts, resource reads and completion flows.
 // These flows register their ExtendFlows types in their own modules, which are not
@@ -261,12 +267,21 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
     // FeatureFlagAccessor (Context-scoped)
     // ─────────────────────────────────────────────────────────────────────
 
+    // The accessor is built for each request; `cacheStrategy: 'session'` keeps its answers here,
+    // one store per plugin instance, so they outlive the request.
+    providers.push({
+      name: 'feature-flags:session-cache',
+      provide: FeatureFlagSessionCacheToken,
+      useValue: new FeatureFlagSessionCache(),
+    });
+
     providers.push({
       name: 'feature-flags:accessor',
       provide: FeatureFlagAccessorToken,
       scope: ProviderScope.CONTEXT,
-      inject: () => [FeatureFlagAdapterToken, FRONTMCP_CONTEXT, FeatureFlagConfigToken] as const,
-      useFactory: (adapter, ctx, cfg) => createFeatureFlagAccessor(adapter, ctx, cfg),
+      inject: () =>
+        [FeatureFlagAdapterToken, FRONTMCP_CONTEXT, FeatureFlagConfigToken, FeatureFlagSessionCacheToken] as const,
+      useFactory: (adapter, ctx, cfg, sessionCache) => createFeatureFlagAccessor(adapter, ctx, cfg, sessionCache),
     });
 
     return providers;

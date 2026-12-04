@@ -1,13 +1,14 @@
 import { FrontMcpContext, Provider, ProviderScope } from '@frontmcp/sdk';
 
 import type { FeatureFlagAdapter } from '../adapters/feature-flag-adapter.interface';
-import { buildFeatureFlagContext } from '../feature-flag.context';
+import { buildFeatureFlagContext, verifiedSessionId } from '../feature-flag.context';
 import type {
   FeatureFlagContext,
   FeatureFlagPluginOptions,
   FeatureFlagRef,
   FeatureFlagVariant,
 } from '../feature-flag.types';
+import type { FeatureFlagCacheEntry, FeatureFlagSessionCache } from './feature-flag-session-cache';
 
 /**
  * Context-scoped accessor for feature flag evaluation.
@@ -22,13 +23,31 @@ export class FeatureFlagAccessor {
   private readonly adapter: FeatureFlagAdapter;
   private readonly ctx: FrontMcpContext;
   private readonly config: FeatureFlagPluginOptions;
-  /** The adapter's answers by flag key: `undefined` when it has none (an unknown flag). */
-  private readonly cache = new Map<string, { answer: boolean | undefined; expiresAt: number }>();
+  /** The adapter's answers by flag key for this request: `undefined` when it has none (an unknown flag). */
+  private readonly cache = new Map<string, FeatureFlagCacheEntry>();
+  private readonly sessionCache?: FeatureFlagSessionCache;
 
-  constructor(adapter: FeatureFlagAdapter, ctx: FrontMcpContext, config: FeatureFlagPluginOptions) {
+  /**
+   * @param sessionCache - Where `cacheStrategy: 'session'` keeps answers across the requests of a
+   *   session. Without it, or for a caller without a verified session, answers last the request.
+   */
+  constructor(
+    adapter: FeatureFlagAdapter,
+    ctx: FrontMcpContext,
+    config: FeatureFlagPluginOptions,
+    sessionCache?: FeatureFlagSessionCache,
+  ) {
     this.adapter = adapter;
     this.ctx = ctx;
     this.config = config;
+    this.sessionCache = sessionCache;
+  }
+
+  /** The answers `cacheStrategy` reads and writes: the session's, or this request's. */
+  private cacheFor(cacheStrategy: string): Map<string, FeatureFlagCacheEntry> {
+    if (cacheStrategy !== 'session' || !this.sessionCache) return this.cache;
+    const sessionId = verifiedSessionId(this.ctx);
+    return sessionId ? this.sessionCache.entriesFor(sessionId) : this.cache;
   }
 
   /**
@@ -53,8 +72,10 @@ export class FeatureFlagAccessor {
     const cacheStrategy = this.config.cacheStrategy ?? 'none';
     const cacheTtlMs = this.config.cacheTtlMs ?? 30_000;
 
+    const cache = this.cacheFor(cacheStrategy);
+
     if (cacheStrategy !== 'none') {
-      const cached = this.cache.get(flagKey);
+      const cached = cache.get(flagKey);
       if (cached && Date.now() < cached.expiresAt) {
         return cached.answer;
       }
@@ -70,7 +91,7 @@ export class FeatureFlagAccessor {
     }
 
     if (cacheStrategy !== 'none') {
-      this.cache.set(flagKey, { answer, expiresAt: Date.now() + cacheTtlMs });
+      cache.set(flagKey, { answer, expiresAt: Date.now() + cacheTtlMs });
     }
     return answer;
   }
@@ -116,6 +137,7 @@ export function createFeatureFlagAccessor(
   adapter: FeatureFlagAdapter,
   ctx: FrontMcpContext,
   config: FeatureFlagPluginOptions,
+  sessionCache?: FeatureFlagSessionCache,
 ): FeatureFlagAccessor {
-  return new FeatureFlagAccessor(adapter, ctx, config);
+  return new FeatureFlagAccessor(adapter, ctx, config, sessionCache);
 }

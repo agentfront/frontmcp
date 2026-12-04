@@ -11,7 +11,7 @@ import type { FeatureFlagContext, FeatureFlagPluginOptions } from './feature-fla
  * verified id is the one the server's session check put in `authInfo` (only a session the request
  * presented), the same rule the SDK uses to share `CONTEXT` providers across a session's requests.
  */
-function verifiedSessionId(ctx: FrontMcpContext): string | undefined {
+export function verifiedSessionId(ctx: FrontMcpContext): string | undefined {
   const verified = ctx.authInfo?.sessionId ?? ctx.authInfo?.extra?.['sessionId'];
   return typeof verified === 'string' && verified.length > 0 && verified !== STATELESS_SESSION_ID
     ? verified
