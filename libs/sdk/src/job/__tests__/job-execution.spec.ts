@@ -6,7 +6,14 @@ import { type CallToolResult } from '@frontmcp/protocol';
 import { createTestFetchServer, rpc20260728 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, Job, JobContext, LogLevel, Provider } from '../../common';
 import { type DirectMcpServer } from '../../direct/direct.types';
-import { InvalidInputError, InvalidOutputError, JobTimeoutError, PublicMcpError } from '../../errors';
+import {
+  CalledToolError,
+  InvalidInputError,
+  InvalidOutputError,
+  JobTimeoutError,
+  PublicMcpError,
+  ToolExecutionError,
+} from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
 import { JobExecutionManager } from '../execution/job-execution.manager';
@@ -293,6 +300,14 @@ describe('job execution', () => {
     await expect(attempt).rejects.toBeInstanceOf(InvalidInputError);
     expect(willRetryJobAttempt(new InvalidInputError('bad'), 1, 3)).toBe(false);
     expect(ticketRuns).toBe(0);
+  });
+
+  it("judges a failed this.callTool() by the called tool's error: public is not retried, internal is", () => {
+    const refused = new CalledToolError('get_ticket', new InvalidInputError('bad'));
+    const crashed = new CalledToolError('get_ticket', new ToolExecutionError('get_ticket', new Error('db down')));
+
+    expect(willRetryJobAttempt(refused, 1, 3)).toBe(false);
+    expect(willRetryJobAttempt(crashed, 1, 3)).toBe(true);
   });
 
   it('does not retry a job that fails with a PublicMcpError', async () => {

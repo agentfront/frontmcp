@@ -19,7 +19,9 @@ import { unconfiguredAuthProviders } from '../../auth/vault/unconfigured-auth-pr
 import { ConfigService } from '../../builtin/config/providers/config.service';
 import { FRONTMCP_CONTEXT, type FrontMcpContext } from '../../context';
 import { workerEnvOf } from '../../context/frontmcp-context-storage';
+import { CalledToolError, passesThroughCallTool } from '../../errors/called-tool.error';
 import { EventsNotEnabledError } from '../../errors/event.errors';
+import { failureOf } from '../../errors/mcp-answer';
 import { DependencyNotFoundError, RequestContextNotAvailableError, ToolError } from '../../errors/mcp.error';
 import { ProviderNotAvailableError } from '../../errors/provider.errors';
 import { OffloadService } from '../../offload/offload.service';
@@ -293,11 +295,16 @@ export abstract class ExecutionContextBase<Out = unknown> {
    * @param name Tool name, or one qualified with its app's id: `owner:name` or `owner.name`.
    * @param args Tool arguments — validated by the tool's input schema.
    * @param opts Optional progress token / abort signal forwarded into `_meta`.
-   * @returns The tool's `CallToolResult`, also when it is an error result (`isError: true`).
-   * @throws What the called tool failed with. After its `this.fail(error)`: a `FlowControl` of type `'fail'` whose
-   *   message is the error's, with the error itself (and its `code`) on `originalError`. Otherwise the error it
-   *   threw, or `InvalidInputError` (`INVALID_INPUT`) when `args` fail its input schema. Uncaught, it fails this
-   *   caller with the called tool's error, so an `INVALID_INPUT` reads as if this caller's own arguments were wrong.
+   * @returns The tool's `CallToolResult`, also when it is an error result (`isError: true`): a result is what the
+   *   called tool answered (a remote tool's error result, a result a hook reshaped), so it is returned as it is.
+   * @throws CalledToolError (`CALLED_TOOL_FAILED`) when the called tool failed, thrown or with `this.fail()`, or the
+   *   flow around it refused the call (`TOOL_NOT_FOUND`, `INVALID_INPUT` when `args` fail its input schema, a
+   *   guard's limit, ...). Its `cause` is that error, `innerCode` its code and `innerTool` the name called. Uncaught,
+   *   it fails this caller with `CALLED_TOOL_FAILED`, a message naming the called tool and, when its error is public,
+   *   why (masked in production when it is internal), and `innerCode` / `innerTool` in `_meta`.
+   * @throws A signal the client or the user must handle, unwrapped (see `passesThroughCallTool`): input required,
+   *   credentials or authorization required, a missing client capability, task augmentation, the elicitation
+   *   fallback. Rethrow it from a `catch`, so the client still sees it.
    */
   async callTool(
     name: string,
@@ -329,7 +336,15 @@ export abstract class ExecutionContextBase<Out = unknown> {
       ...(surface && { surface }),
       ...(opts?.signal && { signal: opts.signal }),
     };
-    const result = await scope.runFlow('tools:call-tool', { request, ctx });
+    let result: CallToolResult | undefined;
+    try {
+      result = await scope.runFlow('tools:call-tool', { request, ctx });
+    } catch (error) {
+      // `this.fail(error)` fails the flow with a FlowControl carrying the error: the error is what failed
+      const failure = failureOf(error);
+      if (passesThroughCallTool(failure)) throw failure;
+      throw new CalledToolError(name, failure);
+    }
     if (!result) {
       throw new Error(`callTool("${name}") returned no result`);
     }
