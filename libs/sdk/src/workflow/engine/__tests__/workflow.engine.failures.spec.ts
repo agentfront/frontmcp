@@ -1,7 +1,7 @@
 /**
  * A failed step skips every step that depends on it, directly or not, while a step its `condition`
  * skipped still lets its dependents run. A step is tried as many times as its job's `retry` says:
- * once when the job has none, as `execute_job` runs it.
+ * once when the job has none, as `execute_job` runs it. A failed step's result says why it failed.
  */
 import 'reflect-metadata';
 
@@ -126,6 +126,20 @@ describe('WorkflowEngine failures', () => {
 
     expect(result.stepResults['a'].state).toBe('failed');
     expect(result.stepResults['c'].state).toBe('completed');
+  });
+
+  it('records why a step failed, with or without continueOnError', async () => {
+    const result = await run([
+      { id: 'a', jobName: 'fail' },
+      { id: 'b', jobName: 'fail', continueOnError: true },
+    ]);
+
+    expect(result.stepResults['a']).toEqual({
+      outputs: {},
+      state: 'failed',
+      error: { name: 'Error', message: 'step failed' },
+    });
+    expect(result.stepResults['b'].error).toEqual({ name: 'Error', message: 'step failed' });
   });
 
   it('tries a step whose job has no retry once', async () => {

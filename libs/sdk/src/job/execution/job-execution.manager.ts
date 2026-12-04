@@ -3,6 +3,7 @@ import { getHostname, randomUUID, runRequestExclusive } from '@frontmcp/utils';
 import { type ScopeEntry } from '../../common';
 import { type JobEntry } from '../../common/entries/job.entry';
 import { type WorkflowEntry } from '../../common/entries/workflow.entry';
+import { type JobProgressTarget } from '../../common/interfaces/job.interface';
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { type WorkflowExecutionResult } from '../../common/interfaces/workflow.interface';
 import { type JobInterruptReason, type JobPermission, type JobRunner } from '../../common/metadata/job.metadata';
@@ -20,7 +21,7 @@ import {
 } from '../../errors';
 import { outlasts } from '../../provider/provider.lifecycle';
 import { isAlive } from '../../task/helpers/process-liveness';
-import { WorkflowEngine } from '../../workflow/engine/workflow.engine';
+import { WorkflowEngine, type WorkflowStepRunResult } from '../../workflow/engine/workflow.engine';
 import { parseWorkflowInput } from '../../workflow/workflow.utils';
 import { type JobAdmissionGate } from '../job-admission';
 import {
@@ -68,6 +69,8 @@ const DETACHED_WATCH_MS = 1_000;
 export interface JobExecutionManagerOptions {
   /** How long an attempt of a job that sets no `timeout` may run, in ms; 0 for no limit. @default 300000 */
   defaultTimeoutMs?: number;
+  /** How long a run of a workflow that sets no `timeout` may run, in ms; 0 for no limit. @default 600000 */
+  defaultWorkflowTimeoutMs?: number;
   /** When attempts may start (`jobs.admission`); unset admits every attempt at once. */
   admission?: JobAdmissionGate;
   /** How often an active run reads the store for a cancel another process wrote, in ms; unset never reads it. */
@@ -134,6 +137,12 @@ export interface ExecuteJobOptions {
    * live.
    */
   authoritiesContextBuilder?: import('@frontmcp/auth').AuthoritiesContextBuilder;
+  /**
+   * The progress token (`_meta.progressToken`) and JSON-RPC id of the call that runs the job, which the job's
+   * `progress()` notifies under before protocol 2026-07-28. Only an inline run uses it: a background run's call
+   * has ended.
+   */
+  progressTarget?: JobProgressTarget;
 }
 
 export interface ExecuteWorkflowOptions extends ExecuteJobOptions {
@@ -180,6 +189,8 @@ export class JobExecutionManager {
   private readonly detachedRuns = new Map<string, string | undefined>();
   /** The progress writes of the detached runs this process runs, at most one per {@link DETACHED_FLUSH_MS}. */
   private readonly progressFlushers = new Map<string, LatestValueFlusher<JobRunProgress>>();
+  /** The log writes of the job runs this process runs, at most one per {@link DETACHED_FLUSH_MS}. */
+  private readonly logFlushers = new Map<string, LatestValueFlusher<string[]>>();
 
   /**
    * @param scope - The scope the manager serves. A background run without a caller context gets a
@@ -794,6 +805,7 @@ export class JobExecutionManager {
         authInfo: {},
         contextProviders,
         attempt: record.attempt,
+        runId: record.runId,
       });
       await runJobCleanup(job, instance, reason, this.logger);
     } catch (error) {
@@ -879,15 +891,40 @@ export class JobExecutionManager {
     }
     await this.notify({ type: 'job:status', runId, state: 'running', jobName: job.name });
 
-    const retryConfig = job.metadata.retry ?? {};
-    const maxAttempts = retryConfig.maxAttempts ?? 1;
-    const timeoutMs = job.metadata.timeout ?? this.options.defaultTimeoutMs ?? DEFAULT_JOB_TIMEOUT_MS;
+    const maxAttempts = job.metadata.retry?.maxAttempts ?? 1;
+    // The lines the job logs reach the run record while it runs, every 500 ms at most
+    const logFlusher = new LatestValueFlusher<string[]>(
+      (logs) => this.updateState(runId, { logs }).then(() => undefined),
+      DETACHED_FLUSH_MS,
+      (error) => this.logger.warn(`Could not keep the logs of run ${runId}: ${toJobError(error).message}`),
+    );
+    this.logFlushers.set(runId, logFlusher);
     const run = new RunRecorder(
       runId,
       maxAttempts,
-      (outcome) => this.recordAttempt(job, runId, outcome),
+      (outcome, logs) => this.recordAttempt(job, runId, outcome, logs),
       (progress) => this.recordProgress(runId, progress),
+      (logs) => logFlusher.push(logs),
     );
+    try {
+      return await this.runAttempts(job, input, runId, opts, signal, run);
+    } finally {
+      logFlusher.stop();
+      this.logFlushers.delete(runId);
+    }
+  }
+
+  private async runAttempts(
+    job: JobEntry,
+    input: unknown,
+    runId: string,
+    opts: ExecuteJobOptions,
+    signal: AbortSignal,
+    run: RunRecorder,
+  ): Promise<InlineJobResult> {
+    const retryConfig = job.metadata.retry ?? {};
+    const { maxAttempts } = run;
+    const timeoutMs = job.metadata.timeout ?? this.options.defaultTimeoutMs ?? DEFAULT_JOB_TIMEOUT_MS;
 
     // Each attempt is one run of the `jobs:execute-job` flow, which records how it ended (#700).
     // The first attempt always runs; `retry.maxAttempts` is at least 1.
@@ -906,6 +943,7 @@ export class JobExecutionManager {
           signal,
           timeoutMs,
           admission: this.options.admission,
+          progressTarget: opts.progressTarget,
         });
       } catch (err) {
         const error = toJobError(err);
@@ -927,7 +965,8 @@ export class JobExecutionManager {
       // still gets the outcome. The job ran: a store error from here on is never retried.
       const { result, logs } = answer;
       await run.ensureRecorded({ state: 'completed', attempt, result, logs });
-      return { runId, result, state: 'completed', logs: [...logs] };
+      // Every attempt's lines, as the run record keeps them
+      return { runId, result, state: 'completed', logs: [...run.logs] };
     }
   }
 
@@ -938,10 +977,20 @@ export class JobExecutionManager {
     else await this.updateState(runId, { progress });
   }
 
-  /** Write how an attempt ended to the run record, and send the run's status notification. */
-  private async recordAttempt(job: JobEntry, runId: string, outcome: JobAttemptOutcome): Promise<void> {
+  /**
+   * Write how an attempt ended to the run record, with the lines every attempt so far logged, and send the run's
+   * status notification.
+   */
+  private async recordAttempt(
+    job: JobEntry,
+    runId: string,
+    outcome: JobAttemptOutcome,
+    logs: readonly string[],
+  ): Promise<void> {
     await this.progressFlushers.get(runId)?.flush();
-    const state = await this.withRunLock(runId, () => this.writeOutcome(runId, outcome));
+    // The outcome carries every line logged so far
+    this.logFlushers.get(runId)?.drop();
+    const state = await this.withRunLock(runId, () => this.writeOutcome(runId, outcome, logs));
     if (!state) return;
     const attempt = state === 'retrying' ? { attempt: outcome.attempt } : {};
     await this.notify({ type: 'job:status', runId, state, jobName: job.name, ...attempt });
@@ -951,10 +1000,20 @@ export class JobExecutionManager {
    * Write how an attempt ended, answering the state written; a cancel written to the store wins over it, and a
    * run another process already ended (its runner taken for gone) keeps that end.
    */
-  private async writeOutcome(runId: string, outcome: JobAttemptOutcome): Promise<JobExecutionState | undefined> {
+  private async writeOutcome(
+    runId: string,
+    outcome: JobAttemptOutcome,
+    allLogs?: readonly string[],
+  ): Promise<JobExecutionState | undefined> {
+    // A failed or retried attempt keeps what it logged too, after the lines of the attempts before it
+    const logs = allLogs ? { logs: [...allLogs] } : {};
     if (await this.cancelRequested(runId)) {
       if (outcome.state === 'retrying') return undefined;
-      return this.writeEnd(runId, { ...cancelledUpdate(new JobCancelledError(runId)), attempt: outcome.attempt });
+      return this.writeEnd(runId, {
+        ...cancelledUpdate(new JobCancelledError(runId)),
+        attempt: outcome.attempt,
+        ...logs,
+      });
     }
     switch (outcome.state) {
       case 'completed':
@@ -963,10 +1022,10 @@ export class JobExecutionManager {
           result: outcome.result,
           completedAt: Date.now(),
           attempt: outcome.attempt,
-          logs: [...outcome.logs],
+          logs: allLogs ? [...allLogs] : [...outcome.logs],
         });
       case 'retrying':
-        return this.writeEnd(runId, { state: 'retrying', attempt: outcome.attempt });
+        return this.writeEnd(runId, { state: 'retrying', attempt: outcome.attempt, ...logs });
       case 'failed': {
         const { error } = outcome;
         return this.writeEnd(runId, {
@@ -974,6 +1033,7 @@ export class JobExecutionManager {
           error: storedRunError(error),
           completedAt: Date.now(),
           attempt: outcome.attempt,
+          ...logs,
         });
       }
     }
@@ -985,7 +1045,7 @@ export class JobExecutionManager {
    */
   private async writeEnd(
     runId: string,
-    update: Partial<JobRunRecord> & { state: JobExecutionState },
+    update: Partial<JobRunRecord | WorkflowRunRecord> & { state: JobExecutionState },
   ): Promise<JobExecutionState | undefined> {
     if (await this.write(runId, update)) return update.state;
     return (await this.stateStore.getRun(runId))?.state === 'cancelled' ? 'cancelled' : undefined;
@@ -1028,9 +1088,20 @@ export class JobExecutionManager {
       }
       await status('running');
 
+      // Each step's result reaches the run record as the step ends, so `get_workflow_status` shows the run's steps
+      // while it goes on, and keeps them when the run fails, times out or is cancelled
+      const stepResults: WorkflowRunRecord['stepResults'] = {};
+      const onStepResult = (stepId: string, step: WorkflowStepRunResult) => {
+        stepResults[stepId] = step;
+        this.updateState(runId, { stepResults: { ...stepResults } }).catch((error: unknown) =>
+          this.logger.warn(`Could not record step "${stepId}" of run ${runId}: ${toJobError(error).message}`),
+        );
+      };
+
       let result: WorkflowExecutionResult;
       try {
         const engine = new WorkflowEngine(workflow.metadata, jobRegistry, this.logger, {
+          onStepResult,
           authInfo: opts.authInfo ?? {},
           contextProviders: opts.contextProviders,
           context: opts.context,
@@ -1038,20 +1109,23 @@ export class JobExecutionManager {
           workflowRunId: runId,
           admission: this.options.admission,
           defaultTimeoutMs: this.options.defaultTimeoutMs,
+          defaultWorkflowTimeoutMs: this.options.defaultWorkflowTimeoutMs,
           signal,
         });
         result = await engine.execute(opts.workflowInput);
       } catch (err) {
         const error = toJobError(err);
         const state = await this.withRunLock(runId, () =>
-          this.writeWorkflowEnd(runId, { state: finishedStateOf(error), error }),
+          this.writeWorkflowEnd(runId, { state: finishedStateOf(error), error, stepResults }),
         );
         if (state) await status(state);
         throw error;
       }
 
       const ended = result.state === 'completed' ? 'completed' : 'failed';
-      const state = await this.withRunLock(runId, () => this.writeWorkflowEnd(runId, { state: ended, result }));
+      const state = await this.withRunLock(runId, () =>
+        this.writeWorkflowEnd(runId, { state: ended, result, stepResults }),
+      );
       if (state) await status(state);
       if (state === ended) return { runId, result, state, logs: [] };
       // Another end won the write: answer what the store keeps
@@ -1068,11 +1142,20 @@ export class JobExecutionManager {
    */
   private async writeWorkflowEnd(
     runId: string,
-    outcome: { state: JobExecutionState; result?: WorkflowExecutionResult; error?: Error },
+    outcome: {
+      state: JobExecutionState;
+      result?: WorkflowExecutionResult;
+      error?: Error;
+      stepResults: WorkflowRunRecord['stepResults'];
+    },
   ): Promise<JobExecutionState | undefined> {
-    if (await this.cancelRequested(runId)) return this.writeEnd(runId, cancelledUpdate(new JobCancelledError(runId)));
+    const steps = { stepResults: { ...outcome.stepResults } };
+    if (await this.cancelRequested(runId)) {
+      return this.writeEnd(runId, { ...cancelledUpdate(new JobCancelledError(runId)), ...steps });
+    }
     const { error } = outcome;
     return this.writeEnd(runId, {
+      ...steps,
       state: outcome.state,
       ...(outcome.result === undefined ? {} : { result: outcome.result }),
       ...(error ? { error: storedRunError(error) } : {}),
@@ -1170,6 +1253,8 @@ export class JobExecutionManager {
  * (a trigger, in-process code), a fresh context for its auth and session in scope `scopeId`.
  */
 function withBackgroundContext<Options extends ExecuteJobOptions>(opts: Options, scopeId: string): Options {
+  // The call ends before the run does: progress is kept on the run, not sent under the call's token
+  opts = { ...opts, progressTarget: undefined };
   if (opts.context) return { ...opts, context: detachedRunContext(opts.context) };
   const sessionFromAuth = opts.authInfo?.['sessionId'];
   const sessionId =
@@ -1186,27 +1271,47 @@ function withBackgroundContext<Options extends ExecuteJobOptions>(opts: Options,
 /**
  * The run recorder a run's attempts write through, remembering which attempts it recorded, so the
  * manager records an attempt only when its flow did not (it failed before `updateRunState`, a hook
- * kept that stage from running, or the run store failed the write).
+ * kept that stage from running, or the run store failed the write). It keeps the lines every attempt
+ * logged: those of the attempts that ended, then the running one's.
  */
 class RunRecorder implements JobRunRecorder {
   private readonly recorded = new Set<number>();
   private finished = false;
+  /** The lines of the attempts that ended, as the run record keeps them. */
+  private ended: string[] = [];
+  /** The lines the running attempt logged so far. */
+  private current: string[] = [];
 
   constructor(
     readonly runId: string,
     readonly maxAttempts: number,
-    private readonly write: (outcome: JobAttemptOutcome) => Promise<void>,
+    private readonly write: (outcome: JobAttemptOutcome, logs: readonly string[]) => Promise<void>,
     private readonly writeProgress: (progress: JobRunProgress) => Promise<void>,
+    private readonly writeLogs: (logs: string[]) => void,
   ) {}
+
+  /** Every line the run's attempts logged, once the last one recorded how it ended. */
+  get logs(): readonly string[] {
+    return this.ended;
+  }
 
   async recordProgress(progress: JobRunProgress): Promise<void> {
     // A run that ended keeps what it last reported
     if (!this.finished) await this.writeProgress(progress);
   }
 
+  recordLog(line: string): void {
+    if (this.finished) return;
+    this.current.push(line);
+    this.writeLogs([...this.ended, ...this.current]);
+  }
+
   async recordAttempt(outcome: JobAttemptOutcome): Promise<void> {
     if (outcome.state !== 'retrying') this.finished = true;
-    await this.write(outcome);
+    // A completed attempt's answer carries its lines (a hook may have answered for it)
+    this.ended = [...this.ended, ...(outcome.state === 'completed' ? outcome.logs : this.current)];
+    this.current = [];
+    await this.write(outcome, this.ended);
     this.recorded.add(outcome.attempt);
   }
 

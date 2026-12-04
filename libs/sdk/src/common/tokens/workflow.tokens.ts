@@ -15,6 +15,7 @@ export const FrontMcpWorkflowTokens = {
   runner: tokenFactory.meta('workflowRunner'),
   timeout: tokenFactory.meta('workflowTimeout'),
   maxConcurrency: tokenFactory.meta('workflowMaxConcurrency'),
+  startStepsWhenReady: tokenFactory.meta('workflowStartStepsWhenReady'),
   tags: tokenFactory.meta('workflowTags'),
   labels: tokenFactory.meta('workflowLabels'),
   hideFromDiscovery: tokenFactory.meta('workflowHideFromDiscovery'),

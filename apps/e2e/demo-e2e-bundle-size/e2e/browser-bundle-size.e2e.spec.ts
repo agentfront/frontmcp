@@ -95,8 +95,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // shut the server down when preparing it fails
   // Then +10,500 and +10,502: the 1.15.2 fixes (error reporting, entry points, hooks, providers,
   // registries, agents, jobs, skills, channels, auth modes, observability, types and packaging), measured together
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_383_706 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_390_892 },
+  // Then +111 and +111: jobs.defaultWorkflowTimeoutMs sets the timeout of every workflow that sets none
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_383_817 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_391_003 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

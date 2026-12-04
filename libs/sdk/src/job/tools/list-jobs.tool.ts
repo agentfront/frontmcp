@@ -24,7 +24,6 @@ import { JobPermissionGuard } from '../job-permission.guard';
     ),
     count: z.number(),
   },
-  hideFromDiscovery: true,
 })
 export default class ListJobsTool extends ToolContext {
   async execute(input: { tags?: string[]; labels?: Record<string, string>; query?: string }) {

@@ -83,6 +83,12 @@ export abstract class JobEntry<
       attempt?: number;
       signal?: AbortSignal;
       onProgress?: JobCtorArgs<In>['onProgress'];
+      /** The id of the run the attempt belongs to (a workflow step's: its workflow run's), as `this.runId`. */
+      runId?: string;
+      /** The call `progress()` notifies before protocol 2026-07-28: an inline run's caller. */
+      progressTarget?: JobCtorArgs<In>['progressTarget'];
+      /** Keeps each line the job logs on its run as it is written. */
+      onLog?: JobCtorArgs<In>['onLog'];
     },
   ): JobContext<InSchema, OutSchema, In, Out>;
 
