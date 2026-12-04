@@ -188,7 +188,9 @@ export class TestTokenFactory {
   }
 
   /**
-   * Create an anonymous user token
+   * Create an anonymous user token: its `sub` is `anon:<timestamp>`, the namespace FrontMCP keeps for the
+   * callers it serves without a token. A transparent-mode server serves it as an anonymous caller only with
+   * `allowAnonymous: true`, and answers 401 otherwise.
    */
   async createAnonymousToken(expiresIn?: number): Promise<string> {
     return this.createTestToken({
