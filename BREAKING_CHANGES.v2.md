@@ -456,9 +456,32 @@ const result: ListToolsResult = { tools: [{ name: 'add', inputSchema: { type: 'o
 
 ## BC2-020: A request without a session id is answered 400
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-A JSON-RPC request other than `initialize` with no session id, on a server that needs one, is answered HTTP 400 instead of 200, as the MCP spec recommends: the 1.15.2 option `transport.sessions.missingSessionStatus: 400` becomes the default (#1704).
+A JSON-RPC request other than `initialize` with no session id, on a server that needs one, is answered HTTP 400 instead of 200, as the MCP spec says a server SHOULD (#1704). The body is the JSON-RPC error `-32600` `Session not initialized`, now with `data.code: SESSION_NOT_INITIALIZED` and `data.errorId` (and the same `data.transport` / `data.expected` as before). `transport.sessions.missingSessionStatus` defaults to `400`; `200` keeps the 1.x status, and the 1.x warning about the default is gone. To change: a client that sent requests before `initialize` and read a 200 reads a 400 with the same JSON-RPC error; a server whose clients need the 200 sets `missingSessionStatus: 200`.
+
+**Before:**
+
+```typescript
+// 1.x: POST / { "jsonrpc": "2.0", "id": 7, "method": "tools/list" } without Mcp-Session-Id
+// HTTP 200 (and a one-time warning naming transport.sessions.missingSessionStatus)
+{ "jsonrpc": "2.0", "id": 7,
+  "error": { "code": -32600, "message": "Session not initialized — send `initialize` first",
+             "data": { "transport": "streamable-http", "expected": "initialize" } } }
+```
+
+**After:**
+
+```typescript
+// 2.0: the same request
+// HTTP 400
+{ "jsonrpc": "2.0", "id": 7,
+  "error": { "code": -32600, "message": "Session not initialized — send `initialize` first",
+             "data": { "transport": "streamable-http", "expected": "initialize", "code": "SESSION_NOT_INITIALIZED",
+                       "errorId": "err_3c", "timestamp": "2026-12-04T10:00:00.000Z" } } }
+// To keep HTTP 200:
+@FrontMcp({ transport: { sessions: { missingSessionStatus: 200 } } })
+```
 
 **Automatic fix:** no
 
@@ -654,9 +677,37 @@ In 1.x a tool whose `authProviders` credential was missing (`ToolCredentialsRequ
 
 ## BC2-032: -32029 is removed, and a session not found answers -32600
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-Only standard codes, with `data.code` / `_meta.code` as the contract: a rate limit is an `isError` result in `tools/call` and `-32603` with `data.code: RATE_LIMIT_EXCEEDED` elsewhere; a session not found is `-32600` with `data.code: SESSION_NOT_FOUND`; an IP refusal is `-32003` (#1704).
+The MCP endpoint answers its refusals with standard JSON-RPC codes only, and `data.code` is the field to read (#1704). The global rate limit (`throttle.global`) answered `-32029` with no `data`; it is HTTP 429 with `Retry-After` and `-32603`, `data.code: RATE_LIMIT_EXCEEDED` and `data.retryAfterMs`. `-32029` falls in the range MCP 2026-07-28 reserves, and nothing in `-32020..-32099` is sent unless the spec defines it. A session the server does not hold (unknown, ended, expired, or another caller's, including a Durable Object's persistent session) answered `-32001` (which FrontMCP also uses for unauthorized), or `-32000` when it was never initialized; it is `-32600` with `data.code: SESSION_NOT_FOUND`, still HTTP 404 so MCP clients start a new session. An IP that `throttle.ipFilter` rejects answered `-32001`; it is `-32003` (forbidden) with `data.code: IP_REJECTED`. `-32001` and `-32003` stay for unauthorized and forbidden. Inside `tools/call`, a rate limit is still an `isError` result with `_meta.code: RATE_LIMIT_EXCEEDED` (BC2-029). To change: a client that matched `-32029` matches HTTP 429 or `data.code: RATE_LIMIT_EXCEEDED` and waits `Retry-After` (or `data.retryAfterMs`); a client that re-initialized on `-32001` re-initializes on HTTP 404 (as the MCP SDKs do) or `data.code: SESSION_NOT_FOUND`; a client that read `-32001` as an IP refusal reads `-32003` and `data.code: IP_REJECTED`.
+
+**Before:**
+
+```typescript
+// 1.x: throttle.global exceeded — HTTP 429, Retry-After: 30
+{ "jsonrpc": "2.0", "id": 4, "error": { "code": -32029, "message": "Rate limit exceeded. Retry after 30 seconds" } }
+// 1.x: a session the server does not hold — HTTP 404
+{ "jsonrpc": "2.0", "id": 5, "error": { "code": -32001, "message": "Session not found" } }
+// 1.x: an IP throttle.ipFilter rejects — HTTP 403
+{ "jsonrpc": "2.0", "id": 6, "error": { "code": -32001, "message": "Forbidden: client IP rejected by ipFilter" } }
+```
+
+**After:**
+
+```typescript
+// 2.0: throttle.global exceeded — HTTP 429, Retry-After: 30
+{ "jsonrpc": "2.0", "id": 4,
+  "error": { "code": -32603, "message": "Rate limit exceeded. Retry after 30 seconds",
+             "data": { "code": "RATE_LIMIT_EXCEEDED", "retryAfterMs": 30000, "errorId": "err_41", "timestamp": "..." } } }
+// 2.0: a session the server does not hold — HTTP 404
+{ "jsonrpc": "2.0", "id": 5,
+  "error": { "code": -32600, "message": "Session not found",
+             "data": { "code": "SESSION_NOT_FOUND", "errorId": "err_42", "timestamp": "..." } } }
+// 2.0: an IP throttle.ipFilter rejects — HTTP 403
+{ "jsonrpc": "2.0", "id": 6,
+  "error": { "code": -32003, "message": "Forbidden: client IP rejected by ipFilter",
+             "data": { "code": "IP_REJECTED", "errorId": "err_43", "timestamp": "..." } } }
+```
 
 **Automatic fix:** no
 
@@ -714,9 +765,43 @@ try {
 
 ## BC2-034: HTTP refusals on the MCP endpoint are JSON-RPC errors
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-Every refusal on the MCP endpoint is a JSON-RPC envelope with `data.code` (`id: null` when the request did not parse), with `WWW-Authenticate` on every 401; OAuth endpoints, health and custom routes keep their formats (#1704).
+Every refusal on the MCP endpoint (`<entryPath>`, `/sse`, `/message`, and the Worker and Durable Object handlers) is a JSON-RPC error envelope built by the error contract, `toMcpAnswer` (#1704): `{ jsonrpc: '2.0', id, error: { code, message, data: { code, errorId, timestamp, ... } } }`, at the refusal's HTTP status. `id` is the request's id when its body parsed, else `null`. An internal error is masked in production and logged once with the `errorId` the client sees. A 401 carries its `WWW-Authenticate` challenge, as the MCP auth spec requires (a bare-token static server with a custom header and no scheme still has none to send). In 1.x a `PublicMcpError` thrown out of the request answered `{ "error": message }`; any other error, a failed or aborted flow, a `DELETE` of another caller's or an ended session, and a session `GET` stream not found answered `text/plain` (`Internal Server Error`, `Session not found`); a 401 or 403 answered `{ "error": "Unauthorized" }` / `{ "error": "Forbidden" }`; a body that is not JSON (415), an unreachable session owner (503) and an unconfirmed `DELETE` (503) answered `-32000`; a session stuck in an initialized state and a request without a method answered `-32000` with a generated id; and `GET` / `DELETE` under 2026-07-28 answered `text/plain` 405. Now: 401 `-32001` `UNAUTHORIZED`; 403 `-32003` `INSUFFICIENT_SCOPE`; 415 `-32600` `UNSUPPORTED_MEDIA_TYPE`; 405 `-32600` `METHOD_NOT_ALLOWED` (with `Allow`); a request without a method `-32600` `INVALID_REQUEST`; a stuck session `-32600` `SESSION_REINITIALIZE_FAILED`; 503 `-32603` with `SESSION_OWNER_UNREACHABLE`, `GUARD_STORAGE_UNAVAILABLE` or `SESSION_END_UNCONFIRMED` and `data.retryAfterMs` next to `Retry-After`; any other error its class's code and status, `SERVER_ERROR` / 500 for one that is not FrontMCP's. OAuth endpoints keep RFC 6749 `{ error, error_description }`, health and custom `http.routes` keep their formats, and a deployment missing a secret still answers `server_misconfigured` (#546). `httpRespond.rpcError`, `httpRespond.sessionExpired`, `httpRespond.sessionNotFound` and `httpRespond.noValidSessionError` are removed: build a refusal with `mcpRefusal(error, { id })` and the new classes (`SessionNotFoundError`, `SessionNotInitializedError`, `UnsupportedMediaTypeError`, `HttpMethodNotAllowedError`, `IpRejectedError`, `InvalidMcpRequestError`). `@frontmcp/testing` now hands a test the JSON-RPC error of a refused request on 2025 sessions too (401 and 403 stay `HTTP 401` / `HTTP 403`). To change: a client that parsed `{ error }` or plain text on the MCP endpoint reads the JSON-RPC `error` and its `data.code`; a hook or plugin that called the removed `httpRespond` helpers uses `mcpRefusal`.
+
+**Before:**
+
+```typescript
+// 1.x: a hook throws new PublicMcpError('The desk is closed today', 'DESK_CLOSED', 409) — HTTP 409
+{ "error": "The desk is closed today" }
+// 1.x: any other error out of the request — HTTP 500, text/plain
+Internal Server Error
+// 1.x: DELETE / with another caller's Mcp-Session-Id — HTTP 404, text/plain
+Session not found
+// 1.x: a POST with Content-Type: text/plain — HTTP 415
+{ "jsonrpc": "2.0", "id": null, "error": { "code": -32000, "message": "Unsupported Media Type: Content-Type must be application/json" } }
+// 1.x: no token — HTTP 401, WWW-Authenticate: Bearer resource_metadata="..."
+{ "error": "Unauthorized" }
+```
+
+**After:**
+
+```typescript
+// 2.0: the hook's PublicMcpError — HTTP 409
+{ "jsonrpc": "2.0", "id": 11,
+  "error": { "code": -32603, "message": "The desk is closed today", "data": { "code": "DESK_CLOSED", "errorId": "err_51", "timestamp": "..." } } }
+// 2.0: any other error, in production — HTTP 500
+{ "jsonrpc": "2.0", "id": 11,
+  "error": { "code": -32603, "message": "Internal FrontMCP error. Please contact support with error ID: err_52",
+             "data": { "code": "SERVER_ERROR", "errorId": "err_52", "timestamp": "..." } } }
+// 2.0: the DELETE — HTTP 404
+{ "jsonrpc": "2.0", "id": null, "error": { "code": -32600, "message": "Session not found", "data": { "code": "SESSION_NOT_FOUND", ... } } }
+// 2.0: the text/plain POST — HTTP 415
+{ "jsonrpc": "2.0", "id": null,
+  "error": { "code": -32600, "message": "Unsupported Media Type: Content-Type must be application/json", "data": { "code": "UNSUPPORTED_MEDIA_TYPE", ... } } }
+// 2.0: no token — HTTP 401, the same WWW-Authenticate header
+{ "jsonrpc": "2.0", "id": 1, "error": { "code": -32001, "message": "Unauthorized", "data": { "code": "UNAUTHORIZED", ... } } }
+```
 
 **Automatic fix:** no
 

@@ -121,7 +121,7 @@ A tool's own `rateLimit` and `concurrency` are enforced without a `throttle` opt
 every HTTP-facing flow, before the rate-limit check and before authentication:
 
 - the MCP endpoint (`<entryPath>`, `/sse`, `/message`) -- rejected with HTTP 403 and JSON-RPC
-  error `-32001`;
+  error `-32003`, `data.code: 'IP_REJECTED'` (`-32001` up to 1.x);
 - `/oauth/*`, `/.well-known/*`, `llm.txt` / `llm_full.txt`, the skills HTTP API, custom
   `http.routes` (before `auth: true` verification), `/metrics` (before its bearer token is
   checked) and the files of the `http.userContent` listener -- rejected with HTTP 403 and
@@ -327,7 +327,7 @@ done
 
 ### Runtime
 
-- [ ] Sending requests beyond the rate limit returns HTTP 429
+- [ ] Sending requests beyond the rate limit returns HTTP 429 with `Retry-After`, and on the MCP endpoint JSON-RPC `-32603` with `data.code: 'RATE_LIMIT_EXCEEDED'` and `data.retryAfterMs` (`-32029` up to 1.x)
 - [ ] Blocked IPs receive HTTP 403
 - [ ] Tool executions that exceed `executeMs` return an `EXECUTION_TIMEOUT` error and abort `this.signal` and the tool's pending `this.fetch()` requests; the tool passes `this.signal` to other cancellable work so it stops too
 
