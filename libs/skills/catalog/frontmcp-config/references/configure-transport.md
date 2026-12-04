@@ -198,9 +198,39 @@ transport: {
   session is still released when its `auth.sessionTtl` ends.
 
 A JSON-RPC request other than `initialize` that carries no `Mcp-Session-Id`, on a server that needs one, is
-answered with the JSON-RPC error `-32600` (`Session not initialized`) and HTTP `200`. The MCP spec says a server
-SHOULD answer `400`: set `transport: { sessions: { missingSessionStatus: 400 } }` to do so. The body is the same
-either way. **Since 1.15.2**; the first `200` logs a warning, and 2.0 makes `400` the default.
+answered HTTP `400` with the JSON-RPC error `-32600` (`Session not initialized`, `data.code:
+SESSION_NOT_INITIALIZED`), as the MCP spec says a server SHOULD. `transport: { sessions: { missingSessionStatus:
+200 } }` keeps the 1.x status; the body is the same either way. **Since 2.0**; 1.x answered `200` by default.
+
+A request naming a session the server does not hold (unknown, ended by a `DELETE`, expired, or another caller's) is
+answered HTTP `404` with `-32600` and `data.code: SESSION_NOT_FOUND`, so the client starts a new session.
+
+### Refusals on the MCP endpoint
+
+Every refusal on the MCP endpoint (`<entryPath>`, `/sse`, `/message`) is a JSON-RPC error envelope, `{ "jsonrpc":
+"2.0", "id": <the request's id, or null when its body did not parse>, "error": { "code", "message", "data": {
+"code", "errorId", "timestamp", ... } } }`, built by the same error contract as every other answer: an internal error
+is masked in production and logged once with its `errorId`. `data.code` is the field to read. OAuth endpoints keep
+RFC 6749 `{ error, error_description }`, and health and custom `http.routes` keep their own formats.
+
+| Refusal                                                      | HTTP                         | `error.code` | `data.code`                            |
+| ------------------------------------------------------------ | ---------------------------- | ------------ | -------------------------------------- |
+| No token, or a token the server does not accept              | 401 + `WWW-Authenticate`     | `-32001`     | `UNAUTHORIZED`                         |
+| A token without the scopes the server requires               | 403 + `WWW-Authenticate`     | `-32003`     | `INSUFFICIENT_SCOPE`                   |
+| `throttle.ipFilter` rejects the caller                       | 403                          | `-32003`     | `IP_REJECTED`                          |
+| A `POST` whose `Content-Type` is not `application/json`      | 415                          | `-32600`     | `UNSUPPORTED_MEDIA_TYPE`               |
+| `throttle.global` exceeded                                   | 429 + `Retry-After`          | `-32603`     | `RATE_LIMIT_EXCEEDED` (`retryAfterMs`) |
+| No session id on a request other than `initialize`           | 400 (`missingSessionStatus`) | `-32600`     | `SESSION_NOT_INITIALIZED`              |
+| A session the server does not hold (`POST`, `GET`, `DELETE`) | 404                          | `-32600`     | `SESSION_NOT_FOUND`                    |
+| `GET` / `DELETE` under protocol 2026-07-28                   | 405 + `Allow: POST`          | `-32600`     | `METHOD_NOT_ALLOWED`                   |
+| Session owner unreachable (distributed)                      | 503 + `Retry-After`          | `-32603`     | `SESSION_OWNER_UNREACHABLE`            |
+| Rate-limit store unreachable                                 | 503 + `Retry-After`          | `-32603`     | `GUARD_STORAGE_UNAVAILABLE`            |
+| `DELETE` not confirmed by every instance                     | 503 + `Retry-After`          | `-32603`     | `SESSION_END_UNCONFIRMED`              |
+| Any other error out of the request                           | its status, else 500         | its class's  | its class's (`SERVER_ERROR`)           |
+
+Up to 1.x the global rate limit answered `-32029`, an IP refusal and an unknown session `-32001`, and a `DELETE` of
+an ended or foreign session, a `PublicMcpError` thrown out of the request and any other error answered `text/plain`
+or `{ "error": message }` (see BC2-020, BC2-032 and BC2-034).
 
 ## Target-Specific Recommendations
 

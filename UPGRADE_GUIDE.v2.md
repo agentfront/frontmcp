@@ -29,7 +29,7 @@
 
 | Option                                                                                                      | Entry                                                                                                                                                                                                                      |
 | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `transport.sessions.missingSessionStatus: 400`                                                              | [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400 (planned)                                                                         |
+| `transport.sessions.missingSessionStatus: 400`                                                              | [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400                                                                                   |
 | `health.keepLegacyRoute: true`                                                                              | [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health (planned)                                                                                          |
 | `transport.http.preferEnvPort` (frontmcp.config), `applyPort` and `envPrecedence: 'process'` (ConfigPlugin) | [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)                                                        |
 | `auth.foreignTokens`: `'reject'` becomes `'auto'`                                                           | [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted (planned) |
@@ -59,13 +59,13 @@ What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 
 Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client that reads error codes, `data.code` / `_meta.code`, tool names or `_meta` keys, FrontMCP's own included.
 
-- [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400 (planned)
+- [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400
 - [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted (planned)
 - [BC2-029](BREAKING_CHANGES.v2.md#bc2-029-one-error-contract-the-error-class-decides-the-answer): One error contract: the error class decides the answer
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
-- [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600 (planned)
-- [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors (planned)
+- [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600
+- [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors
 - [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes (planned)
 - [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code` (planned)
 - [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
@@ -110,6 +110,16 @@ LLM adapters).
 | A tool's uncaught `this.callTool()` failure                                                                              | the called tool's error as the caller's own (`INVALID_INPUT`, ...)                                               | `CALLED_TOOL_FAILED` naming the tool and why (masked if internal), `innerCode`, `innerTool`                                                                          | BC2-033 |
 | A `catch` around `this.callTool()`                                                                                       | `FlowControl` (`originalError`) after `this.fail()`, else the error                                              | `CalledToolError` (`cause`, `innerCode`, `innerTool`); client signals pass unwrapped                                                                                 | BC2-033 |
 | A CodeCall script's call needing credentials or client input                                                             | a `tool_error` the script could catch                                                                            | the signal, answered to the client; the run stops there                                                                                                              | BC2-033 |
+| A request without a session id (not `initialize`)                                                                        | HTTP 200, `-32600`, no `data.code`                                                                               | HTTP 400, `-32600`, `SESSION_NOT_INITIALIZED` (`missingSessionStatus: 200` keeps 200)                                                                                | BC2-020 |
+| `throttle.global` exceeded                                                                                               | HTTP 429, `-32029`, no `data`                                                                                    | HTTP 429 + `Retry-After`, `-32603`, `RATE_LIMIT_EXCEEDED`, `data.retryAfterMs`                                                                                       | BC2-032 |
+| A session the server does not hold                                                                                       | HTTP 404, `-32001` (or `-32000`)                                                                                 | HTTP 404, `-32600`, `SESSION_NOT_FOUND`                                                                                                                              | BC2-032 |
+| An IP `throttle.ipFilter` rejects (MCP endpoint)                                                                         | HTTP 403, `-32001`                                                                                               | HTTP 403, `-32003`, `IP_REJECTED`                                                                                                                                    | BC2-032 |
+| A `DELETE` of an ended or another caller's session                                                                       | HTTP 404, `text/plain` `Session not found`                                                                       | HTTP 404, JSON-RPC `-32600`, `SESSION_NOT_FOUND`                                                                                                                     | BC2-034 |
+| A `PublicMcpError` thrown out of the MCP request                                                                         | its status, `{ "error": message }`                                                                               | its status, JSON-RPC error with the class's code and `data.code`                                                                                                     | BC2-034 |
+| Any other error out of the MCP request                                                                                   | HTTP 500, `text/plain` `Internal Server Error`                                                                   | HTTP 500, `-32603`, `SERVER_ERROR`, masked in production                                                                                                             | BC2-034 |
+| 401 / 403 on the MCP endpoint                                                                                            | `{ "error": "Unauthorized" }` / `{ "error": "Forbidden" }`                                                       | `-32001` `UNAUTHORIZED` / `-32003` `INSUFFICIENT_SCOPE`, same `WWW-Authenticate`                                                                                     | BC2-034 |
+| 415, 503 (owner unreachable, unconfirmed `DELETE`) on the MCP endpoint                                                   | `-32000`, `data.code` only on the unconfirmed `DELETE`                                                           | 415 `-32600` `UNSUPPORTED_MEDIA_TYPE`; 503 `-32603` with `data.code` and `data.retryAfterMs`                                                                         | BC2-034 |
+| `GET` / `DELETE` under 2026-07-28                                                                                        | HTTP 405, `text/plain`                                                                                           | HTTP 405 + `Allow: POST`, `-32600`, `METHOD_NOT_ALLOWED`                                                                                                             | BC2-034 |
 
 To verify: run your client's tests against a 2.0 server, and in production check that each error your server means
 for the model is a `this.fail('message')`, a `ToolError` or a public FrontMCP error: a plain `Error` reads as
@@ -124,9 +134,9 @@ The built-in host, Express through `@frontmcp/host-express`, and `fetch` routes.
 - [BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8): Form bodies and Express 4 query strings are flat fields, and JSON must be UTF-8
 - [BC2-005](BREAKING_CHANGES.v2.md#bc2-005-web-standard-routes-are-the-default-style-of-httproutes): Web-standard routes are the default style of http.routes
 - [BC2-006](BREAKING_CHANGES.v2.md#bc2-006-the-landing-page-is-on-by-default): The landing page is on by default
-- [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400 (planned)
+- [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400
 - [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health (planned)
-- [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors (planned)
+- [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -194,7 +204,7 @@ Public, remote and local modes.
 
 - [BC2-016](BREAKING_CHANGES.v2.md#bc2-016-a-throttlestorage-with-keys-it-does-not-read-stops-startup): A throttle.storage with keys it does not read stops startup
 - [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default (planned)
-- [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600 (planned)
+- [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -205,9 +215,9 @@ One code and shape per error class, on every path.
 - [BC2-029](BREAKING_CHANGES.v2.md#bc2-029-one-error-contract-the-error-class-decides-the-answer): One error contract: the error class decides the answer
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
-- [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600 (planned)
+- [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600
 - [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError
-- [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors (planned)
+- [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors
 - [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes (planned)
 - [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code` (planned)
 - [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
