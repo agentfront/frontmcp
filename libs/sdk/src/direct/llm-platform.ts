@@ -63,6 +63,7 @@ export interface OpenAITool {
     name: string;
     description?: string;
     parameters: Record<string, unknown>;
+    /** `true` when every argument (and every property of an object argument) is required, as strict mode needs. */
     strict: boolean;
   };
 }
@@ -183,6 +184,38 @@ function sanitizeSchemaForOpenAI(schema: Record<string, unknown>): Record<string
   return result;
 }
 
+/** The schemas nested in `schema`: its properties, items, variants and definitions. */
+function nestedSchemas(schema: Record<string, unknown>): unknown[] {
+  const nested: unknown[] = [];
+  for (const keyword of ['properties', '$defs', 'definitions'] as const) {
+    const map = schema[keyword];
+    if (map && typeof map === 'object') nested.push(...Object.values(map));
+  }
+  const items = schema['items'];
+  nested.push(...(Array.isArray(items) ? items : [items]));
+  for (const keyword of ['allOf', 'oneOf', 'anyOf'] as const) {
+    const variants = schema[keyword];
+    if (Array.isArray(variants)) nested.push(...variants);
+  }
+  return nested;
+}
+
+/**
+ * Whether OpenAI's strict mode takes `schema` as it is: strict mode needs every property of every object in its
+ * `required`. A tool with an optional argument is sent with `strict: false`, so the model may leave the argument out:
+ * OpenAI refuses a strict schema with an optional property.
+ */
+function fitsOpenAIStrictMode(schema: unknown): boolean {
+  if (!schema || typeof schema !== 'object') return true;
+  const node = schema as Record<string, unknown>;
+  const properties = node['properties'];
+  if (properties && typeof properties === 'object') {
+    const required = Array.isArray(node['required']) ? (node['required'] as unknown[]) : [];
+    if (Object.keys(properties).some((key) => !required.includes(key))) return false;
+  }
+  return nestedSchemas(node).every(fitsOpenAIStrictMode);
+}
+
 /**
  * Format MCP tools for the specified LLM platform.
  *
@@ -200,7 +233,7 @@ export function formatToolsForPlatform(tools: McpTool[], platform: LLMPlatform):
             name: tool.name,
             description: tool.description,
             parameters: sanitizeSchemaForOpenAI(tool.inputSchema as Record<string, unknown>),
-            strict: true,
+            strict: fitsOpenAIStrictMode(tool.inputSchema),
           },
         }),
       );

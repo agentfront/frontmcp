@@ -179,7 +179,8 @@ const client = await connectOpenAI(MyServerConfig, {
 });
 
 const tools = await client.listTools();
-// Returns OpenAI format: [{ type: 'function', function: { name, description, parameters, strict: true } }]
+// Returns OpenAI format: [{ type: 'function', function: { name, description, parameters, strict } }]
+// strict is true when every argument is required, as OpenAI's strict mode needs; false with an optional argument
 
 const result = await client.callTool('my-tool', { arg: 'value' });
 await client.close();

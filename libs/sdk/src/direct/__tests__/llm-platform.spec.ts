@@ -122,7 +122,7 @@ describe('llm-platform', () => {
           function: {
             name: 'get_weather',
             description: 'Get current weather',
-            strict: true,
+            strict: false,
             parameters: {
               type: 'object',
               properties: {
@@ -134,6 +134,35 @@ describe('llm-platform', () => {
             },
           },
         });
+      });
+
+      it('marks a tool strict only when strict mode takes its schema: every property required', () => {
+        const formatted = formatToolsForPlatform(createMockTools(), 'openai') as OpenAITool[];
+        const strictOf = (inputSchema: McpTool['inputSchema']) =>
+          (formatToolsForPlatform([{ name: 't', inputSchema }], 'openai') as OpenAITool[])[0].function.strict;
+
+        // `units` is optional: OpenAI refuses a strict schema with a property left out of `required`
+        expect(formatted.map((tool) => tool.function.strict)).toEqual([false, true]);
+        expect(strictOf({ type: 'object', properties: {} })).toBe(true);
+        expect(
+          strictOf({
+            type: 'object',
+            properties: { filter: { type: 'object', properties: { tag: { type: 'string' } } } },
+            required: ['filter'],
+          }),
+        ).toBe(false);
+        expect(
+          strictOf({
+            type: 'object',
+            properties: {
+              tags: {
+                type: 'array',
+                items: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+              },
+            },
+            required: ['tags'],
+          }),
+        ).toBe(true);
       });
 
       it('should add additionalProperties: false for OpenAI strict mode', () => {
