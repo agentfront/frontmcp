@@ -15,5 +15,7 @@ describe('ReDoS helpers', () => {
     expect(isPatternSafe('(a+)+')).toBe(false);
     expect(isPatternSafe('[a-z]+')).toBe(true);
     expect(analyzePattern('(a+)+').safe).toBe(false);
+    expect(isPatternSafe('^Bearer\\s+(.+)$')).toBe(false);
+    expect(isPatternSafe('^[A-Z]+[a-z]+$', 'polynomial', '')).toBe(true);
   });
 });
