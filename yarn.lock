@@ -1920,6 +1920,18 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@enclave-vm/ast@npm:^2.21.2":
+  version: 2.21.2
+  resolution: "@enclave-vm/ast@npm:2.21.2"
+  dependencies:
+    "@types/estree": "npm:1.0.8"
+    acorn: "npm:8.15.0"
+    acorn-walk: "npm:8.3.4"
+    astring: "npm:1.9.0"
+  checksum: 10c0/4efd111160f0c70d97ab3d2406defbb9ec8b3571a3c5a9123a04e8a4c723a4c345fced8b0910508fe8c0b3890cfbe18d211eced423609cf071b903a27fcd307e
+  languageName: node
+  linkType: hard
+
 "@enclave-vm/browser@npm:^2.21.1":
   version: 2.21.1
   resolution: "@enclave-vm/browser@npm:2.21.1"
@@ -3210,7 +3222,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/utils@workspace:libs/utils"
   dependencies:
-    "@enclave-vm/ast": "npm:^2.21.1"
+    "@enclave-vm/ast": "npm:^2.21.2"
     "@noble/ciphers": "npm:^2.1.1"
     "@noble/hashes": "npm:^2.0.1"
     "@types/node": "npm:^24.0.0"
