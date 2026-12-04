@@ -24,7 +24,12 @@ export interface FeatureFlagVariant {
  */
 export type FeatureFlagRef = string | { key: string; defaultValue?: boolean };
 
-/** Cache strategy for feature flag evaluations. */
+/**
+ * Cache strategy for `this.featureFlags.isEnabled()` answers, each kept for `cacheTtlMs`:
+ * - `'session'`: shared by the requests of a session; for a caller without a verified session, the request.
+ * - `'request'`: kept for the request.
+ * - `'none'`: the adapter is asked every time.
+ */
 export type FeatureFlagCacheStrategy = 'session' | 'request' | 'none';
 
 /** Resolver function for extracting user ID from context. */
