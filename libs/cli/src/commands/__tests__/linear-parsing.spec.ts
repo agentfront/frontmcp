@@ -20,19 +20,29 @@ import { withPlaceholders } from '../registry/validate';
 import { safeSkillSlug } from '../skills/exporters/sanitize';
 import { extractFrontmatterDescription } from '../skills/install';
 
-/** Deterministic strings over `alphabet`, so a failure names a reproducible input. */
-function* samples(alphabet: string[], count = 4000, maxLength = 12): Generator<string> {
-  let seed = 0x2f6b1d;
-  const next = () => {
-    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-    return seed;
+/** A 32-bit xorshift generator: integer-only, so every bit of its state stays exact. */
+function xorshift32(seed: number): () => number {
+  let state = seed | 0 || 1;
+  return () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return state >>> 0;
   };
+}
+
+/** Deterministic strings over `alphabet`, so a failure names a reproducible input. Every token appears. */
+function samples(alphabet: string[], count = 4000, maxLength = 12): string[] {
+  const next = xorshift32(0x2f6b1d);
+  const out: string[] = [];
   for (let i = 0; i < count; i++) {
     let text = '';
-    const length = next() % (maxLength + 1);
-    for (let j = 0; j < length; j++) text += alphabet[next() % alphabet.length];
-    yield text;
+    for (let j = next() % (maxLength + 1); j > 0; j--) text += alphabet[next() % alphabet.length];
+    out.push(text);
   }
+  const missing = alphabet.filter((token) => !out.some((text) => text.includes(token)));
+  if (missing.length > 0) throw new Error(`the samples leave out ${JSON.stringify(missing)}`);
+  return out;
 }
 
 /** The parts of a match that callers read. */
@@ -47,7 +57,7 @@ function timed(run: () => unknown): number {
   return performance.now() - started;
 }
 
-const SPACES = [' ', '\t', ' ', '\r', ' ', '\n'];
+const SPACES = [' ', '\t', '\u00a0', '\r', '\u2028', '\n'];
 const LONG = 100_000;
 
 describe('wrangler.toml assignments', () => {
@@ -90,7 +100,7 @@ describe('withoutComment', () => {
       '#',
       'a #\rb',
       'a\r# b',
-      ...samples(['#', 'a', ' ', '\r', ' ']),
+      ...samples(['#', 'a', ' ', '\r', '\u2028']),
     ]) {
       expect([text, withoutComment(text)]).toEqual([text, text.replace(/#.*$/, '')]);
     }
@@ -186,9 +196,9 @@ describe('extractFrontmatterDescription', () => {
       'description:\n  next line',
       'description:\nname: x',
       'description: \t\r',
-      'description: x',
+      'description:\u2028x',
     ];
-    const generated = [...samples(['description:', 'x', ' ', '\t', '\n', '\r', ' ', '"'], 4000, 6)];
+    const generated = [...samples(['description:', 'x', ' ', '\t', '\n', '\r', '\u2028', '"'], 4000, 6)];
     for (const body of [...bodies, ...generated]) {
       const content = `---\n${body}\n---\n# Skill\n`;
       expect([body, extractFrontmatterDescription(content)]).toEqual([body, previousExtract(content)]);

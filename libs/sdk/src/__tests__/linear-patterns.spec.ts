@@ -7,16 +7,28 @@ import { looksLikeEsmSource } from '../esm-loader/esm-module-loader';
 import { dashedWordsOf } from '../scope/flows/request-log.redaction';
 import { decodeHeaderValue, encodeHeaderValue } from '../transport/mcp-20260728/header-codec';
 
-/** Deterministic strings over `alphabet`, so a failure names a reproducible input. */
+/** A 32-bit xorshift generator: integer-only, so every bit of its state stays exact. */
+function xorshift32(seed: number): () => number {
+  let state = seed | 0 || 1;
+  return () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return state >>> 0;
+  };
+}
+
+/** Deterministic strings over `alphabet`, so a failure names a reproducible input. Every token appears. */
 function samples(alphabet: string[], count = 4000, maxLength = 12): string[] {
-  let seed = 0x3c6ef3;
-  const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff);
+  const next = xorshift32(0x3c6ef3);
   const out: string[] = [];
   for (let i = 0; i < count; i++) {
     let text = '';
     for (let j = next() % (maxLength + 1); j > 0; j--) text += alphabet[next() % alphabet.length];
     out.push(text);
   }
+  const missing = alphabet.filter((token) => !out.some((text) => text.includes(token)));
+  if (missing.length > 0) throw new Error(`the samples leave out ${JSON.stringify(missing)}`);
   return out;
 }
 
@@ -41,7 +53,7 @@ describe('looksLikeEsmSource', () => {
       'exports.x = 1',
       'x\n \texport const a = 1',
     ];
-    for (const source of [...sources, ...samples(['export', 'import', ' ', '\t', '\n', '\r', ' ', 'x'])]) {
+    for (const source of [...sources, ...samples(['export', 'import', ' ', '\t', '\n', '\r', '\u2028', 'x'])]) {
       expect([source, looksLikeEsmSource(source)]).toEqual([source, previous.test(source)]);
     }
   });

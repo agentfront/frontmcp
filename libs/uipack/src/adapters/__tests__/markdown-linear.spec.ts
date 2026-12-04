@@ -5,6 +5,17 @@
 
 import { HEADING, LIST_ITEM, markdownToHtml, TASK_ITEM } from '../markdown';
 
+/** A 32-bit xorshift generator: integer-only, so every bit of its state stays exact. */
+function xorshift32(seed: number): () => number {
+  let state = seed | 0 || 1;
+  return () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return state >>> 0;
+  };
+}
+
 /** The parts of a match the renderer reads. */
 function groupsOf(match: RegExpExecArray | null): string[] | null {
   return match ? [...match] : null;
@@ -32,8 +43,8 @@ const LINES = [
   '# heading\r',
   '- item\r',
   '# \r',
-  '-  item',
-  '# a b',
+  '- \u00a0item',
+  '# a\u2028b',
 ];
 
 describe('markdown block patterns', () => {
@@ -44,16 +55,15 @@ describe('markdown block patterns', () => {
   };
 
   it('match the same lines, with the same parts, as before', () => {
-    let seed = 7;
-    const alphabet = ['#', '-', '1.', '[x]', ' ', '\t', '\r', ' ', 'a'];
+    const next = xorshift32(7);
+    const alphabet = ['#', '-', '1.', '[x]', ' ', '\t', '\r', '\u00a0', 'a'];
     const generated: string[] = [];
     for (let i = 0; i < 4000; i++) {
       let line = '';
-      for (let j = (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % 10; j > 0; j--) {
-        line += alphabet[(seed = (seed * 1103515245 + 12345) & 0x7fffffff) % alphabet.length];
-      }
+      for (let j = next() % 10; j > 0; j--) line += alphabet[next() % alphabet.length];
       generated.push(line);
     }
+    expect(alphabet.filter((token) => !generated.some((line) => line.includes(token)))).toEqual([]);
     for (const line of [...LINES, ...generated]) {
       expect([line, groupsOf(HEADING.exec(line))]).toEqual([line, groupsOf(previous.heading.exec(line))]);
       expect([line, groupsOf(LIST_ITEM.exec(line))]).toEqual([line, groupsOf(previous.item.exec(line))]);

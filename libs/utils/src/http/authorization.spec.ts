@@ -48,7 +48,7 @@ describe('parseBearerToken', () => {
   it('gives undefined for a token that spans lines', () => {
     expect(parseBearerToken('Bearer abc\ndef')).toBeUndefined();
     expect(parseBearerToken('Bearer abc\rdef')).toBeUndefined();
-    expect(parseBearerToken('Bearer abc def')).toBeUndefined();
+    expect(parseBearerToken('Bearer abc\u2028def')).toBeUndefined();
   });
 
   it('gives the same token as the previous regular expression for every valid header', () => {
