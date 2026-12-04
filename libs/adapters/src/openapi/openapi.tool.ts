@@ -1,9 +1,10 @@
 import { type McpOpenAPITool } from 'mcp-from-openapi';
 
 import { z, type JSONSchema } from '@frontmcp/lazy-zod';
-import { InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
+import { answerDataOf, InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
 import { isPatternSafe, isRedirectResponse } from '@frontmcp/utils';
 
+import { OpenApiRedirectNotFollowedError, OpenApiUpstreamError } from './openapi.errors';
 import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './openapi.frontmcp-schema';
 import { assertRequestHasCredential, resolveToolSecurity } from './openapi.security';
 import type {
@@ -270,7 +271,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
             },
           ],
           isError: true,
-          _meta: { status: response.status, errorCode: 'OPENAPI_REDIRECT_NOT_FOLLOWED' },
+          _meta: answerDataOf(new OpenApiRedirectNotFollowedError(openapiTool.name, response.status), false),
         };
       }
 
@@ -308,9 +309,9 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
         }
       }
 
-      // 12. Convert non-ok responses to MCP error format
+      // 12. Convert non-ok responses to MCP error format: the status, error and body as text, and
+      // `_meta: { code: 'OPENAPI_UPSTREAM_ERROR', status, errorId, timestamp }`
       if (!apiResponse.ok) {
-        // Return MCP error format with status in _meta
         return {
           content: [
             {
@@ -323,10 +324,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
             },
           ],
           isError: true,
-          _meta: {
-            status: apiResponse.status,
-            errorCode: 'OPENAPI_ERROR',
-          },
+          _meta: answerDataOf(new OpenApiUpstreamError(openapiTool.name, apiResponse.status), false),
         };
       }
 
@@ -435,7 +433,7 @@ async function injectTransformedValues(
 ): Promise<Record<string, unknown>> {
   // Validate input is a plain object to prevent prototype pollution
   if (!isPlainObject(input)) {
-    throw new Error(`Invalid input type: expected object, got ${input === null ? 'null' : typeof input}`);
+    throw new InvalidInputError(`Invalid input type: expected object, got ${input === null ? 'null' : typeof input}`);
   }
 
   if (transforms.length === 0) return input;
