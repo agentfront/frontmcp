@@ -850,7 +850,13 @@ export type {
 } from './direct';
 
 // LLM platform utilities (for advanced use)
-export { detectPlatform, formatToolsForPlatform, formatResultForPlatform, PLATFORM_CLIENT_INFO } from './direct';
+export {
+  detectPlatform,
+  formatToolsForPlatform,
+  formatResultForPlatform,
+  providerToolNamesFor,
+  PLATFORM_CLIENT_INFO,
+} from './direct';
 export type {
   OpenAITool,
   ClaudeTool,

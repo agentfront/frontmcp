@@ -5,6 +5,7 @@
  */
 
 import type { CallToolResult, ImageContent, Tool as McpTool, TextContent } from '@frontmcp/protocol';
+import { mapProviderToolNames, type ProviderToolNames } from '@frontmcp/utils';
 
 import type { ClientInfo, LLMPlatform } from './client.types';
 
@@ -219,11 +220,21 @@ function fitsOpenAIStrictMode(schema: unknown): boolean {
 /**
  * Format MCP tools for the specified LLM platform.
  *
+ * OpenAI, Claude, LangChain and Vercel AI get tool names their providers accept (`^[a-zA-Z0-9_-]{1,64}$`):
+ * `status-tools.get_status` is listed as `status-tools_get_status`, and a name that is still too long or taken ends in
+ * a short hash. Map a name the model calls back with `names.toMcp()` (the Direct client does it in `callTool()`).
+ *
  * @param tools - MCP tools from listTools()
  * @param platform - Target LLM platform
+ * @param names - The name map to use; by default one built from `tools`
  * @returns Tools formatted for the platform
  */
-export function formatToolsForPlatform(tools: McpTool[], platform: LLMPlatform): FormattedTools {
+export function formatToolsForPlatform(
+  tools: McpTool[],
+  platform: LLMPlatform,
+  names: ProviderToolNames = providerToolNamesFor(tools, platform),
+): FormattedTools {
+  if (platform !== 'raw') tools = tools.map((tool) => ({ ...tool, name: names.toProvider(tool.name) }));
   switch (platform) {
     case 'openai':
       return tools.map(
@@ -272,6 +283,15 @@ export function formatToolsForPlatform(tools: McpTool[], platform: LLMPlatform):
     default:
       return tools;
   }
+}
+
+/**
+ * The two-way map between the MCP names of `tools` and the names `platform` gets: the names themselves for `raw`,
+ * names the provider's function-name rule accepts for the others.
+ */
+export function providerToolNamesFor(tools: Pick<McpTool, 'name'>[], platform: LLMPlatform): ProviderToolNames {
+  if (platform === 'raw') return { toProvider: (name) => name, toMcp: (name) => name };
+  return mapProviderToolNames(tools.map((tool) => tool.name));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

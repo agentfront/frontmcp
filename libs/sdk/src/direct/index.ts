@@ -70,7 +70,13 @@ export { connect, connectOpenAI, connectClaude, connectLangChain, connectVercelA
 // Implementation (for advanced use)
 // ─────────────────────────────────────────────────────────────────────────────
 
-export { detectPlatform, formatToolsForPlatform, formatResultForPlatform, PLATFORM_CLIENT_INFO } from './llm-platform';
+export {
+  detectPlatform,
+  formatToolsForPlatform,
+  formatResultForPlatform,
+  providerToolNamesFor,
+  PLATFORM_CLIENT_INFO,
+} from './llm-platform';
 export type {
   OpenAITool,
   ClaudeTool,
