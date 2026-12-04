@@ -19,6 +19,7 @@ import {
   ToolContext,
   type ChannelNotification,
 } from '../../common';
+import { FrontMcpContextStorage } from '../../context';
 import { type DirectMcpServer } from '../../direct/direct.types';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import type { Scope } from '../../scope/scope.instance';
@@ -44,6 +45,50 @@ class AlertsChannel extends ChannelContext {
   }
 }
 
+@Tool({ name: 'which_session', inputSchema: {} })
+class WhichSessionTool extends ToolContext {
+  async execute() {
+    return { sessionId: this.context.sessionId };
+  }
+}
+
+/** What `onEvent()` saw of its request context. */
+let seen: Record<string, unknown> = {};
+
+@Channel({ name: 'audit', source: { type: 'app-event', event: 'audit' } })
+class AuditChannel extends ChannelContext {
+  async onEvent(): Promise<ChannelNotification> {
+    const first = await this.callTool('which_session', {});
+    const second = await this.callTool('which_session', {});
+    await this.fetch('http://127.0.0.1:9/trace');
+    seen = {
+      requestId: this.context.requestId,
+      sessionId: this.context.sessionId,
+      traceparent: this.context.traceContext.raw,
+      anonymous: this.auth.isAnonymous,
+      authSession: this.auth.sessionId,
+      toolSessions: [first.structuredContent, second.structuredContent],
+    };
+    return { content: 'audited' };
+  }
+}
+
+/** The auth session `onEvent()` of the service channel saw, for each event. */
+const serviceSessions: Array<{ sessionId: string; anonymous: boolean }> = [];
+
+@Channel({ name: 'pager', source: { type: 'service', service: 'pager' } })
+class PagerChannel extends ChannelContext {
+  override async onConnect(): Promise<void> {
+    // Read before any event: the connection's own context has no request context
+    void this.auth;
+  }
+
+  async onEvent(): Promise<ChannelNotification> {
+    serviceSessions.push({ sessionId: this.auth.sessionId, anonymous: this.auth.isAnonymous });
+    return { content: 'paged' };
+  }
+}
+
 @Channel({
   name: 'browser_only',
   source: { type: 'app-event', event: 'browser' },
@@ -55,7 +100,13 @@ class BrowserOnlyChannel extends ChannelContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', providers: [Formatter], channels: [AlertsChannel, BrowserOnlyChannel] })
+@App({
+  id: 'desk',
+  name: 'Desk',
+  providers: [Formatter],
+  tools: [WhichSessionTool],
+  channels: [AlertsChannel, AuditChannel, PagerChannel, BrowserOnlyChannel],
+})
 class DeskApp {}
 
 const config = {
@@ -97,7 +148,79 @@ describe('channels at run time', () => {
       .channels?.getChannels()
       .map((channel) => channel.name);
 
-    expect(names).toEqual(['alerts']);
+    expect(names).toEqual(['alerts', 'audit', 'pager']);
+  });
+
+  describe('the request context of onEvent()', () => {
+    const originalFetch = globalThis.fetch;
+    let fetched: Headers | undefined;
+
+    beforeEach(() => {
+      seen = {};
+      fetched = undefined;
+      globalThis.fetch = jest.fn(async (_input: unknown, init?: RequestInit) => {
+        fetched = new Headers(init?.headers);
+        return new Response('ok');
+      }) as unknown as typeof fetch;
+    });
+
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    it('gives an event raised outside a request an anonymous context of its own, shared by its tool calls', async () => {
+      const audit = scopeOf(server).channels?.findByName('audit');
+
+      expect(await audit?.handleEvent({})).toEqual({ content: 'audited' });
+
+      expect(seen['sessionId']).toMatch(/^anon:/);
+      expect(seen['anonymous']).toBe(true);
+      expect(seen['toolSessions']).toEqual([{ sessionId: seen['sessionId'] }, { sessionId: seen['sessionId'] }]);
+      expect(fetched?.get('traceparent')).toBe(seen['traceparent']);
+    });
+
+    it('gives each event a context of its own', async () => {
+      const audit = scopeOf(server).channels?.findByName('audit');
+
+      await audit?.handleEvent({});
+      const first = seen;
+      await audit?.handleEvent({});
+
+      expect(seen['requestId']).not.toBe(first['requestId']);
+      expect(seen['sessionId']).not.toBe(first['sessionId']);
+    });
+
+    it('keeps the session, auth and trace of the request an event is raised in', async () => {
+      const scope = scopeOf(server);
+      const storage = scope.providers.get(FrontMcpContextStorage);
+      const audit = scope.channels?.findByName('audit');
+      const authInfo = { sessionId: 'session-raising' };
+
+      const raising = await storage.run({ sessionId: 'session-raising', scopeId: scope.id, authInfo }, async () => {
+        await audit?.handleEvent({});
+        return storage.getStore();
+      });
+
+      expect(seen['sessionId']).toBe('session-raising');
+      expect(seen['authSession']).toBe('session-raising');
+      expect(seen['requestId']).not.toBe(raising?.requestId);
+      expect(seen['traceparent']).toBe(raising?.traceContext.raw);
+      expect(seen['toolSessions']).toEqual([{ sessionId: 'session-raising' }, { sessionId: 'session-raising' }]);
+    });
+
+    it("gives the one context of a service connector each event's auth, not the first one's", async () => {
+      const scope = scopeOf(server);
+      const storage = scope.providers.get(FrontMcpContextStorage);
+      const pager = scope.channels?.findByName('pager');
+
+      await storage.run({ sessionId: 'session-a', scopeId: scope.id, authInfo: { sessionId: 'session-a' } }, () =>
+        pager?.handleEvent({}),
+      );
+      await pager?.handleEvent({});
+
+      expect(serviceSessions[0]).toEqual({ sessionId: 'session-a', anonymous: true });
+      expect(serviceSessions[1]).toEqual({ sessionId: '', anonymous: true });
+    });
   });
 });
 

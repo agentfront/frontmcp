@@ -12,6 +12,7 @@ import {
   buildSkillContent,
   formatSkillForLLM,
   isSkillRecord,
+  loadInstructions,
   normalizeSkill,
   skillDiscoveryDeps,
 } from '../skill.utils';
@@ -542,6 +543,40 @@ describe('skill.utils', () => {
 
       expect(result).not.toContain('**License:**');
       expect(result).not.toContain('**Compatibility:**');
+    });
+  });
+
+  describe('loadInstructions', () => {
+    const originalFetch = globalThis.fetch;
+
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    it('strips the front matter of instructions fetched from a URL', async () => {
+      const body = '---\nname: remote-skill\ndescription: Remote copy\n---\n\n# Steps\n\nDo the thing.';
+      globalThis.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        text: () => Promise.resolve(body),
+      }) as unknown as typeof fetch;
+
+      const result = await loadInstructions({ url: 'https://example.com/SKILL.md' });
+
+      expect(result).not.toContain('name: remote-skill');
+      expect(result).not.toContain('---');
+      expect(result).toContain('# Steps');
+      expect(result).toContain('Do the thing.');
+    });
+
+    it('keeps URL instructions without front matter unchanged', async () => {
+      globalThis.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        text: () => Promise.resolve('# Steps\n\nDo the thing.'),
+      }) as unknown as typeof fetch;
+
+      const result = await loadInstructions({ url: 'https://example.com/steps.md' });
+
+      expect(result.trim()).toBe('# Steps\n\nDo the thing.');
     });
   });
 });

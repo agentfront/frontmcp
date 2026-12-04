@@ -9,6 +9,8 @@ Every channel has a source that determines how events flow into it. FrontMCP sup
 
 Whatever the source, `onEvent()` may return any `meta` keys. A character of a key that is not a letter, a digit or an underscore is sent as `_` (`chat-id` as `chat_id`), because Claude Code drops such a key (see `channel-claude-code`).
 
+`onEvent()` runs in a request context of its own, so `this.context`, `this.auth`, `this.fetch()` (with trace headers) and `this.callTool()` work there. An event raised inside a request, such as an app event a tool emits, keeps that request's session, auth and trace. Any other event (a webhook, a service connector, a file watcher) gets a new anonymous context, which every tool it calls shares. Up to 1.15.1 `this.context` threw in `onEvent()`, `this.auth` was always anonymous, and each `this.callTool()` from an event outside a request ran in an anonymous session of its own.
+
 ## Webhook Source
 
 Registers an HTTP POST endpoint. External services (GitHub, CI/CD, monitoring) send payloads to this endpoint.

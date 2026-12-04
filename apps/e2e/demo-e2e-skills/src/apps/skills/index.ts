@@ -12,6 +12,7 @@ import {
   NotifyTeamSkill,
   ReviewPRSkill,
 } from './skills';
+import { fixtureSkills } from './skills/ranking-fixtures.skill';
 import { AdminActionTool } from './tools/admin-action.tool';
 import { GitHubAddCommentTool } from './tools/github-add-comment.tool';
 import { GitHubGetPRTool } from './tools/github-get-pr.tool';
@@ -29,6 +30,7 @@ import { SlackNotifyTool } from './tools/slack-notify.tool';
     McpOnlySkill,
     HttpOnlySkill,
     DocsSkill,
+    ...fixtureSkills(),
   ],
   plugins: [DevOpsPlugin],
 })

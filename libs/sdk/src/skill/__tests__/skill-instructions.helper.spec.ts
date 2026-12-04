@@ -632,6 +632,21 @@ describe('skill-instructions.helper', () => {
       expect(buildChannelInstructions(channels)).toBe('Events arrive as <channel> tags.');
     });
 
+    it("adds each channel's description, after the hints", () => {
+      const channels = {
+        hasAny: () => true,
+        getChannelInstances: () => [
+          { name: 'deploys', twoWay: true, metadata: { description: 'Deploy results from CI' } },
+          { name: 'alerts', metadata: { description: 'Production alerts.' } },
+          { name: 'quiet', metadata: {} },
+        ],
+      };
+      expect(buildChannelInstructions(channels)).toBe(
+        'Events arrive as <channel> tags. Reply with the channel-reply tool. ' +
+          'Channel deploys: Deploy results from CI. Channel alerts: Production alerts.',
+      );
+    });
+
     it('treats undefined twoWay as one-way', () => {
       const channels = {
         hasAny: () => true,

@@ -169,7 +169,11 @@ export async function loadInstructions(source: SkillInstructionSource, basePath?
     if (!response.ok) {
       throw new SkillInstructionFetchError(source.url, response.status, response.statusText);
     }
-    return response.text();
+    // A fetched SKILL.md carries its own front matter. Strip it like the file
+    // branch does, so the served SKILL.md has only the front matter built from
+    // the skill's metadata.
+    const { stripFrontmatter } = await import('./skill-md-parser.js');
+    return stripFrontmatter(await response.text());
   }
 
   throw new InvalidInstructionSourceError();
