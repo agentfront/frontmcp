@@ -60,7 +60,11 @@ reviews:
         The changes planned for 2.0 (#1582), with its JSON sibling
         `breaking-changes.v2.json`; both are edited by hand and must agree.
         A PR that adds a 1.x notice or `future` flag for a 2.0 behaviour
-        adds or updates the entry, and the notice links to it.
+        adds or updates the entry, and the notice links to it. An entry with
+        `"status": "planned"` (**Status:** planned) is a stub: the PR that
+        makes the change writes the full entry, drops the status and adds its
+        steps under the matching section of `UPGRADE_GUIDE.v2.md`. Ids are
+        `BC2-NNN`, never reused or renumbered.
 
     # ─────────────────────────────────────────────────────────
     # SDK & SUPPORTING LIBRARIES

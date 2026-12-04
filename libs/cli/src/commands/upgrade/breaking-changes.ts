@@ -16,6 +16,8 @@ export interface BreakingChangeEntry {
   migration: string;
   /** The id of the automatic fix `frontmcp upgrade` applies for it, when there is one. */
   autoFix?: string;
+  /** `planned`: a stub of a 2.0 entry, written in full by the change's own pull request. */
+  status?: 'planned';
 }
 
 export const CATALOG_FILE = 'breaking-changes.v1.json';
