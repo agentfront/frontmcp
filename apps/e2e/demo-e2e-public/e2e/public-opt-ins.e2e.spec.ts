@@ -2,7 +2,8 @@
  * E2E: two opt-ins of a public server, over HTTP.
  *
  * - `transport.sessions.missingSessionStatus`: a JSON-RPC request without a session id gets the JSON-RPC error
- *   -32600 with HTTP 200 by default, and one warning names the option; with `400` it gets HTTP 400 and the same body.
+ *   -32600 (`data.code: SESSION_NOT_INITIALIZED`) with HTTP 400 by default, as the MCP spec says; with `200` it gets
+ *   HTTP 200 and the same body, the 1.x status (#1704).
  * - `auth.foreignTokens`: a JWT this server does not verify (another issuer's) gets 401 by default, and one warning
  *   names the option. With `'anonymous'` the request is served as an anonymous caller, exactly as one without a
  *   token: the JWT's roles and scopes count for nothing, and a tool `publicAccess` keeps from anonymous callers stays
@@ -13,10 +14,18 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { expect, test } from '@frontmcp/testing';
 
 const JWT_SECRET = 'public-e2e-shared-secret-0123456789abc';
-const MISSING_SESSION_NOTE = 'Set transport.sessions.missingSessionStatus to 400';
 const FOREIGN_TOKEN_NOTE = "Set auth.foreignTokens to 'anonymous'";
 
 const TOOLS_LIST = { jsonrpc: '2.0', id: 7, method: 'tools/list', params: {} };
+const NOT_INITIALIZED = {
+  jsonrpc: '2.0',
+  id: 7,
+  error: {
+    code: -32600,
+    message: 'Session not initialized — send `initialize` first',
+    data: { code: 'SESSION_NOT_INITIALIZED', transport: 'streamable-http', expected: 'initialize' },
+  },
+};
 const INITIALIZE = {
   jsonrpc: '2.0',
   id: 1,
@@ -48,30 +57,12 @@ async function foreignJwt(): Promise<string> {
 test.describe('a request without a session id (default)', () => {
   test.use({ server: 'apps/e2e/demo-e2e-public/src/main.ts', project: 'demo-e2e-public', env: { JWT_SECRET } });
 
-  test('is answered 200 with -32600, and one warning names missingSessionStatus', async ({ server }) => {
-    const first = await post(server.info.baseUrl, TOOLS_LIST);
-    const second = await post(server.info.baseUrl, TOOLS_LIST);
-
-    expect(first.status).toBe(200);
-    expect(second.status).toBe(200);
-    expect(await first.json()).toMatchObject({ jsonrpc: '2.0', id: 7, error: { code: -32600 } });
-    expect(server.getLogs().filter((line) => line.includes(MISSING_SESSION_NOTE))).toHaveLength(1);
-  });
-});
-
-test.describe('a request without a session id with missingSessionStatus: 400', () => {
-  test.use({
-    server: 'apps/e2e/demo-e2e-public/src/main.ts',
-    project: 'demo-e2e-public',
-    env: { JWT_SECRET, PUBLIC_MISSING_SESSION_STATUS: '400' },
-  });
-
-  test('is answered 400 with the same -32600 body, and no warning', async ({ server }) => {
+  test('is answered 400 with -32600 and data.code SESSION_NOT_INITIALIZED, without a warning', async ({ server }) => {
     const response = await post(server.info.baseUrl, TOOLS_LIST);
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ jsonrpc: '2.0', id: 7, error: { code: -32600 } });
-    expect(server.getLogs().filter((line) => line.includes(MISSING_SESSION_NOTE))).toHaveLength(0);
+    expect(await response.json()).toMatchObject(NOT_INITIALIZED);
+    expect(server.getLogs().filter((line) => line.includes('missingSessionStatus'))).toHaveLength(0);
   });
 
   test('still lets initialize in', async ({ server }) => {
@@ -79,6 +70,21 @@ test.describe('a request without a session id with missingSessionStatus: 400', (
 
     expect(response.status).toBe(200);
     expect(response.headers.get('mcp-session-id')).toBeTruthy();
+  });
+});
+
+test.describe('a request without a session id with missingSessionStatus: 200', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-public/src/main.ts',
+    project: 'demo-e2e-public',
+    env: { JWT_SECRET, PUBLIC_MISSING_SESSION_STATUS: '200' },
+  });
+
+  test('is answered 200 with the same body, the 1.x status', async ({ server }) => {
+    const response = await post(server.info.baseUrl, TOOLS_LIST);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject(NOT_INITIALIZED);
   });
 });
 
