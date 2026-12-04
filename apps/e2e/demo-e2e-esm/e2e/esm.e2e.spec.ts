@@ -87,22 +87,22 @@ test.describe('ESM Package Loading E2E', () => {
       }),
     );
 
-    expect(tools).toContainTool('esm:echo');
-    expect(tools).toContainTool('esm:add');
+    expect(tools).toContainTool('esm.echo');
+    expect(tools).toContainTool('esm.add');
   });
 
   test('lists ESM-loaded tools from esm-multi package', async ({ mcp }) => {
     const tools = await mcp.tools.list();
-    expect(tools).toContainTool('multi:greet');
+    expect(tools).toContainTool('multi.greet');
   });
 
   test('names the tools of an app without a namespace after its unscoped package name', async ({ mcp }) => {
     const tools = await mcp.tools.list();
-    expect(tools).toContainTool('esm-tools-decorated:multiply');
-    expect(tools).toContainTool('esm-tools-decorated:uppercase');
+    expect(tools).toContainTool('esm-tools-decorated.multiply');
+    expect(tools).toContainTool('esm-tools-decorated.uppercase');
     expect(tools.map((tool) => tool.name).filter((name) => name.startsWith('@test/'))).toEqual([]);
 
-    const result = await mcp.tools.call('esm-tools-decorated:multiply', { x: 6, y: 7 });
+    const result = await mcp.tools.call('esm-tools-decorated.multiply', { x: 6, y: 7 });
     expect(result).toBeSuccessful();
     expect(result).toHaveTextContent('42');
   });
@@ -112,19 +112,19 @@ test.describe('ESM Package Loading E2E', () => {
   // ═══════════════════════════════════════════════════════════════
 
   test('calls ESM tool echo', async ({ mcp }) => {
-    const result = await mcp.tools.call('esm:echo', { message: 'hello' });
+    const result = await mcp.tools.call('esm.echo', { message: 'hello' });
     expect(result).toBeSuccessful();
     expect(result).toHaveTextContent(JSON.stringify({ message: 'hello' }));
   });
 
   test('calls ESM tool add', async ({ mcp }) => {
-    const result = await mcp.tools.call('esm:add', { a: 2, b: 3 });
+    const result = await mcp.tools.call('esm.add', { a: 2, b: 3 });
     expect(result).toBeSuccessful();
     expect(result).toHaveTextContent('5');
   });
 
   test('calls ESM tool greet from multi package', async ({ mcp }) => {
-    const result = await mcp.tools.call('multi:greet', { name: 'Alice' });
+    const result = await mcp.tools.call('multi.greet', { name: 'Alice' });
     expect(result).toBeSuccessful();
     expect(result).toHaveTextContent('Hello, Alice!');
   });
@@ -164,7 +164,7 @@ test.describe('ESM Package Loading E2E', () => {
       }),
     );
 
-    expect(prompts).toContainPrompt('multi:greeting-prompt');
+    expect(prompts).toContainPrompt('multi.greeting-prompt');
   });
 
   // ═══════════════════════════════════════════════════════════════
@@ -180,8 +180,8 @@ test.describe('ESM Package Loading E2E', () => {
       return String(t);
     });
 
-    const esmTools = toolNames.filter((n: string) => n.startsWith('esm:'));
-    const multiTools = toolNames.filter((n: string) => n.startsWith('multi:'));
+    const esmTools = toolNames.filter((n: string) => n.startsWith('esm.'));
+    const multiTools = toolNames.filter((n: string) => n.startsWith('multi.'));
 
     expect(esmTools.length).toBeGreaterThanOrEqual(2);
     expect(multiTools.length).toBeGreaterThanOrEqual(1);
@@ -192,7 +192,7 @@ test.describe('ESM Package Loading E2E', () => {
   // ═══════════════════════════════════════════════════════════════
 
   test('should handle non-existent ESM tool gracefully', async ({ mcp }) => {
-    const result = await mcp.tools.call('esm:non-existent-tool', {});
+    const result = await mcp.tools.call('esm.non-existent-tool', {});
     expect(result.isError).toBe(true);
   });
 });

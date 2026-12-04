@@ -81,10 +81,10 @@ perfTest.describe('Remote Gateway Parallel Stress Testing', () => {
     env: gatewayEnv,
   });
 
-  perfTest('parallel stress: 5000 total local:echo operations', async ({ perf, server }) => {
+  perfTest('parallel stress: 5000 total local.echo operations', async ({ perf, server }) => {
     const result = await perf.checkLeakParallel(
       (client) => async () => {
-        await client.tools.call('local:echo', { message: 'parallel-test' });
+        await client.tools.call('local.echo', { message: 'parallel-test' });
       },
       {
         iterations: 1000,
@@ -97,7 +97,7 @@ perfTest.describe('Remote Gateway Parallel Stress Testing', () => {
     );
 
     console.log(
-      `[PARALLEL] local:echo: ${result.totalRequestsPerSecond.toFixed(1)} req/s total ` +
+      `[PARALLEL] local.echo: ${result.totalRequestsPerSecond.toFixed(1)} req/s total ` +
         `(${result.workersUsed} workers × ${result.totalIterations / result.workersUsed} iterations)`,
     );
 
@@ -106,10 +106,10 @@ perfTest.describe('Remote Gateway Parallel Stress Testing', () => {
     expect(result.growthRate).toBeLessThan(200 * 1024);
   });
 
-  perfTest('parallel stress: 5000 total local:ping operations', async ({ perf, server }) => {
+  perfTest('parallel stress: 5000 total local.ping operations', async ({ perf, server }) => {
     const result = await perf.checkLeakParallel(
       (client) => async () => {
-        await client.tools.call('local:ping', {});
+        await client.tools.call('local.ping', {});
       },
       {
         iterations: 1000,
@@ -122,7 +122,7 @@ perfTest.describe('Remote Gateway Parallel Stress Testing', () => {
     );
 
     console.log(
-      `[PARALLEL] local:ping: ${result.totalRequestsPerSecond.toFixed(1)} req/s total ` +
+      `[PARALLEL] local.ping: ${result.totalRequestsPerSecond.toFixed(1)} req/s total ` +
         `(${result.workersUsed} workers)`,
     );
 
@@ -130,12 +130,12 @@ perfTest.describe('Remote Gateway Parallel Stress Testing', () => {
     expect(result.growthRate).toBeLessThan(200 * 1024);
   });
 
-  perfTest('parallel stress: 5000 total local:add operations', async ({ perf, server }) => {
+  perfTest('parallel stress: 5000 total local.add operations', async ({ perf, server }) => {
     const result = await perf.checkLeakParallel(
       (client, workerId) => {
         let counter = workerId * 1000;
         return async () => {
-          await client.tools.call('local:add', { a: counter++, b: 10 });
+          await client.tools.call('local.add', { a: counter++, b: 10 });
         };
       },
       {
@@ -149,7 +149,7 @@ perfTest.describe('Remote Gateway Parallel Stress Testing', () => {
     );
 
     console.log(
-      `[PARALLEL] local:add: ${result.totalRequestsPerSecond.toFixed(1)} req/s total ` +
+      `[PARALLEL] local.add: ${result.totalRequestsPerSecond.toFixed(1)} req/s total ` +
         `(${result.workersUsed} workers)`,
     );
 
@@ -164,11 +164,11 @@ perfTest.describe('Remote Gateway Parallel Stress Testing', () => {
         return async () => {
           const op = callIndex++ % 3;
           if (op === 0) {
-            await client.tools.call('local:echo', { message: 'test' });
+            await client.tools.call('local.echo', { message: 'test' });
           } else if (op === 1) {
-            await client.tools.call('local:ping', {});
+            await client.tools.call('local.ping', {});
           } else {
-            await client.tools.call('local:add', { a: 5, b: 10 });
+            await client.tools.call('local.add', { a: 5, b: 10 });
           }
         };
       },

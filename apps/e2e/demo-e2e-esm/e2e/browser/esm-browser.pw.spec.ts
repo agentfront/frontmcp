@@ -81,9 +81,9 @@ test.describe('Full FrontMCP in Browser with ESM Loading', () => {
     const r = results as { success: boolean; error?: string; toolNames: string[] };
 
     expect(r.success).toBe(true);
-    expect(r.toolNames).toContain('esm:echo');
-    expect(r.toolNames).toContain('esm:add');
-    expect(r.toolNames).toContain('multi:greet');
+    expect(r.toolNames).toContain('esm.echo');
+    expect(r.toolNames).toContain('esm.add');
+    expect(r.toolNames).toContain('multi.greet');
   });
 
   test('ESM echo tool executes correctly in browser', async ({ page }) => {
@@ -148,6 +148,6 @@ test.describe('Full FrontMCP in Browser with ESM Loading', () => {
     const r = results as { success: boolean; promptNames: string[] };
 
     expect(r.success).toBe(true);
-    expect(r.promptNames).toContain('multi:greeting-prompt');
+    expect(r.promptNames).toContain('multi.greeting-prompt');
   });
 });
