@@ -19,6 +19,7 @@ import { parseAuthor } from '../build/mcpb/manifest';
 import { withPlaceholders } from '../registry/validate';
 import { safeSkillSlug } from '../skills/exporters/sanitize';
 import { extractFrontmatterDescription } from '../skills/install';
+import { workspacePatternSegments } from '../upgrade/project';
 
 /** A 32-bit xorshift generator: integer-only, so every bit of its state stays exact. */
 function xorshift32(seed: number): () => number {
@@ -293,5 +294,21 @@ describe('safeSkillSlug', () => {
   it('takes linear time on a long run of dots and dashes', () => {
     const name = `a${'.-'.repeat(LONG / 2)}a!`;
     expect(timed(() => safeSkillSlug(name))).toBeLessThan(50);
+  });
+});
+
+describe('workspacePatternSegments', () => {
+  const previous = (pattern: string) => pattern.replace(/^\.\//, '').replace(/\/+$/, '').split('/').filter(Boolean);
+
+  it('splits a workspace glob into the same segments as before', () => {
+    const patterns = ['packages/*', './apps/*/', 'libs//', '././a', './/a', '/', '', './', 'a/b/c///'];
+    for (const pattern of [...patterns, ...samples(['.', '/', 'a', '*'])]) {
+      expect([pattern, workspacePatternSegments(pattern)]).toEqual([pattern, previous(pattern)]);
+    }
+  });
+
+  it('takes linear time on a long run of slashes that fails at the end', () => {
+    const pattern = `${'/'.repeat(LONG)}x`;
+    expect(timed(() => workspacePatternSegments(pattern))).toBeLessThan(50);
   });
 });
