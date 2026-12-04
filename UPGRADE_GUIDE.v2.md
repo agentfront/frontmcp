@@ -66,8 +66,8 @@ Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
 - [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600
 - [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors
-- [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes (planned)
-- [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code` (planned)
+- [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes
+- [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code`
 - [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
 - [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name (planned)
 - [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of : (planned)
@@ -120,6 +120,15 @@ LLM adapters).
 | 401 / 403 on the MCP endpoint                                                                                            | `{ "error": "Unauthorized" }` / `{ "error": "Forbidden" }`                                                       | `-32001` `UNAUTHORIZED` / `-32003` `INSUFFICIENT_SCOPE`, same `WWW-Authenticate`                                                                                     | BC2-034 |
 | 415, 503 (owner unreachable, unconfirmed `DELETE`) on the MCP endpoint                                                   | `-32000`, `data.code` only on the unconfirmed `DELETE`                                                           | 415 `-32600` `UNSUPPORTED_MEDIA_TYPE`; 503 `-32603` with `data.code` and `data.retryAfterMs`                                                                         | BC2-034 |
 | `GET` / `DELETE` under 2026-07-28                                                                                        | HTTP 405, `text/plain`                                                                                           | HTTP 405 + `Allow: POST`, `-32600`, `METHOD_NOT_ALLOWED`                                                                                                             | BC2-034 |
+| An unknown run from `get_job_status` / `get_workflow_status` / `cancel_job`                                              | `INVALID_INPUT` / masked `SERVER_ERROR` / `JOB_RUN_NOT_FOUND`                                                    | `JOB_RUN_NOT_FOUND`, with `runId`                                                                                                                                    | BC2-035 |
+| A job or workflow tool on a server whose jobs system is off                                                              | masked `SERVER_ERROR`                                                                                            | `JOBS_DISABLED`, its message public                                                                                                                                  | BC2-035 |
+| `register_job` / `register_workflow` with a taken name                                                                   | masked `SERVER_ERROR`                                                                                            | `JOB_ALREADY_EXISTS`                                                                                                                                                 | BC2-035 |
+| `remove_job` / `remove_workflow` of an entry declared in code                                                            | masked `SERVER_ERROR`                                                                                            | `INVALID_INPUT`                                                                                                                                                      | BC2-035 |
+| An OpenAPI tool's upstream non-2xx answer                                                                                | `_meta.errorCode: OPENAPI_ERROR`, `_meta.status`                                                                 | `_meta.code: OPENAPI_UPSTREAM_ERROR`, `_meta.status`; no `errorCode`                                                                                                 | BC2-036 |
+| An OpenAPI tool's refused redirect                                                                                       | `_meta.errorCode: OPENAPI_REDIRECT_NOT_FOLLOWED`                                                                 | `_meta.code: OPENAPI_REDIRECT_NOT_FOLLOWED`, `_meta.status`                                                                                                          | BC2-036 |
+| An OpenAPI argument of the wrong shape                                                                                   | masked `TOOL_EXECUTION_ERROR`                                                                                    | `INVALID_INPUT`, its message public                                                                                                                                  | BC2-036 |
+| `ApprovalRequiredError` (the approval plugin refuses a call)                                                             | `_meta.code: APPROVAL_REQUIRED` only; `-32600` outside `tools/call`                                              | `_meta.approval: { tool, state, options? }`; `-32003` outside `tools/call`                                                                                           | BC2-029 |
+| CodeCall's `SelfReferenceError`, `ToolAccessDeniedError`, `ToolNotFoundError`                                            | masked `TOOL_EXECUTION_ERROR`                                                                                    | `SELF_REFERENCE`, `ACCESS_DENIED`, `TOOL_NOT_FOUND`                                                                                                                  | BC2-029 |
 
 To verify: run your client's tests against a 2.0 server, and in production check that each error your server means
 for the model is a `this.fail('message')`, a `ToolError` or a public FrontMCP error: a plain `Error` reads as
@@ -218,8 +227,8 @@ One code and shape per error class, on every path.
 - [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600
 - [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError
 - [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors
-- [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes (planned)
-- [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code` (planned)
+- [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes
+- [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code`
 - [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
 - [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
 
@@ -301,7 +310,7 @@ The Anthropic adapter, step scheduling and run errors.
 
 - [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks (planned)
 - [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch (planned)
-- [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes (planned)
+- [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes
 
 <!-- TODO: what to check, what to change, how to verify -->
 
