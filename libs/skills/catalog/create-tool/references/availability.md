@@ -74,6 +74,8 @@ When the constraint fails at call time, FrontMCP throws `EntryUnavailableError` 
 
 `resources/read` and `prompts/get` answer with that JSON-RPC error. `tools/call` answers an `isError: true` result instead: the same message with the remedy as a last `To fix:` line, and `_meta.code: 'ENTRY_UNAVAILABLE'`, `_meta.remedy` and the same `missingAxes`, `constraint` and `context` in `_meta`.
 
+That is the answer outside production. With `NODE_ENV=production` a client reads only the entry, the axes that didn't match and the remedy: the message is `Prompt "deploy_notes" is not available in the current environment (missing axes: env)`, and `data` has no `constraint` or `context`, since the server's OS, runtime, deployment, provider and target (and the constraint's axes that did match) are about the host. The error's own `message`, which the server logs, keeps them.
+
 ## Imperative checks
 
 You can also check the platform inside `execute()` for branches that aren't hard constraints:

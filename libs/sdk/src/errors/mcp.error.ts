@@ -309,6 +309,12 @@ export class ToolNotConsentedError extends PublicMcpError {
  * result whose `_meta.code` is `'ENTRY_UNAVAILABLE'`; a request that answers
  * errors as JSON-RPC errors (`resources/read`, `prompts/get`) gets -32003
  * (FORBIDDEN) with this data.
+ *
+ * In production (`NODE_ENV=production`) a client reads the entry and the axes
+ * that did not match, with the remedy, and nothing about the machine: the
+ * runtime context (OS, runtime, deployment, provider, target) and the entry's
+ * full constraint, whose matched axes would name the host, are left out of
+ * the message and `data`. `message` itself, which the server logs, keeps them.
  */
 export class EntryUnavailableError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
@@ -318,6 +324,8 @@ export class EntryUnavailableError extends PublicMcpError {
   readonly runtimeContext?: unknown;
   /** Issue #417 — axes that failed to match (e.g. ['surface', 'provider']). */
   readonly missingAxes: string[];
+  /** The message without the constraint and the runtime context, for a client in production. */
+  private readonly productionMessage: string;
 
   constructor(
     entryType: string,
@@ -336,8 +344,9 @@ export class EntryUnavailableError extends PublicMcpError {
     const constraint = availability ? ` (requires: ${safeStringify(availability)})` : '';
     const current = runtimeContext ? ` (current: ${safeStringify(runtimeContext)})` : '';
     const axesNote = missingAxes.length > 0 ? ` (missing axes: ${missingAxes.join(', ')})` : '';
+    const unavailable = `${entryType} "${entryName}" is not available in the current environment`;
     super(
-      `${entryType} "${entryName}" is not available in the current environment${constraint}${current}${axesNote}`,
+      `${unavailable}${constraint}${current}${axesNote}`,
       'ENTRY_UNAVAILABLE',
       403,
       undefined,
@@ -348,13 +357,20 @@ export class EntryUnavailableError extends PublicMcpError {
     this.availability = availability;
     this.runtimeContext = runtimeContext;
     this.missingAxes = missingAxes;
+    this.productionMessage = `${unavailable}${axesNote}`;
+  }
+
+  /** The full message outside production; in production, the entry and the axes that did not match only. */
+  override getPublicMessage(): string {
+    return isProduction() ? this.productionMessage : this.message;
   }
 
   /**
    * Convert to JSON-RPC error format per MCP specification.
    *
    * Issue #417 — `data` now exposes `{tool, missingAxes, constraint, context}`
-   * so MCP clients can react structurally without parsing prose.
+   * so MCP clients can react structurally without parsing prose. In production
+   * `constraint` and `context` are left out: they describe the server's host.
    */
   toJsonRpcError(): {
     code: number;
@@ -367,6 +383,7 @@ export class EntryUnavailableError extends PublicMcpError {
       context?: unknown;
     };
   } {
+    const hostDetails = !isProduction();
     return {
       code: this.mcpErrorCode,
       message: this.getPublicMessage(),
@@ -374,8 +391,8 @@ export class EntryUnavailableError extends PublicMcpError {
         entryType: this.entryType,
         entry: this.entryName,
         missingAxes: this.missingAxes,
-        ...(this.availability ? { constraint: this.availability } : {}),
-        ...(this.runtimeContext ? { context: this.runtimeContext } : {}),
+        ...(hostDetails && this.availability ? { constraint: this.availability } : {}),
+        ...(hostDetails && this.runtimeContext ? { context: this.runtimeContext } : {}),
       },
     };
   }

@@ -97,7 +97,7 @@ describe('Authenticated Server', () => {
 ## Token semantics
 
 - Default issuer `https://test.frontmcp.local`, default audience `frontmcp-test` (override with `new TestTokenFactory({ issuer, audience })`).
-- `expiresIn` is counted from now and rounded up to whole seconds, so `expiresIn: 1` is valid for at least one second. `createAnonymousToken(expiresIn?)` takes a lifetime too.
+- `expiresIn` is counted from now and rounded up to whole seconds, so `expiresIn: 1` is valid for at least one second. `createAnonymousToken(expiresIn?)` takes a lifetime too. Its `sub` is `anon:…`, the namespace FrontMCP keeps for callers it serves without a token, so a transparent server serves it as an anonymous caller only with `allowAnonymous: true`, and refuses it with 401 `invalid_token` otherwise.
 - `await mcp.authenticate(token)` opens a new session for the token and **rejects** if the server refuses it (expired, bad signature); the client then keeps its previous identity. On an unconnected client it only stores the token. 401/403 are never retried.
 - Tools read token scopes through `this.auth` (e.g. `this.auth.scopes`).
 - Access tokens from `MockOAuthServer` carry the granted `scope` claim and `exp = accessTokenTtlSeconds`, also after a refresh.
