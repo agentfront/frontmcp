@@ -42,13 +42,13 @@ test.describe('App.remote() protocol revisions', () => {
   });
 
   test('a remote configured for 2026-07-28 is called without a session', async ({ mcp }) => {
-    const result = await mcp.tools.call('modern:connection-info', {});
+    const result = await mcp.tools.call('modern.connection-info', {});
     expect(result).toBeSuccessful();
     expect(connectionInfo(result).session).toBe(false);
   });
 
   test('a remote left on the default revision is called through a session', async ({ mcp }) => {
-    const result = await mcp.tools.call('legacy:connection-info', {});
+    const result = await mcp.tools.call('legacy.connection-info', {});
     expect(result).toBeSuccessful();
     expect(connectionInfo(result).session).toBe(true);
   });
@@ -58,18 +58,18 @@ test.describe('App.remote() protocol revisions', () => {
   }) => {
     const names = async () => (await mcp.resources.listTemplates()).map((t) => t.name).sort();
 
-    expect(await names()).toEqual(['legacy:item']);
+    expect(await names()).toEqual(['legacy.item']);
     // cacheTTL is 200ms: the next listing re-discovers both remotes, and the first one listed keeps the template.
     await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(await names()).toEqual(['legacy:item']);
+    expect(await names()).toEqual(['legacy.item']);
   });
 
   test('each remote tool is listed once, also after re-discovery', async ({ mcp }) => {
     const count = async (name: string) => (await mcp.tools.list()).filter((t) => t.name === name).length;
 
-    expect(await count('modern:connection-info')).toBe(1);
+    expect(await count('modern.connection-info')).toBe(1);
     await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(await count('modern:connection-info')).toBe(1);
-    expect(await count('legacy:connection-info')).toBe(1);
+    expect(await count('modern.connection-info')).toBe(1);
+    expect(await count('legacy.connection-info')).toBe(1);
   });
 });

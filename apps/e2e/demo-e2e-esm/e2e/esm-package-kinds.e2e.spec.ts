@@ -43,7 +43,7 @@ test.describe('ESM package entry kinds E2E', () => {
   });
 
   test("a package tool injects the package's provider", async ({ mcp }) => {
-    const result = await mcp.tools.call('full:greet', { name: 'Ada' });
+    const result = await mcp.tools.call('full.greet', { name: 'Ada' });
 
     expect(result).toBeSuccessful();
     expect(result).toHaveTextContent('Hello, Ada, from 1.0.0');
