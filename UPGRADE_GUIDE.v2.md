@@ -192,7 +192,7 @@ What a hook's answer means, flow names, entries that clash, and calls between to
 `create()`, `createDirect()`, `connect()` and the adapters.
 
 - [BC2-038](BREAKING_CHANGES.v2.md#bc2-038-create-createdirect-and-connect-see-the-http-authinfo): create(), createDirect() and connect() see the HTTP authInfo (planned)
-- [BC2-039](BREAKING_CHANGES.v2.md#bc2-039-directmcpservercalltool-returns-iserror-results): DirectMcpServer.callTool() returns isError results (planned)
+- [BC2-039](BREAKING_CHANGES.v2.md#bc2-039-directmcpservercalltool-answers-as-connect-and-mcp-clients-get-it): DirectMcpServer.callTool() answers as connect() and MCP clients get it (planned)
 - [BC2-040](BREAKING_CHANGES.v2.md#bc2-040-the-llm-adapters-return-tool-results-in-one-shape): The LLM adapters return tool results in one shape (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->

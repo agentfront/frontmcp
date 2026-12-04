@@ -606,11 +606,11 @@ In-process clients get the same `authInfo` keys as an HTTP client, and an explic
 
 **Automatic fix:** no
 
-## BC2-039: DirectMcpServer.callTool() returns isError results
+## BC2-039: DirectMcpServer.callTool() answers as connect() and MCP clients get it
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
 
-`DirectMcpServer.callTool()` returns tool errors as `isError` results, as `connect()` and MCP clients get them, instead of throwing `ToolNotFoundError`, `InvalidInputError` or `PublicMcpError` (#1705).
+`DirectMcpServer.callTool()` answers as `connect()` and MCP clients get it: a tool that was never registered rejects with the JSON-RPC `-32602` protocol error of BC2-030, and an error the tool itself raises is an `isError` result, instead of throwing `ToolNotFoundError`, `InvalidInputError` or `PublicMcpError` (#1705).
 
 **Automatic fix:** no
 

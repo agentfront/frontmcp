@@ -438,7 +438,7 @@
   },
   {
     "id": "BC2-039",
-    "title": "DirectMcpServer.callTool() returns isError results",
+    "title": "DirectMcpServer.callTool() answers as connect() and MCP clients get it",
     "package": "@frontmcp/sdk",
     "category": "change",
     "severity": "medium",
@@ -446,7 +446,7 @@
     "status": "planned",
     "old": "",
     "new": "",
-    "migration": "`DirectMcpServer.callTool()` returns tool errors as `isError` results, as `connect()` and MCP clients get them, instead of throwing `ToolNotFoundError`, `InvalidInputError` or `PublicMcpError` (#1705)."
+    "migration": "`DirectMcpServer.callTool()` answers as `connect()` and MCP clients get it: a tool that was never registered rejects with the JSON-RPC `-32602` protocol error of BC2-030, and an error the tool itself raises is an `isError` result, instead of throwing `ToolNotFoundError`, `InvalidInputError` or `PublicMcpError` (#1705)."
   },
   {
     "id": "BC2-040",
