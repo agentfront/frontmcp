@@ -287,6 +287,8 @@ The token's `sub` is `client:<client id>`, its `client_id` the client id and its
 class Server {}
 ```
 
+`login.fields` replace the built-in page's email and name inputs. Without `authenticate`, the callback still requires an email, so include a field named `email` or set `requireEmail: false`; otherwise every sign-in is refused with `400 Email is required`, and the server says so in a warning at startup (since 1.15.2).
+
 ### Per-session credential vault (`this.credentials`)
 
 An `{ ok: true }` result may return `credentials: Array<{ key; secret; metadata? }>`. FrontMCP **persists** these into a built-in, **AES-256-GCM-encrypted**, per-session vault keyed by the authenticated `sub`, and exposes them to tools via `this.credentials`. The vault is enabled automatically in `local` (and `remote`) modes — no wiring required. (This is distinct from `this.authProviders`, which is opt-in scaffolding for downstream OAuth providers — see below.)
@@ -416,9 +418,12 @@ class Server {}
 
 - `provider` -- the upstream OAuth 2.1 authorization server base URL. Endpoints are
   derived from it (`/authorize`, `/token`, `/userinfo`, `/.well-known/jwks.json`)
-  unless overridden via `providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}`.
+  unless overridden via `providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}`, or read
+  from the provider's metadata with `providerConfig.discoveryEnabled: true` (since 1.15.2; 2.0's default).
 - `clientId` -- the OAuth client identifier **pre-registered** with the provider.
-- `providerConfig.id` -- stable id used by tools: `this.orchestration.getToken('idp')`.
+- `providerConfig.id` -- stable id used by tools: `this.orchestration.getToken('idp')`. Remote mode has one
+  provider, so `getToken()` and `tryGetToken()` without an id read it too (since 1.15.2; up to 1.15.1
+  `getToken()` threw `NoProviderIdError` and `tryGetToken()` answered `null`).
 
 Tools read the upstream IdP token (never exposed to the LLM) via the orchestration
 accessor:

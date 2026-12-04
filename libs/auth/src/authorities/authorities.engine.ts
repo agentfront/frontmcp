@@ -222,37 +222,30 @@ export class AuthoritiesEngine {
     ctx: AuthoritiesEvaluationContext,
   ): Promise<AuthoritiesResult> {
     const operator = policy.operator ?? 'AND';
-    const results: AuthoritiesResult[] = [];
 
-    // Collect results from each field
-    if (policy.roles) {
-      results.push(evaluateRbacRoles(policy.roles, ctx));
-    }
-    if (policy.permissions) {
-      results.push(evaluateRbacPermissions(policy.permissions, ctx));
-    }
-    if (policy.attributes) {
-      results.push(evaluateAbac(policy.attributes, ctx));
-    }
-    if (policy.relationships) {
-      results.push(await evaluateRebac(policy.relationships, ctx));
-    }
-    if (policy.custom) {
-      results.push(await this.evaluateCustom(policy.custom, ctx));
-    }
-    if (policy.guards && policy.guards.length > 0) {
-      results.push(await this.evaluateGuards(policy.guards, ctx));
-    }
+    // Each field of the rule, in the order its results are combined
+    const { roles, permissions, attributes, relationships, custom, guards, allOf, anyOf, not } = policy;
+    const checks: Array<() => AuthoritiesResult | Promise<AuthoritiesResult>> = [];
+    if (roles) checks.push(() => evaluateRbacRoles(roles, ctx));
+    if (permissions) checks.push(() => evaluateRbacPermissions(permissions, ctx));
+    if (attributes) checks.push(() => evaluateAbac(attributes, ctx));
+    if (relationships) checks.push(() => evaluateRebac(relationships, ctx));
+    if (custom) checks.push(() => this.evaluateCustom(custom, ctx));
+    if (guards && guards.length > 0) checks.push(() => this.evaluateGuards(guards, ctx));
 
     // Combinators
-    if (policy.allOf) {
-      results.push(await this.evaluateAllOf(policy.allOf, ctx));
-    }
-    if (policy.anyOf) {
-      results.push(await this.evaluateAnyOf(policy.anyOf, ctx));
-    }
-    if (policy.not) {
-      results.push(await this.evaluateNot(policy.not, ctx));
+    if (allOf) checks.push(() => this.evaluateAllOf(allOf, ctx));
+    if (anyOf) checks.push(() => this.evaluateAnyOf(anyOf, ctx));
+    if (not) checks.push(() => this.evaluateNot(not, ctx));
+
+    const results: AuthoritiesResult[] = [];
+    for (const check of checks) {
+      const result = await check();
+      results.push(result);
+      // Under AND, a field that refuses the caller decides the rule: the fields after it (a guard, a
+      // relationship lookup, a custom evaluator) are not run for a caller already refused. It is the
+      // denial combineResults reports, since every field before it granted or was unresolved.
+      if (operator === 'AND' && !result.granted && !result.unresolved) break;
     }
 
     // A rule that checks nothing never grants (evaluate() refuses it before it gets here).

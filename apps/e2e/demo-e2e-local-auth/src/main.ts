@@ -53,6 +53,9 @@ const tokenStorage = selectTokenStorage();
 // operator server, but allow a test to force the historical require-email
 // behavior via REQUIRE_EMAIL=true.
 const requireEmail = process.env['REQUIRE_EMAIL'] === 'true';
+// A login page whose custom fields replace the email input, with no authenticate verifier
+// (e2e/local-auth-login-fields.e2e.spec.ts).
+const apiKeyLoginFields = process.env['LOGIN_API_KEY_FIELDS'] === '1';
 
 @FrontMcp({
   info: { name: 'Demo E2E Local Auth', version: '0.1.0' },
@@ -70,6 +73,9 @@ const requireEmail = process.env['REQUIRE_EMAIL'] === 'true';
     // #468 — single-operator email opt-out + stable anonymous subject.
     requireEmail,
     anonymousSubject: 'local-operator',
+    ...(apiKeyLoginFields && {
+      login: { fields: { apiKey: { type: 'password' as const, label: 'API Key', required: true } } },
+    }),
   },
   transport: {
     sessionMode: 'stateful',

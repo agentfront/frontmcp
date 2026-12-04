@@ -34,7 +34,8 @@ export const credentialScopeSchema = z.enum(['global', 'user', 'session']);
 /**
  * Loading strategy determines when credentials are acquired.
  *
- * - `eager`: Load at session initialization (blocking)
+ * - `eager`: meant to load at session initialization. Not applied yet: an `eager` provider loads on first access,
+ *   as a `lazy` one does.
  * - `lazy`: Load on first access (non-blocking init)
  */
 export type LoadingStrategy = 'eager' | 'lazy';
@@ -51,9 +52,9 @@ export const loadingStrategySchema = z.enum(['eager', 'lazy']);
 export interface GetCredentialOptions {
   /** Force refresh even if cached and valid */
   forceRefresh?: boolean;
-  /** Required scopes (for OAuth providers) */
+  /** Required scopes (for OAuth providers). Accepted but not applied yet: the factory is not given them. */
   scopes?: string[];
-  /** Timeout for credential acquisition in ms */
+  /** Timeout for credential acquisition in ms. Accepted but not applied yet: acquisition is not cut short. */
   timeout?: number;
 }
 
@@ -198,7 +199,7 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
 
   /**
    * Factory function to acquire credentials.
-   * Called on first access (lazy) or session init (eager).
+   * Called on first access, whatever `loading` says.
    */
   factory: CredentialFactory<T>;
 
@@ -225,7 +226,10 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
   /** Custom metadata to pass to factory */
   metadata?: Record<string, unknown>;
 
-  /** Required for this provider to be available (default: false) */
+  /**
+   * Required for this provider to be available (default: false). Accepted but not read yet: a tool's own
+   * `authProviders: [{ name, required }]` is what refuses a call without the credential.
+   */
   required?: boolean;
 
   /**

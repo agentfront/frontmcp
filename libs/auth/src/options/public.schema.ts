@@ -53,6 +53,13 @@ export const publicAuthOptionsSchema = z.object({
    * @default HS256 with `JWT_SECRET`
    */
   signKey: jwkSchema.or(z.instanceof(Uint8Array)).optional(),
+
+  /**
+   * What a request whose bearer is a JWT this server does not verify gets: `'reject'` answers 401,
+   * `'anonymous'` serves it as an anonymous caller, as a request without a token is.
+   * @default 'reject'
+   */
+  foreignTokens: z.enum(['reject', 'anonymous']).optional(),
 } satisfies RawZodShape<PublicAuthOptionsInterface>);
 
 // ============================================
