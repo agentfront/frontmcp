@@ -45,7 +45,7 @@ export class GetWeatherTool extends ToolContext {
 
     if (!response.ok) {
       // Use this.fail() for business-logic errors
-      this.fail(new Error(`Weather API error: ${response.status} ${response.statusText}`));
+      this.fail(`Weather API error: ${response.status} ${response.statusText}`);
     }
 
     const data = await response.json();

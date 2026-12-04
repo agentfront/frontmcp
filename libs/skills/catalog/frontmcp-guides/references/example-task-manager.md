@@ -199,7 +199,7 @@ export class CreateTaskTool extends ToolContext {
     const userId = this.auth?.user.sub;
 
     if (!userId) {
-      this.fail(new Error('Authentication required'));
+      this.fail('Authentication required');
     }
 
     const task = await store.create({
@@ -255,7 +255,7 @@ export class ListTasksTool extends ToolContext {
     const userId = this.auth?.user.sub;
 
     if (!userId) {
-      this.fail(new Error('Authentication required'));
+      this.fail('Authentication required');
     }
 
     let tasks = await store.list(userId);
@@ -313,7 +313,7 @@ export class UpdateTaskTool extends ToolContext {
     const userId = this.auth?.user.sub;
 
     if (!userId) {
-      this.fail(new Error('Authentication required'));
+      this.fail('Authentication required');
     }
 
     // No try/catch needed — the framework handles errors in the tool execution flow.
@@ -359,7 +359,7 @@ export class DeleteTaskTool extends ToolContext {
     const userId = this.auth?.user.sub;
 
     if (!userId) {
-      this.fail(new Error('Authentication required'));
+      this.fail('Authentication required');
     }
 
     // No try/catch needed — the framework handles errors in the tool execution flow.

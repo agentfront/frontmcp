@@ -312,7 +312,7 @@ class GenerateTestsPrompt extends PromptContext {
   async execute(args: Record<string, string>): Promise<GetPromptResult> {
     const validFrameworks = ['jest', 'mocha', 'vitest'];
     if (!validFrameworks.includes(args.framework)) {
-      this.fail(new Error(`Unsupported test framework: "${args.framework}". Supported: ${validFrameworks.join(', ')}`));
+      this.fail(`Unsupported test framework: "${args.framework}". Supported: ${validFrameworks.join(', ')}`);
     }
 
     return {

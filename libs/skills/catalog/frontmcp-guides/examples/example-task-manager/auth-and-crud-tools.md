@@ -54,7 +54,7 @@ export class CreateTaskTool extends ToolContext {
     // Get the authenticated user's id from FrontMcpAuthContext (`this.auth.user.sub`)
     const userId = this.auth?.user.sub;
     if (!userId) {
-      this.fail(new Error('Authentication required'));
+      this.fail('Authentication required');
     }
 
     const task = await store.create({
@@ -106,7 +106,7 @@ export class ListTasksTool extends ToolContext {
     const userId = this.auth?.user.sub;
 
     if (!userId) {
-      this.fail(new Error('Authentication required'));
+      this.fail('Authentication required');
     }
 
     let tasks = await store.list(userId);
