@@ -39,7 +39,7 @@ class DeployTool extends ToolContext {
 @Tool({ name: 'approve_deploy', description: 'Grants this session approval to deploy', inputSchema: {} })
 class ApproveDeployTool extends ToolContext {
   async execute() {
-    await this.approval.grantSessionApproval('ops:deploy');
+    await this.approval.grantSessionApproval('ops.deploy');
     return { approved: true };
   }
 }

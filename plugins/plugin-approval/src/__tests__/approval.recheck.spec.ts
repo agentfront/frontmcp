@@ -23,7 +23,7 @@ import { ApprovalStorageStore } from '../stores';
 import { ApprovalScope, ApprovalState } from '../types';
 import { json, startApprovalReceiver, type ApprovalReceiver } from './helpers/approval-receiver';
 
-const DEPLOY_TOOL_ID = 'ops:deploy_service';
+const DEPLOY_TOOL_ID = 'ops.deploy_service';
 const ALICE: DirectAuthContext = { sessionId: 'session-alice', user: { sub: 'alice' }, token: 'alice-access-token' };
 
 const deployed: string[] = [];

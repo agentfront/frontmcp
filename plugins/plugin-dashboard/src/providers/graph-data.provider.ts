@@ -1,4 +1,5 @@
 import { Provider, ScopeEntry } from '@frontmcp/sdk';
+import { NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
 
 import { GraphDataProviderToken } from '../dashboard.symbol';
 import type { GraphData, GraphEdge, GraphMetadata, GraphNode } from '../shared/types';
@@ -193,7 +194,7 @@ export class GraphDataProvider {
       const tools = scope.tools?.getTools?.(true) || [];
       for (const tool of tools) {
         // Skip dashboard tools
-        if (tool.fullName?.startsWith('dashboard:')) {
+        if (tool.fullName?.startsWith(`dashboard${NAMESPACED_NAME_SEPARATOR}`)) {
           continue;
         }
         const toolId = `tool:${tool.fullName}`;

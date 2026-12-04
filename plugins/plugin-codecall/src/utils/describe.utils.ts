@@ -1,6 +1,7 @@
 // file: libs/plugins/src/codecall/utils/describe.utils.ts
 
 import type { JSONSchema } from '@frontmcp/lazy-zod';
+import { NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
 
 /** JSON Schema type from Zod v4 */
 type JsonSchema = JSONSchema.JSONSchema;
@@ -35,11 +36,11 @@ const INTENT_PATTERNS: Record<Exclude<ToolIntent, 'action' | 'unknown'>, RegExp>
 
 /**
  * Detect the intent of a tool from its name.
- * Extracts the action verb from tool names like "users:create" or "orders:list".
+ * Extracts the action verb from tool names like "users.create" or "orders.list".
  */
 export function detectToolIntent(toolName: string, description?: string): ToolIntent {
-  // Extract action verb from tool name (e.g., "users:create" -> "create")
-  const parts = toolName.split(':');
+  // Extract action verb from tool name (e.g., "users.create" -> "create")
+  const parts = toolName.split(NAMESPACED_NAME_SEPARATOR);
   const actionPart = parts.length > 1 ? parts[parts.length - 1] : toolName;
 
   // Check each intent pattern
@@ -524,10 +525,10 @@ return filtered.items || filtered;`,
 // ==========================================
 
 /**
- * Extract entity name from tool name (e.g., "users:create" -> "user")
+ * Extract entity name from tool name (e.g., "users.create" -> "user")
  */
 function extractEntityName(toolName: string): string {
-  const parts = toolName.split(':');
+  const parts = toolName.split(NAMESPACED_NAME_SEPARATOR);
   const entity = parts.length > 1 ? parts[0] : toolName;
   // Singularize simple plurals
   return entity.endsWith('s') && !entity.endsWith('ss') ? entity.slice(0, -1) : entity;

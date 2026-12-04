@@ -86,7 +86,7 @@ describe('the credential gate under MCP 2026-07-28', () => {
       expect.objectContaining({
         mode: 'url',
         url: CONNECT_URL,
-        message: 'Connect github to continue: tool "cloud:deploy" needs it.',
+        message: 'Connect github to continue: tool "cloud.deploy" needs it.',
         elicitationId: expect.any(String),
       }),
     );

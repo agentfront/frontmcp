@@ -1,5 +1,7 @@
 // file: libs/sdk/src/resource/flows/resources-list.flow.ts
 
+import { namespacedName } from '@frontmcp/utils';
+
 import {
   Flow,
   FlowBase,
@@ -321,7 +323,7 @@ export default class ResourcesListFlow extends FlowBase<typeof name> {
 
       const resolved = found.map(({ ownerName, resource }) => {
         const baseName = resource.metadata.name;
-        const finalName = conflicts.has(baseName) ? `${ownerName}:${baseName}` : baseName;
+        const finalName = conflicts.has(baseName) ? namespacedName(ownerName, baseName) : baseName;
         return { ownerName, resource, finalName };
       });
 

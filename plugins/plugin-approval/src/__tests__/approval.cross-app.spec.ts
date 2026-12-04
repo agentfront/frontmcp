@@ -106,7 +106,7 @@ describe('ApprovalPlugin installed on one app of a server with several apps', ()
   });
 
   it("runs another app's tool once the plugin's store approves it", async () => {
-    await server.callTool('grant', { toolId: 'billing:refund' }, { authContext: CALLER });
+    await server.callTool('grant', { toolId: 'billing.refund' }, { authContext: CALLER });
 
     expect(await outcome(server, 'refund')).toBe('ran');
   });

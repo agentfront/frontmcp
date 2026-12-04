@@ -173,8 +173,8 @@ describe('GraphDataProvider', () => {
       const scope = createMockScope({
         tools: {
           getTools: () => [
-            { name: 'graph', fullName: 'dashboard:graph', metadata: {} },
-            { name: 'list-tools', fullName: 'dashboard:list-tools', metadata: {} },
+            { name: 'graph', fullName: 'dashboard.graph', metadata: {} },
+            { name: 'list-tools', fullName: 'dashboard.list-tools', metadata: {} },
             { name: 'my-tool', fullName: 'my-tool', metadata: {} },
           ],
         },

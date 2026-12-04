@@ -1,10 +1,72 @@
 /**
- * 2.0 (BC2-045): a tool name longer than the 128 characters MCP allows stops startup.
+ * 2.0 (BC2-045): a namespaced or owner-prefixed name a client sees joins its parts with `.`, and a tool name longer
+ * than the 128 characters MCP allows stops startup.
  */
 import 'reflect-metadata';
 
-import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import { App, LogLevel, Prompt, PromptContext, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import { connect } from '../../direct/connect';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+
+function lookupTool(app: string) {
+  @Tool({ name: 'lookup', inputSchema: {} })
+  class LookupTool extends ToolContext {
+    async execute() {
+      return { app };
+    }
+  }
+  return LookupTool;
+}
+
+@Prompt({ name: 'summary', arguments: [] })
+class CrmSummaryPrompt extends PromptContext {
+  async execute() {
+    return { messages: [{ role: 'user' as const, content: { type: 'text' as const, text: 'crm summary' } }] };
+  }
+}
+
+@Prompt({ name: 'summary', arguments: [] })
+class ErpSummaryPrompt extends PromptContext {
+  async execute() {
+    return { messages: [{ role: 'user' as const, content: { type: 'text' as const, text: 'erp summary' } }] };
+  }
+}
+
+@App({ id: 'crm', name: 'CRM', tools: [lookupTool('crm')], prompts: [CrmSummaryPrompt] })
+class CrmApp {}
+
+@App({ id: 'erp', name: 'ERP', tools: [lookupTool('erp')], prompts: [ErpSummaryPrompt] })
+class ErpApp {}
+
+const config: FrontMcpConfigInput = {
+  info: { name: 'namespaced-names', version: '1.0.0' },
+  apps: [CrmApp, ErpApp],
+  logging: { level: LogLevel.Off },
+};
+
+describe('owner-prefixed names', () => {
+  it('lists two tools of one name as app.name, and calls each by that name', async () => {
+    const client = await connect(config);
+    const tools = (await client.listTools()) as Array<{ name: string }>;
+    const crm = (await client.callTool('crm.lookup', {})) as { structuredContent?: unknown };
+    const old = (await client.callTool('crm:lookup', {})) as { isError?: boolean };
+    await client.close();
+
+    expect(tools.map((tool) => tool.name).sort()).toEqual(['crm.lookup', 'erp.lookup']);
+    expect(crm.structuredContent).toEqual({ app: 'crm' });
+    expect(old.isError).toBe(true);
+  });
+
+  it('lists two prompts of one name as app.name, and gets each by that name', async () => {
+    const server = await FrontMcpInstance.createDirect(config);
+    const { prompts } = await server.listPrompts();
+    const erp = await server.getPrompt('erp.summary', {});
+    await server.dispose();
+
+    expect(prompts.map((prompt) => prompt.name).sort()).toEqual(['crm.summary', 'erp.summary']);
+    expect(JSON.stringify(erp.messages)).toContain('erp summary');
+  });
+});
 
 describe('tool name length', () => {
   function serverWithToolNamed(name: string): FrontMcpConfigInput {

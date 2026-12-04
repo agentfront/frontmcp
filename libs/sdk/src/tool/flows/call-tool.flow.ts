@@ -55,12 +55,7 @@ import {
 import { callSurfaceOf, entryUnavailableError, isOfferedOnSurface } from '../../common/availability';
 import { resolveInputUndeclaredKeysPolicy } from '../../common/metadata/input-policy';
 import { normalizeToolAuthProviders, resolveToolVisibility } from '../../common/metadata/tool.metadata';
-import {
-  lookupTool,
-  ownerQualifiedName,
-  toolAliasesOf,
-  toolNameCandidates,
-} from '../../common/utils/tool-lookup.utils';
+import { lookupTool, toolAliasesOf, toolNameCandidates } from '../../common/utils/tool-lookup.utils';
 import { runOnSurface } from '../../context/call-surface';
 import { getRunningTool, runAsTool } from '../../context/running-tool';
 import { canDeliverNotifications, handleWaitingFallback, type FallbackHandlerDeps } from '../../elicitation/helpers';
@@ -494,7 +489,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // When the resolution came through the alias rather than the original
     // request name, log a one-time deprecation hint so callers can migrate
     // off the legacy spelling.
-    const exactNames = [name, ownerQualifiedName(name)];
+    const exactNames = [name];
     if (tool && toolAliasesOf(tool).includes(name)) {
       this.logAliasCall(tool, name);
     } else if (tool && !exactNames.includes(tool.fullName) && !exactNames.includes(tool.name)) {

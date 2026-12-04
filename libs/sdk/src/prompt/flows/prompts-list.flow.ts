@@ -1,5 +1,7 @@
 // file: libs/sdk/src/prompt/flows/prompts-list.flow.ts
 
+import { namespacedName } from '@frontmcp/utils';
+
 import {
   Flow,
   FlowBase,
@@ -317,7 +319,7 @@ export default class PromptsListFlow extends FlowBase<typeof name> {
 
       const resolved = found.map(({ ownerName, prompt }) => {
         const baseName = prompt.metadata.name;
-        const finalName = conflicts.has(baseName) ? `${ownerName}:${baseName}` : baseName;
+        const finalName = conflicts.has(baseName) ? namespacedName(ownerName, baseName) : baseName;
         return { ownerName, prompt, finalName };
       });
 

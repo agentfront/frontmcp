@@ -4,6 +4,7 @@ import { AuthorityDeniedError, type AuthoritiesMetadata } from '@frontmcp/auth';
 import { type Token } from '@frontmcp/di';
 import { toJSONSchema, internalZ as z } from '@frontmcp/lazy-zod';
 import { type CallToolRequest, type CallToolResult, type TextContent, type Tool } from '@frontmcp/protocol';
+import { namespacedName } from '@frontmcp/utils';
 
 import { ConfigService } from '../builtin/config';
 import {
@@ -199,7 +200,7 @@ export class AgentInstance<
     this.providerRegistry = providers;
     this.name = record.metadata.id ?? record.metadata.name;
     this.id = record.metadata.id ?? record.metadata.name;
-    this.fullName = this.owner.id + ':' + this.name;
+    this.fullName = namespacedName(this.owner.id, this.name);
     this.scope = this.providerRegistry.getActiveScope();
     this.hooks = this.scope.hooks;
 

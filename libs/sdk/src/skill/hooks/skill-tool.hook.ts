@@ -1,5 +1,7 @@
 // file: libs/sdk/src/skill/hooks/skill-tool.hook.ts
 
+import { NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
+
 import { FlowHooksOf, type FrontMcpLogger } from '../../common';
 import { ToolApprovalRequiredError, ToolNotAllowedError } from '../errors/tool-not-allowed.error';
 import type { SkillSessionManager } from '../session/skill-session.manager';
@@ -159,7 +161,7 @@ export function createSkillToolGuardHook(
     @Will('checkToolAuthorization', { priority: -1000 })
     async checkSkillToolAuthorization(ctx: SkillToolHookContext): Promise<void> {
       // The name the resolved tool is registered and called under (its `id`, else its `name`), as
-      // allowlists hold it; not fullName, whose owner prefix ("my-app:tool-name") no allowlist holds.
+      // allowlists hold it; not fullName, whose owner prefix ("my-app.tool-name") no allowlist holds.
       const { tool } = ctx.state;
       const rawToolName =
         tool?.name || tool?.metadata?.id || tool?.metadata?.name || ctx.state.input?.name || tool?.fullName;
@@ -223,7 +225,7 @@ export function createSkillToolGuardHook(
 
 /**
  * The names a skill's allowlist may hold for a tool, most specific first: the name it is called by; for an `App.esm()`
- * or `App.remote()` tool, its own name in the package or server (`esm.echo` → `echo`); for a full name `owner:name`,
+ * or `App.remote()` tool, its own name in the package or server (`esm.echo` → `echo`); for a full name `owner.name`,
  * the name without the owner. A dotted name is never cut at an arbitrary dot, so `admin.tools.list` doesn't pass
  * for an allowlisted `list`.
  */
@@ -232,9 +234,9 @@ function allowlistNamesOf(rawToolName: string, tool: SkillToolHookContext['state
   const annotations = tool?.metadata?.annotations;
   const ownName = annotations?.['frontmcp:esmTool'] ?? annotations?.['frontmcp:remoteTool'];
   if (typeof ownName === 'string' && ownName !== rawToolName) names.push(ownName);
-  // A full name is `owner:name`, with the owner's own id possibly holding `:` (`agent:x:name`)
-  if (tool?.fullName === rawToolName && rawToolName.includes(':')) {
-    names.push(rawToolName.slice(rawToolName.lastIndexOf(':') + 1));
+  if (tool?.fullName === rawToolName) {
+    const separator = rawToolName.indexOf(NAMESPACED_NAME_SEPARATOR);
+    if (separator > 0) names.push(rawToolName.slice(separator + 1));
   }
   return names;
 }

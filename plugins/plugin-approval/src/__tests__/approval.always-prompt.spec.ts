@@ -22,8 +22,8 @@ import { createMemoryStorage, type RootStorage } from '@frontmcp/utils';
 
 import { ApprovalPlugin, ApprovalRequiredError, ApprovalScope, ApprovalState } from '../index';
 
-const DELETE_ACCOUNT_ID = 'accounts:delete_account';
-const PURGE_REPO_ID = 'accounts:purge_repo';
+const DELETE_ACCOUNT_ID = 'accounts.delete_account';
+const PURGE_REPO_ID = 'accounts.purge_repo';
 const REPO_CONTEXT = { type: 'repository', identifier: 'acme/api' };
 const SESSION_ID = 'session-alice';
 

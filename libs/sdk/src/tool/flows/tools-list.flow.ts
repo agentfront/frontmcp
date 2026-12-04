@@ -1,4 +1,6 @@
 // tools/flows/list-tools.flow.ts
+import { namespacedName } from '@frontmcp/utils';
+
 import {
   Flow,
   FlowBase,
@@ -453,7 +455,7 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
 
       const resolved = found.map(({ appName, tool }) => {
         const baseName = tool.metadata.id ?? tool.metadata.name;
-        const finalName = conflicts.has(baseName) ? `${appName}:${baseName}` : baseName;
+        const finalName = conflicts.has(baseName) ? namespacedName(appName, baseName) : baseName;
         return { appName, tool, finalName };
       });
 

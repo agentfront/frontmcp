@@ -1,6 +1,7 @@
 // file: libs/sdk/src/prompt/prompt.instance.ts
 
 import { GetPromptResultSchema, type GetPromptResult } from '@frontmcp/protocol';
+import { namespacedName } from '@frontmcp/utils';
 
 import {
   PromptContext,
@@ -34,7 +35,7 @@ export class PromptInstance extends PromptEntry {
     this.owner = owner;
     this._providers = providers;
     this.name = record.metadata.name;
-    this.fullName = this.owner.id + ':' + this.name;
+    this.fullName = namespacedName(this.owner.id, this.name);
     this.scope = this._providers.getActiveScope();
     this.hooks = this.scope.hooks;
 

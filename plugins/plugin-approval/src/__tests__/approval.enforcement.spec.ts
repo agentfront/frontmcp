@@ -28,7 +28,7 @@ import { ApprovalStorageStore } from '../stores';
 const PRE_APPROVED_CONTEXT = { type: 'deployment', identifier: 'prod-eu-blue' };
 
 /** The gate keys approvals by the tool's full name, which includes its app id. */
-const DEPLOY_TOOL_ID = 'ops:deploy_service';
+const DEPLOY_TOOL_ID = 'ops.deploy_service';
 
 const executedDeployments: string[] = [];
 

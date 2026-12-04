@@ -241,7 +241,7 @@ describe('static entry-class hooks on stages before the instance exists (#701)',
     });
 
     it('runs for its prompt asked for by the app-qualified name prompts/list may give it', async () => {
-      const greeting = await server.getPrompt('static-hooks:greeting', { name: 'Ada' });
+      const greeting = await server.getPrompt('static-hooks.greeting', { name: 'Ada' });
 
       expect(JSON.stringify(greeting)).toContain('Hello Dr. Ada');
     });

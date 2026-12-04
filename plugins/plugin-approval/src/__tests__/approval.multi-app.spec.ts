@@ -22,8 +22,8 @@ import { createMemoryStorage, type RootStorage } from '@frontmcp/utils';
 
 import { ApprovalPlugin, ApprovalRequiredError, ApprovalScope, ApprovalState } from '../index';
 
-const ALPHA_DEPLOY_ID = 'alpha:alpha_deploy';
-const BETA_DEPLOY_ID = 'beta:beta_deploy';
+const ALPHA_DEPLOY_ID = 'alpha.alpha_deploy';
+const BETA_DEPLOY_ID = 'beta.beta_deploy';
 const SESSION_ID = 'session-alice';
 
 const executedDeployments: string[] = [];

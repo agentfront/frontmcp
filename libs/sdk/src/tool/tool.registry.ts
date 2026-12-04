@@ -1,6 +1,6 @@
 import { getMetadata, tokenName, type Token } from '@frontmcp/di';
 import { type ServerCapabilities } from '@frontmcp/protocol';
-import { ensureMaxLen, getRuntimeContext, isEntryAvailable, sepFor } from '@frontmcp/utils';
+import { ensureMaxLen, getRuntimeContext, isEntryAvailable, namespacedName, sepFor } from '@frontmcp/utils';
 
 import {
   type AppEntry,
@@ -842,7 +842,7 @@ function assertNoAliasConflicts(tools: readonly ToolAliasCandidate[]): void {
 /** The names the tool built from `record` under `owner` will answer to, read without building it (and its hooks). */
 function aliasCandidateOf(record: ToolRecord, owner: EntryOwnerRef): ToolAliasCandidate {
   const name = record.metadata.id || record.metadata.name;
-  return { name, fullName: `${owner.id}:${name}`, metadata: record.metadata };
+  return { name, fullName: namespacedName(owner.id, name), metadata: record.metadata };
 }
 
 /* -------------------- lineage utility -------------------- */

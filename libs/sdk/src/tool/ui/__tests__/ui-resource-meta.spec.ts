@@ -325,6 +325,6 @@ describe('handleUIResourceRead — custom resourceUri and unknown widgets (#645)
     const registry = new ToolUIRegistry();
     registry.registerTool('lookup');
 
-    expect(handleUIResourceRead('ui://widget/crm%3Alookup.html', registry).result).toBeDefined();
+    expect(handleUIResourceRead('ui://widget/crm.lookup.html', registry).result).toBeDefined();
   });
 });

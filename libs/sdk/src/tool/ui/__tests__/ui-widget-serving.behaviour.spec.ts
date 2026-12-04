@@ -8,7 +8,8 @@
  *
  * GHSA-xp6r-ggxc-j7q8 (follow-up): `tools/list` advertises
  * `ui://widget/${encodeURIComponent(name)}.html`, but the URI parser accepted only raw
- * characters, so a namespaced `app:tool` widget (advertised as `app%3Atool`) could not be read.
+ * characters, so a namespaced `app:tool` widget (advertised as `app%3Atool`) could not be read. Since 2.0 the
+ * name is `app.tool`, which needs no encoding.
  */
 import 'reflect-metadata';
 
@@ -118,10 +119,10 @@ describe('widget URIs advertised by tools/list read back (GHSA-xp6r-ggxc-j7q8)',
       name: string;
       _meta?: { ui?: { resourceUri?: string } };
     }>;
-    const namespaced = tools.find((tool) => tool.name.includes(':'));
+    const namespaced = tools.find((tool) => tool.name.includes('.'));
     const resourceUri = namespaced?._meta?.ui?.resourceUri ?? '';
 
-    expect(resourceUri).toMatch(/^ui:\/\/widget\/[a-z]+%3Alookup\.html$/);
+    expect(resourceUri).toMatch(/^ui:\/\/widget\/[a-z]+\.lookup\.html$/);
 
     const { message } = await rpc20260728(server.handler, 'resources/read', { uri: resourceUri });
 

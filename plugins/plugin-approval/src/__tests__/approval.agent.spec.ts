@@ -20,7 +20,7 @@ import { createMemoryStorage, type RootStorage } from '@frontmcp/utils';
 import { ApprovalPlugin, ApprovalRequiredError } from '../index';
 
 /** The gate keys approvals by the tool's full name, which includes its app id. */
-const AGENT_TOOL_ID = 'ops:invoke_release';
+const AGENT_TOOL_ID = 'ops.invoke_release';
 
 const releases: string[] = [];
 

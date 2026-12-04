@@ -91,7 +91,7 @@ describe('a server frontmcp dev starts', () => {
     await handler(pingCall.clone());
 
     expect(await callEventsIn(eventsFile)).toEqual([
-      expect.objectContaining({ type: 'call', method: 'tools/call', entry: 'desk:ping', outcome: 'ok' }),
+      expect.objectContaining({ type: 'call', method: 'tools/call', entry: 'desk.ping', outcome: 'ok' }),
     ]);
   });
 
@@ -106,7 +106,7 @@ describe('a server frontmcp dev starts', () => {
     await handler(pingCall.clone());
 
     expect(await callEventsIn(eventsFile)).toEqual([
-      expect.objectContaining({ type: 'call', method: 'tools/call', entry: 'desk:ping', outcome: 'ok' }),
+      expect.objectContaining({ type: 'call', method: 'tools/call', entry: 'desk.ping', outcome: 'ok' }),
     ]);
     expect(logs).toHaveLength(1);
   });
