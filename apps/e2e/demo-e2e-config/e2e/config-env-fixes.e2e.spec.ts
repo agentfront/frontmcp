@@ -1,9 +1,10 @@
 /**
  * E2E tests for how ConfigPlugin reads the environment:
  * - a schema's number and boolean fields get numbers and booleans, from `.env` and from the process;
- * - which value wins for a variable set in both (`envPrecedence`, and the default with its warning);
+ * - which value wins for a variable set in both: the environment by default, `.env` with `envPrecedence: 'file'`;
  * - no "Context property 'config' already exists" warning at startup;
- * - a `PORT` in `.env` and the server's port (`applyPort`, and the default with its warning).
+ * - the one port order (BC2-022): `PORT`, a `PORT` in `.env`, `http.port`, `FRONTMCP_HTTP_PORT`, then 3000; and one
+ *   warning for the removed `applyPort`.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -46,19 +47,11 @@ test.describe('A variable set in the environment and in .env, by default', () =>
     env: { APP_NAME: 'from-shell' },
   });
 
-  test('serves the .env value without a schema, and warns once naming the variable', async ({ mcp, server }) => {
+  test("serves the environment's value without a schema, and does not warn", async ({ mcp, server }) => {
     const result = await mcp.tools.call('get-config', { key: 'APP_NAME' });
 
-    expect(result).toHaveTextContent('ConfigPluginE2E');
-    const warnings = server
-      .getLogs()
-      .join('\n')
-      .split('\n')
-      .filter((line) => line.includes('envPrecedence'));
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('APP_NAME');
-    expect(warnings[0]).toContain("The default becomes 'process' in 2.0");
-    expect(warnings[0]).not.toContain('from-shell');
+    expect(result).toHaveTextContent('from-shell');
+    expect(server.getLogs().join('\n')).not.toContain('envPrecedence');
   });
 
   test("does not warn that the 'config' context property already exists", async ({ server }) => {
@@ -66,18 +59,18 @@ test.describe('A variable set in the environment and in .env, by default', () =>
   });
 });
 
-test.describe("A variable set in the environment and in .env, with envPrecedence: 'process'", () => {
+test.describe("A variable set in the environment and in .env, with envPrecedence: 'file'", () => {
   test.use({
     server: 'apps/e2e/demo-e2e-config/src/precedence.main.ts',
     project: 'demo-e2e-config',
     publicMode: true,
-    env: { APP_NAME: 'from-shell', CONFIG_E2E_ENV_PRECEDENCE: 'process' },
+    env: { APP_NAME: 'from-shell', CONFIG_E2E_ENV_PRECEDENCE: 'file' },
   });
 
-  test("serves the environment's value, without the warning", async ({ mcp, server }) => {
+  test('serves the .env value, without a warning', async ({ mcp, server }) => {
     const result = await mcp.tools.call('get-config', { key: 'APP_NAME' });
 
-    expect(result).toHaveTextContent('from-shell');
+    expect(result).toHaveTextContent('ConfigPluginE2E');
     expect(server.getLogs().join('\n')).not.toContain('envPrecedence');
   });
 });
@@ -114,10 +107,12 @@ interface StartedServer {
   output: () => string;
 }
 
-/** Start `port.main.ts` without PORT in its environment, and wait until `port` answers. */
+/** Start `port.main.ts` with `env` and no other PORT or FRONTMCP_HTTP_PORT, and wait until `port` answers. */
 async function startPortServer(env: Record<string, string>, port: number): Promise<StartedServer> {
-  const childEnv: NodeJS.ProcessEnv = { ...process.env, ...env, FORCE_COLOR: '0', NO_COLOR: '1' };
-  delete childEnv['PORT'];
+  const inherited: NodeJS.ProcessEnv = { ...process.env };
+  delete inherited['PORT'];
+  delete inherited['FRONTMCP_HTTP_PORT'];
+  const childEnv: NodeJS.ProcessEnv = { ...inherited, ...env, FORCE_COLOR: '0', NO_COLOR: '1' };
   let output = '';
   const child = spawn('npx', ['tsx', join(__dirname, '../src/port.main.ts')], { env: childEnv, detached: true });
   child.stdout?.on('data', (data: Buffer) => (output += data.toString()));
@@ -159,26 +154,52 @@ describe('PORT in .env', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('by default, the server keeps its port and warns once, naming PORT and applyPort', async () => {
+  it('listens on the PORT of .env, ahead of http.port', async () => {
     const httpPort = await freePort();
 
-    started = await startPortServer({ CONFIG_E2E_PORT_DIR: dir, CONFIG_E2E_HTTP_PORT: String(httpPort) }, httpPort);
+    started = await startPortServer({ CONFIG_E2E_PORT_DIR: dir, CONFIG_E2E_HTTP_PORT: String(httpPort) }, filePort);
+
+    expect(await answers(httpPort)).toBe(false);
+    expect(started.output()).not.toContain('applyPort');
+  });
+
+  it('listens on the PORT of the environment, ahead of .env and http.port', async () => {
+    const envPort = await freePort();
+    const httpPort = await freePort();
+
+    started = await startPortServer(
+      { CONFIG_E2E_PORT_DIR: dir, CONFIG_E2E_HTTP_PORT: String(httpPort), PORT: String(envPort) },
+      envPort,
+    );
 
     expect(await answers(filePort)).toBe(false);
+    expect(await answers(httpPort)).toBe(false);
+  });
+
+  it('puts http.port ahead of FRONTMCP_HTTP_PORT, the port frontmcp.config sets', async () => {
+    await writeFile(join(dir, '.env'), 'OTHER=1\n');
+    const configPort = await freePort();
+    const httpPort = await freePort();
+
+    started = await startPortServer(
+      { CONFIG_E2E_PORT_DIR: dir, CONFIG_E2E_HTTP_PORT: String(httpPort), FRONTMCP_HTTP_PORT: String(configPort) },
+      httpPort,
+    );
+    expect(await answers(configPort)).toBe(false);
+    stopServer(started);
+
+    started = await startPortServer({ CONFIG_E2E_PORT_DIR: dir, FRONTMCP_HTTP_PORT: String(configPort) }, configPort);
+    expect(await answers(configPort)).toBe(true);
+  });
+
+  it('warns once that applyPort is no longer an option, naming BC2-022, and still applies the PORT of .env', async () => {
+    started = await startPortServer({ CONFIG_E2E_PORT_DIR: dir, CONFIG_E2E_APPLY_PORT: 'false' }, filePort);
+
     const warnings = started
       .output()
       .split('\n')
       .filter((line) => line.includes('applyPort'));
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('PORT is set in a .env file');
-    expect(warnings[0]).toContain('In 2.0');
-    expect(warnings[0]).not.toContain(String(filePort));
-  });
-
-  it('with applyPort: true, the server listens on the PORT of .env, without the warning', async () => {
-    started = await startPortServer({ CONFIG_E2E_PORT_DIR: dir, CONFIG_E2E_APPLY_PORT: '1' }, filePort);
-
-    expect(await answers(filePort)).toBe(true);
-    expect(started.output()).not.toContain('applyPort');
+    expect(warnings[0]).toContain('#bc2-022-one-port-precedence-with-the-process-environment-first');
   });
 });

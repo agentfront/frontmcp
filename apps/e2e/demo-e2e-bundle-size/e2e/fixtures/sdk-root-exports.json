@@ -492,6 +492,7 @@
   "registerMetricsRoutes": "function",
   "REGISTRY_SERVER_NAME_PATTERN": "object",
   "RELATED_TASK_META_KEY": "string",
+  "resolveHttpPort": "function",
   "RUN_TASK_ENV_VAR": "string",
   "RUN_TASK_SUBCOMMAND": "string",
   "RateLimitError": "class",

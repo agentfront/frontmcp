@@ -1,56 +1,27 @@
-import { getCwd, getEnv } from '@frontmcp/utils';
+import { getCwd } from '@frontmcp/utils';
 
-import {
-  DynamicPlugin,
-  FrontMcpLogger,
-  Plugin,
-  ProviderScope,
-  type FrontMcpConfigType,
-  type ProviderType,
-} from '../../common';
-import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
+import { DynamicPlugin, FrontMcpLogger, Plugin, ProviderScope, type ProviderType } from '../../common';
 import { ConfigPluginConfigToken } from './config.symbols';
 import type { ConfigPluginOptions, ConfigPluginOptionsInput } from './config.types';
 import { loadConfig } from './providers/config-loader';
 import { ConfigService } from './providers/config.service';
-import {
-  applyPortFromEnvFiles,
-  loadEnvFiles,
-  populateProcessEnv,
-  portFromEnvFiles,
-  processEnvEntries,
-} from './providers/env-loader';
+import { applyPortFromEnvFiles, loadEnvFiles, populateProcessEnv, processEnvEntries } from './providers/env-loader';
 
-/**
- * Without `applyPort`, say once at startup when the .env files set a `PORT` the server does not listen on: it
- * read `PORT` for `http.port` before the files loaded. Names the variable and the option, never the value.
- */
-function warnOfUnappliedPort(
-  options: ConfigPluginOptions<object>,
-  logger: FrontMcpLogger,
-  serverConfig: FrontMcpConfigType | undefined,
-): void {
-  if (options.applyPort !== undefined || !options.loadEnv || !options.populateProcessEnv) return;
-  // A PORT already in the environment wins over the files, with the option too
-  if (getEnv('PORT') !== undefined) return;
-  const filePort = portFromEnvFiles(options.basePath ?? getCwd(), options.envPath, options.localEnvPath);
-  if (filePort === undefined) return;
-  const servedPort = serverConfig?.http?.port ?? 3000;
-  if (Number(filePort) === servedPort) return;
-  logger.warn(
-    "[config] PORT is set in a .env file but is not the server's port: FrontMCP reads PORT before ConfigPlugin " +
-      'loads the file. Set ConfigPlugin.init({ applyPort: true }) to listen on it (an http.port in @FrontMcp ' +
-      "still wins), or applyPort: false to keep this without the warning. In 2.0 the file's PORT applies by default.",
-  );
-}
+/** The entry of BREAKING_CHANGES.v2.md about the one port order that replaced `applyPort`. */
+const PORT_ORDER_ENTRY =
+  'https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md' +
+  '#bc2-022-one-port-precedence-with-the-process-environment-first';
 
-/** The warning for variables whose `.env` value wins over the process environment's without a schema. */
-function fileWinsWarning(keys: readonly string[]): string {
-  return (
-    `[config] ${keys.join(', ')} ${keys.length === 1 ? 'is' : 'are'} set both in the environment and in a .env file, ` +
-    'with different values; without a schema ConfigPlugin serves the .env value. ' +
-    "Set envPrecedence: 'file' to keep that, or 'process' to let the environment win, as it does with a schema. " +
-    "The default becomes 'process' in 2.0."
+let warnedRemovedApplyPort = false;
+
+/** Say once per process that `applyPort`, removed in 2.0, is ignored: a `.env` `PORT` always applies. */
+function warnOfRemovedApplyPort(options: object): void {
+  if (warnedRemovedApplyPort || !('applyPort' in options)) return;
+  warnedRemovedApplyPort = true;
+  console.warn(
+    '[frontmcp] ConfigPlugin.init({ applyPort }) is no longer an option and is ignored: a PORT in a .env file ' +
+      "applies unless the process environment has one, ahead of @FrontMcp's http.port. Remove applyPort. " +
+      `See ${PORT_ORDER_ENTRY}`,
   );
 }
 
@@ -135,9 +106,11 @@ export default class ConfigPlugin<TConfig extends object = Record<string, string
       ...options,
     } as ConfigPluginOptions<TConfig>;
 
-    // The .env files load when the server starts, after FrontMCP has read PORT for `http.port`:
-    // with `applyPort`, apply that one variable now, while the server's options are still being built.
-    if (this.options.applyPort === true && this.options.loadEnv && this.options.populateProcessEnv) {
+    // The .env files load when the server starts, after FrontMCP has read PORT for `http.port`: apply that one
+    // variable now, while the server's options are still being built, so a `.env` `PORT` the process environment
+    // does not have wins over `http.port` (BC2-022).
+    warnOfRemovedApplyPort(options);
+    if (this.options.loadEnv && this.options.populateProcessEnv) {
       applyPortFromEnvFiles(this.options.basePath ?? getCwd(), this.options.envPath, this.options.localEnvPath);
     }
   }
@@ -170,14 +143,8 @@ export default class ConfigPlugin<TConfig extends object = Record<string, string
       name: 'config:service',
       provide: ConfigService,
       scope: ProviderScope.GLOBAL,
-      inject: () => [ConfigPluginConfigToken, FrontMcpLogger, FrontMcpConfig] as const,
-      useFactory: async (
-        pluginConfig: ConfigPluginOptions<T>,
-        logger: FrontMcpLogger,
-        serverConfig?: FrontMcpConfigType,
-      ): Promise<ConfigService<T>> => {
-        warnOfUnappliedPort(pluginConfig, logger, serverConfig);
-
+      inject: () => [ConfigPluginConfigToken, FrontMcpLogger] as const,
+      useFactory: async (pluginConfig: ConfigPluginOptions<T>, logger: FrontMcpLogger): Promise<ConfigService<T>> => {
         // If schema provided, use the new loader with nested path support
         if (pluginConfig.schema) {
           const loadedConfig = await loadConfig(pluginConfig.schema, {
@@ -204,14 +171,10 @@ export default class ConfigPlugin<TConfig extends object = Record<string, string
           env = await loadEnvFiles(basePath, pluginConfig.envPath, pluginConfig.localEnvPath);
         }
 
-        // Merge with existing process.env. The env files win here unless `envPrecedence` is 'process',
-        // which is the order with a schema: 2.0 makes it the default, so say where the two orders differ.
+        // Merge with existing process.env: the process environment wins, as with a schema, unless
+        // `envPrecedence` is 'file' (BC2-022)
         const processEnv = processEnvEntries();
-        const merged = pluginConfig.envPrecedence === 'process' ? { ...env, ...processEnv } : { ...processEnv, ...env };
-        if (pluginConfig.envPrecedence === undefined) {
-          const differing = Object.keys(env).filter((key) => key in processEnv && processEnv[key] !== env[key]);
-          if (differing.length > 0) logger.warn(fileWinsWarning(differing));
-        }
+        const merged = pluginConfig.envPrecedence === 'file' ? { ...processEnv, ...env } : { ...env, ...processEnv };
 
         // Populate process.env if enabled
         if (pluginConfig.populateProcessEnv) {

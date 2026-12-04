@@ -35,8 +35,9 @@ export function buildTargetStatement(target: BuildTargetName): string {
 /**
  * `PORT` / `FRONTMCP_*` defaults for a deployment's `server.http` and `server.cookies`.
  *
- * - `http.port` → `PORT`, `http.socketPath` → `FRONTMCP_DAEMON_SOCKET` — only where the
- *   build controls the listener (`listens`: node, distributed); serverless platforms pick it.
+ * - `http.port` → `FRONTMCP_HTTP_PORT`, `http.socketPath` → `FRONTMCP_DAEMON_SOCKET` — only where the
+ *   build controls the listener (`listens`: node, distributed); serverless platforms pick it. The port is the
+ *   CLI config port, so `PORT` and `@FrontMcp({ http: { port } })` win over it (BC2-022).
  * - `http.cors` → `FRONTMCP_CORS_ORIGINS` (JSON) / `_CREDENTIALS` / `_MAX_AGE`.
  * - `cookies` → `FRONTMCP_AFFINITY_COOKIE` / `_DOMAIN` / `_SAMESITE` (the load-balancer
  *   affinity cookie of a distributed deployment).
@@ -51,7 +52,7 @@ export function serverRuntimeEnv(
   const env: Record<string, string> = {};
   const http = server?.http;
   if (options.listens) {
-    if (http?.port !== undefined) env['PORT'] = String(http.port);
+    if (http?.port !== undefined) env['FRONTMCP_HTTP_PORT'] = String(http.port);
     if (http?.socketPath) env['FRONTMCP_DAEMON_SOCKET'] = http.socketPath;
   }
   const origins = http?.cors?.origins?.filter((origin) => origin.trim().length > 0);

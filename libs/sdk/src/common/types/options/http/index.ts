@@ -19,5 +19,5 @@ export type {
   LandingPageOptions,
   LandingPageInfo,
 } from './interfaces';
-export { defaultHttpPort, httpOptionsSchema } from './schema';
+export { defaultHttpPort, httpOptionsSchema, resolveHttpPort } from './schema';
 export type { HttpOptions, HttpOptionsInput } from './schema';
