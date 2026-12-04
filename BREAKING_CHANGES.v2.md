@@ -1022,11 +1022,28 @@ class Billing {}
 
 ## BC2-043: servingMode 'hybrid' is removed
 
-**Package:** `@frontmcp/ui` | **Category:** removal | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** medium
 
-`'hybrid'` leaves the type; a JS or JSON config that still says it is served as `'static'` with a one-time warning, and `_meta['ui/component']`, `ui/type` and `ui/mimeType` are no longer sent (#1706). `frontmcp upgrade` rewrites it to `'static'`.
+In 1.x, `servingMode: 'hybrid'` served the widget compiled at startup from its `ui://` resource, as `'static'` does, but only to clients detected as ChatGPT, Cursor or an MCP Apps host (one that declares the `io.modelcontextprotocol/ui` extension); every other client, Claude included, got no widget. Each of their results also carried `_meta['ui/component']` (`{ type, hash, toolName }`, no component code), `ui/type` and `ui/mimeType`, which no host reads. In 2.0 `'hybrid'` is gone from `WidgetServingMode`, so TypeScript that sets it no longer compiles. A JavaScript or JSON config, or a value cast past the type, still starts: it is served as `'static'` to every UI-capable client (Gemini still gets no UI), and startup logs one warning for each tool that sets it and one for each `@FrontMcp` or `@App` default. Results no longer carry `ui/component`, `ui/type` or `ui/mimeType` for it; an `'inline'` page (`ui/html` with its `ui/type` and `ui/mimeType`) is unchanged. In `@frontmcp/testing`, `hasToolUI()` no longer looks for `ui/component`: it is true when the result carries `_meta['ui/html']` or the tool's `tools/list` entry names `_meta.ui.resourceUri`, and it lists the tools once per connection when the test has not. A test that expected `false` for a widget served from its resource (`'static'`, `'direct-url'`, `'custom-url'`, or `'auto'` for ChatGPT) now gets `true`; assert `toNotHaveMetaKey('ui/html')` for "no page in the result". To prepare, set `servingMode: 'static'`.
 
-**Automatic fix:** no
+**Before:**
+
+```typescript
+@Tool({ name: 'queue', ui: { template: Queue, servingMode: 'hybrid' } })
+// ChatGPT, Cursor, MCP Apps: structuredContent, plus
+// _meta: { 'ui/component': { type: 'react', hash, toolName: 'queue' }, 'ui/type': 'react', 'ui/mimeType': 'text/html;profile=mcp-app' }
+// Claude and every other client: no widget
+```
+
+**After:**
+
+```typescript
+@Tool({ name: 'queue', ui: { template: Queue, servingMode: 'static' } })
+// Every UI-capable client, Claude included: the widget from ui://widget/queue.html,
+// and the result carries the data only (no ui/component, ui/type or ui/mimeType)
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
 
 ## BC2-044: An ESM app's default namespace is its unscoped package name
 

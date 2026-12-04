@@ -71,7 +71,7 @@ Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client
 - [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
 - [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name (planned)
 - [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of : (planned)
-- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed (planned)
+- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
 - [BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8): Form bodies and Express 4 query strings are flat fields, and JSON must be UTF-8
 - [BC2-013](BREAKING_CHANGES.v2.md#bc2-013-a-streamed-2026-07-28-request-closes-once-its-stream-ends): A streamed 2026-07-28 request closes once its stream ends
@@ -301,9 +301,13 @@ The MCP Skills extension (SEP-2640) only.
 
 Widget serving modes.
 
-- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed (planned)
+- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 
-<!-- TODO: what to check, what to change, how to verify -->
+**What to check.** Search your code and configs for `servingMode: 'hybrid'` (or `"hybrid"`): on a tool's `ui`, and in `@FrontMcp({ ui })` or `@App({ ui })`. Then search your tests and clients for `ui/component`, and for `hasToolUI()` assertions that expect `false`.
+
+**What to change.** Set `servingMode: 'static'`: `frontmcp upgrade` rewrites `'hybrid'` to `'static'` in TypeScript and JavaScript files. It is what `'hybrid'` already did for the clients it served, and 2.0 serves it to every UI-capable client, Claude included, instead of none. Drop any code that reads `_meta['ui/component']`: 2.0 no longer sends it, nor `ui/type` and `ui/mimeType` with it. In tests, `hasToolUI()` is now `true` for a widget served from its `ui://` resource; where a test meant "no page in the result", assert `expect(result).toNotHaveMetaKey('ui/html')`.
+
+**How to verify.** TypeScript compiles with no `'hybrid'` left. The server starts without the warning that names BC2-043. A `tools/call` of the tool, from any UI-capable client, has no `ui/component` key, and `tools/list` gives the tool `_meta.ui.resourceUri`, which `resources/read` serves.
 
 ### Plugins
 
@@ -347,7 +351,7 @@ The Anthropic adapter, step scheduling and run errors.
 What no longer exists, and its replacement. The 1.15 `future` flags are gone too: an unknown key under `future` logs one warning naming its entry.
 
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
-- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed (planned)
+- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 - [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed (planned)
 - [BC2-053](BREAKING_CHANGES.v2.md#bc2-053-the-pre-10-session-options-and-transportsessionmode-are-removed): The pre-1.0 session options and transport.sessionMode are removed (planned)
 - [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
