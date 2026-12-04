@@ -90,6 +90,7 @@ import {
 import { entryFailure } from '../../errors/mcp-answer';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
+import { UNKNOWN_ENTRY_OWNER } from '../../hooks/hook.registry';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import { type Scope } from '../../scope';
@@ -323,7 +324,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       tool = lookupTool(scope, toolName);
     }
     if (tool && (await loadAppOfPlaceholder(scope, tool, 'tools'))) tool = lookupTool(scope, toolName);
-    if (!tool) return undefined;
+    // A name no app has reaches the server's hooks only, never those of a plugin installed on an app (BC2-042)
+    if (!tool) return UNKNOWN_ENTRY_OWNER;
     resolvedTools.remember(rawInput, toolName, tool);
     return hookOwnerIdOf(scope.tools.lineageOf(tool) ?? [], tool.owner);
   }

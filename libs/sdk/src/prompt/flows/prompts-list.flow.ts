@@ -18,8 +18,10 @@ import { ListPromptsRequestSchema, ListPromptsResultSchema, type Prompt } from '
 import { isPubliclyListed, publicAccessFor } from '../../auth/public-access.utils';
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
+import { listHookSlicesOf } from '../../hooks/own-app-slices';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
 import { isListedByAuthorities } from '../../surface/entry-authorized';
+import { appOwnerIdOf } from '../../utils/lineage.utils';
 
 const inputSchema = z.object({
   request: ListPromptsRequestSchema,
@@ -88,6 +90,12 @@ const { Stage } = FlowHooksOf('prompts:list-prompts');
   access: 'public',
 })
 export default class PromptsListFlow extends FlowBase<typeof name> {
+  /** Each app's list hooks run on that app's prompts only (BC2-042). */
+  static override readonly listHookSlices = listHookSlicesOf(['prompts', 'resolvedPrompts'], (item, scope) => {
+    const entry = (item as { prompt?: PromptEntry }).prompt;
+    return entry ? appOwnerIdOf(scope.prompts.lineageOf(entry as never) ?? [], entry.owner) : undefined;
+  });
+
   logger = this.scopeLogger.child('PromptsListFlow');
 
   private sample<T>(arr: T[], n = 5): T[] {

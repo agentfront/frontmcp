@@ -16,6 +16,18 @@ import type ProviderRegistry from '../provider/provider.registry';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
 import { HookInstance } from './hook.instance';
 
+/**
+ * The owner id a flow about one entry resolves when the name or URI it was given matches no entry: only the hooks of
+ * the server, its scope and its server-level plugins run, never those of a plugin installed on an app (2.0, BC2-042).
+ */
+export const UNKNOWN_ENTRY_OWNER = '\u0000frontmcp:unknown-entry';
+
+/** Whether a hook belongs to a plugin installed on an app or an agent. */
+function isAppHook(hook: HookEntry): boolean {
+  const kind = hook.metadata.owner?.kind;
+  return kind === 'app' || kind === 'agent';
+}
+
 /** Whether a hook runs for an entry of `ownerId` by its owner alone. */
 function appliesToOwner(hook: HookEntry, ownerId: string): boolean {
   const hookOwner = hook.metadata.owner;
@@ -259,6 +271,7 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     if (!ownerId) {
       return allHooks;
     }
+    if (ownerId === UNKNOWN_ENTRY_OWNER) return allHooks.filter((hook) => !isAppHook(hook));
     // Filter hooks to include:
     // 1. Global hooks (no owner)
     // 2. Scope/plugin-level hooks (apply globally to all tools)
