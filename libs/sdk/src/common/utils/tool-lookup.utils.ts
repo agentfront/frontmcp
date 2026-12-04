@@ -20,25 +20,16 @@ export function toolAliasesOf(tool: Pick<ToolEntry, 'metadata'>): readonly strin
 }
 
 /**
- * Finds a tool by one of its aliases, then by name, in the scope, then in remote apps whose tools have not reached
- * the scope yet. A name that finds nothing is read as `owner.name`, the full name `owner:name`, so `tools/call` and
- * `this.callTool()` reach the same tools. An alias wins over that reading: `review.list` reaches the tool that
- * declares it, not `review:list`.
+ * Finds a tool by one of its aliases, then by its name or its full name `owner.name`, in the scope, then in remote
+ * apps whose tools have not reached the scope yet, so `tools/call` and `this.callTool()` reach the same tools.
+ * An alias that is another tool's full name stops startup (see {@link describeToolAliasConflicts}).
  */
 export function lookupTool(scope: ToolLookupScope, name: string): ToolEntry | undefined {
-  const fullName = ownerQualifiedName(name);
   const scopeTools = scope.tools.getTools(true);
   return (
     findTool(scope, scopeTools, (entry) => toolAliasesOf(entry).includes(name)) ??
-    findTool(scope, scopeTools, matchesName(name)) ??
-    (fullName === undefined ? undefined : findTool(scope, scopeTools, matchesName(fullName)))
+    findTool(scope, scopeTools, matchesName(name))
   );
-}
-
-/** `owner.name` read as the full name `owner:name`, or `undefined` for a name without an owner part. */
-export function ownerQualifiedName(name: string): string | undefined {
-  const separator = name.indexOf('.');
-  return separator > 0 ? `${name.slice(0, separator)}:${name.slice(separator + 1)}` : undefined;
 }
 
 /** A tool, or the names of one about to be built, as alias conflicts are read from it. */
@@ -59,8 +50,10 @@ export function describeToolAliasConflicts(tools: readonly ToolAliasCandidate[])
   const conflicts: string[] = [];
   for (const tool of uniqueTools) {
     for (const alias of toolAliasesOf(tool)) {
+      // An alias that is the tool's own full name (`billing.charge` on billing's `charge`) reaches that tool anyway
       const named = toolByName.get(alias);
-      if (named) conflicts.push(`alias "${alias}" of tool "${tool.name}" is the name of tool "${named.name}"`);
+      if (named && !(named === tool && alias === tool.fullName))
+        conflicts.push(`alias "${alias}" of tool "${tool.name}" is the name of tool "${named.name}"`);
       const declarer = toolByAlias.get(alias);
       if (declarer && declarer !== tool) {
         conflicts.push(`alias "${alias}" is declared by both "${declarer.fullName}" and "${tool.fullName}"`);

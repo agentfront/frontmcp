@@ -2,7 +2,7 @@
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { CallToolRequest } from '@frontmcp/protocol';
-import { MAX_TOOL_NAME_LENGTH } from '@frontmcp/utils';
+import { MAX_TOOL_NAME_LENGTH, namespacedName } from '@frontmcp/utils';
 
 import {
   ToolContext,
@@ -64,7 +64,7 @@ export class ToolInstance<
     this._providers = providers;
     this.name = record.metadata.id || record.metadata.name;
     assertToolNameLength(this.name);
-    this.fullName = this.owner.id + ':' + this.name;
+    this.fullName = namespacedName(this.owner.id, this.name);
     this.scope = this._providers.getActiveScope();
     this.hooks = this.scope.hooks;
 

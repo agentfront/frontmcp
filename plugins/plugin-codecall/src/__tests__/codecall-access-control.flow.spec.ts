@@ -334,7 +334,7 @@ describe('CodeCall directCalls.allowedTools (GHSA-6w3j-82v5-6qrr)', () => {
   });
 
   it('invokes a tool listed by its bare name when called by its qualified name', async () => {
-    const result = await invoke(server(), 'crm:users:list');
+    const result = await invoke(server(), 'crm.users:list');
 
     expect(result.isError).toBeFalsy();
     expect(executedTools).toEqual(['users:list']);

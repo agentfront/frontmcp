@@ -22,7 +22,7 @@ const PROTOCOL_2026_07_28 = '2026-07-28';
 const PROTOCOL_2025_06_18 = '2025-06-18';
 
 /** The gate keys approvals by the tool's full name, which includes its app id. */
-const DEPLOY_TOOL_ID = 'ops:deploy_service';
+const DEPLOY_TOOL_ID = 'ops.deploy_service';
 
 const executedDeployments: string[] = [];
 

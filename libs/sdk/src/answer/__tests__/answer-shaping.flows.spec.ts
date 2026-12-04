@@ -272,7 +272,7 @@ describe('answer shaping through the flows', () => {
       const result = (await client.callTool('list_events', { count: 2 })) as CallToolResult;
 
       const bytes = bytesOf(result);
-      const labels = { tool: 'events:list_events', client: 'codex' };
+      const labels = { tool: 'events.list_events', client: 'codex' };
       expect(counted).toEqual([
         { name: ANSWER_COUNTERS.bytes, by: bytes, attributes: labels },
         { name: ANSWER_COUNTERS.estimatedTokens, by: Math.ceil(bytes / 4), attributes: labels },

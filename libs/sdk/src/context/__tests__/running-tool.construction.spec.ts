@@ -83,20 +83,20 @@ describe('getRunningTool() while a tool is constructed', () => {
   it('is the tool itself when tools/call builds it', async () => {
     await call('probe');
 
-    expect(seenAtConstruction).toEqual([expect.stringMatching(/:probe$/)]);
+    expect(seenAtConstruction).toEqual([expect.stringMatching(/\.probe$/)]);
   });
 
   it('is the tool itself when an agent calls it through the tool flow', async () => {
     const result = await call('invoke_flow_runner');
 
     expect(result?.['isError']).toBeFalsy();
-    expect(seenAtConstruction).toEqual([expect.stringMatching(/:probe$/)]);
+    expect(seenAtConstruction).toEqual([expect.stringMatching(/\.probe$/)]);
   });
 
   it('is the tool itself when an agent runs it directly (useToolFlow: false)', async () => {
     const result = await call('invoke_direct_runner');
 
     expect(result?.['isError']).toBeFalsy();
-    expect(seenAtConstruction).toEqual([expect.stringMatching(/:probe$/)]);
+    expect(seenAtConstruction).toEqual([expect.stringMatching(/\.probe$/)]);
   });
 });

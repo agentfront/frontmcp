@@ -41,14 +41,14 @@ describe('detectToolIntent', () => {
     ];
 
     it.each(createVerbs)('should detect "create" intent for verb "%s"', (verb) => {
-      expect(detectToolIntent(`users:${verb}`)).toBe('create');
+      expect(detectToolIntent(`users.${verb}`)).toBe('create');
       expect(detectToolIntent(`${verb}User`)).toBe('create');
     });
 
     it('should detect create from tool name', () => {
-      expect(detectToolIntent('users:create')).toBe('create');
-      expect(detectToolIntent('orders:add')).toBe('create');
-      expect(detectToolIntent('products:new')).toBe('create');
+      expect(detectToolIntent('users.create')).toBe('create');
+      expect(detectToolIntent('orders.add')).toBe('create');
+      expect(detectToolIntent('products.new')).toBe('create');
     });
   });
 
@@ -56,12 +56,12 @@ describe('detectToolIntent', () => {
     const deleteVerbs = ['delete', 'remove', 'destroy', 'drop', 'erase', 'clear', 'purge', 'discard', 'eliminate'];
 
     it.each(deleteVerbs)('should detect "delete" intent for verb "%s"', (verb) => {
-      expect(detectToolIntent(`users:${verb}`)).toBe('delete');
+      expect(detectToolIntent(`users.${verb}`)).toBe('delete');
     });
 
     it('should detect delete from tool name', () => {
-      expect(detectToolIntent('users:delete')).toBe('delete');
-      expect(detectToolIntent('orders:remove')).toBe('delete');
+      expect(detectToolIntent('users.delete')).toBe('delete');
+      expect(detectToolIntent('orders.remove')).toBe('delete');
     });
   });
 
@@ -69,12 +69,12 @@ describe('detectToolIntent', () => {
     const getVerbs = ['get', 'fetch', 'retrieve', 'read', 'obtain', 'load', 'pull', 'access'];
 
     it.each(getVerbs)('should detect "get" intent for verb "%s"', (verb) => {
-      expect(detectToolIntent(`users:${verb}`)).toBe('get');
+      expect(detectToolIntent(`users.${verb}`)).toBe('get');
     });
 
     it('should detect get from tool name', () => {
-      expect(detectToolIntent('users:get')).toBe('get');
-      expect(detectToolIntent('orders:fetch')).toBe('get');
+      expect(detectToolIntent('users.get')).toBe('get');
+      expect(detectToolIntent('orders.fetch')).toBe('get');
     });
   });
 
@@ -82,13 +82,13 @@ describe('detectToolIntent', () => {
     const updateVerbs = ['update', 'edit', 'modify', 'change', 'patch', 'set', 'alter', 'revise'];
 
     it.each(updateVerbs)('should detect "update" intent for verb "%s"', (verb) => {
-      expect(detectToolIntent(`users:${verb}`)).toBe('update');
+      expect(detectToolIntent(`users.${verb}`)).toBe('update');
     });
 
     it('should detect update from tool name', () => {
-      expect(detectToolIntent('users:update')).toBe('update');
-      expect(detectToolIntent('orders:edit')).toBe('update');
-      expect(detectToolIntent('profile:patch')).toBe('update');
+      expect(detectToolIntent('users.update')).toBe('update');
+      expect(detectToolIntent('orders.edit')).toBe('update');
+      expect(detectToolIntent('profile.patch')).toBe('update');
     });
   });
 
@@ -96,12 +96,12 @@ describe('detectToolIntent', () => {
     const listVerbs = ['list', 'all', 'index', 'enumerate', 'show', 'display', 'view', 'browse'];
 
     it.each(listVerbs)('should detect "list" intent for verb "%s"', (verb) => {
-      expect(detectToolIntent(`users:${verb}`)).toBe('list');
+      expect(detectToolIntent(`users.${verb}`)).toBe('list');
     });
 
     it('should detect list from tool name', () => {
-      expect(detectToolIntent('users:list')).toBe('list');
-      expect(detectToolIntent('orders:all')).toBe('list');
+      expect(detectToolIntent('users.list')).toBe('list');
+      expect(detectToolIntent('orders.all')).toBe('list');
     });
   });
 
@@ -109,19 +109,19 @@ describe('detectToolIntent', () => {
     const searchVerbs = ['search', 'find', 'query', 'lookup', 'locate', 'discover'];
 
     it.each(searchVerbs)('should detect "search" intent for verb "%s"', (verb) => {
-      expect(detectToolIntent(`users:${verb}`)).toBe('search');
+      expect(detectToolIntent(`users.${verb}`)).toBe('search');
     });
 
     it('should detect search from tool name', () => {
-      expect(detectToolIntent('users:search')).toBe('search');
-      expect(detectToolIntent('products:find')).toBe('search');
+      expect(detectToolIntent('users.search')).toBe('search');
+      expect(detectToolIntent('products.find')).toBe('search');
     });
   });
 
   describe('Unknown Intent', () => {
     it('should return unknown for unrecognized verbs', () => {
-      expect(detectToolIntent('users:process')).toBe('unknown');
-      expect(detectToolIntent('users:handle')).toBe('unknown');
+      expect(detectToolIntent('users.process')).toBe('unknown');
+      expect(detectToolIntent('users.handle')).toBe('unknown');
       expect(detectToolIntent('custom-action')).toBe('unknown');
     });
   });
@@ -156,9 +156,9 @@ describe('detectToolIntent', () => {
 describe('Intent-Specific Example Generators', () => {
   describe('generateCreateExample', () => {
     it('should generate create example with entity name', () => {
-      const result = generateCreateExample('users:create');
+      const result = generateCreateExample('users.create');
       expect(result.description).toBe('Create a new user');
-      expect(result.code).toContain("callTool('users:create'");
+      expect(result.code).toContain("callTool('users.create'");
     });
 
     it('should include required parameters from schema', () => {
@@ -171,7 +171,7 @@ describe('Intent-Specific Example Generators', () => {
         required: ['email', 'name'],
       };
 
-      const result = generateCreateExample('users:create', schema);
+      const result = generateCreateExample('users.create', schema);
       expect(result.code).toContain('email');
       expect(result.code).toContain('name');
     });
@@ -179,9 +179,9 @@ describe('Intent-Specific Example Generators', () => {
 
   describe('generateGetExample', () => {
     it('should generate get example with entity name', () => {
-      const result = generateGetExample('users:get');
+      const result = generateGetExample('users.get');
       expect(result.description).toContain('user');
-      expect(result.code).toContain("callTool('users:get'");
+      expect(result.code).toContain("callTool('users.get'");
     });
 
     it('should detect ID parameter', () => {
@@ -193,7 +193,7 @@ describe('Intent-Specific Example Generators', () => {
         required: ['id'],
       };
 
-      const result = generateGetExample('users:get', schema);
+      const result = generateGetExample('users.get', schema);
       expect(result.description).toBe('Get user by id');
       expect(result.code).toContain('id:');
     });
@@ -207,7 +207,7 @@ describe('Intent-Specific Example Generators', () => {
         required: ['userId'],
       };
 
-      const result = generateGetExample('users:get', schema);
+      const result = generateGetExample('users.get', schema);
       expect(result.description).toBe('Get user by userId');
       expect(result.code).toContain('userId:');
     });
@@ -215,22 +215,22 @@ describe('Intent-Specific Example Generators', () => {
 
   describe('generateListExample', () => {
     it('should generate list example with entity name', () => {
-      const result = generateListExample('users:list');
+      const result = generateListExample('users.list');
       expect(result.description).toBe('List all users');
-      expect(result.code).toContain("callTool('users:list'");
+      expect(result.code).toContain("callTool('users.list'");
     });
 
     it('should not include pagination code (use generatePaginationExample instead)', () => {
-      const result = generateListExample('users:list');
+      const result = generateListExample('users.list');
       expect(result.code).not.toContain('offset');
     });
   });
 
   describe('generateUpdateExample', () => {
     it('should generate update example with entity name', () => {
-      const result = generateUpdateExample('users:update');
+      const result = generateUpdateExample('users.update');
       expect(result.description).toContain('user');
-      expect(result.code).toContain("callTool('users:update'");
+      expect(result.code).toContain("callTool('users.update'");
     });
 
     it('should include ID parameter when present', () => {
@@ -243,7 +243,7 @@ describe('Intent-Specific Example Generators', () => {
         required: ['id'],
       };
 
-      const result = generateUpdateExample('users:update', schema);
+      const result = generateUpdateExample('users.update', schema);
       expect(result.description).toBe('Update user by id');
       expect(result.code).toContain('id:');
     });
@@ -251,9 +251,9 @@ describe('Intent-Specific Example Generators', () => {
 
   describe('generateDeleteExample', () => {
     it('should generate delete example with entity name', () => {
-      const result = generateDeleteExample('users:delete');
+      const result = generateDeleteExample('users.delete');
       expect(result.description).toContain('user');
-      expect(result.code).toContain("callTool('users:delete'");
+      expect(result.code).toContain("callTool('users.delete'");
     });
 
     it('should detect ID parameter', () => {
@@ -265,7 +265,7 @@ describe('Intent-Specific Example Generators', () => {
         required: ['id'],
       };
 
-      const result = generateDeleteExample('users:delete', schema);
+      const result = generateDeleteExample('users.delete', schema);
       expect(result.description).toBe('Delete user by id');
       expect(result.code).toContain('id:');
     });
@@ -273,9 +273,9 @@ describe('Intent-Specific Example Generators', () => {
 
   describe('generateSearchExample', () => {
     it('should generate search example with entity name', () => {
-      const result = generateSearchExample('users:search');
+      const result = generateSearchExample('users.search');
       expect(result.description).toBe('Search for users');
-      expect(result.code).toContain("callTool('users:search'");
+      expect(result.code).toContain("callTool('users.search'");
     });
 
     it('should detect query parameter', () => {
@@ -286,7 +286,7 @@ describe('Intent-Specific Example Generators', () => {
         },
       };
 
-      const result = generateSearchExample('users:search', schema);
+      const result = generateSearchExample('users.search', schema);
       expect(result.code).toContain('"query": "search term"');
     });
 
@@ -298,7 +298,7 @@ describe('Intent-Specific Example Generators', () => {
         },
       };
 
-      const result = generateSearchExample('users:search', schema);
+      const result = generateSearchExample('users.search', schema);
       expect(result.code).toContain('"searchTerm": "search term"');
     });
   });
@@ -306,32 +306,32 @@ describe('Intent-Specific Example Generators', () => {
 
 describe('generateSmartExample', () => {
   it('should route to create example for create tools', () => {
-    const result = generateSmartExample('users:create');
+    const result = generateSmartExample('users.create');
     expect(result.description).toBe('Create a new user');
   });
 
   it('should route to get example for get tools', () => {
-    const result = generateSmartExample('users:get');
+    const result = generateSmartExample('users.get');
     expect(result.description).toContain('user');
   });
 
   it('should route to list example for list tools', () => {
-    const result = generateSmartExample('users:list');
+    const result = generateSmartExample('users.list');
     expect(result.description).toBe('List all users');
   });
 
   it('should route to update example for update tools', () => {
-    const result = generateSmartExample('users:update');
+    const result = generateSmartExample('users.update');
     expect(result.description).toContain('user');
   });
 
   it('should route to delete example for delete tools', () => {
-    const result = generateSmartExample('users:delete');
+    const result = generateSmartExample('users.delete');
     expect(result.description).toContain('user');
   });
 
   it('should route to search example for search tools', () => {
-    const result = generateSmartExample('users:search');
+    const result = generateSmartExample('users.search');
     expect(result.description).toBe('Search for users');
   });
 
@@ -344,13 +344,13 @@ describe('generateSmartExample', () => {
       },
     };
 
-    const result = generateSmartExample('users:list', schema);
+    const result = generateSmartExample('users.list', schema);
     expect(result.code).toContain('limit');
     expect(result.code).toContain('offset');
   });
 
   it('should fall back to basic example for unknown intent', () => {
-    const result = generateSmartExample('something:process');
+    const result = generateSmartExample('something.process');
     expect(result.description).toContain('Basic usage');
   });
 });
@@ -403,12 +403,12 @@ describe('hasPaginationParams', () => {
 
 describe('Entity Name Extraction', () => {
   it('should extract and singularize entity from tool name', () => {
-    const result = generateCreateExample('users:create');
+    const result = generateCreateExample('users.create');
     expect(result.description).toBe('Create a new user');
   });
 
   it('should handle entity names ending in "ss"', () => {
-    const result = generateCreateExample('access:create');
+    const result = generateCreateExample('access.create');
     expect(result.description).toBe('Create a new access');
   });
 
@@ -435,8 +435,8 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('users:get', inputSchema, outputSchema);
-    expect(result).toContain("callTool('users:get'");
+    const result = jsonSchemaToSignature('users.get', inputSchema, outputSchema);
+    expect(result).toContain("callTool('users.get'");
     expect(result).toContain('id: string');
     expect(result).toContain('name?: string');
     expect(result).toContain('Promise<');
@@ -444,8 +444,8 @@ describe('jsonSchemaToSignature', () => {
   });
 
   it('should handle tool with no input schema', () => {
-    const result = jsonSchemaToSignature('users:list');
-    expect(result).toContain("callTool('users:list', {})");
+    const result = jsonSchemaToSignature('users.list');
+    expect(result).toContain("callTool('users.list', {})");
     expect(result).toContain('Promise<unknown>');
   });
 
@@ -458,7 +458,7 @@ describe('jsonSchemaToSignature', () => {
       required: ['id'],
     };
 
-    const result = jsonSchemaToSignature('users:get', inputSchema);
+    const result = jsonSchemaToSignature('users.get', inputSchema);
     expect(result).toContain('id: string');
     expect(result).toContain('Promise<unknown>');
   });
@@ -472,7 +472,7 @@ describe('jsonSchemaToSignature', () => {
       required: ['status'],
     };
 
-    const result = jsonSchemaToSignature('users:update', inputSchema);
+    const result = jsonSchemaToSignature('users.update', inputSchema);
     expect(result).toContain('"active"');
     expect(result).toContain('"inactive"');
     expect(result).toContain('"pending"');
@@ -486,7 +486,7 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('users:update', inputSchema);
+    const result = jsonSchemaToSignature('users.update', inputSchema);
     expect(result).toContain('string[]');
   });
 
@@ -498,7 +498,7 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('users:update', inputSchema);
+    const result = jsonSchemaToSignature('users.update', inputSchema);
     expect(result).toContain('unknown[]');
   });
 
@@ -511,7 +511,7 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('test:tool', inputSchema);
+    const result = jsonSchemaToSignature('test.tool', inputSchema);
     expect(result).toContain('count?: number');
     expect(result).toContain('index?: number');
   });
@@ -524,7 +524,7 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('test:tool', inputSchema);
+    const result = jsonSchemaToSignature('test.tool', inputSchema);
     expect(result).toContain('active?: boolean');
   });
 
@@ -536,7 +536,7 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('test:tool', inputSchema);
+    const result = jsonSchemaToSignature('test.tool', inputSchema);
     expect(result).toContain('value?: null');
   });
 
@@ -553,7 +553,7 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('test:tool', inputSchema);
+    const result = jsonSchemaToSignature('test.tool', inputSchema);
     expect(result).toContain('user?:');
     expect(result).toContain('name?: string');
   });
@@ -566,7 +566,7 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('test:tool', inputSchema);
+    const result = jsonSchemaToSignature('test.tool', inputSchema);
     expect(result).toContain('Record<string, unknown>');
   });
 
@@ -578,7 +578,7 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('test:tool', inputSchema);
+    const result = jsonSchemaToSignature('test.tool', inputSchema);
     expect(result).toContain('string | number');
   });
 
@@ -592,7 +592,7 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('test:tool', inputSchema);
+    const result = jsonSchemaToSignature('test.tool', inputSchema);
     expect(result).toContain('string | number');
   });
 
@@ -606,7 +606,7 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('test:tool', inputSchema);
+    const result = jsonSchemaToSignature('test.tool', inputSchema);
     expect(result).toContain('boolean | string');
   });
 
@@ -616,7 +616,7 @@ describe('jsonSchemaToSignature', () => {
       properties: {},
     };
 
-    const result = jsonSchemaToSignature('test:tool', inputSchema);
+    const result = jsonSchemaToSignature('test.tool', inputSchema);
     expect(result).toContain('{}');
   });
 
@@ -629,14 +629,14 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('test:tool', inputSchema);
+    const result = jsonSchemaToSignature('test.tool', inputSchema);
     expect(result).toContain('data?: string');
   });
 
   it('should handle non-object schema as input', () => {
     const inputSchema = { type: 'string' as const };
 
-    const result = jsonSchemaToSignature('test:tool', inputSchema);
+    const result = jsonSchemaToSignature('test.tool', inputSchema);
     expect(result).toContain('string');
   });
 
@@ -648,7 +648,7 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('test:tool', inputSchema);
+    const result = jsonSchemaToSignature('test.tool', inputSchema);
     expect(result).toContain('unknown');
   });
 
@@ -660,7 +660,7 @@ describe('jsonSchemaToSignature', () => {
       },
     };
 
-    const result = jsonSchemaToSignature('test:tool', inputSchema);
+    const result = jsonSchemaToSignature('test.tool', inputSchema);
     expect(result).toContain('unknown');
   });
 });
@@ -779,9 +779,9 @@ describe('jsonSchemaToNaturalLanguage', () => {
 
 describe('generateBasicExample', () => {
   it('should generate basic example for tool without schema', () => {
-    const result = generateBasicExample('users:action');
-    expect(result.description).toBe('Basic usage of users:action');
-    expect(result.code).toContain("callTool('users:action', {})");
+    const result = generateBasicExample('users.action');
+    expect(result.description).toBe('Basic usage of users.action');
+    expect(result.code).toContain("callTool('users.action', {})");
   });
 
   it('should generate basic example with sample params from schema', () => {
@@ -794,7 +794,7 @@ describe('generateBasicExample', () => {
       required: ['userId', 'email'],
     };
 
-    const result = generateBasicExample('users:action', schema);
+    const result = generateBasicExample('users.action', schema);
     expect(result.code).toContain('abc123');
     expect(result.code).toContain('user@example.com');
   });
@@ -808,7 +808,7 @@ describe('generateBasicExample', () => {
       required: ['format'],
     };
 
-    const result = generateBasicExample('export:data', schema);
+    const result = generateBasicExample('export.data', schema);
     expect(result.code).toContain('json');
   });
 
@@ -821,7 +821,7 @@ describe('generateBasicExample', () => {
       required: ['status'],
     };
 
-    const result = generateBasicExample('users:filter', schema);
+    const result = generateBasicExample('users.filter', schema);
     expect(result.code).toContain('active');
   });
 
@@ -834,7 +834,7 @@ describe('generateBasicExample', () => {
       required: ['version'],
     };
 
-    const result = generateBasicExample('api:call', schema);
+    const result = generateBasicExample('api.call', schema);
     expect(result.code).toContain('v1');
   });
 
@@ -847,7 +847,7 @@ describe('generateBasicExample', () => {
       required: ['name'],
     };
 
-    const result = generateBasicExample('users:create', schema);
+    const result = generateBasicExample('users.create', schema);
     expect(result.code).toContain('Example');
   });
 
@@ -860,7 +860,7 @@ describe('generateBasicExample', () => {
       required: ['url'],
     };
 
-    const result = generateBasicExample('links:create', schema);
+    const result = generateBasicExample('links.create', schema);
     expect(result.code).toContain('https://example.com');
   });
 
@@ -873,7 +873,7 @@ describe('generateBasicExample', () => {
       required: ['limit'],
     };
 
-    const result = generateBasicExample('users:list', schema);
+    const result = generateBasicExample('users.list', schema);
     expect(result.code).toContain('10');
   });
 
@@ -886,7 +886,7 @@ describe('generateBasicExample', () => {
       required: ['offset'],
     };
 
-    const result = generateBasicExample('users:list', schema);
+    const result = generateBasicExample('users.list', schema);
     expect(result.code).toContain('0');
   });
 
@@ -899,7 +899,7 @@ describe('generateBasicExample', () => {
       required: ['page'],
     };
 
-    const result = generateBasicExample('users:list', schema);
+    const result = generateBasicExample('users.list', schema);
     expect(result.code).toContain('1');
   });
 
@@ -912,7 +912,7 @@ describe('generateBasicExample', () => {
       required: ['active'],
     };
 
-    const result = generateBasicExample('users:filter', schema);
+    const result = generateBasicExample('users.filter', schema);
     expect(result.code).toContain('true');
   });
 
@@ -925,7 +925,7 @@ describe('generateBasicExample', () => {
       required: ['tags'],
     };
 
-    const result = generateBasicExample('posts:create', schema);
+    const result = generateBasicExample('posts.create', schema);
     expect(result.code).toContain('[]');
   });
 
@@ -938,7 +938,7 @@ describe('generateBasicExample', () => {
       required: ['metadata'],
     };
 
-    const result = generateBasicExample('items:create', schema);
+    const result = generateBasicExample('items.create', schema);
     expect(result.code).toContain('{}');
   });
 
@@ -950,7 +950,7 @@ describe('generateBasicExample', () => {
       },
     };
 
-    const result = generateBasicExample('test:tool', schema);
+    const result = generateBasicExample('test.tool', schema);
     expect(result.code).toContain('{}');
   });
 
@@ -963,14 +963,14 @@ describe('generateBasicExample', () => {
       required: ['valid'],
     };
 
-    const result = generateBasicExample('test:tool', schema);
+    const result = generateBasicExample('test.tool', schema);
     expect(result.code).toContain('{}');
   });
 
   it('should handle non-object schema', () => {
     const schema = { type: 'string' as const };
 
-    const result = generateBasicExample('test:tool', schema);
+    const result = generateBasicExample('test.tool', schema);
     expect(result.code).toContain('{}');
   });
 
@@ -983,7 +983,7 @@ describe('generateBasicExample', () => {
       required: ['value'],
     };
 
-    const result = generateBasicExample('test:tool', schema);
+    const result = generateBasicExample('test.tool', schema);
     // First type in array should be used
     expect(result.code).toContain('"value"');
   });
@@ -997,7 +997,7 @@ describe('generateBasicExample', () => {
       required: ['unknown'],
     };
 
-    const result = generateBasicExample('test:tool', schema);
+    const result = generateBasicExample('test.tool', schema);
     expect(result.code).toContain('null');
   });
 });
@@ -1009,7 +1009,7 @@ describe('generatePaginationExample', () => {
   };
 
   it('should generate pagination example with limit and offset', () => {
-    const result = generatePaginationExample('users:list', limitOffset);
+    const result = generatePaginationExample('users.list', limitOffset);
     expect(result.description).toContain('Pagination example');
     expect(result.code).toContain('"limit": 10');
     expect(result.code).toContain('"offset": 0');
@@ -1024,7 +1024,7 @@ describe('generatePaginationExample', () => {
       properties: { page: { type: 'number' as const }, pageSize: { type: 'number' as const } },
     };
 
-    const result = generatePaginationExample('users:list', schema);
+    const result = generatePaginationExample('users.list', schema);
     expect(result.code).toContain('"page": 1');
     expect(result.code).not.toMatch(/limit|offset/);
   });
@@ -1032,19 +1032,19 @@ describe('generatePaginationExample', () => {
   it('should pass the required properties on every page', () => {
     const schema = { ...limitOffset, properties: { ...limitOffset.properties, region: { type: 'string' as const } } };
 
-    const result = generatePaginationExample('orders:list', { ...schema, required: ['region'] });
+    const result = generatePaginationExample('orders.list', { ...schema, required: ['region'] });
     expect(result.code.match(/"region": "string"/g)).toHaveLength(2);
   });
 
   it('should pass nothing when there is no input schema', () => {
-    const result = generatePaginationExample('users:list');
-    expect(result.code).toContain("callTool('users:list', {})");
+    const result = generatePaginationExample('users.list');
+    expect(result.code).toContain("callTool('users.list', {})");
   });
 });
 
 describe('generateFilterExample', () => {
   it('should generate filter example with specified property', () => {
-    const result = generateFilterExample('users:list', 'status');
+    const result = generateFilterExample('users.list', 'status');
     expect(result.description).toBe('Filter by status');
     expect(result.code).toContain('"status": "value"');
   });
@@ -1055,12 +1055,12 @@ describe('generateFilterExample', () => {
       properties: { status: { type: 'string' as const, enum: ['active', 'suspended'] } },
     };
 
-    const result = generateFilterExample('users:list', 'status', schema);
+    const result = generateFilterExample('users.list', 'status', schema);
     expect(result.code).toContain('"status": "active"');
   });
 
   it('should include result handling', () => {
-    const result = generateFilterExample('orders:list', 'type');
+    const result = generateFilterExample('orders.list', 'type');
     expect(result.code).toContain('filtered.items || filtered');
   });
 });
@@ -1232,7 +1232,7 @@ describe('generateGetExample edge cases', () => {
       required: ['name'],
     };
 
-    const result = generateGetExample('users:get', schema);
+    const result = generateGetExample('users.get', schema);
     expect(result.description).toBe('Get user details');
     expect(result.code).toContain('Example');
   });
@@ -1245,7 +1245,7 @@ describe('generateGetExample edge cases', () => {
       },
     };
 
-    const result = generateGetExample('users:get', schema);
+    const result = generateGetExample('users.get', schema);
     expect(result.description).toBe('Get user by id');
   });
 });
@@ -1264,7 +1264,7 @@ describe('generateUpdateExample edge cases', () => {
       required: ['id'],
     };
 
-    const result = generateUpdateExample('users:update', schema);
+    const result = generateUpdateExample('users.update', schema);
     expect(result.code).not.toContain('"userId"');
     expect(result.code).toContain('id:');
   });
@@ -1278,7 +1278,7 @@ describe('generateUpdateExample edge cases', () => {
       },
     };
 
-    const result = generateUpdateExample('users:update', schema);
+    const result = generateUpdateExample('users.update', schema);
     // When id is found as parameter but no update fields are available
     expect(result.description).toBe('Update user by id');
     expect(result.code).toContain('id:');
@@ -1293,7 +1293,7 @@ describe('generateUpdateExample edge cases', () => {
       },
     };
 
-    const result = generateUpdateExample('users:update', schema);
+    const result = generateUpdateExample('users.update', schema);
     expect(result.description).toBe('Update user');
     expect(result.code).toContain('name');
     expect(result.code).toContain('email');
@@ -1310,7 +1310,7 @@ describe('generateUpdateExample edge cases', () => {
       required: ['id'],
     };
 
-    const result = generateUpdateExample('users:update', schema);
+    const result = generateUpdateExample('users.update', schema);
     expect(result.code).toContain('name');
   });
 });
@@ -1325,7 +1325,7 @@ describe('generateDeleteExample edge cases', () => {
       required: ['name'],
     };
 
-    const result = generateDeleteExample('users:delete', schema);
+    const result = generateDeleteExample('users.delete', schema);
     expect(result.description).toBe('Delete user');
     expect(result.code).toContain('Example');
   });
@@ -1340,8 +1340,8 @@ describe('generateSearchExample edge cases', () => {
       },
     };
 
-    const result = generateSearchExample('users:search', schema);
-    expect(result.code).toContain("callTool('users:search', {})");
+    const result = generateSearchExample('users.search', schema);
+    expect(result.code).toContain("callTool('users.search', {})");
     expect(result.code).not.toContain('query');
   });
 
@@ -1354,7 +1354,7 @@ describe('generateSearchExample edge cases', () => {
       },
     };
 
-    const result = generateSearchExample('tickets:search', schema);
+    const result = generateSearchExample('tickets.search', schema);
     expect(result.code).toContain('"status": "open"');
     expect(result.code).not.toContain('query');
   });
@@ -1369,7 +1369,7 @@ describe('generateSearchExample edge cases', () => {
       required: ['workspaceId'],
     };
 
-    const result = generateSearchExample('docs:search', schema);
+    const result = generateSearchExample('docs.search', schema);
     expect(JSON.parse(result.code.slice(result.code.indexOf('{'), result.code.indexOf('});') + 1))).toEqual({
       query: 'search term',
       workspaceId: 'abc123',
@@ -1384,13 +1384,13 @@ describe('generateSearchExample edge cases', () => {
       },
     };
 
-    const result = generateSearchExample('docs:search', schema);
+    const result = generateSearchExample('docs.search', schema);
     expect(result.code).toContain('"filter": "mine"');
   });
 
   it('should pass nothing when there is no input schema', () => {
-    const result = generateSearchExample('users:search');
-    expect(result.code).toContain("callTool('users:search', {})");
+    const result = generateSearchExample('users.search');
+    expect(result.code).toContain("callTool('users.search', {})");
   });
 
   it('should detect keyword parameter', () => {
@@ -1401,7 +1401,7 @@ describe('generateSearchExample edge cases', () => {
       },
     };
 
-    const result = generateSearchExample('users:search', schema);
+    const result = generateSearchExample('users.search', schema);
     expect(result.code).toContain('"keyword": "search term"');
   });
 
@@ -1413,7 +1413,7 @@ describe('generateSearchExample edge cases', () => {
       },
     };
 
-    const result = generateSearchExample('users:search', schema);
+    const result = generateSearchExample('users.search', schema);
     expect(result.code).toContain('"term": "search term"');
   });
 
@@ -1425,7 +1425,7 @@ describe('generateSearchExample edge cases', () => {
       },
     };
 
-    const result = generateSearchExample('users:search', schema);
+    const result = generateSearchExample('users.search', schema);
     expect(result.code).toContain('"q": "search term"');
   });
 });
@@ -1442,17 +1442,17 @@ describe('constrained schemas (#647)', () => {
 
   describe('generatePaginationExample', () => {
     it('takes the limit from the schema enum', () => {
-      const result = generatePaginationExample('orders:list', paging({ enum: [25, 50] }, {}));
+      const result = generatePaginationExample('orders.list', paging({ enum: [25, 50] }, {}));
       expect(callsOf(result.code)[0]).toMatchObject({ limit: 25 });
     });
 
     it('keeps the limit within its maximum', () => {
-      const result = generatePaginationExample('orders:list', paging({ maximum: 5 }, {}));
+      const result = generatePaginationExample('orders.list', paging({ maximum: 5 }, {}));
       expect(callsOf(result.code)[0]).toMatchObject({ limit: 5 });
     });
 
     it('pages to the next offset the enum permits', () => {
-      const result = generatePaginationExample('orders:list', paging({ enum: [25, 50] }, { enum: [0, 25] }));
+      const result = generatePaginationExample('orders.list', paging({ enum: [25, 50] }, { enum: [0, 25] }));
       expect(callsOf(result.code)).toEqual([
         { limit: 25, offset: 0 },
         { limit: 25, offset: 25 },
@@ -1460,7 +1460,7 @@ describe('constrained schemas (#647)', () => {
     });
 
     it('makes one call when the offset permits no second page', () => {
-      const result = generatePaginationExample('orders:list', paging({}, { const: 0 }));
+      const result = generatePaginationExample('orders.list', paging({}, { const: 0 }));
       expect(callsOf(result.code)).toEqual([{ limit: 10, offset: 0 }]);
       expect(result.code).not.toContain('page2');
     });
@@ -1469,14 +1469,14 @@ describe('constrained schemas (#647)', () => {
   describe('generateSearchExample', () => {
     it('shortens the search term to the maxLength of the property', () => {
       const schema = { type: 'object' as const, properties: { query: { type: 'string' as const, maxLength: 5 } } };
-      const [args] = callsOf(generateSearchExample('docs:search', schema).code) as { query: string }[];
+      const [args] = callsOf(generateSearchExample('docs.search', schema).code) as { query: string }[];
       expect(args.query.length).toBeLessThanOrEqual(5);
       expect(args.query.length).toBeGreaterThan(0);
     });
 
     it('lengthens the search term to the minLength of the property', () => {
       const schema = { type: 'object' as const, properties: { query: { type: 'string' as const, minLength: 15 } } };
-      const [args] = callsOf(generateSearchExample('docs:search', schema).code) as { query: string }[];
+      const [args] = callsOf(generateSearchExample('docs.search', schema).code) as { query: string }[];
       expect(args.query.length).toBeGreaterThanOrEqual(15);
     });
 
@@ -1489,9 +1489,9 @@ describe('constrained schemas (#647)', () => {
         },
         required: ['note'],
       };
-      const [args] = callsOf(generateSearchExample('docs:search', schema).code) as { query: string }[];
+      const [args] = callsOf(generateSearchExample('docs.search', schema).code) as { query: string }[];
       expect(args.query).toHaveLength(256);
-      expect(generateBasicExample('docs:search', schema).code.length).toBeLessThan(1_000);
+      expect(generateBasicExample('docs.search', schema).code.length).toBeLessThan(1_000);
     });
 
     it('omits an optional query that a pattern or a format constrains', () => {
@@ -1500,8 +1500,8 @@ describe('constrained schemas (#647)', () => {
         properties: { query: { type: 'string' as const, pattern: '^[A-Z]+$' } },
       };
       const format = { type: 'object' as const, properties: { query: { type: 'string' as const, format: 'uuid' } } };
-      expect(callsOf(generateSearchExample('docs:search', pattern).code)).toEqual([{}]);
-      expect(callsOf(generateSearchExample('docs:search', format).code)).toEqual([{}]);
+      expect(callsOf(generateSearchExample('docs.search', pattern).code)).toEqual([{}]);
+      expect(callsOf(generateSearchExample('docs.search', format).code)).toEqual([{}]);
     });
   });
 
@@ -1513,15 +1513,15 @@ describe('constrained schemas (#647)', () => {
     };
 
     it('get passes every required property, taking enum values from the schema', () => {
-      expect(generateGetExample('users:get', schema).code).toMatch(/\{ id: 'abc123', workspaceId: 'w1' \}/);
+      expect(generateGetExample('users.get', schema).code).toMatch(/\{ id: 'abc123', workspaceId: 'w1' \}/);
     });
 
     it('delete passes every required property', () => {
-      expect(generateDeleteExample('users:delete', schema).code).toMatch(/\{ id: 'abc123', workspaceId: 'w1' \}/);
+      expect(generateDeleteExample('users.delete', schema).code).toMatch(/\{ id: 'abc123', workspaceId: 'w1' \}/);
     });
 
     it('update passes every required property next to the fields it updates', () => {
-      const code = generateUpdateExample('users:update', {
+      const code = generateUpdateExample('users.update', {
         ...schema,
         properties: { ...schema.properties, name: { type: 'string' as const } },
       }).code;
@@ -1536,8 +1536,8 @@ describe('constrained schemas (#647)', () => {
         properties: { region: { type: 'string' as const, enum: ['eu'] }, note: { type: 'string' as const } },
         required: ['region'],
       };
-      expect(callsOf(generateListExample('orders:list', list).code)).toEqual([{ region: 'eu' }]);
-      expect(callsOf(generateListExample('orders:list').code)).toEqual([{}]);
+      expect(callsOf(generateListExample('orders.list', list).code)).toEqual([{ region: 'eu' }]);
+      expect(callsOf(generateListExample('orders.list').code)).toEqual([{}]);
     });
 
     it('writes an id with a quote or a line break as a valid literal', () => {
@@ -1546,7 +1546,7 @@ describe('constrained schemas (#647)', () => {
         properties: { id: { type: 'string' as const, enum: ["o'neil", 'a\nb'] } },
         required: ['id'],
       };
-      expect(generateGetExample('users:get', schema).code).toContain('{ id: "o\'neil" }');
+      expect(generateGetExample('users.get', schema).code).toContain('{ id: "o\'neil" }');
     });
 
     it('uses an id the schema accepts instead of abc123', () => {
@@ -1555,8 +1555,8 @@ describe('constrained schemas (#647)', () => {
         properties: { id: { type: 'string' as const, ...id } },
         required: ['id'],
       });
-      expect(generateGetExample('users:get', constrained({ enum: ['u-1'] })).code).toContain("id: 'u-1'");
-      expect(generateGetExample('users:get', constrained({ maxLength: 3 })).code).toContain("id: 'abc'");
+      expect(generateGetExample('users.get', constrained({ enum: ['u-1'] })).code).toContain("id: 'u-1'");
+      expect(generateGetExample('users.get', constrained({ maxLength: 3 })).code).toContain("id: 'abc'");
     });
   });
 });

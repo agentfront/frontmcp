@@ -1,6 +1,7 @@
 // file: libs/plugins/src/codecall/tools/describe.tool.ts
 import { toJSONSchema, z, ZodType, type JSONSchema } from '@frontmcp/lazy-zod';
 import { getCallSurface, InvalidInputError, Tool, ToolContext, type ToolEntry } from '@frontmcp/sdk';
+import { NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
 
 import CodeCallConfig from '../providers/code-call.config';
 import { checkCodeCallToolAccess, isBlockedSelfReference } from '../security';
@@ -226,8 +227,8 @@ export default class DescribeTool extends ToolContext {
       return tool.owner.id;
     }
 
-    // Extract from tool name (namespace:name -> namespace)
-    const nameParts = tool.name?.split(':');
+    // Extract from tool name (namespace.name -> namespace)
+    const nameParts = tool.name?.split(NAMESPACED_NAME_SEPARATOR);
     if (nameParts && nameParts.length > 1) {
       return nameParts[0];
     }

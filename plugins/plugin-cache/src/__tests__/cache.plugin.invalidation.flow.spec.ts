@@ -447,8 +447,8 @@ describe('CachePlugin invalidation of a tool that two apps have (#1628)', () => 
       plugins: [CachePlugin.init({ type: 'memory', invalidation: true })],
       logging: { level: LogLevel.Off },
     });
-    await call(server, 'crm:get_customer', { id: '1' });
-    await call(server, 'shop:get_customer', { id: '1' });
+    await call(server, 'crm.get_customer', { id: '1' });
+    await call(server, 'shop.get_customer', { id: '1' });
   });
 
   afterEach(async () => {
@@ -456,24 +456,24 @@ describe('CachePlugin invalidation of a tool that two apps have (#1628)', () => 
   });
 
   it("invalidates only the calling app's tool for a tool name alone", async () => {
-    await call(server, 'crm:forget', { targets: ['get_customer'] });
+    await call(server, 'crm.forget', { targets: ['get_customer'] });
 
-    await expect(call(server, 'crm:get_customer', { id: '1' })).resolves.toMatchObject({ execution: 3 });
-    await expect(call(server, 'shop:get_customer', { id: '1' })).resolves.toMatchObject({ execution: 2 });
+    await expect(call(server, 'crm.get_customer', { id: '1' })).resolves.toMatchObject({ execution: 3 });
+    await expect(call(server, 'shop.get_customer', { id: '1' })).resolves.toMatchObject({ execution: 2 });
   });
 
   it('invalidates the tool of the app a target names', async () => {
-    await call(server, 'crm:forget', { targets: [{ tool: 'get_customer', input: { id: '1' }, app: 'shop' }] });
+    await call(server, 'crm.forget', { targets: [{ tool: 'get_customer', input: { id: '1' }, app: 'shop' }] });
 
-    await expect(call(server, 'crm:get_customer', { id: '1' })).resolves.toMatchObject({ execution: 1 });
-    await expect(call(server, 'shop:get_customer', { id: '1' })).resolves.toMatchObject({ execution: 3 });
+    await expect(call(server, 'crm.get_customer', { id: '1' })).resolves.toMatchObject({ execution: 1 });
+    await expect(call(server, 'shop.get_customer', { id: '1' })).resolves.toMatchObject({ execution: 3 });
   });
 
   it('invalidates the tool in every app with allApps', async () => {
-    await call(server, 'crm:forget', { targets: [{ tool: 'get_customer', allApps: true }] });
+    await call(server, 'crm.forget', { targets: [{ tool: 'get_customer', allApps: true }] });
 
-    await expect(call(server, 'crm:get_customer', { id: '1' })).resolves.toMatchObject({ execution: 3 });
-    await expect(call(server, 'shop:get_customer', { id: '1' })).resolves.toMatchObject({ execution: 4 });
+    await expect(call(server, 'crm.get_customer', { id: '1' })).resolves.toMatchObject({ execution: 3 });
+    await expect(call(server, 'shop.get_customer', { id: '1' })).resolves.toMatchObject({ execution: 4 });
   });
 });
 

@@ -1,5 +1,5 @@
 import { isAnonymousSubject, resolvePrincipal, tenantOf } from '@frontmcp/sdk';
-import { sha256Hex } from '@frontmcp/utils';
+import { NAMESPACED_NAME_SEPARATOR, namespacedName, sha256Hex } from '@frontmcp/utils';
 
 import { CachePluginConfigurationError } from './cache.errors';
 import type { CacheInvalidation } from './cache.types';
@@ -104,7 +104,7 @@ export function generationKeysOfTarget(target: CacheInvalidation, source: Invali
     return source.callerIdentity === undefined ? [] : [callerGenerationKey(source.callerIdentity)];
   }
   const app = target.allApps ? undefined : (target.app ?? source.callingApp);
-  const tool = app === undefined ? target.tool : `${app}:${target.tool}`;
+  const tool = app === undefined ? target.tool : namespacedName(app, target.tool);
   const scope = app === undefined ? ANY_APP : '';
   if (target.input === undefined) return [toolGenerationKey(tool, scope)];
   // Each call in its own app, so a target reaches no other input that one app's validation gives the same form
@@ -113,9 +113,10 @@ export function generationKeysOfTarget(target: CacheInvalidation, source: Invali
   return calls.map((call) => callGenerationKey(call.toolFullName, call.input));
 }
 
-/** The app of a tool, from its full name (`<app id>:<tool name>`) and its name. */
+/** The app of a tool, from its full name (`<app id>.<tool name>`) and its name. */
 export function appOfTool(fullName: string, name: string): string | undefined {
-  return fullName.endsWith(`:${name}`) ? fullName.slice(0, -(name.length + 1)) : undefined;
+  const suffix = `${NAMESPACED_NAME_SEPARATOR}${name}`;
+  return fullName.endsWith(suffix) ? fullName.slice(0, -suffix.length) : undefined;
 }
 
 /**

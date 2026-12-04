@@ -265,8 +265,8 @@ describe('PromptsListFlow', () => {
       });
       prompt2.owner = { kind: 'app', id: 'app-two', ref: {} };
 
-      addPromptToMock(promptRegistry, 'app-one:greeting', prompt1);
-      addPromptToMock(promptRegistry, 'app-two:greeting', prompt2);
+      addPromptToMock(promptRegistry, 'app-one.greeting', prompt1);
+      addPromptToMock(promptRegistry, 'app-two.greeting', prompt2);
 
       const input = {
         request: { method: 'prompts/list', params: {} },
@@ -280,8 +280,8 @@ describe('PromptsListFlow', () => {
 
       const names = result.response.prompts.map((p: any) => p.name);
       // Both should have owner prefix due to conflict
-      expect(names).toContain('app-one:greeting');
-      expect(names).toContain('app-two:greeting');
+      expect(names).toContain('app-one.greeting');
+      expect(names).toContain('app-two.greeting');
     });
 
     it('should not prefix unique prompt names', async () => {
@@ -318,8 +318,8 @@ describe('PromptsListFlow', () => {
       // Should NOT have owner prefix since names are unique
       expect(names).toContain('unique-one');
       expect(names).toContain('unique-two');
-      expect(names).not.toContain('app-one:unique-one');
-      expect(names).not.toContain('app-two:unique-two');
+      expect(names).not.toContain('app-one.unique-one');
+      expect(names).not.toContain('app-two.unique-two');
     });
 
     it('should handle mixed unique and duplicate names', async () => {
@@ -348,8 +348,8 @@ describe('PromptsListFlow', () => {
       });
       prompt3.owner = { kind: 'app', id: 'app-three', ref: {} };
 
-      addPromptToMock(promptRegistry, 'app-one:shared', prompt1);
-      addPromptToMock(promptRegistry, 'app-two:shared', prompt2);
+      addPromptToMock(promptRegistry, 'app-one.shared', prompt1);
+      addPromptToMock(promptRegistry, 'app-two.shared', prompt2);
       addPromptToMock(promptRegistry, 'unique', prompt3);
 
       const input = {
@@ -364,8 +364,8 @@ describe('PromptsListFlow', () => {
 
       const names = result.response.prompts.map((p: any) => p.name);
       // Conflicting names get prefixed
-      expect(names).toContain('app-one:shared');
-      expect(names).toContain('app-two:shared');
+      expect(names).toContain('app-one.shared');
+      expect(names).toContain('app-two.shared');
       // Unique name stays as-is
       expect(names).toContain('unique');
     });

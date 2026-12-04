@@ -31,8 +31,8 @@ import {
   type ApprovalRecord,
 } from '../index';
 
-const DEPLOY_ID = 'ops:deploy';
-const LIMITED_ID = 'ops:limited_deploy';
+const DEPLOY_ID = 'ops.deploy';
+const LIMITED_ID = 'ops.limited_deploy';
 const MAX_TTL_MS = 60_000;
 const REPO_CONTEXT = { type: 'repository', identifier: 'acme/web' };
 

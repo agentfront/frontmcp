@@ -1,6 +1,6 @@
 // file: libs/sdk/src/resource/resource.instance.ts
 
-import { matchUriTemplate, parseUriTemplate } from '@frontmcp/utils';
+import { matchUriTemplate, namespacedName, parseUriTemplate } from '@frontmcp/utils';
 
 import {
   ResourceContext,
@@ -53,7 +53,7 @@ export class ResourceInstance<
     this.owner = owner;
     this._providers = providers;
     this.name = record.metadata.name;
-    this.fullName = this.owner.id + ':' + this.name;
+    this.fullName = namespacedName(this.owner.id, this.name);
     this.scope = this.providers.getActiveScope();
     this.hooks = this.scope.hooks;
 

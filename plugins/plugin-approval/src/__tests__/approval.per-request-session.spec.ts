@@ -17,7 +17,7 @@ import { createMemoryStorage } from '@frontmcp/utils';
 
 import { ApprovalPlugin } from '../index';
 
-const DEPLOY_TOOL_ID = 'ops:deploy_service';
+const DEPLOY_TOOL_ID = 'ops.deploy_service';
 const STATIC_KEY = 'sk-ops-static-key-0001';
 const executedDeployments: string[] = [];
 

@@ -40,7 +40,7 @@ describe('PromptInstance', () => {
       const instance = new PromptInstance(record, createMockProviderRegistry(), createMockOwner());
       await instance.ready;
 
-      expect(instance.fullName).toBe('test-app:named');
+      expect(instance.fullName).toBe('test-app.named');
     });
 
     it('should set owner reference', async () => {

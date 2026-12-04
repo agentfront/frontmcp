@@ -6,6 +6,7 @@
 
 import type { RenderToolTemplateOptions } from '@frontmcp/uipack/adapters';
 import type { ImportResolver } from '@frontmcp/uipack/resolver';
+import { NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
 
 import { InternalMcpError } from '../../errors/mcp.error';
 import { ToolUiConfigurationError } from '../../errors/tool-ui.errors';
@@ -181,12 +182,12 @@ export class ToolUIRegistry {
   }
 
   /**
-   * Whether `name` (or its app-qualified form `app:name`) is a tool with a UI.
+   * Whether `name` (or its app-qualified form `app.name`) is a tool with a UI.
    */
   hasTool(name: string): boolean {
     const known = (n: string) => this.uiTools.has(n) || this.widgets.has(n) || this.resourceMeta.has(n);
     if (known(name)) return true;
-    const sep = name.indexOf(':');
+    const sep = name.indexOf(NAMESPACED_NAME_SEPARATOR);
     return sep > 0 && known(name.slice(sep + 1));
   }
 

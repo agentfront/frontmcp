@@ -295,7 +295,7 @@ describe('ResultHandlesPlugin', () => {
       const [toolName, answer, context] = foldPolicy.mock.calls[1];
       expect(toolName).toBe('export_rows');
       expect(answer).toEqual({ rows: rows(100), total: 100 });
-      expect(context).toMatchObject({ bytes: bytesOf(answer), fullName: 'exports:export_rows' });
+      expect(context).toMatchObject({ bytes: bytesOf(answer), fullName: 'exports.export_rows' });
       expect(context.request.sessionId).toBe('policy-session');
     });
 
@@ -328,7 +328,7 @@ describe('ResultHandlesPlugin', () => {
 
       expect((first.structuredContent as { rows: unknown[] }).rows).toHaveLength(200);
       expect(warnings).toEqual([
-        `Tool "exports:strict_rows" answered ${bytesOf({ rows: rows(200), total: 200 })} bytes, over the ` +
+        `Tool "exports.strict_rows" answered ${bytesOf({ rows: rows(200), total: 200 })} bytes, over the ` +
           '4096-byte fold threshold, but its outputSchema does not admit the folded form { preview, shape, handle }, ' +
           'so its answers are sent whole. Make foldedAnswerSchema a member of a z.union() outputSchema to fold them.',
       ]);
@@ -344,8 +344,8 @@ describe('ResultHandlesPlugin', () => {
       expect((closed.structuredContent as { data: unknown[] }).data).toHaveLength(100);
       expect((broken.structuredContent as { data: unknown[] }).data).toHaveLength(100);
       expect(warnings.map((warning) => warning.slice(0, 32))).toEqual([
-        'Tool "exports:closed_api_rows" a',
-        'Tool "exports:broken_api_rows" a',
+        'Tool "exports.closed_api_rows" a',
+        'Tool "exports.broken_api_rows" a',
       ]);
     });
 
@@ -356,7 +356,7 @@ describe('ResultHandlesPlugin', () => {
 
       expect(result.structuredContent).toEqual({ rows: rows(200), total: 200 });
       expect(warnings).toEqual([
-        'Could not keep the answer of tool "exports:export_rows" for result_query, so it is sent whole: connection refused',
+        'Could not keep the answer of tool "exports.export_rows" for result_query, so it is sent whole: connection refused',
       ]);
     });
 
@@ -738,7 +738,7 @@ describe('ResultHandlesPlugin', () => {
       const [uri, answer, context] = resourcePolicy.mock.calls[0];
       expect(uri).toBe('exports://rows');
       expect(answer).toEqual({ rows: rows(100), total: 100 });
-      expect(context).toMatchObject({ bytes, fullName: 'library:rows-log' });
+      expect(context).toMatchObject({ bytes, fullName: 'library.rows-log' });
       expect(context.request.sessionId).toBe('reader-session');
 
       const slice = await call(client, 'result_query', { handle: folded.handle, path: 'rows[42].id' });
@@ -816,7 +816,7 @@ describe('ResultHandlesPlugin', () => {
         ({
           rawInput: { ctx },
           state: {
-            resource: { fullName: 'library:rows-log' },
+            resource: { fullName: 'library.rows-log' },
             resourceContext,
             output: { contents: [{ uri: 'exports://rows', text: rowsText }] },
             isUIResource: false,
@@ -843,7 +843,7 @@ describe('ResultHandlesPlugin', () => {
       const respond = jest.fn();
       const flowCtx = {
         state: {
-          tool: { fullName: 'exports:export_rows' },
+          tool: { fullName: 'exports.export_rows' },
           toolContext: {
             tryGetContext: () => ({ verifiedSessionId: undefined }),
             auth: { isAnonymous: true, user: { sub: 'anon:1' } },

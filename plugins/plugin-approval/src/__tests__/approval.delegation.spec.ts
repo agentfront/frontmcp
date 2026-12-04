@@ -25,7 +25,7 @@ import ApprovalPlugin from '../approval.plugin';
 import { ApprovalStorageStore } from '../stores';
 import { ApprovalScope, ApprovalState } from '../types';
 
-const TOOL_ID = 'ops:deploy';
+const TOOL_ID = 'ops.deploy';
 const toPlanner: DelegationContext = { delegatorId: 'user-1', delegateId: 'planner', purpose: 'release' };
 const toDeployer = extendDelegation(toPlanner, 'deployer', { purpose: 'deploy step' });
 const toRunner = extendDelegation(toDeployer, 'runner');

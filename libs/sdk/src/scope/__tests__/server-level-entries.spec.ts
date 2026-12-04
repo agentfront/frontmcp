@@ -209,9 +209,9 @@ describe('server-level tool named like an app tool', () => {
       serverConfig({ apps: [app('desk', { tools: [appTool('ping', 'desk')] })] }),
     );
     try {
-      expect(await toolNamesOf(server)).toEqual(['desk:ping', 'server:ping']);
-      expect((await server.callTool('server:ping', {})).structuredContent).toEqual({ reply: 'pong', from: 'server' });
-      expect((await server.callTool('desk:ping', {})).structuredContent).toEqual({ from: 'desk' });
+      expect(await toolNamesOf(server)).toEqual(['desk.ping', 'server.ping']);
+      expect((await server.callTool('server.ping', {})).structuredContent).toEqual({ reply: 'pong', from: 'server' });
+      expect((await server.callTool('desk.ping', {})).structuredContent).toEqual({ from: 'desk' });
     } finally {
       await server.dispose();
     }
@@ -277,10 +277,10 @@ describe('server-level tools on a server with several scopes', () => {
       const billing = servers.get('billing') as DirectMcpServer;
       const crm = servers.get('crm') as DirectMcpServer;
       expect(await toolNamesOf(billing)).toEqual(['charge', 'ping']);
-      expect(await toolNamesOf(crm)).toEqual(['crm:ping', 'server:ping']);
+      expect(await toolNamesOf(crm)).toEqual(['crm.ping', 'server.ping']);
       expect((await billing.callTool('ping', {})).structuredContent).toEqual({ reply: 'pong', from: 'server' });
-      expect((await crm.callTool('server:ping', {})).structuredContent).toEqual({ reply: 'pong', from: 'server' });
-      expect((await crm.callTool('crm:ping', {})).structuredContent).toEqual({ from: 'crm' });
+      expect((await crm.callTool('server.ping', {})).structuredContent).toEqual({ reply: 'pong', from: 'server' });
+      expect((await crm.callTool('crm.ping', {})).structuredContent).toEqual({ from: 'crm' });
     } finally {
       await disposeAll(servers);
     }

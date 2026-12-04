@@ -26,7 +26,7 @@ import { json, startApprovalReceiver, type ApprovalReceiver } from './helpers/ap
 
 const SECRET = 'a-webhook-secret-of-at-least-32-chars';
 const signingKey = signingKeyOf(SECRET);
-const DEPLOY_TOOL_ID = 'ops:deploy_service';
+const DEPLOY_TOOL_ID = 'ops.deploy_service';
 const ALICE: DirectAuthContext = { sessionId: 'session-alice', user: { sub: 'alice' }, token: 'alice-access-token' };
 const BOB: DirectAuthContext = { sessionId: 'session-bob', user: { sub: 'bob' } };
 

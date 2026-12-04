@@ -97,14 +97,14 @@ describe('store generations', () => {
 });
 
 describe('cache generation keys', () => {
-  const call = { toolName: 't', toolFullName: 'crm:t', identity: undefined, tags: ['x'] };
+  const call = { toolName: 't', toolFullName: 'crm.t', identity: undefined, tags: ['x'] };
   const noApp = { callerIdentity: undefined, callingApp: undefined };
 
   it('covers an entry every caller shares by its tool and call, in its app and in any app, and its tags', () => {
     const keys = generationKeysOfCall({ ...call, input: { b: 1, a: 2 } });
 
     expect(keys).toEqual([
-      'generation:tool:crm:t',
+      'generation:tool:crm.t',
       'generation:any-app:tool:t',
       expect.stringMatching(/^generation:call:[0-9a-f]{64}$/),
       expect.stringMatching(/^generation:any-app:call:[0-9a-f]{64}$/),
@@ -137,12 +137,12 @@ describe('cache generation keys', () => {
     const source = {
       ...noApp,
       validatedInputs: () => [
-        { toolFullName: 'crm:t', input: { id: 'a' } },
-        { toolFullName: 'shop:t', input: { id: 'b' } },
+        { toolFullName: 'crm.t', input: { id: 'a' } },
+        { toolFullName: 'shop.t', input: { id: 'b' } },
       ],
     };
     const [, , crmCall] = generationKeysOfCall({ ...call, input: { id: 'a' } });
-    const [, , shopCall] = generationKeysOfCall({ ...call, toolFullName: 'shop:t', input: { id: 'b' } });
+    const [, , shopCall] = generationKeysOfCall({ ...call, toolFullName: 'shop.t', input: { id: 'b' } });
 
     expect(generationKeysOfTarget({ tool: 't', input: { id: 'x' }, allApps: true }, source)).toEqual([
       crmCall,

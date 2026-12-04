@@ -6,7 +6,7 @@
  * fullName vs base name mismatch.
  *
  * The hook needs to correctly extract the base tool name from qualified names
- * (e.g., "my-app:tool-name" -> "tool-name") because allowlists are built from
+ * (e.g., "my-app.tool-name" -> "tool-name") because allowlists are built from
  * unqualified tool names.
  */
 
@@ -108,7 +108,7 @@ describe('SkillToolGuardHook', () => {
 
   describe('tool name extraction', () => {
     it('should extract base name from qualified tool name', async () => {
-      // The hook should extract "allowed_tool" from "my-app:allowed_tool"
+      // The hook should extract "allowed_tool" from "my-app.allowed_tool"
       // because allowlists are built from unqualified names
       const HookClass = createSkillToolGuardHook(sessionManager, {});
       const hook = new HookClass();
@@ -119,7 +119,7 @@ describe('SkillToolGuardHook', () => {
         // Create a context with qualified fullName
         const ctx = {
           state: {
-            tool: { metadata: { name: 'allowed_tool' }, fullName: 'my-app:allowed_tool' },
+            tool: { metadata: { name: 'allowed_tool' }, fullName: 'my-app.allowed_tool' },
             input: { name: 'allowed_tool' },
           },
         };
@@ -158,7 +158,7 @@ describe('SkillToolGuardHook', () => {
         // Context where metadata.name is the correct name, fullName has different qualified name
         const ctx = {
           state: {
-            tool: { metadata: { name: 'allowed_tool' }, fullName: 'different-app:some_other_tool' },
+            tool: { metadata: { name: 'allowed_tool' }, fullName: 'different-app.some_other_tool' },
             input: { name: 'wrong_name' },
           },
         };
@@ -194,33 +194,12 @@ describe('SkillToolGuardHook', () => {
         // Context without metadata.name
         const ctx = {
           state: {
-            tool: { metadata: {}, fullName: 'my-app:wrong_tool' },
+            tool: { metadata: {}, fullName: 'my-app.wrong_tool' },
             input: { name: 'allowed_tool' },
           },
         } as SkillToolHookContext;
 
         // Should fall back to input.name which is 'allowed_tool'
-        await expect(hook.checkSkillToolAuthorization(ctx)).resolves.not.toThrow();
-      });
-    });
-
-    it('should handle multiple colons in fullName', async () => {
-      const HookClass = createSkillToolGuardHook(sessionManager, {});
-      const hook = new HookClass();
-
-      await sessionManager.runWithSession('session-1', async () => {
-        sessionManager.activateSkill('test-skill', mockSkillContent, mockLoadResult);
-
-        // Context where fullName has multiple colons (nested scopes)
-        // Should extract "allowed_tool" from "scope:app:allowed_tool"
-        // Note: No input.name provided, so fullName fallback is used
-        const ctx = {
-          state: {
-            tool: { fullName: 'scope:app:allowed_tool' },
-          },
-        } as SkillToolHookContext;
-
-        // Should extract base name after last colon
         await expect(hook.checkSkillToolAuthorization(ctx)).resolves.not.toThrow();
       });
     });
@@ -238,7 +217,7 @@ describe('SkillToolGuardHook', () => {
             tool: {
               name: 'esm.allowed_tool',
               metadata: { name: 'esm.allowed_tool', annotations: { 'frontmcp:esmTool': 'allowed_tool' } },
-              fullName: 'esm-app:esm.allowed_tool',
+              fullName: 'esm-app.esm.allowed_tool',
             },
           },
         } as SkillToolHookContext;
@@ -260,7 +239,7 @@ describe('SkillToolGuardHook', () => {
             tool: {
               name: 'admin.allowed_tool',
               metadata: { name: 'admin.allowed_tool' },
-              fullName: 'ops:admin.allowed_tool',
+              fullName: 'ops.admin.allowed_tool',
             },
           },
         } as SkillToolHookContext;
@@ -279,7 +258,7 @@ describe('SkillToolGuardHook', () => {
         // Context where only fullName is available
         const ctx = {
           state: {
-            tool: { fullName: 'my-app:allowed_tool' },
+            tool: { fullName: 'my-app.allowed_tool' },
           },
         } as SkillToolHookContext;
 
@@ -393,7 +372,7 @@ describe('SkillToolGuardHook', () => {
         // Tool not in allowlist
         const ctx = {
           state: {
-            tool: { metadata: { name: 'unauthorized_tool' }, fullName: 'my-app:unauthorized_tool' },
+            tool: { metadata: { name: 'unauthorized_tool' }, fullName: 'my-app.unauthorized_tool' },
           },
         };
 
