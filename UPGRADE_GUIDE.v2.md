@@ -107,6 +107,9 @@ LLM adapters).
 | `AuthorizationRequiredError`, client without URL-mode elicitation                                                        | `isError`, `_meta.auth_url`, `authorization_required`, `required_scopes`, `session_mode`, `supports_incremental` | `isError`, text `Authorize slack to use send_message: <authUrl>`, `_meta.code: AUTHORIZATION_REQUIRED`, `app`, `tool`, `authUrl`, `requiredScopes`, `signInRequired` | BC2-031 |
 | Either, in `resources/read` or `prompts/get` without URL-mode elicitation                                                | `-32001` / `-32003`                                                                                              | `-32003` with the same `data`                                                                                                                                        | BC2-031 |
 | Either, inside a task                                                                                                    | stored as `-32001` / `isError`                                                                                   | stored as the `isError` result                                                                                                                                       | BC2-031 |
+| A tool's uncaught `this.callTool()` failure                                                                              | the called tool's error as the caller's own (`INVALID_INPUT`, ...)                                               | `CALLED_TOOL_FAILED` naming the tool and why (masked if internal), `innerCode`, `innerTool`                                                                          | BC2-033 |
+| A `catch` around `this.callTool()`                                                                                       | `FlowControl` (`originalError`) after `this.fail()`, else the error                                              | `CalledToolError` (`cause`, `innerCode`, `innerTool`); client signals pass unwrapped                                                                                 | BC2-033 |
+| A CodeCall script's call needing credentials or client input                                                             | a `tool_error` the script could catch                                                                            | the signal, answered to the client; the run stops there                                                                                                              | BC2-033 |
 
 To verify: run your client's tests against a 2.0 server, and in production check that each error your server means
 for the model is a `this.fail('message')`, a `ToolError` or a public FrontMCP error: a plain `Error` reads as
@@ -203,7 +206,7 @@ One code and shape per error class, on every path.
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
 - [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600 (planned)
-- [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError (planned)
+- [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError
 - [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors (planned)
 - [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes (planned)
 - [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code` (planned)
@@ -221,7 +224,7 @@ What a hook's answer means, flow names, entries that clash, and calls between to
 - [BC2-014](BREAKING_CHANGES.v2.md#bc2-014-an-availablewhen-value-frontmcp-never-reports-fails-startup): An availableWhen value FrontMCP never reports fails startup
 - [BC2-015](BREAKING_CHANGES.v2.md#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup): Two available entries of one app under one name fail startup
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602
-- [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError (planned)
+- [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError
 - [BC2-042](BREAKING_CHANGES.v2.md#bc2-042-an-apps-plugin-hooks-see-only-that-apps-entries): An app's plugin hooks see only that app's entries (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
