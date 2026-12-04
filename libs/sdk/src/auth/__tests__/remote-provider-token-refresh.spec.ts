@@ -95,7 +95,8 @@ async function remoteServer(extra: Record<string, unknown> = {}): Promise<TestFe
       mode: 'remote',
       provider: IDP,
       clientId: 'desk-upstream',
-      providerConfig: { id: 'idp' },
+      // The stand-in provider serves no metadata: keep the 1.x appended endpoints (BC2-024)
+      providerConfig: { id: 'idp', discoveryEnabled: false },
       ...extra,
     } as AuthConfig,
   });

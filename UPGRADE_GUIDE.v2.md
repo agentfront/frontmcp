@@ -27,20 +27,22 @@
 
 ### Opt-ins whose default flips in 2.0
 
-| Option                                                                                                      | Entry                                                                                                                                                                                                                      |
-| ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `transport.sessions.missingSessionStatus: 400`                                                              | [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400                                                                                   |
-| `health.keepLegacyRoute: true`                                                                              | [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health (planned)                                                                                          |
-| `transport.http.preferEnvPort` (frontmcp.config), `applyPort` and `envPrecedence: 'process'` (ConfigPlugin) | [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)                                                        |
-| `auth.foreignTokens`: `'reject'` becomes `'auto'`                                                           | [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted (planned) |
-| `providerConfig.discoveryEnabled: true`                                                                     | [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata (planned)                         |
-| `singleFlight: true` (CachePlugin)                                                                          | [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)                                                                                 |
-| `keyBy: keyByGrants` (CachePlugin)                                                                          | [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)                                                         |
-| `observability.tracing.exportFromEnv: true`                                                                 | [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces (planned)                                                                     |
-| `keepThinking: true` (Anthropic adapter, `llm`)                                                             | [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks (planned)                                          |
-| `startStepsWhenReady: true` (workflow)                                                                      | [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch (planned)                                                 |
+| Option                                                                                                      | Entry                                                                                                                                                                                                            |
+| ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `transport.sessions.missingSessionStatus: 400`                                                              | [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400                                                                         |
+| `health.keepLegacyRoute: true`                                                                              | [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health                                                                                          |
+| `transport.http.preferEnvPort` (frontmcp.config), `applyPort` and `envPrecedence: 'process'` (ConfigPlugin) | [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)                                              |
+| `auth.foreignTokens`: `'reject'` becomes `'auto'`                                                           | [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted |
+| `providerConfig.discoveryEnabled: true`                                                                     | [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata                         |
+| `singleFlight: true` (CachePlugin)                                                                          | [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)                                                                       |
+| `keyBy: keyByGrants` (CachePlugin)                                                                          | [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)                                               |
+| `observability.tracing.exportFromEnv: true`                                                                 | [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces                                                                     |
+| `keepThinking: true` (Anthropic adapter, `llm`)                                                             | [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks                                          |
+| `startStepsWhenReady: true` (workflow)                                                                      | [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch                                                 |
 
-`providerConfig.forwardClaims` does not flip: it stays opt-in, so identity-provider claims stay out of FrontMCP's tokens unless listed.
+2.0 makes each of these the default and logs none of the 1.15 warnings about them. Each option stays, so an explicit value keeps the 1.x behaviour: `missingSessionStatus: 200`, `keepLegacyRoute: false`, `foreignTokens: 'reject'`, `discoveryEnabled: false`, `exportFromEnv: false`, `keepThinking: false`, `startStepsWhenReady: false`. The port options are replaced by one order (BC2-022).
+
+`providerConfig.forwardClaims` does not flip: it stays opt-in, so identity-provider claims stay out of FrontMCP's tokens unless listed, and the line that says so is logged at debug level.
 
 ## Changes by area
 
@@ -60,7 +62,7 @@ What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client that reads error codes, `data.code` / `_meta.code`, tool names or `_meta` keys, FrontMCP's own included.
 
 - [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400
-- [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted (planned)
+- [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted
 - [BC2-029](BREAKING_CHANGES.v2.md#bc2-029-one-error-contract-the-error-class-decides-the-answer): One error contract: the error class decides the answer
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
@@ -139,6 +141,9 @@ for the model is a `this.fail('message')`, a `ToolError` or a public FrontMCP er
   their hooks run once the stream ends. Check that an `http:request` hook on those stages does not expect to run
   before the tool. Verify: a streamed tool call's audit record comes after the tool's own logs.
 
+- **BC2-023:** on a public server, a JWT the server does not verify is served as an anonymous caller instead of 401,
+  unless `publicAccess` admits no tool and no prompt. Keep 1.x with `auth.foreignTokens: 'reject'`.
+
 ### The HTTP host and routes
 
 The built-in host, Express through `@frontmcp/host-express`, and `fetch` routes.
@@ -149,8 +154,12 @@ The built-in host, Express through `@frontmcp/host-express`, and `fetch` routes.
 - [BC2-005](BREAKING_CHANGES.v2.md#bc2-005-web-standard-routes-are-the-default-style-of-httproutes): Web-standard routes are the default style of http.routes
 - [BC2-006](BREAKING_CHANGES.v2.md#bc2-006-the-landing-page-is-on-by-default): The landing page is on by default
 - [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400
-- [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health (planned)
+- [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health
 - [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors
+
+- **BC2-020:** see "What your MCP client sees".
+- **BC2-021:** with `health.enabled: false`, `GET /health` answers `{ status: 'ok' }`. Check a probe that expects 404
+  there; set `health.keepLegacyRoute: false` to keep it.
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -194,14 +203,20 @@ What a production server must set, and what it gets without asking.
 Public, remote and local modes.
 
 - [BC2-007](BREAKING_CHANGES.v2.md#bc2-007-frontmcp-alone-sets-the-claims-that-tell-a-person-from-a-machine): FrontMCP alone sets the claims that tell a person from a machine
-- [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted (planned)
-- [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata (planned)
+- [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted
+- [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata
 - [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly (planned)
 
 - **BC2-007:** a local `authenticate()` verifier's `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` claims are
   dropped. Check: your 1.15 server logs `auth.authenticate returned the claim ...` once when a verifier returns one.
   Change: give the claim a name of your own (`upstream_client_id`) and read it under that name. Verify: a person's
   token shows `this.auth.principal.kind === 'person'`.
+
+- **BC2-023:** see "What your MCP client sees".
+- **BC2-024:** remote mode reads the endpoints `providerConfig` does not set from the provider's metadata, and fails
+  startup without it. Check: `curl <provider>/.well-known/openid-configuration` (or `oauth-authorization-server`)
+  answers with an `issuer` equal to `provider`. Change: set the endpoints, or `providerConfig.discoveryEnabled: false`
+  to keep the appended paths. Verify: the server starts and a sign-in reaches the provider's authorize page.
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -389,18 +404,29 @@ Cache, config, CodeCall and the dashboard.
 
 Trace export and the health routes.
 
-- [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces (planned)
-- [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health (planned)
+- [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces
+- [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health
 
-<!-- TODO: what to check, what to change, how to verify -->
+- **BC2-048:** with tracing on, no TracerProvider registered and `OTEL_EXPORTER_OTLP_ENDPOINT` (or
+  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) set, the server exports its spans there over OTLP/HTTP. Check: is the
+  variable set for this process? Change: install `@opentelemetry/exporter-trace-otlp-http` and
+  `@opentelemetry/sdk-trace-base`, or set `observability.tracing.exportFromEnv: false`. Verify: startup logs
+  `observability: exporting traces over OTLP to <endpoint>`.
+- **BC2-021:** with `health.enabled: false`, `GET /health` answers 200; `health.keepLegacyRoute: false` keeps the 404.
+  Verify: `curl -i <server>/health`.
 
 ### Agents and workflows
 
 The Anthropic adapter, step scheduling and run errors.
 
-- [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks (planned)
-- [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch (planned)
+- [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks
+- [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch
 - [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes
+
+- **BC2-049:** the Anthropic adapter keeps a thinking model's `thinking` blocks and resends a request refused because of
+  `temperature` without it. Set `keepThinking: false` to keep the 1.x behaviour.
+- **BC2-050:** a workflow step starts as soon as its dependencies are done. Check that a step that must wait for
+  another names it in `dependsOn`. Set `startStepsWhenReady: false` to keep the 1.x batches.
 
 <!-- TODO: what to check, what to change, how to verify -->
 

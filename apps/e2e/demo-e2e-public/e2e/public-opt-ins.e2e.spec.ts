@@ -1,20 +1,19 @@
 /**
- * E2E: two opt-ins of a public server, over HTTP.
+ * E2E: two 2.0 defaults of a public server, over HTTP.
  *
  * - `transport.sessions.missingSessionStatus`: a JSON-RPC request without a session id gets the JSON-RPC error
  *   -32600 (`data.code: SESSION_NOT_INITIALIZED`) with HTTP 400 by default, as the MCP spec says; with `200` it gets
  *   HTTP 200 and the same body, the 1.x status (#1704).
- * - `auth.foreignTokens`: a JWT this server does not verify (another issuer's) gets 401 by default, and one warning
- *   names the option. With `'anonymous'` the request is served as an anonymous caller, exactly as one without a
- *   token: the JWT's roles and scopes count for nothing, and a tool `publicAccess` keeps from anonymous callers stays
- *   refused.
+ * - `auth.foreignTokens` (BC2-023): a JWT this server does not verify (another issuer's) is served by default
+ *   (`'auto'`) as an anonymous caller, exactly as one without a token: the JWT's roles and scopes count for nothing,
+ *   and a tool `publicAccess` keeps from anonymous callers stays refused. When `publicAccess` admits no tool and no
+ *   prompt, or with `'reject'`, it gets 401 with `WWW-Authenticate`.
  */
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 
 import { expect, test } from '@frontmcp/testing';
 
 const JWT_SECRET = 'public-e2e-shared-secret-0123456789abc';
-const FOREIGN_TOKEN_NOTE = "Set auth.foreignTokens to 'anonymous'";
 
 const TOOLS_LIST = { jsonrpc: '2.0', id: 7, method: 'tools/list', params: {} };
 const NOT_INITIALIZED = {
@@ -54,8 +53,11 @@ async function foreignJwt(): Promise<string> {
     .sign(privateKey);
 }
 
+const SERVER = 'apps/e2e/demo-e2e-public/src/main.ts';
+const PROJECT = 'demo-e2e-public';
+
 test.describe('a request without a session id (default)', () => {
-  test.use({ server: 'apps/e2e/demo-e2e-public/src/main.ts', project: 'demo-e2e-public', env: { JWT_SECRET } });
+  test.use({ server: SERVER, project: PROJECT, env: { JWT_SECRET } });
 
   test('is answered 400 with -32600 and data.code SESSION_NOT_INITIALIZED, without a warning', async ({ server }) => {
     const response = await post(server.info.baseUrl, TOOLS_LIST);
@@ -74,11 +76,7 @@ test.describe('a request without a session id (default)', () => {
 });
 
 test.describe('a request without a session id with missingSessionStatus: 200', () => {
-  test.use({
-    server: 'apps/e2e/demo-e2e-public/src/main.ts',
-    project: 'demo-e2e-public',
-    env: { JWT_SECRET, PUBLIC_MISSING_SESSION_STATUS: '200' },
-  });
+  test.use({ server: SERVER, project: PROJECT, env: { JWT_SECRET, PUBLIC_MISSING_SESSION_STATUS: '200' } });
 
   test('is answered 200 with the same body, the 1.x status', async ({ server }) => {
     const response = await post(server.info.baseUrl, TOOLS_LIST);
@@ -89,25 +87,7 @@ test.describe('a request without a session id with missingSessionStatus: 200', (
 });
 
 test.describe('a JWT the public server does not verify (default)', () => {
-  test.use({ server: 'apps/e2e/demo-e2e-public/src/main.ts', project: 'demo-e2e-public', env: { JWT_SECRET } });
-
-  test('is refused with 401, and one warning names foreignTokens', async ({ server }) => {
-    const token = await foreignJwt();
-    const first = await post(server.info.baseUrl, INITIALIZE, { authorization: `Bearer ${token}` });
-    const second = await post(server.info.baseUrl, INITIALIZE, { authorization: `Bearer ${token}` });
-
-    expect(first.status).toBe(401);
-    expect(second.status).toBe(401);
-    expect(server.getLogs().filter((line) => line.includes(FOREIGN_TOKEN_NOTE))).toHaveLength(1);
-  });
-});
-
-test.describe("a JWT the public server does not verify with foreignTokens: 'anonymous'", () => {
-  test.use({
-    server: 'apps/e2e/demo-e2e-public/src/main.ts',
-    project: 'demo-e2e-public',
-    env: { JWT_SECRET, PUBLIC_FOREIGN_TOKENS: 'anonymous', PUBLIC_ACCESS_TOOLS: 'whoami,list-notes' },
-  });
+  test.use({ server: SERVER, project: PROJECT, env: { JWT_SECRET, PUBLIC_ACCESS_TOOLS: 'whoami,list-notes' } });
 
   test('is served as an anonymous caller, with nothing the JWT claims', async ({ server }) => {
     const client = await server.createClient({ token: await foreignJwt() });
@@ -118,7 +98,6 @@ test.describe("a JWT the public server does not verify with foreignTokens: 'anon
       expect(tools.map((tool) => tool.name).sort()).toEqual(['list-notes', 'whoami']);
       expect(whoami).toBeSuccessful();
       expect(whoami.json()).toEqual({ anonymous: true, scopes: ['anonymous'], roles: [] });
-      expect(server.getLogs().filter((line) => line.includes(FOREIGN_TOKEN_NOTE))).toHaveLength(0);
     } finally {
       await client.disconnect();
     }
@@ -134,5 +113,27 @@ test.describe("a JWT the public server does not verify with foreignTokens: 'anon
     } finally {
       await client.disconnect();
     }
+  });
+});
+
+test.describe('a JWT the public server does not verify, when publicAccess admits no tool and no prompt', () => {
+  test.use({ server: SERVER, project: PROJECT, env: { JWT_SECRET, PUBLIC_ACCESS_TOOLS: 'none' } });
+
+  test('is refused with 401 and WWW-Authenticate', async ({ server }) => {
+    const response = await post(server.info.baseUrl, INITIALIZE, { authorization: `Bearer ${await foreignJwt()}` });
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('Bearer');
+  });
+});
+
+test.describe("a JWT the public server does not verify with foreignTokens: 'reject'", () => {
+  test.use({ server: SERVER, project: PROJECT, env: { JWT_SECRET, PUBLIC_FOREIGN_TOKENS: 'reject' } });
+
+  test('is refused with 401 and WWW-Authenticate, as in 1.x', async ({ server }) => {
+    const response = await post(server.info.baseUrl, INITIALIZE, { authorization: `Bearer ${await foreignJwt()}` });
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('Bearer');
   });
 });

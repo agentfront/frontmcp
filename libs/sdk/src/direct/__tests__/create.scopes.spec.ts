@@ -65,7 +65,17 @@ describe('create() scopes (#825)', () => {
     ['no auth', undefined, DirectPublicAuth],
     ['public', { mode: 'public' }, LocalPrimaryAuth],
     ['local', { mode: 'local' }, LocalPrimaryAuth],
-    ['remote', { mode: 'remote', provider: 'https://idp.example.com', clientId: 'help-desk' }, LocalPrimaryAuth],
+    [
+      'remote',
+      // The stand-in provider serves no metadata: keep the 1.x appended endpoints (BC2-024)
+      {
+        mode: 'remote',
+        provider: 'https://idp.example.com',
+        clientId: 'help-desk',
+        providerConfig: { discoveryEnabled: false },
+      },
+      LocalPrimaryAuth,
+    ],
     [
       'transparent',
       { mode: 'transparent', provider: 'https://idp.example.com', expectedAudience: 'help-desk' },

@@ -195,9 +195,9 @@ export interface AgentLlmBuiltinConfig {
   /**
    * Anthropic only: support models that think. Keep each reply's thinking blocks and send them back
    * with the tool results, and when a request is refused because of `temperature`, send it again
-   * without it. Off by default in 1.x (a warning names this option the first time it would have
-   * mattered); on by default in 2.0. See `AnthropicAdapterOptions.keepThinking`.
-   * @default false
+   * without it. `false` turns both off, as 1.x did by default (BC2-049). See
+   * `AnthropicAdapterOptions.keepThinking`.
+   * @default true
    */
   keepThinking?: boolean;
 }

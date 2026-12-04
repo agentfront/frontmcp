@@ -1,11 +1,7 @@
 /**
- * `AnthropicAdapter` and models that think: by default (1.x) a reply's `thinking` blocks are dropped
- * and never sent back with the tool results, and `temperature` is sent whenever it is set, which such
- * models refuse. `keepThinking: true` keeps the blocks and sends them back, and resends a request
- * refused because of `temperature` without it. Without it, the first time either matters, one
- * warning names the option.
- *
- * The warnings are once per process, so the tests that expect them run first in this file.
+ * `AnthropicAdapter` and models that think (BC2-049). By default a reply's `thinking` blocks are kept and sent back
+ * with the tool results, and a request refused because of `temperature` is sent again without it.
+ * `keepThinking: false` drops the blocks and lets the refusal fail the request, as 1.x did, with no warning.
  */
 import 'reflect-metadata';
 
@@ -62,49 +58,10 @@ describe('AnthropicAdapter and thinking', () => {
     warn.mockRestore();
   });
 
-  describe('by default (keepThinking off)', () => {
-    it('drops the thinking blocks, and warns once naming keepThinking', async () => {
-      const { client, create } = thinkingClient();
-      const adapter = new AnthropicAdapter({ model: MODEL, client: client as never });
-
-      const assistant = await secondRequestAssistantTurn(adapter, create);
-
-      expect(assistant?.content).toEqual([toolUse]);
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn.mock.calls[0][0]).toContain('keepThinking');
-      expect(warn.mock.calls[0][0]).toContain('2.0');
-
-      // A second run in the same process does not warn again
-      const again = thinkingClient();
-      await secondRequestAssistantTurn(
-        new AnthropicAdapter({ model: MODEL, client: again.client as never }),
-        again.create,
-      );
-      expect(warn).toHaveBeenCalledTimes(1);
-    });
-
-    it('sends temperature and fails when it is refused, warning once naming keepThinking', async () => {
-      const create = jest.fn().mockRejectedValue(refusingTemperature());
-      const adapter = new AnthropicAdapter({
-        model: MODEL,
-        client: { messages: { create } } as never,
-        temperature: 0.2,
-      });
-
-      await expect(adapter.completion(prompt)).rejects.toThrow('temperature');
-      await expect(adapter.completion(prompt)).rejects.toThrow('temperature');
-
-      expect(create.mock.calls[0][0].temperature).toBe(0.2);
-      expect(create).toHaveBeenCalledTimes(2);
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn.mock.calls[0][0]).toContain('keepThinking');
-    });
-  });
-
-  describe('with keepThinking', () => {
+  describe('by default', () => {
     it('keeps the thinking blocks and sends them back first, unchanged, with the tool results', async () => {
       const { client, create } = thinkingClient();
-      const adapter = new AnthropicAdapter({ model: MODEL, client: client as never, keepThinking: true });
+      const adapter = new AnthropicAdapter({ model: MODEL, client: client as never });
 
       const assistant = await secondRequestAssistantTurn(adapter, create);
 
@@ -114,7 +71,7 @@ describe('AnthropicAdapter and thinking', () => {
 
     it('returns the blocks on the completion', async () => {
       const { client } = thinkingClient();
-      const adapter = new AnthropicAdapter({ model: MODEL, client: client as never, keepThinking: true });
+      const adapter = new AnthropicAdapter({ model: MODEL, client: client as never });
 
       const completion = await adapter.completion(prompt);
 
@@ -146,7 +103,6 @@ describe('AnthropicAdapter and thinking', () => {
       const adapter = new AnthropicAdapter({
         model: MODEL,
         client: { messages: { create } } as never,
-        keepThinking: true,
       });
 
       let done: unknown;
@@ -171,7 +127,6 @@ describe('AnthropicAdapter and thinking', () => {
         model: MODEL,
         client: { messages: { create } } as never,
         temperature: 0.2,
-        keepThinking: true,
       });
 
       await expect(adapter.completion(prompt)).resolves.toMatchObject({ content: 'Hi' });
@@ -194,7 +149,6 @@ describe('AnthropicAdapter and thinking', () => {
         model: MODEL,
         client: { messages: { create } } as never,
         temperature: 0.2,
-        keepThinking: true,
         maxRetries: 2,
       });
       jest.spyOn(adapter as unknown as { sleep(ms: number): Promise<void> }, 'sleep').mockResolvedValue(undefined);
@@ -215,7 +169,6 @@ describe('AnthropicAdapter and thinking', () => {
         model: MODEL,
         client: { messages: { create } } as never,
         temperature: 0.2,
-        keepThinking: true,
       });
 
       await expect(adapter.completion(prompt)).rejects.toThrow('field required');
@@ -223,11 +176,39 @@ describe('AnthropicAdapter and thinking', () => {
     });
   });
 
+  describe('with keepThinking: false', () => {
+    it('drops the thinking blocks, with no warning', async () => {
+      const { client, create } = thinkingClient();
+      const adapter = new AnthropicAdapter({ model: MODEL, client: client as never, keepThinking: false });
+
+      const assistant = await secondRequestAssistantTurn(adapter, create);
+
+      expect(assistant?.content).toEqual([toolUse]);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('sends temperature and fails when it is refused, with no warning', async () => {
+      const create = jest.fn().mockRejectedValue(refusingTemperature());
+      const adapter = new AnthropicAdapter({
+        model: MODEL,
+        client: { messages: { create } } as never,
+        temperature: 0.2,
+        keepThinking: false,
+      });
+
+      await expect(adapter.completion(prompt)).rejects.toThrow('temperature');
+
+      expect(create.mock.calls[0][0].temperature).toBe(0.2);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
   it('takes keepThinking in the provider shorthand of @Agent', () => {
     const parsed = frontMcpAgentMetadataSchema.parse({
       name: 'thinker',
-      llm: { provider: 'anthropic', model: MODEL, apiKey: 'sk-ant-test', keepThinking: true },
+      llm: { provider: 'anthropic', model: MODEL, apiKey: 'sk-ant-test', keepThinking: false },
     });
-    expect(parsed.llm).toMatchObject({ keepThinking: true });
+    expect(parsed.llm).toMatchObject({ keepThinking: false });
   });
 });

@@ -1,7 +1,7 @@
 /**
  * Remote mode and the claims of the provider's sign-in. FrontMCP's token takes the provider's `sub`, `email` and
- * `name`. By default nothing else is added, and the first sign-in whose provider sends other claims logs a warning
- * naming `providerConfig.forwardClaims`. With it, the listed claims are added, under the names it gives them; the
+ * `name`. By default nothing else is added (this default does not change in 2.0), and the first sign-in whose
+ * provider sends other claims logs a debug line, not a warning, naming `providerConfig.forwardClaims`. With it, the listed claims are added, under the names it gives them; the
  * ones it does not list stay out, and a claim FrontMCP sets itself (`sub`, `scope`, `roles`) is never overwritten.
  */
 import 'reflect-metadata';
@@ -48,11 +48,13 @@ class WhoAmITool extends ToolContext {
 class DeskApp {}
 
 const warnings: string[] = [];
+const debugLines: string[] = [];
 
-@LogTransport({ name: 'ForwardClaimsWarnings', description: 'Keeps the warnings for assertions' })
+@LogTransport({ name: 'ForwardClaimsWarnings', description: 'Keeps the warnings and debug lines for assertions' })
 class WarningCapture extends LogTransportInterface {
   log(record: LogRecord): void {
     if (record.level === LogLevel.Warn) warnings.push(record.message);
+    if (record.level === LogLevel.Debug) debugLines.push(record.message);
   }
 }
 
@@ -83,6 +85,16 @@ beforeAll(() => {
       return Response.json({ access_token: 'idp-access-token', token_type: 'Bearer', expires_in: 3600 });
     }
     if (url.href === `${IDP}/userinfo`) return Response.json(USERINFO);
+    // The provider's metadata, which remote mode reads its endpoints from by default (BC2-024)
+    if (url.href === `${IDP}/.well-known/oauth-authorization-server`) {
+      return Response.json({
+        issuer: IDP,
+        authorization_endpoint: `${IDP}/authorize`,
+        token_endpoint: `${IDP}/token`,
+        userinfo_endpoint: `${IDP}/userinfo`,
+        jwks_uri: `${IDP}/.well-known/jwks.json`,
+      });
+    }
     return new Response('not found', { status: 404 });
   }) as typeof fetch;
 });
@@ -96,13 +108,14 @@ afterAll(async () => {
 
 beforeEach(() => {
   warnings.length = 0;
+  debugLines.length = 0;
 });
 
 async function remoteServer(providerConfig: Record<string, unknown> = {}) {
   const server = await createTestFetchServer({
     info: { name: 'remote-desk', version: '1.0.0' },
     apps: [DeskApp],
-    logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
+    logging: { level: LogLevel.Debug, enableConsole: false, transports: [WarningCapture] },
     auth: {
       mode: 'remote',
       provider: IDP,
@@ -141,7 +154,7 @@ async function signIn(providerConfig?: Record<string, unknown>): Promise<Record<
 }
 
 describe("remote mode and the provider's claims", () => {
-  // First: the warning is logged once per process
+  // First: the debug line is logged once per process
   it('adds only the claims forwardClaims lists, and never one FrontMCP sets itself', async () => {
     const claims = await signIn({ forwardClaims: ['tenant', 'scope', 'roles', 'sub'] });
 
@@ -150,7 +163,7 @@ describe("remote mode and the provider's claims", () => {
     expect(claims['sub']).toBe('idp|nour');
     expect(claims['scope']).not.toBe('everything');
     expect(claims['roles']).toBeUndefined();
-    expect(warnings.filter((message) => message.includes(NOTE))).toHaveLength(0);
+    expect(debugLines.filter((message) => message.includes(NOTE))).toHaveLength(0);
   });
 
   it('adds a claim under the name a forwardClaims record gives it', async () => {
@@ -162,7 +175,7 @@ describe("remote mode and the provider's claims", () => {
     expect(claims['tenant']).toBeUndefined();
   });
 
-  it('adds none of them by default, with one warning naming the option', async () => {
+  it('adds none of them by default, with one debug line, not a warning, naming the option', async () => {
     const first = await signIn();
     const second = await signIn();
 
@@ -173,6 +186,7 @@ describe("remote mode and the provider's claims", () => {
       expect(claims['groups']).toBeUndefined();
       expect(claims['roles']).toBeUndefined();
     }
-    expect(warnings.filter((message) => message.includes(NOTE))).toHaveLength(1);
+    expect(debugLines.filter((message) => message.includes(NOTE))).toHaveLength(1);
+    expect(warnings.filter((message) => message.includes(NOTE))).toHaveLength(0);
   });
 });

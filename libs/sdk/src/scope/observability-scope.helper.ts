@@ -21,12 +21,6 @@ function defaultLogSinks(): Array<{ type: string }> {
   return [{ type: getRuntimeContext().runtime === 'browser' ? 'console' : 'stdout' }];
 }
 
-/** Said once at startup when the OTLP endpoint variable is set but, without `exportFromEnv`, nothing exports to it. */
-const OTLP_ENDPOINT_IGNORED_WARNING =
-  'observability: OTEL_EXPORTER_OTLP_ENDPOINT is set, but no TracerProvider is registered, so no traces are ' +
-  'exported to it. Set observability.tracing.exportFromEnv: true to export to it (false keeps this behaviour ' +
-  'without this warning), or call setupOTel() before server start. In 2.0 the variable alone turns the export on.';
-
 /** `observability.tracing.exportFromEnv`, when the tracing options are an object that sets it to a boolean. */
 function exportFromEnvOption(tracing: unknown): boolean | undefined {
   if (!tracing || typeof tracing !== 'object') return undefined;
@@ -190,23 +184,23 @@ export function observabilityPlugins({
         try {
           if (!hasRegisteredTracerProvider(require('@opentelemetry/api'))) {
             const { isDevelopment: checkDev } = require('@frontmcp/utils');
-            const exportFromEnv = exportFromEnvOption(pluginOptions.tracing);
+            // The OTLP variables alone turn the export on unless `exportFromEnv` is false (BC2-048)
+            const exportFromEnv = exportFromEnvOption(pluginOptions.tracing) ?? true;
             const otlpEndpoint = otlpEndpointFromEnv();
-            if (otlpEndpoint && exportFromEnv === true) {
+            if (otlpEndpoint && exportFromEnv) {
               registerOtlpTracerProvider(ObservabilityPluginModule, otlpEndpoint, logger);
             } else {
-              // 1.x exports nothing for the variable alone; 2.0 makes `exportFromEnv` the default
-              if (otlpEndpoint && exportFromEnv === undefined) logger.warn(OTLP_ENDPOINT_IGNORED_WARNING);
               if (checkDev()) {
                 const sdkTraceBase = require('@opentelemetry/sdk-trace-base');
                 const { PrettySpanExporter } = ObservabilityPluginModule;
                 const exporter = PrettySpanExporter ? new PrettySpanExporter() : new sdkTraceBase.ConsoleSpanExporter();
                 registerExportingTracerProvider(require('@opentelemetry/api'), sdkTraceBase, exporter);
                 logger.info('observability: auto-configured tracing (development mode)');
-              } else if (!otlpEndpoint || exportFromEnv === false) {
+              } else {
                 logger.warn(
                   'observability: tracing enabled but no TracerProvider configured. Call setupOTel() before ' +
-                    'server start, or set OTEL_EXPORTER_OTLP_ENDPOINT with observability.tracing.exportFromEnv: true.',
+                    'server start, or set OTEL_EXPORTER_OTLP_ENDPOINT' +
+                    (exportFromEnv ? '.' : ' and leave observability.tracing.exportFromEnv unset.'),
                 );
               }
             }

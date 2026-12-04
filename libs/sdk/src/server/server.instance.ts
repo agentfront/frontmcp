@@ -15,13 +15,7 @@ import { type HealthOptionsInterface } from '../common/types/options/health';
 import { type MetricsOptionsInterface } from '../common/types/options/metrics';
 import { resolveEntryPath } from '../common/utils/path.utils';
 import { HttpHostFeatureError } from '../errors/transport.errors';
-import {
-  keepsLegacyHealthRoute,
-  LEGACY_HEALTH_ROUTE_OFF_WARNING,
-  registerHealthRoutes,
-  warnsOfLegacyHealthRoute,
-  type HealthService,
-} from '../health';
+import { keepsLegacyHealthRoute, registerHealthRoutes, type HealthService } from '../health';
 import { serverCardPath } from '../mcp-registry/mcp-registry.utils';
 import { registerMetricsRoutes, type MetricsService } from '../metrics';
 import { type HostServerAdapter } from './adapters/base.host.adapter';
@@ -207,12 +201,9 @@ export class FrontMcpServerInstance extends FrontMcpServer {
         // Enriched health/readiness endpoints
         registerHealthRoutes(this, this._healthService, this._healthConfig);
       } else if (this._healthConfig?.enabled === false && !keepsLegacyHealthRoute(this._healthConfig)) {
-        // Health explicitly disabled — no routes registered
-        if (warnsOfLegacyHealthRoute(this._healthConfig)) {
-          this.notices.warn('legacy-health-route', LEGACY_HEALTH_ROUTE_OFF_WARNING);
-        }
+        // Health disabled with `keepLegacyRoute: false` — no routes registered
       } else {
-        // Legacy fallback: bare-bones /health endpoint (no health config wired, or `health.keepLegacyRoute`)
+        // Legacy fallback: bare-bones /health endpoint (no health config wired, or health disabled, BC2-021)
         this.registerRoute(
           'GET',
           '/health',

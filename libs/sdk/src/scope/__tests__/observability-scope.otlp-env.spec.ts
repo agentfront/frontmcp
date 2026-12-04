@@ -1,7 +1,6 @@
 /**
- * `OTEL_EXPORTER_OTLP_ENDPOINT` and `observability.tracing.exportFromEnv`. The variable alone exported nothing,
- * though startup said setting it was enough. With `exportFromEnv: true` it registers an OTLP exporter; unset,
- * 1.x keeps exporting nothing and warns once at startup that the variable is ignored.
+ * `OTEL_EXPORTER_OTLP_ENDPOINT` and `observability.tracing.exportFromEnv`. With no TracerProvider registered, the
+ * variable alone registers an OTLP exporter (BC2-048); `exportFromEnv: false` exports nothing, as 1.x did.
  */
 import 'reflect-metadata';
 
@@ -57,18 +56,8 @@ describe('observability tracing and OTEL_EXPORTER_OTLP_ENDPOINT', () => {
     process.env = savedEnv;
   });
 
-  it('by default exports nothing, and warns once that the variable is ignored and the default changes in 2.0', () => {
+  it('by default registers an OTLP exporter for the endpoint', () => {
     start({});
-
-    expect(exporters).toHaveLength(0);
-    expect(trace.getTracer('probe').startSpan('probe').isRecording()).toBe(false);
-    expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('tracing.exportFromEnv: true'));
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('In 2.0 the variable alone'));
-  });
-
-  it('with exportFromEnv: true, registers an OTLP exporter for the endpoint', () => {
-    start({ exportFromEnv: true });
 
     expect(exporters).toHaveLength(1);
     expect(trace.getTracer('probe').startSpan('probe').isRecording()).toBe(true);
@@ -76,21 +65,36 @@ describe('observability tracing and OTEL_EXPORTER_OTLP_ENDPOINT', () => {
     expect(logger.info).toHaveBeenCalledWith(`observability: exporting traces over OTLP to ${ENDPOINT}`);
   });
 
-  it('with exportFromEnv: false, exports nothing and does not warn about the variable', () => {
+  it('with tracing: true, registers it too', () => {
+    start(true);
+
+    expect(exporters).toHaveLength(1);
+  });
+
+  it('with exportFromEnv: true, registers it too', () => {
+    start({ exportFromEnv: true });
+
+    expect(exporters).toHaveLength(1);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('with exportFromEnv: false, exports nothing and says so once', () => {
     start({ exportFromEnv: false });
 
     expect(exporters).toHaveLength(0);
     expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('OTEL_EXPORTER_OTLP_ENDPOINT is set'));
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('leave observability.tracing.exportFromEnv unset'),
+    );
   });
 
   it('without the variable, warns that no TracerProvider is configured, naming what to do', () => {
     delete process.env['OTEL_EXPORTER_OTLP_ENDPOINT'];
 
-    start({ exportFromEnv: true });
+    start({});
 
     expect(exporters).toHaveLength(0);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('no TracerProvider configured'));
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('exportFromEnv: true'));
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('set OTEL_EXPORTER_OTLP_ENDPOINT.'));
   });
 });

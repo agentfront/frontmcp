@@ -416,10 +416,10 @@ tokens' lifetime.
 class Server {}
 ```
 
-- `provider` -- the upstream OAuth 2.1 authorization server base URL. Endpoints are
-  derived from it (`/authorize`, `/token`, `/userinfo`, `/.well-known/jwks.json`)
-  unless overridden via `providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}`, or read
-  from the provider's metadata with `providerConfig.discoveryEnabled: true` (since 1.15.2; 2.0's default).
+- `provider` -- the upstream OAuth 2.1 authorization server base URL. The endpoints
+  `providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}` does not set are read from its RFC 8414
+  or OpenID metadata, and startup fails without it (BC2-024); `providerConfig.discoveryEnabled: false` derives
+  them from it (`/authorize`, `/token`, `/userinfo`, `/.well-known/jwks.json`) instead.
 - `clientId` -- the OAuth client identifier **pre-registered** with the provider.
 - `providerConfig.id` -- stable id used by tools: `this.orchestration.getToken('idp')`. Remote mode has one
   provider, so `getToken()` and `tryGetToken()` without an id read it too (since 1.15.2; up to 1.15.1

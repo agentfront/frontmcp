@@ -181,17 +181,14 @@ function buildStaticChallenge(options: StaticAuthOptions, description?: string):
   return parts.join(', ');
 }
 
-let foreignTokenRefusalNoted = false;
-
-/** Say once per process that public mode refused a JWT it does not verify, and how to serve it anonymously. */
-function noteForeignTokenRefused(logger: { warn(message: string): void }): void {
-  if (foreignTokenRefusalNoted) return;
-  foreignTokenRefusalNoted = true;
-  logger.warn(
-    'A public-mode request carried a JWT this server does not verify and was answered 401. Set ' +
-      "auth.foreignTokens to 'anonymous' to serve such a request as an anonymous caller, as one without a " +
-      "token is; 2.0 makes 'anonymous' the default.",
-  );
+/**
+ * Whether a public server admits anonymous callers, which `foreignTokens: 'auto'` serves a JWT it does not verify as
+ * (BC2-023): unless `publicAccess` lists no tool and no prompt for them.
+ */
+function admitsAnonymousCallers(authOptions: PublicAuthOptions): boolean {
+  const publicAccess = authOptions.publicAccess;
+  const none = (allowed: 'all' | string[] | undefined) => Array.isArray(allowed) && allowed.length === 0;
+  return !(publicAccess && none(publicAccess.tools) && none(publicAccess.prompts));
 }
 
 /** Public mode's `sessionTtl` when the options were not parsed with its default. */
@@ -767,14 +764,15 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       return;
     }
     if (isPublicMode(authOptions)) {
-      // A JWT this public server does not verify is not its own: with `foreignTokens: 'anonymous'` it is
-      // ignored like a bearer that is not a JWT, and the request gets exactly what one without a token gets.
-      if (authOptions.foreignTokens === 'anonymous') {
+      // A JWT this public server does not verify is not its own: it is ignored like a bearer that is not a JWT, and
+      // the request gets exactly what one without a token gets, with `foreignTokens: 'anonymous'`, or by default
+      // ('auto') when the server admits anonymous callers. Otherwise it is a 401 with WWW-Authenticate (BC2-023).
+      const foreignTokens = authOptions.foreignTokens ?? 'auto';
+      if (foreignTokens === 'anonymous' || (foreignTokens === 'auto' && admitsAnonymousCallers(authOptions))) {
         this.logger.verbose('verifyIfJwt: serving a JWT this server does not verify as an anonymous caller');
         this.servePublicAnonymously(authOptions);
         return;
       }
-      noteForeignTokenRefused(this.logger);
     }
     this.logger.warn('verifyIfJwt: JWT verification failed', { error: result.error });
     this.respond({

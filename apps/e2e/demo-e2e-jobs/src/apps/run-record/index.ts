@@ -163,10 +163,10 @@ const readySteps = [
   { id: 'follow', jobName: 'follow', dependsOn: ['quick'] },
 ];
 
-@Workflow({ name: 'batched', steps: readySteps })
+@Workflow({ name: 'batched', startStepsWhenReady: false, steps: readySteps })
 class BatchedWorkflow {}
 
-@Workflow({ name: 'eager', startStepsWhenReady: true, steps: readySteps })
+@Workflow({ name: 'eager', steps: readySteps })
 class EagerWorkflow {}
 
 /** Every run fails: its step depends on a step it does not have. */

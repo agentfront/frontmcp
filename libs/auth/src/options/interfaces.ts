@@ -145,6 +145,26 @@ export interface ProviderConfig {
 
   /** User info endpoint override */
   userInfoEndpoint?: string;
+
+  /**
+   * Remote mode: read the provider's authorization, token, userinfo and JWKS endpoints from its RFC 8414 or
+   * OpenID metadata at startup (the document whose `issuer` is `provider`); `authEndpoint`, `tokenEndpoint`,
+   * `userInfoEndpoint` and `jwksUri` still override them. Startup fails when no such document is found. Unset,
+   * the metadata is read when one of those endpoints is not set (BC2-024). With `false`, each endpoint not set
+   * is `provider` followed by `/authorize`, `/token`, `/userinfo` and `/.well-known/jwks.json`, as 1.x did by
+   * default. Ignored in transparent mode.
+   * @default true when an endpoint is not set
+   */
+  discoveryEnabled?: boolean;
+
+  /**
+   * Remote mode: the claims of the provider's id_token or userinfo to add to the token FrontMCP mints, beside
+   * `sub`, `email` and `name`: a list adds each under its own name, a record maps a provider claim to the name it
+   * gets (`{ roles: 'idp_roles' }`). A name FrontMCP sets itself is never overwritten. Unset, no other claim is
+   * added, so identity-provider data stays out of FrontMCP's tokens unless listed. Ignored in transparent mode.
+   * @default none
+   */
+  forwardClaims?: string[] | Record<string, string>;
 }
 
 /**
@@ -917,13 +937,15 @@ export interface PublicAuthOptionsInterface {
   signKey?: JWK | Uint8Array;
   /**
    * What a request whose bearer is a JWT this server does not verify (signed by another issuer, expired, or
-   * for another resource) gets. `'reject'` answers 401, as earlier releases did, and logs a warning the first
-   * time. `'anonymous'` serves it as an anonymous caller, exactly as a request without a token, or with a bearer
-   * that is not a JWT, is served: it never gets more than an anonymous caller. A JWT this server verifies is
-   * honored either way. 2.0 makes `'anonymous'` the default.
-   * @default 'reject'
+   * for another resource) gets. `'auto'` serves it as an anonymous caller when the server admits anonymous
+   * callers (unless `publicAccess` lists no tool and no prompt), and otherwise answers 401 with
+   * `WWW-Authenticate`, so an MCP client starts its OAuth flow. `'anonymous'` always serves it as an anonymous
+   * caller, and `'reject'` always answers 401, as 1.x did. An anonymous caller is served exactly as a request
+   * without a token, or with a bearer that is not a JWT: it never gets more than an anonymous caller. A JWT this
+   * server verifies is honored either way (BC2-023).
+   * @default 'auto'
    */
-  foreignTokens?: 'reject' | 'anonymous';
+  foreignTokens?: 'auto' | 'reject' | 'anonymous';
 }
 
 /**

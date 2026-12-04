@@ -150,6 +150,8 @@ describe('discovery advertises the scopes allowedScopes grants', () => {
         provider: 'https://idp.example.com',
         clientId: 'desk-upstream',
         allowedScopes: ['openid', 'tickets:read', 'reports:*'],
+        // The stand-in provider serves no metadata: keep the 1.x appended endpoints (BC2-024)
+        providerConfig: { discoveryEnabled: false },
       } as AuthConfig,
     ],
   ])('%s mode: advertises the literal allowedScopes entries, not the globs', async (_mode, auth) => {
