@@ -1,7 +1,7 @@
 import { StorageNotSupportedError } from '@frontmcp/utils';
 
 import { GuardError, GuardStorageUnavailableError, GuardStorageUnsupportedError } from '../../errors';
-import { createGuardManager } from '../guard.factory';
+import { createGuardManager, resetUnknownStorageKeysWarning } from '../guard.factory';
 import { GuardManager } from '../guard.manager';
 import type { GuardConfig, GuardLogger } from '../types';
 
@@ -320,5 +320,56 @@ describe('createGuardManager — throttle.storage stops answering after startup 
     } finally {
       mockIsProduction.mockReturnValue(false);
     }
+  });
+});
+
+describe('createGuardManager — throttle.storage keys it does not read', () => {
+  const misshapen = { provider: 'redis', host: 'localhost' } as unknown as GuardConfig['storage'];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    resetUnknownStorageKeysWarning();
+  });
+
+  it('warns once, naming the keys and future.strictThrottleStorage, and builds the storage as before', async () => {
+    const logger: GuardLogger = { info: jest.fn(), warn: jest.fn() };
+
+    await createGuardManager({ config: { enabled: true, storage: misshapen }, logger });
+    await createGuardManager({ config: { enabled: true, storage: misshapen }, logger });
+
+    expect(mockCreateStorage).toHaveBeenCalledTimes(2);
+    expect(mockCreateStorage).toHaveBeenCalledWith(misshapen);
+    const warnings = (logger.warn as jest.Mock).mock.calls.map(([message]) => String(message));
+    const unknownKeys = warnings.filter((message) => message.includes('keys it does not read'));
+    expect(unknownKeys).toHaveLength(1);
+    expect(unknownKeys[0]).toContain('(provider, host)');
+    expect(unknownKeys[0]).toContain('future: { strictThrottleStorage: true }');
+    expect(unknownKeys[0]).toContain('BREAKING_CHANGES.v2.md#bc2-016');
+  });
+
+  it('says nothing about a storage config whose keys it all reads', async () => {
+    const logger: GuardLogger = { info: jest.fn(), warn: jest.fn() };
+
+    await createGuardManager({
+      config: {
+        enabled: true,
+        storage: { type: 'redis', redis: { config: { host: 'localhost' } }, fallback: 'memory' },
+      },
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('refuses the config with rejectUnknownStorageKeys, before building a storage', async () => {
+    const failure = createGuardManager({
+      config: { enabled: true, storage: misshapen },
+      rejectUnknownStorageKeys: true,
+    });
+
+    await expect(failure).rejects.toBeInstanceOf(GuardError);
+    await expect(failure).rejects.toMatchObject({ code: 'GUARD_STORAGE_UNKNOWN_KEYS' });
+    await expect(failure).rejects.toThrow('throttle.storage has keys it does not read (provider, host)');
+    expect(mockCreateStorage).not.toHaveBeenCalled();
   });
 });

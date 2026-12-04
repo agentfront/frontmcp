@@ -2,7 +2,8 @@
  * Authority Denied Error
  *
  * Thrown when an entry's authorities policy denies access.
- * Uses MCP FORBIDDEN error code (-32003) for JSON-RPC responses.
+ * Uses MCP FORBIDDEN error code (-32003) where the denial is answered as a
+ * JSON-RPC error; `tools/call` answers it with an `isError: true` result.
  */
 
 import { brandClass, isBrandedInstance } from '@frontmcp/utils';
@@ -36,9 +37,10 @@ export interface AuthorityDeniedErrorParams {
 /**
  * Error thrown when an authorities policy denies access.
  *
- * Extends the standard Error class. When used within the FrontMCP SDK,
- * the enforcement plugin maps this to the appropriate MCP error response
- * with code -32003 (FORBIDDEN).
+ * Extends the standard Error class. When used within the FrontMCP SDK, a
+ * denied `tools/call` answers an `isError: true` result whose `_meta.code` is
+ * `'AUTHORITY_DENIED'`, and a request that answers errors as JSON-RPC errors
+ * (`resources/read`, `prompts/get`) gets code -32003 (FORBIDDEN).
  */
 export class AuthorityDeniedError extends Error {
   /**

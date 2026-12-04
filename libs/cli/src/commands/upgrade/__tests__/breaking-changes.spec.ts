@@ -57,11 +57,12 @@ describe('breaking-changes catalog', () => {
       'libs/auth/src/session/utils/reserved-claims.ts',
       'libs/sdk/src/skill/sep-2640/sep-2640.deprecations.ts',
       'libs/sdk/src/auth/vault/auth-providers.providers.ts',
+      'libs/guard/src/manager/guard.factory.ts',
     ];
     const linked = noticeFiles.flatMap((file) =>
       [...fs.readFileSync(path.join(REPO_ROOT, file), 'utf8').matchAll(/#(bc2-[\w-]+)/g)].map((match) => match[1]),
     );
-    expect(linked.length).toBeGreaterThanOrEqual(4);
+    expect(linked.length).toBeGreaterThanOrEqual(5);
     expect(linked.filter((anchor) => !anchors.has(anchor))).toEqual([]);
   });
 
