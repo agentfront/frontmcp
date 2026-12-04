@@ -1,0 +1,174 @@
+/**
+ * The tools/call gate (#1704, D3): a client's call to a tool it cannot call is a protocol error (`-32602`), answered
+ * before any flow (and so any app's hook) runs.
+ *
+ * A tool the client cannot call is one it is never listed: an unknown name, an `internal` tool, one `availableWhen`
+ * keeps from this environment or surface, a tool for the MCP Apps page only on a client that renders no page, any tool
+ * in skills-only mode, and one whose `authorities` refuse the caller with nothing the caller can do about it. They
+ * all get the answer an unknown tool gets, so a hidden tool's existence does not leak. A call to a tool the session
+ * was listed before and that is gone now is left to the flow, which answers `STALE_TOOL_LIST` (an `isError` result
+ * whose remedy is to list the tools again).
+ *
+ * @module tool/tool-call-gate
+ */
+
+import { resolveRequiredScopes, type AuthoritiesMetadata } from '@frontmcp/auth';
+
+import { loadRemoteAppCapabilities } from '../app/remote-capabilities.utils';
+import { argumentsAsParsed } from '../builtin/authorities/authorities-input';
+import { type ToolEntry } from '../common';
+import { callSurfaceOf, isOfferedOnSurface } from '../common/availability';
+import { resolveToolVisibility } from '../common/metadata/tool.metadata';
+import { lookupTool } from '../common/utils/tool-lookup.utils';
+import { type FrontMcpContext } from '../context';
+import { FrontMcpContextStorage } from '../context/frontmcp-context-storage';
+import { ToolNotFoundError } from '../errors';
+import { type Scope } from '../scope';
+import { isSkillsOnlyRequest } from '../skill/skill-mode.utils';
+import { SURFACE_META_KEY } from '../surface';
+import { isListedByAuthorities } from '../surface/entry-authorized';
+import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from './ui/app-only-tools';
+
+type AuthInfoLike = Record<string, unknown> & { sessionId?: string; sessionIdPayload?: { platformType?: string } };
+
+/** What the gate reads of a client's `tools/call`. */
+export interface ToolCallGateInput {
+  name: string;
+  args?: Record<string, unknown>;
+  /** The request's `_meta`, which may carry the surface hash of the list the call was made from. */
+  requestMeta?: unknown;
+  /** The handler context, tagged with the surface the request arrived on. */
+  ctx: unknown;
+}
+
+/** The surface hash a call says it was made from (`_meta['frontmcp/surface']`), when it sends one. */
+export function listedSurfaceOf(requestMeta: unknown): string | undefined {
+  if (typeof requestMeta !== 'object' || requestMeta === null) return undefined;
+  const listed = Reflect.get(requestMeta, SURFACE_META_KEY);
+  return typeof listed === 'string' && /^[0-9a-f]{16}$/.test(listed) ? listed : undefined;
+}
+
+function requestContextOf(scope: Scope): FrontMcpContext | undefined {
+  try {
+    return scope.providers.get(FrontMcpContextStorage).getStore();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Why the tool's `authorities` hide it from this caller, or `undefined` when they don't: no listing shows it to the
+ * caller, its arguments don't change that, and `authorities.scopeMapping` names no scope that would grant it. A tool
+ * whose policy reads its arguments is still callable (listings cannot judge it), and a denial the caller can act on
+ * (more scopes) keeps its `AUTHORITY_DENIED` answer. A tool with authorities but no engine to check them keeps its
+ * configuration error.
+ */
+async function authoritiesHiding(
+  scope: Scope,
+  tool: ToolEntry,
+  authInfo: AuthInfoLike,
+  args: Record<string, unknown>,
+): Promise<string | undefined> {
+  const authorities = (tool.metadata as unknown as Record<string, unknown>)['authorities'] as
+    | AuthoritiesMetadata
+    | undefined;
+  const engine = scope.authoritiesEngine;
+  const contextBuilder = scope.authoritiesContextBuilder;
+  if (!authorities || !engine || !contextBuilder) return undefined;
+  const name = tool.fullName || tool.name;
+  if (await isListedByAuthorities(engine, contextBuilder, authorities, authInfo, name, scope.logger)) return undefined;
+  try {
+    const input = argumentsAsParsed(() => tool.parseInput({ name, arguments: args } as never), args);
+    const result = await engine.evaluate(authorities, contextBuilder.build(authInfo, input));
+    if (result.granted) return undefined;
+    const scopeMapping = scope.authoritiesScopeMapping;
+    const requiredScopes =
+      scopeMapping && result.denial ? resolveRequiredScopes(result.denial, scopeMapping, authorities) : undefined;
+    return requiredScopes?.length
+      ? undefined
+      : `its authorities refuse this caller (${result.deniedBy ?? 'policy denied'})`;
+  } catch (error) {
+    // A policy that throws leaves the tool out of every listing: it is hidden here too
+    return `its authorities failed to answer (${error instanceof Error ? error.message : String(error)})`;
+  }
+}
+
+/**
+ * Why the client cannot call `tool` (it is never listed to this caller), or `undefined` when it can. The flow checks
+ * the same, and more (`enabled`, consent, credentials), for every caller.
+ */
+export async function hiddenToolReason(
+  scope: Scope,
+  tool: ToolEntry | undefined,
+  input: Pick<ToolCallGateInput, 'ctx' | 'args'>,
+): Promise<string | undefined> {
+  if (!tool) return 'no such tool';
+  const authInfo = ((input.ctx as { authInfo?: AuthInfoLike } | undefined)?.authInfo ?? {}) as AuthInfoLike;
+  const context = requestContextOf(scope);
+  if (isSkillsOnlyRequest(authInfo as never, context)) return 'the request is in skills-only mode';
+  if (resolveToolVisibility(tool.metadata) === 'internal') return "it is an internal tool (visibility: 'internal')";
+  const surface = callSurfaceOf(input.ctx);
+  if (!isOfferedOnSurface(tool.metadata.availableWhen, surface)) {
+    return `availableWhen does not offer it on surface "${surface}"`;
+  }
+  if (isAppOnlyTool(tool.metadata)) {
+    const sessionId = typeof authInfo.sessionId === 'string' ? authInfo.sessionId : undefined;
+    const platform = knownPlatformOf(
+      context?.platformType,
+      sessionId ? scope.notifications.getPlatformType(sessionId) : undefined,
+      authInfo.sessionIdPayload?.platformType,
+    );
+    if (!rendersAppPages(platform)) return 'it is for the MCP Apps page only, and this client renders no page';
+  }
+  return authoritiesHiding(scope, tool, authInfo, input.args ?? {});
+}
+
+/** Whether the client cannot call `tool` (see {@link hiddenToolReason}). */
+export async function isToolHiddenFrom(
+  scope: Scope,
+  tool: ToolEntry | undefined,
+  input: Pick<ToolCallGateInput, 'ctx' | 'args'>,
+): Promise<boolean> {
+  return (await hiddenToolReason(scope, tool, input)) !== undefined;
+}
+
+/** Why a tool `availableWhen` keeps out of this environment is hidden, when one of that name exists. */
+function availabilityHiding(scope: Scope, name: string): string | undefined {
+  const hidden = scope.tools
+    .listAllInstances()
+    .find((entry) => entry.name === name || entry.fullName === name || entry.metadata.aliases?.includes(name));
+  if (!hidden) return undefined;
+  return `availableWhen keeps it from this environment (${JSON.stringify(hidden.metadata.availableWhen ?? {})})`;
+}
+
+/**
+ * The refusal a client's `tools/call` gets before its flow runs, or `undefined` to run it: a `ToolNotFoundError`
+ * (JSON-RPC `-32602`) for a tool the client cannot call, unless the call may come from a list the session was shown
+ * before (then the flow answers `STALE_TOOL_LIST` or runs). For a tool that exists, development adds why it is
+ * hidden to the message; production answers exactly as for an unknown tool.
+ */
+export async function toolCallRefusal(scope: Scope, input: ToolCallGateInput): Promise<ToolNotFoundError | undefined> {
+  let tool: ToolEntry | undefined;
+  let reason: string | undefined;
+  try {
+    // Remote apps discover their tools lazily: load them before looking the name up, as the flow does
+    await loadRemoteAppCapabilities(scope, (appId, error) =>
+      scope.logger.warn(`Failed to load capabilities for remote app ${appId}: ${error.message}`),
+    );
+    tool = lookupTool(scope, input.name);
+    reason = await hiddenToolReason(scope, tool, input);
+  } catch (error) {
+    // The flow checks the same again, and answers what failed here
+    scope.logger.verbose?.(
+      `tools/call gate: could not judge "${input.name}", leaving it to the flow: ${String(error)}`,
+    );
+    return undefined;
+  }
+  if (reason === undefined) return undefined;
+  const sessionId = (input.ctx as { authInfo?: { sessionId?: unknown } } | undefined)?.authInfo?.sessionId;
+  const listedHere = typeof sessionId === 'string' ? scope.surface?.wasListed(sessionId, input.name) : undefined;
+  // A session that was listed this tool before, or a call that names the list it came from: the flow decides
+  if (listedHere === true) return undefined;
+  if (listedHere === undefined && listedSurfaceOf(input.requestMeta) !== undefined) return undefined;
+  return new ToolNotFoundError(input.name, tool ? reason : availabilityHiding(scope, input.name));
+}

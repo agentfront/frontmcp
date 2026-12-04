@@ -48,19 +48,24 @@ describe('authorities guards on tools/call and tools/list', () => {
     });
   });
 
-  it('refuses a call unless the guard returns true', async () => {
+  it('refuses a call unless the guard returns true, as an unknown tool: the guard hides it (#1704)', async () => {
     const outcomes: Record<string, unknown> = {};
     for (const name of Object.keys(guardResults)) {
       const { message } = await rpc20260728(server.handler, 'tools/call', { name, arguments: {} });
-      const result = message.result as { isError?: boolean; _meta?: Record<string, unknown> };
-      outcomes[name] = result.isError ? result._meta?.['code'] : 'ran';
+      const error = message.error as { code: number; data?: Record<string, unknown> } | undefined;
+      const result = message.result as { isError?: boolean; _meta?: Record<string, unknown> } | undefined;
+      outcomes[name] = error
+        ? `${error.code} ${String(error.data?.['code'])}`
+        : result?.isError
+          ? result._meta?.['code']
+          : 'ran';
     }
 
     expect(outcomes).toEqual({
-      forgets_to_return: 'AUTHORITY_DENIED',
-      returns_null: 'AUTHORITY_DENIED',
-      returns_zero: 'AUTHORITY_DENIED',
-      returns_an_object: 'AUTHORITY_DENIED',
+      forgets_to_return: '-32602 TOOL_NOT_FOUND',
+      returns_null: '-32602 TOOL_NOT_FOUND',
+      returns_zero: '-32602 TOOL_NOT_FOUND',
+      returns_an_object: '-32602 TOOL_NOT_FOUND',
       returns_true: 'ran',
     });
   });
