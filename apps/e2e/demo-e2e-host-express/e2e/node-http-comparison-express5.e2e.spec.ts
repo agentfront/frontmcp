@@ -14,11 +14,11 @@ import {
 } from '../../../../libs/sdk/src/server/adapters/__tests__/node-http.host.comparison';
 import { startPair, type HostPair } from '../../../../libs/sdk/src/server/adapters/__tests__/node-http.host.parity';
 
-// Express 5 comes with @modelcontextprotocol/sdk; the workspace's own Express is 4
+// Express 5 comes with @nestjs/platform-express; the workspace's own Express is 4
 jest.mock('express', () =>
   jest.requireActual(
     require.resolve('express', {
-      paths: [path.dirname(require.resolve('@modelcontextprotocol/sdk/package.json'))],
+      paths: [path.dirname(require.resolve('@nestjs/platform-express/package.json'))],
     }),
   ),
 );
