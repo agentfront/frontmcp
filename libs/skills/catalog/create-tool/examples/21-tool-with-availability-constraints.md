@@ -7,7 +7,7 @@ features:
   - "Restricting a tool to macOS with `availableWhen: { os: ['darwin'] }`"
   - "Composing constraints — `runtime: ['node']` AND `env: ['production']` — both must match for the tool to be available"
   - 'Using the `surface` axis to expose an internal tool to agents and jobs while hiding it from direct user invocation'
-  - 'Knowing what happens on mismatch — `EntryUnavailableError` (`-32003` FORBIDDEN with `data.missingAxes` from `resources/read` and `prompts/get`, an `isError` result with `_meta.code` `ENTRY_UNAVAILABLE` from `tools/call`) so clients show the right "not available here" reason'
+  - 'Knowing what happens on mismatch — `EntryUnavailableError` (`-32003` FORBIDDEN with `data.missingAxes` from `resources/read` and `prompts/get`), while a `tools/call` from a client is answered as for an unknown tool (`-32602`, `data.code` `TOOL_NOT_FOUND`), so a hidden tool does not leak'
 ---
 
 # Tool With Availability Constraints
@@ -72,7 +72,7 @@ export class RotateSecretsTool extends ToolContext {
 - Restricting a tool to macOS with `availableWhen: { os: ['darwin'] }`
 - Composing constraints — `runtime: ['node']` AND `env: ['production']` — both must match for the tool to be available
 - Using the `surface` axis to expose an internal tool to agents and jobs while hiding it from direct user invocation
-- Knowing what happens on mismatch — `EntryUnavailableError` (`-32003` FORBIDDEN with `data.missingAxes` from `resources/read` and `prompts/get`, an `isError` result with `_meta.code` `ENTRY_UNAVAILABLE` from `tools/call`) so clients show the right "not available here" reason
+- Knowing what happens on mismatch — `EntryUnavailableError` (`-32003` FORBIDDEN with `data.missingAxes` from `resources/read` and `prompts/get`), while a `tools/call` from a client is answered as for an unknown tool (`-32602`, `data.code` `TOOL_NOT_FOUND`), so a hidden tool does not leak
 
 ## Axes (recap)
 
