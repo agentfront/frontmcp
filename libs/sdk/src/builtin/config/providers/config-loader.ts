@@ -31,6 +31,8 @@ export interface ConfigLoaderOptions {
   loadYaml?: boolean;
   /** Whether to populate process.env (default: true) */
   populateProcessEnv?: boolean;
+  /** Which wins for a variable set in both process.env and a .env file (default: 'process') */
+  envPrecedence?: 'process' | 'file';
   /**
    * Whether settings that don't match the schema throw `ConfigValidationError` (default: true).
    * With `false`, they are returned as read, without the schema's defaults, after `onInvalid`.
@@ -60,6 +62,7 @@ export async function loadConfig<T extends object>(
     loadEnv = true,
     loadYaml = false,
     populateProcessEnv: shouldPopulate = true,
+    envPrecedence = 'process',
     strict = true,
     onInvalid,
   } = options;
@@ -83,12 +86,15 @@ export async function loadConfig<T extends object>(
       populateProcessEnv(envFromFiles, false);
     }
 
-    // Merge with process.env (process.env takes precedence)
-    const allEnv = { ...envFromFiles, ...processEnvEntries() };
+    // Merge with process.env (process.env takes precedence unless envPrecedence is 'file')
+    const allEnv =
+      envPrecedence === 'file'
+        ? { ...processEnvEntries(), ...envFromFiles }
+        : { ...envFromFiles, ...processEnvEntries() };
 
     // Map flat env vars to nested structure using schema paths
     const paths = extractSchemaPaths(schema);
-    const envConfig = mapEnvToNestedConfig(allEnv, paths);
+    const envConfig = mapEnvToNestedConfig(allEnv, paths, schema);
     config = deepMerge(config, envConfig);
   }
 
