@@ -59,7 +59,7 @@ export type { OpenAIAdapterConfig, OpenAIApiMode } from './openai.adapter';
 
 // Anthropic adapter
 export { AnthropicAdapter } from './anthropic.adapter';
-export type { AnthropicAdapterConfig } from './anthropic.adapter';
+export type { AnthropicAdapterConfig, AnthropicAdapterOptions } from './anthropic.adapter';
 
 // Adapter factory
 export {
@@ -81,6 +81,7 @@ export type {
   AgentMessage,
   AgentCompletion,
   AgentCompletionChunk,
+  AgentThinkingBlock,
   AgentToolCall,
   AgentToolDefinition,
   AgentCompletionOptions,

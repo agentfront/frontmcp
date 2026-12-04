@@ -390,15 +390,18 @@ export class AgentInstance<
       return;
     }
 
-    // Build adapter options with provider resolver
+    // Build adapter options with provider resolver. A token resolves from the agent's own
+    // `providers` first (its scope's registry falls back to the parent's), so `llm: MyAdapter`
+    // with `providers: [MyAdapter]` on the agent works.
+    const providers = this.agentScope?.providers ?? this.providerRegistry;
     const adapterOptions: CreateAdapterOptions = {
       providerResolver: {
         get: <T>(token: Token<T>): T => {
-          return this.providerRegistry.get(token);
+          return providers.get(token);
         },
         tryGet: <T>(token: Token<T>) => {
           try {
-            return this.providerRegistry.get(token);
+            return providers.get(token);
           } catch {
             return undefined;
           }

@@ -122,6 +122,8 @@ The `llm` field is required and configures which LLM provider and model the agen
 
 The `apiKey` field accepts either an object `{ env: 'ENV_VAR_NAME' }` to read from environment variables, or a string value directly (not recommended for production).
 
+`maxTokens` caps each reply. A final reply cut off at that limit (`finishReason: 'length'`) is still the agent's answer, but the run logs a warning and its result has `truncated: true`; raise `maxTokens` when you see it.
+
 ```typescript
 // OpenAI example
 llm: {

@@ -1134,6 +1134,64 @@ describe('LLM Adapters', () => {
     });
   });
 
+  describe('retrying a failed request', () => {
+    const prompt: AgentPrompt = { messages: [{ role: 'user', content: 'Hi' }] };
+
+    function openAiFailing(error: unknown) {
+      const create = jest.fn(async () => {
+        throw error;
+      });
+      const adapter = new OpenAIAdapter({
+        model: 'gpt-4o',
+        client: { chat: { completions: { create } }, responses: { create: jest.fn() } } as never,
+        maxRetries: 3,
+      });
+      const sleep = jest
+        .spyOn(adapter as unknown as { sleep(ms: number): Promise<void> }, 'sleep')
+        .mockResolvedValue(undefined);
+      return { adapter, create, sleep };
+    }
+
+    it('does not retry a 401 whose message names no known phrase', async () => {
+      const { adapter, create, sleep } = openAiFailing(
+        Object.assign(new Error('Incorrect API key provided: sk-***'), { status: 401 }),
+      );
+
+      await expect(adapter.completion(prompt)).rejects.toMatchObject({ code: 'authentication', statusCode: 401 });
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    });
+
+    it('does not retry a request the provider refused as invalid', async () => {
+      const { adapter, create } = openAiFailing(
+        Object.assign(new Error("Unsupported parameter: 'temperature'"), { status: 400 }),
+      );
+
+      await expect(adapter.completion(prompt)).rejects.toMatchObject({ statusCode: 400 });
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not retry a missing provider package', async () => {
+      const { adapter, create, sleep } = openAiFailing(
+        new LlmAdapterError('The "openai" package is not installed.', 'openai', 'missing_dependency'),
+      );
+
+      await expect(adapter.completion(prompt)).rejects.toMatchObject({ code: 'missing_dependency' });
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    });
+
+    it('still retries a server error and a rate limit', async () => {
+      const server = openAiFailing(Object.assign(new Error('Internal server error'), { status: 500 }));
+      await expect(server.adapter.completion(prompt)).rejects.toMatchObject({ statusCode: 500 });
+      expect(server.create).toHaveBeenCalledTimes(4);
+
+      const limited = openAiFailing(Object.assign(new Error('Too many requests'), { status: 429 }));
+      await expect(limited.adapter.completion(prompt)).rejects.toMatchObject({ code: 'rate_limit' });
+      expect(limited.create).toHaveBeenCalledTimes(4);
+    });
+  });
+
   describe('cancelling a request', () => {
     const prompt: AgentPrompt = { messages: [{ role: 'user', content: 'Hi' }] };
 
@@ -1312,6 +1370,21 @@ describe('LLM Adapters', () => {
       const adapter = createAdapter(token, { providerResolver: mockProviderResolver });
       expect(mockProviderResolver.get).toHaveBeenCalledWith(token);
       expect(adapter).toBe(mockAdapter);
+    });
+
+    it('should resolve adapter from a provider class token', () => {
+      class AdapterProvider {
+        completion = jest.fn();
+      }
+      const instance = new AdapterProvider();
+      const mockProviderResolver = {
+        get: jest.fn().mockReturnValue(instance),
+        tryGet: jest.fn(),
+      };
+
+      const adapter = createAdapter(AdapterProvider, { providerResolver: mockProviderResolver });
+      expect(mockProviderResolver.get).toHaveBeenCalledWith(AdapterProvider);
+      expect(adapter).toBe(instance);
     });
 
     it('should throw when DI token not found', () => {

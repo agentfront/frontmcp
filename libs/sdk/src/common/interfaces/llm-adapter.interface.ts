@@ -51,7 +51,21 @@ export interface AgentMessage {
    * Name of the tool (only for tool messages).
    */
   name?: string;
+
+  /**
+   * The model's thinking blocks that came with this reply (only for assistant messages), copied
+   * from {@link AgentCompletion.thinking}. An adapter that kept them sends them back as they are.
+   */
+  thinking?: AgentThinkingBlock[];
 }
+
+/**
+ * A block of the model's reasoning that a provider returns with a reply and needs back, unchanged,
+ * with the tool results (Anthropic's `thinking` and `redacted_thinking` blocks).
+ */
+export type AgentThinkingBlock =
+  | { type: 'thinking'; thinking: string; signature: string }
+  | { type: 'redacted_thinking'; data: string };
 
 /**
  * Represents a tool call made by the LLM.
@@ -177,6 +191,12 @@ export interface AgentCompletion {
     completionTokens: number;
     totalTokens?: number;
   };
+
+  /**
+   * The model's thinking blocks, in the order it sent them, when the adapter keeps them (the
+   * Anthropic adapter's `keepThinking`). The agent loop copies them onto the assistant message.
+   */
+  thinking?: AgentThinkingBlock[];
 
   /**
    * Raw response from the LLM provider (for debugging/advanced use).
