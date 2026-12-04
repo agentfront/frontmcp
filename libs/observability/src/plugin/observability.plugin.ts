@@ -159,6 +159,14 @@ const WellKnownPrmHook = FlowHooksOf('well-known.prm' as any);
 // Logging hooks
 const LoggingSetLevelHook = FlowHooksOf('logging:set-level' as any);
 
+// The typed hooks name only a flow's own stages, and these flows have no finalize stage: their Finally('finalize')
+// hooks still run when the flow ends, however it ended.
+const ListToolsEndHook = FlowHooksOf('tools:list-tools' as any);
+const ListResourcesEndHook = FlowHooksOf('resources:list-resources' as any);
+const ListResourceTemplatesEndHook = FlowHooksOf('resources:list-resource-templates' as any);
+const EventPublishEndHook = FlowHooksOf('events:publish' as any);
+const EventDeliverEndHook = FlowHooksOf('events:deliver' as any);
+
 const DEFAULT_TRACING: TracingOptions = {
   httpSpans: true,
   executionSpans: true,
@@ -527,6 +535,8 @@ export default class ObservabilityPlugin extends DynamicPlugin<
 
   // ═══════════════════════════════════════════════════════════════════════════
   // List Operations — tools:list-tools, resources:list-resources, etc.
+  // These flows, like the OAuth, skills-HTTP and well-known ones below, have no finalize stage: their
+  // Finally('finalize') hooks run when the flow ends, so a failed run ends its span too.
   // ═══════════════════════════════════════════════════════════════════════════
 
   @ListToolsHook.Will('parseInput', { priority: -1000 })
@@ -544,7 +554,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.tracingEnabled) onGenericFlowStage('filterByAuthorities', ctx);
   }
 
-  @ListToolsHook.Did('parseTools', { priority: 1000 })
+  @ListToolsEndHook.Finally('finalize', { priority: 1000 })
   _listToolsDone(ctx: unknown): void {
     if (this.tracingEnabled) onGenericFlowDidFinalize(ctx);
   }
@@ -559,7 +569,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.tracingEnabled) onGenericFlowStage('filterByAuthorities', ctx);
   }
 
-  @ListResourcesHook.Did('parseResources', { priority: 1000 })
+  @ListResourcesEndHook.Finally('finalize', { priority: 1000 })
   _listResourcesDone(ctx: unknown): void {
     if (this.tracingEnabled) onGenericFlowDidFinalize(ctx);
   }
@@ -574,7 +584,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.tracingEnabled) onGenericFlowStage('filterByAuthorities', ctx);
   }
 
-  @ListResourceTemplatesHook.Did('parseTemplates', { priority: 1000 })
+  @ListResourceTemplatesEndHook.Finally('finalize', { priority: 1000 })
   _listTemplatesDone(ctx: unknown): void {
     if (this.tracingEnabled) onGenericFlowDidFinalize(ctx);
   }
@@ -589,7 +599,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.tracingEnabled) onGenericFlowStage('filterByAuthorities', ctx);
   }
 
-  @ListPromptsHook.Did('parsePrompts', { priority: 1000 })
+  @ListPromptsHook.Finally('finalize', { priority: 1000 })
   _listPromptsDone(ctx: unknown): void {
     if (this.tracingEnabled) onGenericFlowDidFinalize(ctx);
   }
@@ -654,8 +664,8 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.tracingEnabled) onGenericFlowStage('match', ctx);
   }
 
-  /** End the events/publish span once its result is built. */
-  @EventPublishHook.Did('buildResult', { priority: 1000 })
+  /** End the events/publish span, however the publish ended. */
+  @EventPublishEndHook.Finally('finalize', { priority: 1000 })
   _eventPublishDone(ctx: unknown): void {
     if (this.tracingEnabled) onGenericFlowDidFinalize(ctx);
   }
@@ -690,8 +700,8 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.tracingEnabled) onGenericFlowStage('send', ctx);
   }
 
-  /** End the events/deliver span once its result is built. */
-  @EventDeliverHook.Did('buildResult', { priority: 1000 })
+  /** End the events/deliver span, however the delivery ended. */
+  @EventDeliverEndHook.Finally('finalize', { priority: 1000 })
   _eventDeliverDone(ctx: unknown): void {
     if (this.tracingEnabled) onGenericFlowDidFinalize(ctx);
   }
@@ -881,7 +891,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.traces('oauthSpans')) onGenericFlowWillStart('oauth/token', this.tracingOpts, ctx);
   }
 
-  @OAuthTokenHook.Did('buildTokenResponse', { priority: 1000 })
+  @OAuthTokenHook.Finally('finalize', { priority: 1000 })
   _oauthTokenDone(ctx: unknown): void {
     if (this.traces('oauthSpans')) onGenericFlowDidFinalize(ctx);
   }
@@ -891,7 +901,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.traces('oauthSpans')) onGenericFlowWillStart('oauth/authorize', this.tracingOpts, ctx);
   }
 
-  @OAuthAuthorizeHook.Did('buildAuthorizeOutput', { priority: 1000 })
+  @OAuthAuthorizeHook.Finally('finalize', { priority: 1000 })
   _oauthAuthzDone(ctx: unknown): void {
     if (this.traces('oauthSpans')) onGenericFlowDidFinalize(ctx);
   }
@@ -901,7 +911,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.traces('oauthSpans')) onGenericFlowWillStart('oauth/callback', this.tracingOpts, ctx);
   }
 
-  @OAuthCallbackHook.Did('redirectToClient', { priority: 1000 })
+  @OAuthCallbackHook.Finally('finalize', { priority: 1000 })
   _oauthCallbackDone(ctx: unknown): void {
     if (this.traces('oauthSpans')) onGenericFlowDidFinalize(ctx);
   }
@@ -911,7 +921,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.traces('oauthSpans')) onGenericFlowWillStart('oauth/provider-callback', this.tracingOpts, ctx);
   }
 
-  @OAuthProviderCallbackHook.Did('handleNextProviderOrComplete', { priority: 1000 })
+  @OAuthProviderCallbackHook.Finally('finalize', { priority: 1000 })
   _oauthProviderDone(ctx: unknown): void {
     if (this.traces('oauthSpans')) onGenericFlowDidFinalize(ctx);
   }
@@ -921,7 +931,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.traces('oauthSpans')) onGenericFlowWillStart('oauth/register', this.tracingOpts, ctx);
   }
 
-  @OAuthRegisterHook.Did('respondRegistration', { priority: 1000 })
+  @OAuthRegisterHook.Finally('finalize', { priority: 1000 })
   _oauthRegisterDone(ctx: unknown): void {
     if (this.traces('oauthSpans')) onGenericFlowDidFinalize(ctx);
   }
@@ -983,7 +993,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.tracingEnabled) onGenericFlowWillStart('skills-http/llm-txt', this.tracingOpts, ctx);
   }
 
-  @SkillsHttpLlmTxtHook.Did('generateContent', { priority: 1000 })
+  @SkillsHttpLlmTxtHook.Finally('finalize', { priority: 1000 })
   _skillsLlmTxtDone(ctx: unknown): void {
     if (this.tracingEnabled) onGenericFlowDidFinalize(ctx);
   }
@@ -993,7 +1003,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.tracingEnabled) onGenericFlowWillStart('skills-http/llm-full-txt', this.tracingOpts, ctx);
   }
 
-  @SkillsHttpLlmFullTxtHook.Did('generateContent', { priority: 1000 })
+  @SkillsHttpLlmFullTxtHook.Finally('finalize', { priority: 1000 })
   _skillsLlmFullTxtDone(ctx: unknown): void {
     if (this.tracingEnabled) onGenericFlowDidFinalize(ctx);
   }
@@ -1003,7 +1013,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.tracingEnabled) onGenericFlowWillStart('skills-http/api', this.tracingOpts, ctx);
   }
 
-  @SkillsHttpApiHook.Did('handleRequest', { priority: 1000 })
+  @SkillsHttpApiHook.Finally('finalize', { priority: 1000 })
   _skillsApiDone(ctx: unknown): void {
     if (this.tracingEnabled) onGenericFlowDidFinalize(ctx);
   }
@@ -1017,7 +1027,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.tracingEnabled) onGenericFlowWillStart('well-known/jwks', this.tracingOpts, ctx);
   }
 
-  @WellKnownJwksHook.Did('collectData', { priority: 1000 })
+  @WellKnownJwksHook.Finally('finalize', { priority: 1000 })
   _jwksDone(ctx: unknown): void {
     if (this.tracingEnabled) onGenericFlowDidFinalize(ctx);
   }
@@ -1027,7 +1037,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.tracingEnabled) onGenericFlowWillStart('well-known/oauth-server', this.tracingOpts, ctx);
   }
 
-  @WellKnownOAuthServerHook.Did('collectData', { priority: 1000 })
+  @WellKnownOAuthServerHook.Finally('finalize', { priority: 1000 })
   _oauthServerDone(ctx: unknown): void {
     if (this.tracingEnabled) onGenericFlowDidFinalize(ctx);
   }
@@ -1037,7 +1047,7 @@ export default class ObservabilityPlugin extends DynamicPlugin<
     if (this.tracingEnabled) onGenericFlowWillStart('well-known/prm', this.tracingOpts, ctx);
   }
 
-  @WellKnownPrmHook.Did('collectData', { priority: 1000 })
+  @WellKnownPrmHook.Finally('finalize', { priority: 1000 })
   _prmDone(ctx: unknown): void {
     if (this.tracingEnabled) onGenericFlowDidFinalize(ctx);
   }

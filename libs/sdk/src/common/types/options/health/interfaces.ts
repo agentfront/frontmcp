@@ -144,12 +144,21 @@ export interface HealthOptionsInterface {
   /**
    * Enable health endpoints.
    *
-   * When disabled, only the legacy `/health` endpoint is registered
-   * for backwards compatibility.
+   * When disabled, `/healthz` and `/readyz` answer 404. In 1.x so does the legacy `/health`, unless
+   * `keepLegacyRoute` is `true`; in 2.0 `/health` stays.
    *
    * @default true
    */
   enabled?: boolean;
+
+  /**
+   * With `enabled: false`, keep the legacy `GET /health`, which answers `{ status: 'ok' }` without
+   * running any probe. Has no effect while health is enabled, which always serves `/health`.
+   *
+   * Unset in 1.x, `enabled: false` turns `/health` off too and startup warns once that it does;
+   * `false` keeps that without the warning. In 2.0 `enabled: false` keeps `/health` by default.
+   */
+  keepLegacyRoute?: boolean;
 
   /**
    * Path for the liveness probe endpoint.

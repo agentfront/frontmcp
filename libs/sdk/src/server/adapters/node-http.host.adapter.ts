@@ -575,6 +575,7 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
         this.listening = true;
         this.express?.adoptHostValidation(this.hostValidation);
       },
+      this.startupLog,
     );
     // A start that stop() cancelled keeps the derivation for the next one.
     if (listening) this.deriveHostValidation = undefined;

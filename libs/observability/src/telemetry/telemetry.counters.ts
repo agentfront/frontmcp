@@ -71,7 +71,26 @@ function snapshotKey(name: string, attributes: Record<string, string>): string {
   return `${name}{${tail}}`;
 }
 
-const snapshotStore = new Map<string, SnapshotEntry>();
+/** The counters' state, shared by every copy of this package in the process. */
+interface CounterRegistry {
+  /** Every increment so far, by counter name and attributes. */
+  snapshots: Map<string, SnapshotEntry>;
+  /** Each counter's description, by name: its `# HELP` line on `/metrics`. */
+  help?: Map<string, string>;
+}
+
+/**
+ * Kept on `globalThis`, not in this module: an ES-module project loads this package's ESM build, while the SDK
+ * `require()`s its CommonJS build to serve `/metrics`. Each copy had a store of its own, so a counter the
+ * project incremented never reached the scrape.
+ */
+const REGISTRY_KEY = Symbol.for('@frontmcp/observability:counters');
+const registry: CounterRegistry = ((globalThis as Record<symbol, CounterRegistry | undefined>)[REGISTRY_KEY] ??= {
+  snapshots: new Map(),
+});
+const snapshotStore = registry.snapshots;
+// A copy from before descriptions were kept may have made the registry
+const counterHelp = (registry.help ??= new Map());
 
 class TelemetryCounterImpl implements TelemetryCounter {
   constructor(
@@ -114,6 +133,7 @@ export function createCounter(name: string, description?: string): TelemetryCoun
   const existing = counterCache.get(name);
   if (existing) return existing;
 
+  if (description) counterHelp.set(name, description);
   const meter = metrics.getMeter(METER_NAME);
   const otelCounter = meter.createCounter(name, description ? { description } : undefined);
   const counter = new TelemetryCounterImpl(name, otelCounter);
@@ -144,6 +164,14 @@ export function getMetricSnapshot(): CounterSnapshotEntry[] {
     count: entry.count,
     attributes: { ...entry.attributes },
   }));
+}
+
+/**
+ * The description each counter was created with, by counter name: the `# HELP` text `/metrics` prints
+ * (`renderPrometheusExposition`'s `counterHelp`). A counter created without one is absent.
+ */
+export function getCounterHelp(): Record<string, string> {
+  return Object.fromEntries(counterHelp);
 }
 
 /**

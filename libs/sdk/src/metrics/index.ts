@@ -15,4 +15,8 @@ export {
   type MetricsRouteServer,
   type MetricsResponseLike,
 } from './metrics.routes';
-export { MetricsPathConflictError, MetricsTokenNotConfiguredError } from './metrics.errors';
+export {
+  MetricsObservabilityMissingError,
+  MetricsPathConflictError,
+  MetricsTokenNotConfiguredError,
+} from './metrics.errors';

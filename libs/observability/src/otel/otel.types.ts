@@ -221,6 +221,18 @@ export interface TracingOptions {
 
   /** Emit a `frontmcp.startup` span once the server is ready (default: true) */
   startupReport?: boolean;
+
+  /**
+   * With `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) set and no TracerProvider
+   * registered, register one at startup that sends each span, as it ends, to that endpoint over OTLP/HTTP.
+   * The exporter reads the other `OTEL_EXPORTER_OTLP_*` variables (headers, timeout) itself, and needs
+   * `@opentelemetry/exporter-trace-otlp-http` installed. For batching or other settings, call `setupOTel()`
+   * or register your own provider instead.
+   *
+   * Unset in 1.x, the variable alone exports nothing and startup warns that it is ignored; `false` keeps
+   * that without the warning. In 2.0 the variable alone turns the export on.
+   */
+  exportFromEnv?: boolean;
 }
 
 /**

@@ -22,6 +22,7 @@ export {
   createOTelContextFromTrace,
   FrontMcpPropagator,
   setupOTel,
+  registerOtlpTracerProviderFromEnv,
   // Span creators
   startSpan,
   endSpanOk,
@@ -104,6 +105,7 @@ export {
   TELEMETRY_FACTORY,
   createCounter,
   getMetricSnapshot,
+  getCounterHelp,
   getCounterTotal,
   resetMetricSnapshot,
   resetTelemetrySnapshotForTesting,
