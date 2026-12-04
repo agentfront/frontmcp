@@ -76,10 +76,11 @@ export * from './errors';
 
 ### Regular Expressions
 
-Every regular expression must run in linear time on any input.
+Every regular expression must run in linear time on any input. For a search that is not anchored to the start of the input (no leading `^`, or `^` with the `m` flag, which matches at every line start), that means the work summed over every start position the engine tries: a pattern that is linear from one position can still be quadratic when each of `n` positions rescans the rest of the input.
 
 - **Prefer string methods** (`indexOf`, `startsWith`, `slice`, `split`, `trim`) for simple parsing. `@frontmcp/utils` has `trimLeading`, `trimTrailing`, `trimBoth` and `trimChars` for patterns like `/\/+$/`.
-- **Never put adjacent quantifiers that can match the same characters** on input from outside the process (HTTP, files a user supplies, tool or LLM output, network responses). `/\s+(.+)$/` is quadratic because `\s+` and `.+` both match a tab; write `/\s+(\S.*)$/` (disjoint) or use string methods.
+- **Never put adjacent quantifiers that can match the same characters** on input from outside the process (HTTP, files a user supplies, tool or LLM output, network responses). `/^Bearer\s+(.+)$/i` is quadratic because `\s+` and `.+` both match a tab; anchor the pattern and keep the quantifiers disjoint, `/^Bearer[ \t]+(\S.*)$/i`, or use string methods (`parseBearerToken`, `startsWith` + `slice` + `trim`).
+- **Anchor or bound every search**: an unanchored quantifier at the start, like `/\/+$/` or `/\s+(\S.*)$/`, is retried from every position, so a long run of `/` or of spaces costs quadratic time even with disjoint quantifiers. Anchor it with `^`, use `trimTrailing` / `trimChars`, or a lookbehind that starts it only at the beginning of a run (`/(?<!\s)\s*\(#\d+\)$/`).
 - **`Authorization` headers**: use `parseBearerToken` (or `parseAuthorizationCredentials` for another scheme) from `@frontmcp/utils`, never a regex.
 - **Patterns built at run time**: use `createSafeRegExp`, then `safeTest` / `safeMatch` with `maxInputLength`. `isPatternSafe` alone misses overlapping adjacent quantifiers.
 - **Enforced by lint**: `regexp/no-super-linear-backtracking` and `regexp/no-super-linear-move` are errors in the root `eslint.config.mjs`. A disable needs a reason: `// eslint-disable-next-line regexp/no-super-linear-move -- <why the input is bounded>`.
