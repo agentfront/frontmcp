@@ -2,6 +2,7 @@ import { EsmInvalidSpecifierError } from '../../errors/esm.errors';
 import {
   applyImportMap,
   buildEsmShUrl,
+  defaultEsmNamespace,
   ESM_SH_BASE_URL,
   importMapPackages,
   isPackageSpecifier,
@@ -81,6 +82,23 @@ describe('parsePackageSpecifier', () => {
   it('should throw for invalid specifiers', () => {
     expect(() => parsePackageSpecifier('INVALID/BAD NAME')).toThrow('Invalid package specifier');
     expect(() => parsePackageSpecifier('INVALID/BAD NAME')).toThrow(EsmInvalidSpecifierError);
+  });
+});
+
+describe('defaultEsmNamespace', () => {
+  it('drops the scope', () => {
+    expect(defaultEsmNamespace(parsePackageSpecifier('@acme/status-tools@^1'))).toBe('status-tools');
+    expect(defaultEsmNamespace(parsePackageSpecifier('status-tools'))).toBe('status-tools');
+  });
+
+  it('keeps only the MCP tool-name characters', () => {
+    expect(defaultEsmNamespace(parsePackageSpecifier('@acme/a~b.c_d-e'))).toBe('a-b.c_d-e');
+    expect(defaultEsmNamespace(parsePackageSpecifier('~tools~'))).toBe('tools');
+  });
+
+  it('never returns an empty namespace', () => {
+    expect(defaultEsmNamespace({ name: '~', fullName: '@acme/~' })).toBe('acme');
+    expect(defaultEsmNamespace({ name: '~', fullName: '~' })).toBe('esm');
   });
 });
 

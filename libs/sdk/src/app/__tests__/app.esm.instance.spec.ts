@@ -171,10 +171,30 @@ describe('App.esm() of one package more than once', () => {
     expect(App.esm('@acme/deploy-tools@1.0.0', { namespace: 'old' }).id).toBe('old');
   });
 
+  it('names the tools of an app with neither a name nor a namespace after the unscoped package name', async () => {
+    const srv = await createGateway(App.esm('@acme/deploy-tools@^1.0.0'));
+
+    expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['deploy-tools:echo']);
+  });
+
   it('stops the server when two apps of the package have neither a name nor a namespace of their own', async () => {
     await expect(
       createGateway(App.esm('@acme/deploy-tools@^1.0.0'), App.esm('@acme/deploy-tools@next')),
-    ).rejects.toThrow(/apps share the id "acme-deploy-tools".*name/);
+    ).rejects.toThrow(/apps share the id "deploy-tools".*`namespace`/);
+  });
+
+  it('stops the server when two packages of different scopes share an unscoped name', async () => {
+    await expect(createGateway(App.esm('@acme/deploy-tools'), App.esm('@globex/deploy-tools'))).rejects.toThrow(
+      /apps share the id "deploy-tools".*`namespace`/,
+    );
+  });
+
+  it('keeps 1.x names and the 1.x id when the namespace is the full package name', async () => {
+    const app = App.esm('@acme/deploy-tools@^1.0.0', { namespace: '@acme/deploy-tools' });
+    expect(app.id).toBe('acme-deploy-tools');
+    const srv = await createGateway(app);
+
+    expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['@acme/deploy-tools:echo']);
   });
 });
 

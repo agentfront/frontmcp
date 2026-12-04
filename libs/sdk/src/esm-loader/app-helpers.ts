@@ -21,8 +21,10 @@
  * ```
  */
 
+import { idFromString } from '@frontmcp/utils';
+
 import type { EsmAppOptions, RemoteAppMetadata, RemoteUrlAppOptions } from '../common/metadata/app.metadata';
-import { parsePackageSpecifier } from './package-specifier';
+import { defaultEsmNamespace, parsePackageSpecifier } from './package-specifier';
 
 export type { EsmAppOptions, RemoteUrlAppOptions } from '../common/metadata/app.metadata';
 export type { PackageLoader } from '../common/metadata/app.metadata';
@@ -77,11 +79,13 @@ export const app = {
       hasPackageConfig = true;
     }
 
+    const namespace = options?.namespace ?? (options?.name === undefined ? defaultEsmNamespace(parsed) : undefined);
     return {
       name: options?.name ?? parsed.fullName,
+      ...(options?.name === undefined && namespace ? { id: idFromString(namespace) } : {}),
       urlType: 'esm',
       url: specifier,
-      namespace: options?.namespace,
+      namespace,
       description: options?.description,
       standalone: options?.standalone ?? false,
       filter: options?.filter,

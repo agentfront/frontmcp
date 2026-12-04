@@ -3,7 +3,7 @@ import 'reflect-metadata';
 import { idFromString } from '@frontmcp/utils';
 
 import { InvalidDecoratorMetadataError } from '../../errors/decorator.errors';
-import { parsePackageSpecifier } from '../../esm-loader/package-specifier';
+import { defaultEsmNamespace, parsePackageSpecifier } from '../../esm-loader/package-specifier';
 import {
   frontMcpLocalAppMetadataSchema,
   type EsmAppOptions,
@@ -113,6 +113,11 @@ function namespaceIdOf(options?: { name?: string; namespace?: string }): Pick<Re
  * get one `list_changed` per list that changed. Calls, agent runs and job runs that started on the old version finish
  * on it, and its providers stay up until the server shuts down.
  *
+ * Without a `namespace` or a `name`, the namespace is the package name without its scope, limited to the characters
+ * MCP allows in a tool name: `App.esm('@acme/status-tools')` serves `status-tools:get_status`, and its app id is
+ * `status-tools`. Two apps whose namespaces give one id stop startup with `DuplicateAppIdError`; give each its own
+ * `namespace`.
+ *
  * @param specifier - npm package specifier (e.g., '@acme/tools@^1.0.0')
  * @param options - Optional per-app overrides
  */
@@ -139,12 +144,14 @@ function esmApp(specifier: string, options?: EsmAppOptions): RemoteAppMetadata {
     hasPackageConfig = true;
   }
 
+  // Without a `name` or `namespace`, the app is named in its tools' names and its id after the unscoped package name
+  const namespace = options?.namespace ?? (options?.name === undefined ? defaultEsmNamespace(parsed) : undefined);
   return {
     name: options?.name ?? parsed.fullName,
-    ...namespaceIdOf(options),
+    ...namespaceIdOf({ name: options?.name, namespace }),
     urlType: 'esm',
     url: specifier,
-    namespace: options?.namespace,
+    namespace,
     description: options?.description,
     standalone: options?.standalone ?? false,
     filter: options?.filter,
