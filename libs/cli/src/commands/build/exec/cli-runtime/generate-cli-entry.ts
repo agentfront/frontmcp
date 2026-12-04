@@ -444,13 +444,16 @@ ${optionLines}
       // other tool errors → exit 1 (runtime).
       if (result && result.isError === true) {
         var rmeta = (result && result._meta) || {};
+        // AUTHORIZATION_REQUIRED / TOOL_CREDENTIALS_REQUIRED: the printed text already names the page to open
+        if (rmeta.code === 'AUTHORIZATION_REQUIRED') console.error('Or run: ' + ${JSON.stringify(appName)} + ' login');
         process.exitCode = (rmeta.code === 'INVALID_INPUT') ? 2 : 1;
       }
     } catch (err) {
-      var meta = err && err._meta ? err._meta : (err && err.data && err.data._meta ? err.data._meta : null);
-      if (meta && meta.authorization_required) {
+      // A JSON-RPC error carries the same fields in its data as a result's _meta
+      var meta = err && err.data && typeof err.data === 'object' ? err.data : null;
+      if (meta && meta.code === 'AUTHORIZATION_REQUIRED') {
         console.error('Authorization required' + (meta.app ? ' for ' + meta.app : ''));
-        if (meta.auth_url) console.error('Authorize at: ' + meta.auth_url);
+        if (meta.authUrl) console.error('Authorize at: ' + meta.authUrl);
         console.error('Or run: ' + ${JSON.stringify(appName)} + ' login');
         process.exitCode = 1;
       } else {

@@ -4,45 +4,42 @@
  * Thrown by the `checkToolCredentials` stage of the call-tool flow when a tool
  * declares one or more `authProviders` with `required: true` (the default) and
  * the credential for at least one of them is NOT available for the current
- * authenticated session.
+ * authenticated session. A tool or plugin may also throw it, or pass it to
+ * `this.fail()`: the answer is the same.
  *
  * This is the TOOL-LEVEL credential gate — distinct from {@link AuthorizationRequiredError},
  * which gates at the APP level (progressive app authorization). A tool can be
  * reachable (its app authorized) yet still miss a per-provider credential; this
  * error covers that case and aborts the call BEFORE `execute()` runs.
  *
- * Mapped to JSON-RPC `-32001` (MCP `UNAUTHORIZED`) so clients can distinguish a
- * missing-credential gate from a missing tool (`-32601`) or a withheld/consent
- * tool (`-32003`). The `data` payload carries the offending provider id(s) and
- * an `authUrl` (a framework-signed connect/authorize URL) the client/agent can
- * open to (re)authorize. Both `authUrl` (camelCase, primary) and `auth_url`
- * (snake_case, matching {@link AuthorizationRequiredError}'s convention) are
- * emitted so either naming convention resolves. The URL stays out of the message:
- * clients echo messages into transcripts and logs, and the link lets its holder
- * connect a credential for the caller. A caller that isn't signed in gets
- * `signInRequired` instead of a URL.
+ * The user has to act, so the answer reaches the user (see `toMcpAnswer`):
+ * - a client that declared URL-mode elicitation is asked to open each provider's connect page: JSON-RPC `-32042`
+ *   (URLElicitationRequiredError) on 2025-11-25, an `input_required` result on 2026-07-28;
+ * - otherwise `tools/call` answers an `isError` result whose text tells the model what to ask the user
+ *   (`Connect github to use deploy_app: <authUrl>`, or a sign-in sentence for a caller that isn't signed in), and
+ *   other methods `-32003`; both carry `{ tool, providers, authUrl?, signInRequired? }` next to the contract's fields.
+ *
+ * The connect link is bound to the signed-in browser, so passing it through the model is safe. It stays out of the
+ * error's `message`, which reaches logs, workflow errors and audit trails: only the public message adds it.
  */
-import { MCP_ERROR_CODES, PublicMcpError } from './mcp.error';
+import { isAbsoluteHttpUrl, withLink } from './authorization-required.error';
+import { MCP_ERROR_CODES, PublicMcpError, type UrlElicitation } from './mcp.error';
 
-/** JSON-RPC `data` payload for {@link ToolCredentialsRequiredError}. */
+/** The fields a client reads in the error's `_meta` (an `isError` result) or `data` (a JSON-RPC error). */
 export type ToolCredentialsRequiredData = {
   /** The tool that required the missing credential(s). */
   tool: string;
   /** Provider id(s) whose credential is required but unavailable. */
   providers: string[];
-  /** Framework-signed connect/authorize URL (camelCase, primary). */
+  /** Framework-signed connect URL of the first provider without a credential. */
   authUrl?: string;
-  /** Same URL under the snake_case key used by AuthorizationRequiredError. */
-  auth_url?: string;
   /** Set when the caller isn't signed in: it signs in to this server first, so no connect URL is given. */
   signInRequired?: true;
 };
 
 export class ToolCredentialsRequiredError extends PublicMcpError {
-  /** JSON-RPC code: MCP UNAUTHORIZED (-32001). */
-  readonly mcpErrorCode = MCP_ERROR_CODES.UNAUTHORIZED;
-  /** A JSON-RPC error in `tools/call` too, thrown or passed to `this.fail()`. */
-  override readonly outcome = 'protocol';
+  /** `-32003` outside `tools/call` for a client without URL-mode elicitation (never `-32001`). */
+  readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
 
   /** Tool id that triggered the gate. */
   readonly toolId: string;
@@ -53,6 +50,9 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
   /** Connect/authorize URL to (re)authorize the provider(s), if resolvable. */
   readonly authUrl?: string;
 
+  /** The connect page of each provider, where known (a URL-mode elicitation asks for every one). */
+  readonly authUrls: Readonly<Record<string, string>>;
+
   /** Whether the caller has to sign in to this server before it can connect the provider(s). */
   readonly signInRequired: boolean;
 
@@ -60,60 +60,54 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
     toolId: string;
     providers: string[];
     authUrl?: string;
+    /** The connect page of each provider; `authUrl` defaults to the first one. */
+    authUrls?: Record<string, string>;
     signInRequired?: boolean;
     message?: string;
   }) {
     super(params.message || defaultMessageOf(params), 'TOOL_CREDENTIALS_REQUIRED', 401);
     this.toolId = params.toolId;
     this.providers = params.providers;
-    this.authUrl = params.authUrl;
+    this.authUrls = { ...params.authUrls };
+    this.authUrl = params.authUrl ?? params.providers.map((provider) => this.authUrls[provider]).find(Boolean);
     this.signInRequired = params.signInRequired === true;
   }
 
-  /**
-   * Convert to JSON-RPC error format per MCP specification.
-   *
-   * @example
-   * {
-   *   "code": -32001,
-   *   "message": "Tool \"deploy_app\" requires credentials for github ... Connect github to continue: open the link in this error's data (authUrl).",
-   *   "data": {
-   *     "tool": "deploy_app",
-   *     "providers": ["github"],
-   *     "authUrl": "https://.../oauth/connect?token=…",
-   *     "auth_url": "https://.../oauth/connect?token=…"
-   *   }
-   * }
-   */
-  toJsonRpcError(): {
-    code: number;
-    message: string;
-    data: ToolCredentialsRequiredData;
-  } {
-    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
+  /** What the model reads and tells the user: the message, with the connect page when there is one. */
+  override getPublicMessage(): string {
+    return this.authUrl && !this.signInRequired ? withLink(this.message, this.authUrl) : this.message;
   }
 
   override publicData(): ToolCredentialsRequiredData {
     return {
       tool: this.toolId,
       providers: this.providers,
-      ...(this.authUrl ? { authUrl: this.authUrl, auth_url: this.authUrl } : {}),
+      ...(this.authUrl && !this.signInRequired ? { authUrl: this.authUrl } : {}),
       ...(this.signInRequired ? { signInRequired: true as const } : {}),
     };
   }
+
+  /**
+   * Each provider's connect page, asked of a client that declared URL-mode elicitation. None when the caller has to
+   * sign in first, or when a provider has no absolute connect URL (the `isError` result tells the model instead).
+   */
+  urlElicitations(): UrlElicitation[] {
+    if (this.signInRequired) return [];
+    const pages = this.providers.map((provider) => ({
+      provider,
+      url: this.authUrls[provider] ?? (this.providers.length === 1 ? this.authUrl : undefined),
+    }));
+    if (pages.some((page) => !page.url || !isAbsoluteHttpUrl(page.url))) return [];
+    return pages.map(({ provider, url }) => ({
+      key: `connect-${provider}`,
+      url: url as string,
+      message: `Connect ${provider} to continue: tool "${this.toolId}" needs it.`,
+    }));
+  }
 }
 
-function defaultMessageOf(params: { toolId: string; providers: string[]; authUrl?: string; signInRequired?: boolean }) {
-  const providerList = params.providers.join(', ');
-  if (params.signInRequired) {
-    return (
-      `Tool "${params.toolId}" requires credentials for ${providerList}, and this caller isn't signed in. ` +
-      `Sign in to this server, then connect ${providerList}.`
-    );
-  }
-  const notConnected = `Tool "${params.toolId}" requires credentials for ${providerList} which are not connected for this session.`;
-  if (params.authUrl) {
-    return `${notConnected} Connect ${providerList} to continue: open the link in this error's data (authUrl).`;
-  }
-  return `${notConnected} Please authorize the required provider(s) and retry.`;
+function defaultMessageOf(params: { toolId: string; providers: string[]; signInRequired?: boolean }): string {
+  const providerList = params.providers.join(' and ');
+  if (params.signInRequired) return `Sign in to this server, then connect ${providerList} to use ${params.toolId}.`;
+  return `Connect ${providerList} to use ${params.toolId}.`;
 }

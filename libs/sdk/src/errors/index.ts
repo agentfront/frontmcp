@@ -66,6 +66,7 @@ export {
   type ErrorOutcome,
   type ErrorAnswerData,
   type AnswerableError,
+  type UrlElicitation,
 } from './mcp.error';
 
 // One error contract: the answer every error gets on every path
@@ -77,23 +78,20 @@ export {
   type AnswerLogger,
   type JsonRpcErrorBody,
   type ToolErrorResult,
+  type AnswerClient,
+  type UrlInputExchange,
 } from './mcp-answer';
 export type { InputRequiredLike } from './mcp-answer';
 
 // Export authorization required error for progressive auth
 export {
   // Schemas
-  authorizationRequiredDataSchema,
   authorizationRequiredParamsSchema,
   authorizationRequiredMetaSchema,
   // Error class
   AuthorizationRequiredError,
 } from './authorization-required.error';
-export type {
-  AuthorizationRequiredData,
-  AuthorizationRequiredParams,
-  AuthorizationRequiredMeta,
-} from './authorization-required.error';
+export type { AuthorizationRequiredParams, AuthorizationRequiredMeta } from './authorization-required.error';
 
 // Export tool-level credential gate error (checkToolCredentials stage)
 export { ToolCredentialsRequiredError } from './tool-credentials-required.error';

@@ -11,7 +11,7 @@ import {
   ResourceNotFoundError,
   UnauthorizedError,
 } from '../../../errors';
-import { answerContextOf, protocolErrorOf } from '../mcp-error.utils';
+import { answerClientOf, answerContextOf, protocolErrorOf } from '../mcp-error.utils';
 
 function thrownFlowControl(raise: () => never): FlowControl {
   try {
@@ -177,5 +177,34 @@ describe('protocolErrorOf remedies', () => {
 
   it('sends no remedy key for an error without one', () => {
     expect(protocolError(new PublicMcpError('Text is too long')).data).not.toHaveProperty('remedy');
+  });
+});
+
+describe('answerClientOf', () => {
+  const sessions = (capabilities: Record<string, unknown> | undefined) => ({
+    getClientCapabilities: () => capabilities,
+  });
+
+  it("reads a 2025-era session's declared URL-mode elicitation", () => {
+    const ctx = { authInfo: { sessionId: 's1' } };
+
+    expect(answerClientOf(ctx, sessions({ elicitation: { url: {} } }))).toEqual({ urlElicitation: true });
+    expect(answerClientOf(ctx, sessions({ elicitation: { form: {} } }))).toEqual({ urlElicitation: false });
+    expect(answerClientOf(ctx, sessions(undefined))).toEqual({ urlElicitation: false });
+  });
+
+  it('knows nothing without a session or a place to read it from', () => {
+    expect(answerClientOf({}, sessions({ elicitation: { url: {} } }))).toBeUndefined();
+    expect(answerClientOf({ authInfo: { sessionId: 's1' } })).toBeUndefined();
+  });
+
+  it("reads the 2026-07-28 request's capabilities from the MRTR exchange on ctx, which also asks for input", () => {
+    const mrtrExchange = { supportsElicitation: (mode: string) => mode === 'url', resolveElicitation: jest.fn() };
+
+    expect(answerClientOf({ mrtrExchange })).toEqual({ urlElicitation: true, inputExchange: mrtrExchange });
+    expect(answerContextOf('tools/call', { mrtrExchange, protocolVersion: '2026-07-28' }).client).toEqual({
+      urlElicitation: true,
+      inputExchange: mrtrExchange,
+    });
   });
 });

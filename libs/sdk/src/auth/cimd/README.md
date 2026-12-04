@@ -237,7 +237,7 @@ sequenceDiagram
         Tool-->>Server: Result
         Server-->>Client: Success
     else App not authorized
-        Server-->>Client: AuthorizationRequiredError<br/>{auth_url: "/authorize?..."}
+        Server-->>Client: AuthorizationRequiredError<br/>{authUrl: "/authorize?..."}
     end
 ```
 
@@ -262,8 +262,9 @@ sequenceDiagram
 
 If a tool requires authorization the user hasn't granted yet:
 
-1. Tool call returns `AuthorizationRequiredError` with an `auth_url`
-2. Client redirects user to `auth_url`
+1. Tool call returns `AuthorizationRequiredError` with an `authUrl` (an `isError` result whose text names it, or a
+   URL-mode elicitation for a client that declared one)
+2. The user opens `authUrl`
 3. User grants additional permissions
 4. Client retries the tool call with updated token
 

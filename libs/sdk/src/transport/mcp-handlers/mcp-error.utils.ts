@@ -7,21 +7,58 @@
 
 import { McpError } from '@frontmcp/protocol';
 
-import { toMcpAnswer, type AnswerLogger, type McpAnswerContext } from '../../errors';
+import {
+  toMcpAnswer,
+  type AnswerClient,
+  type AnswerLogger,
+  type McpAnswerContext,
+  type UrlInputExchange,
+} from '../../errors';
 import { resultTextOf } from '../../errors/mcp-answer';
+import { supportsElicitation, type ClientCapabilities } from '../../notification/notification.service';
 
-/** The context a handler answers with: its method, and the protocol revision the dispatcher put on `ctx`. */
+/** Where a 2025-era session's client capabilities are kept (`scope.notifications`). */
+export interface ClientCapabilitiesSource {
+  getClientCapabilities(sessionId: string): ClientCapabilities | undefined;
+}
+
+/** The 2026-07-28 dispatcher's MRTR exchange, as the dispatcher puts it on a handler's `ctx`. */
+interface InputExchangeOnCtx extends UrlInputExchange {
+  supportsElicitation(mode: 'form' | 'url'): boolean;
+}
+
+/**
+ * What the client that sent a request can take, from the handler's `ctx`: on 2026-07-28 the request's own
+ * `clientCapabilities` (through the MRTR exchange the dispatcher put on `ctx`, which also asks for input), and on a
+ * 2025-era session the capabilities its client declared at `initialize`. The same checks `this.elicit()` makes.
+ */
+export function answerClientOf(ctx: unknown, sessions?: ClientCapabilitiesSource): AnswerClient | undefined {
+  const exchange = (ctx as { mrtrExchange?: InputExchangeOnCtx } | undefined)?.mrtrExchange;
+  if (exchange && typeof exchange.resolveElicitation === 'function') {
+    return { urlElicitation: exchange.supportsElicitation('url') === true, inputExchange: exchange };
+  }
+  const sessionId = (ctx as { authInfo?: { sessionId?: unknown } } | undefined)?.authInfo?.sessionId;
+  if (typeof sessionId !== 'string' || !sessions) return undefined;
+  return { urlElicitation: supportsElicitation(sessions.getClientCapabilities(sessionId), 'url') };
+}
+
+/**
+ * The context a handler answers with: its method, the protocol revision the dispatcher put on `ctx`, and, with
+ * `sessions`, what the client can take (see {@link answerClientOf}).
+ */
 export function answerContextOf(
   method: string,
   ctx: unknown,
-  options: { logger?: AnswerLogger; logContext?: Record<string, unknown> } = {},
+  options: { logger?: AnswerLogger; logContext?: Record<string, unknown>; sessions?: ClientCapabilitiesSource } = {},
 ): McpAnswerContext {
   const protocolVersion = (ctx as { protocolVersion?: unknown } | undefined)?.protocolVersion;
+  const client = answerClientOf(ctx, options.sessions);
   return {
     method,
     ...(typeof protocolVersion === 'string' ? { protocolVersion } : {}),
     ...(options.logger ? { logger: options.logger } : {}),
     ...(options.logContext ? { logContext: options.logContext } : {}),
+    ...(client ? { client } : {}),
   };
 }
 

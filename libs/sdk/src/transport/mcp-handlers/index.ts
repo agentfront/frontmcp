@@ -18,7 +18,7 @@ import listResourceTemplatesRequestHandler from './list-resource-templates-reque
 import listResourcesRequestHandler from './list-resources-request.handler';
 import listToolsRequestHandler from './list-tools-request.handler';
 import loggingSetLevelRequestHandler from './logging-set-level-request.handler';
-import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
+import { answerContextOf, protocolErrorOf, type ClientCapabilitiesSource } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import readResourceRequestHandler from './read-resource-request.handler';
 import resourcesDirectoryReadRequestHandler from './resources-directory-read-request.handler';
@@ -170,7 +170,7 @@ export function createMcpHandlers(options: McpHandlerOptions) {
     ...eventStreamHandler,
     ...tasksHandler,
   ] as McpHandler[];
-  return handlers.map((handler) => answeringErrors(handler, options.scope?.logger));
+  return handlers.map((handler) => answeringErrors(handler, options.scope?.logger, options.scope?.notifications));
 }
 
 /**
@@ -178,7 +178,7 @@ export function createMcpHandlers(options: McpHandlerOptions) {
  * itself, outside its own `try`, still answers with the error's JSON-RPC code and `data.code`, masked in production.
  * A protocol error and a request for client input pass as they are.
  */
-function answeringErrors(handler: McpHandler, logger?: AnswerLogger): McpHandler {
+function answeringErrors(handler: McpHandler, logger?: AnswerLogger, sessions?: ClientCapabilitiesSource): McpHandler {
   const method = methodOfSchema(handler.requestSchema);
   if (!method || method.startsWith('notifications/')) return handler;
   return {
@@ -188,7 +188,7 @@ function answeringErrors(handler: McpHandler, logger?: AnswerLogger): McpHandler
         return await handler.handler(request, ctx);
       } catch (error) {
         if (error instanceof ProtocolMcpError || isInputRequired(error)) throw error;
-        throw protocolErrorOf(error, answerContextOf(method, ctx, logger ? { logger } : {}));
+        throw protocolErrorOf(error, answerContextOf(method, ctx, { ...(logger ? { logger } : {}), sessions }));
       }
     },
   };

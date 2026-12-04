@@ -26,6 +26,7 @@ export default function getPromptRequestHandler({
           e,
           answerContextOf(request.method, ctx, {
             logger,
+            sessions: scope.notifications,
             logContext: { flowName: 'prompts:get-prompt', prompt: promptName },
           }),
         );

@@ -108,7 +108,7 @@ import { toolServingMode } from '../ui/serving-mode-default';
 import { hasUIConfig, WIDGET_CALL_META_KEY } from '../ui/ui-shared';
 import { listedSurfaceOf } from '../tool-call-gate';
 import { findUndeclaredArguments, formatKeyPath, shortenedKeyPath } from '../undeclared-arguments';
-import { askToOpenConnectPages, credentialsRequiredErrorOf, evaluateToolCredentialGate } from './tool-credentials.gate';
+import { credentialsRequiredErrorOf, evaluateToolCredentialGate } from './tool-credentials.gate';
 
 /**
  * Type for transport extension on AuthInfo.
@@ -778,7 +778,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   /**
    * Check if the tool's parent app is authorized.
    * For progressive authorization, tools from unauthorized apps
-   * return an AuthorizationRequiredError with an auth_url.
+   * return an AuthorizationRequiredError with an authUrl.
    */
   /** An anonymous caller may call only the tools `publicAccess` lists, within its rate limit. */
   @Stage('checkPublicAccess')
@@ -865,7 +865,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // explicitly enabled for this scope, a verified token with NO
     // `authorized_apps` claim is anomalous (e.g. the claim was stripped by a
     // token refresh): fail CLOSED by falling through to the per-app check below
-    // (which denies and returns an auth_url) instead of allowing every app.
+    // (which denies and returns an authUrl) instead of allowing every app.
     if (!claimAuthorizedApps && !legacyAuthorization) {
       const incrementalEnabled =
         !consentCtx?.internalCall &&
@@ -942,7 +942,6 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         toolId: tool?.fullName || tool?.name || 'unknown',
         authUrl,
         requiredScopes: requiredScopes.length > 0 ? [...new Set(requiredScopes)] : undefined,
-        message: `Authorization required for ${appId}. Please authorize to use ${tool?.fullName || tool?.name}.`,
       });
     }
 
@@ -1166,11 +1165,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
    * `required: true` (the default per the metadata), verifies a credential is
    * available for the current session BEFORE `execute()` runs. A missing
    * required credential aborts the call with `ToolCredentialsRequiredError`
-   * (JSON-RPC -32001 / MCP UNAUTHORIZED) carrying the provider id(s) and a
-   * connect/authorize `authUrl` in its data (never its message), or
-   * `signInRequired` for a caller that isn't signed in. A client that declared
-   * URL-mode elicitation is first asked to open the connect page(s); when the
-   * user accepts, the credentials are checked again.
+   * carrying the provider id(s) and their connect pages, or `signInRequired`
+   * for a caller that isn't signed in. The error answers itself (`toMcpAnswer`):
+   * a client that declared URL-mode elicitation is asked to open the connect
+   * page(s) (`-32042` on 2025-11-25, `input_required` on 2026-07-28, whose retry
+   * runs this check again), any other an `isError` result for the model.
    *
    * Runs after `createToolCallContext` so the CONTEXT-scoped credential
    * accessors (`this.authProviders` / `this.credentials`) are resolvable via the
@@ -1239,23 +1238,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       `checkToolCredentials: tool "${toolId}" missing required credential(s): ${missingNames.join(', ')}`,
     );
 
-    const connectPageAsk = {
-      context: this.tryGetContext(),
-      getClientCapabilities: (sessionId: string) => this.scope.notifications.getClientCapabilities(sessionId),
-      elicitationEnabled: this.scope.metadata.elicitation?.enabled === true,
-      toolId,
-      toolInput: this.state.input?.arguments,
-      signal: this.state.executionAbort?.signal,
-    };
-    let missing = result.missing;
-    if (await askToOpenConnectPages(connectPageAsk, missing)) {
-      missing = (await evaluateToolCredentialGate(providers, (token) => toolContext.tryGet(token))).missing;
-      if (missing.length === 0) {
-        this.logger.verbose('checkToolCredentials:done (connected through the connect page)');
-        return;
-      }
-    }
-    throw credentialsRequiredErrorOf(toolId, missing);
+    throw credentialsRequiredErrorOf(toolId, result.missing);
   }
 
   @Stage('acquireQuota')

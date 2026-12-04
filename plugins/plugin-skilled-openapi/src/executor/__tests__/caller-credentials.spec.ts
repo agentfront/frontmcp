@@ -86,11 +86,11 @@ describe('connectedCredentialOf', () => {
   it('keeps the connect URL out of the message, which reaches workflow errors and the audit log', async () => {
     const call = connectedCredentialOf('billing', toolCall({ authProviders: null, sessionCredential: null }).lookup);
 
-    await expect(call).rejects.toThrow(
-      'Tool "run_workflow" requires credentials for billing which are not connected for this session. ' +
-        "Connect billing to continue: open the link in this error's data (authUrl).",
-    );
+    await expect(call).rejects.toThrow('Connect billing to use run_workflow.');
     await expect(call).rejects.not.toThrow(CONNECT_URL);
+    // The model reads the link in the answer (the public message), bound to the signed-in browser
+    const error = (await call.catch((caught: unknown) => caught)) as ToolCredentialsRequiredError;
+    expect(error.getPublicMessage()).toBe(`Connect billing to use run_workflow: ${CONNECT_URL}`);
   });
 
   it('asks a caller who is not signed in to sign in, with no connect URL', async () => {
@@ -104,7 +104,7 @@ describe('connectedCredentialOf', () => {
     const call = connectedCredentialOf('billing', lookup);
 
     await expect(call).rejects.toMatchObject({ providers: ['billing'], authUrl: undefined, signInRequired: true });
-    await expect(call).rejects.toThrow('Sign in to this server, then connect billing.');
+    await expect(call).rejects.toThrow('Sign in to this server, then connect billing to use run_workflow.');
   });
 
   it('asks the caller to connect it, without a URL, when the server has no vault', async () => {
