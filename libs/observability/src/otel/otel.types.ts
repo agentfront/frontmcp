@@ -229,8 +229,9 @@ export interface TracingOptions {
    * `@opentelemetry/exporter-trace-otlp-http` installed. For batching or other settings, call `setupOTel()`
    * or register your own provider instead.
    *
-   * Unset in 1.x, the variable alone exports nothing and startup warns that it is ignored; `false` keeps
-   * that without the warning. In 2.0 the variable alone turns the export on.
+   * `false` turns this off, so the variable alone exports nothing, as 1.x did by default (BC2-048).
+   *
+   * @default true
    */
   exportFromEnv?: boolean;
 }

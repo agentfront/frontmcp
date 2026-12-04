@@ -123,9 +123,9 @@ export interface AnthropicAdapterOptions {
    * the tool results, as the API requires. And when a request is refused because of `temperature`,
    * which models that think don't accept, send it again without it, and leave it out from then on.
    *
-   * Off by default in 1.x: the blocks are dropped and a refused `temperature` fails the request, and
-   * the first time either happens a warning names this option. On by default in 2.0.
-   * @default false
+   * `false` drops the blocks and lets a refused `temperature` fail the request, as 1.x did by default
+   * (BC2-049).
+   * @default true
    */
   keepThinking?: boolean;
 }
@@ -151,22 +151,6 @@ export type AnthropicAdapterConfig =
 
 const DEFAULT_MAX_TOKENS = 4096;
 
-/** The 1.x behaviors `keepThinking` changes that this process has already warned about. */
-const warnedWithoutKeepThinking = new Set<'thinking' | 'temperature'>();
-
-/** Warn once per process that a 1.x behavior `keepThinking` changes took effect. */
-function warnWithoutKeepThinking(kind: 'thinking' | 'temperature'): void {
-  if (warnedWithoutKeepThinking.has(kind)) return;
-  warnedWithoutKeepThinking.add(kind);
-  console.warn(
-    kind === 'thinking'
-      ? "[frontmcp] AnthropicAdapter: the model's reply had thinking blocks, which are dropped and not sent back " +
-          'with the tool results. Set keepThinking: true to keep them; it becomes the default in 2.0.'
-      : '[frontmcp] AnthropicAdapter: the model refused the request because of temperature. Remove temperature, or ' +
-          'set keepThinking: true to send the request again without it; keepThinking becomes the default in 2.0.',
-  );
-}
-
 /** Whether the API refused a request because of its `temperature` (a 400 that names it). */
 function refusesTemperature(error: unknown): boolean {
   const status = (error as { status?: number } | undefined)?.status;
@@ -186,7 +170,7 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
   private client: AnthropicClient | undefined;
   private readonly providedClient: AnthropicClient | undefined;
   private readonly keepThinking: boolean;
-  /** Set once the API refused `temperature` with `keepThinking` on: it is left out from then on. */
+  /** Set once the API refused `temperature` (with `keepThinking` on): it is left out from then on. */
   private temperatureRefused: boolean;
 
   constructor(config: AnthropicAdapterConfig) {
@@ -203,7 +187,7 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
     } else {
       super(config as BaseLlmAdapterConfig);
     }
-    this.keepThinking = config.keepThinking === true;
+    this.keepThinking = config.keepThinking !== false;
     this.temperatureRefused = false;
   }
 
@@ -572,16 +556,14 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
     return completion;
   }
 
-  /** Keep a reply's thinking blocks on the completion with `keepThinking`; without it they are dropped. */
+  /** Keep a reply's thinking blocks on the completion, unless `keepThinking` is false. */
   private attachThinking(completion: AgentCompletion, thinking: AgentThinkingBlock[]): void {
-    if (thinking.length === 0) return;
-    if (this.keepThinking) completion.thinking = thinking;
-    else warnWithoutKeepThinking('thinking');
+    if (thinking.length > 0 && this.keepThinking) completion.thinking = thinking;
   }
 
   /**
-   * Send a request. With `keepThinking`, a request refused because of its `temperature` is sent again
-   * without it, and later requests leave it out.
+   * Send a request. A request refused because of its `temperature` is sent again without it, and later
+   * requests leave it out, unless `keepThinking` is false.
    */
   private async create(
     client: AnthropicClient,
@@ -593,11 +575,7 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
     try {
       return await client.messages.create(request, this.requestOptions(options));
     } catch (error) {
-      if (request.temperature === undefined || !refusesTemperature(error)) throw error;
-      if (!this.keepThinking) {
-        warnWithoutKeepThinking('temperature');
-        throw error;
-      }
+      if (request.temperature === undefined || !refusesTemperature(error) || !this.keepThinking) throw error;
       this.temperatureRefused = true;
       return client.messages.create(withoutTemperature(request), this.requestOptions(options));
     }

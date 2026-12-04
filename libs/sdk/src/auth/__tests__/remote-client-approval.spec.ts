@@ -105,7 +105,8 @@ async function remoteServer(auth: Record<string, unknown> = {}): Promise<TestFet
       provider: IDP,
       clientId: 'desk-upstream',
       clientSecret: 'upstream-secret',
-      providerConfig: { id: 'idp', jwks: { keys: [] } },
+      // The stand-in provider serves no metadata: keep the 1.x appended endpoints (BC2-024)
+      providerConfig: { id: 'idp', jwks: { keys: [] }, discoveryEnabled: false },
       ...auth,
     } as NonNullable<FrontMcpConfigInput['auth']>,
   });

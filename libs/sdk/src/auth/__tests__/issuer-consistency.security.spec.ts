@@ -340,7 +340,8 @@ describe('remote mode: the final authorization response names the same issuer (#
       clientId: 'desk-upstream',
       clientSecret: 'upstream-secret',
       requireRegisteredClients: false,
-      providerConfig: { id: 'idp', jwks: { keys: [] } },
+      // The stand-in provider serves no metadata: keep the 1.x appended endpoints (BC2-024)
+      providerConfig: { id: 'idp', jwks: { keys: [] }, discoveryEnabled: false },
     } as AuthConfig);
     const host = 'desk.example.com';
     const discovered = (

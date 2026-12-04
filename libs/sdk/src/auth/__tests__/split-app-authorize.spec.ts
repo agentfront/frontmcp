@@ -34,7 +34,14 @@ const HOST = 'gateway.example.com';
 const REDIRECT = 'http://127.0.0.1:5555/cb';
 
 function remoteAuth(provider: string, clientId: string) {
-  return { mode: 'remote', provider, clientId, requireRegisteredClients: false } as const;
+  return {
+    mode: 'remote' as const,
+    provider,
+    clientId,
+    requireRegisteredClients: false,
+    // The stand-in providers serve no metadata: keep the 1.x appended endpoints (BC2-024)
+    providerConfig: { discoveryEnabled: false },
+  };
 }
 
 @App({

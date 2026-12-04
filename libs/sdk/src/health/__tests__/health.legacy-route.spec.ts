@@ -1,7 +1,7 @@
 /**
- * `health.enabled: false` and the legacy `GET /health`. Its documentation said `/health` stays, but all three
- * paths answered 404. `health.keepLegacyRoute: true` keeps it; unset, 1.x keeps the 404 and warns once at
- * startup; `false` keeps the 404 without the warning. On the Node server and on the fetch handler alike.
+ * `health.enabled: false` and the legacy `GET /health`. `/health` stays by default (BC2-021), answering
+ * `{ status: 'ok' }`, while `/healthz` and `/readyz` answer 404; `health.keepLegacyRoute: false` turns it off too,
+ * as 1.x did. No warning either way. On the Node server and on the fetch handler alike.
  */
 import 'reflect-metadata';
 
@@ -104,20 +104,17 @@ describe.each([
     warnings.length = 0;
   });
 
-  it('by default answers 404 on /health too, and warns once that the default changes in 2.0', async () => {
-    expect(await statuses({ enabled: false })).toEqual({ '/health': 404, '/healthz': 404, '/readyz': 404 });
-    const said = warnings.filter((message) => message.includes('health.keepLegacyRoute'));
-    expect(said).toHaveLength(1);
-    expect(said[0]).toContain('In 2.0 health.enabled: false keeps GET /health');
+  it('by default keeps /health only, without a warning', async () => {
+    expect(await statuses({ enabled: false })).toEqual({ '/health': 200, '/healthz': 404, '/readyz': 404 });
+    expect(warnings.filter((message) => message.includes('keepLegacyRoute'))).toEqual([]);
   });
 
-  it('with keepLegacyRoute: true, keeps /health only, without the warning', async () => {
+  it('with keepLegacyRoute: true, keeps /health only', async () => {
     expect(await statuses({ enabled: false, keepLegacyRoute: true })).toEqual({
       '/health': 200,
       '/healthz': 404,
       '/readyz': 404,
     });
-    expect(warnings.filter((message) => message.includes('health.keepLegacyRoute'))).toEqual([]);
   });
 
   it('with keepLegacyRoute: false, answers 404 everywhere, without the warning', async () => {
@@ -126,6 +123,6 @@ describe.each([
       '/healthz': 404,
       '/readyz': 404,
     });
-    expect(warnings.filter((message) => message.includes('health.keepLegacyRoute'))).toEqual([]);
+    expect(warnings.filter((message) => message.includes('keepLegacyRoute'))).toEqual([]);
   });
 });

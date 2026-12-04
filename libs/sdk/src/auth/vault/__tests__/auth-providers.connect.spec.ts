@@ -147,6 +147,8 @@ describe.each([
         clientId: 'desk-upstream',
         clientSecret: 'upstream-secret',
         expectedAudience: RESOURCE,
+        // The stand-in provider serves no metadata: keep the 1.x appended endpoints (BC2-024)
+        providerConfig: { discoveryEnabled: false },
       } as AuthConfig);
       const auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
       const tokenFor = (sub: string) =>

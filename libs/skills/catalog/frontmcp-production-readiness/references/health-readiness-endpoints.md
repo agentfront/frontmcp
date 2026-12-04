@@ -86,7 +86,7 @@ The health service automatically registers probes for:
 - **Workers**: each `@Worker` provider the server started adds `worker:<name>` (see `create-worker`). It is `healthy` while `run()` is running (`details.state: 'running'`) or another process holds the worker's lease (`'standby'`), `degraded` while the server waits to run it again after it returned or threw (`'restarting'`), and `unhealthy` (503) once a `restart: false` worker ended on an error (`'stopped'`). `details` also hold `restarts` and `lastError`, and `error` repeats `lastError` when the status is not `healthy`.
 - **Duties**: each `@Duty` provider the server started adds `duty:<name>` (see `create-duty`). It is `healthy` with `details: { holdsLease }` (whether this process holds the duty's lease), and `unhealthy` (503) with `error: 'the lease store cannot be opened: <cause>'` while its lease store cannot be opened; each lease check tries again, and the duty runs once it opens.
 
-The fetch handler (Workers, Vercel Edge, Deno) honours the same `health` settings (`healthzPath`, `readyzPath`, `readyz.enabled`, `enabled: false` gives 404, and `keepLegacyRoute: true` keeps `/health`).
+The fetch handler (Workers, Vercel Edge, Deno) honours the same `health` settings (`healthzPath`, `readyzPath`, `readyz.enabled`, `enabled: false` gives 404 on `/healthz` and `/readyz` and keeps `/health`, and `keepLegacyRoute: false` turns `/health` off too).
 
 ## Custom Probes
 
@@ -190,7 +190,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 })
 ```
 
-`/healthz` and `/readyz` then answer 404, and in 1.x so does the legacy `GET /health`, with a warning at startup. `health: { enabled: false, keepLegacyRoute: true }` keeps `GET /health` answering `{ status: 'ok' }` without running any probe; `keepLegacyRoute: false` keeps the 404 without the warning. In 2.0 `enabled: false` keeps `/health`.
+`/healthz` and `/readyz` then answer 404, and the legacy `GET /health` keeps answering `{ status: 'ok' }` without running any probe (BC2-021). `health: { enabled: false, keepLegacyRoute: false }` turns `/health` off too, as 1.x did.
 
 ## Examples
 

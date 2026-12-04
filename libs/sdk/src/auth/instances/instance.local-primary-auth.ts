@@ -265,8 +265,6 @@ function normalizeIssuer(value: string): string {
   return trimTrailing(value, '/');
 }
 
-let remoteEndpointsNoted = false;
-
 /** The endpoints remote mode reads from its provider's metadata (`providerConfig.discoveryEnabled`). */
 interface RemoteProviderEndpoints {
   authorizationEndpoint: string;
@@ -2154,9 +2152,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       return;
     }
 
-    const discovered = cfg?.discoveryEnabled
+    const discovered = this.discoversEndpoints(cfg)
       ? await discoverRemoteProviderEndpoints(options.provider)
-      : this.noteAppendedEndpoints(options.provider, cfg);
+      : undefined;
 
     this.registerProvider({
       id,
@@ -2179,19 +2177,13 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * Without `providerConfig.discoveryEnabled`, an endpoint the config does not set is the provider URL followed by a
-   * standard path. Say so once, when at least one is, since a provider whose endpoints live elsewhere fails sign-in.
+   * Whether remote mode reads its provider's endpoints from the provider's metadata (BC2-024): with
+   * `providerConfig.discoveryEnabled: true`, and by default when the config leaves an endpoint unset. With `false`,
+   * an endpoint the config does not set is the provider URL followed by a standard path, as 1.x did by default.
    */
-  private noteAppendedEndpoints(provider: string, cfg: RemoteAuthOptions['providerConfig']): undefined {
-    if (remoteEndpointsNoted) return undefined;
-    if (cfg?.authEndpoint && cfg.tokenEndpoint && cfg.userInfoEndpoint && (cfg.jwksUri || cfg.jwks)) return undefined;
-    remoteEndpointsNoted = true;
-    this.logger.warn(
-      `Remote mode: the endpoints of ${provider} that providerConfig does not set are its URL followed by ` +
-        '/authorize, /token, /userinfo and /.well-known/jwks.json. Set providerConfig.discoveryEnabled to read ' +
-        "them from the provider's metadata instead; 2.0 makes that the default.",
-    );
-    return undefined;
+  private discoversEndpoints(cfg: RemoteAuthOptions['providerConfig']): boolean {
+    if (cfg?.discoveryEnabled !== undefined) return cfg.discoveryEnabled;
+    return !(cfg?.authEndpoint && cfg.tokenEndpoint && cfg.userInfoEndpoint && (cfg.jwksUri || cfg.jwks));
   }
 
   /**

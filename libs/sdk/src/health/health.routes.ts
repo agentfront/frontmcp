@@ -22,22 +22,11 @@ export interface HealthRouteServer {
 }
 
 /**
- * Said once at startup by a server with `health.enabled: false` and no `health.keepLegacyRoute`, whose
- * legacy `/health` answers 404 although the option's documentation said it stays.
+ * Whether health is off and the legacy `/health` stays: with `health.enabled: false`, unless
+ * `health.keepLegacyRoute` is `false` (BC2-021).
  */
-export const LEGACY_HEALTH_ROUTE_OFF_WARNING =
-  'health.enabled is false, so GET /health answers 404, as /healthz and /readyz do. Set ' +
-  "health.keepLegacyRoute: true to keep GET /health ({ status: 'ok' }), or false to keep this without " +
-  'the warning. In 2.0 health.enabled: false keeps GET /health.';
-
-/** Whether health is off and the legacy `/health` stays (`health.keepLegacyRoute`). */
 export function keepsLegacyHealthRoute(config: HealthOptionsInterface = {}): boolean {
-  return config.enabled === false && config.keepLegacyRoute === true;
-}
-
-/** Whether health is off and nothing says what `/health` should do, so the 1.x 404 applies with a warning. */
-export function warnsOfLegacyHealthRoute(config: HealthOptionsInterface = {}): boolean {
-  return config.enabled === false && config.keepLegacyRoute === undefined;
+  return config.enabled === false && config.keepLegacyRoute !== false;
 }
 
 /** The liveness and readiness paths the server answers; none when health is off. */

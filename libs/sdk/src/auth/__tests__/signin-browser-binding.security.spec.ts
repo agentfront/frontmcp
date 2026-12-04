@@ -87,7 +87,8 @@ const remoteAuth = {
   provider: IDP,
   clientId: 'desk-upstream',
   clientSecret: 'upstream-secret',
-  providerConfig: { id: 'idp' },
+  // The stand-in provider serves no metadata: keep the 1.x appended endpoints (BC2-024)
+  providerConfig: { id: 'idp', discoveryEnabled: false },
   // The sign-in in these tests starts from a plain client id.
   requireRegisteredClients: false,
 } as AuthConfig;

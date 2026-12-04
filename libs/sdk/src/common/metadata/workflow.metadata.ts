@@ -188,11 +188,10 @@ export interface WorkflowMetadata extends ExtendFrontMcpWorkflowMetadata {
   maxConcurrency?: number;
 
   /**
-   * Start each step as soon as the steps it depends on are done (and a `maxConcurrency` slot is free). Off by
-   * default in 1.x, where the steps that are ready together run as a batch, and a step one of them makes ready
-   * waits until the whole batch ended, however long its other steps take: the first time a run of the workflow
-   * keeps a ready step waiting, a warning names this option. On by default in 2.0.
-   * @default false
+   * Start each step as soon as the steps it depends on are done (and a `maxConcurrency` slot is free). `false`
+   * runs the steps that are ready together as a batch, so a step one of them makes ready waits until the whole
+   * batch ended, however long its other steps take, as 1.x did by default (BC2-050).
+   * @default true
    */
   startStepsWhenReady?: boolean;
 

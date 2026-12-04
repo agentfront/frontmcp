@@ -121,6 +121,8 @@ describe('/oauth/authorize never redirects an error to an unvalidated redirect_u
               provider: 'https://idp.example.com',
               clientId: 'desk-upstream',
               requireRegisteredClients: true,
+              // The stand-in provider serves no metadata: keep the 1.x appended endpoints (BC2-024)
+              providerConfig: { discoveryEnabled: false },
             } as AuthConfig),
       );
 

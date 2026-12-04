@@ -156,15 +156,19 @@ const PROTOCOL_CLAIMS = new Set([
 
 let droppedProviderClaimsNoted = false;
 
-/** Say once per process that remote mode left out claims the provider sent, and how to add them. */
-function noteDroppedProviderClaims(logger: { warn(message: string): void }, claims: Record<string, unknown>): void {
+/**
+ * Say once per process, at debug level, that remote mode left out claims the provider sent, and how to add them.
+ * Leaving them out is the default: `providerConfig.forwardClaims` stays opt-in, so identity-provider data stays out
+ * of FrontMCP's tokens unless listed.
+ */
+function noteDroppedProviderClaims(logger: { debug(message: string): void }, claims: Record<string, unknown>): void {
   if (droppedProviderClaimsNoted) return;
   const dropped = Object.keys(claims).filter((claim) => !PROTOCOL_CLAIMS.has(claim));
   if (dropped.length === 0) return;
   droppedProviderClaimsNoted = true;
-  logger.warn(
+  logger.debug(
     `Remote mode: the provider sent claims FrontMCP's token leaves out (${dropped.join(', ')}); only sub, email ` +
-      'and name are added. List the ones to add in providerConfig.forwardClaims; 2.0 changes this default.',
+      'and name are added. List the ones to add in providerConfig.forwardClaims.',
   );
 }
 

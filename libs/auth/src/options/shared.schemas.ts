@@ -149,11 +149,11 @@ export const providerConfigSchema = z.object({
   /**
    * Remote mode: read the provider's authorization, token, userinfo and JWKS endpoints from its RFC 8414 or
    * OpenID metadata at startup (the document whose `issuer` is `provider`); `authEndpoint`, `tokenEndpoint`,
-   * `userInfoEndpoint` and `jwksUri` still override them. Startup fails when no such document is found. When
-   * `false`, each endpoint not overridden is `provider` followed by `/authorize`, `/token`, `/userinfo` and
-   * `/.well-known/jwks.json`, as in earlier releases, and a warning says so once. 2.0 makes `true` the default.
-   * Ignored in transparent mode.
-   * @default false
+   * `userInfoEndpoint` and `jwksUri` still override them. Startup fails when no such document is found. Unset,
+   * the metadata is read when the config leaves one of those endpoints unset (BC2-024). When `false`, each
+   * endpoint not overridden is `provider` followed by `/authorize`, `/token`, `/userinfo` and
+   * `/.well-known/jwks.json`, as 1.x did by default. Ignored in transparent mode.
+   * @default true when an endpoint is not set
    */
   discoveryEnabled: z.boolean().optional(),
 
@@ -162,7 +162,8 @@ export const providerConfigSchema = z.object({
    * `sub`, `email` and `name`. A list adds each under its own name; a record maps a provider claim to the name
    * it gets in FrontMCP's token (`{ roles: 'idp_roles' }`, read with `authorities.claimsMapping`). A name FrontMCP
    * sets itself (`sub`, `iss`, `aud`, `exp`, `scope`, `roles`, …) is never overwritten. When unset, no other claim
-   * is added, as in earlier releases, and a warning names this option the first time a provider sends one.
+   * is added, so identity-provider data stays out of FrontMCP's tokens unless listed, and a debug log names this
+   * option the first time a provider sends one.
    * Ignored in transparent mode, whose tokens are the provider's own.
    * @default none
    */

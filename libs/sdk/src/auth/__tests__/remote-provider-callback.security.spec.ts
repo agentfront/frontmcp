@@ -111,7 +111,8 @@ async function remoteServer(
       provider: IDP,
       clientId: UPSTREAM_CLIENT_ID,
       clientSecret: 'upstream-secret',
-      providerConfig: { id: 'idp', jwks: providerJwks },
+      // The stand-in provider serves no metadata: keep the 1.x appended endpoints (BC2-024)
+      providerConfig: { id: 'idp', jwks: providerJwks, discoveryEnabled: false },
     } as AuthConfig,
   });
   servers.push(server);

@@ -41,7 +41,11 @@ function createScope() {
 }
 
 async function makeAuth(options: Record<string, unknown>) {
-  const auth = new LocalPrimaryAuth(createScope(), createProviders(), options as never);
+  // Remote mode reads its provider's metadata by default (BC2-024); these stand-in providers serve none, so the
+  // tests keep the 1.x appended endpoints
+  const providerConfig = { discoveryEnabled: false, ...(options['providerConfig'] as object | undefined) };
+  const withEndpoints = options['mode'] === 'remote' ? { ...options, providerConfig } : options;
+  const auth = new LocalPrimaryAuth(createScope(), createProviders(), withEndpoints as never);
   await auth.ready;
   return auth;
 }
@@ -290,7 +294,7 @@ describe('LocalPrimaryAuth — remote-mode single upstream provider', () => {
       const auth = new LocalPrimaryAuth(createScope(), createProviders(), {
         mode: 'remote',
         provider: 'https://auth.example.com',
-        providerConfig: { dcrEnabled: true },
+        providerConfig: { dcrEnabled: true, discoveryEnabled: false },
       } as never);
 
       await expect(auth.ready).rejects.toThrow(

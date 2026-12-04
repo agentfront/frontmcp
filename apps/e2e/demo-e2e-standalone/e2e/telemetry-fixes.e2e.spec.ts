@@ -6,8 +6,9 @@
  * - `/metrics` with a token answers 200, 401 or 403 by the `Authorization: Bearer` header;
  * - no warning for a `resources/templates/list` that finds no templates;
  * - with logging off, the server prints nothing, the line saying where it listens included;
- * - `health.enabled: false` and `health.keepLegacyRoute`;
- * - `OTEL_EXPORTER_OTLP_ENDPOINT` and `observability.tracing.exportFromEnv`.
+ * - `health.enabled: false` keeps `GET /health` unless `health.keepLegacyRoute` is false (BC2-021);
+ * - `OTEL_EXPORTER_OTLP_ENDPOINT` alone sets up the OTLP export unless `observability.tracing.exportFromEnv` is
+ *   false (BC2-048).
  */
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -187,8 +188,6 @@ test.describe('/metrics with a token', () => {
   });
 });
 
-const legacyRouteWarnings = (logs: string[]) => linesOf(logs).filter((line) => line.includes('health.keepLegacyRoute'));
-
 test.describe('health.enabled: false, by default', () => {
   test.use({
     server: 'apps/e2e/demo-e2e-standalone/src/main-health-off.ts',
@@ -196,31 +195,30 @@ test.describe('health.enabled: false, by default', () => {
     publicMode: true,
   });
 
-  test('answers 404 on /health too, and warns once that 2.0 keeps it', async ({ server }) => {
-    expect(await healthStatuses(server.info.baseUrl)).toEqual({ '/health': 404, '/healthz': 404, '/readyz': 404 });
-    const warnings = legacyRouteWarnings(server.getLogs());
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('In 2.0 health.enabled: false keeps GET /health');
+  test('keeps GET /health only, without a warning', async ({ server }) => {
+    expect(await healthStatuses(server.info.baseUrl)).toEqual({ '/health': 200, '/healthz': 404, '/readyz': 404 });
+    expect(await (await fetch(`${server.info.baseUrl}/health`)).json()).toEqual({ status: 'ok' });
+    expect(linesOf(server.getLogs()).filter((line) => line.includes('keepLegacyRoute'))).toEqual([]);
   });
 });
 
-test.describe('health.enabled: false with keepLegacyRoute: true', () => {
+test.describe('health.enabled: false with keepLegacyRoute: false', () => {
   test.use({
     server: 'apps/e2e/demo-e2e-standalone/src/main-health-off.ts',
     project: 'demo-e2e-standalone',
     publicMode: true,
-    env: { HEALTH_KEEP_LEGACY_ROUTE: 'true' },
+    env: { HEALTH_KEEP_LEGACY_ROUTE: 'false' },
   });
 
-  test('keeps GET /health only, without the warning', async ({ server }) => {
-    expect(await healthStatuses(server.info.baseUrl)).toEqual({ '/health': 200, '/healthz': 404, '/readyz': 404 });
-    expect(await (await fetch(`${server.info.baseUrl}/health`)).json()).toEqual({ status: 'ok' });
-    expect(legacyRouteWarnings(server.getLogs())).toEqual([]);
+  test('answers 404 on /health too, as 1.x did', async ({ server }) => {
+    expect(await healthStatuses(server.info.baseUrl)).toEqual({ '/health': 404, '/healthz': 404, '/readyz': 404 });
   });
 });
 
 const OTLP_ENV = { OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318', NODE_ENV: 'test' };
 
+// @opentelemetry/exporter-trace-otlp-http is not installed in this workspace, so the server says what to install
+// instead of exporting; a span reaching a collector is covered by the package's unit tests.
 test.describe('OTEL_EXPORTER_OTLP_ENDPOINT, by default', () => {
   test.use({
     server: 'apps/e2e/demo-e2e-standalone/src/main-otlp-env.ts',
@@ -229,27 +227,20 @@ test.describe('OTEL_EXPORTER_OTLP_ENDPOINT, by default', () => {
     env: OTLP_ENV,
   });
 
-  test('exports nothing and warns once that the variable is ignored', async ({ server }) => {
-    const warnings = linesOf(server.getLogs()).filter((line) => line.includes('OTEL_EXPORTER_OTLP_ENDPOINT is set'));
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('tracing.exportFromEnv: true');
-    expect(warnings[0]).toContain('In 2.0 the variable alone turns the export on');
+  test('sets up the OTLP export', async ({ server }) => {
+    expect(server.getLogs().join('\n')).toContain('@opentelemetry/exporter-trace-otlp-http');
   });
 });
 
-test.describe('OTEL_EXPORTER_OTLP_ENDPOINT with exportFromEnv: true', () => {
+test.describe('OTEL_EXPORTER_OTLP_ENDPOINT with exportFromEnv: false', () => {
   test.use({
     server: 'apps/e2e/demo-e2e-standalone/src/main-otlp-env.ts',
     project: 'demo-e2e-standalone',
     publicMode: true,
-    env: { ...OTLP_ENV, TRACING_EXPORT_FROM_ENV: 'true' },
+    env: { ...OTLP_ENV, TRACING_EXPORT_FROM_ENV: 'false' },
   });
 
-  // @opentelemetry/exporter-trace-otlp-http is not installed in this workspace, so the server says what to
-  // install instead of exporting; a span reaching a collector is covered by the package's unit tests.
-  test('sets up the OTLP export instead of warning that the variable is ignored', async ({ server }) => {
-    const output = server.getLogs().join('\n');
-    expect(output).not.toContain('OTEL_EXPORTER_OTLP_ENDPOINT is set');
-    expect(output).toContain('@opentelemetry/exporter-trace-otlp-http');
+  test('exports nothing, as 1.x did', async ({ server }) => {
+    expect(server.getLogs().join('\n')).not.toContain('@opentelemetry/exporter-trace-otlp-http');
   });
 });

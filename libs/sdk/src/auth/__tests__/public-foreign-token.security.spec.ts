@@ -1,8 +1,9 @@
 /**
- * A public server and a bearer that is a JWT it does not verify (signed by another issuer). It is refused with 401
- * by default, and the first refusal logs a warning naming `foreignTokens`. With `foreignTokens: 'anonymous'` the
- * request is served as an anonymous caller, exactly as one without a token: the JWT's own claims (roles, scopes,
- * subject) count for nothing, and what `publicAccess` keeps from anonymous callers stays refused.
+ * A public server and a bearer that is a JWT it does not verify (signed by another issuer). By default
+ * (`foreignTokens: 'auto'`, BC2-023) it is served as an anonymous caller when the server admits anonymous callers,
+ * exactly as a request without a token: the JWT's own claims (roles, scopes, subject) count for nothing, and what
+ * `publicAccess` keeps from anonymous callers stays refused. A server whose `publicAccess` admits no tool and no prompt
+ * answers 401 with `WWW-Authenticate`. `'reject'` and `'anonymous'` keep their fixed answers.
  */
 import 'reflect-metadata';
 
@@ -13,16 +14,7 @@ import {
   type TestJwtIssuer,
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
-import {
-  App,
-  LogLevel,
-  LogTransport,
-  LogTransportInterface,
-  Tool,
-  ToolContext,
-  type FrontMcpConfigInput,
-  type LogRecord,
-} from '../../common';
+import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
@@ -41,17 +33,7 @@ class DeleteTicketTool extends ToolContext {
 @App({ id: 'desk', name: 'Desk', tools: [WhoAmITool, DeleteTicketTool] })
 class DeskApp {}
 
-const warnings: string[] = [];
-
-@LogTransport({ name: 'ForeignTokenWarnings', description: 'Keeps the warnings for assertions' })
-class WarningCapture extends LogTransportInterface {
-  log(record: LogRecord): void {
-    if (record.level === LogLevel.Warn) warnings.push(record.message);
-  }
-}
-
 const ORIGIN = 'https://desk.example.com';
-const NOTE = "Set auth.foreignTokens to 'anonymous'";
 const servers: TestFetchServer[] = [];
 
 afterAll(async () => {
@@ -62,7 +44,7 @@ async function publicServer(extra: Record<string, unknown> = {}): Promise<TestFe
   const server = await createTestFetchServer({
     info: { name: 'desk', version: '1.0.0' },
     apps: [DeskApp],
-    logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
+    logging: { level: LogLevel.Off, enableConsole: false },
     auth: { mode: 'public', publicAccess: { tools: ['whoami'], prompts: [] }, ...extra },
   } as FrontMcpConfigInput);
   servers.push(server);
@@ -115,13 +97,9 @@ describe('a public server and a JWT it does not verify', () => {
     token = await foreign.sign({ roles: ['admin'], scope: 'tickets:delete' }, 'user-from-elsewhere');
   });
 
-  beforeEach(() => {
-    warnings.length = 0;
-  });
-
-  // First: the default's warning is logged once per process
-  it("serves it as an anonymous caller with foreignTokens: 'anonymous', with nothing the JWT claims", async () => {
-    const send = session(await publicServer({ foreignTokens: 'anonymous' }), token);
+  /** An anonymous caller's session: whoami listed and served without the JWT's claims, delete_ticket refused. */
+  async function expectServedAnonymously(server: TestFetchServer) {
+    const send = session(server, token);
 
     const initialized = await send('initialize', INITIALIZE);
     const tools = await messageOf(await send('tools/list'));
@@ -132,27 +110,33 @@ describe('a public server and a JWT it does not verify', () => {
     expect((tools.result?.['tools'] as Array<{ name: string }>).map((tool) => tool.name)).toEqual(['whoami']);
     expect(whoami.result?.['structuredContent']).toEqual({ anonymous: true, scopes: ['anonymous'], roles: [] });
     expect(JSON.stringify(refused)).toContain('not available to anonymous callers');
-    expect(warnings.filter((message) => message.includes(NOTE))).toHaveLength(0);
+  }
+
+  it('serves it as an anonymous caller by default, with nothing the JWT claims', async () => {
+    await expectServedAnonymously(await publicServer());
   });
 
-  it('refuses it with 401 by default, with one warning naming the option', async () => {
-    const server = await publicServer();
-
-    const first = await session(server, token)('initialize', INITIALIZE);
-    const second = await session(server, token)('initialize', INITIALIZE);
-
-    expect(first.status).toBe(401);
-    expect(second.status).toBe(401);
-    expect(warnings.filter((message) => message.includes(NOTE))).toHaveLength(1);
+  it("serves it as an anonymous caller with foreignTokens: 'anonymous'", async () => {
+    await expectServedAnonymously(await publicServer({ foreignTokens: 'anonymous' }));
   });
 
-  it("refuses it with 401 when foreignTokens is 'reject'", async () => {
+  it('refuses it with 401 and WWW-Authenticate by default when publicAccess admits no tool and no prompt', async () => {
+    const server = await publicServer({ publicAccess: { tools: [], prompts: [] } });
+
+    const response = await session(server, token)('initialize', INITIALIZE);
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('Bearer');
+  });
+
+  it("refuses it with 401 and WWW-Authenticate when foreignTokens is 'reject'", async () => {
     const response = await session(await publicServer({ foreignTokens: 'reject' }), token)('initialize', INITIALIZE);
 
     expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('Bearer');
   });
 
-  it('refuses a foreignTokens value other than reject or anonymous at startup', async () => {
+  it('refuses a foreignTokens value other than auto, reject or anonymous at startup', async () => {
     await expect(publicServer({ foreignTokens: 'trust' })).rejects.toThrow();
   });
 });

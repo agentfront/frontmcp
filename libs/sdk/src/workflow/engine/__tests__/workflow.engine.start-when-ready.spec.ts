@@ -1,7 +1,7 @@
 /**
- * By default the steps that are ready together run as a batch, so a step that one of them makes ready waits for the
- * whole batch, however long its other steps take; the first time that happens for a workflow, one warning names
- * `startStepsWhenReady`. With `startStepsWhenReady: true` a step starts as soon as its dependencies are done.
+ * By default a step starts as soon as its dependencies are done (BC2-050). With `startStepsWhenReady: false` the
+ * steps that are ready together run as a batch, so a step that one of them makes ready waits for the whole batch,
+ * however long its other steps take, as in 1.x, with no warning.
  */
 import 'reflect-metadata';
 
@@ -85,22 +85,8 @@ describe('WorkflowEngine and steps that become ready during a batch', () => {
   const run = (metadata: Partial<WorkflowMetadata>) =>
     new WorkflowEngine({ steps, ...metadata } as WorkflowMetadata, registry, logger, { authInfo: {} }).execute();
 
-  it('by default starts a step its batch made ready only once the whole batch ended, and warns once', async () => {
-    const result = await run({ name: 'batched' });
-
-    expect(result.state).toBe('completed');
-    expect(events).toEqual(['fast ended', 'slow ended', 'follow started']);
-    const warnings = warn.mock.calls.map(([message]) => String(message));
-    expect(warnings).toEqual([expect.stringContaining('startStepsWhenReady')]);
-    expect(warnings[0]).toContain('Workflow "batched": step "follow" is ready');
-
-    warn.mockClear();
-    await run({ name: 'batched' });
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it('with startStepsWhenReady starts the step as soon as its dependencies are done, without a warning', async () => {
-    const result = await run({ name: 'eager', startStepsWhenReady: true });
+  it('by default starts the step as soon as its dependencies are done, without a warning', async () => {
+    const result = await run({ name: 'eager' });
 
     expect(result.state).toBe('completed');
     expect(events).toEqual(['fast ended', 'follow started', 'slow ended']);
@@ -108,11 +94,19 @@ describe('WorkflowEngine and steps that become ready during a batch', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('with startStepsWhenReady keeps to maxConcurrency', async () => {
-    const result = await run({ name: 'eager-one', startStepsWhenReady: true, maxConcurrency: 1 });
+  it('by default keeps to maxConcurrency', async () => {
+    const result = await run({ name: 'eager-one', maxConcurrency: 1 });
 
     expect(result.state).toBe('completed');
     expect(events).toEqual(['slow ended', 'fast ended', 'follow started']);
+  });
+
+  it('with startStepsWhenReady: false starts a step its batch made ready only once the whole batch ended', async () => {
+    const result = await run({ name: 'batched', startStepsWhenReady: false });
+
+    expect(result.state).toBe('completed');
+    expect(events).toEqual(['fast ended', 'slow ended', 'follow started']);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('does not warn when no step waits', async () => {

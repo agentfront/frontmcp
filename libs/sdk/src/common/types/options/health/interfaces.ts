@@ -144,8 +144,8 @@ export interface HealthOptionsInterface {
   /**
    * Enable health endpoints.
    *
-   * When disabled, `/healthz` and `/readyz` answer 404. In 1.x so does the legacy `/health`, unless
-   * `keepLegacyRoute` is `true`; in 2.0 `/health` stays.
+   * When disabled, `/healthz` and `/readyz` answer 404, and the legacy `/health` stays unless
+   * `keepLegacyRoute` is `false`.
    *
    * @default true
    */
@@ -154,9 +154,9 @@ export interface HealthOptionsInterface {
   /**
    * With `enabled: false`, keep the legacy `GET /health`, which answers `{ status: 'ok' }` without
    * running any probe. Has no effect while health is enabled, which always serves `/health`.
+   * `false` turns `/health` off too, so every health path answers 404, as 1.x did by default (BC2-021).
    *
-   * Unset in 1.x, `enabled: false` turns `/health` off too and startup warns once that it does;
-   * `false` keeps that without the warning. In 2.0 `enabled: false` keeps `/health` by default.
+   * @default true
    */
   keepLegacyRoute?: boolean;
 

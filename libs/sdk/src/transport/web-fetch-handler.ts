@@ -23,12 +23,7 @@ import { normalizeEntryPrefix, normalizeScopeBase, resolveEntryPath } from '../c
 import { PayloadTooLargeError } from '../errors';
 import { findStartupMisconfiguration, misconfigurationBody } from '../errors/misconfiguration';
 import { machineIdHeader } from '../ha/ha-headers';
-import {
-  isReadyzEnabled,
-  keepsLegacyHealthRoute,
-  LEGACY_HEALTH_ROUTE_OFF_WARNING,
-  warnsOfLegacyHealthRoute,
-} from '../health/health.routes';
+import { isReadyzEnabled, keepsLegacyHealthRoute } from '../health/health.routes';
 import { isLandingPageRequest } from '../landing-page/landing-page.request';
 import { serverCardPath } from '../mcp-registry/mcp-registry.utils';
 import { MetricsPathConflictError } from '../metrics/metrics.errors';
@@ -234,9 +229,8 @@ function buildWebFetchHandler(
   // `health.enabled: false` turns the probes off entirely; an explicit
   // `options.healthPaths` keeps the legacy static-`ok` behaviour for those paths.
   const healthEnabled = healthConfig.enabled !== false;
-  // `health.keepLegacyRoute` keeps the static `/health` while the probes are off
+  // The static `/health` stays while the probes are off, unless `health.keepLegacyRoute` is false (BC2-021)
   const legacyHealthRoute = keepsLegacyHealthRoute(healthConfig);
-  if (warnsOfLegacyHealthRoute(healthConfig)) scope.logger.warn(LEGACY_HEALTH_ROUTE_OFF_WARNING);
   const healthzPath = healthConfig.healthzPath ?? '/healthz';
   const readyzPath = healthConfig.readyzPath ?? '/readyz';
   const readyzEnabled = isReadyzEnabled(healthConfig);

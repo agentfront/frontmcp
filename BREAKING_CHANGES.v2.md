@@ -487,9 +487,27 @@ A JSON-RPC request other than `initialize` with no session id, on a server that 
 
 ## BC2-021: health.enabled: false keeps GET /health
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-With `health.enabled: false`, `GET /health` answers `{ status: 'ok' }` instead of 404: the 1.15.2 option `health.keepLegacyRoute: true` becomes the default.
+In 1.x `health.enabled: false` turns off `/healthz` and `/readyz` and also the legacy `GET /health`, although the option's documentation said `/health` stays; in 1.15.2 `health.keepLegacyRoute: true` keeps it, and without the option startup logs a one-time warning. In 2.0 `health.enabled: false` keeps `GET /health`, answering `{ status: 'ok' }` without running a probe, on the Node server and on the fetch handler, with no warning; `/healthz` and `/readyz` still answer 404. `keepLegacyRoute: false` turns `/health` off too, as 1.x did. A server with health on is unchanged. To prepare: if a load balancer or probe must see 404 on `/health` while health is off, set `keepLegacyRoute: false`.
+
+**Before:**
+
+```typescript
+// 1.x: GET /health → 404
+health: {
+  enabled: false;
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: GET /health → 200 { status: 'ok' }; /healthz and /readyz → 404
+health: {
+  enabled: false;
+} // keepLegacyRoute: false keeps the 1.x 404
+```
 
 **Automatic fix:** no
 
@@ -503,17 +521,46 @@ The port is chosen in one order, most important first: `--port`, the process `PO
 
 ## BC2-023: A token from another issuer is anonymous only where anonymous callers are admitted
 
-**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
 
-`auth.foreignTokens` goes from `'reject'` to a new default, `'auto'`: a JWT the server does not verify is served as an anonymous caller when the server admits anonymous callers, and otherwise answered 401 with `WWW-Authenticate`, so an MCP client starts its OAuth flow.
+In public mode a request whose bearer is a JWT the server does not verify (signed by another issuer, expired, or for another resource) is answered 401 in 1.x. In 1.15.2 `auth.foreignTokens: 'anonymous'` serves it as an anonymous caller instead, and without the option the first 401 logs a one-time warning. In 2.0 `foreignTokens` takes a new default, `'auto'`: such a request is served as an anonymous caller, exactly as one without a token, when the server admits anonymous callers, and otherwise answered 401 with `WWW-Authenticate`, so an MCP client starts its OAuth flow instead of getting a refusal it cannot recover from. A public server admits anonymous callers unless its `publicAccess` lists no tool and no prompt. An anonymous caller never gets more than one: the JWT's subject, roles and scopes count for nothing, and what `publicAccess` keeps from anonymous callers stays refused. `'reject'` (always 401) and `'anonymous'` (always anonymous) stay as explicit values, and a JWT the server verifies is honored as before. No warning is logged in 2.0. To prepare: if a client must see 401 for a token the server does not verify, set `foreignTokens: 'reject'`.
+
+**Before:**
+
+```typescript
+// 1.x: Authorization: Bearer <JWT from https://other-issuer.example.com>
+HTTP 401 WWW-Authenticate: Bearer realm="...", error="invalid_token"
+```
+
+**After:**
+
+```typescript
+// 2.0 (foreignTokens: 'auto'): served as an anonymous caller, as without a token;
+// 401 with WWW-Authenticate when publicAccess admits no tool and no prompt, or with foreignTokens: 'reject'
+auth: { mode: 'public', publicAccess: { tools: ['whoami'] } }
+```
 
 **Automatic fix:** no
 
 ## BC2-024: Remote mode reads its provider's endpoints from the provider's metadata
 
-**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
 
-Remote mode takes the endpoints it is not given from the provider's RFC 8414 or OpenID metadata, and startup fails without such a document: the 1.15.2 option `providerConfig.discoveryEnabled: true` becomes the default.
+In 1.x remote mode takes each provider endpoint `providerConfig` does not set as the provider URL followed by `/authorize`, `/token`, `/userinfo` or `/.well-known/jwks.json`; in 1.15.2 `providerConfig.discoveryEnabled: true` reads them from the provider's RFC 8414 or OpenID metadata, and without the option startup logs a one-time warning. In 2.0 remote mode reads the endpoints it is not given from that metadata (the document whose `issuer` is `provider`) by default, and startup fails when no such document is found or it names an http endpoint for an https provider. A server whose `providerConfig` sets `authEndpoint`, `tokenEndpoint`, `userInfoEndpoint` and `jwksUri` (or `jwks`) fetches nothing, and an endpoint the config sets still overrides the discovered one. `discoveryEnabled: false` keeps the 1.x appended paths, with no warning; `true` always reads the metadata. Transparent mode is unchanged. `discoveryEnabled` and `forwardClaims` are now on the `ProviderConfig` type too. `providerConfig.forwardClaims` does not change: unset, no provider claim beyond `sub`, `email` and `name` reaches FrontMCP's token, so identity-provider data stays out of it unless listed, and the line that says so is logged at debug level instead of as a warning. To prepare: check that your provider publishes its metadata, or set the endpoints, or `discoveryEnabled: false`.
+
+**Before:**
+
+```typescript
+// 1.x: /authorize, /token, /userinfo and /.well-known/jwks.json under the provider URL
+auth: { mode: 'remote', provider: 'https://login.example.com/tenant', clientId: 'desk' }
+```
+
+**After:**
+
+```typescript
+// 2.0: the endpoints of https://login.example.com/tenant/.well-known/openid-configuration; startup fails without it
+auth: { mode: 'remote', provider: 'https://login.example.com/tenant', clientId: 'desk' } // or providerConfig: { discoveryEnabled: false }
+```
 
 **Automatic fix:** no
 
@@ -1117,25 +1164,71 @@ The default identity key adds the caller's tenant and a hash of the granted scop
 
 ## BC2-048: OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-When `OTEL_EXPORTER_OTLP_ENDPOINT` (or the traces variable) is set and no TracerProvider is registered, startup registers one that exports to it: the 1.15.2 option `observability.tracing.exportFromEnv: true` becomes the default.
+In 1.x setting `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) exports nothing unless a TracerProvider is registered; in 1.15.2 `observability.tracing.exportFromEnv: true` registers one that sends each span to that endpoint over OTLP/HTTP, and without the option startup logs a one-time warning that the variable is ignored. In 2.0 the variable alone turns the export on: a server with tracing on and no TracerProvider registered sends its spans to the endpoint, with no warning. The exporter reads the other `OTEL_EXPORTER_OTLP_*` variables (headers, timeout) itself and needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace-base` installed; without them, startup says what to install. A TracerProvider you register (`setupOTel()` or your own) still wins, and `exportFromEnv: false` keeps the 1.x behaviour. To prepare: if the variable is set for another process and this server must not export, set `exportFromEnv: false`.
+
+**Before:**
+
+```typescript
+// 1.x: OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318 exports nothing, with a one-time warning
+observability: {
+  tracing: true;
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the same config sends each span to http://collector:4318/v1/traces
+observability: {
+  tracing: true;
+} // tracing: { exportFromEnv: false } keeps the 1.x behaviour
+```
 
 **Automatic fix:** no
 
 ## BC2-049: The Anthropic adapter keeps a thinking model's thinking blocks
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-The Anthropic adapter keeps `thinking` and `redacted_thinking` blocks and sends them back with the tool results, and retries without `temperature` when a model refuses it: the 1.15.2 option `keepThinking: true` becomes the default.
+In 1.x the Anthropic adapter drops the `thinking` and `redacted_thinking` blocks of a reply, so a thinking model's next request after a tool call lacks them, and a request refused because of `temperature` (which models that think do not accept) fails the call; in 1.15.2 `keepThinking: true` keeps the blocks and resends a refused request without `temperature`, and without the option the first time either matters logs a one-time warning. In 2.0 `keepThinking` is on by default: each reply's thinking blocks are kept (on `AgentCompletion.thinking`) and sent back unchanged, ahead of the tool calls, with the tool results, as the API requires, and a request refused because of `temperature` is sent again without it, which later requests then leave out. It applies to `new AnthropicAdapter({ ... })` and to `@Agent({ llm: { provider: 'anthropic' } })`. Other adapters are unchanged. `keepThinking: false` keeps the 1.x behaviour, with no warning. To prepare: nothing for most agents; set `keepThinking: false` if your code relies on a refused `temperature` failing the call.
+
+**Before:**
+
+```typescript
+// 1.x: thinking blocks dropped; a refused temperature fails the call
+llm: { provider: 'anthropic', model, apiKey, temperature: 0.2 }
+```
+
+**After:**
+
+```typescript
+// 2.0: thinking blocks sent back with the tool results; a refused temperature is dropped and the request resent
+llm: { provider: 'anthropic', model, apiKey, temperature: 0.2 } // keepThinking: false keeps 1.x
+```
 
 **Automatic fix:** no
 
 ## BC2-050: Ready workflow steps start without waiting for their batch
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-A workflow step starts as soon as its dependencies are done instead of waiting for the other steps started with it: the 1.15.2 option `startStepsWhenReady: true` becomes the default.
+In 1.x a workflow runs the steps that are ready together as a batch, so a step one of them makes ready waits until the whole batch has ended, however long its other steps take; in 1.15.2 `startStepsWhenReady: true` starts each step as soon as the steps it depends on are done, and without the option the first run that keeps a ready step waiting logs a one-time warning. In 2.0 that is the default: a step starts once its dependencies are done and a `maxConcurrency` slot is free, with no warning. The steps, their results and the run's outcome are the same; only when a step starts changes, so steps that do not depend on each other can overlap more. `startStepsWhenReady: false` keeps the 1.x batches. To prepare: give a step that must wait for another a `dependsOn` naming it, rather than relying on batch order.
+
+**Before:**
+
+```typescript
+// 1.x: follow starts after slow and fast have both ended
+@Workflow({ name: 'export', steps: [{ id: 'slow', jobName: 'slow' }, { id: 'fast', jobName: 'fast' }, { id: 'follow', jobName: 'follow', dependsOn: ['fast'] }] })
+```
+
+**After:**
+
+```typescript
+// 2.0: follow starts as soon as fast has ended; startStepsWhenReady: false keeps the 1.x batches
+@Workflow({ name: 'export', steps: [{ id: 'slow', jobName: 'slow' }, { id: 'fast', jobName: 'fast' }, { id: 'follow', jobName: 'follow', dependsOn: ['fast'] }] })
+```
 
 **Automatic fix:** no
 
