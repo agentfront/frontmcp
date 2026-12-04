@@ -3,7 +3,12 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { Tool, ToolContext } from '../../common';
 import type { ToolInputType, ToolOutputType } from '../../common/metadata/tool.metadata';
 import { type JobDynamicRecord } from '../../common/records/job.record';
-import { DynamicJobRegistrationDisabledError, InvalidInputError, JobNotAuthorizedError } from '../../errors';
+import {
+  DynamicJobRegistrationDisabledError,
+  InvalidInputError,
+  JobNotAuthorizedError,
+  JobsDisabledError,
+} from '../../errors';
 import { JobPermissionGuard } from '../job-permission.guard';
 import { mayChangeRuntimeEntry } from '../job-run-access';
 
@@ -36,7 +41,7 @@ export default class UpdateJobTool extends ToolContext {
   }) {
     const jobRegistry = this.scope.jobs;
     if (!jobRegistry) {
-      return this.fail(new Error('Jobs system is not enabled'));
+      return this.fail(new JobsDisabledError('job'));
     }
 
     // Defense in depth, as register_job: the tool is registered only with `jobs.allowDynamicRegistration`

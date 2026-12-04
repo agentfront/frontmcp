@@ -2,7 +2,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Tool, ToolContext } from '../../common';
 import { type JobDynamicRecord } from '../../common/records/job.record';
-import { JobNotAuthorizedError } from '../../errors';
+import { InvalidInputError, JobNotAuthorizedError, JobsDisabledError } from '../../errors';
 import { JobPermissionGuard } from '../job-permission.guard';
 import { mayChangeRuntimeEntry } from '../job-run-access';
 
@@ -23,7 +23,7 @@ export default class RemoveJobTool extends ToolContext {
     const jobRegistry = this.scope.jobs;
 
     if (!jobRegistry) {
-      return this.fail(new Error('Jobs system is not enabled'));
+      return this.fail(new JobsDisabledError('job'));
     }
 
     const job = jobRegistry.findByName(input.name);
@@ -50,7 +50,7 @@ export default class RemoveJobTool extends ToolContext {
         this.scope.authoritiesContextBuilder,
       );
       if (!visible) return this.fail(new JobNotAuthorizedError(input.name));
-      return this.fail(new Error(`Job "${input.name}" is not a dynamic job and cannot be removed`));
+      return this.fail(new InvalidInputError(`Job "${input.name}" is not a dynamic job and cannot be removed`));
     }
 
     const record = job.record as JobDynamicRecord;

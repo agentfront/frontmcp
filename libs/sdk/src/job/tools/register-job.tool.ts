@@ -3,7 +3,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { Tool, ToolContext } from '../../common';
 import type { ToolInputType, ToolOutputType } from '../../common/metadata/tool.metadata';
 import { JobKind } from '../../common/records/job.record';
-import { DynamicJobRegistrationDisabledError } from '../../errors';
+import { DynamicJobRegistrationDisabledError, JobAlreadyExistsError, JobsDisabledError } from '../../errors';
 import { registrantOf } from '../job-run-access';
 
 @Tool({
@@ -35,7 +35,7 @@ export default class RegisterJobTool extends ToolContext {
     const jobRegistry = this.scope.jobs;
 
     if (!jobRegistry) {
-      return this.fail(new Error('Jobs system is not enabled'));
+      return this.fail(new JobsDisabledError('job'));
     }
 
     // Defense in depth: the tool is normally not registered at all unless
@@ -49,7 +49,7 @@ export default class RegisterJobTool extends ToolContext {
     // Check if job already exists
     const existing = jobRegistry.findByName(input.name);
     if (existing) {
-      return this.fail(new Error(`Job "${input.name}" already exists`));
+      return this.fail(new JobAlreadyExistsError(input.name, 'job'));
     }
 
     const jobId = input.name;

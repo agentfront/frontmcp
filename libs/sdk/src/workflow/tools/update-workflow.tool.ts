@@ -2,7 +2,12 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Tool, ToolContext } from '../../common';
 import { type WorkflowDynamicRecord } from '../../common/records/workflow.record';
-import { DynamicJobRegistrationDisabledError, InvalidInputError, JobNotAuthorizedError } from '../../errors';
+import {
+  DynamicJobRegistrationDisabledError,
+  InvalidInputError,
+  JobNotAuthorizedError,
+  JobsDisabledError,
+} from '../../errors';
 import { JobPermissionGuard } from '../../job/job-permission.guard';
 import { mayChangeRuntimeEntry } from '../../job/job-run-access';
 import { MAX_RUNTIME_WORKFLOW_STEPS } from './runtime-workflow.limits';
@@ -57,7 +62,7 @@ export default class UpdateWorkflowTool extends ToolContext {
   }) {
     const workflowRegistry = this.scope.workflows;
     if (!workflowRegistry) {
-      return this.fail(new Error('Workflows system is not enabled'));
+      return this.fail(new JobsDisabledError('workflow'));
     }
 
     // Defense in depth, as register_workflow: the tool is registered only with `jobs.allowDynamicRegistration`
