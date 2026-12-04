@@ -656,9 +656,13 @@ export type AppMetadata = LocalAppMetadata | RemoteAppMetadata;
  * Extends {@link EsmOptions} with app-specific fields.
  */
 export interface EsmAppOptions extends EsmOptions {
-  /** Override the auto-derived app name */
+  /** The app's name in logs (default: the package name); without a `namespace`, also its namespace and id */
   name?: string;
-  /** Namespace prefix for tools, resources, and prompts; skills, agents, jobs and workflows keep their own names */
+  /**
+   * Namespace prefix for tools, resources, and prompts; skills, agents, jobs and workflows keep their own names.
+   * Default: the `name` when set, else the package name without its scope, limited to the MCP tool-name characters
+   * (`@acme/status-tools` gives `status-tools`). The app's id follows it when no `name` is set.
+   */
   namespace?: string;
   /** Human-readable description */
   description?: string;

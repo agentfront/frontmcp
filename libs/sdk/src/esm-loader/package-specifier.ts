@@ -3,6 +3,8 @@
  * @description Parse npm package specifiers (e.g., '@scope/pkg@^1.0.0') and build esm.sh URLs.
  */
 
+import { idFromString, trimBoth } from '@frontmcp/utils';
+
 import { EsmInvalidSpecifierError } from '../errors/esm.errors';
 import { findModuleSpecifiers } from './module-specifiers';
 
@@ -59,6 +61,19 @@ export function parsePackageSpecifier(spec: string): ParsedPackageSpecifier {
     range: range || 'latest',
     raw: trimmed,
   };
+}
+
+/**
+ * The namespace an `App.esm()` app gets when it sets neither `namespace` nor `name`: the package name without its
+ * scope, limited to the characters the MCP spec allows in a tool name (`A-Z a-z 0-9 _ - .`). Any other run of
+ * characters becomes `-`. `@acme/status-tools` gives `status-tools`.
+ *
+ * @param parsed - The parsed package specifier
+ * @returns The default namespace, never empty
+ */
+export function defaultEsmNamespace(parsed: Pick<ParsedPackageSpecifier, 'name' | 'fullName'>): string {
+  const cleaned = trimBoth(parsed.name.replace(/[^A-Za-z0-9_.-]+/g, '-'), '-');
+  return cleaned || idFromString(parsed.fullName) || 'esm';
 }
 
 /**

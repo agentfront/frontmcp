@@ -23,6 +23,23 @@ describe('App.esm()', () => {
     expect(result.name).toBe('custom-name');
   });
 
+  it('defaults the namespace and id to the unscoped package name', () => {
+    const result = App.esm('@acme/status-tools@^1.0.0');
+    expect(result).toMatchObject({ name: '@acme/status-tools', namespace: 'status-tools', id: 'status-tools' });
+    expect(App.esm('my-tools@latest')).toMatchObject({ namespace: 'my-tools', id: 'my-tools' });
+  });
+
+  it('keeps the characters a tool name allows in the default namespace, dots included', () => {
+    expect(App.esm('@acme/socket.io_v2')).toMatchObject({ namespace: 'socket.io_v2', id: 'socket-io_v2' });
+    expect(App.esm('@acme/~weird~tools~').namespace).toBe('weird-tools');
+  });
+
+  it('uses the name as the namespace when only a name is set, as in 1.x', () => {
+    const result = App.esm('@acme/tools@^1.0.0', { name: 'custom-name' });
+    expect(result.namespace).toBeUndefined();
+    expect(result.id).toBeUndefined();
+  });
+
   it('sets namespace when provided', () => {
     const result = App.esm('@acme/tools@^1.0.0', { namespace: 'acme' });
     expect(result.namespace).toBe('acme');
