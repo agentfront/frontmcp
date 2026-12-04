@@ -32,4 +32,40 @@ describe('MockCimdServer', () => {
       listen.mockRestore();
     }
   });
+
+  describe('client paths', () => {
+    const nameToPath = (name: string) =>
+      (new MockCimdServer() as unknown as { nameToPath(name: string): string }).nameToPath(name);
+    const previous = (name: string) =>
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+
+    it('turns a client name into the same path as before', () => {
+      const names = ['My Client', '--a--b--', '  Spaced  ', '---', '', 'a', 'Ünïcode App!', 'a-b_c.d'];
+      let state = 0x9e3779b9 | 0;
+      const next = () => {
+        state ^= state << 13;
+        state ^= state >>> 17;
+        state ^= state << 5;
+        return state >>> 0;
+      };
+      const alphabet = ['-', 'a', 'B', ' ', '_', '1', '.'];
+      for (let i = 0; i < 4000; i++) {
+        let name = '';
+        for (let j = next() % 13; j > 0; j--) name += alphabet[next() % alphabet.length];
+        names.push(name);
+      }
+      for (const name of names) expect([name, nameToPath(name)]).toEqual([name, previous(name)]);
+    });
+
+    it('takes linear time on a long name', () => {
+      const name = `a${'-'.repeat(100_000)}!a`;
+      const started = performance.now();
+      expect(nameToPath(name)).toBe('a-a');
+      expect(nameToPath(`${'-'.repeat(100_000)}x`)).toBe('x');
+      expect(performance.now() - started).toBeLessThan(50);
+    });
+  });
 });
