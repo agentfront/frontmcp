@@ -1047,11 +1047,30 @@ In 1.x, `servingMode: 'hybrid'` served the widget compiled at startup from its `
 
 ## BC2-044: An ESM app's default namespace is its unscoped package name
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-An ESM app's default namespace is its unscoped package name, limited to the spec's characters (`@acme/status-tools` → `status-tools`); two apps with the same default stop startup with `DuplicateAppIdError` (#1706).
+In 1.x an `App.esm()` app that sets neither `namespace` nor `name` takes its namespace and its app id from the full package name: `App.esm('@acme/status-tools')` lists `@acme/status-tools:get_status`, its id is `acme-status-tools`, and as a standalone app it is served at `/@acme/status-tools`. `@` and `/` are outside the characters the MCP spec allows in a tool name (`A-Z a-z 0-9 _ - .`). In 2.0 the default namespace is the package name without its scope, with any run of other characters turned into `-`: `status-tools`, so the tool is `status-tools:get_status` (`status-tools.get_status` once BC2-045's separator applies), and the app id and standalone path are `status-tools` too (#1706). Two apps whose defaults give one id stop startup with `DuplicateAppIdError`, whose message names `namespace`: two un-namespaced apps of one package (1.x refused them too, as `"acme-deploy-tools"`; 2.0 names `"deploy-tools"`), and now also two packages of different scopes with one name, like `@acme/tools` and `@globex/tools`. Unchanged: a `namespace` you set is used as it is, and the id is still taken from it; an app that sets only `name` still uses it as its namespace and id; the app's `name` in logs is still the full package name; skills, agents, jobs and workflows keep their own names; `App.remote()` is unchanged. To prepare: give every `App.esm()` a `namespace`. `namespace: '@acme/status-tools'` keeps the 1.x prefix and app id; `frontmcp upgrade` adds it to every `App.esm()` call that sets neither `namespace` nor `name`, and lists the calls whose specifier or options are built at runtime. A standalone app with that namespace is served at `/acme-status-tools`; `name: '@acme/status-tools'` instead keeps `/@acme/status-tools` too, and `frontmcp upgrade` lists standalone calls for you to choose. A client that stored a tool name from such an app (saved approvals, allow-lists, `this.callTool()`, authorities or `availableWhen` rules naming the tool) needs the new name unless you pin the old namespace.
 
-**Automatic fix:** no
+**Before:**
+
+```typescript
+// 1.x: the namespace and the app id come from the full package name
+@FrontMcp({ info, apps: [App.esm('@acme/status-tools@^1')] })
+// tools/list: "@acme/status-tools:get_status"; app id "acme-status-tools"; standalone path /@acme/status-tools
+```
+
+**After:**
+
+```typescript
+// 2.0: the unscoped package name, limited to the tool-name characters
+@FrontMcp({ info, apps: [App.esm('@acme/status-tools@^1')] })
+// tools/list: "status-tools:get_status"; app id "status-tools"; standalone path /status-tools
+
+// What frontmcp upgrade adds: keeps the 1.x prefix and app id
+App.esm('@acme/status-tools@^1', { namespace: '@acme/status-tools' })
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
 
 ## BC2-045: Namespaced names use . instead of :
 

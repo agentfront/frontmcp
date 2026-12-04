@@ -69,7 +69,7 @@ Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client
 - [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes
 - [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code`
 - [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
-- [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name (planned)
+- [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name
 - [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of : (planned)
 - [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
@@ -271,7 +271,7 @@ What a hook's answer means, flow names, entries that clash, and calls between to
 Provider scope, ESM app namespaces, the namespace separator, duplicate names.
 
 - [BC2-041](BREAKING_CHANGES.v2.md#bc2-041-server-providers-are-one-instance-per-server): Server providers are one instance per server
-- [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name (planned)
+- [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name
 - [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of : (planned)
 - [BC2-015](BREAKING_CHANGES.v2.md#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup): Two available entries of one app under one name fail startup
 
@@ -286,6 +286,17 @@ difference in what is built, but every server is checked at startup.
 - Verify: the server starts (a shared provider that injects an endpoint token stops it with
   `ServerProviderScopeTokenError`, naming the provider and the token), and each `onBootstrap()`, `onReady()` and
   `onShutdown()` of a shared provider logs once.
+
+**ESM app namespaces (BC2-044).**
+
+- Check: every `App.esm()` without a `namespace` or `name`. Its tools, resources and prompts move from the
+  `@acme/status-tools` prefix to `status-tools`, and its app id from `acme-status-tools` to `status-tools`.
+- Change: `frontmcp upgrade` adds `namespace: '<full package name>'` to each of those calls, which keeps the 1.x
+  prefix and id. Look at the calls it lists: a specifier or options built at runtime, and standalone apps, whose path
+  follows the id. Or choose a short `namespace` yourself and update the clients that stored the old names
+  (approvals, allow-lists, `this.callTool()`, authorities and `availableWhen` rules).
+- Verify: the server starts (two apps with one default id stop it with `DuplicateAppIdError`, naming `namespace`),
+  and `tools/list` shows the names your clients expect.
 
 <!-- TODO: what to check, what to change, how to verify -->
 

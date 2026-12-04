@@ -82,12 +82,14 @@ import { app, FrontMcp } from '@frontmcp/sdk';
 export default class Server {}
 ```
 
+`@org/analytics` sets no `namespace`, so its tools are named after the unscoped package name: `analytics:<tool>`. The app id follows the namespace, so two apps whose defaults match (two apps of one package, or `@a/tools` and `@b/tools`) stop startup with `DuplicateAppIdError`: give each its own `namespace`. Set `namespace: '@org/analytics'` to keep the 1.x names.
+
 `app.esm(specifier, options?)` accepts a package specifier (e.g., `'@acme/tools@^1.0.0'`) and optional `EsmAppOptions`:
 
 | Option        | Type                                        | Description                                                                                                                                                           |
 | ------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`        | `string`                                    | Override the auto-derived app name                                                                                                                                    |
-| `namespace`   | `string`                                    | Namespace prefix for tools, resources, and prompts                                                                                                                    |
+| `name`        | `string`                                    | The app's name in logs (default: the package name); without a `namespace`, also its namespace and id                                                                  |
+| `namespace`   | `string`                                    | Namespace prefix for tools, resources, and prompts. Default: the unscoped package name, limited to `A-Z a-z 0-9 _ - .` (`@org/analytics` gives `analytics`)           |
 | `description` | `string`                                    | Human-readable description                                                                                                                                            |
 | `standalone`  | `boolean \| 'includeInParent'`              | Scope isolation mode (default: `false`)                                                                                                                               |
 | `loader`      | `PackageLoader`                             | Custom registry/bundle URLs and auth token, merged with the server's `loader`: the fields set here win, a `token` or `tokenEnvVar` here replaces both of the server's |
