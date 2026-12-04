@@ -1,4 +1,4 @@
-import { InternalMcpError, PublicMcpError } from './mcp.error';
+import { InternalMcpError, MCP_ERROR_CODES, PublicMcpError } from './mcp.error';
 
 /**
  * Thrown when a method is not implemented (abstract/placeholder).
@@ -74,6 +74,70 @@ export class UnsupportedContentTypeError extends PublicMcpError {
 }
 
 /**
+ * A request the MCP endpoint refuses before any handler runs, answered as a JSON-RPC `-32600` (Invalid Request)
+ * envelope with `data.code`, at the HTTP status of the refusal.
+ */
+export class InvalidMcpRequestError extends PublicMcpError {
+  readonly mcpErrorCode: number = MCP_ERROR_CODES.INVALID_REQUEST;
+  override readonly outcome = 'protocol';
+
+  constructor(message = 'Invalid Request', code = 'INVALID_REQUEST', statusCode = 400) {
+    super(message, code, statusCode);
+  }
+}
+
+/**
+ * A request names a session this server does not hold: never opened, ended by a DELETE, expired, or opened by
+ * another caller. HTTP 404, so an MCP client starts a new session, as the spec says (`-32600`, `SESSION_NOT_FOUND`).
+ */
+export class SessionNotFoundError extends InvalidMcpRequestError {
+  constructor() {
+    super('Session not found', 'SESSION_NOT_FOUND', 404);
+  }
+}
+
+/**
+ * A JSON-RPC request other than `initialize` carries no session id where the server needs one: HTTP 400 (the status
+ * `transport.sessions.missingSessionStatus` sets), `-32600`, `SESSION_NOT_INITIALIZED`.
+ */
+export class SessionNotInitializedError extends InvalidMcpRequestError {
+  constructor() {
+    super('Session not initialized — send `initialize` first', 'SESSION_NOT_INITIALIZED', 400);
+  }
+
+  override publicData(): { transport: 'streamable-http'; expected: 'initialize' } {
+    return { transport: 'streamable-http', expected: 'initialize' };
+  }
+}
+
+/** A POST to the MCP endpoint whose `Content-Type` is not `application/json`: HTTP 415, `-32600`. */
+export class UnsupportedMediaTypeError extends InvalidMcpRequestError {
+  constructor() {
+    super('Unsupported Media Type: Content-Type must be application/json', 'UNSUPPORTED_MEDIA_TYPE', 415);
+  }
+}
+
+/** An HTTP method the MCP endpoint does not serve (GET or DELETE under protocol 2026-07-28): HTTP 405, `-32600`. */
+export class HttpMethodNotAllowedError extends InvalidMcpRequestError {
+  constructor(message = 'Method not allowed') {
+    super(message, 'METHOD_NOT_ALLOWED', 405);
+  }
+}
+
+/**
+ * `throttle.ipFilter` refused the caller's address on the MCP endpoint: HTTP 403, JSON-RPC `-32003` (forbidden),
+ * `IP_REJECTED`. The message does not say which rule matched.
+ */
+export class IpRejectedError extends PublicMcpError {
+  readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
+  override readonly outcome = 'protocol';
+
+  constructor() {
+    super('Forbidden: client IP rejected by ipFilter', 'IP_REJECTED', 403);
+  }
+}
+
+/**
  * Thrown when an `initialize` would open a session past `transport.sessions.maxSessions` and every session the
  * server holds has a request or stream open.
  */
@@ -133,6 +197,11 @@ export class SessionOwnerUnreachableError extends PublicMcpError {
     this.ownerNodeId = ownerNodeId;
     this.reason = reason;
   }
+
+  /** When to retry, in milliseconds (the `Retry-After` header says it in seconds). */
+  override publicData(): { retryAfterMs: number } {
+    return { retryAfterMs: this.retryAfterSeconds * 1000 };
+  }
 }
 
 /** Why a session's end is unconfirmed; see {@link SessionEndUnconfirmedError.kind}. */
@@ -168,6 +237,11 @@ export class SessionEndUnconfirmedError extends PublicMcpError {
     this.holder = holder;
     this.reason = reason;
     this.kind = kind;
+  }
+
+  /** When to retry the DELETE, in milliseconds (the `Retry-After` header says it in seconds). */
+  override publicData(): { retryAfterMs: number } {
+    return { retryAfterMs: this.retryAfterSeconds * 1000 };
   }
 }
 

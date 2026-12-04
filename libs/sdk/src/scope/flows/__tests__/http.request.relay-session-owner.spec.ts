@@ -80,7 +80,15 @@ describe('http:request relayToSessionOwner', () => {
       kind: 'json',
       status: 503,
       headers: { 'Retry-After': '30' },
-      body: { jsonrpc: '2.0', id: 4, error: { code: -32000, message: expect.stringContaining('Retry after 30s') } },
+      body: {
+        jsonrpc: '2.0',
+        id: 4,
+        error: {
+          code: -32603,
+          message: expect.stringContaining('Retry after 30s'),
+          data: { code: 'SESSION_OWNER_UNREACHABLE', retryAfterMs: 30_000 },
+        },
+      },
     });
   });
 

@@ -96,13 +96,24 @@ async function listen(config: FrontMcpConfigInput): Promise<Listening> {
   };
 }
 
+/** A session the server does not hold, as the error contract answers it (#1704). */
+const NOT_FOUND = '-32600 SESSION_NOT_FOUND: Session not found';
+
 interface Answer {
   status: number;
   body: string;
 }
 
+/** The status and what a client reads of the body: a JSON-RPC refusal's code, `data.code` and message, else the text. */
 async function answerOf(response: Response): Promise<Answer> {
-  return { status: response.status, body: await response.text() };
+  const text = await response.text();
+  try {
+    const { error } = JSON.parse(text) as { error?: { code: number; message: string; data?: { code?: string } } };
+    if (error) return { status: response.status, body: `${error.code} ${error.data?.code}: ${error.message}` };
+  } catch {
+    // not JSON
+  }
+  return { status: response.status, body: text };
 }
 
 function deleteSession(origin: string, sessionId: string, headers: Record<string, string> = {}): Promise<Answer> {
@@ -184,7 +195,7 @@ describe('session ids are accepted only as the server spelled them', () => {
     afterAll(() => server.close());
 
     it('answers a DELETE of an unknown id 404 Session not found', () => {
-      expect(unknownIdDelete).toEqual({ status: 404, body: 'Session not found' });
+      expect(unknownIdDelete).toEqual({ status: 404, body: NOT_FOUND });
     });
 
     it('issues ids that are all spelled canonically (50 sessions)', async () => {
@@ -313,7 +324,7 @@ describe('session ids are accepted only as the server spelled them', () => {
       const headers = await bearer('ada');
       const sessionId = await openSession(server.origin, headers);
       const unknown = await deleteSession(server.origin, UNKNOWN_ID, headers);
-      expect(unknown).toEqual({ status: 404, body: 'Session not found' });
+      expect(unknown).toEqual({ status: 404, body: NOT_FOUND });
 
       for (const alias of aliasesOf(sessionId, 1)) {
         expect(await deleteSession(server.origin, alias, headers)).toEqual(unknown);
@@ -349,7 +360,7 @@ describe('session ids are accepted only as the server spelled them', () => {
 
     it('answers a DELETE of every other spelling of an id this deployment minted as an unknown id', async () => {
       const unknown = await del(UNKNOWN_ID);
-      expect(unknown).toEqual({ status: 404, body: 'Session not found' });
+      expect(unknown).toEqual({ status: 404, body: NOT_FOUND });
 
       for (const mod of [2, 3]) {
         const sessionId = publicSessionIdWithCiphertextLengthMod(mod);
@@ -436,7 +447,7 @@ describe('session ids are accepted only as the server spelled them', () => {
       expect(isCanonicalSessionId(sessionId)).toBe(true);
       expect(await postMessage(endpoint, sessionId, 'initialize')).toBe(202);
       const unknown = await deleteSession(server.origin, UNKNOWN_ID);
-      expect(unknown).toEqual({ status: 404, body: 'Session not found' });
+      expect(unknown).toEqual({ status: 404, body: NOT_FOUND });
 
       const aliases = [...aliasesOf(sessionId, 1), ...aliasesOf(sessionId, 2)];
       expect(aliases.length).toBeGreaterThanOrEqual(15);

@@ -48,6 +48,7 @@ import type ProviderRegistry from '../provider/provider.registry';
 import { sdkHttpHandler } from '../server/sdk-http-handler';
 import { writeHttpResponse } from '../server/server.validation';
 import { flowErrorToHttpOutput } from '../transport/flow-error-output';
+import { mcpFlowErrorOutput } from '../transport/mcp-refusal';
 import { deferredFlowLoader } from './deferred-flow';
 import { matchMountedPath, oauthBasePath } from './flow.http-path';
 import {
@@ -267,6 +268,11 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
             // This ensures all stages have access to FrontMcpContext
             result = await this.runWithContext(contextStorage, request, { request, response, next } as any, new Map());
           } catch (e) {
+            // The MCP endpoint answers every refusal as a JSON-RPC error envelope (the error contract)
+            if ((this.FlowClass as typeof FlowBase).answersAsJsonRpc === true) {
+              const output = mcpFlowErrorOutput(e, { body: request.body, logger: this.logger });
+              return output ? writeHttpResponse(response, output) : next();
+            }
             if (e instanceof FlowControl) {
               switch (e.type) {
                 case 'abort':

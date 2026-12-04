@@ -76,7 +76,11 @@ describe('RemoteTransporter', () => {
     expect(response.json).toHaveBeenCalledWith({
       jsonrpc: '2.0',
       id: 9,
-      error: { code: -32000, message: expect.stringContaining('Retry after 15s') },
+      error: {
+        code: -32603,
+        message: expect.stringContaining('Retry after 15s'),
+        data: expect.objectContaining({ code: 'SESSION_OWNER_UNREACHABLE', retryAfterMs: 15_000 }),
+      },
     });
   });
 
@@ -89,7 +93,7 @@ describe('RemoteTransporter', () => {
       { body: undefined } as unknown as AuthenticatedServerRequest,
       response as unknown as ServerResponse,
     );
-    expect(response.json).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(String) }));
+    expect(response.json).toHaveBeenCalledWith(expect.objectContaining({ id: null }));
   });
 
   it('rethrows other failures, and any failure once the response started', async () => {

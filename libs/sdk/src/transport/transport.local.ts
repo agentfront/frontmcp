@@ -5,7 +5,7 @@ import { type AuthenticatedServerRequest } from '../server/server.types';
 import { type LocalTransportAdapter, type SupportedTransport } from './adapters/transport.local.adapter';
 import { TransportSSEAdapter } from './adapters/transport.sse.adapter';
 import { TransportStreamableHttpAdapter } from './adapters/transport.streamable-http.adapter';
-import { rpcError } from './transport.error';
+import { mcpRefusal, requestIdOf } from './mcp-refusal';
 import { type Transporter, type TransportKey, type TransportType } from './transport.types';
 
 export class LocalTransporter implements Transporter {
@@ -53,7 +53,8 @@ export class LocalTransporter implements Transporter {
     } catch (err) {
       // Use safe logging to avoid Node.js 24 util.inspect bug with Zod errors
       console.error('MCP POST error:', err instanceof Error ? err.message : 'Unknown error');
-      res.status(500).json(rpcError('Internal error'));
+      const refusal = mcpRefusal(err, { id: requestIdOf(req.body) });
+      res.status(refusal.status).json(refusal.body);
     }
   }
 
@@ -68,7 +69,8 @@ export class LocalTransporter implements Transporter {
     } catch (err) {
       // Use safe logging to avoid Node.js 24 util.inspect bug with Zod errors
       console.error('MCP POST error:', err instanceof Error ? err.message : 'Unknown error');
-      res.status(500).json(rpcError('Internal error'));
+      const refusal = mcpRefusal(err, { id: requestIdOf(req.body) });
+      res.status(refusal.status).json(refusal.body);
     }
   }
 

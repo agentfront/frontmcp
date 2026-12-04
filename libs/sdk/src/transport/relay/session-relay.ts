@@ -36,7 +36,7 @@ import type {
   RequestRelayMessage,
   ResponseRelayMessage,
 } from '../../ha/relay-messages';
-import { rpcError } from '../transport.error';
+import { mcpRefusal, requestIdOf } from '../mcp-refusal';
 import { createRelayedServerRequest, decodeRelayChunk, RelayServerResponse } from './relay-http';
 
 /** Where the relaying node writes the owner's response (a Node / Express `ServerResponse`). */
@@ -389,7 +389,8 @@ export class SessionRelay {
         error: errorMessage(error),
       });
       if (!response.writableEnded && !response.destroyed && !response.headersSent) {
-        response.status(500).json(rpcError('Internal error'));
+        const refusal = mcpRefusal(error, { id: requestIdOf(message.request.body) });
+        response.status(refusal.status).json(refusal.body);
       }
     } finally {
       clearInterval(keepaliveTimer);

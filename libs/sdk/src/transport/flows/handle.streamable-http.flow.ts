@@ -11,7 +11,6 @@ import {
   FlowHooksOf,
   httpInputSchema,
   httpOutputSchema,
-  httpRespond,
   ServerRequestTokens,
   sessionAuthInfoFromAuthorization,
   sessionIdPresentedBy,
@@ -21,7 +20,12 @@ import {
   type FlowRunOptions,
   type ServerResponse,
 } from '../../common';
-import { InternalMcpError, TransportServiceNotAvailableError } from '../../errors';
+import {
+  InternalMcpError,
+  InvalidMcpRequestError,
+  SessionNotFoundError,
+  TransportServiceNotAvailableError,
+} from '../../errors';
 import {
   createExtAppsMessageHandler,
   type ExtAppsHostCapabilities,
@@ -31,6 +35,7 @@ import {
 import { applyMachineIdHeader, applyNodeAffinity } from '../../ha/ha-headers';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
+import { mcpRefusal, requestIdOf } from '../mcp-refusal';
 
 export const plan = {
   pre: ['applyNodeHeaders', 'parseInput', 'router'],
@@ -207,14 +212,18 @@ export function resetInitializedTransportForReinit(transport: ReinitializableTra
  * Build the clear, actionable HTTP error returned when an initialized transport
  * could NOT be reset for re-initialization (#474). This replaces the MCP SDK's
  * bare `-32600 "Server already initialized" / id: null` — which traps the client
- * — with a `-32000` keyed to the request's JSON-RPC id and a recovery hint.
+ * — with a `-32600` keyed to the request's JSON-RPC id, `data.code: SESSION_REINITIALIZE_FAILED` and a recovery
+ * hint.
  */
 export function buildReinitFailedResponse(sessionId: string, requestId: RequestId | null) {
-  return httpRespond.rpcError(
-    `Could not re-initialize session "${sessionId}". It is stuck in an initialized state — ` +
-      `terminate it with an HTTP DELETE to the MCP endpoint (including the mcp-session-id header), ` +
-      `or reconnect without the stored mcp-session-id to start a fresh session.`,
-    requestId,
+  return mcpRefusal(
+    new InvalidMcpRequestError(
+      `Could not re-initialize session "${sessionId}". It is stuck in an initialized state — ` +
+        `terminate it with an HTTP DELETE to the MCP endpoint (including the mcp-session-id header), ` +
+        `or reconnect without the stored mcp-session-id to start a fresh session.`,
+      'SESSION_REINITIALIZE_FAILED',
+    ),
+    { id: requestId },
   );
 }
 
@@ -385,7 +394,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
 
     if (sessionResolution.responded404 || !sessionResolution.session) {
       logger.warn('parseInput: mcp-session-id is not a session this server verified');
-      this.respond(httpRespond.sessionNotFound('invalid session id'));
+      this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(this.rawInput.request.body) }));
       return;
     }
 
@@ -408,7 +417,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
 
     if ('error' in classification) {
       logger.warn('router: invalid request, no valid method');
-      this.respond(httpRespond.rpcError('Invalid Request'));
+      this.respond(mcpRefusal(new InvalidMcpRequestError(), { id: requestIdOf(request.body) }));
       return;
     }
 
@@ -482,8 +491,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
           // Reset did not clear the SDK's initialized state. Surface a clear,
           // actionable error keyed to the JSON-RPC request id instead of letting
           // the SDK emit a bare `-32600 / id:null` the client cannot recover from.
-          // `?? null` (nullish) preserves a literal `id: 0` / `''`; only a missing
-          // id falls back to a generated one inside httpRespond.rpcError.
+          // `?? null` (nullish) preserves a literal `id: 0` / `''`; a missing id answers `id: null`.
           const requestId = (request.body as { id?: RequestId } | undefined)?.id ?? null;
           logger.error('onInitialize: transport still initialized after reset — cannot re-initialize', {
             sessionId: session.id?.slice(0, 20),
@@ -579,7 +587,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       logger.warn('onElicitResult: transport not found', {
         sessionId: session.id?.slice(0, 20),
       });
-      this.respond(httpRespond.sessionExpired('session not found'));
+      this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(this.rawInput.request.body) }));
       return;
     }
 
@@ -639,7 +647,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
           requestId: body?.['id'],
           mcpSessionId: sessionIdForLog(request.headers?.['mcp-session-id']),
         });
-        this.respond(httpRespond.sessionExpired('session expired'));
+        this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(this.rawInput.request.body) }));
       } else {
         // Session was never created → HTTP 404 (per user requirement: invalid/missing session = 404)
         logger.warn('Session not initialized - client attempted request without initializing', {
@@ -650,7 +658,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
           mcpSessionId: sessionIdForLog(request.headers?.['mcp-session-id']),
           userAgent: (request.headers?.['user-agent'] as string | undefined)?.slice(0, 50),
         });
-        this.respond(httpRespond.sessionNotFound('session not initialized'));
+        this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(this.rawInput.request.body) }));
       }
       return;
     }
@@ -720,7 +728,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
 
     if (!transport) {
       logger.warn('onSseListener: transport not found', { sessionId: session.id?.slice(0, 20) });
-      this.respond(httpRespond.notFound('Session not found'));
+      this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(this.rawInput.request.body) }));
       return;
     }
 
@@ -806,12 +814,12 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
         logger.info('onExtApps: session expired - client should re-initialize', {
           sessionId: session.id?.slice(0, 20),
         });
-        this.respond(httpRespond.sessionExpired('session expired'));
+        this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(this.rawInput.request.body) }));
       } else {
         logger.warn('onExtApps: session not initialized - client attempted request without initializing', {
           sessionId: session.id?.slice(0, 20),
         });
-        this.respond(httpRespond.sessionNotFound('session not initialized'));
+        this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(this.rawInput.request.body) }));
       }
       return;
     }

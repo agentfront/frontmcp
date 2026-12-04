@@ -1,9 +1,7 @@
-import { type RequestId } from '@frontmcp/protocol';
-
 import { type ServerResponse } from '../common';
 import { MethodNotImplementedError, SessionOwnerUnreachableError } from '../errors/transport.errors';
 import { type AuthenticatedServerRequest } from '../server/server.types';
-import { rpcError } from './transport.error';
+import { mcpRefusal, requestIdOf } from './mcp-refusal';
 import {
   type RemoteLocation,
   type TransportBus,
@@ -76,9 +74,9 @@ export class RemoteTransporter implements Transporter {
       await this.bus.proxyRequest(this.location, this.sessionId, req, res);
     } catch (error) {
       if (!(error instanceof SessionOwnerUnreachableError) || res.headersSent) throw error;
-      const requestId = (req.body as { id?: RequestId } | undefined)?.id ?? null;
+      const refusal = mcpRefusal(error, { id: requestIdOf(req.body) });
       res.setHeader('Retry-After', String(error.retryAfterSeconds));
-      res.status(error.statusCode).json(rpcError(error.getPublicMessage(), requestId));
+      res.status(refusal.status).json(refusal.body);
     }
   }
 }

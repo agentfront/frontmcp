@@ -336,12 +336,16 @@ describe('createWebFetchHandler misconfiguration reporting (#546)', () => {
     expect(JSON.stringify(body)).not.toContain('scope initialization failed');
   });
 
-  it('still answers a bare Internal Server Error for an ordinary failure', async () => {
-    const res = await respondToFlowError(new Error('boom: postgres://user:hunter2@db/app'));
+  it('answers an ordinary failure with a masked JSON-RPC -32603 in production, never its message', async () => {
+    const nodeEnv = process.env['NODE_ENV'];
+    process.env['NODE_ENV'] = 'production';
+    const res = await respondToFlowError(new Error('boom: postgres://user:hunter2@db/app')).finally(() => {
+      process.env['NODE_ENV'] = nodeEnv;
+    });
 
     expect(res.status).toBe(500);
     const text = await res.text();
-    expect(text).toBe('Internal Server Error');
+    expect(JSON.parse(text)).toMatchObject({ jsonrpc: '2.0', error: { code: -32603, data: { code: 'SERVER_ERROR' } } });
     expect(text).not.toContain('hunter2');
   });
 });

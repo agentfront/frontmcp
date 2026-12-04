@@ -7,14 +7,14 @@ import {
   FlowHooksOf,
   httpInputSchema,
   httpOutputSchema,
-  httpRespond,
   ServerRequestTokens,
   type Authorization,
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
-import { TransportServiceNotAvailableError } from '../../errors';
+import { InvalidMcpRequestError, TransportServiceNotAvailableError } from '../../errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
+import { mcpRefusal, requestIdOf } from '../mcp-refusal';
 import { STATELESS_SESSION_ID } from '../transport.types';
 
 export const plan = {
@@ -97,7 +97,7 @@ export default class HandleStatelessHttpFlow extends FlowBase<typeof name> {
       logger.verbose(`router: requestType=message, method=${method}`);
     } else {
       logger.warn('router: invalid request, no valid method');
-      this.respond(httpRespond.rpcError('Invalid Request'));
+      this.respond(mcpRefusal(new InvalidMcpRequestError(), { id: requestIdOf(request.body) }));
     }
   }
 

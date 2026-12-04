@@ -40,6 +40,7 @@ import {
 } from '../../common';
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
 import { FrontMcpContextStorage } from '../../context';
+import { HttpMethodNotAllowedError } from '../../errors';
 import { resolvePlatformType, supportsChannels, type ClientCapabilities, type ClientInfo } from '../../notification';
 import { hasExpiredCaller, MAX_RESOURCE_SUBSCRIPTIONS, sessionCallerOf } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
@@ -59,6 +60,7 @@ import {
   type JsonRpcErrorPayload,
 } from '../mcp-20260728';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
+import { mcpRefusal } from '../mcp-refusal';
 import { streamHeartbeatMs, withKeepAlive } from '../stream-keep-alive';
 
 export const plan = {
@@ -271,13 +273,11 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     // GET and DELETE were the session-era verbs (standalone SSE stream and
     // session termination). Both are gone; the spec prescribes 405.
     if (method === 'GET' || method === 'DELETE') {
-      this.respond({
-        kind: 'text',
-        status: 405,
-        body: `HTTP ${method} is not supported by MCP protocol 2026-07-28`,
-        contentType: 'text/plain; charset=utf-8',
-        headers: { Allow: 'POST' },
-      });
+      this.respond(
+        mcpRefusal(new HttpMethodNotAllowedError(`HTTP ${method} is not supported by MCP protocol 2026-07-28`), {
+          headers: { Allow: 'POST' },
+        }),
+      );
       return;
     }
 

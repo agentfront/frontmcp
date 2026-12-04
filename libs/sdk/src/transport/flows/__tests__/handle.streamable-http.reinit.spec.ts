@@ -93,15 +93,19 @@ describe('resetInitializedTransportForReinit (#474)', () => {
 });
 
 describe('buildReinitFailedResponse — clear error when reset fails (#474)', () => {
-  it('returns a 400 JSON-RPC error (not the SDK -32600) with an actionable hint', () => {
+  it('returns a 400 JSON-RPC error with its own data.code and an actionable hint', () => {
     const res = buildReinitFailedResponse('sess-abc', 7);
 
     expect(res.kind).toBe('json');
     expect(res.status).toBe(400);
-    const body = res.body as { jsonrpc: string; error: { code: number; message: string }; id: unknown };
-    // -32000 (server error), NOT the bare -32600 the SDK would emit.
-    expect(body.error.code).toBe(-32000);
-    expect(body.error.code).not.toBe(-32600);
+    const body = res.body as {
+      jsonrpc: string;
+      error: { code: number; message: string; data: { code: string } };
+      id: unknown;
+    };
+    // -32600 as the error contract answers a refused request, with data.code naming the refusal (#1704)
+    expect(body.error.code).toBe(-32600);
+    expect(body.error.data.code).toBe('SESSION_REINITIALIZE_FAILED');
     // Names the session and tells the client how to recover.
     expect(body.error.message).toContain('sess-abc');
     expect(body.error.message).toMatch(/DELETE/);
@@ -115,9 +119,7 @@ describe('buildReinitFailedResponse — clear error when reset fails (#474)', ()
     expect((buildReinitFailedResponse('s', 0).body as { id: unknown }).id).toBe(0);
   });
 
-  it('falls back to a generated id when the request had none', () => {
-    const id = (buildReinitFailedResponse('s', null).body as { id: unknown }).id;
-    // Not null — httpRespond.rpcError mints an id so the envelope is always correlatable.
-    expect(id).toBeTruthy();
+  it('answers id null when the request had none, as JSON-RPC says', () => {
+    expect((buildReinitFailedResponse('s', null).body as { id: unknown }).id).toBeNull();
   });
 });

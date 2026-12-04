@@ -1,7 +1,7 @@
 /**
- * A JSON-RPC request other than `initialize` that carries no session id is answered with the JSON-RPC error -32600.
- * Its HTTP status is 200 unless `transport.sessions.missingSessionStatus` is 400, the status the MCP spec says a
- * server SHOULD answer; the first 200 logs a warning naming the option.
+ * A JSON-RPC request other than `initialize` that carries no session id is answered with the JSON-RPC error -32600,
+ * `data.code: SESSION_NOT_INITIALIZED`. Its HTTP status is 400, the status the MCP spec says a server SHOULD answer,
+ * unless `transport.sessions.missingSessionStatus` is 200, the 1.x status (#1704).
  */
 import 'reflect-metadata';
 
@@ -68,7 +68,15 @@ async function listen(sessions?: { missingSessionStatus?: 200 | 400 }): Promise<
 
 const TOOLS_LIST = { jsonrpc: '2.0', id: 7, method: 'tools/list', params: {} };
 
-const NOTE = 'Set transport.sessions.missingSessionStatus to 400';
+const NOT_INITIALIZED = {
+  jsonrpc: '2.0',
+  id: 7,
+  error: {
+    code: -32600,
+    message: 'Session not initialized — send `initialize` first',
+    data: { code: 'SESSION_NOT_INITIALIZED', transport: 'streamable-http', expected: 'initialize' },
+  },
+};
 
 describe('a JSON-RPC request without a session id', () => {
   let server: Listening | undefined;
@@ -82,31 +90,27 @@ describe('a JSON-RPC request without a session id', () => {
     server = undefined;
   });
 
-  // First: the warning is logged once per process, so this runs before the default logs it
-  it('is answered 400 with the same -32600 body when missingSessionStatus is 400, without the warning', async () => {
-    server = await listen({ missingSessionStatus: 400 });
+  it('is answered 400 with -32600 and data.code SESSION_NOT_INITIALIZED by default, without a warning', async () => {
+    server = await listen();
 
     const response = await server.post(TOOLS_LIST);
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toMatchObject({ jsonrpc: '2.0', id: 7, error: { code: -32600 } });
-    expect(warnings.filter((message) => message.includes(NOTE))).toHaveLength(0);
+    await expect(response.json()).resolves.toMatchObject(NOT_INITIALIZED);
+    expect(warnings.filter((message) => message.includes('missingSessionStatus'))).toHaveLength(0);
   });
 
-  it('is answered 200 with -32600 by default, with one warning naming the option', async () => {
+  it('is answered 200 with the same body when missingSessionStatus is 200, the 1.x status', async () => {
+    server = await listen({ missingSessionStatus: 200 });
+
+    const response = await server.post(TOOLS_LIST);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject(NOT_INITIALIZED);
+  });
+
+  it('still lets initialize in', async () => {
     server = await listen();
-
-    const first = await server.post(TOOLS_LIST);
-    const second = await server.post(TOOLS_LIST);
-
-    expect(first.status).toBe(200);
-    expect(second.status).toBe(200);
-    await expect(first.json()).resolves.toMatchObject({ jsonrpc: '2.0', id: 7, error: { code: -32600 } });
-    expect(warnings.filter((message) => message.includes(NOTE))).toHaveLength(1);
-  });
-
-  it('still lets initialize in when missingSessionStatus is 400', async () => {
-    server = await listen({ missingSessionStatus: 400 });
 
     const response = await server.post({
       jsonrpc: '2.0',

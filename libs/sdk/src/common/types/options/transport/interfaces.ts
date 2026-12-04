@@ -281,10 +281,9 @@ export interface TransportSessionsOptions {
   maxSessions?: number | false;
   /**
    * The HTTP status of the answer to a JSON-RPC request, other than `initialize`, that carries no session id on a
-   * server that needs one. The body is the same JSON-RPC `-32600` error either way. `400` is what the MCP spec says
-   * a server SHOULD answer; `200` keeps the answer of earlier releases, and logs a warning the first time it is used.
-   * 2.0 makes `400` the default.
-   * @default 200
+   * server that needs one. The body is the same JSON-RPC `-32600` error (`data.code: SESSION_NOT_INITIALIZED`)
+   * either way. `400` is what the MCP spec says a server SHOULD answer; `200` keeps the status of 1.x.
+   * @default 400
    */
   missingSessionStatus?: 200 | 400;
 }
