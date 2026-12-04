@@ -11,13 +11,14 @@ import { resolve } from 'node:path';
 
 import { workspaceRoot } from './helpers/browser-bundle';
 
-// 31.8 MB on the node:http host (34.3 MB on Express), plus 2 MB of headroom
-const LIVE_HEAP_MAX_BYTES = 33_800_000;
+// 31.8 MB on the node:http host (34.3 MB on Express), plus 2 MB of headroom. Then +1.2 MB: the MCP SDK v2 (#1475),
+// which keeps both protocol eras' codecs and schemas in memory
+const LIVE_HEAP_MAX_BYTES = 35_000_000;
 // 32 MiB: still twice the official SDK's 16 MiB (#948), but another doubling fails
 const NEW_SPACE_MAX_BYTES = 33_554_432;
 // require('@frontmcp/sdk') alone: 22.9 MB, its cold chunks and @frontmcp/auth unread (#948), plus 1.5 MB of headroom.
-// New space doubles to 32 MiB while it runs.
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 24_400_000;
+// Then +1.3 MB: the MCP SDK v2 (#1475). New space doubles to 32 MiB while it runs.
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 25_700_000;
 
 interface Measurement {
   liveHeap: number;
