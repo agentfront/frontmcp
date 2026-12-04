@@ -8,7 +8,7 @@
 
 - Move to the latest 1.15.x and run `frontmcp upgrade`. <!-- TODO: steps -->
 - Read the one-time notices your server logs: each links to its entry below. <!-- TODO: how to find them -->
-- Turn on the `future` flags, then the opt-ins whose default flips, and run your tests.
+- Turn on the `future` flags, then the opt-ins whose default flips, and run your tests. 1.x gets no other 2.0 options or notices: the rest changes in 2.0 alone.
 
 ### `future` flags (set in `@FrontMcp({ future })`)
 
@@ -23,23 +23,24 @@
 | `uniqueEntryNames`      | [BC2-015](BREAKING_CHANGES.v2.md#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup): Two available entries of one app under one name fail startup         |
 | `strictThrottleStorage` | [BC2-016](BREAKING_CHANGES.v2.md#bc2-016-a-throttlestorage-with-keys-it-does-not-read-stops-startup): A throttle.storage with keys it does not read stops startup            |
 
+2.0 no longer accepts these flags; their behaviour is the default.
+
 ### Opt-ins whose default flips in 2.0
 
-| Option                                                 | Entry                                                                                                                                                                                              |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `transport.sessions.missingSessionStatus: 400`         | [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400 (planned)                                                 |
-| `health.keepLegacyRoute: true`                         | [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health (planned)                                                                  |
-| `transport.http.preferEnvPort: true` (frontmcp.config) | [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-port-picks-the-frontmcp-dev-port-before-transporthttpport): PORT picks the frontmcp dev port before transport.http.port (planned)                         |
-| `auth.foreignTokens: 'anonymous'`                      | [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-public-server-serves-a-jwt-it-does-not-verify-as-an-anonymous-caller): A public server serves a JWT it does not verify as an anonymous caller (planned) |
-| `providerConfig.discoveryEnabled: true`                | [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata (planned) |
-| `providerConfig.forwardClaims`                         | [BC2-025](BREAKING_CHANGES.v2.md#bc2-025-remote-modes-default-for-the-providers-other-claims-changes): Remote mode's default for the provider's other claims changes (planned)                     |
-| `singleFlight: true` (CachePlugin)                     | [BC2-038](BREAKING_CHANGES.v2.md#bc2-038-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)                                                         |
-| `keyBy: keyByGrants` (CachePlugin)                     | [BC2-039](BREAKING_CHANGES.v2.md#bc2-039-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)                                 |
-| `envPrecedence: 'process'` (ConfigPlugin)              | [BC2-040](BREAKING_CHANGES.v2.md#bc2-040-configplugin-lets-the-environment-win-over-env-files): ConfigPlugin lets the environment win over .env files (planned)                                    |
-| `applyPort: true` (ConfigPlugin)                       | [BC2-041](BREAKING_CHANGES.v2.md#bc2-041-configplugin-applies-a-port-from-its-env-files): ConfigPlugin applies a PORT from its .env files (planned)                                                |
-| `observability.tracing.exportFromEnv: true`            | [BC2-042](BREAKING_CHANGES.v2.md#bc2-042-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces (planned)                                             |
-| `keepThinking: true` (Anthropic adapter, `llm`)        | [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks (planned)                  |
-| `startStepsWhenReady: true` (workflow)                 | [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch (planned)                         |
+| Option                                                                                                      | Entry                                                                                                                                                                                                                      |
+| ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `transport.sessions.missingSessionStatus: 400`                                                              | [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400 (planned)                                                                         |
+| `health.keepLegacyRoute: true`                                                                              | [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health (planned)                                                                                          |
+| `transport.http.preferEnvPort` (frontmcp.config), `applyPort` and `envPrecedence: 'process'` (ConfigPlugin) | [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)                                                        |
+| `auth.foreignTokens`: `'reject'` becomes `'auto'`                                                           | [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted (planned) |
+| `providerConfig.discoveryEnabled: true`                                                                     | [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata (planned)                         |
+| `singleFlight: true` (CachePlugin)                                                                          | [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)                                                                                 |
+| `keyBy: keyByGrants` (CachePlugin)                                                                          | [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)                                                         |
+| `observability.tracing.exportFromEnv: true`                                                                 | [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces (planned)                                                                     |
+| `keepThinking: true` (Anthropic adapter, `llm`)                                                             | [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks (planned)                                          |
+| `startStepsWhenReady: true` (workflow)                                                                      | [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch (planned)                                                 |
+
+`providerConfig.forwardClaims` does not flip: it stays opt-in, so identity-provider claims stay out of FrontMCP's tokens unless listed.
 
 ## Changes by area
 
@@ -48,9 +49,33 @@
 What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 
 - [BC2-002](BREAKING_CHANGES.v2.md#bc2-002-express-cors-raw-body-and-content-type-are-not-peers-of-frontmcpsdk): express, cors, raw-body and content-type are not peers of @frontmcp/sdk
-- [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-optional-parts-of-frontmcpsdk-are-optional-peer-dependencies): Optional parts of @frontmcp/sdk are optional peer dependencies (planned)
+- [BC2-051](BREAKING_CHANGES.v2.md#bc2-051-optional-parts-of-frontmcpsdk-are-optional-peer-dependencies): Optional parts of @frontmcp/sdk are optional peer dependencies (planned)
 - [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2 (planned)
-- [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-vercel-kv-storage-is-removed): Vercel KV storage is removed (planned)
+- [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed (planned)
+
+<!-- TODO: what to check, what to change, how to verify -->
+
+### What your MCP client sees
+
+Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client that reads error codes, `data.code` / `_meta.code`, tool names or `_meta` keys, FrontMCP's own included.
+
+- [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400 (planned)
+- [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted (planned)
+- [BC2-029](BREAKING_CHANGES.v2.md#bc2-029-one-error-contract-the-error-class-decides-the-answer): One error contract: the error class decides the answer (planned)
+- [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602 (planned)
+- [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result (planned)
+- [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600 (planned)
+- [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors (planned)
+- [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes (planned)
+- [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code` (planned)
+- [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT (planned)
+- [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name (planned)
+- [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of : (planned)
+- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed (planned)
+- [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
+- [BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8): Form bodies and Express 4 query strings are flat fields, and JSON must be UTF-8
+- [BC2-013](BREAKING_CHANGES.v2.md#bc2-013-a-streamed-2026-07-28-request-closes-once-its-stream-ends): A streamed 2026-07-28 request closes once its stream ends
+- [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2 (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -65,6 +90,15 @@ The built-in host, Express through `@frontmcp/host-express`, and `fetch` routes.
 - [BC2-006](BREAKING_CHANGES.v2.md#bc2-006-the-landing-page-is-on-by-default): The landing page is on by default
 - [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400 (planned)
 - [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health (planned)
+- [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors (planned)
+
+<!-- TODO: what to check, what to change, how to verify -->
+
+### Configuration and ports
+
+One port precedence, and the environment before `.env` files.
+
+- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -83,9 +117,9 @@ The MCP SDK v2 underneath, and the type changes it brings.
 
 What a production server must set, and what it gets without asking.
 
-- [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-sets-auth-explicitly): A production server sets auth explicitly (planned)
-- [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default (planned)
-- [BC2-029](BREAKING_CHANGES.v2.md#bc2-029-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default (planned)
+- [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly (planned)
+- [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default (planned)
+- [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -94,10 +128,9 @@ What a production server must set, and what it gets without asking.
 Public, remote and local modes.
 
 - [BC2-007](BREAKING_CHANGES.v2.md#bc2-007-frontmcp-alone-sets-the-claims-that-tell-a-person-from-a-machine): FrontMCP alone sets the claims that tell a person from a machine
-- [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-public-server-serves-a-jwt-it-does-not-verify-as-an-anonymous-caller): A public server serves a JWT it does not verify as an anonymous caller (planned)
+- [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted (planned)
 - [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata (planned)
-- [BC2-025](BREAKING_CHANGES.v2.md#bc2-025-remote-modes-default-for-the-providers-other-claims-changes): Remote mode's default for the provider's other claims changes (planned)
-- [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-sets-auth-explicitly): A production server sets auth explicitly (planned)
+- [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -107,38 +140,50 @@ Public, remote and local modes.
 
 - [BC2-009](BREAKING_CHANGES.v2.md#bc2-009-authprovidersaccessor-requires-the-credential-lifecycle-methods): AuthProvidersAccessor requires the credential lifecycle methods
 - [BC2-010](BREAKING_CHANGES.v2.md#bc2-010-authproviders-credentials-go-only-to-the-origins-their-provider-lists): authProviders credentials go only to the origins their provider lists
-- [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-the-authproviders-vault-requires-vault_secret): The authProviders vault requires VAULT_SECRET (planned)
-- [BC2-029](BREAKING_CHANGES.v2.md#bc2-029-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default (planned)
+- [BC2-025](BREAKING_CHANGES.v2.md#bc2-025-the-authproviders-vault-requires-vault_secret): The authProviders vault requires VAULT_SECRET (planned)
+- [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default (planned)
+- [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
 ### Rate limits
 
-`throttle` and its storage.
+`throttle`, its storage, and how a limit is answered.
 
 - [BC2-016](BREAKING_CHANGES.v2.md#bc2-016-a-throttlestorage-with-keys-it-does-not-read-stops-startup): A throttle.storage with keys it does not read stops startup
-- [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default (planned)
-
-<!-- TODO: what to check, what to change, how to verify -->
-
-### Tools, hooks and flows
-
-What a hook's answer means, flow names, and entries that clash.
-
-- [BC2-011](BREAKING_CHANGES.v2.md#bc2-011-a-hooks-answer-to-a-tool-call-is-the-tools-output): A hook's answer to a tool call is the tool's output
-- [BC2-012](BREAKING_CHANGES.v2.md#bc2-012-a-flow-name-another-class-registered-is-refused): A flow name another class registered is refused
-- [BC2-014](BREAKING_CHANGES.v2.md#bc2-014-an-availablewhen-value-frontmcp-never-reports-fails-startup): An availableWhen value FrontMCP never reports fails startup
-- [BC2-015](BREAKING_CHANGES.v2.md#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup): Two available entries of one app under one name fail startup
-- [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-an-apps-plugin-hooks-see-only-that-apps-entries): An app's plugin hooks see only that app's entries (planned)
+- [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default (planned)
+- [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600 (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
 ### Errors
 
-One code and shape per error class.
+One code and shape per error class, on every path.
 
-- [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-a-thrown-error-and-thisfail-give-the-same-code-and-shape): A thrown error and this.fail() give the same code and shape (planned)
-- [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
+- [BC2-029](BREAKING_CHANGES.v2.md#bc2-029-one-error-contract-the-error-class-decides-the-answer): One error contract: the error class decides the answer (planned)
+- [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602 (planned)
+- [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result (planned)
+- [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600 (planned)
+- [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError (planned)
+- [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors (planned)
+- [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes (planned)
+- [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code` (planned)
+- [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT (planned)
+- [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
+
+<!-- TODO: what to check, what to change, how to verify -->
+
+### Tools, hooks and flows
+
+What a hook's answer means, flow names, entries that clash, and calls between tools.
+
+- [BC2-011](BREAKING_CHANGES.v2.md#bc2-011-a-hooks-answer-to-a-tool-call-is-the-tools-output): A hook's answer to a tool call is the tool's output
+- [BC2-012](BREAKING_CHANGES.v2.md#bc2-012-a-flow-name-another-class-registered-is-refused): A flow name another class registered is refused
+- [BC2-014](BREAKING_CHANGES.v2.md#bc2-014-an-availablewhen-value-frontmcp-never-reports-fails-startup): An availableWhen value FrontMCP never reports fails startup
+- [BC2-015](BREAKING_CHANGES.v2.md#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup): Two available entries of one app under one name fail startup
+- [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602 (planned)
+- [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError (planned)
+- [BC2-042](BREAKING_CHANGES.v2.md#bc2-042-an-apps-plugin-hooks-see-only-that-apps-entries): An app's plugin hooks see only that app's entries (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -146,18 +191,19 @@ One code and shape per error class.
 
 `create()`, `createDirect()`, `connect()` and the adapters.
 
-- [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-create-createdirect-and-connect-see-the-http-authinfo): create(), createDirect() and connect() see the HTTP authInfo (planned)
-- [BC2-032](BREAKING_CHANGES.v2.md#bc2-032-directmcpservercalltool-returns-iserror-results): DirectMcpServer.callTool() returns isError results (planned)
-- [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-the-llm-adapters-return-tool-results-in-one-shape): The LLM adapters return tool results in one shape (planned)
+- [BC2-038](BREAKING_CHANGES.v2.md#bc2-038-create-createdirect-and-connect-see-the-http-authinfo): create(), createDirect() and connect() see the HTTP authInfo (planned)
+- [BC2-039](BREAKING_CHANGES.v2.md#bc2-039-directmcpservercalltool-returns-iserror-results): DirectMcpServer.callTool() returns isError results (planned)
+- [BC2-040](BREAKING_CHANGES.v2.md#bc2-040-the-llm-adapters-return-tool-results-in-one-shape): The LLM adapters return tool results in one shape (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
 ### Apps, providers and names
 
-Provider scope, ESM app namespaces, duplicate names.
+Provider scope, ESM app namespaces, the namespace separator, duplicate names.
 
-- [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-server-providers-are-shared-across-a-servers-endpoints): Server providers are shared across a server's endpoints (planned)
-- [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-an-esm-apps-default-namespace-is-short): An ESM app's default namespace is short (planned)
+- [BC2-041](BREAKING_CHANGES.v2.md#bc2-041-server-providers-are-one-instance-per-server): Server providers are one instance per server (planned)
+- [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name (planned)
+- [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of : (planned)
 - [BC2-015](BREAKING_CHANGES.v2.md#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup): Two available entries of one app under one name fail startup
 
 <!-- TODO: what to check, what to change, how to verify -->
@@ -174,7 +220,7 @@ The MCP Skills extension (SEP-2640) only.
 
 Widget serving modes.
 
-- [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-servingmode-hybrid-delivers-what-its-name-says): servingMode 'hybrid' delivers what its name says (planned)
+- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -182,10 +228,9 @@ Widget serving modes.
 
 Cache and config.
 
-- [BC2-038](BREAKING_CHANGES.v2.md#bc2-038-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)
-- [BC2-039](BREAKING_CHANGES.v2.md#bc2-039-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)
-- [BC2-040](BREAKING_CHANGES.v2.md#bc2-040-configplugin-lets-the-environment-win-over-env-files): ConfigPlugin lets the environment win over .env files (planned)
-- [BC2-041](BREAKING_CHANGES.v2.md#bc2-041-configplugin-applies-a-port-from-its-env-files): ConfigPlugin applies a PORT from its .env files (planned)
+- [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)
+- [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)
+- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -193,17 +238,18 @@ Cache and config.
 
 Trace export and the health routes.
 
-- [BC2-042](BREAKING_CHANGES.v2.md#bc2-042-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces (planned)
+- [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces (planned)
 - [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
 ### Agents and workflows
 
-The Anthropic adapter and step scheduling.
+The Anthropic adapter, step scheduling and run errors.
 
-- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks (planned)
-- [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch (planned)
+- [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks (planned)
+- [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch (planned)
+- [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -211,19 +257,20 @@ The Anthropic adapter and step scheduling.
 
 `frontmcp dev` and the CLI config.
 
-- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-port-picks-the-frontmcp-dev-port-before-transporthttpport): PORT picks the frontmcp dev port before transport.http.port (planned)
+- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
 ### Removed options and APIs
 
-What no longer exists, and its replacement.
+What no longer exists, and its replacement. The 1.15 `future` flags are gone too: an unknown key under `future` logs one warning naming its entry.
 
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
-- [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-vercel-kv-storage-is-removed): Vercel KV storage is removed (planned)
-- [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-pre-10-session-options-and-transportsessionmode-are-removed): The pre-1.0 session options and transport.sessionMode are removed (planned)
-- [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
-- [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-orchestrated-auth-option-aliases-are-removed): The Orchestrated auth option aliases are removed (planned)
+- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed (planned)
+- [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed (planned)
+- [BC2-053](BREAKING_CHANGES.v2.md#bc2-053-the-pre-10-session-options-and-transportsessionmode-are-removed): The pre-1.0 session options and transport.sessionMode are removed (planned)
+- [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
+- [BC2-055](BREAKING_CHANGES.v2.md#bc2-055-the-orchestrated-auth-option-aliases-are-removed): The Orchestrated auth option aliases are removed (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->
 
