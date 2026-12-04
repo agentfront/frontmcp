@@ -31,7 +31,7 @@
 | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `transport.sessions.missingSessionStatus: 400`                                                              | [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400                                                                         |
 | `health.keepLegacyRoute: true`                                                                              | [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health                                                                                          |
-| `transport.http.preferEnvPort` (frontmcp.config), `applyPort` and `envPrecedence: 'process'` (ConfigPlugin) | [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)                                              |
+| `transport.http.preferEnvPort` (frontmcp.config), `applyPort` and `envPrecedence: 'process'` (ConfigPlugin) | [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first                                                        |
 | `auth.foreignTokens`: `'reject'` becomes `'auto'`                                                           | [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted |
 | `providerConfig.discoveryEnabled: true`                                                                     | [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata                         |
 | `singleFlight: true` (CachePlugin)                                                                          | [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)                                                                       |
@@ -171,9 +171,15 @@ The built-in host, Express through `@frontmcp/host-express`, and `fetch` routes.
 
 One port precedence, and the environment before `.env` files.
 
-- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)
+- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 
-<!-- TODO: what to check, what to change, how to verify -->
+- **BC2-022:** one port order, most important first: `frontmcp dev --port`, `PORT` in the environment, a `PORT` in
+  `.env`, `@FrontMcp({ http: { port } })`, the CLI config port (`transport.http.port`, a deployment's
+  `server.http.port`), then 3000. Check: where `PORT` is set for the server (the platform, a `.env`, the shell) and
+  whether `http.port` in code differs from it; in 2.0 `PORT` wins. Change: remove `transport.http.preferEnvPort` from
+  frontmcp.config and `applyPort` from `ConfigPlugin.init()`; both are ignored with a notice naming BC2-022. A
+  schema-less ConfigPlugin now serves the environment's value over `.env` (`envPrecedence: 'file'` keeps 1.x).
+  Verify: the startup line `MCP HTTP (...)` names the port you expect.
 
 ### MCP protocol and types
 
@@ -386,8 +392,11 @@ Cache, config, CodeCall and the dashboard.
 
 - [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)
 - [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)
-- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)
+- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 - [BC2-056](BREAKING_CHANGES.v2.md#bc2-056-codecalls-and-the-dashboards-tools-are-named-with-): CodeCall's and the dashboard's tools are named with .
+
+- **BC2-022:** ConfigPlugin applies a `.env` `PORT` (ahead of `http.port`) and serves the environment's value over
+  `.env` by default; remove `applyPort`.
 
 **CodeCall's and the dashboard's tool names (BC2-056).**
 
@@ -438,9 +447,11 @@ The Anthropic adapter, step scheduling and run errors.
 
 `frontmcp dev` and the CLI config.
 
-- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)
+- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 
-<!-- TODO: what to check, what to change, how to verify -->
+- **BC2-022:** `frontmcp dev` passes `--port`, or the `PORT` it found, to the server as `PORT`, and
+  `transport.http.port` as `FRONTMCP_HTTP_PORT`, which a hard-coded `http.port` wins over. A built node or distributed
+  server reads a deployment's `server.http.port` as `FRONTMCP_HTTP_PORT` too. Remove `transport.http.preferEnvPort`.
 
 ### Removed options and APIs
 
@@ -459,6 +470,9 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
   `future.<key> is not a FrontMCP option`.
 - `reservePrincipalClaims()` from `@frontmcp/auth` takes the claims alone (`ReservePrincipalClaimsOptions` is gone), and
   `createGuardManager()` from `@frontmcp/guard` no longer takes `rejectUnknownStorageKeys`.
+
+- `transport.http.preferEnvPort` (frontmcp.config) and ConfigPlugin's `applyPort`: removed by BC2-022, ignored with a
+  notice.
 
 <!-- TODO: what to check, what to change, how to verify -->
 

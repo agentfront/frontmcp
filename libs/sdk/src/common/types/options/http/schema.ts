@@ -165,20 +165,40 @@ const landingPageOptionsSchema = z
   })
   .strict();
 
-/** The port the HTTP server listens on when `http.port` is not set: `PORT`, else 3000. */
-export const defaultHttpPort = (): number => Number(getEnv('PORT')) || 3000;
+/** A port an environment variable names: a positive integer, else undefined. */
+function portFromEnv(name: string): number | undefined {
+  const port = Number(getEnv(name));
+  return Number.isInteger(port) && port > 0 ? port : undefined;
+}
+
+/**
+ * The port the HTTP server listens on, in one order (BC2-022), most important first: `PORT` in the process
+ * environment (which is where `frontmcp dev --port` puts it, and where ConfigPlugin applies a `.env` `PORT` the
+ * environment does not have), `http.port` in `@FrontMcp`, `FRONTMCP_HTTP_PORT` (the frontmcp.config port the CLI
+ * passes), then 3000. Platforms like Cloud Run and Railway set `PORT`, so it wins over code.
+ */
+export function resolveHttpPort(configured?: number): number {
+  return portFromEnv('PORT') ?? configured ?? portFromEnv('FRONTMCP_HTTP_PORT') ?? 3000;
+}
+
+/** The port the HTTP server listens on when `http.port` is not set: `PORT`, `FRONTMCP_HTTP_PORT`, else 3000. */
+export const defaultHttpPort = (): number => resolveHttpPort();
 
 /**
  * HTTP options Zod schema.
  */
 export const httpOptionsSchema = z.object({
   // Read when the options are parsed, through `getEnv`, not when this module loads: a browser
-  // bundle has no `process`, and reading it at load stopped the page (#681)
-  port: z.number().optional().default(defaultHttpPort),
+  // bundle has no `process`, and reading it at load stopped the page (#681). `PORT` wins over a
+  // `port` set here (BC2-022): see `resolveHttpPort`.
+  port: z
+    .number()
+    .optional()
+    .transform((port) => resolveHttpPort(port)),
   // `FRONTMCP_HTTP_ENTRY_PATH` lets `frontmcp dev` propagate the configured
   // `transport.http.path` to the spawned server so the MCP endpoint is mounted
-  // where the generated client URL points (#446) — mirrors how `port` reads
-  // `PORT` above. The function default reads the env at parse time. An explicit
+  // where the generated client URL points (#446) — as `port` reads
+  // `FRONTMCP_HTTP_PORT` below a `port` set here. The function default reads the env at parse time. An explicit
   // `entryPath` in `@FrontMcp({ http })` still wins (the default applies only
   // when the field is omitted).
   entryPath: z.string().default(() => getEnv('FRONTMCP_HTTP_ENTRY_PATH') ?? ''),

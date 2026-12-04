@@ -15,6 +15,7 @@ import {
 /** Variables a stand-in "user entry" reports, as the SDK would read them at start-up. */
 const REPORTED = [
   'PORT',
+  'FRONTMCP_HTTP_PORT',
   'FRONTMCP_DAEMON_SOCKET',
   'FRONTMCP_CORS_ORIGINS',
   'FRONTMCP_AFFINITY_COOKIE',
@@ -39,7 +40,8 @@ describe('frontmcp.config run-time defaults (#680)', () => {
 
     it('maps server.http and server.cookies to the variables the SDK reads', () => {
       expect(serverRuntimeEnv(server, { listens: true })).toEqual({
-        PORT: '8080',
+        // The CLI config port: PORT and @FrontMcp({ http: { port } }) win over it (BC2-022)
+        FRONTMCP_HTTP_PORT: '8080',
         FRONTMCP_DAEMON_SOCKET: '/tmp/mcp.sock',
         FRONTMCP_CORS_ORIGINS: '["https://app.example.com"]',
         FRONTMCP_CORS_CREDENTIALS: 'true',
@@ -52,7 +54,7 @@ describe('frontmcp.config run-time defaults (#680)', () => {
 
     it('leaves the listener to the platform on serverless targets', () => {
       const env = serverRuntimeEnv(server, { listens: false });
-      expect(env['PORT']).toBeUndefined();
+      expect(env['FRONTMCP_HTTP_PORT']).toBeUndefined();
       expect(env['FRONTMCP_DAEMON_SOCKET']).toBeUndefined();
       expect(env['FRONTMCP_CORS_ORIGINS']).toBe('["https://app.example.com"]');
     });
@@ -116,7 +118,8 @@ describe('frontmcp.config run-time defaults (#680)', () => {
       const out = run(bundleWith(serverBundleBanner({ target: 'node', server })));
       expect(out.target).toBe('node');
       expect(out.env).toEqual({
-        PORT: '8080',
+        PORT: null,
+        FRONTMCP_HTTP_PORT: '8080',
         FRONTMCP_DAEMON_SOCKET: null,
         FRONTMCP_CORS_ORIGINS: '["https://app.example.com"]',
         FRONTMCP_AFFINITY_COOKIE: 'pod',
@@ -131,9 +134,13 @@ describe('frontmcp.config run-time defaults (#680)', () => {
     });
 
     it('lets an explicit environment variable win', () => {
-      expect(run(bundleWith(serverBundleBanner({ target: 'node', server })), { PORT: '7000' }).env['PORT']).toBe(
-        '7000',
-      );
+      const out = run(bundleWith(serverBundleBanner({ target: 'node', server })), { FRONTMCP_HTTP_PORT: '7000' });
+      expect(out.env['FRONTMCP_HTTP_PORT']).toBe('7000');
+    });
+
+    it('leaves PORT to the environment, which the SDK puts ahead of the config port', () => {
+      const out = run(bundleWith(serverBundleBanner({ target: 'node', server })), { PORT: '7000' });
+      expect(out.env).toMatchObject({ PORT: '7000', FRONTMCP_HTTP_PORT: '8080' });
     });
 
     it('changes nothing when the bundle is require()d (schema extraction, the cli binary)', () => {
@@ -142,7 +149,7 @@ describe('frontmcp.config run-time defaults (#680)', () => {
       fs.writeFileSync(host, `require(${JSON.stringify(bundle)});`);
       const out = JSON.parse(execFileSync(process.execPath, [host], { env }).toString());
       expect(out.target).toBeNull();
-      expect(out.env['PORT']).toBeNull();
+      expect(out.env['FRONTMCP_HTTP_PORT']).toBeNull();
     });
 
     it('applies unconditionally in a single executable', () => {

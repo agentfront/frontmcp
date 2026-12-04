@@ -73,7 +73,10 @@ export interface SecurityHeadersConfig {
  * - browser, sdk, cli: not available
  */
 export interface HttpConfig {
-  /** HTTP port (`PORT` default). Only for node/distributed; `@FrontMcp({ http: { port } })` wins. @default 3000 */
+  /**
+   * HTTP port, passed to the server as `FRONTMCP_HTTP_PORT`. Only for node/distributed. `--port`, `PORT` in the
+   * environment, a `.env` `PORT` and `@FrontMcp({ http: { port } })` win over it (BC2-022). @default 3000
+   */
   port?: number;
   /** Unix socket path (alternative to port; `FRONTMCP_DAEMON_SOCKET` default). Only for node/distributed. */
   socketPath?: string;
@@ -466,15 +469,13 @@ export interface TransportConfig {
   default?: 'http' | 'sse' | 'stdio';
   /** HTTP transport defaults — overridden by `--port` / per-deployment `server.http.port`. */
   http?: {
-    /** Default HTTP port. */
-    port?: number;
     /**
-     * `frontmcp dev` listens on `PORT` from the shell, when it is set, before `port`, as its
-     * `PORT=<other-port> frontmcp dev` hint says. `--port` still wins over both. Without it, `port` wins over `PORT`,
-     * with a one-time warning when they differ; 2.0 makes `PORT` win by default.
-     * @default false
+     * Default HTTP port: the last choice before the default, one port order (BC2-022), most important first:
+     * `--port`, `PORT` in the environment, a `PORT` in `.env`, `@FrontMcp({ http: { port } })`, this, then 3000.
+     * `frontmcp dev` passes it to the server as `FRONTMCP_HTTP_PORT`. The 1.x `preferEnvPort` is gone: `PORT`
+     * always wins over it.
      */
-    preferEnvPort?: boolean;
+    port?: number;
     /** Mount path (e.g., '/mcp'). */
     path?: string;
     /** Host in the `clients.<name>.url` that `eject-mcp-config` derives (default `127.0.0.1`); not the address the server listens on (`security.bindAddress` or `FRONTMCP_BIND_ADDRESS`). */

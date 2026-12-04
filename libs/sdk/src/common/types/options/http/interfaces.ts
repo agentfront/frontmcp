@@ -142,8 +142,11 @@ export interface HttpRouteBaseConfig {
  */
 export interface HttpOptionsInterface {
   /**
-   * Port number to listen on.
-   * @default Number(process.env.PORT) || 3000
+   * Port number to listen on. One order decides the port (BC2-022), most important first: `--port`
+   * (`frontmcp dev`), `PORT` in the process environment, a `PORT` in `.env` (applied by ConfigPlugin or
+   * `frontmcp dev`), this option, the frontmcp.config port (`FRONTMCP_HTTP_PORT`), then 3000. So a platform
+   * that sets `PORT` (Cloud Run, Railway, Heroku) wins over a port set in code.
+   * @default 3000
    */
   port?: number;
 

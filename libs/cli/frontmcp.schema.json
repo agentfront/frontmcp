@@ -1130,7 +1130,8 @@
           "properties": {
             "port": { "description": "HTTP port.", "type": "integer", "minimum": 0, "maximum": 65535 },
             "preferEnvPort": {
-              "description": "frontmcp dev listens on PORT from the shell, when set, before port. Default false: port wins over PORT (2.0 makes PORT win).",
+              "deprecated": true,
+              "description": "No effect since 2.0 (BC2-022): PORT from the environment always wins over port, and --port over both. frontmcp dev says so when it is set.",
               "type": "boolean"
             },
             "path": { "description": "MCP mount path.", "type": "string" },

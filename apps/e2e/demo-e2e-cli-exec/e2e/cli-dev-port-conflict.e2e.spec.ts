@@ -192,37 +192,14 @@ async function makeProject(http: Record<string, unknown>): Promise<string> {
   return dir;
 }
 
-describe('frontmcp dev — PORT and transport.http.port', () => {
+describe('frontmcp dev — PORT and transport.http.port (BC2-022)', () => {
   it(
-    'keeps transport.http.port ahead of PORT by default, says once that PORT is not used, and offers no PORT= hint',
-    async () => {
-      const configPort = await holdPort();
-      const envPort = await holdPort();
-      await envPort.release();
-      const dir = await makeProject({ port: configPort.port });
-      try {
-        const { exitCode, stderr } = runFrontmcpCli(['dev'], { PORT: String(envPort.port) }, dir);
-
-        const cleaned = stripAnsi(stderr);
-        expect(exitCode).toBe(1);
-        expect(cleaned).toMatch(new RegExp(`Port ${configPort.port} is already in use`));
-        expect(cleaned.split(`PORT=${envPort.port} is not used`).length - 1).toBe(1);
-        expect(cleaned).toContain('transport.http.preferEnvPort: true');
-        expect(cleaned).not.toContain('PORT=<other-port>');
-      } finally {
-        await configPort.release();
-      }
-    },
-    TEST_TIMEOUT,
-  );
-
-  it(
-    'with transport.http.preferEnvPort, listens on PORT and offers the PORT= hint',
+    'puts PORT ahead of transport.http.port by default, and offers the PORT= hint',
     async () => {
       const envPort = await holdPort();
       const configPort = await holdPort();
       await configPort.release();
-      const dir = await makeProject({ port: configPort.port, preferEnvPort: true });
+      const dir = await makeProject({ port: configPort.port });
       try {
         const { exitCode, stderr } = runFrontmcpCli(['dev'], { PORT: String(envPort.port) }, dir);
 
@@ -231,6 +208,28 @@ describe('frontmcp dev — PORT and transport.http.port', () => {
         expect(cleaned).toMatch(new RegExp(`Port ${envPort.port} is already in use`));
         expect(cleaned).toContain('PORT=<other-port> frontmcp dev');
         expect(cleaned).not.toContain('is not used');
+      } finally {
+        await envPort.release();
+      }
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'says that transport.http.preferEnvPort is no longer an option, naming its entry, and still puts PORT first',
+    async () => {
+      const envPort = await holdPort();
+      const configPort = await holdPort();
+      await configPort.release();
+      const dir = await makeProject({ port: configPort.port, preferEnvPort: false });
+      try {
+        const { exitCode, stderr } = runFrontmcpCli(['dev'], { PORT: String(envPort.port) }, dir);
+
+        const cleaned = stripAnsi(stderr);
+        expect(exitCode).toBe(1);
+        expect(cleaned).toMatch(new RegExp(`Port ${envPort.port} is already in use`));
+        expect(cleaned.split('transport.http.preferEnvPort is no longer an option').length - 1).toBe(1);
+        expect(cleaned).toContain('#bc2-022-one-port-precedence-with-the-process-environment-first');
       } finally {
         await envPort.release();
       }

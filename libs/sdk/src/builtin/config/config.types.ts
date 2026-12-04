@@ -52,30 +52,18 @@ export interface ConfigPluginOptions<TConfig extends object = Record<string, str
   populateProcessEnv?: boolean;
 
   /**
-   * Whether a `PORT` in the .env files sets the server's port.
-   *
-   * FrontMCP reads `PORT` for `http.port` when the `@FrontMcp` options are parsed, before the plugin
-   * loads its .env files at server start, so by default a `PORT` there is not the port the server
-   * listens on. With `true`, `ConfigPlugin.init()` reads `PORT` from `.env` / `.env.local` while the
-   * options are built, so the server listens on it. An `http.port` set in `@FrontMcp` and a `PORT`
-   * already in the environment still win. Needs `loadEnv` and `populateProcessEnv`.
-   *
-   * Unset in 1.x, the server keeps its port, and startup warns once when the files' `PORT` differs
-   * from it; `false` keeps that without the warning. In 2.0 the files' `PORT` applies by default.
-   */
-  applyPort?: boolean;
-
-  /**
    * Which value `ConfigService` serves when a variable is set both in the process environment (the
    * shell, the container, the CLI) and in a `.env` file.
    * - `'process'`: the process environment wins, as `process.env` itself keeps it.
    * - `'file'`: the `.env` files win.
    *
-   * Unset, the order depends on the mode: with a `schema` the process environment wins; without one
-   * the `.env` files win, and the plugin logs a warning naming the variables set in both with
-   * different values. In 2.0 the default becomes `'process'` in both modes.
+   * It doesn't change `process.env`: `populateProcessEnv` never overwrites a variable already set, so the
+   * server's port follows the process environment's `PORT` either way. 1.x served the `.env` value by default
+   * when there was no `schema` (BC2-022).
    *
-   * It doesn't change `process.env`: `populateProcessEnv` never overwrites a variable already set.
+   * A `PORT` in the .env files that the process environment does not have is applied when the plugin is
+   * created, ahead of `@FrontMcp`'s `http.port` (needs `loadEnv` and `populateProcessEnv`).
+   * @default 'process'
    */
   envPrecedence?: 'process' | 'file';
 

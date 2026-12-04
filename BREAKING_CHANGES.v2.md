@@ -513,9 +513,32 @@ health: {
 
 ## BC2-022: One port precedence, with the process environment first
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-The port is chosen in one order, most important first: `--port`, the process `PORT`, a `.env` `PORT`, `@FrontMcp({ http: { port } })`, the CLI config `port`, then the default. It replaces the 1.15.2 options `transport.http.preferEnvPort` (`frontmcp dev`), ConfigPlugin `applyPort` and, for `PORT`, ConfigPlugin `envPrecedence`, whose default becomes `'process'`.
+In 1.x the port comes from three options that each settle part of the order: `@FrontMcp({ http: { port } })` wins over `PORT`; ConfigPlugin applies a `.env` `PORT` only with `applyPort: true` (1.15.2); `frontmcp dev` puts `transport.http.port` from frontmcp.config ahead of `PORT` unless `transport.http.preferEnvPort: true` (1.15.2); and a built server takes a deployment's `server.http.port` as its `PORT`. 2.0 has one order, most important first: 1. `frontmcp dev --port`; 2. `PORT` in the process environment; 3. a `PORT` in `.env` or `.env.local` (applied by ConfigPlugin, or loaded by `frontmcp dev`); 4. `@FrontMcp({ http: { port } })`; 5. the CLI config port (`transport.http.port`, or a deployment's `server.http.port`); 6. the default, 3000. This is the twelve-factor order: platforms such as Cloud Run, Railway and Heroku set `PORT`, and it now wins over a port in code. The CLI passes `--port` (and a `PORT` it found) to the server as `PORT`, and the CLI config port as `FRONTMCP_HTTP_PORT`, which the server reads below `http.port`. It replaces three options: `transport.http.preferEnvPort` is removed from the CLI config type and ignored, with a notice from `frontmcp dev` naming this entry; ConfigPlugin's `applyPort` is removed and ignored, with one warning naming this entry (a `.env` `PORT` always applies unless the environment has one); and ConfigPlugin's `envPrecedence` defaults to `'process'` without a schema too, as it already did with one, with no warning (`'file'` keeps the 1.x order for `ConfigService`; the port follows the environment either way). The `frontmcp dev --stdio` bridge still sets the port it proxies to. To prepare: if your server must listen on the port in code although the environment sets `PORT`, unset `PORT` for it, or remove the port from code and set `PORT`.
+
+| Order | Source                                                         | Reaches the server as   |
+| ----- | -------------------------------------------------------------- | ----------------------- |
+| 1     | `frontmcp dev --port`                                          | `PORT`                  |
+| 2     | `PORT` in the process environment                              | `PORT`                  |
+| 3     | `PORT` in `.env` / `.env.local` (ConfigPlugin, `frontmcp dev`) | `PORT`, when 2 is unset |
+| 4     | `@FrontMcp({ http: { port } })`                                | the option              |
+| 5     | `transport.http.port` or a deployment's `server.http.port`     | `FRONTMCP_HTTP_PORT`    |
+| 6     | the default                                                    | 3000                    |
+
+**Before:**
+
+```typescript
+// 1.x: listens on 3100; PORT=8080 from the platform is ignored
+@FrontMcp({ http: { port: 3100 } }) // and ConfigPlugin.init({ applyPort: true }), transport.http.preferEnvPort: true
+```
+
+**After:**
+
+```typescript
+// 2.0: listens on 8080 (--port > PORT > .env PORT > http.port > CLI config port > 3000)
+@FrontMcp({ http: { port: 3100 } }) // used when neither --port nor PORT (environment or .env) is set
+```
 
 **Automatic fix:** no
 
