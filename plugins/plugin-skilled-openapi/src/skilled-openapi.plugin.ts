@@ -234,7 +234,8 @@ export default class SkilledOpenApiPlugin extends DynamicPlugin<
    * loaded bundle (hot-swaps included). Idempotent: the description is rebuilt
    * from the static base each time, never appended onto a prior catalog.
    */
-  @ListToolsHook.Did('findTools', { priority: 50 })
+  // `search_skill` may sit in another app's slice of the list: this hook reads the whole list
+  @ListToolsHook.Did('findTools', { priority: 50, appliesTo: 'all-apps' })
   async injectSkillCatalogIntoSearchTool(flowCtx: FlowCtxOf<'tools:list-tools'>): Promise<void> {
     const { tools } = flowCtx.state;
     if (!tools || tools.length === 0) return;

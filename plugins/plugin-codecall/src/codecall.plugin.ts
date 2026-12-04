@@ -331,9 +331,10 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
    * CodeCall meta-tools (codecall:search, codecall:describe, codecall:execute, codecall:invoke)
    * are ALWAYS visible regardless of mode.
    *
-   * List hooks run for every app's tools; each instance judges only the tools its direct-call gate judges.
+   * It runs on the whole list (`appliesTo: 'all-apps'`) and judges only the tools its direct-call gate judges, so a
+   * tool is listed and called on the answer of one instance.
    */
-  @ListToolsHook.Did('resolveConflicts', { priority: 1000 })
+  @ListToolsHook.Did('resolveConflicts', { priority: 1000, appliesTo: 'all-apps' })
   async adjustListTools(flowCtx: FlowCtxOf<'tools:list-tools'>) {
     const logger = this.getLogger();
     const { resolvedTools } = flowCtx.state;
