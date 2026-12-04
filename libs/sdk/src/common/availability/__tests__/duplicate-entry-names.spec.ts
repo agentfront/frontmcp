@@ -1,33 +1,13 @@
 /**
- * Two tools, or two prompts, of one app declared under the same name and both available. By default only the first
- * is listed and called, as in 1.x, and a warning names them once. Under `future.uniqueEntryNames` startup fails.
- * Versions of an entry whose `availableWhen` keeps them apart are allowed either way.
+ * Two tools, or two prompts, of one app declared under the same name and both available fail startup with
+ * `EntryValidationError` (BC2-015). Versions of an entry whose `availableWhen` keeps them apart are allowed.
  */
 import 'reflect-metadata';
 
-import {
-  App,
-  LogLevel,
-  LogTransport,
-  LogTransportInterface,
-  Prompt,
-  PromptContext,
-  Tool,
-  ToolContext,
-  type LogRecord,
-} from '../../../common';
+import { App, LogLevel, Prompt, PromptContext, Tool, ToolContext } from '../../../common';
 import { type DirectMcpServer } from '../../../direct/direct.types';
 import { EntryValidationError } from '../../../errors';
 import { FrontMcpInstance } from '../../../front-mcp/front-mcp';
-
-const warnings: string[] = [];
-
-@LogTransport({ name: 'DuplicateNameWarnings', description: 'Keeps warnings for assertions' })
-class WarningCapture extends LogTransportInterface {
-  log(record: LogRecord): void {
-    if (record.level === LogLevel.Warn) warnings.push(record.message);
-  }
-}
 
 @Tool({ name: 'echo', inputSchema: {} })
 class FirstEchoTool extends ToolContext {
@@ -89,54 +69,39 @@ class SecondSummaryPrompt extends PromptContext {
   id: 'desk',
   name: 'Desk',
   tools: [FirstEchoTool, SecondEchoTool, ExportToDiskTool, ExportToStorageTool, McpReportTool, CliReportTool],
-  prompts: [FirstSummaryPrompt, SecondSummaryPrompt],
 })
 class DeskApp {}
+
+@App({ id: 'prompts', name: 'Prompts', prompts: [FirstSummaryPrompt, SecondSummaryPrompt] })
+class PromptsApp {}
 
 @App({ id: 'versions', name: 'Versions', tools: [ExportToDiskTool, ExportToStorageTool, McpReportTool, CliReportTool] })
 class VersionsApp {}
 
-function createServer(app: typeof DeskApp, future?: { uniqueEntryNames: boolean }): Promise<DirectMcpServer> {
+function createServer(app: typeof DeskApp): Promise<DirectMcpServer> {
   return FrontMcpInstance.createDirect({
     info: { name: 'duplicate-entry-names', version: '1.0.0' },
     apps: [app],
-    ...(future ? { future } : {}),
-    logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
+    logging: { level: LogLevel.Off, enableConsole: false },
   });
 }
 
-const duplicateWarnings = () => warnings.filter((message) => message.includes('uniqueEntryNames'));
-
 describe('entries of one app declared under the same name', () => {
-  beforeEach(() => {
-    warnings.length = 0;
+  it('fail startup by default, naming the tool and its app', async () => {
+    const failure = createServer(DeskApp);
+
+    await expect(failure).rejects.toBeInstanceOf(EntryValidationError);
+    await expect(failure).rejects.toThrow('Tool "echo" is declared 2 times in app "desk"');
   });
 
-  it('list and call the first by default, with one warning for each name', async () => {
-    const server = await createServer(DeskApp);
-    try {
-      const echoes = (await server.listTools()).tools.filter((tool) => tool.name === 'echo');
-
-      expect(echoes).toHaveLength(1);
-      expect((await server.callTool('echo', {})).structuredContent).toEqual({ from: 'first' });
-      expect(duplicateWarnings()).toEqual([
-        expect.stringContaining('Tool "echo" is declared 2 times in app "desk"'),
-        expect.stringContaining('Prompt "summary" is declared 2 times in app "desk"'),
-      ]);
-    } finally {
-      await server.dispose();
-    }
-  });
-
-  it('fail startup under future.uniqueEntryNames', async () => {
-    await expect(createServer(DeskApp, { uniqueEntryNames: true })).rejects.toBeInstanceOf(EntryValidationError);
+  it('fail startup for two prompts too', async () => {
+    await expect(createServer(PromptsApp)).rejects.toThrow('Prompt "summary" is declared 2 times in app "prompts"');
   });
 
   it('are allowed when availableWhen keeps them apart by runtime or surface', async () => {
-    const server = await createServer(VersionsApp, { uniqueEntryNames: true });
+    const server = await createServer(VersionsApp);
     try {
       expect((await server.callTool('export', {})).structuredContent).toEqual({ to: 'disk' });
-      expect(duplicateWarnings()).toEqual([]);
     } finally {
       await server.dispose();
     }

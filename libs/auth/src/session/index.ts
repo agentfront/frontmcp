@@ -271,13 +271,7 @@ export {
   reservePrincipalClaims,
   resolvePrincipal,
 } from './utils';
-export type {
-  AnonymousCallerClaimsOptions,
-  AuthPrincipal,
-  PrincipalKind,
-  PrincipalResolver,
-  ReservePrincipalClaimsOptions,
-} from './utils';
+export type { AnonymousCallerClaimsOptions, AuthPrincipal, PrincipalKind, PrincipalResolver } from './utils';
 
 // Storage-backed implementations (using @frontmcp/utils/storage)
 export {

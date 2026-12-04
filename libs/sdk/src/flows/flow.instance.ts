@@ -229,8 +229,6 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
   private readonly tracesHooks: boolean;
   /** The observers whose throws have been logged, each once. */
   private readonly failedObservers = new WeakSet<HookObserver>();
-  /** Whether a run that answered with a stream before its closing stages' hooks ran has been reported. */
-  private reportedEarlyFinalize = false;
 
   constructor(scope: ScopeEntry, record: FlowRecord, deps: Set<Reference>, globalProviders: ProviderRegistry) {
     super(scope, record);
@@ -906,11 +904,11 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
       return res;
     };
 
-    // The closing stages, then the answer. Under `future.finalizeAfterStream`, an answer streamed after the run
-    // returns gets them once its stream ends instead, in the request's context, with their errors logged.
+    // The closing stages, then the answer. An answer streamed after the run returns gets them once its stream ends
+    // instead, in the request's context, with their errors logged (BC2-013).
     const finishRun = async (): Promise<FlowOutputOf<Name> | undefined> => {
       const streamed = this.streamedAnswerOf(responded);
-      if (streamed && scope.metadata.future?.finalizeAfterStream === true) {
+      if (streamed) {
         const storage = this.getContextStorage();
         const closeStages = async () => {
           await runFinalizeStage({ suppressErrors: true });
@@ -920,18 +918,9 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
           : closeStages;
         return answer({ ...streamed, stream: closeWhenStreamEnds(streamed.stream, close) } as FlowOutputOf<Name>);
       }
-      if (streamed && hasClosingHooks()) this.reportEarlyFinalizeOnce();
       await runFinalizeStage();
       return answer(responded);
     };
-
-    // Whether a hook joins the closing stages: their own steps alone don't depend on when they run.
-    const hasClosingHooks = (): boolean =>
-      stageBasesOf(((plan as any).finalize ?? []) as string[]).some((base) => {
-        const keys = stageKeysOf(base);
-        if ([keys.will, keys.did, keys.around, keys.finally].some(hasEntries)) return true;
-        return (stages[base]?.length ?? 0) > (this.stages[base]?.length ?? 0);
-      });
 
     // ---------- PRE ----------
     {
@@ -1034,17 +1023,6 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
       return undefined;
     }
     return answer as HttpOutput & { kind: 'sse'; stream: AsyncIterable<unknown> };
-  }
-
-  /** Reports once that the closing stages' hooks ran before the stream they close was drained. */
-  private reportEarlyFinalizeOnce(): void {
-    if (this.reportedEarlyFinalize) return;
-    this.reportedEarlyFinalize = true;
-    this.logger.warn(
-      `'${this.name}' answered with a stream, and the hooks of its closing stages ran before the stream ended, ` +
-        "so before the tool's work it carries. Set future: { finalizeAfterStream: true } in @FrontMcp to run them " +
-        'once the stream ends; this becomes the default in 2.0.',
-    );
   }
 
   /** Logs, once per observer, that a hook observer threw: the hook ran and settled as it would unobserved. */

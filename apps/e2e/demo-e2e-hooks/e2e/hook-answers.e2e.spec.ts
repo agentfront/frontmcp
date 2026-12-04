@@ -1,6 +1,7 @@
 /**
- * E2E: hooks that answer tool calls, custom flows, and the closing stages of a streamed 2026-07-28 request, with the
- * 1.x defaults (and their one-time warnings) and with the 2.0 behaviors the `future` flags turn on.
+ * E2E: hooks that answer tool calls (BC2-011), custom flows (BC2-012), and the closing stages of a streamed
+ * 2026-07-28 request (BC2-013), with the 2.0 defaults; and a server that still sets the 1.15 `future` flags, which
+ * starts and logs one warning naming each flag's entry.
  */
 import { expect, test } from '@frontmcp/testing';
 
@@ -50,21 +51,19 @@ async function streamedCall(baseUrl: string, name: string): Promise<{ contentTyp
   return { contentType: response.headers.get('content-type'), text: await response.text() };
 }
 
-test.describe('Hook answers E2E with the 1.x defaults', () => {
+test.describe('Hook answers E2E with the 2.0 defaults', () => {
   test.use({ server: SERVER, project: PROJECT, publicMode: true });
 
-  test('a hook reads an app provider and answers with a bare value, which arrives with an empty content', async ({
+  test("a hook reads an app provider and answers with a bare value, finalized as the tool's output", async ({
     mcp,
     server,
   }) => {
-    const first = await mcp.tools.call('get_ticket', { id: 'T-1' });
-    await mcp.tools.call('get_ticket', { id: 'T-1' });
+    const result = await mcp.tools.call('get_ticket', { id: 'T-1' });
 
-    expect(first.raw.content).toEqual([]);
-    expect(first.raw.structuredContent).toBeUndefined();
-    expect((first.raw as Record<string, unknown>)['status']).toBe('open');
-    const logs = await logsWith(server, 'finalizeHookAnswers');
-    expect(countOf(logs, 'A hook answered tool "get_ticket"')).toBe(1);
+    expect(result).toBeSuccessful();
+    expect(result.raw.structuredContent).toEqual({ id: 'T-1', status: 'open' });
+    expect(result.raw.content).toEqual([{ type: 'text', text: JSON.stringify({ id: 'T-1', status: 'open' }) }]);
+    expect(server.getLogs().join('\n')).not.toContain('finalizeHookAnswers');
   });
 
   test('a call no hook answers runs the tool', async ({ mcp }) => {
@@ -88,46 +87,11 @@ test.describe('Hook answers E2E with the 1.x defaults', () => {
     expect(result.json()).toEqual({ answer: { ticket: 'T-1', status: 'open' } });
   });
 
-  test('the closing stage of a streamed 2026-07-28 call runs before the tool, with a warning', async ({
-    mcp,
-    server,
-  }) => {
-    const streamed = await streamedCall(server.info.baseUrl, 'export_tickets');
-    const ran = (await mcp.tools.call('get_close_log', {})).json<{ ran: string[] }>().ran;
-
-    expect(streamed.contentType).toContain('text/event-stream');
-    expect(streamed.text).toContain('"exported":true');
-    expect(ran).toEqual(['http:finalize', 'tool:start', 'tool:end']);
-    expect(countOf(await logsWith(server, 'finalizeAfterStream'), 'finalizeAfterStream')).toBe(1);
-  });
-
-  test('a flow named tools:list-tools replaces the built-in one, with a warning', async ({ mcp, server }) => {
-    const result = await mcp.tools.call('replace_tools_list', {});
-
-    expect(result).toBeSuccessful();
-    expect((await mcp.tools.list()).map((tool) => tool.name)).toEqual(['fixed']);
-    expect(await logsWith(server, 'uniqueFlowNames')).toContain(
-      'Flow "tools:list-tools" registered by FixedToolsListFlow',
-    );
-  });
-});
-
-test.describe('Hook answers E2E with the 2.0 behaviors turned on', () => {
-  test.use({ server: SERVER, project: PROJECT, publicMode: true, env: { HOOK_ANSWERS_FUTURE: '1' } });
-
-  test("a hook's bare value is finalized as the tool's output", async ({ mcp, server }) => {
-    const result = await mcp.tools.call('get_ticket', { id: 'T-1' });
-
-    expect(result).toBeSuccessful();
-    expect(result.raw.structuredContent).toEqual({ id: 'T-1', status: 'open' });
-    expect(result.raw.content).toEqual([{ type: 'text', text: JSON.stringify({ id: 'T-1', status: 'open' }) }]);
-    expect(server.getLogs().join('\n')).not.toContain('finalizeHookAnswers');
-  });
-
   test('the closing stage of a streamed 2026-07-28 call runs after the tool', async ({ mcp, server }) => {
     const streamed = await streamedCall(server.info.baseUrl, 'export_tickets');
     const ran = (await mcp.tools.call('get_close_log', {})).json<{ ran: string[] }>().ran;
 
+    expect(streamed.contentType).toContain('text/event-stream');
     expect(streamed.text).toContain('"exported":true');
     expect(ran).toEqual(['tool:start', 'tool:end', 'http:finalize']);
   });
@@ -137,5 +101,25 @@ test.describe('Hook answers E2E with the 2.0 behaviors turned on', () => {
 
     expect(result).toBeError();
     expect((await mcp.tools.list()).map((tool) => tool.name)).toContain('get_ticket');
+  });
+});
+
+test.describe('Hook answers E2E with the removed 1.15 future flags still set', () => {
+  test.use({ server: SERVER, project: PROJECT, publicMode: true, env: { HOOK_ANSWERS_REMOVED_FLAGS: '1' } });
+
+  test('starts, logs one warning naming the entry of each flag, and keeps the 2.0 behaviour', async ({
+    mcp,
+    server,
+  }) => {
+    const result = await mcp.tools.call('get_ticket', { id: 'T-1' });
+    const logs = await logsWith(server, 'future.finalizeAfterStream is no longer an option');
+
+    expect(result.raw.structuredContent).toEqual({ id: 'T-1', status: 'open' });
+    expect(countOf(logs, 'future.finalizeHookAnswers is no longer an option')).toBe(1);
+    expect(countOf(logs, 'future.uniqueFlowNames is no longer an option')).toBe(1);
+    expect(logs).toContain('BREAKING_CHANGES.v2.md#bc2-011-a-hooks-answer-to-a-tool-call-is-the-tools-output');
+    expect(logs).toContain('BREAKING_CHANGES.v2.md#bc2-012-a-flow-name-another-class-registered-is-refused');
+    expect(logs).toContain('BREAKING_CHANGES.v2.md#bc2-013-a-streamed-2026-07-28-request-closes-once-its-stream-ends');
+    expect(await mcp.tools.call('replace_tools_list', {})).toBeError();
   });
 });

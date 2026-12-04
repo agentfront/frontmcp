@@ -8,10 +8,10 @@ and what to change before 2.0. An entry with **Automatic fix: yes** is one `fron
 you.
 
 1.x gets no new options or notices for 2.0: 1.15.x takes no more fixes for now, so an entry without a 1.15 notice or
-option is changed in 2.0 alone. The 1.15 `future` flags (`builtInHost`, `reservedClaims`, `finalizeHookAnswers`,
-`uniqueFlowNames`, `finalizeAfterStream`, `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage`) become
-the 2.0 behaviour, and the 2.0 config no longer accepts them: an unknown key under `future` logs one warning naming
-its entry.
+option is changed in 2.0 alone. The 1.15 `future` flags `reservedClaims`, `finalizeHookAnswers`, `uniqueFlowNames`,
+`finalizeAfterStream`, `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage` become the 2.0
+behaviour, and the 2.0 config no longer accepts them: an unknown key under `future` logs one warning naming its
+entry. `builtInHost` stays a `future` flag until #1582 moves the Express host into `@frontmcp/host-express` (BC2-001).
 
 Entries are numbered `BC2-001` onward, apart from the 1.x catalog's `BC-001` to `BC-091` in
 `BREAKING_CHANGES.v1.md`, so an id names one entry in both catalogs. Ids are never reused or renumbered: 1.x notices
@@ -158,7 +158,7 @@ routes: [
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-FrontMCP reads `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` (with `sub`) to tell a person from a machine. In local mode the `claims` an `auth.authenticate()` verifier returns go into the token FrontMCP issues, so a verifier that copies claims from elsewhere can make a person's token read as a machine's. In 1.15 these claims still reach the token, and the first time a verifier returns one, a one-time notice names them (#1607). In 2.0 FrontMCP drops them from the verifier's `claims` before the token is issued, on sign-in and on refresh, so the principal comes only from claims FrontMCP sets, as `future: { reservedClaims: true }` does in 1.15. FrontMCP's own `client_credentials` tokens (`auth.clientCredentials`) keep `gty: 'client_credentials'` and their `client:<id>` subject. The set is exported from `@frontmcp/auth` as `PRINCIPAL_KIND_CLAIMS`. To prepare: give such a claim a name of your own (`upstream_client_id`) and read it under that name, then set the flag.
+FrontMCP reads `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` (with `sub`) to tell a person from a machine. In local mode the `claims` an `auth.authenticate()` verifier returns go into the token FrontMCP issues, so a verifier that copies claims from elsewhere can make a person's token read as a machine's. In 1.15 these claims still reach the token, and the first time a verifier returns one, a one-time notice names them (#1607). In 2.0 FrontMCP drops them from the verifier's `claims` before the token is issued, on sign-in and on refresh, so the principal comes only from claims FrontMCP sets, as `future: { reservedClaims: true }` does in 1.15. FrontMCP's own `client_credentials` tokens (`auth.clientCredentials`) keep `gty: 'client_credentials'` and their `client:<id>` subject. The set is exported from `@frontmcp/auth` as `PRINCIPAL_KIND_CLAIMS`. To prepare: give such a claim a name of your own (`upstream_client_id`) and read it under that name, then set the flag. 2.0 no longer accepts `future.reservedClaims`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile. `reservePrincipalClaims()` from `@frontmcp/auth` takes the claims alone and always drops them, and its `ReservePrincipalClaimsOptions` type is removed.
 
 **Before:**
 
@@ -260,7 +260,7 @@ In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's cred
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x a hook's `ctx.respond(value)` on `tools:call-tool` sends `value` as a whole `CallToolResult`, so a hook that answers for the tool with its output value (as a cache that stored `toolContext.output` would) reaches the client with an empty `content` and no `structuredContent`, unchecked against the tool's `outputSchema`; `ctx.state.toolContext.respond(value)` finalizes the same value as the tool's output. In 1.15 the first such answer for a tool logs a one-time warning that names the tool and the option. In 2.0 a hook that answers before the call has an output (the tool did not run, or did not return) passes the tool's output: `finalize` checks it against `outputSchema` and builds `content` and `structuredContent` from it, as `future: { finalizeHookAnswers: true }` does in 1.15. A result with a `content` array is sent as it is either way, and answers after `finalize` (an `Around('finalize')` hook that redacts the result, `Will('fitAnswer')`) stay whole results. To prepare: answer with the tool's output, or with a complete result that has `content`, then set the flag.
+In 1.x a hook's `ctx.respond(value)` on `tools:call-tool` sends `value` as a whole `CallToolResult`, so a hook that answers for the tool with its output value (as a cache that stored `toolContext.output` would) reaches the client with an empty `content` and no `structuredContent`, unchecked against the tool's `outputSchema`; `ctx.state.toolContext.respond(value)` finalizes the same value as the tool's output. In 1.15 the first such answer for a tool logs a one-time warning that names the tool and the option. In 2.0 a hook that answers before the call has an output (the tool did not run, or did not return) passes the tool's output: `finalize` checks it against `outputSchema` and builds `content` and `structuredContent` from it, as `future: { finalizeHookAnswers: true }` does in 1.15. A result with a `content` array is sent as it is either way, and answers after `finalize` (an `Around('finalize')` hook that redacts the result, `Will('fitAnswer')`) stay whole results. To prepare: answer with the tool's output, or with a complete result that has `content`, then set the flag. 2.0 no longer accepts `future.finalizeHookAnswers`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile.
 
 **Before:**
 
@@ -282,7 +282,7 @@ In 1.x a hook's `ctx.respond(value)` on `tools:call-tool` sends `value` as a who
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x `scope.registryFlows()` with a class whose name another class already registered, a built-in flow such as `tools:list-tools` included, replaces that flow. In 1.15 the replacement logs a one-time warning that names the flow and the option. In 2.0 it is refused with `FlowNameConflictError` and the registered flow stays, as `future: { uniqueFlowNames: true }` does in 1.15. Registering the same class again stays allowed. To prepare: give your flow a name of its own, or change a built-in flow with hooks on its stages, then set the flag.
+In 1.x `scope.registryFlows()` with a class whose name another class already registered, a built-in flow such as `tools:list-tools` included, replaces that flow. In 1.15 the replacement logs a one-time warning that names the flow and the option. In 2.0 it is refused with `FlowNameConflictError` and the registered flow stays, as `future: { uniqueFlowNames: true }` does in 1.15. Registering the same class again stays allowed. To prepare: give your flow a name of its own, or change a built-in flow with hooks on its stages, then set the flag. 2.0 no longer accepts `future.uniqueFlowNames`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile.
 
 **Before:**
 
@@ -304,7 +304,7 @@ await scope.registryFlows(MyToolList); // give it a name of its own, or hook the
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-Under MCP 2026-07-28 a request answered with an SSE stream (a tool call that reports progress or logs, `subscriptions/listen`) does its work while the host drains the stream, after `http:request` has returned. In 1.x the closing stages of `http:request` (`audit`, `metrics`, `releaseSemaphore`, `releaseQuota`, `finalize`) and their hooks run before the stream starts, so before the tool runs. In 1.15 the first such request with a hook on those stages logs a one-time warning that names the option. In 2.0 they run once the stream ends (drained, failed, or closed by the client), in the request's context, with their errors logged since the response is already sent, as `future: { finalizeAfterStream: true }` does in 1.15. A response that is not streamed is unchanged. To prepare: check that a hook on those stages does not rely on running before the tool, then set the flag.
+Under MCP 2026-07-28 a request answered with an SSE stream (a tool call that reports progress or logs, `subscriptions/listen`) does its work while the host drains the stream, after `http:request` has returned. In 1.x the closing stages of `http:request` (`audit`, `metrics`, `releaseSemaphore`, `releaseQuota`, `finalize`) and their hooks run before the stream starts, so before the tool runs. In 1.15 the first such request with a hook on those stages logs a one-time warning that names the option. In 2.0 they run once the stream ends (drained, failed, or closed by the client), in the request's context, with their errors logged since the response is already sent, as `future: { finalizeAfterStream: true }` does in 1.15. A response that is not streamed is unchanged. To prepare: check that a hook on those stages does not rely on running before the tool, then set the flag. 2.0 no longer accepts `future.finalizeAfterStream`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile.
 
 **Before:**
 
@@ -326,7 +326,7 @@ Under MCP 2026-07-28 a request answered with an SSE stream (a tool call that rep
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x `availableWhen` values are not checked: a value FrontMCP never reports for its axis (`runtime: ['nodejs']`, `os: ['macos']`) never matches, so the entry is unavailable everywhere. In 1.15 such an entry logs a one-time startup warning that names it, its values and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { strictAvailableWhen: true }` does in 1.15. The axes checked are `os`, `platform`, `runtime`, `deployment`, `provider` and `target`; `env` takes any `NODE_ENV`. To prepare: use the values the environment reference lists, then set the flag.
+In 1.x `availableWhen` values are not checked: a value FrontMCP never reports for its axis (`runtime: ['nodejs']`, `os: ['macos']`) never matches, so the entry is unavailable everywhere. In 1.15 such an entry logs a one-time startup warning that names it, its values and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { strictAvailableWhen: true }` does in 1.15. The axes checked are `os`, `platform`, `runtime`, `deployment`, `provider` and `target`; `env` takes any `NODE_ENV`. To prepare: use the values the environment reference lists, then set the flag. 2.0 no longer accepts `future.strictAvailableWhen`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile.
 
 **Before:**
 
@@ -348,7 +348,7 @@ In 1.x `availableWhen` values are not checked: a value FrontMCP never reports fo
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x two tools, or two prompts, of one app (or of the server) declared under the same name and both available raise no error: only the first is listed and called. In 1.15 such a pair logs a one-time startup warning that names the entry and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { uniqueEntryNames: true }` does in 1.15. Versions of an entry whose `availableWhen` keeps them apart (a runtime each, or surfaces that do not overlap) stay allowed. To prepare: rename one of them, or make their `availableWhen` exclusive, then set the flag.
+In 1.x two tools, or two prompts, of one app (or of the server) declared under the same name and both available raise no error: only the first is listed and called. In 1.15 such a pair logs a one-time startup warning that names the entry and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { uniqueEntryNames: true }` does in 1.15. Versions of an entry whose `availableWhen` keeps them apart (a runtime each, or surfaces that do not overlap) stay allowed. To prepare: rename one of them, or make their `availableWhen` exclusive, then set the flag. 2.0 no longer accepts `future.uniqueEntryNames`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile.
 
 **Before:**
 
@@ -370,7 +370,7 @@ In 1.x two tools, or two prompts, of one app (or of the server) declared under t
 
 **Package:** `@frontmcp/guard` | **Category:** change | **Severity:** low
 
-`throttle.storage` takes a `StorageConfig` (`type`, `memory`, `redis`, `vercelKv`, `cloudflareKv`, `upstash`, `sqlite`, `prefix`, `fallback`), but its schema accepts any object, so the top-level `redis` shape (`{ provider: 'redis', host }`) is taken without a word and the storage is built from none of its keys: auto-detected, which without `REDIS_URL` is per-instance memory. In 1.15 such a config still starts the server, and the first guard built on it logs a one-time notice naming the keys. In 2.0 it stops startup with a `GuardError` (`GUARD_STORAGE_UNKNOWN_KEYS`), as `future: { strictThrottleStorage: true }` does in 1.15. To prepare: write the storage as `{ type: 'redis', redis: { config: { host } } }` (or `redis: { url }`), then set the flag.
+`throttle.storage` takes a `StorageConfig` (`type`, `memory`, `redis`, `vercelKv`, `cloudflareKv`, `upstash`, `sqlite`, `prefix`, `fallback`), but its schema accepts any object, so the top-level `redis` shape (`{ provider: 'redis', host }`) is taken without a word and the storage is built from none of its keys: auto-detected, which without `REDIS_URL` is per-instance memory. In 1.15 such a config still starts the server, and the first guard built on it logs a one-time notice naming the keys. In 2.0 it stops startup with a `GuardError` (`GUARD_STORAGE_UNKNOWN_KEYS`), as `future: { strictThrottleStorage: true }` does in 1.15. To prepare: write the storage as `{ type: 'redis', redis: { config: { host } } }` (or `redis: { url }`), then set the flag. 2.0 no longer accepts `future.strictThrottleStorage`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile. The guard's `createGuardManager()` always refuses such a config, and its `rejectUnknownStorageKeys` argument is removed.
 
 **Before:**
 

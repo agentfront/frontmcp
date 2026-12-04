@@ -816,7 +816,7 @@ to its entry in [`BREAKING_CHANGES.v2.md`](https://github.com/agentfront/frontmc
 | `A query string is parsed by Express 4 (qs).`                                                                                                                 | 2.0 parses query strings as flat fields (BC2-004)                                                              | Read nested keys yourself, or move to Express 5                                                                                                                                        |
 | `A JSON body in a charset other than UTF-8 is decoded by Express.`                                                                                            | 2.0 answers it `415` (BC2-004)                                                                                 | Have the client send UTF-8 JSON                                                                                                                                                        |
 | `getHandler() and FrontMcpInstance.createHandler() return the Express app.`                                                                                   | 2.0 returns a Node request listener (BC2-003)                                                                  | Use `FrontMcpInstance.createRequestListener(config)` or `getRequestListener()`. The `frontmcp build` entries for Vercel and Lambda call `createHandler()`, so those builds give it too |
-| `auth.authenticate returned the claim "client_id". ...`                                                                                                       | 2.0 drops the claims that tell a person from a machine from verifier claims (BC2-007)                          | Rename the claim (`upstream_client_id`), then set `future: { reservedClaims: true }`; see `configure-auth`                                                                             |
+| `auth.authenticate returned the claim "client_id". ...`                                                                                                       | 2.0 drops the claims that tell a person from a machine from verifier claims (BC2-007)                          | Rename the claim (`upstream_client_id`); 2.0 drops it by default, see `configure-auth`                                                                                                 |
 
 Under `future: { builtInHost: true }` with `@frontmcp/host-express` installed, the server logs
 `Serving HTTP on the Express host of @frontmcp/host-express, which is installed.` instead; nothing to do.
@@ -825,7 +825,7 @@ Under `future: { builtInHost: true }` with `@frontmcp/host-express` installed, t
 
 ```typescript
 @FrontMcp({
-  future: { builtInHost: true, reservedClaims: true }, // the 2.0 host and token claims, now
+  future: { builtInHost: true }, // the 2.0 host, now (the 2.0 token claims are the default, BC2-007)
   http: { landingPage: true }, // the 2.0 default
 })
 
@@ -846,8 +846,8 @@ uses it instead.
 lists what 2.0 makes the default (#1582): the built-in host for every Node server, with Express only through
 `@frontmcp/host-express`; `express`, `cors`, `raw-body` and `content-type` no longer peers of `@frontmcp/sdk`;
 `getHandler()` returning a request listener; flat form fields and UTF-8 JSON; `fetch` routes as the default style;
-the landing page on; and `future.reservedClaims` on. Clear the notices above, run your tests with both `future`
-flags set, and add the packages your server uses (`cors` for `http.cors`, Express for the Express host) to your own
+the landing page on; and the 2.0 token claims (BC2-007). Clear the notices above, run your tests with
+`future.builtInHost` set, and add the packages your server uses (`cors` for `http.cors`, Express for the Express host) to your own
 dependencies.
 
 ## Verification

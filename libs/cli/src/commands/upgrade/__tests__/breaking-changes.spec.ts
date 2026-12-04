@@ -72,10 +72,9 @@ describe('breaking-changes catalog', () => {
     const anchors = new Set(entriesInTwo.map(entryAnchor));
     const noticeFiles = [
       'libs/sdk/src/server/adapters/host-notices.ts',
-      'libs/auth/src/session/utils/reserved-claims.ts',
+      'libs/sdk/src/scope/future-flags.check.ts',
       'libs/sdk/src/skill/sep-2640/sep-2640.deprecations.ts',
       'libs/sdk/src/auth/vault/auth-providers.providers.ts',
-      'libs/guard/src/manager/guard.factory.ts',
       'libs/sdk/src/common/metadata/ui-serving-mode.ts',
     ];
     const linked = noticeFiles.flatMap((file) =>

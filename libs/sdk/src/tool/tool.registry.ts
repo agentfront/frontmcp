@@ -172,15 +172,11 @@ export default class ToolRegistry extends RegistryAbstract<
 
     // Log availability filtering results at boot time.
     // This is a REGISTRY-LEVEL concern — not HTTP/flow-level auth or rule-based filtering.
-    logAvailabilityFiltering('ToolRegistry', this.listAllInstances(), scope.logger, {
-      strictValues: scope.metadata?.future?.strictAvailableWhen,
-    });
-    // Two of the registry's own entries under one name: only the first is listed and called
+    logAvailabilityFiltering('ToolRegistry', this.listAllInstances(), scope.logger);
+    // Two of the registry's own entries under one name, both available, fail startup (BC2-015)
     reportDuplicateEntryNames(
       'Tool',
       this.localRows.map((row) => row.instance),
-      scope.logger,
-      scope.metadata.future?.uniqueEntryNames === true,
     );
 
     // The scope's registry sees every app's plugin tools: one name, one source (BC2-042)

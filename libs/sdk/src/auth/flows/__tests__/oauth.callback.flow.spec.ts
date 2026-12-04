@@ -427,7 +427,6 @@ describe('OAuth Callback Flow — the session credential vault at sign-in', () =
       createAuthorizationCode: jest.fn(async () => 'minted-code'),
       // The access token's claims and issuer, as LocalPrimaryAuth builds them
       accessTokenClaims: LocalPrimaryAuth.prototype.accessTokenClaims,
-      reservedClaims: false,
       issuerFor: () => ISSUER,
     });
     const run = async () => {

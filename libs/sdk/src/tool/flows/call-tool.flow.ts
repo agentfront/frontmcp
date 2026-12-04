@@ -283,14 +283,6 @@ const reportedInvalidStructuredContent = new WeakSet<CallToolEntry>();
 /** The undeclared argument key paths already reported per tool, so `input.undeclaredKeys: 'warn'` logs each once. */
 const reportedUndeclaredArguments = new WeakMap<CallToolEntry, Set<string>>();
 
-/** Tools a hook answered with a bare value while `future.finalizeHookAnswers` is off, so it is logged once. */
-const reportedUnfinalizedHookAnswers = new WeakSet<CallToolEntry>();
-
-/** A value `respond()` sends as a whole result: an object with a `content` array. */
-function isCallToolResultLike(value: unknown): boolean {
-  return typeof value === 'object' && value !== null && Array.isArray((value as { content?: unknown }).content);
-}
-
 /** Tools whose answer the budget left whole because a cut broke the outputSchema, so it is logged once. */
 const reportedUnfittedTools = new WeakSet<CallToolEntry>();
 
@@ -1953,12 +1945,13 @@ export default class CallToolFlow extends FlowBase<typeof name> {
    * Answer the call. Each answer, a stage's or a hook's (an `Around('finalize')` that redacts it),
    * becomes `state.output`, which the stages after `finalize` fit, shape and count.
    *
-   * Under `future.finalizeHookAnswers`, a hook that answers before the call has an output (the tool did
-   * not run, or did not return) answers with the tool's output instead, as `ctx.state.toolContext.respond()`
-   * does: `finalize` checks it against `outputSchema` and builds `content` and `structuredContent` from it.
+   * A hook that answers before the call has an output (the tool did not run, or did not return) answers with the
+   * tool's output instead, as `ctx.state.toolContext.respond()` does: `finalize` checks it against `outputSchema`
+   * and builds `content` and `structuredContent` from it, and sends a result with a `content` array as it is
+   * (BC2-011).
    */
   override respond(output: z.infer<typeof outputSchema>): never {
-    if (this.answersAsToolOutput(output)) {
+    if (this.answersAsToolOutput()) {
       this.state.set('rawOutput', output);
       throw FlowControl.respond(output);
     }
@@ -1973,20 +1966,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   }
 
   /** Whether a hook's `respond(value)` is the tool's output, to finalize as a returned value is. */
-  private answersAsToolOutput(output: unknown): boolean {
+  private answersAsToolOutput(): boolean {
     const { tool, rawOutput, output: answered } = this.state;
     // Only before the call has an output: later answers (an Around('finalize') that redacts one) are whole results
-    if (!tool || rawOutput !== undefined || answered !== undefined) return false;
-    if (this.scope.metadata.future?.finalizeHookAnswers === true) return true;
-    if (!isCallToolResultLike(output) && !reportedUnfinalizedHookAnswers.has(tool)) {
-      reportedUnfinalizedHookAnswers.add(tool);
-      this.logger.warn(
-        `A hook answered tool "${tool.metadata.name}" with ctx.respond() and a value with no content array, ` +
-          'so the client got it with an empty content and without structuredContent. Set future: { finalizeHookAnswers: true } ' +
-          "in @FrontMcp to finalize it as the tool's output, as ctx.state.toolContext.respond() does; this becomes the default in 2.0.",
-      );
-    }
-    return false;
+    return !!tool && rawOutput === undefined && answered === undefined;
   }
 
   /** Whether this is the task runner's own run of a task-augmented call, which was checked when it created the task. */
