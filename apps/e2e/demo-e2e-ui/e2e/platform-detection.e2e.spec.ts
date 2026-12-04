@@ -33,7 +33,9 @@ test.describe('Platform Detection E2E', () => {
       });
 
       expect(result).toBeSuccessful();
-      expect(result.hasToolUI()).toBe(false);
+      // The widget comes from its ui:// resource (hasToolUI reads it from tools/list); no page in the result
+      expect(result.hasToolUI()).toBe(true);
+      expect(result).toNotHaveMetaKey('ui/html');
       expect(result.raw.structuredContent).toBeDefined();
 
       await client.disconnect();
@@ -51,7 +53,9 @@ test.describe('Platform Detection E2E', () => {
       });
 
       expect(result).toBeSuccessful();
-      expect(result.hasToolUI()).toBe(false);
+      // The widget comes from its ui:// resource (hasToolUI reads it from tools/list); no page in the result
+      expect(result.hasToolUI()).toBe(true);
+      expect(result).toNotHaveMetaKey('ui/html');
       expect(result.raw.structuredContent).toBeDefined();
 
       await client.disconnect();
@@ -71,7 +75,7 @@ test.describe('Platform Detection E2E', () => {
 
       results.forEach((result) => {
         expect(result).toBeSuccessful();
-        expect(result.hasToolUI()).toBe(false);
+        expect(result).toNotHaveMetaKey('ui/html');
       });
 
       await client.disconnect();
@@ -291,8 +295,8 @@ test.describe('Platform Detection E2E', () => {
       });
 
       expect(result).toBeSuccessful();
-      // Gemini doesn't support widgets, UI should be skipped
-      expect(result.hasToolUI()).toBe(false);
+      // Gemini doesn't support widgets, UI should be skipped: no page in the result
+      expect(result).toNotHaveMetaKey('ui/html');
 
       await client.disconnect();
     });
@@ -526,8 +530,8 @@ test.describe('Platform Detection E2E', () => {
       expect(result2).toBeSuccessful();
 
       // Each gets its own platform's answer: no page for ChatGPT under 'auto', the page for Claude
-      expect(result1.hasToolUI()).toBe(false);
-      expect(result2.hasToolUI()).toBe(true);
+      expect(result1).toNotHaveMetaKey('ui/html');
+      expect(result2).toHaveMetaKey('ui/html');
 
       await client1.disconnect();
       await client2.disconnect();

@@ -38,7 +38,8 @@ test.describe('URL-served widgets E2E', () => {
         const result = await client.tools.call('direct-url-forecast', { city: 'Lisbon' });
 
         expect(result).toBeSuccessful();
-        expect(result.hasToolUI()).toBe(false);
+        expect(result.hasToolUI()).toBe(true);
+        expect(result).toNotHaveMetaKey('ui/html');
         expect(result.raw.structuredContent).toEqual({ city: 'Lisbon', high: 24 });
       } finally {
         await client.disconnect();
