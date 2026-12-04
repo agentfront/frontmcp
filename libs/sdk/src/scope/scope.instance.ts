@@ -17,6 +17,7 @@ import type ChannelRegistry from '../channel/channel.registry';
 import { normalizeChannel } from '../channel/channel.utils';
 import { type ChannelEventBus } from '../channel/sources/app-event.source';
 import {
+  EventPublisher,
   FrontMcpLogger,
   FrontMcpServer,
   ProviderScope,
@@ -43,6 +44,7 @@ import { type EventType } from '../common/interfaces/event.interface';
 import { type JobType } from '../common/interfaces/job.interface';
 import { type WorkflowType } from '../common/interfaces/workflow.interface';
 import { type ChannelsConfigOptions } from '../common/metadata/channel.metadata';
+import { EVENT_PUBLISHER } from '../common/tokens/event.tokens';
 import { resolveDefaultSqlitePath, type SqliteOptionsInput } from '../common/types/options/sqlite';
 import { createHeaderForwarder } from '../common/utils/forward-headers.utils';
 import { resolveEntryPath } from '../common/utils/path.utils';
@@ -79,6 +81,7 @@ import PluginRegistry, { type PluginScopeInfo } from '../plugin/plugin.registry'
 import PromptRegistry from '../prompt/prompt.registry';
 import { serverProvidersOn } from '../provider/borrow-providers';
 import ProviderRegistry from '../provider/provider.registry';
+import { splitServerProviders } from '../provider/server-providers';
 import { MaterializedResources } from '../resource/materialized/materialized-resources';
 import ResourceRegistry from '../resource/resource.registry';
 import type { HttpRouteRegistrar, RegisteredHttpRoute } from '../server/custom-routes.helper';
@@ -284,13 +287,20 @@ export class Scope extends ScopeEntry {
   /** Health service for liveness and readiness probes (optional) */
   private _healthService?: HealthService;
 
+  /** The server's providers shared by every scope, built before them; undefined when this scope builds them all. */
+  private readonly sharedServerProviders?: ProviderRegistry;
+
   /** CLI mode flag — skips non-essential initialization for faster startup */
   private readonly cliMode: boolean;
 
   /** Served in process only (`createDirect()`, `connect()`): no HTTP transport, routes, health checks or OAuth flows */
   private readonly directOnly: boolean;
 
-  constructor(rec: ScopeRecord, globalProviders: ProviderRegistry) {
+  /**
+   * @param serverProviders - The server's shared providers (`@FrontMcp({ providers })`), built once before any scope;
+   *   this scope's providers are built below them. Without it, every server provider is built in this scope.
+   */
+  constructor(rec: ScopeRecord, globalProviders: ProviderRegistry, serverProviders?: ProviderRegistry) {
     super(rec, rec.provide);
     this.id = rec.metadata.id;
     this.logger = globalProviders.get(FrontMcpLogger).child('FrontMcp.MultiAppScope');
@@ -321,12 +331,18 @@ export class Scope extends ScopeEntry {
     // FrontMcpContextStorage, FrontMcpContextProvider) write last and cannot
     // be accidentally shadowed by a user provider that happens to declare the
     // same token.
-    // On a container, the server-level providers it built are used as they are, and its others are added
-    const userProviders = serverProvidersOn(rec.metadata.providers ?? [], globalProviders.container);
-    this.scopeProviders = new ProviderRegistry([...userProviders, ...this.defaultScopeProviders], globalProviders, {
-      distributedMode,
-      providerCaching,
-    });
+    // On a container, the server-level providers it built are used as they are, and its others are added.
+    // The server builds its shared providers once, before any scope (`serverProviders`), and each scope builds
+    // below them only those that stay per endpoint: `perEndpoint: true`, and those built per request.
+    const declared = serverProvidersOn(rec.metadata.providers ?? [], globalProviders.container);
+    const split = splitServerProviders(declared, Scope.frameworkTokens);
+    const userProviders = serverProviders ? [...split.perEndpoint, ...split.framework] : declared;
+    this.sharedServerProviders = serverProviders;
+    this.scopeProviders = new ProviderRegistry(
+      [...userProviders, ...this.defaultScopeProviders],
+      serverProviders ?? globalProviders,
+      { distributedMode, providerCaching },
+    );
     this.ready = this.initialize();
   }
 
@@ -745,7 +761,11 @@ export class Scope extends ScopeEntry {
     }
     // Hooks on `@FrontMcp({ providers })`, and on a container's other server-level ones, run for every app's entries
     const serverProviders = serverProvidersOn(this.metadata.providers ?? [], this.globalProviders.container);
-    const serverHooks = serverProviderHooks(this.scopeProviders, serverProviders, scopeRef);
+    const serverHooks = [
+      // The shared ones' hooks run on the one instance every scope uses
+      ...(this.sharedServerProviders ? serverProviderHooks(this.sharedServerProviders, serverProviders, scopeRef) : []),
+      ...serverProviderHooks(this.scopeProviders, serverProviders, scopeRef),
+    ];
     if (serverHooks.length > 0) await this.scopeHooks.registerHooks(false, ...serverHooks);
     this.logger.verbose('HookRegistry initialized');
     this.logger.verbose('FlowRegistry initialized');
@@ -1556,6 +1576,27 @@ export class Scope extends ScopeEntry {
     if (this._scopeChannels) add(this._scopeChannels.size, 'channel');
     if (this._scopeEvents) add(this._scopeEvents.getEvents().length, 'event');
     return entries.length > 0 ? entries.join(', ') : 'empty';
+  }
+
+  /**
+   * The tokens each scope provides for itself (see `defaultScopeProviders`), which a server provider shared by every
+   * scope can't inject. `FrontMcpLogger` is left out: the server has its own.
+   */
+  static get ownTokens(): Token[] {
+    return [
+      ScopeEntry,
+      Scope,
+      FrontMcpContextStorage,
+      OffloadService,
+      CREDENTIAL_CHANGES,
+      EventPublisher,
+      EVENT_PUBLISHER,
+    ];
+  }
+
+  /** Every token a scope provides itself, which a server provider of the same token can't replace (#403). */
+  static get frameworkTokens(): Token[] {
+    return [...Scope.ownTokens, FrontMcpLogger];
   }
 
   private get defaultScopeProviders() {

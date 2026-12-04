@@ -241,6 +241,8 @@ export {
   ProviderNotAvailableError,
   PluginDependencyError,
   InvalidDependencyScopeError,
+  ServerProviderScopeTokenError,
+  PerEndpointProviderError,
 } from './provider.errors';
 
 // Export decorator errors

@@ -8,4 +8,5 @@ export const FrontMcpProviderTokens: RawMetadataShape<ProviderMetadata> = {
   name: tokenFactory.meta('name'),
   description: tokenFactory.meta('description'),
   scope: tokenFactory.meta('scope'),
+  perEndpoint: tokenFactory.meta('perEndpoint'),
 } as const;

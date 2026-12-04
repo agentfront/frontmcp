@@ -100,7 +100,7 @@ export function joinInstance(
     if (remaining > 0) return;
     if (instanceCache.get(cacheKey) === instancePromise) instanceCache.delete(cacheKey);
     const instance = await instancePromise;
-    await Promise.all((instance.getScopes() as Scope[]).map((scope) => scope.dispose()));
+    await instance.disposeScopes();
   };
   return { instancePromise, release };
 }
