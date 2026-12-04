@@ -58,6 +58,7 @@ const fixtureFiles = [
   'persistent-questions-must-compile.ts',
   'lazy-apps-must-compile.ts',
   'subpath-exports-must-compile.ts',
+  'config-input-must-compile.ts',
   'direct-server-must-fail.ts',
   'principal-must-compile.ts',
 ].map((fileName) => path.join(fixtureDir, fileName));
@@ -124,6 +125,10 @@ describe('@frontmcp/sdk declarations in a strict consumer project', () => {
 
   it('types @Tool and @Agent so every invalid @Tool declaration is rejected', () => {
     expect(describeEach(inFixtureFile('tool-must-fail.ts'))).toEqual([]);
+  });
+
+  it('types a partial pagination config, info.description and DynamicPlugin without type arguments', () => {
+    expect(describeEach(inFixtureFile('config-input-must-compile.ts'))).toEqual([]);
   });
 
   it('types the provider lifecycle hooks, the lifecycle option and createContainer()', () => {
@@ -287,7 +292,9 @@ describe('@frontmcp/sdk declarations in a strict consumer project', () => {
     const failures = compileFixture(mustFail).diagnostics.filter((diagnostic) => diagnostic.fileName === mustFail);
 
     expect(failures.map(({ summary }) => summary)).toEqual([
-      expect.stringMatching(/^TS2741: Property 'scope' is missing in type .* but required in type 'DirectMcpServer'\.$/),
+      expect.stringMatching(
+        /^TS2741: Property 'scope' is missing in type .* but required in type 'DirectMcpServer'\.$/,
+      ),
     ]);
   });
 

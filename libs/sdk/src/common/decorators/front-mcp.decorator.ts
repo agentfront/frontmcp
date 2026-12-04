@@ -11,7 +11,7 @@ import {
   setServerlessHandlerPromise,
 } from '../../front-mcp/serverless-handler';
 import { isOffloadWorker } from '../../offload/offload-worker.globals';
-import { frontMcpMetadataSchema, type FrontMcpMetadata } from '../metadata';
+import { frontMcpMetadataSchema, type FrontMcpMetadata, type FrontMcpMetadataInput } from '../metadata';
 import { withoutStores, withStoresOf } from '../metadata/front-mcp-stores';
 import { FrontMcpTokens } from '../tokens';
 import { captureCallerDir } from '../utils/caller-dir.utils';
@@ -55,7 +55,7 @@ function loadFrontMcpInstance() {
 /**
  * Decorator that marks a class as a FrontMcp Server and provides metadata
  */
-export function FrontMcp(providedMetadata: FrontMcpMetadata): ClassDecorator {
+export function FrontMcp(providedMetadata: FrontMcpMetadataInput): ClassDecorator {
   // Capture the defining module's directory at decorator-evaluation time (while
   // the user's source file is on the stack), so `auth.ui[slot]` relative paths
   // anchor to THIS config file rather than process.cwd() (#469 / issue #444).
@@ -67,7 +67,7 @@ export function FrontMcp(providedMetadata: FrontMcpMetadata): ClassDecorator {
     const withSourceDir =
       sourceDir && !(providedMetadata as { __sourceDir?: string }).__sourceDir
         ? ({ ...providedMetadata, __sourceDir: sourceDir } as FrontMcpMetadata)
-        : providedMetadata;
+        : (providedMetadata as FrontMcpMetadata);
     // A build opens no store, so their settings are validated when the server starts (#1041)
     const isBuildExtract = getEnvFlag('FRONTMCP_BUILD_EXTRACT');
     const { error, data: parsed } = frontMcpMetadataSchema.safeParse(

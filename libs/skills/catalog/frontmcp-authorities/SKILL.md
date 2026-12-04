@@ -312,7 +312,8 @@ and leaves its fields `undefined`. Pipes extend `this.auth` only -- authority po
 **every** surface a skill is served from:
 
 - **Deny on load/read** — loading a gated skill the caller can't access throws
-  `AuthorityDeniedError` (MCP code `-32003`), the same as a denied `tools/call`.
+  `AuthorityDeniedError` (MCP code `-32003`). A denied `tools/call` answers an `isError: true`
+  result with `_meta.code: 'AUTHORITY_DENIED'` instead.
   Covers `skills/load` (MCP) and `skill://<path>/SKILL.md` and `skill://<path>/<file>`
   reads (SEP-2640). Over HTTP, `GET /skills/{id}` answers 404 for such a skill, as
   for an unknown one.

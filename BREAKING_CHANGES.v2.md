@@ -353,3 +353,25 @@ In 1.x two tools, or two prompts, of one app (or of the server) declared under t
 ```
 
 **Automatic fix:** no
+
+## BC2-016: A throttle.storage with keys it does not read stops startup
+
+**Package:** `@frontmcp/guard` | **Category:** change | **Severity:** low
+
+`throttle.storage` takes a `StorageConfig` (`type`, `memory`, `redis`, `vercelKv`, `cloudflareKv`, `upstash`, `sqlite`, `prefix`, `fallback`), but its schema accepts any object, so the top-level `redis` shape (`{ provider: 'redis', host }`) is taken without a word and the storage is built from none of its keys: auto-detected, which without `REDIS_URL` is per-instance memory. In 1.15 such a config still starts the server, and the first guard built on it logs a one-time notice naming the keys. In 2.0 it stops startup with a `GuardError` (`GUARD_STORAGE_UNKNOWN_KEYS`), as `future: { strictThrottleStorage: true }` does in 1.15. To prepare: write the storage as `{ type: 'redis', redis: { config: { host } } }` (or `redis: { url }`), then set the flag.
+
+**Before:**
+
+```typescript
+// 1.x: rate limits run on per-instance memory, and a one-time notice names provider and host
+throttle: { enabled: true, storage: { provider: 'redis', host: 'redis.internal' } }
+```
+
+**After:**
+
+```typescript
+// 2.0, or future: { strictThrottleStorage: true } in 1.15: the StorageConfig shape
+throttle: { enabled: true, storage: { type: 'redis', redis: { config: { host: 'redis.internal' } } } }
+```
+
+**Automatic fix:** no

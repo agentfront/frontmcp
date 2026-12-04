@@ -163,5 +163,16 @@
     "old": "// 1.x: only the first echo is listed and called, with a one-time warning\n@App({ id: 'desk', tools: [EchoTool, OtherEchoTool] }) // both @Tool({ name: 'echo' })",
     "new": "// 2.0, or future: { uniqueEntryNames: true } in 1.15: startup fails with EntryValidationError\n@App({ id: 'desk', tools: [EchoTool, OtherEchoTool] }) // give each its own name, or exclusive availableWhen",
     "migration": "In 1.x two tools, or two prompts, of one app (or of the server) declared under the same name and both available raise no error: only the first is listed and called. In 1.15 such a pair logs a one-time startup warning that names the entry and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { uniqueEntryNames: true }` does in 1.15. Versions of an entry whose `availableWhen` keeps them apart (a runtime each, or surfaces that do not overlap) stay allowed. To prepare: rename one of them, or make their `availableWhen` exclusive, then set the flag."
+  },
+  {
+    "id": "BC2-016",
+    "title": "A throttle.storage with keys it does not read stops startup",
+    "package": "@frontmcp/guard",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: rate limits run on per-instance memory, and a one-time notice names provider and host\nthrottle: { enabled: true, storage: { provider: 'redis', host: 'redis.internal' } }",
+    "new": "// 2.0, or future: { strictThrottleStorage: true } in 1.15: the StorageConfig shape\nthrottle: { enabled: true, storage: { type: 'redis', redis: { config: { host: 'redis.internal' } } } }",
+    "migration": "`throttle.storage` takes a `StorageConfig` (`type`, `memory`, `redis`, `vercelKv`, `cloudflareKv`, `upstash`, `sqlite`, `prefix`, `fallback`), but its schema accepts any object, so the top-level `redis` shape (`{ provider: 'redis', host }`) is taken without a word and the storage is built from none of its keys: auto-detected, which without `REDIS_URL` is per-instance memory. In 1.15 such a config still starts the server, and the first guard built on it logs a one-time notice naming the keys. In 2.0 it stops startup with a `GuardError` (`GUARD_STORAGE_UNKNOWN_KEYS`), as `future: { strictThrottleStorage: true }` does in 1.15. To prepare: write the storage as `{ type: 'redis', redis: { config: { host } } }` (or `redis: { url }`), then set the flag."
   }
 ]

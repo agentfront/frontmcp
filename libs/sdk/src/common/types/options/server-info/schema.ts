@@ -13,6 +13,7 @@ import type { ServerInfoOptionsInterface } from './interfaces';
 export const serverInfoOptionsSchema = z.object({
   name: z.string(),
   title: z.string().optional(),
+  description: z.string().optional(),
   version: z.string(),
   websiteUrl: z.url().optional(),
   icons: z.array(IconSchema).optional(),

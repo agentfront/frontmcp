@@ -57,6 +57,7 @@ import {
   type OffloadOptionsInput,
   type OutboundFetchOptionsInput,
   type PaginationOptions,
+  type PaginationOptionsInput,
   type PubsubOptionsInput,
   type RawZodShape,
   type RedisOptionsInput,
@@ -257,7 +258,9 @@ export interface FrontMcpBaseMetadata {
 
   /**
    * Pagination configuration for list operations.
-   * Currently only tool list pagination is supported (tools/list endpoint).
+   * Currently only tool list pagination is supported (tools/list endpoint). The config `@FrontMcp()` takes
+   * ({@link FrontMcpMetadataInput}) may leave fields out: `{ tools: { mode: 'auto' } }` pages 40 tools at a time
+   * past 40 tools.
    */
   pagination?: PaginationOptions;
 
@@ -859,6 +862,13 @@ export interface FutureOptions {
    * @default false
    */
   uniqueEntryNames?: boolean;
+  /**
+   * The 2.0 check of `throttle.storage`. A storage config with keys the storage factory does not read
+   * (`{ provider: 'redis', host }`) stops the server at startup, instead of a warning and a storage built from the
+   * keys it reads, which with none of them is auto-detected: per-instance memory without `REDIS_URL`.
+   * @default false
+   */
+  strictThrottleStorage?: boolean;
 }
 
 const futureOptionsSchema = z.object({
@@ -869,6 +879,7 @@ const futureOptionsSchema = z.object({
   finalizeAfterStream: z.boolean().optional(),
   strictAvailableWhen: z.boolean().optional(),
   uniqueEntryNames: z.boolean().optional(),
+  strictThrottleStorage: z.boolean().optional(),
 });
 
 export const frontMcpBaseSchema = z.object({
@@ -1063,6 +1074,17 @@ const frontMcpSplitByAppSchema = frontMcpBaseSchema.extend({
 } satisfies RawZodShape<FrontMcpSplitByAppMetadata, FrontMcpBaseMetadata>);
 
 export type FrontMcpMetadata = FrontMcpMultiAppMetadata | FrontMcpSplitByAppMetadata;
+
+/** `T` with each `pagination` field optional, as the config schema fills them in. */
+type WithPaginationInput<T> = Omit<T, 'pagination'> & { pagination?: PaginationOptionsInput };
+
+/**
+ * The config `@FrontMcp()` takes: {@link FrontMcpMetadata} with each `pagination` field optional, since the config
+ * is parsed and its defaults filled in before the server reads it as `FrontMcpMetadata`.
+ */
+export type FrontMcpMetadataInput =
+  | WithPaginationInput<FrontMcpMultiAppMetadata>
+  | WithPaginationInput<FrontMcpSplitByAppMetadata>;
 
 /**
  * Type guard for persistence object shape (simplified - no enabled flag)
