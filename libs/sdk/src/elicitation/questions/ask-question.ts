@@ -77,7 +77,7 @@ export async function askPersistentQuestion<S extends ZodType>(
   const handOver = async (taken: TakenAnswer) => {
     const putBack = async () => {
       await store.restore(request, taken.answer, taken.expiresAt).catch(() => undefined);
-      return new QuestionPendingError(options.key, taken.expiresAt);
+      return new QuestionPendingError(options.key, taken.expiresAt, true);
     };
     if (signal?.aborted) throw await putBack();
     const result = await delivered(taken.answer, schema);
@@ -109,7 +109,7 @@ export async function askPersistentQuestion<S extends ZodType>(
     const handle = (outcome: QuestionOutcome) => {
       if (outcome.kind === 'answered') {
         if (settled || signal?.aborted) {
-          pending();
+          finish(() => reject(new QuestionPendingError(options.key, outcome.expiresAt, true)));
           void store.restore(request, outcome.answer, outcome.expiresAt).catch(() => undefined);
           return;
         }

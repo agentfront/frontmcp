@@ -1,6 +1,14 @@
 // file: libs/plugins/src/codecall/tools/execute.tool.ts
 
-import { getCallSurface, toMcpError, Tool, ToolContext, type McpError, type ToolEntry } from '@frontmcp/sdk';
+import {
+  FlowControl,
+  getCallSurface,
+  toMcpError,
+  Tool,
+  ToolContext,
+  type McpError,
+  type ToolEntry,
+} from '@frontmcp/sdk';
 import { escapeControlCharacters, randomUUID, sha256Hex } from '@frontmcp/utils';
 
 import { budgetMeterOf, withBudgets, type BudgetMeter } from '../budgets/budget-meter';
@@ -126,8 +134,15 @@ function getErrorCode(error: unknown, clientError: McpError): ToolCallErrorCode 
   return clientError.statusCode === 429 ? TOOL_CALL_ERROR_CODES.RATE_LIMITED : TOOL_CALL_ERROR_CODES.EXECUTION;
 }
 
+/** The error a failed call stands for: the one the tool passed to `this.fail()`, not the signal that carried it. */
+function failureOf(error: unknown): unknown {
+  if (!(error instanceof FlowControl) || error.type !== 'fail') return error;
+  return (error as { originalError?: unknown }).originalError ?? error;
+}
+
 /** The failed call as the script sees it: the message an MCP client would be told, or the code's generic one for an internal error. */
-function toolCallErrorOf(error: unknown, toolName: string): ToolCallError {
+function toolCallErrorOf(thrown: unknown, toolName: string): ToolCallError {
+  const error = failureOf(thrown);
   const clientError = toMcpError(error);
   const code = getErrorCode(error, clientError);
   return clientError.isPublic

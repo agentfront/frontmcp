@@ -11,7 +11,7 @@ import {
   type AgentToolDefinition,
   type FrontMcpLogger,
 } from '../common';
-import { AgentLlmError, AgentLoopExceededError, AgentTimeoutError, McpError } from '../errors';
+import { AgentLlmError, AgentLoopExceededError, AgentTimeoutError, isPublicError, McpError } from '../errors';
 import { detachableAbortController } from '../utils/abort.utils';
 
 // ============================================================================
@@ -485,7 +485,7 @@ export class AgentExecutionLoop {
             result = await toolExecutor(toolCall.name, toolCall.arguments);
           } catch (e) {
             error = e as Error;
-            result = { error: error.message };
+            result = { error: toolErrorMessage(error) };
           }
           signal.throwIfAborted();
 
@@ -579,7 +579,7 @@ export class AgentExecutionLoop {
             result = await toolExecutor(toolCall.name, toolCall.arguments);
           } catch (e) {
             error = e as Error;
-            result = { error: error.message };
+            result = { error: toolErrorMessage(error) };
           }
           signal.throwIfAborted();
 
@@ -687,6 +687,14 @@ export class AgentExecutionLoop {
     }
     return completion;
   }
+}
+
+/**
+ * What the model reads of a failed tool call: a public error's public message, which carries what a direct call is
+ * told (an `InvalidInputError` adds the issues its arguments had), or the message of any other error.
+ */
+function toolErrorMessage(error: Error): string {
+  return isPublicError(error) ? error.getPublicMessage() : error.message;
 }
 
 /** The fields of a streamed tool call that the chunk sets: a later chunk adds to an earlier one. */

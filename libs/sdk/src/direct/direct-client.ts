@@ -81,6 +81,35 @@ import { authInfoForToken } from './token-auth-info';
 /** Any JSON-RPC result: the skills client checks what it reads itself. */
 const anyResultSchema = z.record(z.string(), z.unknown());
 
+/** A JSON-RPC error response: the server put the protocol's "MCP error <code>: " prefix in its message. */
+type JsonRpcErrorMessage = { error: { code?: unknown; message: string } };
+
+/** `message`, with an error's message as the server meant it, without the prefix the protocol client adds again. */
+function withoutProtocolPrefix(message: unknown): unknown {
+  const error = (message as Partial<JsonRpcErrorMessage> | null)?.error;
+  if (typeof error?.message !== 'string') return message;
+  const prefix = `MCP error ${String(error.code)}: `;
+  if (!error.message.startsWith(prefix)) return message;
+  return { ...(message as JsonRpcErrorMessage), error: { ...error, message: error.message.slice(prefix.length) } };
+}
+
+/**
+ * `transport`, handing the protocol client each error with its "MCP error <code>: " prefix once. The server sends a
+ * protocol error's message with that prefix and the protocol client adds it again, so a failed `readResource()` read
+ * `MCP error -32603: MCP error -32603: Resource "demo://r" read failed: ...`.
+ */
+function receivingErrorsPrefixedOnce<T extends object>(transport: T): T {
+  return new Proxy(transport, {
+    set(target, property, value) {
+      if (property !== 'onmessage' || typeof value !== 'function') return Reflect.set(target, property, value);
+      const receive = value as (message: unknown, ...rest: unknown[]) => void;
+      return Reflect.set(target, property, (message: unknown, ...rest: unknown[]) =>
+        receive(withoutProtocolPrefix(message), ...rest),
+      );
+    },
+  });
+}
+
 /**
  * DirectClient implementation that wraps an MCP client.
  *
@@ -202,7 +231,7 @@ export class DirectClientImpl implements DirectClient {
       const { Client } = await loadProtocolClient();
       const mcpClient = new Client(clientInfo, clientCapabilities);
 
-      await mcpClient.connect(clientTransport);
+      await mcpClient.connect(receivingErrorsPrefixedOnce(clientTransport));
 
       // Get server info from handshake
       const serverInfo = mcpClient.getServerVersion();

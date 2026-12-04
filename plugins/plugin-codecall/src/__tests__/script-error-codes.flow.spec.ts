@@ -15,6 +15,7 @@ import {
   App,
   createInMemoryServer,
   FrontMcpInstance,
+  InternalMcpError,
   LogLevel,
   PublicMcpError,
   QuotaExceededError,
@@ -77,6 +78,27 @@ class ImportUsersTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'tickets.get', description: 'Gets a ticket', inputSchema: {} })
+class GetTicketTool extends ToolContext {
+  async execute(): Promise<never> {
+    this.fail(new PublicMcpError("There's no ticket T-9.", 'NO_TICKET', 404));
+  }
+}
+
+@Tool({ name: 'tickets.charge', description: 'Charges for a ticket', inputSchema: {} })
+class ChargeTicketTool extends ToolContext {
+  async execute(): Promise<never> {
+    this.fail(new QuotaExceededError('tickets'));
+  }
+}
+
+@Tool({ name: 'tickets.sync', description: 'Syncs tickets', inputSchema: {} })
+class SyncTicketsTool extends ToolContext {
+  async execute(): Promise<never> {
+    this.fail(new InternalMcpError('connection to postgres://admin:secret@db timed out'));
+  }
+}
+
 @Tool({ name: 'users.sync', description: 'Syncs users', inputSchema: {} })
 class SyncUsersTool extends ToolContext {
   async execute(): Promise<never> {
@@ -126,6 +148,9 @@ describe('error codes a script sees', () => {
         ArchiveUserTool,
         RemoteUsersTool,
         SlowUsersTool,
+        GetTicketTool,
+        ChargeTicketTool,
+        SyncTicketsTool,
       ],
       plugins: [CodeCallPlugin.init({ mode: 'codecall_only' })],
     })
@@ -214,6 +239,25 @@ describe('error codes a script sees', () => {
         toolName: 'users.import',
       }),
     );
+  });
+
+  it('gives the message of a public error the tool passed to this.fail(), and reads the code from it', async () => {
+    expect(await failedCall('tickets.get')).toEqual(
+      expect.objectContaining({ code: 'EXECUTION', message: "There's no ticket T-9.", toolName: 'tickets.get' }),
+    );
+    expect(await failedCall('tickets.charge')).toEqual(
+      expect.objectContaining({ code: 'RATE_LIMITED', toolName: 'tickets.charge' }),
+    );
+
+    const caught = await run("try { await callTool('tickets.get', {}); } catch (e) { return e.message; }");
+    expect(caught.result).toBe("There's no ticket T-9.");
+  });
+
+  it('keeps the message of an internal error the tool passed to this.fail() from the script', async () => {
+    const error = await failedCall('tickets.sync');
+
+    expect(error).toEqual(expect.objectContaining({ code: 'EXECUTION', toolName: 'tickets.sync' }));
+    expect(JSON.stringify(error)).not.toContain('postgres');
   });
 
   it('gives the text of an error result the tool returns, as an MCP client sees it', async () => {

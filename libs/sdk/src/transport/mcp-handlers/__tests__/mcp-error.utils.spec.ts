@@ -87,7 +87,7 @@ describe('toSdkMcpError', () => {
     const error = toSdkMcpError(toReportedError(notFound));
 
     expect(error.code).toBe(-32002);
-    expect(error.data).toEqual({ uri: 'orders://1', errorId: notFound.errorId });
+    expect(error.data).toEqual({ code: 'RESOURCE_NOT_FOUND', uri: 'orders://1', errorId: notFound.errorId });
   });
 
   it('answers an authorities refusal with its code and data, and the error id that was logged', () => {
@@ -101,8 +101,20 @@ describe('toSdkMcpError', () => {
       entryType: 'Tool',
       entryName: 'delete_user',
       deniedBy: 'roles',
+      code: reported.code,
       errorId: reported.errorId,
     });
+    expect(reported.code).toEqual(expect.any(String));
+  });
+
+  it('names the error with data.code, as on an error without a JSON-RPC shape, and keeps a data.code of its own', () => {
+    const unavailable = new EntryUnavailableError('Prompt', 'brief', { env: ['production'] }, undefined, ['env']);
+    const ownCode = Object.assign(new PublicMcpError('Too many'), {
+      toJsonRpcError: () => ({ code: -32029, message: 'Too many', data: { code: 'OWN' } }),
+    });
+
+    expect(toSdkMcpError(unavailable).data).toMatchObject({ code: 'ENTRY_UNAVAILABLE', entry: 'brief' });
+    expect(toSdkMcpError(ownCode).data).toMatchObject({ code: 'OWN' });
   });
 
   it('answers a public error with its message and a code from its status', () => {

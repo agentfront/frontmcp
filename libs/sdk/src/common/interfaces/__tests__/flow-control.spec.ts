@@ -42,6 +42,12 @@ describe('FlowControl', () => {
     expect((control as { originalError?: Error }).originalError).toBe(error);
   });
 
+  it('carries the message of the error a fail was given', () => {
+    const control = signal(() => FlowControl.fail(new Error("There's no ticket T-9.")));
+    expect(control.message).toBe("There's no ticket T-9.");
+    expect(control.stack).toContain("There's no ticket T-9.");
+  });
+
   it('leaves Error.stackTraceLimit as it found it', () => {
     const before = Error.stackTraceLimit;
     signal(() => FlowControl.respond(null));

@@ -93,8 +93,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +111 and +111: the authProvidersVault key ring, so a rotated VAULT_SECRET keeps stored credentials
   // Then +83 and +83: createHandler() and createRequestListener() build their HTTP host with serve: false too, and
   // shut the server down when preparing it fails
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_373_206 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_380_390 },
+  // Then +10,500 and +10,502: the 1.15.2 fixes (error reporting, entry points, hooks, providers,
+  // registries, agents, jobs, skills, channels, auth modes, observability, types and packaging), measured together
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_383_706 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_390_892 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -120,7 +122,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +59: this.fetch() sends a credential through the fetch its destination check answers (#1631)
 // Then +236: a session id accepted only as the server spelled it, and a second DELETE of an ended session refused
 // Then +304: a DELETE records the end only of its own termination, and only after a certain cleanup
-const VITE_INITIAL_CHUNK_MAX_BYTES = 798_672;
+// Then +2,632: the 1.15.2 fixes, measured together
+const VITE_INITIAL_CHUNK_MAX_BYTES = 801_304;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

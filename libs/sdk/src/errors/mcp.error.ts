@@ -106,7 +106,8 @@ export abstract class McpError extends Error {
   }
 
   /**
-   * Convert to MCP error response format
+   * Convert to MCP error response format: the text a client reads, the same in development and production for a
+   * public error. Development adds an internal error's own message and `_meta.stack`.
    */
   toMcpError(isDevelopment = false): {
     content: Array<{ type: 'text'; text: string }>;
@@ -120,7 +121,9 @@ export abstract class McpError extends Error {
       retryable?: boolean;
     };
   } {
-    const message = isDevelopment ? this.getInternalMessage() : this.getPublicMessage();
+    // The text a resource's or prompt's JSON-RPC error carries too: a public error's public message, and an
+    // internal one's own message only in development. The stack is `_meta.stack`, and the log has the rest.
+    const message = isDevelopment && !this.isPublic ? this.message : this.getPublicMessage();
 
     return {
       content: [
@@ -368,6 +371,24 @@ export class EntryUnavailableError extends PublicMcpError {
       },
     };
   }
+
+  /** A tool's error result carries the axes too, in `_meta`, as `data` does for a resource or prompt. */
+  override toMcpError(isDevelopment = false): ReturnType<PublicMcpError['toMcpError']> & {
+    _meta?: { missingAxes: string[]; constraint?: unknown; context?: unknown };
+  } {
+    const response = super.toMcpError(isDevelopment);
+    if (!response._meta) return response as ReturnType<EntryUnavailableError['toMcpError']>;
+    const { missingAxes, constraint, context } = this.toJsonRpcError().data;
+    return {
+      ...response,
+      _meta: {
+        ...response._meta,
+        missingAxes,
+        ...(constraint ? { constraint } : {}),
+        ...(context ? { context } : {}),
+      },
+    };
+  }
 }
 
 /**
@@ -512,6 +533,8 @@ export class ResourceReadError extends InternalMcpError {
 
 /**
  * Invalid resource URI error
+ *
+ * @deprecated Nothing in FrontMCP throws it: throw `InvalidInputError` or `ResourceNotFoundError` instead. Removed in the next major.
  */
 export class InvalidResourceUriError extends PublicMcpError {
   constructor(uri: string, reason?: string) {
@@ -892,8 +915,10 @@ export class PromptExecutionError extends InternalMcpError {
 // ============================================================================
 
 /**
- * Session missing error - thrown when a request is made without a valid session.
+ * Session missing error, for a request made without a valid session.
  * This is a public error as the client needs to know they need to authenticate.
+ *
+ * @deprecated Nothing in FrontMCP throws it: throw `UnauthorizedError` instead. Removed in the next major.
  */
 export class SessionMissingError extends PublicMcpError {
   constructor(message = 'Unauthorized: missing session') {
