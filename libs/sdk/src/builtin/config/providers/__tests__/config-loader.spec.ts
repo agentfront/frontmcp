@@ -162,3 +162,53 @@ describe('loadConfig — YAML with prototype keys', () => {
     assertNotReparented(raw[0]['nested'] as Record<string, unknown>);
   });
 });
+
+describe('loadConfig — values from the environment', () => {
+  let dir: string;
+  const keys = ['APP_PORT', 'APP_DEBUG', 'APP_NAME', 'APP_RATIO'];
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'frontmcp-config-'));
+  });
+
+  afterEach(async () => {
+    for (const key of keys) delete process.env[key];
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const schema = z.object({
+    app: z.object({
+      port: z.number(),
+      debug: z.boolean().default(false),
+      name: z.string(),
+      ratio: z.number().optional(),
+    }),
+  });
+
+  it('converts strings from a .env file to the number and boolean fields of the schema', async () => {
+    await writeFile(join(dir, '.env'), ['APP_PORT=4000', 'APP_DEBUG=true', 'APP_NAME=4000'].join('\n'));
+
+    const config = await loadConfig(schema, { basePath: dir, populateProcessEnv: false });
+
+    expect(config.app).toEqual({ port: 4000, debug: true, name: '4000' });
+  });
+
+  it('converts strings from the process environment the same way', async () => {
+    process.env['APP_PORT'] = ' 8080 ';
+    process.env['APP_DEBUG'] = 'OFF';
+    process.env['APP_NAME'] = 'desk';
+    process.env['APP_RATIO'] = '0.5';
+
+    const config = await loadConfig(schema, { basePath: dir });
+
+    expect(config.app).toEqual({ port: 8080, debug: false, name: 'desk', ratio: 0.5 });
+  });
+
+  it('leaves a string that spells no number or boolean for the schema to report', async () => {
+    await writeFile(join(dir, '.env'), ['APP_PORT=eighty', 'APP_DEBUG=maybe', 'APP_NAME=desk'].join('\n'));
+
+    await expect(loadConfig(schema, { basePath: dir, populateProcessEnv: false })).rejects.toThrow(
+      /app\.port: Invalid input: expected number, received string[\s\S]*app\.debug: Invalid input: expected boolean/,
+    );
+  });
+});
