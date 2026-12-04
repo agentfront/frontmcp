@@ -59,14 +59,14 @@ export function getJestDevDependencies(): Record<string, string> {
   };
 }
 
-const NX_VERSION = '22.6.4';
+const NX_VERSION = '22.7.12';
 
 /**
  * The esbuild the generated workspace installs. It must satisfy the `esbuild` peer range of
  * `@frontmcp/uipack` (`>=0.27`) and matches the range the `frontmcp` CLI depends on, so the
  * workspace resolves a single copy. `versions.spec.ts` checks both against the monorepo.
  */
-const ESBUILD_VERSION = '^0.27.3';
+const ESBUILD_VERSION = '^0.28.1';
 
 export function getNxVersion(): string {
   return NX_VERSION;

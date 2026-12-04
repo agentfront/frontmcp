@@ -121,8 +121,13 @@ jobs:
       - name: Discover typecheck projects and create chunks
         id: discover
         run: |
-          PROJECTS_JSON=$(npx nx show projects --affected --withTarget typecheck --json 2>/dev/null | jq -c 'sort' || echo "[]")
-          [ "$PROJECTS_JSON" = "null" ] && PROJECTS_JSON="[]"
+          # A failure to list the projects fails the job; an empty list is fine (nothing is affected)
+          set -o pipefail
+          PROJECTS_JSON=$(npx nx show projects --affected --withTarget typecheck --json | jq -c 'sort')
+          if ! echo "$PROJECTS_JSON" | jq -e 'type == "array"' > /dev/null; then
+            echo "::error::Could not list the typecheck projects: $PROJECTS_JSON"
+            exit 1
+          fi
           echo "Found $(echo "$PROJECTS_JSON" | jq 'length') affected typecheck projects"
           # Round-robin over 4 chunks (sorted, so deterministic). No affected project still gives one empty chunk,
           # because a matrix cannot be empty.
