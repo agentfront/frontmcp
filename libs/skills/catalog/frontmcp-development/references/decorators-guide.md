@@ -607,6 +607,9 @@ answer.
 
 A `'public'` flow runs for any caller that reaches it. A flow whose metadata lacks `access` at run time (JavaScript) is
 `'public'`. Register a flow from a plugin provider that injects `ScopeEntry`: `await scope.registryFlows(ApprovalFlow)`.
+Give it a name of its own: a class registered under the name of a flow another class registered, a built-in one such as
+`tools:list-tools` included, replaces that flow, and a warning names it once. `future: { uniqueFlowNames: true }` in
+`@FrontMcp` (the 2.0 default) refuses it with `FlowNameConflictError`.
 
 ---
 

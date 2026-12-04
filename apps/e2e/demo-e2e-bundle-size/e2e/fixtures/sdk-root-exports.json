@@ -183,6 +183,7 @@
   "ExternalEntryNotFoundError": "class",
   "ExternalEntryNotSupportedError": "class",
   "ExternalSkillProviderBase": "class",
+  "FlowNameConflictError": "class",
   "FRONTMCP_CONFIG_METADATA_KEY": "string",
   "FRONTMCP_CONTEXT": "symbol",
   "FRONTMCP_LOGGER": "symbol",

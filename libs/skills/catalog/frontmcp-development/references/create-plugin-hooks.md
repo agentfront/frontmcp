@@ -93,7 +93,7 @@ A `@Stage('execute')` hook does not replace the flow's own `execute` step: it ad
 
 To keep the flow's own step from running:
 
-- Call `ctx.respond(result)` from the `@Stage` (or a `@Will`) hook. The flow ends with that result: it skips the rest of the stage and the main stages after it, while the stage's `@Finally` hooks (and its `@Did` hooks, when a `@Stage` hook answered) and the cleanup stages (in `tools:call-tool`: `releaseSemaphore`, `releaseQuota`, `applyUI`, `finalize`, `fitAnswer`, `shapeAnswer`, `meterAnswer`) still run. In `tools:call-tool`, `result` is a complete MCP `CallToolResult`; it does not go through the tool's output schema.
+- Call `ctx.respond(result)` from the `@Stage` (or a `@Will`) hook. The flow ends with that result: it skips the rest of the stage and the main stages after it, while the stage's `@Finally` hooks (and its `@Did` hooks, when a `@Stage` hook answered) and the cleanup stages (in `tools:call-tool`: `releaseSemaphore`, `releaseQuota`, `applyUI`, `finalize`, `fitAnswer`, `shapeAnswer`, `meterAnswer`) still run. In `tools:call-tool`, `result` is a complete MCP `CallToolResult`; it does not go through the tool's output schema. A bare output value is sent with an empty `content`, and a warning names the tool once. Set `future: { finalizeHookAnswers: true }` in `@FrontMcp` (the 2.0 default) to have a hook that answers before the call has an output pass the tool's output instead: it is checked against `outputSchema` and sent as `content` and `structuredContent`, as `ctx.state.toolContext.respond(value)` does.
 - In `tools:call-tool`, answer with the tool's output instead: `ctx.state.required.toolContext.respond(output)` from a `@Will('execute')` hook, or any hook that runs once `createToolCallContext` has built the context. The tool does not run, and `output` is validated and formatted like a value `execute()` returns, as the Cache plugin does for a hit. Up to 1.11.2 `output` was sent as the whole result unless the hook also set `ctx.state.rawOutput`.
 - Or use an `@Around` hook that does not call `next()`. The stage is skipped and the flow goes on; in `tools:call-tool`, set `ctx.state.required.toolContext.output`, and the result is validated and formatted like the tool's own.
 
@@ -461,17 +461,17 @@ A hook method on a plugin or provider receives the running flow as its first arg
 
 The decorator checks that parameter against the flow it hooks. `FlowCtxOf<'<flow-name>'>`, a structural subset of it (`ctx: { toolName: string }`), `unknown`, or no parameter compiles. A parameter with a property the flow does not have (or keeps protected, such as `input` or `scope`), a property of the wrong type, the ctx of another flow, or a second parameter on a hook other than `@Around` fails to compile, with `TS1241: Unable to resolve signature of method decorator when called as an expression` and a last line naming the property, such as `Property 'notAField' is missing in type 'CallToolFlow'`. Up to 1.10.15 the decorators did not check the parameter: a hook typed `ctx: { toolName: string }` compiled, read `undefined` and silently never matched. A hook decorator is a `FlowHookDecorator`, not a `MethodDecorator`: a helper that returns one leaves its return type inferred.
 
-| Member            | Description                                                                                                                                             |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `state`           | The flow's state, typed per flow: read `ctx.state.tool` (or `ctx.state.required.tool`, which throws when unset), write with `ctx.state.set(key, value)` |
-| `rawInput`        | The input the flow was started with; for `tools:call-tool`, the MCP `request` and its `ctx`                                                             |
-| `logger`          | The flow's logger (the tool, resource and prompt flows define one; every flow has `scopeLogger`)                                                        |
-| `get(token)`      | Resolves a provider registered on the server, or a context-scoped provider of the current call                                                          |
-| `respond(output)` | Ends the flow with this output (ignored in a `@Finally` hook)                                                                                           |
-| `fail(error)`     | Ends the flow with this error (an `Error`, such as an MCP error class; ignored in a `@Finally` hook)                                                    |
-| `request`         | The request the run serves: `sessionId`, `clientInfo`, `metadata`, `protocol` (see below); each `undefined` when the run has none                       |
-| `notify`          | `notify.listChanged('tools' \| 'resources' \| 'prompts')` sends `notifications/<kind>/list_changed` to every connected session                          |
-| `error`           | The first failure of the run (`state.flowError`), for the stages and `@Finally` hooks after it; `undefined` while the run has none                      |
+| Member            | Description                                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `state`           | The flow's state, typed per flow: read `ctx.state.tool` (or `ctx.state.required.tool`, which throws when unset), write with `ctx.state.set(key, value)`             |
+| `rawInput`        | The input the flow was started with; for `tools:call-tool`, the MCP `request` and its `ctx`                                                                         |
+| `logger`          | The flow's logger (the tool, resource and prompt flows define one; every flow has `scopeLogger`)                                                                    |
+| `get(token)`      | Resolves a context-scoped provider of the current call, a provider registered on the server, else one of the app whose tool, resource, prompt or job the run serves |
+| `respond(output)` | Ends the flow with this output (ignored in a `@Finally` hook)                                                                                                       |
+| `fail(error)`     | Ends the flow with this error (an `Error`, such as an MCP error class; ignored in a `@Finally` hook)                                                                |
+| `request`         | The request the run serves: `sessionId`, `clientInfo`, `metadata`, `protocol` (see below); each `undefined` when the run has none                                   |
+| `notify`          | `notify.listChanged('tools' \| 'resources' \| 'prompts')` sends `notifications/<kind>/list_changed` to every connected session                                      |
+| `error`           | The first failure of the run (`state.flowError`), for the stages and `@Finally` hooks after it; `undefined` while the run has none                                  |
 
 The entry flows also name their entry:
 

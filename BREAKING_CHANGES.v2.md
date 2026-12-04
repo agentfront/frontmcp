@@ -243,3 +243,69 @@ In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's cred
 ```
 
 **Automatic fix:** no
+
+## BC2-011: A hook's answer to a tool call is the tool's output
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a hook's `ctx.respond(value)` on `tools:call-tool` sends `value` as a whole `CallToolResult`, so a hook that answers for the tool with its output value (as a cache that stored `toolContext.output` would) reaches the client with an empty `content` and no `structuredContent`, unchecked against the tool's `outputSchema`; `ctx.state.toolContext.respond(value)` finalizes the same value as the tool's output. In 1.15 the first such answer for a tool logs a one-time warning that names the tool and the option. In 2.0 a hook that answers before the call has an output (the tool did not run, or did not return) passes the tool's output: `finalize` checks it against `outputSchema` and builds `content` and `structuredContent` from it, as `future: { finalizeHookAnswers: true }` does in 1.15. A result with a `content` array is sent as it is either way, and answers after `finalize` (an `Around('finalize')` hook that redacts the result, `Will('fitAnswer')`) stay whole results. To prepare: answer with the tool's output, or with a complete result that has `content`, then set the flag.
+
+**Before:**
+
+```typescript
+// 1.x: the value is sent as a whole result, so the client gets { id: 'T-1', content: [] }
+@ToolHook.Will('execute') answer(ctx) { ctx.respond({ id: 'T-1', status: 'open' }); }
+```
+
+**After:**
+
+```typescript
+// 2.0, or future: { finalizeHookAnswers: true } in 1.15: checked against outputSchema, sent as content and structuredContent
+@ToolHook.Will('execute') answer(ctx) { ctx.respond({ id: 'T-1', status: 'open' }); }
+```
+
+**Automatic fix:** no
+
+## BC2-012: A flow name another class registered is refused
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `scope.registryFlows()` with a class whose name another class already registered, a built-in flow such as `tools:list-tools` included, replaces that flow. In 1.15 the replacement logs a one-time warning that names the flow and the option. In 2.0 it is refused with `FlowNameConflictError` and the registered flow stays, as `future: { uniqueFlowNames: true }` does in 1.15. Registering the same class again stays allowed. To prepare: give your flow a name of its own, or change a built-in flow with hooks on its stages, then set the flag.
+
+**Before:**
+
+```typescript
+// 1.x: replaces the built-in tools/list flow, with a one-time warning
+await scope.registryFlows(MyToolList); // @Flow({ name: 'tools:list-tools', ... })
+```
+
+**After:**
+
+```typescript
+// 2.0, or future: { uniqueFlowNames: true } in 1.15: refused with FlowNameConflictError
+await scope.registryFlows(MyToolList); // give it a name of its own, or hook the stages of tools:list-tools
+```
+
+**Automatic fix:** no
+
+## BC2-013: A streamed 2026-07-28 request closes once its stream ends
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Under MCP 2026-07-28 a request answered with an SSE stream (a tool call that reports progress or logs, `subscriptions/listen`) does its work while the host drains the stream, after `http:request` has returned. In 1.x the closing stages of `http:request` (`audit`, `metrics`, `releaseSemaphore`, `releaseQuota`, `finalize`) and their hooks run before the stream starts, so before the tool runs. In 1.15 the first such request with a hook on those stages logs a one-time warning that names the option. In 2.0 they run once the stream ends (drained, failed, or closed by the client), in the request's context, with their errors logged since the response is already sent, as `future: { finalizeAfterStream: true }` does in 1.15. A response that is not streamed is unchanged. To prepare: check that a hook on those stages does not rely on running before the tool, then set the flag.
+
+**Before:**
+
+```typescript
+// 1.x: under 2026-07-28, runs before a streamed tool call's tool starts, with a one-time warning
+@HttpHook.Did('finalize') audit(ctx) { recordRequest(ctx); }
+```
+
+**After:**
+
+```typescript
+// 2.0, or future: { finalizeAfterStream: true } in 1.15: runs once the stream ends, after the tool
+@HttpHook.Did('finalize') audit(ctx) { recordRequest(ctx); }
+```
+
+**Automatic fix:** no

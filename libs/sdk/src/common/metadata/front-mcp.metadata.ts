@@ -813,11 +813,39 @@ export interface FutureOptions {
    * @default false
    */
   reservedClaims?: boolean;
+  /**
+   * The 2.0 hook answers on `tools:call-tool`. A hook's `ctx.respond(value)` before the call has an output (the tool
+   * did not run, or did not return) answers with `value` as the tool's output, as `ctx.state.toolContext.respond()`
+   * does: it is checked against `outputSchema` and sent as `content` and `structuredContent`, and a `CallToolResult`
+   * with a `content` array is sent as it is. Off, the value is sent as a whole result, so a bare output value reaches
+   * the client with an empty `content`, and a warning names the tool once.
+   * @default false
+   */
+  finalizeHookAnswers?: boolean;
+  /**
+   * The 2.0 flow names. `scope.registryFlows()` refuses a flow class whose name another class already registered,
+   * a built-in flow such as `tools:list-tools` included, with `FlowNameConflictError`. Off, the new class replaces
+   * the registered flow, and a warning names the flow once. Registering the same class again is allowed either way.
+   * @default false
+   */
+  uniqueFlowNames?: boolean;
+  /**
+   * The 2.0 closing stages of a streamed request. Under MCP 2026-07-28, a request answered with an SSE stream (a tool
+   * call that reports progress or logs, `subscriptions/listen`) runs the closing stages of `http:request` (`audit`,
+   * `metrics`, `releaseSemaphore`, `releaseQuota`, `finalize`) and their hooks once the stream ends, so after the
+   * tool's work. Off, they run before the stream starts, so before the tool runs, and a warning names the option
+   * once when a hook joins them.
+   * @default false
+   */
+  finalizeAfterStream?: boolean;
 }
 
 const futureOptionsSchema = z.object({
   builtInHost: z.boolean().optional(),
   reservedClaims: z.boolean().optional(),
+  finalizeHookAnswers: z.boolean().optional(),
+  uniqueFlowNames: z.boolean().optional(),
+  finalizeAfterStream: z.boolean().optional(),
 });
 
 export const frontMcpBaseSchema = z.object({
