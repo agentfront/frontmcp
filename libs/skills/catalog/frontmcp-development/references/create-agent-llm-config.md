@@ -44,6 +44,10 @@ llm: {
 
 It is off by default in 1.x: the blocks are dropped and a refused `temperature` fails the request, with one warning naming the option the first time either happens. It becomes the default in 2.0. `new AnthropicAdapter({ ..., keepThinking: true })` takes it too.
 
+## Retries
+
+The built-in adapters retry a failed request up to `maxRetries` times (default 3), with exponential backoff capped at 10 seconds. They don't retry an error that another attempt can't fix: a missing provider package (`missing_dependency`), a rejected key (`authentication`), an unknown model (`model_not_found`), a prompt over the context window (`context_length_exceeded`), an invalid configuration (`invalid_config`), and any other 4xx except 408, 409 and 429. A server error (5xx) is always retried, whatever its message says, and so is a rate limit (429).
+
 ## API Key Sources
 
 ```typescript

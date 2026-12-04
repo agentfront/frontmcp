@@ -206,8 +206,10 @@ export abstract class BaseLlmAdapter implements AgentLlmAdapter {
    */
   protected isNonRetryableError(error: Error): boolean {
     if (error instanceof LlmAdapterError) {
-      if (error.code && NON_RETRYABLE_CODES.has(error.code)) return true;
       const status = error.statusCode;
+      // A server error is retried whatever its message says, as before
+      if (typeof status === 'number' && status >= 500) return false;
+      if (error.code && NON_RETRYABLE_CODES.has(error.code)) return true;
       if (typeof status === 'number' && status >= 400 && status < 500 && !RETRYABLE_4XX.has(status)) return true;
     }
     const message = error.message.toLowerCase();

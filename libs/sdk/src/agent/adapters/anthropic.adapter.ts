@@ -174,6 +174,14 @@ function refusesTemperature(error: unknown): boolean {
   return status === 400 && /temperature/i.test(message);
 }
 
+/** The params without `temperature`, for a model that refused it. */
+function withoutTemperature(params: AnthropicCreateParams): AnthropicCreateParams {
+  if (params.temperature === undefined) return params;
+  const rest = { ...params };
+  delete rest.temperature;
+  return rest;
+}
+
 export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
   private client: AnthropicClient | undefined;
   private readonly providedClient: AnthropicClient | undefined;
@@ -580,18 +588,18 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
     params: AnthropicCreateParams,
     options: AgentCompletionOptions,
   ): Promise<AnthropicMessage | AnthropicStream> {
+    // An outer retry sends the params it built before the refusal: leave temperature out of those too
+    const request = this.temperatureRefused ? withoutTemperature(params) : params;
     try {
-      return await client.messages.create(params, this.requestOptions(options));
+      return await client.messages.create(request, this.requestOptions(options));
     } catch (error) {
-      if (params.temperature === undefined || !refusesTemperature(error)) throw error;
+      if (request.temperature === undefined || !refusesTemperature(error)) throw error;
       if (!this.keepThinking) {
         warnWithoutKeepThinking('temperature');
         throw error;
       }
       this.temperatureRefused = true;
-      const withoutTemperature = { ...params };
-      delete withoutTemperature.temperature;
-      return client.messages.create(withoutTemperature, this.requestOptions(options));
+      return client.messages.create(withoutTemperature(request), this.requestOptions(options));
     }
   }
 

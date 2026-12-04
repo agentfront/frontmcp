@@ -1181,6 +1181,15 @@ describe('LLM Adapters', () => {
       expect(sleep).not.toHaveBeenCalled();
     });
 
+    it('still retries a server error whose message names a missing model', async () => {
+      const { adapter, create } = openAiFailing(
+        Object.assign(new Error('model_not_found: the upstream model is unavailable'), { status: 500 }),
+      );
+
+      await expect(adapter.completion(prompt)).rejects.toMatchObject({ statusCode: 500 });
+      expect(create).toHaveBeenCalledTimes(4);
+    });
+
     it('still retries a server error and a rate limit', async () => {
       const server = openAiFailing(Object.assign(new Error('Internal server error'), { status: 500 }));
       await expect(server.adapter.completion(prompt)).rejects.toMatchObject({ statusCode: 500 });
