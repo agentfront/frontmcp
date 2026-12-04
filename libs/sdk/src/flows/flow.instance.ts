@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 
 import { tokenName } from '@frontmcp/di';
-import { isDebug, isDevelopment } from '@frontmcp/utils';
+import { isDebug, isDevelopment, runRequestExclusive } from '@frontmcp/utils';
 
 import {
   authInfoFromAuthorization,
@@ -126,6 +126,47 @@ function failureOf(control: FlowControl): unknown {
   return control.type === 'abort' ? new InternalMcpError(`Flow aborted: ${String(control.output)}`) : control;
 }
 
+/**
+ * `stream`, calling `close` once when it ends: drained, failed, or returned early (the client left). `close` never
+ * fails the stream; the closing stages log their own errors.
+ */
+function closeWhenStreamEnds<T>(stream: AsyncIterable<T>, close: () => Promise<void>): AsyncIterable<T> {
+  return {
+    [Symbol.asyncIterator](): AsyncIterator<T> {
+      const source = stream[Symbol.asyncIterator]();
+      let closing: Promise<void> | undefined;
+      const closeOnce = () => (closing ??= close().catch(() => undefined));
+      return {
+        async next() {
+          try {
+            const step = await source.next();
+            if (step.done) await closeOnce();
+            return step;
+          } catch (error) {
+            await closeOnce();
+            throw error;
+          }
+        },
+        async return(value?: unknown) {
+          try {
+            return (await source.return?.(value)) ?? { done: true, value: value as T };
+          } finally {
+            await closeOnce();
+          }
+        },
+        async throw(error?: unknown) {
+          try {
+            if (source.throw) return await source.throw(error);
+            throw error;
+          } finally {
+            await closeOnce();
+          }
+        },
+      };
+    },
+  };
+}
+
 const stageBasesByGroup = new WeakMap<readonly string[], string[]>();
 
 /** The base stages a plan group runs, in order: a typed key runs with its base, and a repeated base runs once. */
@@ -186,6 +227,8 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
   private readonly tracesHooks: boolean;
   /** The observers whose throws have been logged, each once. */
   private readonly failedObservers = new WeakSet<HookObserver>();
+  /** Whether a run that answered with a stream before its closing stages' hooks ran has been reported. */
+  private reportedEarlyFinalize = false;
 
   constructor(scope: ScopeEntry, record: FlowRecord, deps: Set<Reference>, globalProviders: ProviderRegistry) {
     super(scope, record);
@@ -635,6 +678,8 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
       appendContextHooks,
       mergedDeps,
       retargetEntryHooks,
+      // `ctx.get()` falls back to the providers of the app whose entry the run serves, after a switch too
+      () => entryTarget.ownerId,
     );
 
     // Now injections can materialize
@@ -839,6 +884,33 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
       return res;
     };
 
+    // The closing stages, then the answer. Under `future.finalizeAfterStream`, an answer streamed after the run
+    // returns gets them once its stream ends instead, in the request's context, with their errors logged.
+    const finishRun = async (): Promise<FlowOutputOf<Name> | undefined> => {
+      const streamed = this.streamedAnswerOf(responded);
+      if (streamed && scope.metadata.future?.finalizeAfterStream === true) {
+        const storage = this.getContextStorage();
+        const closeStages = async () => {
+          await runFinalizeStage({ suppressErrors: true });
+        };
+        const close = storage
+          ? () => runRequestExclusive(() => storage.runWithContext(currentContext, closeStages))
+          : closeStages;
+        return answer({ ...streamed, stream: closeWhenStreamEnds(streamed.stream, close) } as FlowOutputOf<Name>);
+      }
+      if (streamed && hasClosingHooks()) this.reportEarlyFinalizeOnce();
+      await runFinalizeStage();
+      return answer(responded);
+    };
+
+    // Whether a hook joins the closing stages: their own steps alone don't depend on when they run.
+    const hasClosingHooks = (): boolean =>
+      stageBasesOf(((plan as any).finalize ?? []) as string[]).some((base) => {
+        const keys = stageKeysOf(base);
+        if ([keys.will, keys.did, keys.around, keys.finally].some(hasEntries)) return true;
+        return (stages[base]?.length ?? 0) > (this.stages[base]?.length ?? 0);
+      });
+
     // ---------- PRE ----------
     {
       const pre = await runStageGroup((plan as any).pre, true);
@@ -860,8 +932,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
           }
           throw post.control;
         }
-        await runFinalizeStage();
-        return answer(responded);
+        return finishRun();
       }
       if (pre.outcome === 'unknown_error' || pre.outcome === 'fail') {
         try {
@@ -924,9 +995,34 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     }
 
     // ---------- FINALIZE ----------
-    await runFinalizeStage();
+    return finishRun();
+  }
 
-    return answer(responded);
+  /**
+   * The SSE stream a run of a flow that closes after its stream answered with (`http:request` under MCP 2026-07-28,
+   * where a tool call's notifications and result arrive on the stream the host drains after the run returns).
+   */
+  private streamedAnswerOf(
+    output: unknown,
+  ): (HttpOutput & { kind: 'sse'; stream: AsyncIterable<unknown> }) | undefined {
+    if ((this.FlowClass as typeof FlowBase).closesAfterStreamedAnswer !== true) return undefined;
+    const answer = output as { kind?: unknown; stream?: unknown } | undefined;
+    if (answer?.kind !== 'sse' || typeof answer.stream !== 'object' || answer.stream === null) return undefined;
+    if (typeof (answer.stream as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] !== 'function') {
+      return undefined;
+    }
+    return answer as HttpOutput & { kind: 'sse'; stream: AsyncIterable<unknown> };
+  }
+
+  /** Reports once that the closing stages' hooks ran before the stream they close was drained. */
+  private reportEarlyFinalizeOnce(): void {
+    if (this.reportedEarlyFinalize) return;
+    this.reportedEarlyFinalize = true;
+    this.logger.warn(
+      `'${this.name}' answered with a stream, and the hooks of its closing stages ran before the stream ended, ` +
+        "so before the tool's work it carries. Set future: { finalizeAfterStream: true } in @FrontMcp to run them " +
+        'once the stream ends; this becomes the default in 2.0.',
+    );
   }
 
   /** Logs, once per observer, that a hook observer threw: the hook ran and settled as it would unobserved. */
