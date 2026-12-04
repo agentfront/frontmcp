@@ -155,7 +155,8 @@ const MAX_MATCHED_LENGTH = 10_000;
 export function unmatchableReason(actual: unknown, pattern: unknown): string | undefined {
   if (typeof pattern !== 'string') return undefined;
   if (pattern.length > MAX_PATTERN_LENGTH) return `the pattern is longer than ${MAX_PATTERN_LENGTH} characters`;
-  if (!isPatternSafe(pattern)) {
+  // `matches` compiles the pattern without flags (`new RegExp(expected)`), so it is analyzed without them
+  if (!isPatternSafe(pattern, 'polynomial', '')) {
     return 'the pattern is not a valid regular expression, or its matching time can grow very fast with the value';
   }
   if (typeof actual === 'string' && actual.length > MAX_MATCHED_LENGTH) {

@@ -500,10 +500,13 @@ function relaxSchema(schema: unknown): unknown {
 
   const relaxed: Record<string, unknown> = { ...(schema as Record<string, unknown>) };
   delete relaxed['format'];
-  if (typeof relaxed['pattern'] === 'string' && !isPatternSafe(relaxed['pattern'])) delete relaxed['pattern'];
+  // A JSON Schema `pattern` carries no flags, and the argument check compiles it without any
+  if (typeof relaxed['pattern'] === 'string' && !isPatternSafe(relaxed['pattern'], 'polynomial', '')) {
+    delete relaxed['pattern'];
+  }
   const propertyPatterns = relaxed['patternProperties'];
   if (typeof propertyPatterns === 'object' && propertyPatterns !== null) {
-    if (Object.keys(propertyPatterns).some((propertyPattern) => !isPatternSafe(propertyPattern))) {
+    if (Object.keys(propertyPatterns).some((propertyPattern) => !isPatternSafe(propertyPattern, 'polynomial', ''))) {
       delete relaxed['patternProperties'];
       delete relaxed['additionalProperties'];
     }

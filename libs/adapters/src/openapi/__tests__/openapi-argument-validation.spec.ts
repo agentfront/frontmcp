@@ -84,6 +84,16 @@ const spec: OpenAPIV3.Document = {
         responses: { '200': { description: 'ok' } },
       },
     },
+    '/sessions': {
+      get: {
+        operationId: 'getSession',
+        parameters: [
+          { name: 'authorization', in: 'query', schema: { type: 'string', pattern: '^Bearer\\s+(.+)$' } },
+          { name: 'name', in: 'query', schema: { type: 'string', pattern: '^[A-Z]+[a-z]+$' } },
+        ],
+        responses: { '200': { description: 'ok' } },
+      },
+    },
     '/hosts/{hostId}': {
       get: {
         operationId: 'getHost',
@@ -185,6 +195,26 @@ describe('OpenAPI tool arguments', () => {
 
     expect(result.isError).toBeFalsy();
     expect(requestedUrls).toHaveLength(1);
+  });
+
+  it('leaves a pattern with overlapping adjacent quantifiers to the API', async () => {
+    const authorization = `Bearer${'\t'.repeat(40_000)}\n`;
+    const started = performance.now();
+    const result = await server.callTool('getSession', { authorization, name: 'Ada' });
+
+    expect(performance.now() - started).toBeLessThan(250);
+    expect(result.isError).toBeFalsy();
+    expect(requestedUrls).toHaveLength(1);
+    expect((await server.callTool('getSession', { authorization: 'not a bearer' })).isError).toBeFalsy();
+  });
+
+  it('keeps a pattern whose quantifiers overlap only with the i flag, and checks it without flags', async () => {
+    await expect(server.callTool('getSession', { name: 'ADA' })).rejects.toThrow(
+      /Invalid arguments for tool 'getSession': name:/,
+    );
+    await expect(server.callTool('getSession', { name: 'ada' })).rejects.toThrow(/name:/);
+    expect(requestedUrls).toEqual([]);
+    expect((await server.callTool('getSession', { name: 'Ada' })).isError).toBeFalsy();
   });
 
   it('sends the spec default of a required parameter the model left out', async () => {

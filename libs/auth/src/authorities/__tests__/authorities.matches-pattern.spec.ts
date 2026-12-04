@@ -28,6 +28,7 @@ describe('the matches operator', () => {
   it.each([
     ['nested repetition', '(a+)+$'],
     ['overlapping alternatives', '^(a|a)*$'],
+    ['overlapping adjacent quantifiers', '^Bearer\\s+(.+)$'],
     ['a syntax error', '[unclosed'],
     ['more than 256 characters', `^${'a'.repeat(300)}$`],
   ])('denies not around a pattern from the input with %s, without running it', async (_label, pattern) => {
@@ -55,6 +56,12 @@ describe('the matches operator', () => {
     const result = await evaluate(nameMatchesInputPattern, callerWith({ pattern: '^a+b$' }));
 
     expect(result.granted).toBe(true);
+  });
+
+  it('reads the pattern without flags, as it runs: classes that overlap only with i are kept', async () => {
+    const policy = { pattern: '^[A-Z]+[a-z]+$' };
+    expect((await evaluate(nameMatchesInputPattern, callerWith(policy, 'Ada'))).granted).toBe(true);
+    expect((await evaluate(nameMatchesInputPattern, callerWith(policy, 'ada'))).granted).toBe(false);
   });
 
   it('reports a literal pattern with nested repetition when the server starts', () => {
