@@ -123,11 +123,43 @@ export class JobAdmissionLostError extends PublicMcpError {
   }
 }
 
-/** No run with this id, or one the caller may not see: both read the same, so run ids cannot be probed. */
+/**
+ * No run with this id, or one the caller may not see: both read the same, so run ids cannot be probed. `get_job_status`,
+ * `get_workflow_status` and `cancel_job` all answer an unknown run with it.
+ */
 export class JobRunNotFoundError extends PublicMcpError {
-  constructor(runId: string) {
+  readonly runId: string;
+
+  /** @param startedBy The tool that returns run ids for this kind of run, named in the remedy. */
+  constructor(runId: string, startedBy: 'execute_job' | 'execute_workflow' = 'execute_job') {
     super(`Run "${runId}" not found`, 'JOB_RUN_NOT_FOUND', 404, undefined, {
-      say: 'Use a runId that execute_job returned to you',
+      say: `Use a runId that ${startedBy} returned to you`,
+    });
+    this.runId = runId;
+  }
+
+  override publicData(): { runId: string } {
+    return { runId: this.runId };
+  }
+}
+
+/**
+ * A job or workflow tool was called on a server whose jobs system is off (`jobs.enabled` is not set), so there are no
+ * jobs, workflows or runs to act on.
+ */
+export class JobsDisabledError extends PublicMcpError {
+  constructor(kind: 'job' | 'workflow' = 'job') {
+    super(`${kind === 'job' ? 'Jobs' : 'Workflows'} system is not enabled`, 'JOBS_DISABLED', 501, undefined, {
+      say: "Ask the server's operator to enable jobs with jobs: { enabled: true }",
+    });
+  }
+}
+
+/** `register_job` or `register_workflow` named a job or workflow that already exists; nothing was registered. */
+export class JobAlreadyExistsError extends PublicMcpError {
+  constructor(name: string, kind: 'job' | 'workflow' = 'job') {
+    super(`${kind === 'job' ? 'Job' : 'Workflow'} "${name}" already exists`, 'JOB_ALREADY_EXISTS', 409, undefined, {
+      say: `Register the ${kind} under another name`,
     });
   }
 }

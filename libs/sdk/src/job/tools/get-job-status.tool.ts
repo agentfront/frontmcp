@@ -1,7 +1,7 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Tool, ToolContext } from '../../common';
-import { GenericServerError, InvalidInputError } from '../../errors';
+import { JobRunNotFoundError, JobsDisabledError } from '../../errors';
 import type { JobExecutionManager } from '../execution/job-execution.manager';
 import { mayAccessRun } from '../job-run-access';
 
@@ -38,7 +38,7 @@ export default class GetJobStatusTool extends ToolContext {
     const executionManager = scope._jobExecutionManager;
 
     if (!executionManager) {
-      return this.fail(new GenericServerError('Jobs system is not enabled'));
+      return this.fail(new JobsDisabledError('job'));
     }
 
     const record = await executionManager.getStatus(input.runId);
@@ -46,7 +46,7 @@ export default class GetJobStatusTool extends ToolContext {
     // whoever started it. A foreign runId reads exactly like an unknown one, so
     // the error cannot be used to probe for live runs (GHSA-58v2-gpcc-jmqv).
     if (!record || !(await mayAccessRun(this.scope, record, 'read', this.authInfo))) {
-      return this.fail(new InvalidInputError(`Run "${input.runId}" not found`));
+      return this.fail(new JobRunNotFoundError(input.runId));
     }
 
     return {

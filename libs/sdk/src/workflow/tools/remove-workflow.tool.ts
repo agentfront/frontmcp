@@ -2,7 +2,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Tool, ToolContext } from '../../common';
 import { type WorkflowDynamicRecord } from '../../common/records/workflow.record';
-import { JobNotAuthorizedError } from '../../errors';
+import { InvalidInputError, JobNotAuthorizedError, JobsDisabledError } from '../../errors';
 import { JobPermissionGuard } from '../../job/job-permission.guard';
 import { mayChangeRuntimeEntry } from '../../job/job-run-access';
 
@@ -23,7 +23,7 @@ export default class RemoveWorkflowTool extends ToolContext {
     const workflowRegistry = this.scope.workflows;
 
     if (!workflowRegistry) {
-      return this.fail(new Error('Workflows system is not enabled'));
+      return this.fail(new JobsDisabledError('workflow'));
     }
 
     const workflow = workflowRegistry.findByName(input.name);
@@ -48,7 +48,7 @@ export default class RemoveWorkflowTool extends ToolContext {
         this.scope.authoritiesContextBuilder,
       );
       if (!visible) return this.fail(new JobNotAuthorizedError(input.name));
-      return this.fail(new Error(`Workflow "${input.name}" is not dynamic and cannot be removed`));
+      return this.fail(new InvalidInputError(`Workflow "${input.name}" is not dynamic and cannot be removed`));
     }
 
     const record = workflow.record as WorkflowDynamicRecord;
