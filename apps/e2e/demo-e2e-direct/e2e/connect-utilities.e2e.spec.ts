@@ -760,13 +760,14 @@ describe('Connect Utilities E2E', () => {
   });
 
   describe('error handling', () => {
-    it('should handle tool call errors gracefully', async () => {
+    it('rejects a call to an unknown tool with the -32602 protocol error (#1704)', async () => {
       const client = await connect(serverConfig);
 
       try {
-        // Call non-existent tool - MCP SDK may return isError instead of throwing
-        const result = (await client.callTool('non-existent-tool', {})) as { isError?: boolean };
-        expect(result.isError).toBe(true);
+        await expect(client.callTool('non-existent-tool', {})).rejects.toMatchObject({
+          code: -32602,
+          data: { code: 'TOOL_NOT_FOUND', tool: 'non-existent-tool' },
+        });
       } finally {
         await client.close();
       }

@@ -116,29 +116,33 @@ test.describe('Environment Awareness E2E', () => {
     test('should return error when calling a tool filtered by platform', async ({ mcp }) => {
       const result = await mcp.tools.call('impossible_platform_tool', { msg: 'hello' });
 
-      expect(result).toBeError();
-      expect(result).toHaveTextContent('not available in the current environment');
+      // A client is answered as for an unknown tool (#1704); outside production the message says why
+      expect(result).toBeError('TOOL_NOT_FOUND');
+      expect(result).toHaveTextContent('availableWhen keeps it from this environment');
     });
 
     test('should return error when calling a tool filtered by runtime', async ({ mcp }) => {
       const result = await mcp.tools.call('browser_only_tool', { msg: 'hello' });
 
-      expect(result).toBeError();
-      expect(result).toHaveTextContent('not available in the current environment');
+      // A client is answered as for an unknown tool (#1704); outside production the message says why
+      expect(result).toBeError('TOOL_NOT_FOUND');
+      expect(result).toHaveTextContent('availableWhen keeps it from this environment');
     });
 
     test('should return error when calling a tool filtered by deployment', async ({ mcp }) => {
       const result = await mcp.tools.call('serverless_only_tool', { msg: 'hello' });
 
-      expect(result).toBeError();
-      expect(result).toHaveTextContent('not available in the current environment');
+      // A client is answered as for an unknown tool (#1704); outside production the message says why
+      expect(result).toBeError('TOOL_NOT_FOUND');
+      expect(result).toHaveTextContent('availableWhen keeps it from this environment');
     });
 
     test('should return error when calling a tool where AND constraint fails', async ({ mcp }) => {
       const result = await mcp.tools.call('multi_constraint_fail_tool', { msg: 'hello' });
 
-      expect(result).toBeError();
-      expect(result).toHaveTextContent('not available in the current environment');
+      // A client is answered as for an unknown tool (#1704); outside production the message says why
+      expect(result).toBeError('TOOL_NOT_FOUND');
+      expect(result).toHaveTextContent('availableWhen keeps it from this environment');
     });
   });
 
@@ -234,8 +238,9 @@ test.describe('Environment Awareness E2E', () => {
     test('should return error when calling tool filtered by NODE_ENV', async ({ mcp }) => {
       const result = await mcp.tools.call('production_only_tool', { msg: 'hi' });
 
-      expect(result).toBeError();
-      expect(result).toHaveTextContent('not available in the current environment');
+      // A client is answered as for an unknown tool (#1704); outside production the message says why
+      expect(result).toBeError('TOOL_NOT_FOUND');
+      expect(result).toHaveTextContent('availableWhen keeps it from this environment');
     });
   });
 });
