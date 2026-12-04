@@ -5,7 +5,7 @@ level: intermediate
 description: 'An adapter that namespaces generated tools to avoid collisions and includes proper error handling for startup failures.'
 tags: [development, adapter, namespaced]
 features:
-  - "Namespacing tools with `name: 'adapter-name:operation-name'` to prevent collisions"
+  - "Namespacing tools with `name: 'adapter-name.operation-name'` to prevent collisions"
   - 'Throwing descriptive errors in `fetch()` so misconfigurations surface at startup'
   - 'Registering multiple instances of the same adapter class with different configurations'
   - 'Validating the external response shape before generating tool definitions'
@@ -59,7 +59,7 @@ class GraphqlApiAdapter extends DynamicAdapter<GraphqlAdapterOptions> {
     // Namespace tools to prevent collisions across adapters
     return {
       tools: fields.map((field: { name: string; description: string }) => ({
-        name: `${namespace}:${field.name}`,
+        name: `${namespace}.${field.name}`,
         description: field.description || `Query ${field.name} from GraphQL API`,
         inputSchema: {},
         execute: async (input: Record<string, unknown>) => {
@@ -114,7 +114,7 @@ class DataServer {}
 
 ## What This Demonstrates
 
-- Namespacing tools with `name: 'adapter-name:operation-name'` to prevent collisions
+- Namespacing tools with `name: 'adapter-name.operation-name'` to prevent collisions
 - Throwing descriptive errors in `fetch()` so misconfigurations surface at startup
 - Registering multiple instances of the same adapter class with different configurations
 - Validating the external response shape before generating tool definitions

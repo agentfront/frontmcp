@@ -8,7 +8,7 @@ features:
   - 'Registering multiple adapters in a single `@App` with unique names for tool namespacing'
   - 'Using `additionalHeaders` for header-based authentication (GitHub token)'
   - 'Providing an inline `spec` object instead of a remote `url` for APIs without hosted specs'
-  - "Each adapter's tools are namespaced: `github:*`, `jira:*`, `internal:*`"
+  - "Each adapter's tools are namespaced: `github.*`, `jira.*`, `internal.*`"
   - 'Only one of `url` or `spec` should be provided per adapter; `spec` takes precedence'
 ---
 
@@ -106,7 +106,7 @@ import { App, FrontMcp } from '@frontmcp/sdk';
   ],
 })
 class IntegrationHub {}
-// Tools: github:createIssue, jira:createTicket, internal:getHealth, internal:getUserById
+// Tools: github.createIssue, jira.createTicket, internal.getHealth, internal.getUserById
 
 @FrontMcp({
   info: { name: 'multi-api-server', version: '1.0.0' },
@@ -121,7 +121,7 @@ class MyServer {}
 - Registering multiple adapters in a single `@App` with unique names for tool namespacing
 - Using `additionalHeaders` for header-based authentication (GitHub token)
 - Providing an inline `spec` object instead of a remote `url` for APIs without hosted specs
-- Each adapter's tools are namespaced: `github:*`, `jira:*`, `internal:*`
+- Each adapter's tools are namespaced: `github.*`, `jira.*`, `internal.*`
 - Only one of `url` or `spec` should be provided per adapter; `spec` takes precedence
 
 ## Related
