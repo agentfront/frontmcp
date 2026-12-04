@@ -671,19 +671,23 @@ export class DirectClientImpl implements DirectClient {
 
   /**
    * Call one of the job or workflow tools and parse its JSON answer. A failed call rejects with `ToolCallError`, with
-   * the tool's error result; `whenNotServed` answers instead when the server has no such tool (it serves no jobs or
-   * workflows).
+   * the tool's error result, and a protocol error with the client's `McpError`; `whenNotServed` answers instead when
+   * the server has no such tool (it serves no jobs or workflows).
    */
   private async callToolAndParseJson<T>(
     toolName: string,
     args: Record<string, unknown>,
     whenNotServed?: () => T,
   ): Promise<T> {
-    const result = await this.mcpClient.callTool({ name: toolName, arguments: args });
-    if (result.isError) {
-      if (whenNotServed && result._meta?.code === 'TOOL_NOT_FOUND') return whenNotServed();
-      throw new ToolCallError(toolName, result as CallToolResult);
+    let result: Awaited<ReturnType<typeof this.mcpClient.callTool>>;
+    try {
+      result = await this.mcpClient.callTool({ name: toolName, arguments: args });
+    } catch (error) {
+      // An unknown tool is a JSON-RPC -32602 error whose data.code is TOOL_NOT_FOUND (#1704)
+      if (whenNotServed && isToolNotFound(error)) return whenNotServed();
+      throw error;
     }
+    if (result.isError) throw new ToolCallError(toolName, result as CallToolResult);
     const textContent = result.content?.find((c: { type: string }) => c.type === 'text');
     if (!textContent?.text) {
       throw new PublicMcpError(`No text content from ${toolName}`, 'EMPTY_RESPONSE', 500);
@@ -885,4 +889,10 @@ function walkForFile(
   } catch {
     // Ignore read errors
   }
+}
+
+/** Whether a call was refused as one to a tool the server does not serve: -32602 with `data.code: TOOL_NOT_FOUND`. */
+function isToolNotFound(error: unknown): boolean {
+  const data = (error as { data?: unknown } | null)?.data;
+  return typeof data === 'object' && data !== null && (data as { code?: unknown }).code === 'TOOL_NOT_FOUND';
 }

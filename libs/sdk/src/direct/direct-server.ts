@@ -15,13 +15,14 @@ import {
   type ListToolsResult,
   type ReadResourceResult,
 } from '@frontmcp/protocol';
-import { randomUUID, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
+import { isFrontMcpError, randomUUID, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
 
 import { FlowControl, type EventPublisher, type ScopeEntry } from '../common';
 import { type CallSurface } from '../common/availability';
 import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { ErrorHandler, EventsNotEnabledError, InternalMcpError, toMcpError } from '../errors';
 import { type Scope } from '../scope/scope.instance';
+import { protocolErrorOf } from '../transport/mcp-handlers/mcp-error.utils';
 import { withMcpSurface } from '../transport/mcp-handlers/mcp-surface';
 import { type ConnectOptions, type DirectClient } from './client.types';
 import {
@@ -213,11 +214,15 @@ export class DirectMcpServerImpl implements DirectMcpServer {
   }
 
   async callTool(name: string, args?: Record<string, unknown>, options?: DirectCallOptions): Promise<CallToolResult> {
-    return this.runFlow<CallToolResult>(
-      'tools:call-tool',
-      { method: 'tools/call', params: { name, arguments: args ?? {} } },
-      options,
-    );
+    try {
+      return await this.runFlow<CallToolResult>(
+        'tools:call-tool',
+        { method: 'tools/call', params: { name, arguments: args ?? {} } },
+        options,
+      );
+    } catch (error) {
+      throw protocolFailureOf(error);
+    }
   }
 
   async registerTool(definition: RuntimeToolDefinition): Promise<() => void> {
@@ -367,6 +372,16 @@ export class DirectMcpServerImpl implements DirectMcpServer {
 }
 
 /** The error a direct call rejects with: FlowControl is a control flow mechanism, not an error. */
+/**
+ * A `tools/call` failure the MCP spec answers as a protocol error (an unknown tool, a malformed call, a missing client
+ * capability) rejects a direct call with the same JSON-RPC error `connect()` and MCP clients get (#1704). Any other
+ * failure is returned as it is.
+ */
+function protocolFailureOf(error: unknown): unknown {
+  if (!isFrontMcpError(error) || (error as { outcome?: unknown }).outcome !== 'protocol') return error;
+  return protocolErrorOf(error, { method: 'tools/call' });
+}
+
 function toDirectFailure(error: unknown): unknown {
   if (!(error instanceof FlowControl)) return error;
   // For `fail`, propagate the original error (set by FlowControl.fail)

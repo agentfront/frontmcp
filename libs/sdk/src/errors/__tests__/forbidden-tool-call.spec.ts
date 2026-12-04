@@ -21,7 +21,7 @@ class EdgeOnlyTool extends ToolContext {
 @App({ id: 'desk', name: 'Desk', tools: [EdgeOnlyTool] })
 class DeskApp {}
 
-it("answers a tools/call refused by availableWhen with an isError result, _meta.code 'ENTRY_UNAVAILABLE'", async () => {
+it('answers a tools/call to a tool availableWhen keeps from this environment as an unknown tool: -32602 (#1704)', async () => {
   const instance = await FrontMcpInstance.createForGraph({
     info: { name: 'forbidden-tool-call', version: '1.0.0' },
     apps: [DeskApp],
@@ -32,10 +32,10 @@ it("answers a tools/call refused by availableWhen with an isError result, _meta.
   const client = new Client({ name: 'test-client', version: '1.0.0' });
   await client.connect(server.clientTransport);
   try {
-    const result = await client.callTool({ name: 'edge_only', arguments: {} });
+    const refusal = await client.callTool({ name: 'edge_only', arguments: {} }).catch((error: unknown) => error);
 
-    expect(result.isError).toBe(true);
-    expect((result._meta as { code?: string } | undefined)?.code).toBe('ENTRY_UNAVAILABLE');
+    // The same answer an unknown tool gets, so the hidden tool's existence does not leak
+    expect(refusal).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND', tool: 'edge_only' } });
   } finally {
     await client.close();
     await server.close();

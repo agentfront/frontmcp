@@ -134,10 +134,11 @@ describe('lazy app listings', () => {
     };
     const client = await track(connect(lazyServer(billingImport(), { manifest: stale })));
 
-    const result = await client.callTool('payout', { customer: 'acme', cents: 1 });
-
-    expect(result).toEqual(expect.objectContaining({ isError: true }));
-    expect(JSON.stringify(result)).toMatch(/payout/);
+    // An unknown tool is a JSON-RPC -32602 error (#1704)
+    await expect(client.callTool('payout', { customer: 'acme', cents: 1 })).rejects.toMatchObject({
+      code: -32602,
+      data: { code: 'TOOL_NOT_FOUND', tool: 'payout' },
+    });
     expect(JSON.stringify(await client.listTools())).not.toContain('payout');
   });
 });

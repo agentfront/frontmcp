@@ -123,7 +123,7 @@ describe('@Agent({ authorities })', () => {
       { name: 'invoke_refunds', arguments: {} },
       { headers },
     );
-    return message.result as ToolCallResult;
+    return (message.result ?? { isError: true, error: message.error }) as ToolCallResult;
   }
 
   it('hides invoke_<agent> from callers the rule refuses', async () => {
@@ -138,9 +138,14 @@ describe('@Agent({ authorities })', () => {
     const anonymous = await invoke();
     const byMember = await invoke(member);
 
-    expect([anonymous, byMember].map((result) => ({ isError: result.isError, code: result._meta?.['code'] }))).toEqual([
-      { isError: true, code: 'AUTHORITY_DENIED' },
-      { isError: true, code: 'AUTHORITY_DENIED' },
+    // The rule hides the agent's tool from them: a call is answered as for an unknown tool (#1704)
+    const errorOf = (result: ToolCallResult) =>
+      (result as { error?: { code: number; data?: { code?: string } } }).error;
+    expect(
+      [anonymous, byMember].map((result) => ({ code: errorOf(result)?.code, data: errorOf(result)?.data?.code })),
+    ).toEqual([
+      { code: -32602, data: 'TOOL_NOT_FOUND' },
+      { code: -32602, data: 'TOOL_NOT_FOUND' },
     ]);
   });
 

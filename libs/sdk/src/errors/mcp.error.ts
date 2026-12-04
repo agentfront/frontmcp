@@ -337,11 +337,58 @@ brandClass(InternalMcpError, '@frontmcp/sdk:InternalMcpError');
 // ============================================================================
 
 /**
- * Tool not found error
+ * A `tools/call` naming a tool the caller cannot call: unknown, or hidden from it (`internal`, `availableWhen`,
+ * skills-only mode, `authorities`). The MCP spec answers an unknown tool with a protocol error, so it is JSON-RPC
+ * `-32602` in `tools/call` too, with `data.code: TOOL_NOT_FOUND` and `data.tool`.
  */
 export class ToolNotFoundError extends PublicMcpError {
-  constructor(toolName: string) {
+  readonly mcpErrorCode = MCP_ERROR_CODES.INVALID_PARAMS;
+  override readonly outcome = 'protocol';
+
+  /**
+   * @param hiddenBecause Why a tool that exists is hidden from the caller. Development adds it to the message, so a
+   *   developer sees why; production answers exactly as for an unknown tool, so a hidden tool does not leak.
+   */
+  constructor(
+    readonly toolName: string,
+    readonly hiddenBecause?: string,
+  ) {
     super(`Tool "${toolName}" not found`, 'TOOL_NOT_FOUND', 404);
+  }
+
+  override getPublicMessage(): string {
+    if (!this.hiddenBecause || isProduction()) return this.message;
+    return `${this.message}\n(Development only: the tool exists, but ${this.hiddenBecause}. Production answers as for an unknown tool.)`;
+  }
+
+  override publicData(): { tool: string } {
+    return { tool: this.toolName };
+  }
+}
+
+/**
+ * A request whose params don't fit the method's request schema: JSON-RPC `-32602`, a protocol error in `tools/call`
+ * too (the MCP spec's "malformed request").
+ */
+export class InvalidRequestParamsError extends PublicMcpError {
+  readonly mcpErrorCode = MCP_ERROR_CODES.INVALID_PARAMS;
+  override readonly outcome = 'protocol';
+
+  constructor(
+    message = 'Invalid params',
+    readonly issues?: ReadonlyArray<{ path?: ReadonlyArray<PropertyKey>; message?: string }>,
+  ) {
+    super(message, 'INVALID_REQUEST_PARAMS', 400);
+  }
+
+  override publicData(): { issues?: Array<{ path: string; message: string }> } {
+    if (!this.issues?.length) return {};
+    return {
+      issues: this.issues.slice(0, MAX_REPORTED_VALIDATION_ISSUES).map((issue) => ({
+        path: (issue.path ?? []).map(String).join('.'),
+        message: issue.message ?? 'invalid',
+      })),
+    };
   }
 }
 
@@ -799,6 +846,9 @@ export function invalidOutputFromParseFailure(
  * Invalid method error
  */
 export class InvalidMethodError extends PublicMcpError {
+  readonly mcpErrorCode = MCP_ERROR_CODES.INVALID_PARAMS;
+  override readonly outcome = 'protocol';
+
   constructor(method: string, expected: string) {
     super(`Invalid method "${method}". Expected "${expected}"`, 'INVALID_METHOD', 400);
   }

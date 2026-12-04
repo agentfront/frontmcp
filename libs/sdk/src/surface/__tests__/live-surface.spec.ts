@@ -1,6 +1,6 @@
 import type { EnabledOption, EnabledResolver, EnabledSource } from '../../common/metadata/enabled.metadata';
 import { STATELESS_SESSION_ID } from '../../transport/transport.types';
-import { LiveSurface, surfaceHash, type LiveSurfaceScope } from '../live-surface';
+import { LiveSurface, surfaceHash, type LiveSurfaceOptions, type LiveSurfaceScope } from '../live-surface';
 
 class TestSource implements EnabledSource {
   readonly listeners = new Set<() => void>();
@@ -54,7 +54,7 @@ function testScope(connected: (sessionId: string) => boolean = () => true, enabl
   };
 }
 
-function surfaceOf(scope: ReturnType<typeof testScope>, options?: { windowMs?: number; maxSessions?: number }) {
+function surfaceOf(scope: ReturnType<typeof testScope>, options?: LiveSurfaceOptions) {
   return new LiveSurface(scope as unknown as LiveSurfaceScope, options);
 }
 
@@ -293,6 +293,31 @@ describe('LiveSurface', () => {
       expect(surface.isStale('never-listed')).toBe(false);
       expect(surface.isStale(undefined)).toBe(false);
       surface.stop();
+    });
+
+    it('tells whether the list a session was last shown named a tool, sharing one copy of each list (#1704)', () => {
+      const scope = testScope();
+      const surface = surfaceOf(scope);
+      const hash = surface.recordToolList('session-1', ['echo', 'review_list']);
+      surface.recordToolList('session-2', ['review_list', 'echo']);
+
+      expect(surface.wasListed('session-1', 'review_list')).toBe(true);
+      expect(surface.wasListed('session-2', 'no_such_tool')).toBe(false);
+      expect(surface.wasListed('never-listed', 'echo')).toBeUndefined();
+      expect(surface.wasListed(undefined, 'echo')).toBeUndefined();
+      expect(surface.wasListedIn(hash, 'echo')).toBe(true);
+      expect(surface.wasListedIn(surfaceHash(['elsewhere']), 'echo')).toBeUndefined();
+    });
+
+    it('remembers a bounded number of distinct lists, dropping the one listed least recently', () => {
+      const scope = testScope();
+      const surface = surfaceOf(scope, { maxLists: 1 });
+      const first = surface.recordToolList('session-1', ['a']);
+      surface.recordToolList('session-2', ['b']);
+
+      expect(surface.wasListedIn(first, 'a')).toBeUndefined();
+      expect(surface.wasListed('session-1', 'a')).toBeUndefined();
+      expect(surface.wasListed('session-2', 'b')).toBe(true);
     });
 
     it('sends a stale session list_changed and answers it as current after that', () => {

@@ -76,8 +76,11 @@ describe('connect() with an authToken', () => {
     const token = await issuer.sign({ aud: AUDIENCE, realm: { roles: ['viewer'] } }, 'bob');
     const client = await connect(transparent, { authToken: token, mode: 'cli' });
     try {
-      const result = (await client.callTool('refund_order', {})) as { isError?: boolean };
-      expect(result.isError).toBe(true);
+      // The rule hides the tool from this caller, so it is answered as an unknown tool (#1704)
+      await expect(client.callTool('refund_order', {})).rejects.toMatchObject({
+        code: -32602,
+        data: { code: 'TOOL_NOT_FOUND' },
+      });
     } finally {
       await client.close();
     }
@@ -155,7 +158,7 @@ describe('connect() with an authToken', () => {
     const client = await connect(config(undefined), { authToken: token });
     try {
       expect(structured(await client.callTool('who_is_calling', {}))).toEqual({ sub: null, token, roles: [] });
-      expect((await client.callTool('refund_order', {})) as { isError?: boolean }).toMatchObject({ isError: true });
+      await expect(client.callTool('refund_order', {})).rejects.toMatchObject({ data: { code: 'TOOL_NOT_FOUND' } });
     } finally {
       await client.close();
     }

@@ -143,6 +143,8 @@ describe('startup check for authorities profile names', () => {
 
     const { message } = await rpc20260728(server.handler, 'tools/call', { name: 'refund', arguments: {} });
 
-    expect(message.result).toMatchObject({ isError: true, _meta: { code: 'AUTHORITY_DENIED' } });
+    // The profiles hide the tool from this caller, so it is answered as an unknown tool (#1704)
+    expect(message.error).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND' } });
+    expect(String(message.error?.['message'])).toContain('its authorities refuse this caller');
   });
 });
