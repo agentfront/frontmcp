@@ -804,7 +804,7 @@ import { agentGrantor, extendDelegation } from '@frontmcp/plugin-approval';
 
 const toPlanner = { delegatorId: 'user-123', delegateId: 'planner-agent', purpose: 'release' };
 const toDeployer = extendDelegation(toPlanner, 'deploy-agent'); // depth 2
-await this.approval.grantSessionApproval('ops:deploy', { grantedBy: agentGrantor('deploy-agent', toDeployer) });
+await this.approval.grantSessionApproval('ops.deploy', { grantedBy: agentGrantor('deploy-agent', toDeployer) });
 ```
 
 A grant whose chain is deeper than `maxDelegationDepth`, broken (a delegator that wasn't the previous delegate) or names
@@ -932,8 +932,8 @@ record anything else; `userGrantor`'s third argument is an options object, not t
 ```typescript
 import { policyGrantor, userGrantor } from '@frontmcp/plugin-approval';
 
-await this.approval.grantSessionApproval('my-app:file_write', { grantedBy: policyGrantor('safe-list') });
-await this.approval.grantUserApproval('my-app:file_write', {
+await this.approval.grantSessionApproval('my-app.file_write', { grantedBy: policyGrantor('safe-list') });
+await this.approval.grantUserApproval('my-app.file_write', {
   grantedBy: userGrantor('user-123', 'Jane Doe', { method: 'interactive' }),
 });
 ```

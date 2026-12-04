@@ -70,7 +70,7 @@ Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client
 - [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code`
 - [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
 - [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name
-- [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of : (planned)
+- [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of :
 - [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
 - [BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8): Form bodies and Express 4 query strings are flat fields, and JSON must be UTF-8
@@ -272,7 +272,7 @@ Provider scope, ESM app namespaces, the namespace separator, duplicate names.
 
 - [BC2-041](BREAKING_CHANGES.v2.md#bc2-041-server-providers-are-one-instance-per-server): Server providers are one instance per server
 - [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name
-- [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of : (planned)
+- [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of :
 - [BC2-015](BREAKING_CHANGES.v2.md#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup): Two available entries of one app under one name fail startup
 
 **Server providers (BC2-041).** Only a server with more than one endpoint (a `standalone` app, or `splitByApp`) sees a
@@ -298,7 +298,17 @@ difference in what is built, but every server is checked at startup.
 - Verify: the server starts (two apps with one default id stop it with `DuplicateAppIdError`, naming `namespace`),
   and `tools/list` shows the names your clients expect.
 
-<!-- TODO: what to check, what to change, how to verify -->
+**The namespace separator (BC2-045).**
+
+- Check: every stored name with `:` between a namespace or an app id and a name: `this.callTool('billing:refund')`,
+  client allow-lists and saved approvals, authorities rules, `publicAccess`, cache `toolPatterns` and invalidation
+  targets, tests that assert `tools/list`. `frontmcp upgrade` changes none of them: `:` appears in too many other
+  strings (scopes, flow names, URIs) to rewrite safely.
+- Change: write them with `.` (`billing.refund`, `status.get_status`), and grant approvals stored under the old ids
+  again. Shorten a namespace that makes a tool name longer than 128 characters.
+- Verify: the server starts (`TOOL_NAME_TOO_LONG` names a tool that is too long), `tools/list` shows dotted names,
+  and each client you support lists and calls them. An OpenAI or Claude model sees them with `_` through FrontMCP's
+  LLM formats and agent adapters, which map the calls back.
 
 ### Skills
 

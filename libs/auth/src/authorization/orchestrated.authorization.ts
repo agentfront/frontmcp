@@ -456,7 +456,7 @@ export class OrchestratedAuthorization extends AuthorizationBase {
    * @example
    * ```typescript
    * // User clicks auth link for Slack app
-   * await auth.addAppAuthorization('slack', ['slack:send_message', 'slack:list_channels'], {
+   * await auth.addAppAuthorization('slack', ['slack.send_message', 'slack.list_channels'], {
    *   accessToken: slackAccessToken,
    *   refreshToken: slackRefreshToken,
    *   expiresIn: 3600,

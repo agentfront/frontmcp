@@ -19,7 +19,7 @@ export { consentConfigSchema };
  * Tool consent item schema - represents a tool available for consent
  */
 export const consentToolItemSchema = z.object({
-  /** Tool ID (e.g., 'slack:send_message') */
+  /** Tool ID (e.g., 'slack.send_message') */
   id: z.string().min(1),
   /** Tool name for display */
   name: z.string().min(1),

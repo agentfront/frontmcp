@@ -82,7 +82,7 @@ import { app, FrontMcp } from '@frontmcp/sdk';
 export default class Server {}
 ```
 
-`@org/analytics` sets no `namespace`, so its tools are named after the unscoped package name: `analytics:<tool>`. The app id follows the namespace, so two apps whose defaults match (two apps of one package, or `@a/tools` and `@b/tools`) stop startup with `DuplicateAppIdError`: give each its own `namespace`. Set `namespace: '@org/analytics'` to keep the 1.x names.
+`@org/analytics` sets no `namespace`, so its tools are named after the unscoped package name: `analytics.<tool>`. The app id follows the namespace, so two apps whose defaults match (two apps of one package, or `@a/tools` and `@b/tools`) stop startup with `DuplicateAppIdError`: give each its own `namespace`. Set `namespace: '@org/analytics'` to keep the 1.x names.
 
 `app.esm(specifier, options?)` accepts a package specifier (e.g., `'@acme/tools@^1.0.0'`) and optional `EsmAppOptions`:
 
@@ -121,7 +121,7 @@ app.esm('@internal/tools@^2.0.0', {
 - **Plain-object tools** (`{ name, inputSchema?, execute }`): the arguments are checked against a JSON Schema `inputSchema` (`Invalid tool input` otherwise). Without an `outputSchema`, an object answer is sent as JSON text with `structuredContent`, and a string or number as its text.
 - **Providers:** the package's `providers` (a `providers` array, or exported `@Provider` classes) serve the package's own entries, before the server's providers, and no other app. Its tools, resources, prompts, agents and jobs resolve them with `this.get(Token)`; a plain-object one gets the call's context as its last argument (`execute(input, context)`, `read(uri, params, context)`), and `context.get(Token)`. Each loaded version has its own: a `GLOBAL` provider (the default) is built when the version loads, a `CONTEXT` one for the calls that use it. A `GLOBAL` provider's `onBootstrap()` runs when the version loads, its `onReady()` when the server is ready (for a version auto-update loads, before it is swapped in: a provider that fails in `onReady()` keeps the loaded version serving), and its `onShutdown()` when the server shuts down; a `CONTEXT` provider gets none of these hooks. A version that auto-update replaces keeps its providers until then, so calls, agent runs and job runs still running on it finish. Each update therefore keeps one more set of the package's `GLOBAL` providers, with whatever they hold (connection pools, timers, caches), until the server restarts; the update's log line says how many replaced versions are kept. Choose `intervalMs` with how often the package is released in mind, or restart the server to let them go. An entry of `providers` that isn't a provider, or a provider that fails to build, stops the server; auto-update keeps the loaded version and shuts down what the new one built. Up to 1.11.2 a package's providers were not loaded.
 - **Workers and duties:** a package's `@Worker` and `@Duty` providers run as a local `@App`'s do (see `create-worker`, `create-duty`). When auto-update replaces a version, the old version's workers and duties stop first (runs aborted and awaited, leases released), then the new version starts its own: a `'process'` worker never runs twice, and the new classes take the names without a `WorkerNameConflictError` or `DutyNameConflictError`. The replace waits for each run up to `lifecycle.shutdownHookTimeoutMs` (3000 ms by default). A run that has not ended by then fails the replace, logged as `Provider "<Class>" did not stop its background work within <ms> ms`: the new version is discarded, the old one keeps serving, and that worker or duty starts again once the run has ended. Their own `onShutdown()` runs once, when the server shuts down, as the other providers'. When the new version fails to start (a provider's `onReady()` throws, or a worker or duty of it cannot start, as when two of its classes share a name), it is discarded and the old version keeps serving, its workers and duties running again. A lease store that cannot be opened does not fail the start: each lease check tries it again and `/readyz` shows the worker or duty `unhealthy` meanwhile, so that version is swapped in and its leased workers and duties run once the store opens.
-- **Skills and agents** are served as a local `@App`'s are, under their own names (the namespace prefixes only tools, resources and prompts), and `filter` matches them under `skills` and `agents`. A skill is a `@Skill` class, a `skill()` result, or a plain `{ name, description, instructions, tools? }` object checked as `skill()` checks it; a tool it names that the package exports gets the name the app serves it under (`echo` becomes `acme:echo`). An agent is listed and called as its `invoke_<agent>` tool. A value in `skills` or `agents` that isn't one stops the server. When auto-update loads a new version, its skills and agents replace the old version's, clients get one `list_changed` for each list that changed (`tools`, `resources`, `skills`), and an agent run already going finishes on the old version. A server that had no skills or agents serves the first ones a new version brings. Up to 1.11.2 a package's skills and agents were not loaded.
+- **Skills and agents** are served as a local `@App`'s are, under their own names (the namespace prefixes only tools, resources and prompts), and `filter` matches them under `skills` and `agents`. A skill is a `@Skill` class, a `skill()` result, or a plain `{ name, description, instructions, tools? }` object checked as `skill()` checks it; a tool it names that the package exports gets the name the app serves it under (`echo` becomes `acme.echo`). An agent is listed and called as its `invoke_<agent>` tool. A value in `skills` or `agents` that isn't one stops the server. When auto-update loads a new version, its skills and agents replace the old version's, clients get one `list_changed` for each list that changed (`tools`, `resources`, `skills`), and an agent run already going finishes on the old version. A server that had no skills or agents serves the first ones a new version brings. Up to 1.11.2 a package's skills and agents were not loaded.
 - **Jobs and workflows** join the server's job system as a local `@App`'s do, under their own names (a workflow's steps name the package's jobs as the package does), and `filter` matches them under `jobs` and `workflows`. A job is a `@Job` class or a `job()` function, built on the package's providers; a workflow is a `@Workflow` class or a `workflow()` value. They turn the job system on (`execute_job`, `list_jobs`, ...) unless the server sets `jobs.enabled: false`, which leaves them unserved. When auto-update loads a new version, its jobs and workflows replace the old version's, starting the job system if the old version had none. A job run already going finishes on the old version's job; each workflow step runs the job the server has when the step starts. A value in `jobs` or `workflows` that isn't one stops the server.
 
 ## Remote Apps (External MCP Servers)
@@ -308,29 +308,29 @@ Such an app with its own `local` or `remote` auth is its own authorization serve
 
 ## Tool Namespacing
 
-A local app's tool keeps its own name while no other tool in the server shares it. When two tools share a name, each is listed with its owner's id as a prefix: `appId:toolName`.
+A local app's tool keeps its own name while no other tool in the server shares it. When two tools share a name, each is listed with its owner's id as a prefix: `appId.toolName`. The prefix and the name are joined by `.`, which the MCP spec allows in a tool name (up to 1.x it was `:`), and a tool name longer than 128 characters stops startup.
 
 ```typescript
 @App({ id: 'billing', name: 'Billing', tools: [SearchTool] })
 class BillingApp {}
-// Listed as: billing:search (another app also has `search`)
+// Listed as: billing.search (another app also has `search`)
 
 @App({ id: 'inventory', name: 'Inventory', tools: [SearchTool, CheckStockTool] })
 class InventoryApp {}
-// Listed as: inventory:search and check_stock
+// Listed as: inventory.search and check_stock
 ```
 
 For remote and ESM apps, the `namespace` option controls the prefix:
 
 ```typescript
 app.remote('https://api.example.com/mcp', { namespace: 'api' });
-// Remote tools are exposed as: api:tool_name
+// Remote tools are exposed as: api.tool_name
 
 app.esm('@acme/tools@^1.0.0', { namespace: 'acme' });
-// ESM tools are exposed as: acme:tool_name
+// ESM tools are exposed as: acme.tool_name
 ```
 
-A remote or ESM app's id is its `name`, else its `namespace`, else the package name (or the URL's first host label). Two such apps with one id stop startup with `DuplicateAppIdError`, so give each `app.esm()` of the same package its own `name` or `namespace`.
+A remote or ESM app's id is its `name`, else its `namespace`, else the unscoped package name (or the URL's first host label). Two such apps with one id stop startup with `DuplicateAppIdError`, so give each `app.esm()` of the same package its own `name` or `namespace`. Resource URIs keep the remote server's or the package's own; only resource names get the prefix.
 
 ## Shared Tools
 
@@ -489,7 +489,7 @@ export default class Server {}
 | Pattern              | Correct                                                                                       | Incorrect                                                                     | Why                                                                                                                                |
 | -------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | Shared tools         | `@FrontMcp({ tools: [HealthCheckTool] })` (server-level)                                      | Duplicating the tool class in every `@App` `tools` array                      | Server-level tools are automatically shared across all apps without duplication                                                    |
-| App namespacing      | `@App({ id: 'billing', name: 'Billing', tools: [ChargeTool] })`                               | Omitting `id` when multiple apps have tools with the same name                | The `id` field controls the namespace prefix (`billing:charge_card`); without it collisions occur                                  |
+| App namespacing      | `@App({ id: 'billing', name: 'Billing', tools: [ChargeTool] })`                               | Omitting `id` when multiple apps have tools with the same name                | The `id` field controls the namespace prefix (`billing.charge_card`); without it collisions occur                                  |
 | Remote auth          | `remoteAuth: { mode: 'static', credentials: { type: 'bearer', value: token } }`               | Passing the token directly as a string to `remoteAuth`                        | `remoteAuth` expects a structured object with `mode` and `credentials` fields                                                      |
 | Standalone isolation | `standalone: true` for fully isolated apps                                                    | `standalone: true` when you still want tools visible in the parent server     | Use `standalone: 'includeInParent'` to get scope isolation with parent visibility                                                  |
 | Per-app auth         | `auth: { mode: 'remote', provider: '...', clientId: '...' }` on `@App`                        | Configuring auth only at the `@FrontMcp` level when apps need different modes | Apps without their own `auth` inherit server-level config; set per-app `auth` for mixed modes                                      |
