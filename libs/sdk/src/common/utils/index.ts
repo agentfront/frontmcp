@@ -8,3 +8,4 @@ export * from './global-config.utils';
 export * from './primitive-filter';
 export * from './validate-remote-url';
 export * from './issuer-subject.utils';
+export * from './namespace.utils';

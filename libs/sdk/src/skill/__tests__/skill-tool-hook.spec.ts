@@ -225,6 +225,50 @@ describe('SkillToolGuardHook', () => {
       });
     });
 
+    it("takes an ESM or remote tool's own name from its annotations", async () => {
+      const HookClass = createSkillToolGuardHook(sessionManager, {});
+      const hook = new HookClass();
+
+      await sessionManager.runWithSession('session-1', async () => {
+        sessionManager.activateSkill('test-skill', mockSkillContent, mockLoadResult);
+
+        // `esm.allowed_tool` is the package's `allowed_tool`, served under the `esm` namespace
+        const ctx = {
+          state: {
+            tool: {
+              name: 'esm.allowed_tool',
+              metadata: { name: 'esm.allowed_tool', annotations: { 'frontmcp:esmTool': 'allowed_tool' } },
+              fullName: 'esm-app:esm.allowed_tool',
+            },
+          },
+        } as SkillToolHookContext;
+
+        await expect(hook.checkSkillToolAuthorization(ctx)).resolves.not.toThrow();
+      });
+    });
+
+    it('never cuts a dotted tool name at an arbitrary dot', async () => {
+      const HookClass = createSkillToolGuardHook(sessionManager, {});
+      const hook = new HookClass();
+
+      await sessionManager.runWithSession('session-1', async () => {
+        sessionManager.activateSkill('test-skill', mockSkillContent, mockLoadResult);
+
+        // `admin.allowed_tool` is a local tool's own name, not the allowlisted `allowed_tool`
+        const ctx = {
+          state: {
+            tool: {
+              name: 'admin.allowed_tool',
+              metadata: { name: 'admin.allowed_tool' },
+              fullName: 'ops:admin.allowed_tool',
+            },
+          },
+        } as SkillToolHookContext;
+
+        await expect(hook.checkSkillToolAuthorization(ctx)).rejects.toThrow(ToolNotAllowedError);
+      });
+    });
+
     it('should use fullName as fallback when no other name available', async () => {
       const HookClass = createSkillToolGuardHook(sessionManager, {});
       const hook = new HookClass();

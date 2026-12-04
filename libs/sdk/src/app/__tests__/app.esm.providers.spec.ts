@@ -93,14 +93,14 @@ describe('App.esm() providers', () => {
   it("gives the package's entries its providers: one GLOBAL instance per loaded version", async () => {
     const srv = await createGateway();
 
-    expect(textOf(await srv.callTool('acme:greet', {}))).toBe('hello #1');
-    expect(textOf(await srv.callTool('acme:greet', {}))).toBe('hello #2');
+    expect(textOf(await srv.callTool('acme.greet', {}))).toBe('hello #1');
+    expect(textOf(await srv.callTool('acme.greet', {}))).toBe('hello #2');
   });
 
   it('passes a plain-object tool the call context, whose get() resolves the package providers', async () => {
     const srv = await createGateway();
 
-    expect(textOf(await srv.callTool('acme:plain_greet', {}))).toBe('hello');
+    expect(textOf(await srv.callTool('acme.plain_greet', {}))).toBe('hello');
   });
 
   it('builds a CONTEXT-scoped provider for the calls that use it, not at load', async () => {
@@ -122,7 +122,7 @@ describe('App.esm() providers', () => {
     const srv = await createGateway();
     expect(built).toBe(0);
 
-    expect(textOf(await srv.callTool('acme:stamp', {}))).toBe('1');
+    expect(textOf(await srv.callTool('acme.stamp', {}))).toBe('1');
   });
 
   it('runs onBootstrap() at load, onReady() once the server is ready, and onShutdown() when it shuts down', async () => {
@@ -211,12 +211,12 @@ describe('App.esm() providers across versions', () => {
 
   it("builds the new version's providers, runs their onReady(), and keeps the old ones until shutdown", async () => {
     const { srv, poll } = await startPolling();
-    expect(textOf(await srv.callTool('acme:greet', {}))).toBe('hello #1');
+    expect(textOf(await srv.callTool('acme.greet', {}))).toBe('hello #1');
     load.mockResolvedValueOnce(versionOf('1.1.0', 'hi'));
 
     await poll();
 
-    expect(textOf(await srv.callTool('acme:greet', {}))).toBe('hi #1');
+    expect(textOf(await srv.callTool('acme.greet', {}))).toBe('hi #1');
     expect(events).toEqual(['bootstrap 1.0.0', 'ready 1.0.0', 'bootstrap 1.1.0', 'ready 1.1.0']);
 
     await server?.dispose();
@@ -235,7 +235,7 @@ describe('App.esm() providers across versions', () => {
 
     await poll();
 
-    expect(textOf(await srv.callTool('acme:greet', {}))).toBe('hello #1');
+    expect(textOf(await srv.callTool('acme.greet', {}))).toBe('hello #1');
     expect(events).toEqual(['bootstrap 1.0.0', 'ready 1.0.0', 'bootstrap 1.1.0', 'shutdown 1.1.0']);
   });
 });

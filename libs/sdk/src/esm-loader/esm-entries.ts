@@ -1,4 +1,4 @@
-import { sha256Hex } from '@frontmcp/utils';
+import { namespacedName, sha256Hex } from '@frontmcp/utils';
 
 import {
   isDecoratedPromptClass,
@@ -83,9 +83,12 @@ export function createPackageModuleLoader(options: {
 export function esmToolRecord(raw: unknown, namespace?: string): ToolRecord | undefined {
   if (isDecoratedToolClass(raw)) {
     const record = normalizeTool(raw);
-    const name = namespace ? `${namespace}:${record.metadata.name}` : record.metadata.name;
+    const ownName = record.metadata.name;
+    const name = namespace ? namespacedName(namespace, ownName) : ownName;
     record.metadata.name = name;
     record.metadata.id = name;
+    // The package's own name, as a plain-object tool carries it, so a skill's allowlist may name the tool by it
+    if (namespace) record.metadata.annotations = { ...record.metadata.annotations, 'frontmcp:esmTool': ownName };
     return record;
   }
   const definition = normalizeToolFromEsmExport(raw);
@@ -96,7 +99,7 @@ export function esmToolRecord(raw: unknown, namespace?: string): ToolRecord | un
 export function esmResourceRecord(raw: unknown, namespace?: string): ResourceRecord | undefined {
   if (isDecoratedResourceClass(raw)) {
     const record = normalizeResource(raw);
-    if (namespace) record.metadata.name = `${namespace}:${record.metadata.name}`;
+    if (namespace) record.metadata.name = namespacedName(namespace, record.metadata.name);
     return record;
   }
   const definition = normalizeResourceFromEsmExport(raw);
@@ -107,7 +110,7 @@ export function esmResourceRecord(raw: unknown, namespace?: string): ResourceRec
 export function esmPromptRecord(raw: unknown, namespace?: string): PromptRecord | undefined {
   if (isDecoratedPromptClass(raw)) {
     const record = normalizePrompt(raw);
-    if (namespace) record.metadata.name = `${namespace}:${record.metadata.name}`;
+    if (namespace) record.metadata.name = namespacedName(namespace, record.metadata.name);
     return record;
   }
   const definition = normalizePromptFromEsmExport(raw);

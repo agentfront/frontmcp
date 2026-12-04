@@ -85,8 +85,8 @@ describe('App.esm() new versions with authorities and no engine to check them', 
 
     await poll();
 
-    expect(toolNames(srv)).toContain('acme:echo');
-    expect(toolNames(srv)).not.toContain('acme:wipe');
+    expect(toolNames(srv)).toContain('acme.echo');
+    expect(toolNames(srv)).not.toContain('acme.wipe');
   });
 
   it('keeps the loaded version when the new one brings a skill with authorities', async () => {
@@ -96,6 +96,6 @@ describe('App.esm() new versions with authorities and no engine to check them', 
     await poll();
 
     expect(scopeOf(srv).skills.findByName('payroll')).toBeUndefined();
-    expect(toolNames(srv)).toContain('acme:echo');
+    expect(toolNames(srv)).toContain('acme.echo');
   });
 });
