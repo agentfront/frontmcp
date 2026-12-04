@@ -97,7 +97,7 @@ class CallsOffTool extends ToolContext {
       await this.callTool('off_tool', {});
       return { refusedWith: 'nothing' };
     } catch (error) {
-      return { refusedWith: (error as { code?: string }).code };
+      return { refusedWith: (error as { innerCode?: string }).innerCode };
     }
   }
 }
