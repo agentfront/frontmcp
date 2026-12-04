@@ -13,6 +13,7 @@ import { trimSlashes, trimTrailing } from '@frontmcp/utils';
 import type { ClientInfo, ElicitationCreateRequest, ElicitationHandler } from '../client/mcp-test-client.types';
 import type { InterceptorChain } from '../interceptor';
 import { errorMessage, isAbortError, markInterceptedError } from './error-utils';
+import { jsonRpcErrorIn } from './mcp-20260728';
 import { SseEventSplitter } from './sse-event-splitter';
 import type {
   JsonRpcRequest,
@@ -440,6 +441,9 @@ export class SseTransport implements McpTransport {
         clearTimeout(pending.timer);
         this.pending.delete(id);
       }
+      // A FrontMCP 2.0 server refuses with a JSON-RPC error (`data.code` says which); 401/403 stay `HTTP 401` / `HTTP 403`
+      const refusal = result.status === 401 || result.status === 403 ? undefined : jsonRpcErrorIn(result.body);
+      if (refusal?.error) return { jsonrpc: '2.0', id, error: refusal.error };
       return {
         jsonrpc: '2.0',
         id,
