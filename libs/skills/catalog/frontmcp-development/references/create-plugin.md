@@ -182,13 +182,15 @@ class MyServer {}
 
 `@Plugin({ scope })` decides where the plugin's hooks run, not where its providers live:
 
-- `'app'` (default): the hooks run for the entries of the app (or server) that installs the plugin.
+- `'app'` (default): the hooks run for the entries of the app (or server) that installs the plugin, list flows included: a `tools/list` hook gets that app's tools only, and a `tools/call` for a name no app has reaches no app's hooks.
 - `'server'`: the hooks run for every app's entries, even when the plugin is declared on a single `@App`. Its providers and context extensions stay with the app that installs it. A standalone app (`standalone: true`) cannot install a server-scoped plugin (`InvalidPluginScopeError`).
+
+The same plugin installed on two apps that contributes a tool (`ResultHandlesPlugin`'s `result_query`) lists it once, owned by the first app, and both apps' calls reach it; two different plugins that contribute a tool under one name stop the server at startup.
 
 One hook can widen its own reach instead, with its `appliesTo` option (see `create-plugin-hooks`, "HookOptions"):
 
 - `'uncovered-apps'`: also the entries of the apps that have no instance of the same hook, for gates an entry's metadata asks for (approval, feature flags).
-- `'all-apps'`: the entries of every app, like a `scope: 'server'` plugin's hooks, while the plugin's other hooks keep to its app. Use it for a single hook that guards or watches every app, such as a setup gate. It reads and can change every app's calls, so treat it like a server-level plugin.
+- `'all-apps'`: the entries of every app, like a `scope: 'server'` plugin's hooks, while the plugin's other hooks keep to its app. Use it for a single hook that guards or watches every app, such as a setup gate, or a list hook that needs the whole list. It reads and can change every app's calls, so treat it like a server-level plugin.
 
 Either way, the hooks reach only the apps that share a scope with the installing app: a standalone app, or each app of a `splitByApp` server, is a scope of its own. Install the plugin on the server (`@FrontMcp({ plugins })`) to reach every scope.
 

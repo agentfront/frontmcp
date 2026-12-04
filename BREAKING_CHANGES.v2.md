@@ -988,9 +988,35 @@ class EndpointCache {
 
 ## BC2-042: An app's plugin hooks see only that app's entries
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-An app's plugin hooks run on that app's entries only, list flows included; `'all-apps'` hooks and server plugins run on the joined list, and a call to a name no app has never reaches app hooks (#1706).
+In 1.x the list hooks of a plugin installed on an app (`tools/list`, `resources/list`, `resources/templates/list`, `prompts/list` and `skills:filter`) run over every app's entries, so a plugin on `billing` that hides `internal_*` tools also hides another app's `internal_health`; feature flags worked around it with `judgedItems()`. A `tools/call` for a name no app has runs every app plugin's call hooks. In 2.0 an app's hooks see only that app's entries, list flows included (#1706): each app's list hook gets that app's slice of the list (with `appliesTo: 'uncovered-apps'`, also the entries of apps no instance of it covers; entries no app owns, such as SEP-2640 `skill://` resources, stay in every slice, as every hook judges them when they are served), and what it leaves there goes back in the slice's places, so the other apps' entries, the list's order and its pages stay as they were; an item it adds goes after its app's last entry. `appliesTo: 'all-apps'` hooks and the hooks of server-level plugins see the whole list. An `@Around` list hook wraps the whole stage, so it still sees every entry. A `tools/call` for a name no app has runs no app's hooks (under BC2-030 it is answered before any hook). CodeCall and Skilled OpenAPI mark their whole-list hooks `'all-apps'`, and feature flags read only their slice. The same plugin installed on two apps that contributes a tool (`ResultHandlesPlugin`'s `result_query`) lists it once, owned by the first app, and both apps' calls reach it; two different plugins that contribute a tool under one name stop startup with `EntryValidationError` naming both. Unchanged: a hook in a flow about one entry (`tools/call`, `resources/read`, `prompts/get`, `completion/complete`) already ran for its own app only. To prepare: give `appliesTo: 'all-apps'` to an app plugin's list hook that must see other apps' entries (dedupe, reorder, a catalog built from the whole list), or install the plugin on the server; rename one of two plugin tools that share a name.
+
+**Before:**
+
+```typescript
+@Plugin({ name: 'hide-internal' })
+class HideInternal {
+  @ListToolsHook.Did('findTools') hide(ctx) {
+    ctx.state.set(
+      'tools',
+      ctx.state.tools.filter(({ tool }) => !tool.name.startsWith('internal_')),
+    );
+  }
+}
+@App({ name: 'billing', plugins: [HideInternal] })
+class Billing {}
+// 1.x: ops' internal_health is hidden too, although the plugin is installed on billing only
+```
+
+**After:**
+
+```typescript
+// 2.0: the hook gets billing's tools only; ops' internal_health stays listed
+@ListToolsHook.Did('findTools') hide(ctx) { /* ctx.state.tools: billing's tools */ }
+// to see every app's tools, say so
+@ListToolsHook.Did('findTools', { appliesTo: 'all-apps' }) hideEverywhere(ctx) { /* the whole list */ }
+```
 
 **Automatic fix:** no
 
