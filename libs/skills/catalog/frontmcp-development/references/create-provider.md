@@ -101,6 +101,10 @@ export const databaseProvider = AsyncProvider({
 });
 ```
 
+`inject` names the providers `useFactory` receives, in order: a function that returns the tokens
+(`() => [Settings] as const`), or, in a JavaScript config, the list itself (`[Settings]`). Without it the factory
+receives no arguments.
+
 `scope` is `ProviderScope.GLOBAL` (the default: one instance per process/worker, right for
 pools and clients) or `ProviderScope.CONTEXT` (one instance per request). A client that opens a
 session (MCP before 2026-07-28) keeps one CONTEXT instance for the session the server verified;
