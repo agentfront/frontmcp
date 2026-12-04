@@ -477,7 +477,7 @@ class AdminApp {}
   ],
   tools: [HealthCheckTool], // shared across all apps
   plugins: [TracingPlugin, PiiPlugin], // shared across all apps
-  providers: [DatabaseProvider], // shared across all apps
+  providers: [DatabaseProvider], // one instance per server, shared by every app and endpoint
 })
 export default class Server {}
 ```

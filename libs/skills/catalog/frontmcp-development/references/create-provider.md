@@ -122,7 +122,7 @@ storage keyed by the caller's identity.
 })
 class MyApp {}
 
-// OR at server level (shared across all apps)
+// OR at server level: one instance shared by every app and endpoint of the server
 @FrontMcp({
   info: { name: 'my-server', version: '1.0.0' },
   apps: [MyApp],
@@ -380,7 +380,8 @@ in a `@Duty` provider instead (see `create-duty`).
 | Background work that should run only while serving | `onReady()`                                                           | `onShutdown()` |
 
 - Hooks are found by method name. A provider that already had a method called `onBootstrap`, `onReady` or `onShutdown` has it called since 1.11, with no arguments. That includes a third-party client registered with `useValue` or returned by a factory (an SDK's `onReady(callback)`, for example): wrap such a client in a provider class.
-- A `useValue` object registered in more than one place of a server runs its hooks once for that server. Its `onShutdown()` runs once every scope that holds it (each app of a `splitByApp` server) has shut down its own providers, so the providers that depend on it shut down first.
+- A server provider (`@FrontMcp({ providers })`) is one instance for the whole server (2.0): every endpoint (the root, each `standalone` app, each app of `splitByApp`) uses it, its `onBootstrap()` runs once before the endpoints are built, `onReady()` once after all of them, and `onShutdown()` once after every endpoint has stopped. `perEndpoint: true` on a server provider builds one per endpoint instead, as 1.x did for all of them; only such a provider may inject the endpoint's own tokens (`ScopeEntry`, `FrontMcpContextStorage`, `EventPublisher`, ...), and a shared one that does fails startup with `ServerProviderScopeTokenError`. `@App({ providers })` refuses `perEndpoint`. A `CONTEXT` provider is still built per request.
+- A `useValue` object registered in more than one place of a server runs its hooks once for that server. Its `onShutdown()` runs once every scope that holds it has shut down its own providers, so the providers that depend on it shut down first.
 - `onReady()` is awaited: `createDirect()`, `connect()` and the handlers return, and `bootstrap()` and `runStdio()` install their SIGTERM / SIGINT handlers, once every `onReady()` has settled. Start long work there without awaiting it, as `SearchIndex` does.
 - A host you assemble from `FrontMcpInstance.createForGraph()` runs the `onReady()` hooks itself, with `instance.emitProvidersReady()`.
 - `frontmcp build` (and `skills install` / `skills export --from-entry`) boots the server only to read its entries: providers are built and `onBootstrap()` and `onShutdown()` run, `onReady()` never does. So does `connect(config, { mode: 'manifest' })`. A provider that connects in its constructor, factory or `onBootstrap()` connects at build time too: make it fail fast when the service is unreachable (the build stops waiting for a boot after 60 s).
