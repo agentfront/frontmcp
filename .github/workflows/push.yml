@@ -94,12 +94,16 @@ jobs:
         run: node --test scripts/*.test.mjs
 
   # Type-check the affected projects, specs included (Jest compiles specs with swc, which does not check types)
-  typecheck:
-    name: "Typecheck"
+  # Discover the affected projects with a typecheck target and split them into chunks, so typecheck runs
+  # as parallel jobs. As one job it took about 20 minutes, half of it rebuilding the libraries it depends on.
+  discover-typecheck:
+    name: "Discover Typecheck Projects"
     needs: setup
     runs-on: ubuntu-latest
-    env:
-      NX_DAEMON: "false"
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.discover.outputs.chunks }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -111,14 +115,63 @@ jobs:
         with:
           node-version: ${{ needs.setup.outputs.node-version }}
 
-      - name: Restore Nx cache
-        uses: ./.github/actions/nx-cache-restore
-
       - name: Set Nx SHAs
         uses: nrwl/nx-set-shas@v5
 
-      - name: Run typecheck
-        run: npx nx affected -t typecheck --parallel 3
+      - name: Discover typecheck projects and create chunks
+        id: discover
+        run: |
+          PROJECTS_JSON=$(npx nx show projects --affected --withTarget typecheck --json 2>/dev/null | jq -c 'sort' || echo "[]")
+          [ "$PROJECTS_JSON" = "null" ] && PROJECTS_JSON="[]"
+          echo "Found $(echo "$PROJECTS_JSON" | jq 'length') affected typecheck projects"
+          # Round-robin over 4 chunks (sorted, so deterministic). No affected project still gives one empty chunk,
+          # because a matrix cannot be empty.
+          CHUNKS=$(echo "$PROJECTS_JSON" | jq -c --argjson groups 4 '
+            if length == 0 then [{ index: 0, projects: [] }]
+            else to_entries | group_by(.key % $groups) | map(map(.value)) | to_entries | map({ index: .key, projects: .value })
+            end')
+          echo "Created $(echo "$CHUNKS" | jq 'length') chunks"
+          echo "chunks=$CHUNKS" >> "$GITHUB_OUTPUT"
+
+  # Typecheck runs as a matrix over the discovered chunks. Each chunk takes the libraries the Build job built
+  # (the `dist` artifact) instead of building them again, so it runs typecheck without its task dependencies.
+  typecheck:
+    name: "Typecheck (chunk ${{ matrix.chunk.index }})"
+    needs: [setup, build, discover-typecheck]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: ${{ fromJson(needs.discover-typecheck.outputs.matrix) }}
+    env:
+      NX_DAEMON: "false"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Node + Yarn
+        uses: ./.github/actions/setup-node-yarn
+        with:
+          node-version: ${{ needs.setup.outputs.node-version }}
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+
+      - name: Restore Nx cache
+        uses: ./.github/actions/nx-cache-restore
+
+      - name: Run typecheck (chunk ${{ matrix.chunk.index }})
+        env:
+          PROJECTS: ${{ join(matrix.chunk.projects, ',') }}
+        run: |
+          if [ -z "$PROJECTS" ]; then
+            echo "No affected project to typecheck"
+            exit 0
+          fi
+          npx nx run-many -t typecheck --projects="$PROJECTS" --exclude-task-dependencies --parallel 3
 
   # Build all libraries
   build:
@@ -170,6 +223,7 @@ jobs:
           name: dist
           path: |
             libs/*/dist
+            plugins/*/dist
             dist/
           retention-days: 1
 
@@ -202,7 +256,8 @@ jobs:
           TOTAL=$(echo $PROJECTS_JSON | jq 'length')
           echo "Found $TOTAL E2E projects"
 
-          # Chunk projects into groups of 4 to reduce API rate limit pressure
+          # Chunk projects into groups of 4. Smaller chunks finish sooner, but each is a job, and the organization runs
+          # at most 60 GitHub-hosted jobs at once: a PR's whole CI (this workflow, perf, CodeQL, package e2e) has to fit
           CHUNK_SIZE=4
           CHUNKS=$(echo $PROJECTS_JSON | jq -c --argjson n "$CHUNK_SIZE" '[range(0; length; $n) as $i | .[$i:$i+$n]] | to_entries | map({index: .key, projects: .value})')
           CHUNK_COUNT=$(echo $CHUNKS | jq 'length')
@@ -239,11 +294,12 @@ jobs:
           fi
           echo "Found $(echo "$PROJECTS_JSON" | jq 'length') unit-test projects"
           # sdk dominates the unit suite (about 14 minutes with coverage on a runner, against 2-4
-          # for everything else), so it is split with jest --shard into 4 parallel chunks. auth
+          # for everything else), so it is split with jest --shard into 6 parallel chunks: with 4,
+          # its shards took 11 to 18 minutes each and were the longest unit jobs. auth
           # runs alone, and the remaining projects are split round-robin (sorted ->
           # deterministic) over 3 chunks. Each chunk has `projects` and, for a sharded project,
           # `shard` ("i/N"); `index` keeps artifact names unique.
-          CHUNKS=$(echo "$PROJECTS_JSON" | jq -c --argjson shards 4 --argjson groups 3 '
+          CHUNKS=$(echo "$PROJECTS_JSON" | jq -c --argjson shards 6 --argjson groups 3 '
             (if index("sdk") then [range(1; $shards + 1)] | map({ projects: ["sdk"], shard: "\(.)/\($shards)" }) else [] end) as $sdk
             | ([.[] | select(. == "auth")] | map({ projects: [.], shard: "" })) as $auth
             | [.[] | select(. != "sdk" and . != "auth")] as $rest
@@ -374,13 +430,8 @@ jobs:
         with:
           name: dist
 
-      - name: Restore Nx cache
-        uses: ./.github/actions/nx-cache-restore
-
-      # The artifact holds the libraries; the specs also load built plugins, which the cache restores.
-      - name: Build what the tests load
-        run: npx nx run-many -t build --parallel 5
-
+      # The artifact holds the built libraries and plugins the specs load, so nothing is built here. Rebuilding
+      # them took about 13 of this job's 17 minutes; the tests themselves take about 2.
       - name: Run the security tests
         run: node scripts/security-tests.mjs --specs --summary
 

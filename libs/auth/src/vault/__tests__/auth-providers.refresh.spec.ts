@@ -217,7 +217,10 @@ describe('AuthProvidersAccessor.refresh()', () => {
       await Promise.all([joinedBeforeTheDeadline, replacement, joined].map(async (r) => accessTokenOf(await r))),
     ).toEqual(['at-2', 'at-2', 'at-2']);
     expect(answers).toHaveLength(2);
-    expect(locks).toHaveBeenCalledTimes(2);
+    // Two refreshes took the lock: the hung one and its replacement. On a busy machine another call can try once
+    // more while the replacement holds it, and gets null, so count the locks taken rather than the attempts
+    const taken = (await Promise.all(locks.mock.results.map((result) => result.value))).filter(Boolean);
+    expect(taken).toHaveLength(2);
     expect(await keptIn(one.vault)).toBe('rt-2');
   });
 
