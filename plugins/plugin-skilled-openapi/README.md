@@ -323,11 +323,12 @@ In `local` mode a caller connects it at sign-in when `authenticate()` returns
 `credentials: [{ key: 'billing', secret }]`, or later through the connect link below. The bundle stays portable: it
 names only the `vaultRef`, and the server decides where its credential comes from.
 
-- A caller who hasn't connected the provider gets `ToolCredentialsRequiredError` (JSON-RPC `-32001`), with
-  `data: { tool, providers, authUrl }`, as a tool whose `authProviders` the caller hasn't connected does. `authUrl`, the
-  session vault's `/oauth/connect` link, is there when the server can make one. The message names the provider and
-  points at the link in the data, but never holds it: the link lets its holder connect a credential for the caller. A
-  caller who isn't signed in gets `data.signInRequired: true` and no `authUrl`, since no link works before sign-in.
+- A caller who hasn't connected the provider gets `ToolCredentialsRequiredError`, as a tool whose `authProviders` the
+  caller hasn't connected does: a client that declared URL-mode elicitation is asked to open the session vault's
+  `/oauth/connect` page, and any other gets an `isError` result whose text names the page for the model to pass on,
+  with `_meta: { code: 'TOOL_CREDENTIALS_REQUIRED', tool, providers, authUrl }`. The error's own message, which
+  reaches workflow errors and the audit log, never holds the link. A caller who isn't signed in gets
+  `signInRequired: true` and no `authUrl`, since no link works before sign-in.
   Nothing is sent to the API.
 - A mapped `vaultRef` never falls back to `credentials`, to a resolver, or to another caller's credential. A
   `vaultRef` listed in both `credentials` and `authProviders` is refused at startup with `VaultRefListedTwiceError`,
