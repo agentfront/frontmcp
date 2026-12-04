@@ -147,6 +147,23 @@ describe('ESM CLI/Bin Mode E2E', () => {
     }
   });
 
+  it('refuses to start two apps of one package that both rely on the default namespace', async () => {
+    const { connect, App, LogLevel } = await import('@frontmcp/sdk');
+    if (!esmServer) throw new Error('ESM package server was not started');
+
+    await expect(
+      connect(
+        {
+          info: { name: 'ESM CLI Default Namespaces', version: '0.1.0' },
+          loader: { url: `http://127.0.0.1:${esmServer.info.port}` },
+          apps: [App.esm('@test/esm-tools@^1.0.0'), App.esm('@test/esm-tools@1.0.0')],
+          logging: { level: LogLevel.Warn },
+        },
+        { mode: 'cli' },
+      ),
+    ).rejects.toThrow(/Two apps share the id "esm-tools".*`namespace`/);
+  });
+
   it('second client with different namespace loads independently', async () => {
     const { connect, App, LogLevel } = await import('@frontmcp/sdk');
     if (!esmServer) throw new Error('ESM package server was not started');

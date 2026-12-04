@@ -96,6 +96,17 @@ test.describe('ESM Package Loading E2E', () => {
     expect(tools).toContainTool('multi:greet');
   });
 
+  test('names the tools of an app without a namespace after its unscoped package name', async ({ mcp }) => {
+    const tools = await mcp.tools.list();
+    expect(tools).toContainTool('esm-tools-decorated:multiply');
+    expect(tools).toContainTool('esm-tools-decorated:uppercase');
+    expect(tools.map((tool) => tool.name).filter((name) => name.startsWith('@test/'))).toEqual([]);
+
+    const result = await mcp.tools.call('esm-tools-decorated:multiply', { x: 6, y: 7 });
+    expect(result).toBeSuccessful();
+    expect(result).toHaveTextContent('42');
+  });
+
   // ═══════════════════════════════════════════════════════════════
   // TOOL EXECUTION
   // ═══════════════════════════════════════════════════════════════
