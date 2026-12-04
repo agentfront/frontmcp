@@ -164,7 +164,9 @@ test.describe('UI Tools E2E Integration', () => {
       });
 
       expect(result).toBeSuccessful();
-      expect(result.hasToolUI()).toBe(false);
+      // The widget comes from its ui:// resource, not a page in the result
+      expect(result.hasToolUI()).toBe(true);
+      expect(result).toNotHaveMetaKey('ui/html');
 
       await client.disconnect();
     });

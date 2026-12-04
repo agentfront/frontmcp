@@ -3,18 +3,18 @@
  *
  * Tests the different serving modes:
  * - static: Pre-rendered HTML, no server calls (widget served via resource URL)
- * - hybrid: Pre-rendered shell with dynamic data (component payload in _meta)
+ * - hybrid: removed in 2.0 (BC2-043); a config that still says it is served as 'static'
  * - auto: Auto-detected based on client (already covered in platform-detection.e2e.spec.ts)
  *
  * Platform support:
- * - OpenAI, ext-apps, Cursor: support static and hybrid
- * - Claude, Continue, Cody: only support inline (will skip UI for static/hybrid)
- * - Unknown, Gemini: no UI support
+ * - Every UI-capable client (OpenAI, ext-apps, Cursor, Claude, Continue, Cody, generic, unknown)
+ *   loads a static widget from its ui:// resource
+ * - Gemini: no UI support
  *
  * Note: Static mode does not include UI in the response (_meta) because the widget
- * is pre-rendered at build time and served via a resource URL. The tool returns
+ * is pre-rendered at startup and served via a resource URL. The tool returns
  * JSON data which the platform uses to populate the pre-rendered widget.
- * Hybrid mode includes component payload in _meta['ui/component'].
+ * hasToolUI() reads that resource from the tool's tools/list entry.
  */
 import { expect, test } from '@frontmcp/testing';
 
@@ -28,8 +28,8 @@ test.describe('Serving Modes E2E', () => {
   test.describe('Static Serving Mode', () => {
     /**
      * Static mode returns JSON data only - the widget is pre-rendered and served
-     * via resource URL. hasToolUI() will be false because no UI metadata is in
-     * the response. We verify the JSON data is returned correctly.
+     * via resource URL. hasToolUI() is true: it reads the widget resource from the
+     * tool's tools/list entry. No page is in the response.
      */
     test.describe('Supported Platforms', () => {
       test('OpenAI should return JSON data for static badge', async ({ server }) => {
@@ -45,9 +45,9 @@ test.describe('Serving Modes E2E', () => {
         });
 
         expect(result).toBeSuccessful();
-        // Static mode: UI is served via resource URL, not in response
-        // So hasToolUI() is false, but JSON data is returned
-        expect(result.hasToolUI()).toBe(false);
+        // Static mode: the widget is served from its ui:// resource, not in the response
+        expect(result.hasToolUI()).toBe(true);
+        expect(result).toNotHaveMetaKey('ui/html');
         const json = result.json<{ label: string; value: string; color: string }>();
         expect(json.label).toBe('Status');
         expect(json.value).toBe('Active');
@@ -69,7 +69,8 @@ test.describe('Serving Modes E2E', () => {
         });
 
         expect(result).toBeSuccessful();
-        expect(result.hasToolUI()).toBe(false);
+        expect(result.hasToolUI()).toBe(true);
+        expect(result).toNotHaveMetaKey('ui/html');
         const json = result.json<{ label: string; value: string; color: string }>();
         expect(json.label).toBe('Build');
         expect(json.value).toBe('Passing');
@@ -91,7 +92,8 @@ test.describe('Serving Modes E2E', () => {
         });
 
         expect(result).toBeSuccessful();
-        expect(result.hasToolUI()).toBe(false);
+        expect(result.hasToolUI()).toBe(true);
+        expect(result).toNotHaveMetaKey('ui/html');
         const json = result.json<{ label: string; value: string; color: string }>();
         expect(json.label).toBe('Version');
         expect(json.value).toBe('2.0.0');
@@ -101,7 +103,7 @@ test.describe('Serving Modes E2E', () => {
       });
     });
 
-    test.describe('Unsupported Platforms (should return JSON only)', () => {
+    test.describe('Other clients (the data, no page in the result)', () => {
       test('Claude should skip UI for static mode tool', async ({ server }) => {
         const client = await server.createClient({
           transport: 'streamable-http',
@@ -115,8 +117,7 @@ test.describe('Serving Modes E2E', () => {
         });
 
         expect(result).toBeSuccessful();
-        // Claude doesn't support static mode, so UI should be skipped
-        // But the JSON data should still be returned correctly
+        // No page in the result: Claude loads the widget from its ui:// resource
         const json = result.json<{ label: string; value: string }>();
         expect(json.label).toBe('Test');
         expect(json.value).toBe('Value');
@@ -208,174 +209,95 @@ test.describe('Serving Modes E2E', () => {
     });
   });
 
-  test.describe('Hybrid Serving Mode', () => {
-    test.describe('Supported Platforms', () => {
-      test('OpenAI should render hybrid status with UI', async ({ server }) => {
-        const client = await server.createClient({
-          transport: 'streamable-http',
-          clientInfo: { name: 'ChatGPT', version: '1.0.0' },
-        });
+  test.describe("Removed 'hybrid' (BC2-043): served as 'static'", () => {
+    /** The 1.x keys a 'hybrid' result carried; 2.0 sends none of them. */
+    const HYBRID_KEYS = ['ui/component', 'ui/type', 'ui/mimeType'] as const;
+
+    const uiClients = [
+      { name: 'ChatGPT', version: '1.0.0' },
+      { name: 'Cursor', version: '1.0.0' },
+      { name: 'openai-ext-apps', version: '1.0.0' },
+      // Got no UI at all for 'hybrid' in 1.x
+      { name: 'Claude Desktop', version: '1.0.0' },
+      { name: 'Continue', version: '1.0.0' },
+      { name: 'mcp-client', version: '1.0.0' },
+      { name: 'RandomClient', version: '0.1.0' },
+    ];
+
+    for (const clientInfo of uiClients) {
+      test(`${clientInfo.name} gets the widget from its ui:// resource, with no ui/component`, async ({ server }) => {
+        const client = await server.createClient({ transport: 'streamable-http', clientInfo });
 
         const result = await client.tools.call('hybrid-status', {
-          serviceName: 'API Server',
+          serviceName: `${clientInfo.name} Service`,
           status: 'healthy',
           uptime: 99.95,
         });
 
         expect(result).toBeSuccessful();
         expect(result.hasToolUI()).toBe(true);
-
+        expect(result).toNotHaveMetaKey('ui/html');
+        for (const key of HYBRID_KEYS) expect(result).toNotHaveMetaKey(key);
         const json = result.json<{ serviceName: string; status: string; isHealthy: boolean }>();
-        expect(json.serviceName).toBe('API Server');
+        expect(json.serviceName).toBe(`${clientInfo.name} Service`);
         expect(json.status).toBe('healthy');
         expect(json.isHealthy).toBe(true);
 
         await client.disconnect();
       });
+    }
 
-      test('Cursor should render hybrid status with UI', async ({ server }) => {
-        const client = await server.createClient({
-          transport: 'streamable-http',
-          clientInfo: { name: 'Cursor', version: '1.0.0' },
-        });
-
-        const result = await client.tools.call('hybrid-status', {
-          serviceName: 'Database',
-          status: 'degraded',
-          uptime: 98.5,
-        });
-
-        expect(result).toBeSuccessful();
-        expect(result.hasToolUI()).toBe(true);
-
-        const json = result.json<{ status: string; statusColor: string; isHealthy: boolean }>();
-        expect(json.status).toBe('degraded');
-        expect(json.statusColor).toBe('yellow');
-        expect(json.isHealthy).toBe(false);
-
-        await client.disconnect();
+    test('lists the widget resource and serves the page compiled at startup, as for static', async ({ server }) => {
+      const client = await server.createClient({
+        transport: 'streamable-http',
+        clientInfo: { name: 'Claude Desktop', version: '1.0.0' },
       });
 
-      test('ext-apps should render hybrid status with UI', async ({ server }) => {
-        const client = await server.createClient({
-          transport: 'streamable-http',
-          clientInfo: { name: 'openai-ext-apps', version: '1.0.0' },
-        });
+      const tools = await client.tools.list();
+      const uiMeta = tools.find((tool) => tool.name === 'hybrid-status')?._meta?.['ui'] as
+        | Record<string, unknown>
+        | undefined;
+      expect(uiMeta?.['resourceUri']).toBe('ui://widget/hybrid-status.html');
 
-        const result = await client.tools.call('hybrid-status', {
-          serviceName: 'Cache',
-          status: 'down',
-        });
+      const resource = await client.resources.read('ui://widget/hybrid-status.html');
+      expect(resource).toBeSuccessful();
+      expect(resource.text()).toContain('Last Check');
 
-        expect(result).toBeSuccessful();
-        expect(result.hasToolUI()).toBe(true);
-
-        const json = result.json<{ status: string; statusColor: string }>();
-        expect(json.status).toBe('down');
-        expect(json.statusColor).toBe('red');
-
-        await client.disconnect();
-      });
+      await client.disconnect();
     });
 
-    test.describe('Unsupported Platforms (should return JSON only)', () => {
-      test('Claude should skip UI for hybrid mode tool', async ({ server }) => {
-        const client = await server.createClient({
-          transport: 'streamable-http',
-          clientInfo: { name: 'Claude Desktop', version: '1.0.0' },
-        });
+    test('logs one startup warning for the tool, naming BC2-043', async ({ server }) => {
+      const warning =
+        "Tool \"hybrid-status\": `ui.servingMode: 'hybrid'` was removed in FrontMCP 2.0 and is served as 'static'";
+      const deadline = Date.now() + 5000;
+      while (!server.getLogs().join('\n').includes(warning) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const logs = server.getLogs().join('\n');
 
-        const result = await client.tools.call('hybrid-status', {
-          serviceName: 'Claude Service',
-          status: 'healthy',
-        });
+      expect(logs.split(warning).length - 1).toBe(1);
+      expect(logs).toContain('BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed');
+    });
 
-        expect(result).toBeSuccessful();
-        // Claude uses dual-payload mode (not widget), so hasToolUI is false for hybrid
-        expect(result.hasToolUI()).toBe(false);
-        const json = result.json<{ serviceName: string; status: string }>();
-        expect(json.serviceName).toBe('Claude Service');
-        expect(json.status).toBe('healthy');
-
-        await client.disconnect();
+    test('Gemini still gets the data only, no page and no ui/component', async ({ server }) => {
+      const client = await server.createClient({
+        transport: 'streamable-http',
+        clientInfo: { name: 'Gemini', version: '1.0.0' },
       });
 
-      test('Continue should skip UI for hybrid mode tool', async ({ server }) => {
-        const client = await server.createClient({
-          transport: 'streamable-http',
-          clientInfo: { name: 'Continue', version: '1.0.0' },
-        });
-
-        const result = await client.tools.call('hybrid-status', {
-          serviceName: 'Continue Service',
-          status: 'degraded',
-        });
-
-        expect(result).toBeSuccessful();
-        expect(result.hasToolUI()).toBe(false);
-        const json = result.json<{ serviceName: string }>();
-        expect(json.serviceName).toBe('Continue Service');
-
-        await client.disconnect();
+      const result = await client.tools.call('hybrid-status', {
+        serviceName: 'Gemini Service',
+        status: 'down',
       });
 
-      test('generic-mcp should skip UI for hybrid mode tool', async ({ server }) => {
-        const client = await server.createClient({
-          transport: 'streamable-http',
-          clientInfo: { name: 'mcp-client', version: '1.0.0' },
-        });
+      expect(result).toBeSuccessful();
+      expect(result).toNotHaveMetaKey('ui/html');
+      for (const key of HYBRID_KEYS) expect(result).toNotHaveMetaKey(key);
+      const json = result.json<{ serviceName: string; status: string }>();
+      expect(json.serviceName).toBe('Gemini Service');
+      expect(json.status).toBe('down');
 
-        const result = await client.tools.call('hybrid-status', {
-          serviceName: 'Generic Service',
-          status: 'healthy',
-        });
-
-        expect(result).toBeSuccessful();
-        expect(result.hasToolUI()).toBe(false);
-        const json = result.json<{ serviceName: string }>();
-        expect(json.serviceName).toBe('Generic Service');
-
-        await client.disconnect();
-      });
-
-      test('Gemini should skip UI for hybrid mode tool', async ({ server }) => {
-        const client = await server.createClient({
-          transport: 'streamable-http',
-          clientInfo: { name: 'Gemini', version: '1.0.0' },
-        });
-
-        const result = await client.tools.call('hybrid-status', {
-          serviceName: 'Gemini Service',
-          status: 'healthy',
-        });
-
-        expect(result).toBeSuccessful();
-        expect(result.hasToolUI()).toBe(false);
-        const json = result.json<{ serviceName: string }>();
-        expect(json.serviceName).toBe('Gemini Service');
-
-        await client.disconnect();
-      });
-
-      test('Unknown client should return JSON only for hybrid mode tool', async ({ server }) => {
-        const client = await server.createClient({
-          transport: 'streamable-http',
-          clientInfo: { name: 'RandomClient', version: '0.1.0' },
-        });
-
-        const result = await client.tools.call('hybrid-status', {
-          serviceName: 'Unknown Service',
-          status: 'down',
-        });
-
-        expect(result).toBeSuccessful();
-        expect(result.hasToolUI()).toBe(false);
-        const json = result.json<{ serviceName: string; status: string }>();
-        expect(json.serviceName).toBe('Unknown Service');
-        expect(json.status).toBe('down');
-
-        await client.disconnect();
-      });
+      await client.disconnect();
     });
 
     test.describe('Status Variants', () => {
