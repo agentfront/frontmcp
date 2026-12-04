@@ -5,7 +5,7 @@ level: basic
 description: 'Verify that your tool creates the expected child spans with correct attributes.'
 tags: [testing, spans, assertions, jest, basic]
 features:
-  - 'createTestTracer() provides isolated OTel setup (no global pollution)'
+  - 'createTestTracer() registers an in-memory tracer globally until cleanup(), so FrontMCP spans are captured'
   - 'assertSpanExists() throws helpful errors when spans are missing'
   - 'assertSpanAttribute() verifies span attributes'
   - 'findSpansByAttribute() queries spans by attribute value'
@@ -80,7 +80,7 @@ describe('GetWeatherTool', () => {
 
 ## What This Demonstrates
 
-- createTestTracer() provides isolated OTel setup (no global pollution)
+- createTestTracer() registers an in-memory tracer globally until cleanup(), so FrontMCP spans are captured
 - assertSpanExists() throws helpful errors when spans are missing
 - assertSpanAttribute() verifies span attributes
 - findSpansByAttribute() queries spans by attribute value

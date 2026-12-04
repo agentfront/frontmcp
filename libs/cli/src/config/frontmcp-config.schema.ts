@@ -589,6 +589,12 @@ export const cliExtensionConfigSchema = z
 export const transportHttpSchema = z
   .object({
     port: z.number().int().min(0).max(65535).optional().describe('HTTP port.'),
+    preferEnvPort: z
+      .boolean()
+      .optional()
+      .describe(
+        'frontmcp dev listens on PORT from the shell, when set, before port. Default false: port wins over PORT (2.0 makes PORT win).',
+      ),
     path: z.string().optional().describe('MCP mount path.'),
     host: z
       .string()

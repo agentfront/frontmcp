@@ -10,7 +10,13 @@ import {
   type AgentCompletionOptions,
   type AgentLlmAdapter,
 } from '../../common';
-import { AgentLlmError, AgentLoopExceededError, AgentTimeoutError, PublicMcpError } from '../../errors';
+import {
+  AgentLlmError,
+  AgentLoopExceededError,
+  AgentTimeoutError,
+  InvalidInputError,
+  PublicMcpError,
+} from '../../errors';
 import {
   AgentExecutionLoop,
   type AgentExecutionResult,
@@ -77,6 +83,39 @@ describe('AgentExecutionLoop', () => {
   });
 
   describe('Basic Execution', () => {
+    it('flags and logs a final reply cut off at the token limit', async () => {
+      const warn = jest.fn();
+      const loop = new AgentExecutionLoop({
+        adapter: createMockAdapter([{ content: 'The three causes are: first, the', finishReason: 'length' }]),
+        systemInstructions: 'x',
+        tools: [],
+        agentId: 'summarizer',
+        logger: { warn, debug: jest.fn() } as never,
+      });
+
+      const result = await loop.run('Why?', jest.fn());
+
+      expect(result).toMatchObject({ success: true, truncated: true, content: 'The three causes are: first, the' });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('Agent summarizer');
+      expect(warn.mock.calls[0][0]).toContain('llm.maxTokens');
+    });
+
+    it('does not flag a reply that stopped on its own', async () => {
+      const warn = jest.fn();
+      const loop = new AgentExecutionLoop({
+        adapter: createMockAdapter([{ content: 'Done', finishReason: 'stop' }]),
+        systemInstructions: 'x',
+        tools: [],
+        logger: { warn, debug: jest.fn() } as never,
+      });
+
+      const result = await loop.run('Hi', jest.fn());
+
+      expect(result).not.toHaveProperty('truncated');
+      expect(warn).not.toHaveBeenCalled();
+    });
+
     it('should execute a simple prompt without tool calls', async () => {
       const adapter = createMockAdapter([
         {
@@ -791,6 +830,27 @@ describe('AgentExecutionLoop', () => {
       jest.useRealTimers();
     });
 
+    it('flags a streamed final reply cut off at the token limit', async () => {
+      const warn = jest.fn();
+      const loop = new AgentExecutionLoop({
+        adapter: streamingAdapter([
+          [
+            { type: 'content', content: 'Half an' },
+            { type: 'done', completion: { content: 'Half an', finishReason: 'length' } },
+          ],
+        ]),
+        systemInstructions: 'x',
+        tools: [],
+        logger: { warn, debug: jest.fn() } as never,
+      });
+
+      const { events, result } = await drain(loop.runStreaming('Hi', jest.fn()));
+
+      expect(result).toMatchObject({ success: true, truncated: true, content: 'Half an' });
+      expect(events[events.length - 1]).toMatchObject({ type: 'done', result: { truncated: true } });
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
     it('yields the text as it arrives and returns the run result, as its last event does', async () => {
       const onIteration = jest.fn();
       const loop = new AgentExecutionLoop({
@@ -956,6 +1016,40 @@ describe('AgentExecutionLoop', () => {
       expect(result.messages[2]).toMatchObject({ role: 'tool', content: '{"error":"lookup is down"}' });
       expect(result.content).toBe('Sorry');
     });
+
+    it.each(['run', 'runStreaming'] as const)(
+      'tells the model which arguments a tool refused, as a direct call is told (%s)',
+      async (mode) => {
+        const toolCalls = [{ id: 'c1', name: 'lookup', arguments: { limit: 'ten' } }];
+        const refused = new InvalidInputError('Invalid tool input', [
+          { code: 'invalid_type', expected: 'number', path: ['limit'], message: 'Expected number, received string' },
+        ]);
+        const executor = jest.fn().mockRejectedValue(refused);
+        const loop = new AgentExecutionLoop({
+          adapter:
+            mode === 'run'
+              ? createMockAdapter([
+                  { content: null, finishReason: 'tool_calls', toolCalls },
+                  { content: 'Sorry', finishReason: 'stop' },
+                ])
+              : streamingAdapter([
+                  [{ type: 'done', completion: { content: null, finishReason: 'tool_calls', toolCalls } }],
+                  [{ type: 'done', completion: { content: 'Sorry', finishReason: 'stop' } }],
+                ]),
+          systemInstructions: 'x',
+          tools: [],
+        });
+
+        const messages =
+          mode === 'run'
+            ? (await loop.run('Hi', executor)).messages
+            : (await drain(loop.runStreaming('Hi', executor))).result.messages;
+
+        const toolMessage = messages?.find((message) => message.role === 'tool');
+        expect(JSON.parse(toolMessage?.content as string)).toEqual({ error: refused.getPublicMessage() });
+        expect(toolMessage?.content).toContain('Expected number, received string');
+      },
+    );
 
     it('fails with the maximum iterations error when the model keeps calling tools', async () => {
       const loop = new AgentExecutionLoop({

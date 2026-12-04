@@ -142,13 +142,13 @@ REDIS_URL=redis://localhost:6379
 LOG_LEVEL=info
 ```
 
-| Variable                | Description                                                        | Default                  |
-| ----------------------- | ------------------------------------------------------------------ | ------------------------ |
-| `PORT`                  | HTTP port for the server                                           | `3000`                   |
-| `NODE_ENV`              | Runtime environment                                                | `development`            |
-| `REDIS_URL`             | Redis connection string for storage                                | (none)                   |
-| `FRONTMCP_BIND_ADDRESS` | Network interface to bind: `all`, `loopback`, or a literal address | `loopback` (`127.0.0.1`) |
-| `LOG_LEVEL`             | Logging verbosity                                                  | `info`                   |
+| Variable                | Description                                                                                                                                                                                 | Default                  |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `PORT`                  | HTTP port for the server, unless `http.port` is set. Read before `ConfigPlugin` loads `.env`: a `PORT` there applies only with `ConfigPlugin.init({ applyPort: true })` (in 2.0 by default) | `3000`                   |
+| `NODE_ENV`              | Runtime environment                                                                                                                                                                         | `development`            |
+| `REDIS_URL`             | Redis connection string for storage                                                                                                                                                         | (none)                   |
+| `FRONTMCP_BIND_ADDRESS` | Network interface to bind: `all`, `loopback`, or a literal address                                                                                                                          | `loopback` (`127.0.0.1`) |
+| `LOG_LEVEL`             | Logging verbosity                                                                                                                                                                           | `info`                   |
 
 ## Step 5: Health Checks
 

@@ -26,6 +26,10 @@ import { mayAccessRun } from '../job-run-access';
     completedAt: z.number().optional(),
     attempt: z.number(),
     logs: z.array(z.string()),
+    progress: z
+      .object({ progress: z.number(), total: z.number().optional(), message: z.string().optional() })
+      .optional()
+      .describe('The last progress the job reported with this.progress()'),
   },
 })
 export default class GetJobStatusTool extends ToolContext {
@@ -55,6 +59,7 @@ export default class GetJobStatusTool extends ToolContext {
       completedAt: record.completedAt,
       attempt: record.attempt,
       logs: record.logs,
+      ...(record.progress && { progress: record.progress }),
     };
   }
 }

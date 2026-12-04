@@ -11,7 +11,7 @@ import {
   type AgentToolDefinition,
   type FrontMcpLogger,
 } from '../common';
-import { AgentLlmError, AgentLoopExceededError, AgentTimeoutError, McpError } from '../errors';
+import { AgentLlmError, AgentLoopExceededError, AgentTimeoutError, isPublicError, McpError } from '../errors';
 import { detachableAbortController } from '../utils/abort.utils';
 
 // ============================================================================
@@ -146,6 +146,12 @@ export interface AgentExecutionResult {
   };
 
   /**
+   * `true` when the model's final reply was cut off at its token limit (`finishReason: 'length'`), so
+   * `content` is incomplete. Raise `llm.maxTokens` (or the adapter's own limit) when this is set.
+   */
+  truncated?: boolean;
+
+  /**
    * Whether the execution completed successfully.
    */
   success: boolean;
@@ -159,6 +165,12 @@ export interface AgentExecutionResult {
    * Duration in milliseconds.
    */
   durationMs: number;
+}
+
+/** What the loop ends with: the model's final reply, and whether it was cut off at the token limit. */
+interface FinalReply {
+  content: string | null;
+  truncated?: boolean;
 }
 
 /**
@@ -248,6 +260,7 @@ export class AgentExecutionLoop {
 
       return {
         content: result.content,
+        ...(result.truncated && { truncated: true }),
         messages,
         iterations,
         usage: {
@@ -308,8 +321,9 @@ export class AgentExecutionLoop {
     let iterations = 0;
     let totalPromptTokens = 0;
     let totalCompletionTokens = 0;
-    const result = (content: string | null, error?: Error): AgentExecutionResult => ({
+    const result = (content: string | null, error?: Error, truncated?: boolean): AgentExecutionResult => ({
       content,
+      ...(truncated && { truncated: true }),
       messages,
       iterations,
       usage: {
@@ -328,7 +342,7 @@ export class AgentExecutionLoop {
       for (;;) {
         const step = await Promise.race([events.next(), stop.stopped]);
         if (step.done) {
-          const done = result(step.value.content);
+          const done = result(step.value.content, undefined, step.value.truncated);
           yield { type: 'done', result: done };
           return done;
         }
@@ -411,6 +425,19 @@ export class AgentExecutionLoop {
     return new AgentLlmError(this.agentId, error instanceof Error ? error : new Error(String(error)));
   }
 
+  /**
+   * The run's answer from the model's final reply. A reply cut off at the token limit is still the
+   * answer, as before, but is flagged and logged: otherwise a half-written answer looks complete.
+   */
+  private finalReply(completion: AgentCompletion): FinalReply {
+    if (completion.finishReason !== 'length') return { content: completion.content };
+    this.config.logger?.warn(
+      `Agent ${this.agentId}: the model's reply was cut off at its token limit (finishReason "length"), ` +
+        'so the answer is incomplete; raise llm.maxTokens',
+    );
+    return { content: completion.content, truncated: true };
+  }
+
   private loopExceededError(): AgentLoopExceededError {
     return new AgentLoopExceededError(this.agentId, this.config.maxIterations);
   }
@@ -427,7 +454,7 @@ export class AgentExecutionLoop {
       onIteration: (iteration: number, message: AgentMessage) => void;
       onUsage: (promptTokens: number, completionTokens: number) => void;
     },
-  ): Promise<{ content: string | null }> {
+  ): Promise<FinalReply> {
     for (let iteration = 1; iteration <= this.config.maxIterations; iteration++) {
       signal.throwIfAborted();
       this.config.logger?.debug(`Agent loop iteration ${iteration}/${this.config.maxIterations}`);
@@ -460,11 +487,12 @@ export class AgentExecutionLoop {
           completion.toolCalls.map((tc) => tc.name),
         );
 
-        // Add assistant message with tool calls
+        // Add assistant message with tool calls (and the thinking that led to them, sent back with the results)
         const assistantMessage: AgentMessage = {
           role: 'assistant',
           content: completion.content,
           toolCalls: completion.toolCalls,
+          ...(completion.thinking?.length && { thinking: completion.thinking }),
         };
         messages.push(assistantMessage);
         callbacks.onIteration(iteration, assistantMessage);
@@ -485,7 +513,7 @@ export class AgentExecutionLoop {
             result = await toolExecutor(toolCall.name, toolCall.arguments);
           } catch (e) {
             error = e as Error;
-            result = { error: error.message };
+            result = { error: toolErrorMessage(error) };
           }
           signal.throwIfAborted();
 
@@ -512,7 +540,7 @@ export class AgentExecutionLoop {
         this.config.onContent?.(completion.content ?? '');
         this.config.onComplete?.(completion.content, undefined);
 
-        return { content: completion.content };
+        return this.finalReply(completion);
       }
     }
 
@@ -523,7 +551,7 @@ export class AgentExecutionLoop {
     messages: AgentMessage[],
     toolExecutor: ToolExecutor,
     signal: AbortSignal,
-  ): AsyncGenerator<AgentStreamEvent, { content: string | null }> {
+  ): AsyncGenerator<AgentStreamEvent, FinalReply> {
     for (let iteration = 1; iteration <= this.config.maxIterations; iteration++) {
       signal.throwIfAborted();
       this.config.logger?.debug(`Agent loop iteration ${iteration}/${this.config.maxIterations}`);
@@ -553,11 +581,12 @@ export class AgentExecutionLoop {
           toolCalls.map((tc) => tc.name),
         );
 
-        // Add assistant message with tool calls
+        // Add assistant message with tool calls (and the thinking that led to them, sent back with the results)
         const assistantMessage: AgentMessage = {
           role: 'assistant',
           content: completion.content,
           toolCalls,
+          ...(completion.thinking?.length && { thinking: completion.thinking }),
         };
         messages.push(assistantMessage);
         this.config.onIteration?.(iteration, assistantMessage);
@@ -579,7 +608,7 @@ export class AgentExecutionLoop {
             result = await toolExecutor(toolCall.name, toolCall.arguments);
           } catch (e) {
             error = e as Error;
-            result = { error: error.message };
+            result = { error: toolErrorMessage(error) };
           }
           signal.throwIfAborted();
 
@@ -604,7 +633,7 @@ export class AgentExecutionLoop {
         messages.push(assistantMessage);
         this.config.onIteration?.(iteration, assistantMessage);
         this.config.onComplete?.(completion.content, undefined);
-        return { content: completion.content };
+        return this.finalReply(completion);
       }
     }
 
@@ -668,6 +697,7 @@ export class AgentExecutionLoop {
         finishReason: done?.finishReason ?? (toolCalls.length > 0 ? 'tool_calls' : 'stop'),
         ...(toolCalls.length > 0 && { toolCalls }),
         ...(done?.usage && { usage: done.usage }),
+        ...(done?.thinking?.length && { thinking: done.thinking }),
       };
     } else {
       completion = await adapter.completion(prompt, tools, options);
@@ -687,6 +717,14 @@ export class AgentExecutionLoop {
     }
     return completion;
   }
+}
+
+/**
+ * What the model reads of a failed tool call: a public error's public message, which carries what a direct call is
+ * told (an `InvalidInputError` adds the issues its arguments had), or the message of any other error.
+ */
+function toolErrorMessage(error: Error): string {
+  return isPublicError(error) ? error.getPublicMessage() : error.message;
 }
 
 /** The fields of a streamed tool call that the chunk sets: a later chunk adds to an earlier one. */

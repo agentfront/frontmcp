@@ -29,6 +29,25 @@ llm: {
 }
 ```
 
+### Anthropic models that think
+
+Models that think return `thinking` blocks with a reply that calls tools, and the API needs them back, unchanged, with the tool results; they also refuse `temperature`. Set `keepThinking: true` (Anthropic only) to keep the blocks and send them back, and to resend a request refused because of `temperature` without it:
+
+```typescript
+llm: {
+  provider: 'anthropic',
+  model: 'claude-opus-5-5',
+  apiKey: { env: 'ANTHROPIC_API_KEY' },
+  keepThinking: true,
+}
+```
+
+It is off by default in 1.x: the blocks are dropped and a refused `temperature` fails the request, with one warning naming the option the first time either happens. It becomes the default in 2.0. `new AnthropicAdapter({ ..., keepThinking: true })` takes it too.
+
+## Retries
+
+The built-in adapters retry a failed request up to `maxRetries` times (default 3), with exponential backoff capped at 10 seconds. They don't retry an error that another attempt can't fix: a missing provider package (`missing_dependency`), a rejected key (`authentication`), an unknown model (`model_not_found`), a prompt over the context window (`context_length_exceeded`), an invalid configuration (`invalid_config`), and any other 4xx except 408, 409 and 429. A server error (5xx) is always retried, whatever its message says, and so is a rate limit (429).
+
 ## API Key Sources
 
 ```typescript

@@ -440,3 +440,69 @@ describe('Remedies', () => {
     expect(new EntryUnavailableError('Prompt', 'brief').remedy).toBeUndefined();
   });
 });
+
+describe('EntryUnavailableError and the environment it describes', () => {
+  const originalEnv = process.env['NODE_ENV'];
+  const host = { os: 'linux', runtime: 'node', deployment: 'standalone', provider: 'docker', target: 'node' };
+  const unavailable = () =>
+    new EntryUnavailableError('Resource', 'desk://config', { os: ['linux'], runtime: ['deno'] }, host, ['runtime']);
+
+  afterEach(() => {
+    process.env['NODE_ENV'] = originalEnv;
+  });
+
+  it('tells a client in production which axes did not match, and not what the entry requires or where the server runs', () => {
+    process.env['NODE_ENV'] = 'production';
+    const error = unavailable();
+
+    expect(error.getPublicMessage()).toBe(
+      'Resource "desk://config" is not available in the current environment (missing axes: runtime)',
+    );
+    expect(error.toJsonRpcError().data).toEqual({
+      entryType: 'Resource',
+      entry: 'desk://config',
+      missingAxes: ['runtime'],
+    });
+    expect(formatMcpErrorResponse(error, false).content[0].text).toBe(
+      'Resource "desk://config" is not available in the current environment (missing axes: runtime)\n' +
+        'To fix: Run the server where runtime is deno to use this resource.',
+    );
+  });
+
+  it("leaves the host out of a tool result's _meta in production, and keeps it there in development", () => {
+    process.env['NODE_ENV'] = 'production';
+    const inProduction = unavailable().toMcpError(false)._meta;
+    expect(inProduction).toMatchObject({ missingAxes: ['runtime'] });
+    expect(inProduction).not.toHaveProperty('constraint');
+    expect(inProduction).not.toHaveProperty('context');
+
+    process.env['NODE_ENV'] = 'development';
+    expect(unavailable().toMcpError(true)._meta).toMatchObject({
+      missingAxes: ['runtime'],
+      constraint: { os: ['linux'], runtime: ['deno'] },
+      context: host,
+    });
+  });
+
+  it('keeps the full message for the server log in production', () => {
+    process.env['NODE_ENV'] = 'production';
+
+    expect(unavailable().message).toContain('(requires: {"os":["linux"],"runtime":["deno"]})');
+    expect(unavailable().message).toContain('"provider":"docker"');
+  });
+
+  it('tells a developer what the entry requires and where the server runs outside production', () => {
+    process.env['NODE_ENV'] = 'development';
+    const error = unavailable();
+
+    expect(error.getPublicMessage()).toBe(error.message);
+    expect(error.getPublicMessage()).toContain('(current: {"os":"linux"');
+    expect(error.toJsonRpcError().data).toEqual({
+      entryType: 'Resource',
+      entry: 'desk://config',
+      missingAxes: ['runtime'],
+      constraint: { os: ['linux'], runtime: ['deno'] },
+      context: host,
+    });
+  });
+});

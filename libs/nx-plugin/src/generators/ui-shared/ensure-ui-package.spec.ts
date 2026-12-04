@@ -108,11 +108,11 @@ describe('ensureUiPackage', () => {
     });
 
     it('is kept when it is the same or newer', () => {
-      tree.write('package.json', JSON.stringify({ devDependencies: { esbuild: '^0.28.0' } }));
+      tree.write('package.json', JSON.stringify({ devDependencies: { esbuild: '^0.28.1' } }));
 
       ensureUiPackage(tree, { packageRoot: 'ui/shells', projectName: 'ui-shells', kind: 'shell' });
 
-      expect(readJson(tree, 'package.json').devDependencies.esbuild).toBe('^0.28.0');
+      expect(readJson(tree, 'package.json').devDependencies.esbuild).toBe('^0.28.1');
     });
 
     it('is raised for React packages too, without touching the other existing ranges', () => {

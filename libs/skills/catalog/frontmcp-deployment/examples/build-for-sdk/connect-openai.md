@@ -50,7 +50,8 @@ async function main() {
   });
 
   // Tools are returned in OpenAI format:
-  // [{ type: 'function', function: { name, description, parameters, strict: true } }]
+  // [{ type: 'function', function: { name, description, parameters, strict } }]
+  // strict is false here: `limit` is optional, and OpenAI's strict mode needs every argument required
   const tools = await client.listTools();
   console.log(JSON.stringify(tools, null, 2));
 

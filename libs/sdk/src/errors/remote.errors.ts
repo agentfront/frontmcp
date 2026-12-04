@@ -29,7 +29,9 @@ export class RemoteConnectionError extends InternalMcpError {
 }
 
 /**
- * Error thrown when a remote MCP server disconnects unexpectedly
+ * For a remote MCP server that disconnects unexpectedly.
+ *
+ * @deprecated Nothing in FrontMCP throws it. Removed in the next major.
  */
 export class RemoteDisconnectError extends InternalMcpError {
   readonly appId: string;
@@ -139,7 +141,9 @@ export class RemoteAuthError extends PublicMcpError {
 }
 
 /**
- * Error thrown when authorization to a remote resource/tool fails (invalid/insufficient credentials)
+ * For a failed authorization to a remote resource/tool (invalid/insufficient credentials).
+ *
+ * @deprecated Nothing in FrontMCP throws it. Removed in the next major.
  */
 export class RemoteAuthorizationError extends PublicMcpError {
   readonly appId: string;
@@ -229,7 +233,9 @@ export class RemotePromptGetError extends PublicMcpError {
 // ═══════════════════════════════════════════════════════════════════
 
 /**
- * Error thrown when transport initialization fails
+ * For a transport that fails to initialize.
+ *
+ * @deprecated Nothing in FrontMCP throws it. Removed in the next major.
  */
 export class RemoteTransportError extends InternalMcpError {
   readonly appId: string;
@@ -248,7 +254,9 @@ export class RemoteTransportError extends InternalMcpError {
 }
 
 /**
- * Error thrown when transport type is not supported
+ * For a transport type that is not supported.
+ *
+ * @deprecated Nothing in FrontMCP throws it. Removed in the next major.
  */
 export class RemoteUnsupportedTransportError extends PublicMcpError {
   readonly transportType: string;
@@ -281,7 +289,9 @@ export class RemoteCapabilityDiscoveryError extends InternalMcpError {
 }
 
 /**
- * Error thrown when remote server doesn't support required capability
+ * For a remote server that doesn't support a required capability.
+ *
+ * @deprecated Nothing in FrontMCP throws it. Removed in the next major.
  */
 export class RemoteCapabilityNotSupportedError extends PublicMcpError {
   readonly appId: string;
@@ -303,7 +313,9 @@ export class RemoteCapabilityNotSupportedError extends PublicMcpError {
 // ═══════════════════════════════════════════════════════════════════
 
 /**
- * Error thrown when remote app configuration is invalid
+ * For an invalid remote app configuration.
+ *
+ * @deprecated Nothing in FrontMCP throws it. Removed in the next major.
  */
 export class RemoteConfigurationError extends PublicMcpError {
   readonly appId: string;

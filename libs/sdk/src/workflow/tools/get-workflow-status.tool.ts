@@ -21,6 +21,7 @@ import type { WorkflowRunRecord } from '../../job/store/job-state.interface';
         z.object({
           state: z.string(),
           outputs: z.record(z.string(), z.unknown()).optional(),
+          error: z.object({ message: z.string(), name: z.string().optional() }).optional(),
         }),
       )
       .optional(),

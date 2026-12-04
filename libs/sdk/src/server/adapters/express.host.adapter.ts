@@ -219,6 +219,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
       bindAddress,
       (boundPortOrSocketPath, boundAddress, loopbackNames) =>
         this.enableDerivedHostValidation(boundPortOrSocketPath, boundAddress, loopbackNames),
+      this.startupLog,
     );
     // A start that stop() cancelled keeps the derivation for the next one.
     if (listening) this.deriveHostValidation = undefined;

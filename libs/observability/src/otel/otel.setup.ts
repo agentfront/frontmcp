@@ -82,3 +82,30 @@ export function setupOTel(options?: OTelSetupOptions): () => Promise<void> {
     );
   }
 }
+
+/** Optional peers `registerOtlpTracerProviderFromEnv()` loads at run time. */
+const OTLP_TRACE_EXPORTER_PACKAGE = '@opentelemetry/exporter-trace-otlp-http';
+const SDK_TRACE_BASE_PACKAGE = '@opentelemetry/sdk-trace-base';
+
+/**
+ * Register a global TracerProvider that sends each span, as it ends, to the OTLP/HTTP endpoint the standard
+ * `OTEL_EXPORTER_OTLP_*` variables name (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, else `OTEL_EXPORTER_OTLP_ENDPOINT`
+ * plus `/v1/traces`, with their headers and timeout). The server calls it at startup for
+ * `observability.tracing.exportFromEnv`; for batching or other settings, use `setupOTel()` instead.
+ *
+ * @throws when `@opentelemetry/exporter-trace-otlp-http` or `@opentelemetry/sdk-trace-base` is not installed
+ */
+export function registerOtlpTracerProviderFromEnv(): void {
+  // Loaded here, not at import: both are optional peers. The names go through constants so a bundler that bundles
+  // this function (the server calls it at startup) leaves the requires to run time instead of failing to resolve them.
+  const { OTLPTraceExporter } = require(OTLP_TRACE_EXPORTER_PACKAGE) as {
+    OTLPTraceExporter: new () => unknown;
+  };
+  const sdkTraceBase = require(SDK_TRACE_BASE_PACKAGE) as typeof import('@opentelemetry/sdk-trace-base');
+  const { trace } = require('@opentelemetry/api') as typeof import('@opentelemetry/api');
+  trace.setGlobalTracerProvider(
+    new sdkTraceBase.BasicTracerProvider({
+      spanProcessors: [new sdkTraceBase.SimpleSpanProcessor(new OTLPTraceExporter() as never)],
+    }),
+  );
+}

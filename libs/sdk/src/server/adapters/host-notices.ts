@@ -49,6 +49,10 @@ export class HostNotices {
     this.once(key, 'info', message);
   }
 
+  warn(key: string, message: string): void {
+    this.once(key, 'warn', message);
+  }
+
   private once(key: string, level: keyof HostNoticeLog, message: string): void {
     if (this.given.has(key)) return;
     this.given.add(key);

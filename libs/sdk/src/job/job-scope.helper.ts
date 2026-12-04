@@ -14,9 +14,11 @@ import { type JobType } from '../common/interfaces/job.interface';
 import { type FrontMcpLogger } from '../common/interfaces/logger.interface';
 import { type WorkflowType } from '../common/interfaces/workflow.interface';
 import { type JobRunner } from '../common/metadata/job.metadata';
+import { type WorkflowStep } from '../common/metadata/workflow.metadata';
 import type FlowRegistry from '../flows/flow.registry';
 import { FrontMcpConfig } from '../front-mcp/front-mcp.tokens';
 import type ProviderRegistry from '../provider/provider.registry';
+import { validateWorkflowDag } from '../workflow/engine/workflow.engine';
 import ExecuteWorkflowTool from '../workflow/tools/execute-workflow.tool';
 import GetWorkflowStatusTool from '../workflow/tools/get-workflow-status.tool';
 import ListWorkflowsTool from '../workflow/tools/list-workflows.tool';
@@ -69,6 +71,8 @@ export interface JobsConfig {
   store?: JobsStoreConfig | false;
   /** How long an attempt of a job that sets no `timeout` may run, in ms; 0 for no limit. @default 300000 */
   defaultTimeoutMs?: number;
+  /** How long a run of a workflow that sets no `timeout` may run, in ms; 0 for no limit. @default 600000 */
+  defaultWorkflowTimeoutMs?: number;
   /** When job attempts may start: at most `concurrency` at once, each claiming `memoryMb`, waiting up to `maxWaitMs`. */
   admission?: JobAdmissionOptions;
   /** Where the attempts of a job that sets no `runner` run. @default 'inline' */
@@ -236,6 +240,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
     await definitionStore.dispose();
     throw error;
   }
+  warnInvalidWorkflowDags(workflowRegistry.getWorkflows(true), logger);
 
   // Machine-wide admission keeps its leases in the job store, which a memory store shares with no other process
   let admission: ReturnType<typeof createJobAdmission>;
@@ -269,6 +274,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
     scope,
     {
       defaultTimeoutMs: jobsConfig.defaultTimeoutMs,
+      defaultWorkflowTimeoutMs: jobsConfig.defaultWorkflowTimeoutMs,
       admission,
       // A store other processes share can carry a cancel this process must notice
       cancelPollMs: stateStoreType === 'memory' ? undefined : jobWorker ? DETACHED_FLUSH_MS : CANCEL_POLL_MS,
@@ -535,5 +541,23 @@ function completionStatusOf(state: unknown): JobCompletionEvent['status'] | unde
       return 'cancelled';
     default:
       return undefined;
+  }
+}
+
+/**
+ * Warn at startup about each workflow whose steps every run of it fails on (a duplicate step id, a `dependsOn` that
+ * names no step of it, or a cycle), which used to show only when a run started. The server still starts.
+ */
+function warnInvalidWorkflowDags(
+  workflows: readonly { name: string; metadata: { steps: WorkflowStep[] } }[],
+  logger: FrontMcpLogger,
+): void {
+  for (const workflow of workflows) {
+    try {
+      validateWorkflowDag(workflow.metadata.steps);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      logger.warn(`Workflow "${workflow.name}" fails every run: ${reason}`);
+    }
   }
 }

@@ -35,6 +35,8 @@ export interface CreateProviderAdapterOptions extends ProviderCommonOptions {
    * Useful for OpenAI-compatible providers (Groq, Mistral, etc.).
    */
   baseUrl?: string;
+  /** Anthropic only: see `AnthropicAdapterOptions.keepThinking`. */
+  keepThinking?: boolean;
 }
 
 /**
@@ -60,7 +62,7 @@ export function createProviderAdapterSync(options: CreateProviderAdapterOptions)
  * Create the actual adapter instance for a provider.
  */
 function createAdapterForProvider(options: CreateProviderAdapterOptions): AgentLlmAdapter {
-  const { provider, model, apiKey, baseUrl, temperature, maxTokens } = options;
+  const { provider, model, apiKey, baseUrl, temperature, maxTokens, keepThinking } = options;
 
   switch (provider) {
     case 'openai':
@@ -79,6 +81,7 @@ function createAdapterForProvider(options: CreateProviderAdapterOptions): AgentL
         baseUrl,
         temperature,
         maxTokens,
+        keepThinking,
       });
 
     default:

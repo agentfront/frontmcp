@@ -142,7 +142,7 @@ Channels are a Claude Code research preview and may change. `references/channel-
 - [ ] An HTTP session whose latest request came with credentials that have since expired gets no notification, until it makes a request with valid ones
 - [ ] Over stdio, `server/discover` and every other 2026-07-28 request get `-32022` with the earlier revisions in `data.supported`, and the client falls back to `initialize`
 - [ ] Over HTTP, an MCP 2026-07-28 client (no session) gets them on a `subscriptions/listen` stream whose request's client capabilities include `experimental['claude/channel']`: the global notifications of the channels `channels:list` returns; its `server/discover` advertises `experimental['claude/channel']` and the `<channel>` instructions, as `initialize` does
-- [ ] `instructions` field mentions `<channel>` tags when channels are active
+- [ ] `instructions` field mentions `<channel>` tags when channels are active, and has a `Channel <name>: <description>` sentence for each channel with a `description`
 
 ### Two-Way
 

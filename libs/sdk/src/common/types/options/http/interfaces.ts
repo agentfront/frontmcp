@@ -93,6 +93,8 @@ export interface HttpHandlerRouteConfig extends HttpRouteBaseConfig {
    * response to `application/json; charset=utf-8`. HTML, binary, or streaming
    * handlers MUST set their own content type via `res.type(...)` /
    * `res.setHeader('Content-Type', ...)` before sending the body.
+   *
+   * Every host sets `req.params` before the handler runs: the path's `:name` parts, `{}` when it has none.
    */
   handler: ServerRequestHandler;
   fetch?: never;

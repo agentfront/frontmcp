@@ -118,6 +118,34 @@ describe('Authority Guards', () => {
     expect(rbacFails.deniedBy).toContain('roles');
   });
 
+  it('does not run a guard for a caller roles already refused (AND)', async () => {
+    const engine = createEngine();
+    const guard = jest.fn(async () => true);
+
+    const result = await engine.evaluate({ roles: { any: ['superadmin'] }, guards: [guard] }, createCtx());
+
+    expect(result.granted).toBe(false);
+    expect(result.deniedBy).toContain('roles');
+    expect(guard).not.toHaveBeenCalled();
+  });
+
+  it('still runs the guard when roles grant, and under OR', async () => {
+    const engine = createEngine();
+    const granted = jest.fn(async () => true);
+    const either = jest.fn(async () => true);
+
+    const andResult = await engine.evaluate({ roles: { any: ['admin'] }, guards: [granted] }, createCtx());
+    const orResult = await engine.evaluate(
+      { operator: 'OR', roles: { any: ['superadmin'] }, guards: [either] },
+      createCtx(),
+    );
+
+    expect(andResult.granted).toBe(true);
+    expect(granted).toHaveBeenCalledTimes(1);
+    expect(orResult.granted).toBe(true);
+    expect(either).toHaveBeenCalledTimes(1);
+  });
+
   it('should receive full evaluation context in guard', async () => {
     const engine = createEngine();
     let receivedCtx: AuthoritiesEvaluationContext | undefined;

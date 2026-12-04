@@ -17,6 +17,7 @@ import {
   userClaimSchema,
   type FlowPlan,
   type FlowRunOptions,
+  type PublicAuthOptions,
   type StaticAuthOptions,
   type TransparentAuthOptions,
 } from '../../common';
@@ -30,6 +31,7 @@ import {
   buildUnauthorizedHeader,
   deriveTypedUser,
   extractBearerToken,
+  isAnonymousSubject,
   isJwt,
   JwksService,
   resolveTenant,
@@ -177,6 +179,19 @@ function buildStaticChallenge(options: StaticAuthOptions, description?: string):
     parts.push('error="invalid_token"', `error_description="${quoteHeaderParam(description)}"`);
   }
   return parts.join(', ');
+}
+
+let foreignTokenRefusalNoted = false;
+
+/** Say once per process that public mode refused a JWT it does not verify, and how to serve it anonymously. */
+function noteForeignTokenRefused(logger: { warn(message: string): void }): void {
+  if (foreignTokenRefusalNoted) return;
+  foreignTokenRefusalNoted = true;
+  logger.warn(
+    'A public-mode request carried a JWT this server does not verify and was answered 401. Set ' +
+      "auth.foreignTokens to 'anonymous' to serve such a request as an anonymous caller, as one without a " +
+      "token is; 2.0 makes 'anonymous' the default.",
+  );
 }
 
 /** Public mode's `sessionTtl` when the options were not parsed with its default. */
@@ -533,8 +548,11 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     }
 
     this.logger.verbose('handlePublicMode: allowing anonymous access (public mode)');
+    this.servePublicAnonymously(authOptions);
+  }
 
-    // Use shared helper for anonymous session creation
+  /** Serve the request as public mode's anonymous caller, as a request without a token is served. */
+  private servePublicAnonymously(authOptions: PublicAuthOptions): void {
     this.createAnonymousSession({
       authMode: 'public',
       issuer: 'public',
@@ -748,6 +766,16 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
 
       return;
     }
+    if (isPublicMode(authOptions)) {
+      // A JWT this public server does not verify is not its own: with `foreignTokens: 'anonymous'` it is
+      // ignored like a bearer that is not a JWT, and the request gets exactly what one without a token gets.
+      if (authOptions.foreignTokens === 'anonymous') {
+        this.logger.verbose('verifyIfJwt: serving a JWT this server does not verify as an anonymous caller');
+        this.servePublicAnonymously(authOptions);
+        return;
+      }
+      noteForeignTokenRefused(this.logger);
+    }
     this.logger.warn('verifyIfJwt: JWT verification failed', { error: result.error });
     this.respond({
       kind: 'unauthorized',
@@ -762,6 +790,13 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
    * A verified token names its caller (RFC 9068 §2.2 requires `sub`; a client's own token may name the
    * client in `client_id` or `azp` instead). One that names no one, or a person's token without `sub`,
    * is refused rather than served as an anonymous caller or as its client.
+   *
+   * In transparent mode the token comes from the provider. A subject in the `anon:` namespace (which
+   * FrontMCP keeps for the callers it serves without a token) reads as an anonymous caller, so a server
+   * that admits none (`allowAnonymous` false or unset) refuses it too, rather than serve an anonymous
+   * caller it was configured to refuse. With `allowAnonymous: true` it is served as anonymous, as before:
+   * such a server serves anyone without a token that way (a FrontMCP server in local mode hands out such
+   * tokens to the servers that trust it).
    */
   @Stage('deriveUser')
   async deriveUser() {
@@ -773,6 +808,25 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
         prmMetadataHeader: buildInvalidTokenHeader(
           this.state.required.prmUrl,
           'Token names no subject: it has no sub, and it is not a client token with a client_id or azp',
+        ),
+      });
+      return;
+    }
+    const authOptions = this.scope.auth?.options;
+    if (
+      authOptions &&
+      isTransparentMode(authOptions) &&
+      (authOptions as TransparentAuthOptions).allowAnonymous !== true &&
+      isAnonymousSubject(user.sub)
+    ) {
+      this.logger.warn(
+        'deriveUser: provider token names a subject in the anon: namespace and allowAnonymous is off, returning 401',
+      );
+      this.respond({
+        kind: 'unauthorized',
+        prmMetadataHeader: buildInvalidTokenHeader(
+          this.state.required.prmUrl,
+          'Token subject is in the anon: namespace of anonymous callers, and this server admits none',
         ),
       });
       return;

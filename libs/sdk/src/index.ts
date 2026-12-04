@@ -636,13 +636,19 @@ export type {
   AgentPrompt,
   AgentMessage,
   AgentCompletion,
+  AgentThinkingBlock,
   AgentToolCall,
   AgentToolDefinition,
 } from './agent';
 
 // LLM Adapters (direct SDK wrappers)
 export { OpenAIAdapter, AnthropicAdapter } from './agent/adapters';
-export type { OpenAIAdapterConfig, OpenAIApiMode, AnthropicAdapterConfig } from './agent/adapters';
+export type {
+  OpenAIAdapterConfig,
+  OpenAIApiMode,
+  AnthropicAdapterConfig,
+  AnthropicAdapterOptions,
+} from './agent/adapters';
 
 export const ToolHook = /* @__PURE__ */ FlowHooksOf('tools:call-tool');
 export const ListToolsHook = /* @__PURE__ */ FlowHooksOf('tools:list-tools');
@@ -1022,6 +1028,17 @@ export type {
   ExtAppsJsonRpcResponse,
   ExtAppsJsonRpcNotification,
 } from './ext-apps';
+
+// The `/metrics` endpoint (`metrics.enabled`): its service and routes, for a host that registers them itself
+export {
+  MetricsService,
+  registerMetricsRoutes,
+  MetricsObservabilityMissingError,
+  MetricsPathConflictError,
+  MetricsTokenNotConfiguredError,
+  type MetricsResponse,
+  type MetricsRouteServer,
+} from './metrics';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Auth Session Stores

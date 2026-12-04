@@ -26,6 +26,7 @@ import {
   type AgentLlmAdapter,
   type AgentMessage,
   type AgentPrompt,
+  type AgentThinkingBlock,
   type AgentToolCall,
   type AgentToolDefinition,
 } from '../../common';
@@ -70,6 +71,8 @@ type AnthropicMessageParam =
 
 type AnthropicContentBlock =
   | { type: 'text'; text: string }
+  | { type: 'thinking'; thinking: string; signature: string }
+  | { type: 'redacted_thinking'; data: string }
   | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
   | { type: 'tool_result'; tool_use_id: string; content: string };
 
@@ -100,26 +103,47 @@ type AnthropicStreamEvent =
   | { type: 'message_delta'; delta: { stop_reason: string }; usage?: { output_tokens: number } }
   | { type: 'message_stop' };
 
-type AnthropicDelta = { type: 'text_delta'; text: string } | { type: 'input_json_delta'; partial_json: string };
+type AnthropicDelta =
+  | { type: 'text_delta'; text: string }
+  | { type: 'input_json_delta'; partial_json: string }
+  | { type: 'thinking_delta'; thinking: string }
+  | { type: 'signature_delta'; signature: string };
 
 // ============================================================================
 // Configuration
 // ============================================================================
 
 /**
+ * Options of the Anthropic adapter alone.
+ */
+export interface AnthropicAdapterOptions {
+  /**
+   * Support models that think. Keep the `thinking` and `redacted_thinking` blocks of each reply
+   * (on `AgentCompletion.thinking`) and send them back, unchanged and ahead of the tool calls, with
+   * the tool results, as the API requires. And when a request is refused because of `temperature`,
+   * which models that think don't accept, send it again without it, and leave it out from then on.
+   *
+   * Off by default in 1.x: the blocks are dropped and a refused `temperature` fails the request, and
+   * the first time either happens a warning names this option. On by default in 2.0.
+   * @default false
+   */
+  keepThinking?: boolean;
+}
+
+/**
  * Configuration for the Anthropic adapter.
  * Provide either `apiKey` (adapter creates client) or `client` (pre-configured).
  */
 export type AnthropicAdapterConfig =
-  | (BaseLlmAdapterConfig & { client?: never })
-  | {
+  | (BaseLlmAdapterConfig & AnthropicAdapterOptions & { client?: never })
+  | (AnthropicAdapterOptions & {
       model: string;
       client: AnthropicClient;
       temperature?: number;
       maxTokens?: number;
       timeout?: number;
       maxRetries?: number;
-    };
+    });
 
 // ============================================================================
 // Anthropic Adapter
@@ -127,9 +151,43 @@ export type AnthropicAdapterConfig =
 
 const DEFAULT_MAX_TOKENS = 4096;
 
+/** The 1.x behaviors `keepThinking` changes that this process has already warned about. */
+const warnedWithoutKeepThinking = new Set<'thinking' | 'temperature'>();
+
+/** Warn once per process that a 1.x behavior `keepThinking` changes took effect. */
+function warnWithoutKeepThinking(kind: 'thinking' | 'temperature'): void {
+  if (warnedWithoutKeepThinking.has(kind)) return;
+  warnedWithoutKeepThinking.add(kind);
+  console.warn(
+    kind === 'thinking'
+      ? "[frontmcp] AnthropicAdapter: the model's reply had thinking blocks, which are dropped and not sent back " +
+          'with the tool results. Set keepThinking: true to keep them; it becomes the default in 2.0.'
+      : '[frontmcp] AnthropicAdapter: the model refused the request because of temperature. Remove temperature, or ' +
+          'set keepThinking: true to send the request again without it; keepThinking becomes the default in 2.0.',
+  );
+}
+
+/** Whether the API refused a request because of its `temperature` (a 400 that names it). */
+function refusesTemperature(error: unknown): boolean {
+  const status = (error as { status?: number } | undefined)?.status;
+  const message = error instanceof Error ? error.message : String(error);
+  return status === 400 && /temperature/i.test(message);
+}
+
+/** The params without `temperature`, for a model that refused it. */
+function withoutTemperature(params: AnthropicCreateParams): AnthropicCreateParams {
+  if (params.temperature === undefined) return params;
+  const rest = { ...params };
+  delete rest.temperature;
+  return rest;
+}
+
 export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
   private client: AnthropicClient | undefined;
   private readonly providedClient: AnthropicClient | undefined;
+  private readonly keepThinking: boolean;
+  /** Set once the API refused `temperature` with `keepThinking` on: it is left out from then on. */
+  private temperatureRefused: boolean;
 
   constructor(config: AnthropicAdapterConfig) {
     if ('client' in config && config.client) {
@@ -145,6 +203,8 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
     } else {
       super(config as BaseLlmAdapterConfig);
     }
+    this.keepThinking = config.keepThinking === true;
+    this.temperatureRefused = false;
   }
 
   private async getClient(): Promise<AnthropicClient> {
@@ -196,7 +256,7 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
       async () => {
         try {
           const client = await this.getClient();
-          const response = (await client.messages.create(params, this.requestOptions(merged))) as AnthropicMessage;
+          const response = (await this.create(client, params, merged)) as AnthropicMessage;
           return this.parseResponse(response);
         } catch (error) {
           throw this.wrapError(error);
@@ -221,10 +281,12 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
     let currentToolArgs = '';
     let finishReason: AgentCompletion['finishReason'] = 'stop';
     let usage: AgentCompletion['usage'];
+    // The reply's thinking blocks, by their index in the reply
+    const thinking = new Map<number, AgentThinkingBlock>();
 
     try {
       const client = await this.getClient();
-      const stream = (await client.messages.create(params, this.requestOptions(merged))) as AnthropicStream;
+      const stream = (await this.create(client, params, merged)) as AnthropicStream;
 
       for await (const event of stream) {
         switch (event.type) {
@@ -239,7 +301,15 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
             break;
 
           case 'content_block_start':
-            if (event.content_block.type === 'tool_use') {
+            if (event.content_block.type === 'thinking' || event.content_block.type === 'redacted_thinking') {
+              const block = event.content_block;
+              thinking.set(
+                event.index,
+                block.type === 'thinking'
+                  ? { type: 'thinking', thinking: block.thinking ?? '', signature: block.signature ?? '' }
+                  : { type: 'redacted_thinking', data: block.data },
+              );
+            } else if (event.content_block.type === 'tool_use') {
               currentToolIndex = toolCalls.length;
               currentToolArgs = '';
               toolCalls.push({
@@ -260,6 +330,13 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
               yield { type: 'content', content: event.delta.text };
             } else if (event.delta.type === 'input_json_delta') {
               currentToolArgs += event.delta.partial_json;
+            } else {
+              const block = thinking.get(event.index);
+              if (block?.type === 'thinking' && event.delta.type === 'thinking_delta') {
+                block.thinking += event.delta.thinking;
+              } else if (block?.type === 'thinking' && event.delta.type === 'signature_delta') {
+                block.signature += event.delta.signature;
+              }
             }
             break;
 
@@ -299,6 +376,10 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
       };
       if (toolCalls.length > 0) completion.toolCalls = toolCalls;
       if (usage) completion.usage = usage;
+      this.attachThinking(
+        completion,
+        [...thinking.entries()].sort(([a], [b]) => a - b).map(([, block]) => block),
+      );
 
       yield { type: 'done', completion };
     } catch (error) {
@@ -326,7 +407,7 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
     if (prompt.system) {
       params.system = prompt.system;
     }
-    if (options.temperature !== undefined) params.temperature = options.temperature;
+    if (options.temperature !== undefined && !this.temperatureRefused) params.temperature = options.temperature;
     if (options.stopSequences?.length) params.stop_sequences = options.stopSequences;
 
     if (tools?.length) {
@@ -388,7 +469,8 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
           break;
 
         case 'assistant': {
-          const blocks: AnthropicContentBlock[] = [];
+          // The API takes a reply's thinking back unchanged, ahead of its text and tool calls
+          const blocks: AnthropicContentBlock[] = this.keepThinking && msg.thinking?.length ? [...msg.thinking] : [];
           if (msg.content) {
             blocks.push({ type: 'text', text: msg.content });
           }
@@ -452,9 +534,12 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
 
     let textContent = '';
     const toolCalls: AgentToolCall[] = [];
+    const thinking: AgentThinkingBlock[] = [];
 
     for (const block of res.content) {
-      if (block.type === 'text') {
+      if (block.type === 'thinking' || block.type === 'redacted_thinking') {
+        thinking.push(block);
+      } else if (block.type === 'text') {
         textContent += block.text;
       } else if (block.type === 'tool_use') {
         toolCalls.push({
@@ -482,8 +567,40 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
       completion.toolCalls = toolCalls;
       completion.finishReason = 'tool_calls';
     }
+    this.attachThinking(completion, thinking);
 
     return completion;
+  }
+
+  /** Keep a reply's thinking blocks on the completion with `keepThinking`; without it they are dropped. */
+  private attachThinking(completion: AgentCompletion, thinking: AgentThinkingBlock[]): void {
+    if (thinking.length === 0) return;
+    if (this.keepThinking) completion.thinking = thinking;
+    else warnWithoutKeepThinking('thinking');
+  }
+
+  /**
+   * Send a request. With `keepThinking`, a request refused because of its `temperature` is sent again
+   * without it, and later requests leave it out.
+   */
+  private async create(
+    client: AnthropicClient,
+    params: AnthropicCreateParams,
+    options: AgentCompletionOptions,
+  ): Promise<AnthropicMessage | AnthropicStream> {
+    // An outer retry sends the params it built before the refusal: leave temperature out of those too
+    const request = this.temperatureRefused ? withoutTemperature(params) : params;
+    try {
+      return await client.messages.create(request, this.requestOptions(options));
+    } catch (error) {
+      if (request.temperature === undefined || !refusesTemperature(error)) throw error;
+      if (!this.keepThinking) {
+        warnWithoutKeepThinking('temperature');
+        throw error;
+      }
+      this.temperatureRefused = true;
+      return client.messages.create(withoutTemperature(request), this.requestOptions(options));
+    }
   }
 
   private mapStopReason(reason: string | null): AgentCompletion['finishReason'] {

@@ -10,6 +10,7 @@ import AdminPurgeUsersTool from './tools/admin-purge-users.tool';
 import CrmResetTool from './tools/crm-reset.tool';
 import RunsReadTool from './tools/runs-read.tool';
 import SystemWipeConfigTool from './tools/system-wipe-config.tool';
+import TicketsGetTool from './tools/tickets-get.tool';
 import UsersCreateTool from './tools/users-create.tool';
 import UsersDeleteTool from './tools/users-delete.tool';
 import UsersExportTool from './tools/users-export.tool';
@@ -43,6 +44,7 @@ import UsersUpdateTool from './tools/users-update.tool';
     ActivitiesStatsTool,
     CrmResetTool,
     RunsReadTool,
+    TicketsGetTool,
     // Withheld by the CodeCall access policy (GHSA-6w3j-82v5-6qrr)
     AdminPurgeUsersTool,
     SystemWipeConfigTool,

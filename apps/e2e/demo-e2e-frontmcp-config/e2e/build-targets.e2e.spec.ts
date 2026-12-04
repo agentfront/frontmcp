@@ -157,6 +157,22 @@ export default class App {}
       expect(stdout + stderr).toMatch(/`redis` is configured.*Only the HTTP vercel-kv provider runs on Workers/is);
     });
 
+    it('aborts the build when redis is spread into the config from a parenthesized ternary', async () => {
+      tmp = await makeTmpProject('cf-redis-spread');
+      await writeMain(
+        tmp,
+        `{
+  http: { port: 3000 },
+  ...(process.env.REDIS_HOST ? { redis: { host: process.env.REDIS_HOST } } : {}),
+}`,
+      );
+
+      const { stderr, stdout, exitCode } = runFrontmcp(tmp, ['build', '--target', 'cloudflare']);
+      expect(exitCode).not.toBe(0);
+      expect(stdout + stderr).toMatch(/ioredis-style `redis` storage is not supported|`redis` is configured/);
+      expect(await fileExists(path.join(tmp, 'dist', 'cloudflare', 'index.js'))).toBe(false);
+    });
+
     it('aborts even on unconditional literal sqlite (round-1 case still covered)', async () => {
       tmp = await makeTmpProject('cf-sqlite-literal');
       await writeMain(

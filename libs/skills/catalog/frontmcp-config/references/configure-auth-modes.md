@@ -20,9 +20,9 @@ auth: {
 
 **Use when:** Development, internal tools, public APIs.
 
-Anonymous callers hold `anonymousScopes`. With `publicAccess`, they list, call and complete (`completion/complete`) only the named tools/prompts (a name two apps share stays app-qualified, e.g. `billing:search`) (others answer `PUBLIC_ACCESS_DENIED`, -32003/403), within `rateLimit` (default 60) calls a minute per IP; callers with a verified token are not restricted.
+Anonymous callers hold `anonymousScopes`. With `publicAccess`, they list, call and complete (`completion/complete`) only the named tools/prompts (a name two apps share stays app-qualified, e.g. `billing:search`) (others answer `PUBLIC_ACCESS_DENIED`: an `isError: true` result from `tools/call`, -32003/403 elsewhere), within `rateLimit` (default 60) calls a minute per IP; callers with a verified token are not restricted.
 
-A JWT bearer is still verified against this instance's own key: HS256 with `JWT_SECRET`, or the `signKey` option (the same as local mode's `local.signKey`, with `jwks` beside it). A bearer that is **not** a JWT is ignored and the request is served anonymously — public mode has no issuer or JWKS to verify it against, and a credentialed request must never fare worse than an anonymous one. For a first-class shared secret, use static mode below.
+A JWT bearer is still verified against this instance's own key: HS256 with `JWT_SECRET`, or the `signKey` option (the same as local mode's `local.signKey`, with `jwks` beside it). A bearer that is **not** a JWT is ignored and the request is served anonymously — public mode has no issuer or JWKS to verify it against, and a credentialed request must never fare worse than an anonymous one. A JWT this instance does not verify (another issuer's, an expired one) is answered 401 by default; `foreignTokens: 'anonymous'` (since 1.15.2) serves it anonymously instead, exactly as a request without a token: none of its claims count. The first such 401 logs a warning, and 2.0 makes `'anonymous'` the default. For a first-class shared secret, use static mode below.
 
 Public and static mode have no authorization server: `/.well-known/oauth-authorization-server` answers 404 and the protected resource metadata omits `authorization_servers` (local/remote serve their own metadata and name themselves; transparent names `provider` in `authorization_servers`, and its own `/.well-known/oauth-authorization-server` redirects to the provider's).
 
@@ -71,7 +71,7 @@ To tell clients which client id and audience to sign in with at the provider, se
 
 Set `provider` to the provider's issuer identifier exactly as its metadata's `issuer` spells it (a trailing slash included): the protected resource metadata names it in `authorization_servers`, so an MCP client fetches the authorization server metadata from the provider and checks that `issuer` against it (RFC 8414 §3.3). Up to 1.11.2 it named the MCP server itself, whose metadata path redirects to the provider's document, so a strict client refused the mismatched `issuer`.
 
-> Transparent also accepts `allowAnonymous` (default `false`) + `anonymousScopes` (default `['anonymous']`) to admit tokenless requests as anonymous, and `requiredScopes` to reject tokens missing a scope (read from the `scope` and `scp` claims, which `this.auth.scopes` also merges). Without `providerConfig.jwks`/`jwksUri`, keys come from `<provider>/.well-known/jwks.json`, else the discovered `jwks_uri`; they are cached for 6 hours, and a token whose `kid` the cache lacks triggers a refetch first (at most once a minute per provider), so rotated keys work immediately. A client's own token without `sub` takes its subject from `client_id`, else `azp`: one that names the client-credentials grant (`gty`), an app token (`idtyp: 'app'`), or one that carries none of the claims a person's sign-in adds (`sid`, `auth_time`, `email`, `preferred_username`). Any other token without a string `sub` is refused with 401 `invalid_token`, never served as anonymous or as its client. `expectedAudience` is shared across transparent/local/remote, not transparent-only.
+> Transparent also accepts `allowAnonymous` (default `false`) + `anonymousScopes` (default `['anonymous']`) to admit tokenless requests as anonymous, and `requiredScopes` to reject tokens missing a scope (read from the `scope` and `scp` claims, which `this.auth.scopes` also merges). Without `providerConfig.jwks`/`jwksUri`, keys come from `<provider>/.well-known/jwks.json`, else the discovered `jwks_uri`; they are cached for 6 hours, and a token whose `kid` the cache lacks triggers a refetch first (at most once a minute per provider), so rotated keys work immediately. A client's own token without `sub` takes its subject from `client_id`, else `azp`: one that names the client-credentials grant (`gty`), an app token (`idtyp: 'app'`), or one that carries none of the claims a person's sign-in adds (`sid`, `auth_time`, `email`, `preferred_username`). Any other token without a string `sub` is refused with 401 `invalid_token`, never served as anonymous or as its client. So is a token whose subject (its `sub`, or the client id a client's own token is named by) starts with `anon:`, the namespace FrontMCP keeps for the callers it serves without a token, unless `allowAnonymous` is `true`: then it is served as an anonymous caller (`this.auth.isAnonymous` is `true`, and `publicAccess` applies), as a FrontMCP server in local mode's anonymous tokens are by the transparent servers that trust it. `expectedAudience` is shared across transparent/local/remote, not transparent-only.
 
 ### Person or machine: the principal
 
@@ -180,11 +180,23 @@ auth: {
 Endpoints are derived from `provider` using standard OIDC paths
 (`/authorize`, `/token`, `/userinfo`, `/.well-known/jwks.json`). For
 non-standard IdPs, override them with
-`providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}`.
+`providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}`, or set
+`providerConfig.discoveryEnabled: true` (since 1.15.2) to read them from the
+provider's RFC 8414 or OpenID metadata at startup (the document whose `issuer`
+is `provider`; startup fails without one). Without it, a server with a derived
+endpoint logs a warning once, and 2.0 makes discovery the default.
 The code exchange and the refresh at the token endpoint follow no redirect (a
 redirect answers `provider_error`), and the userinfo request follows one only
 within its origin, so set these to the provider's final addresses. Up to 1.13
 they followed every redirect.
+
+FrontMCP's token takes the provider's `sub`, `email` and `name`. Other claims of
+its id_token or userinfo (a tenant, groups, roles) are added only when
+`providerConfig.forwardClaims` lists them (since 1.15.2): `['tenant']` adds a
+claim under its own name, `{ roles: 'idp_roles' }` under another, which
+`authorities.claimsMapping` can then read. A claim FrontMCP sets itself (`sub`,
+`iss`, `aud`, `exp`, `scope`, `roles`, …) is never overwritten. Without the
+option, the first sign-in whose provider sends other claims logs a warning.
 
 **Client approval:** the IdP signs the user in under FrontMCP's own `clientId`, so
 its screen (if it shows one) names FrontMCP, not the MCP client. Before a code goes

@@ -234,6 +234,35 @@ describe('askPersistentQuestion', () => {
     await expectAnswerKept(question.expiresAt);
   });
 
+  it('tells a call that put an answer back that the question was answered, not that it has none', async () => {
+    const call = askPersistentQuestion(
+      { store, subject: SUBJECT, sessionEnded: async () => true },
+      'Deploy v2?',
+      schema,
+      {
+        key: 'deploy',
+        ttlMs: DAY_MS,
+        waitMs: 10_000,
+      },
+    );
+    await store.answer(SUBJECT, await pendingId(), { status: 'accept', content: { approve: true } });
+
+    const error = await call.catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(QuestionPendingError);
+    expect((error as QuestionPendingError).message).toMatch(
+      /^The question "deploy" was answered, but this call stopped before it could take the answer\. The answer waits in the inbox until .+; call again to get it\.$/,
+    );
+    expect(await store.list(SUBJECT)).toEqual([expect.objectContaining({ key: 'deploy', answered: true })]);
+  });
+
+  it('tells a call that stopped before any answer came that the question has no answer yet', async () => {
+    const error = await ask({ waitMs: 20 }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(QuestionPendingError);
+    expect((error as QuestionPendingError).message).toMatch(/^The question "deploy" has no answer yet\./);
+  });
+
   it('hands the answer over while the session lives', async () => {
     await answeredQuestion();
     const sessionEnded = jest.fn(async () => false);

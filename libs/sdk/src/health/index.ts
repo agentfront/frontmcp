@@ -21,5 +21,12 @@ export type { HealthScopeView } from './health.service';
 // ============================================
 // ROUTES
 // ============================================
-export { registerHealthRoutes, isReadyzEnabled, servedHealthPaths } from './health.routes';
+export {
+  registerHealthRoutes,
+  isReadyzEnabled,
+  servedHealthPaths,
+  keepsLegacyHealthRoute,
+  warnsOfLegacyHealthRoute,
+  LEGACY_HEALTH_ROUTE_OFF_WARNING,
+} from './health.routes';
 export type { HealthRouteServer } from './health.routes';

@@ -106,7 +106,8 @@ export abstract class McpError extends Error {
   }
 
   /**
-   * Convert to MCP error response format
+   * Convert to MCP error response format: the text a client reads, the same in development and production for a
+   * public error. Development adds an internal error's own message and `_meta.stack`.
    */
   toMcpError(isDevelopment = false): {
     content: Array<{ type: 'text'; text: string }>;
@@ -120,7 +121,9 @@ export abstract class McpError extends Error {
       retryable?: boolean;
     };
   } {
-    const message = isDevelopment ? this.getInternalMessage() : this.getPublicMessage();
+    // The text a resource's or prompt's JSON-RPC error carries too: a public error's public message, and an
+    // internal one's own message only in development. The stack is `_meta.stack`, and the log has the rest.
+    const message = isDevelopment && !this.isPublic ? this.message : this.getPublicMessage();
 
     return {
       content: [
@@ -260,8 +263,11 @@ export class ToolNotFoundError extends PublicMcpError {
  * the call-tool flow skips the check entirely so the default (allow-all)
  * behavior is preserved.
  *
- * Mapped to JSON-RPC -32003 (FORBIDDEN) so clients can distinguish a
- * deliberately-withheld tool from a missing one (-32601 / 404).
+ * Thrown inside `tools/call`, which answers it, like every tool error, with an
+ * `isError: true` result whose `_meta.code` is `'TOOL_NOT_CONSENTED'`, so
+ * clients can tell a deliberately-withheld tool from a missing one.
+ * `toJsonRpcError()` gives its JSON-RPC form, -32003 (FORBIDDEN), for code
+ * that answers it as a JSON-RPC error itself.
  */
 export class ToolNotConsentedError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
@@ -298,6 +304,17 @@ export class ToolNotConsentedError extends PublicMcpError {
  * Issue #417 — the error data now carries `missingAxes` so clients can
  * surface "this tool isn't reachable because surface=mcp / provider=vercel
  * / target=cli / …" without parsing the prose message.
+ *
+ * `tools/call` answers it, like every tool error, with an `isError: true`
+ * result whose `_meta.code` is `'ENTRY_UNAVAILABLE'`; a request that answers
+ * errors as JSON-RPC errors (`resources/read`, `prompts/get`) gets -32003
+ * (FORBIDDEN) with this data.
+ *
+ * In production (`NODE_ENV=production`) a client reads the entry and the axes
+ * that did not match, with the remedy, and nothing about the machine: the
+ * runtime context (OS, runtime, deployment, provider, target) and the entry's
+ * full constraint, whose matched axes would name the host, are left out of
+ * the message and `data`. `message` itself, which the server logs, keeps them.
  */
 export class EntryUnavailableError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
@@ -307,6 +324,8 @@ export class EntryUnavailableError extends PublicMcpError {
   readonly runtimeContext?: unknown;
   /** Issue #417 — axes that failed to match (e.g. ['surface', 'provider']). */
   readonly missingAxes: string[];
+  /** The message without the constraint and the runtime context, for a client in production. */
+  private readonly productionMessage: string;
 
   constructor(
     entryType: string,
@@ -325,8 +344,9 @@ export class EntryUnavailableError extends PublicMcpError {
     const constraint = availability ? ` (requires: ${safeStringify(availability)})` : '';
     const current = runtimeContext ? ` (current: ${safeStringify(runtimeContext)})` : '';
     const axesNote = missingAxes.length > 0 ? ` (missing axes: ${missingAxes.join(', ')})` : '';
+    const unavailable = `${entryType} "${entryName}" is not available in the current environment`;
     super(
-      `${entryType} "${entryName}" is not available in the current environment${constraint}${current}${axesNote}`,
+      `${unavailable}${constraint}${current}${axesNote}`,
       'ENTRY_UNAVAILABLE',
       403,
       undefined,
@@ -337,13 +357,20 @@ export class EntryUnavailableError extends PublicMcpError {
     this.availability = availability;
     this.runtimeContext = runtimeContext;
     this.missingAxes = missingAxes;
+    this.productionMessage = `${unavailable}${axesNote}`;
+  }
+
+  /** The full message outside production; in production, the entry and the axes that did not match only. */
+  override getPublicMessage(): string {
+    return isProduction() ? this.productionMessage : this.message;
   }
 
   /**
    * Convert to JSON-RPC error format per MCP specification.
    *
    * Issue #417 — `data` now exposes `{tool, missingAxes, constraint, context}`
-   * so MCP clients can react structurally without parsing prose.
+   * so MCP clients can react structurally without parsing prose. In production
+   * `constraint` and `context` are left out: they describe the server's host.
    */
   toJsonRpcError(): {
     code: number;
@@ -356,6 +383,7 @@ export class EntryUnavailableError extends PublicMcpError {
       context?: unknown;
     };
   } {
+    const hostDetails = !isProduction();
     return {
       code: this.mcpErrorCode,
       message: this.getPublicMessage(),
@@ -363,8 +391,26 @@ export class EntryUnavailableError extends PublicMcpError {
         entryType: this.entryType,
         entry: this.entryName,
         missingAxes: this.missingAxes,
-        ...(this.availability ? { constraint: this.availability } : {}),
-        ...(this.runtimeContext ? { context: this.runtimeContext } : {}),
+        ...(hostDetails && this.availability ? { constraint: this.availability } : {}),
+        ...(hostDetails && this.runtimeContext ? { context: this.runtimeContext } : {}),
+      },
+    };
+  }
+
+  /** A tool's error result carries the axes too, in `_meta`, as `data` does for a resource or prompt. */
+  override toMcpError(isDevelopment = false): ReturnType<PublicMcpError['toMcpError']> & {
+    _meta?: { missingAxes: string[]; constraint?: unknown; context?: unknown };
+  } {
+    const response = super.toMcpError(isDevelopment);
+    if (!response._meta) return response as ReturnType<EntryUnavailableError['toMcpError']>;
+    const { missingAxes, constraint, context } = this.toJsonRpcError().data;
+    return {
+      ...response,
+      _meta: {
+        ...response._meta,
+        missingAxes,
+        ...(constraint ? { constraint } : {}),
+        ...(context ? { context } : {}),
       },
     };
   }
@@ -512,6 +558,8 @@ export class ResourceReadError extends InternalMcpError {
 
 /**
  * Invalid resource URI error
+ *
+ * @deprecated Nothing in FrontMCP throws it: throw `InvalidInputError` or `ResourceNotFoundError` instead. Removed in the next major.
  */
 export class InvalidResourceUriError extends PublicMcpError {
   constructor(uri: string, reason?: string) {
@@ -742,8 +790,9 @@ export class QuotaExceededError extends PublicMcpError {
 }
 
 /**
- * An anonymous caller asked for a tool or prompt that `publicAccess` does not list.
- * Mapped to JSON-RPC -32003 (FORBIDDEN): the entry exists, signed-in callers may use it.
+ * An anonymous caller asked for a tool or prompt that `publicAccess` does not list: the entry exists, signed-in
+ * callers may use it. `tools/call` answers it with an `isError: true` result whose `_meta.code` is
+ * `'PUBLIC_ACCESS_DENIED'`; `prompts/get` and `completion/complete` answer JSON-RPC -32003 (FORBIDDEN).
  */
 export class PublicAccessDeniedError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
@@ -892,8 +941,10 @@ export class PromptExecutionError extends InternalMcpError {
 // ============================================================================
 
 /**
- * Session missing error - thrown when a request is made without a valid session.
+ * Session missing error, for a request made without a valid session.
  * This is a public error as the client needs to know they need to authenticate.
+ *
+ * @deprecated Nothing in FrontMCP throws it: throw `UnauthorizedError` instead. Removed in the next major.
  */
 export class SessionMissingError extends PublicMcpError {
   constructor(message = 'Unauthorized: missing session') {
@@ -958,7 +1009,8 @@ export function isPublicError(error: any): error is PublicMcpError {
 
 /**
  * An authorities policy refused the caller. Public, so the caller and the model learn why.
- * Mapped to JSON-RPC -32003 (FORBIDDEN).
+ * `tools/call` answers it with an `isError: true` result whose `_meta.code` is `'AUTHORITY_DENIED'`; a request
+ * that answers errors as JSON-RPC errors (`resources/read`, `prompts/get`) gets -32003 (FORBIDDEN).
  */
 export class AuthorityDeniedMcpError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
@@ -971,6 +1023,19 @@ export class AuthorityDeniedMcpError extends PublicMcpError {
 
   toJsonRpcError(): { code: number; message: string; data?: Record<string, unknown> } {
     return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.denialData };
+  }
+
+  /**
+   * A refused `tools/call` answers with a result, not a JSON-RPC error: its `_meta` carries the scopes
+   * `authorities.scopeMapping` says would grant the call, as a refused read or prompt carries them in `data`.
+   */
+  override toMcpError(
+    isDevelopment = false,
+  ): ReturnType<PublicMcpError['toMcpError']> & { _meta?: { requiredScopes?: string[] } } {
+    const response = super.toMcpError(isDevelopment);
+    const requiredScopes = this.denialData?.['requiredScopes'] as string[] | undefined;
+    if (!requiredScopes || !response._meta) return response;
+    return { ...response, _meta: { ...response._meta, requiredScopes } };
   }
 }
 

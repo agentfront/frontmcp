@@ -41,6 +41,8 @@ On Linux / Windows servers, this tool simply doesn't exist — it's not in `tool
 - **Multiple axes** are AND-ed. `{ os: ['darwin'], env: ['production'] }` means macOS in production.
 - **Multiple values within an axis** are OR-ed. `os: ['darwin', 'linux']` means macOS OR Linux (not Windows).
 - **Omitted axes** are wildcard. No `env` field → matches every env.
+- **Unknown values** never match. A value FrontMCP never reports for its axis (`runtime: ['nodejs']`, `os: ['macos']`) leaves the entry unavailable everywhere, and a startup warning names the entry once; `future: { strictAvailableWhen: true }` in `@FrontMcp` (the 2.0 default) fails startup with `EntryValidationError` instead. `env` takes any `NODE_ENV` value and is not checked.
+- **Versions under one name.** Two tools (or prompts) of one app may share a name when their `availableWhen` keeps them apart (by runtime, or by `surface`). When both are available, only the first is listed and called, and a startup warning names them once; `future: { uniqueEntryNames: true }` in `@FrontMcp` (the 2.0 default) fails startup with `EntryValidationError` instead.
 
 ```typescript
 @Tool({
@@ -52,7 +54,7 @@ On Linux / Windows servers, this tool simply doesn't exist — it's not in `tool
 
 ## Error shape on mismatch
 
-When the constraint fails at call time, FrontMCP throws `EntryUnavailableError` (string code `'ENTRY_UNAVAILABLE'`, JSON-RPC `-32003` FORBIDDEN, HTTP 403). Its `data` carries `missingAxes: string[]` (since #417) so clients can surface a specific reason without parsing prose, and a `remedy` naming the environment the entry needs (none when an axis allows no value, such as `env: []`):
+When the constraint fails at call time, FrontMCP throws `EntryUnavailableError` (string code `'ENTRY_UNAVAILABLE'`, HTTP 403; JSON-RPC `-32003` FORBIDDEN outside `tools/call`). Its `data` carries `missingAxes: string[]` (since #417) so clients can surface a specific reason without parsing prose, and a `remedy` naming the environment the entry needs (none when an axis allows no value, such as `env: []`):
 
 ```json
 {
@@ -70,7 +72,9 @@ When the constraint fails at call time, FrontMCP throws `EntryUnavailableError` 
 }
 ```
 
-`resources/read` and `prompts/get` answer with that JSON-RPC error. `tools/call` answers an `isError: true` result instead: the same message with the remedy as a last `To fix:` line, and `_meta.code: 'ENTRY_UNAVAILABLE'` and `_meta.remedy`.
+`resources/read` and `prompts/get` answer with that JSON-RPC error. `tools/call` answers an `isError: true` result instead: the same message with the remedy as a last `To fix:` line, and `_meta.code: 'ENTRY_UNAVAILABLE'`, `_meta.remedy` and the same `missingAxes`, `constraint` and `context` in `_meta`.
+
+That is the answer outside production. With `NODE_ENV=production` a client reads only the entry, the axes that didn't match and the remedy: the message is `Prompt "deploy_notes" is not available in the current environment (missing axes: env)`, and `data` has no `constraint` or `context`, since the server's OS, runtime, deployment, provider and target (and the constraint's axes that did match) are about the host. The error's own `message`, which the server logs, keeps them.
 
 ## Imperative checks
 

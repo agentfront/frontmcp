@@ -36,6 +36,11 @@ export default class Server {}
 
 - The factory gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`, and returns a credential
   (`bearer`, `oauth`, `api_key`, `basic`, `custom`, …) or `null`.
+- The factory runs on first access whatever `loading` says: `loading: 'eager'` and a provider's own `required` are
+  accepted but not applied yet, and startup names a provider that sets them. A tool's
+  `authProviders: [{ name, required }]` is what refuses a call without the credential. Likewise
+  `this.authProviders.get(name, { scopes, timeout })` applies only `forceRefresh`, and says so once when given the
+  others (since 1.15.2).
 - The server keeps each credential the factory returns and serves it to the later requests of its
   scope: a `global` one to every caller, a `user` one to that signed-in user in any session, a `session` one to that
   verified session. A signed-in caller without a verified session gets one `session` credential for all its requests.

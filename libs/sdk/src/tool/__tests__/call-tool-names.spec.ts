@@ -226,6 +226,17 @@ describe('tool aliases', () => {
     expect(result._meta?.['remedy']).toEqual({ say: 'Run the server where env is production to use this tool.' });
     expect(result.content?.[0]?.text).toContain('Run the server where env is production');
   });
+
+  it("carries the axes an unavailable tool misses in _meta, as a resource's or prompt's data does", async () => {
+    const result = (await client.callTool('deploy', {})) as { _meta?: Record<string, unknown> };
+
+    expect(result._meta).toMatchObject({
+      code: 'ENTRY_UNAVAILABLE',
+      missingAxes: ['env'],
+      constraint: { env: ['production'] },
+      context: expect.objectContaining({ env: expect.any(String) }),
+    });
+  });
 });
 
 function serverWith(...apps: Array<new () => unknown>): FrontMcpConfigInput {

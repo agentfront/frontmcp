@@ -18,6 +18,11 @@ export interface ServerInfoOptionsInterface {
   title?: string;
 
   /**
+   * What the server does, for people. Sent to clients in the `serverInfo` of the `initialize` result.
+   */
+  description?: string;
+
+  /**
    * The version of the server.
    */
   version: string;

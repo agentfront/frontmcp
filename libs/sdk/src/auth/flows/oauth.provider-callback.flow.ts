@@ -132,6 +132,42 @@ declare global {
   }
 }
 
+/** Claims of an OpenID sign-in that describe the sign-in itself, not the user: never worth forwarding. */
+const PROTOCOL_CLAIMS = new Set([
+  'sub',
+  'email',
+  'email_verified',
+  'name',
+  'iss',
+  'aud',
+  'exp',
+  'iat',
+  'nbf',
+  'jti',
+  'auth_time',
+  'nonce',
+  'acr',
+  'amr',
+  'azp',
+  'at_hash',
+  'c_hash',
+  'sid',
+]);
+
+let droppedProviderClaimsNoted = false;
+
+/** Say once per process that remote mode left out claims the provider sent, and how to add them. */
+function noteDroppedProviderClaims(logger: { warn(message: string): void }, claims: Record<string, unknown>): void {
+  if (droppedProviderClaimsNoted) return;
+  const dropped = Object.keys(claims).filter((claim) => !PROTOCOL_CLAIMS.has(claim));
+  if (dropped.length === 0) return;
+  droppedProviderClaimsNoted = true;
+  logger.warn(
+    `Remote mode: the provider sent claims FrontMCP's token leaves out (${dropped.join(', ')}); only sub, email ` +
+      'and name are added. List the ones to add in providerConfig.forwardClaims; 2.0 changes this default.',
+  );
+}
+
 const name = 'oauth:provider-callback' as const;
 const Stage = StageHookOf(name);
 
@@ -720,6 +756,32 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
    *
    * With consent disabled, it mints immediately (historical behavior).
    */
+  /**
+   * Remote mode: the claims of the provider's sign-in that `providerConfig.forwardClaims` adds to FrontMCP's token,
+   * under the names it gives them. Undefined without the option, or when the provider sent none of them; FrontMCP's
+   * own claims are dropped from them when the token is signed.
+   */
+  private forwardedProviderClaims(session: FederatedAuthSession): Record<string, unknown> | undefined {
+    const options = this.scope.auth?.options;
+    if (!options || !isRemoteMode(options)) return undefined;
+    const providerId = this.getLocalAuth().remoteProviderId;
+    const claims = providerId ? session.completedProviders.get(providerId)?.userInfo?.claims : undefined;
+    if (!claims) return undefined;
+    const forward = options.providerConfig?.forwardClaims;
+    if (!forward) {
+      noteDroppedProviderClaims(this.logger, claims);
+      return undefined;
+    }
+    const names: Array<[string, string]> = Array.isArray(forward)
+      ? forward.map((name) => [name, name])
+      : Object.entries(forward);
+    const forwarded: Record<string, unknown> = {};
+    for (const [from, to] of names) {
+      if (claims[from] !== undefined) forwarded[to] = claims[from];
+    }
+    return Object.keys(forwarded).length > 0 ? forwarded : undefined;
+  }
+
   private async completeFederatedAuth(
     session: FederatedAuthSession,
     consent?: { consentSubmitted?: boolean; selectedTools?: string[] },
@@ -925,6 +987,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       // Token migration: pendingAuthId links to tokens stored during provider callbacks
       pendingAuthId: session.pendingAuthId,
       clientAuthMethod: session.clientAuthMethod,
+      customClaims: this.forwardedProviderClaims(session),
     });
 
     // Delete the federated session (no longer needed)

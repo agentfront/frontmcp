@@ -62,6 +62,21 @@ async function loadVercelKv(): Promise<VercelKvModule> {
   }
 }
 
+/** What a server that connects to Vercel KV is told, once per process. */
+export const VERCEL_KV_DEPRECATION =
+  '[storage] Warning: @vercel/kv is deprecated (Vercel moved KV stores to Upstash Redis) and FrontMCP 2.0 removes ' +
+  "its Vercel KV storage. Use Upstash instead: install @upstash/redis and use the 'upstash' storage, with " +
+  'UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (a migrated store keeps its REST URL and token).';
+
+let vercelKvDeprecationWarned = false;
+
+/** Warn once per process, when a Vercel KV client is first built, that 2.0 removes Vercel KV storage. */
+function warnVercelKvDeprecated(): void {
+  if (vercelKvDeprecationWarned) return;
+  vercelKvDeprecationWarned = true;
+  console.warn(VERCEL_KV_DEPRECATION);
+}
+
 /** Where a Vercel KV client connects; both default to the `KV_REST_API_URL` / `KV_REST_API_TOKEN` variables. */
 export interface VercelKvConnection {
   url?: string;
@@ -89,6 +104,7 @@ export async function createVercelKvClient<TClient = VercelKvClient>(
     throw new StorageConfigError('vercel-kv', 'Pass url and token, or set KV_REST_API_URL and KV_REST_API_TOKEN.');
   }
   const { createClient } = await loadVercelKv();
+  warnVercelKvDeprecated();
   return createClient({ url, token, cache: undefined, automaticDeserialization: false }) as unknown as TClient;
 }
 

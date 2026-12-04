@@ -148,6 +148,39 @@ describe('parseTraceContext', () => {
     });
   });
 
+  describe('traceparent in the request _meta', () => {
+    const metaTraceparent = '00-1af7651916cd43dd8448eb211c80319c-c7ad6b7169203331-01';
+    const body = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { _meta: { traceparent: metaTraceparent } } };
+
+    it('uses the _meta traceparent when the headers carry none', () => {
+      const ctx = parseTraceContext({}, body);
+
+      expect(ctx.traceId).toBe('1af7651916cd43dd8448eb211c80319c');
+      expect(ctx.parentId).toBe('c7ad6b7169203331');
+      expect(ctx.raw).toBe(metaTraceparent);
+    });
+
+    it('prefers a traceparent header over the _meta one', () => {
+      const ctx = parseTraceContext({ traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' }, body);
+
+      expect(ctx.traceId).toBe('0af7651916cd43dd8448eb211c80319c');
+    });
+
+    it('prefers the _meta traceparent over x-frontmcp-trace-id', () => {
+      const ctx = parseTraceContext({ 'x-frontmcp-trace-id': 'abcdef1234567890abcdef1234567890' }, body);
+
+      expect(ctx.traceId).toBe('1af7651916cd43dd8448eb211c80319c');
+    });
+
+    it('ignores an invalid _meta traceparent, a batch, and a body without _meta', () => {
+      const invalid = { params: { _meta: { traceparent: 'not-a-traceparent' } } };
+
+      for (const candidate of [invalid, [body], { params: {} }, 'text', undefined]) {
+        expect(parseTraceContext({}, candidate).traceId).not.toBe('1af7651916cd43dd8448eb211c80319c');
+      }
+    });
+  });
+
   describe('x-frontmcp-trace-id fallback', () => {
     it('should use x-frontmcp-trace-id when traceparent missing', () => {
       const headers = {

@@ -273,7 +273,7 @@ export interface SkillMetadata extends ExtendFrontMcpSkillMetadata {
 
   /**
    * Priority weight for search ranking.
-   * Higher values appear earlier in search results.
+   * Among search results with the same score, higher values appear earlier.
    * Default: 0
    */
   priority?: number;

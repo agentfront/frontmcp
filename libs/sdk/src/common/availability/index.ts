@@ -4,5 +4,6 @@ export {
   entryUnavailableError,
   isOfferedOnSurface,
   logAvailabilityFiltering,
+  reportDuplicateEntryNames,
   type CallSurface,
 } from './availability.utils';

@@ -36,12 +36,15 @@ export async function resolveDevPort(opts: {
   autoPort?: boolean;
   showConflict?: boolean;
   envPort?: string | undefined;
+  /** The port to use when neither `port` nor `envPort` is set (`transport.http.port` under `preferEnvPort`). */
+  fallbackPort?: number;
   exit?: (code: number) => never;
   log?: (msg: string) => void;
 }): Promise<number> {
   const exit = opts.exit ?? ((code: number) => process.exit(code) as never);
   const log = opts.log ?? ((msg: string) => console.error(msg));
-  const explicit = opts.port ?? (opts.envPort !== undefined && opts.envPort !== '' ? Number(opts.envPort) : undefined);
+  const explicit =
+    opts.port ?? (opts.envPort !== undefined && opts.envPort !== '' ? Number(opts.envPort) : opts.fallbackPort);
   const port =
     explicit !== undefined && Number.isFinite(explicit) && (explicit as number) > 0
       ? (explicit as number)
@@ -61,8 +64,10 @@ export async function resolveDevPort(opts: {
     `${c('gray', '      ')} Retry with one of:`,
     `${c('gray', '        ')} • ${c('bold', `frontmcp dev --port <other-port>`)}`,
     `${c('gray', '        ')} • ${c('bold', `frontmcp dev --auto-port`)}     ${c('gray', '(pick the next free port automatically)')}`,
-    `${c('gray', '        ')} • ${c('bold', `PORT=<other-port> frontmcp dev`)}`,
   ];
+  // `PORT` picks the port only when nothing ahead of it (`--port`, or `transport.http.port` without
+  // `preferEnvPort`) did.
+  if (opts.port === undefined) lines.push(`${c('gray', '        ')} • ${c('bold', `PORT=<other-port> frontmcp dev`)}`);
   if (opts.showConflict) {
     const owner = await lookupPortOwner(port);
     if (owner) {
@@ -188,15 +193,33 @@ export async function resolveDevLaunch(opts: ParsedArgs, options: ResolveDevLaun
   const cliPort = typeof args.port === 'number' ? args.port : args.port ? Number(args.port) : undefined;
   const configPort = cfg?.transport?.http?.port;
   const envPort = process.env['PORT'];
-  const portChosen = cliPort !== undefined || configPort !== undefined || (envPort !== undefined && envPort !== '');
+  const envPortSet = envPort !== undefined && envPort !== '';
+  const portChosen = cliPort !== undefined || configPort !== undefined || envPortSet;
+  // `transport.http.preferEnvPort` puts `PORT` ahead of `transport.http.port`, the 2.0 order.
+  const preferEnvPort = cfg?.transport?.http?.preferEnvPort === true;
+  if (
+    !preferEnvPort &&
+    cliPort === undefined &&
+    configPort !== undefined &&
+    envPortSet &&
+    Number(envPort) !== configPort
+  ) {
+    (options.log ?? ((msg: string) => console.error(msg)))(
+      `${c('yellow', '[dev]')} PORT=${envPort} is not used: transport.http.port (${configPort}) in frontmcp.config wins. ` +
+        'Set transport.http.preferEnvPort: true to let PORT win; 2.0 makes it win by default.',
+    );
+  }
+  const aheadOfEnv = preferEnvPort ? cliPort : (cliPort ?? configPort);
+  const fallbackPort = preferEnvPort ? configPort : undefined;
   const port =
     options.listens === false
-      ? (cliPort ?? configPort ?? (Number(envPort) || DEFAULT_DEV_PORT))
+      ? (aheadOfEnv ?? (Number(envPort) || fallbackPort || DEFAULT_DEV_PORT))
       : await resolveDevPort({
-          port: cliPort ?? configPort,
+          port: aheadOfEnv,
           autoPort: !!args.autoPort || (!!options.autoPortWhenUnset && !portChosen),
           showConflict: !!args.showConflict,
           envPort,
+          fallbackPort,
           log: options.log,
         });
 

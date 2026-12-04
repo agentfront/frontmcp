@@ -194,6 +194,7 @@ export {
   ReservedAppIdError,
   DuplicateAppIdError,
   FlowNotRegisteredError,
+  FlowNameConflictError,
   UnsupportedHookOwnerKindError,
   HookOrderCycleError,
 } from './registry.errors';

@@ -120,6 +120,19 @@ export class FlowNotRegisteredError extends InternalMcpError {
 }
 
 /**
+ * Thrown under `future.uniqueFlowNames` when a flow class is registered under the name another class already has.
+ */
+export class FlowNameConflictError extends InternalMcpError {
+  constructor(flowName: string, registered: string, replacing: string) {
+    super(
+      `Flow "${flowName}" is already registered by ${registered}, so ${replacing} cannot take its name. ` +
+        'Give the flow a name of its own, or hook the stages of the registered one.',
+      'FLOW_NAME_CONFLICT',
+    );
+  }
+}
+
+/**
  * Thrown when a hook has an unsupported owner kind.
  */
 export class UnsupportedHookOwnerKindError extends InternalMcpError {

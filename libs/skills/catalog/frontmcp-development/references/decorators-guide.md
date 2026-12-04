@@ -67,7 +67,7 @@ FrontMCP uses a hierarchical decorator system. The nesting order is:
 
 | Field                 | Description                                                                                                                                                                                                                                                                                                                                                          |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `info`                | `serverInfo` of every `initialize`: `name`, `version`, optional `title` (else the name), `websiteUrl`, `icons`                                                                                                                                                                                                                                                       |
+| `info`                | `serverInfo` of every `initialize`: `name`, `version`, optional `title` (else the name), `description`, `websiteUrl`, `icons`                                                                                                                                                                                                                                        |
 | `instructions?`       | Top-level server-level instructions (system prompt) surfaced in the MCP `initialize` response and the 2026-07-28 `server/discover` result. Combined with the channel hint and the skills line or catalog per `skillsConfig.injectInstructions`; sent by every transport, `createFetchHandler()` and `connect()` included                                             |
 | `instructionsBudget?` | Size limits in characters, `{ instructions?, toolDescription? }` (default 1024 each), or `false`. Over a limit the server warns at startup and `frontmcp build` reports it in its manifest lint; an invalid value throws `InvalidDecoratorMetadataError`                                                                                                             |
 | `manifest?`           | The `frontmcp.manifest.json` lazy apps (`apps: [{ name, lazy: () => import(...) }]`) are listed from until their first call: a path (relative to the file that declares the server) or the manifest object. Default: the one next to the entry script, where `frontmcp build` writes it                                                                              |
@@ -607,6 +607,9 @@ answer.
 
 A `'public'` flow runs for any caller that reaches it. A flow whose metadata lacks `access` at run time (JavaScript) is
 `'public'`. Register a flow from a plugin provider that injects `ScopeEntry`: `await scope.registryFlows(ApprovalFlow)`.
+Give it a name of its own: a class registered under the name of a flow another class registered, a built-in one such as
+`tools:list-tools` included, replaces that flow, and a warning names it once. `future: { uniqueFlowNames: true }` in
+`@FrontMcp` (the 2.0 default) refuses it with `FlowNameConflictError`.
 
 ---
 

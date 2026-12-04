@@ -1,5 +1,8 @@
 // file: libs/sdk/src/channel/channel.instance.ts
 
+import { type Token } from '@frontmcp/di';
+import { AsyncLocalStorage, randomUUID } from '@frontmcp/utils';
+
 import {
   ChannelContext,
   ChannelEntry,
@@ -12,6 +15,9 @@ import {
   type ScopeEntry,
 } from '../common';
 import type { ChannelNotification } from '../common/metadata/channel.metadata';
+import { FRONTMCP_CONTEXT, FrontMcpContextStorage, type FrontMcpContext } from '../context';
+import { detachedRunContext } from '../job/job-context-providers';
+import { FlowContextProviders } from '../provider/flow-context-providers';
 import type ProviderRegistry from '../provider/provider.registry';
 import type { ChannelNotificationService, SentChannelNotification } from './channel-notification.service';
 import { wireFileWatcherSource } from './sources/file-watcher.source';
@@ -41,6 +47,8 @@ export class ChannelInstance extends ChannelEntry {
   private _replayBuffer: SentChannelNotification[] = [];
   /** Maximum replay buffer size */
   private readonly _maxReplayEvents: number;
+  /** The request context of the event `onEvent()` is handling, which `this.context` of the channel's contexts reads */
+  private readonly _eventContext = new AsyncLocalStorage<FrontMcpContext>();
 
   constructor(record: ChannelRecord, providers: ProviderRegistry, owner: EntryOwnerRef) {
     super(record);
@@ -141,7 +149,7 @@ export class ChannelInstance extends ChannelEntry {
     const logger = this._providers.get(FrontMcpLogger);
     const ctorArgs: ChannelCtorArgs = {
       metadata: this.metadata,
-      providers: this._providers,
+      providers: new ChannelProviders(this._providers, () => this._eventContext.getStore()),
       logger,
       authInfo,
     };
@@ -261,7 +269,7 @@ export class ChannelInstance extends ChannelEntry {
   async handleEvent(payload: unknown, targetSessionId?: string): Promise<ChannelNotification | null> {
     try {
       const ctx = this._serviceContext ?? this.create({});
-      const notification = await ctx.onEvent(payload);
+      const notification = await this.runInEventContext(() => ctx.onEvent(payload));
       if (notification) {
         await this.pushNotification(notification.content, notification.meta, targetSessionId);
       }
@@ -271,6 +279,27 @@ export class ChannelInstance extends ChannelEntry {
       logger.error(`Channel "${this.name}" failed to handle event`, { error: err });
       return null;
     }
+  }
+
+  /**
+   * Run `onEvent()` in a request context of its own, so `this.context`, `this.fetch()` (trace headers),
+   * `this.auth` and `this.callTool()` work there. An event raised inside a request (an app event a tool
+   * emits, a job's completion) keeps that request's session, auth and trace, as its tool calls already
+   * did; any other event (a webhook, a service connector, a file watcher) gets a fresh anonymous context,
+   * shared by every tool it calls.
+   */
+  private runInEventContext<T>(fn: () => Promise<T>): Promise<T> {
+    let storage: FrontMcpContextStorage;
+    try {
+      storage = this._providers.get(FrontMcpContextStorage);
+    } catch {
+      // A registry without the context storage (a bare test registry) runs it as before
+      return fn();
+    }
+    const raising = storage.getStore();
+    const run = () => this._eventContext.run(storage.getStore() as FrontMcpContext, fn);
+    if (raising) return Promise.resolve(storage.runWithContext(detachedRunContext(raising), run));
+    return Promise.resolve(storage.run({ sessionId: `anon:${randomUUID()}`, scopeId: this.scope.id }, run));
   }
 
   /**
@@ -290,6 +319,27 @@ export class ChannelInstance extends ChannelEntry {
       logger.error(`Channel "${this.name}" failed to handle reply`, { error: err });
       throw err;
     }
+  }
+}
+
+/**
+ * The providers of a channel's contexts: the channel's own, with `FRONTMCP_CONTEXT` resolved to the
+ * request context of the event being handled, while `onEvent()` runs.
+ */
+class ChannelProviders extends FlowContextProviders {
+  constructor(
+    base: ProviderRegistry,
+    private readonly eventContext: () => FrontMcpContext | undefined,
+  ) {
+    super(base, new Map());
+  }
+
+  override get<T>(token: Token<T>): T {
+    if (token === FRONTMCP_CONTEXT) {
+      const context = this.eventContext();
+      if (context) return context as T;
+    }
+    return super.get(token);
   }
 }
 

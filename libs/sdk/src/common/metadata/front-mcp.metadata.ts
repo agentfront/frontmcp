@@ -57,6 +57,7 @@ import {
   type OffloadOptionsInput,
   type OutboundFetchOptionsInput,
   type PaginationOptions,
+  type PaginationOptionsInput,
   type PubsubOptionsInput,
   type RawZodShape,
   type RedisOptionsInput,
@@ -257,7 +258,9 @@ export interface FrontMcpBaseMetadata {
 
   /**
    * Pagination configuration for list operations.
-   * Currently only tool list pagination is supported (tools/list endpoint).
+   * Currently only tool list pagination is supported (tools/list endpoint). The config `@FrontMcp()` takes
+   * ({@link FrontMcpMetadataInput}) may leave fields out: `{ tools: { mode: 'auto' } }` pages 40 tools at a time
+   * past 40 tools.
    */
   pagination?: PaginationOptions;
 
@@ -498,6 +501,13 @@ export interface FrontMcpBaseMetadata {
      * @default 300000
      */
     defaultTimeoutMs?: number;
+    /**
+     * How long a run of a workflow that sets no `timeout` may run, in ms, before its running steps are aborted and
+     * the run fails with `WorkflowTimeoutError`; 0 for no limit. A workflow's own `timeout` wins.
+     *
+     * @default 600000
+     */
+    defaultWorkflowTimeoutMs?: number;
     /**
      * Where the attempts of a job that sets no `runner` run: `'inline'` on the server's event loop, `'worker'` in a
      * worker thread of the offload pool, `'detached'` in a process of their own that survives a server restart
@@ -813,11 +823,63 @@ export interface FutureOptions {
    * @default false
    */
   reservedClaims?: boolean;
+  /**
+   * The 2.0 hook answers on `tools:call-tool`. A hook's `ctx.respond(value)` before the call has an output (the tool
+   * did not run, or did not return) answers with `value` as the tool's output, as `ctx.state.toolContext.respond()`
+   * does: it is checked against `outputSchema` and sent as `content` and `structuredContent`, and a `CallToolResult`
+   * with a `content` array is sent as it is. Off, the value is sent as a whole result, so a bare output value reaches
+   * the client with an empty `content`, and a warning names the tool once.
+   * @default false
+   */
+  finalizeHookAnswers?: boolean;
+  /**
+   * The 2.0 flow names. `scope.registryFlows()` refuses a flow class whose name another class already registered,
+   * a built-in flow such as `tools:list-tools` included, with `FlowNameConflictError`. Off, the new class replaces
+   * the registered flow, and a warning names the flow once. Registering the same class again is allowed either way.
+   * @default false
+   */
+  uniqueFlowNames?: boolean;
+  /**
+   * The 2.0 closing stages of a streamed request. Under MCP 2026-07-28, a request answered with an SSE stream (a tool
+   * call that reports progress or logs, `subscriptions/listen`) runs the closing stages of `http:request` (`audit`,
+   * `metrics`, `releaseSemaphore`, `releaseQuota`, `finalize`) and their hooks once the stream ends, so after the
+   * tool's work. Off, they run before the stream starts, so before the tool runs, and a warning names the option
+   * once when a hook joins them.
+   * @default false
+   */
+  finalizeAfterStream?: boolean;
+  /**
+   * The 2.0 `availableWhen` check. An entry whose `availableWhen` lists a value FrontMCP never reports for its axis
+   * (`runtime: ["nodejs"]`, `os: ["macos"]`; `env` is not checked) fails startup with `EntryValidationError`. Off,
+   * such an entry is never available, as in 1.x, and a warning names it once.
+   * @default false
+   */
+  strictAvailableWhen?: boolean;
+  /**
+   * The 2.0 entry names. Two tools, or two prompts, of one app (or of the server) declared under the same name and
+   * both available fail startup with `EntryValidationError`. Off, only the first is listed and called, as in 1.x,
+   * and a warning names them once. Versions of an entry whose `availableWhen` keeps them apart are allowed either way.
+   * @default false
+   */
+  uniqueEntryNames?: boolean;
+  /**
+   * The 2.0 check of `throttle.storage`. A storage config with keys the storage factory does not read
+   * (`{ provider: 'redis', host }`) stops the server at startup, instead of a warning and a storage built from the
+   * keys it reads, which with none of them is auto-detected: per-instance memory without `REDIS_URL`.
+   * @default false
+   */
+  strictThrottleStorage?: boolean;
 }
 
 const futureOptionsSchema = z.object({
   builtInHost: z.boolean().optional(),
   reservedClaims: z.boolean().optional(),
+  finalizeHookAnswers: z.boolean().optional(),
+  uniqueFlowNames: z.boolean().optional(),
+  finalizeAfterStream: z.boolean().optional(),
+  strictAvailableWhen: z.boolean().optional(),
+  uniqueEntryNames: z.boolean().optional(),
+  strictThrottleStorage: z.boolean().optional(),
 });
 
 export const frontMcpBaseSchema = z.object({
@@ -901,6 +963,12 @@ export const frontMcpBaseSchema = z.object({
         .int()
         .nonnegative()
         .max(MAX_JOB_TIMER_MS, timerLimitMessage('jobs.defaultTimeoutMs'))
+        .optional(),
+      defaultWorkflowTimeoutMs: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(MAX_JOB_TIMER_MS, timerLimitMessage('jobs.defaultWorkflowTimeoutMs'))
         .optional(),
       runner: z
         .enum(['inline', 'worker', 'detached'], { message: "jobs.runner must be 'inline', 'worker' or 'detached'" })
@@ -1006,6 +1074,17 @@ const frontMcpSplitByAppSchema = frontMcpBaseSchema.extend({
 } satisfies RawZodShape<FrontMcpSplitByAppMetadata, FrontMcpBaseMetadata>);
 
 export type FrontMcpMetadata = FrontMcpMultiAppMetadata | FrontMcpSplitByAppMetadata;
+
+/** `T` with each `pagination` field optional, as the config schema fills them in. */
+type WithPaginationInput<T> = Omit<T, 'pagination'> & { pagination?: PaginationOptionsInput };
+
+/**
+ * The config `@FrontMcp()` takes: {@link FrontMcpMetadata} with each `pagination` field optional, since the config
+ * is parsed and its defaults filled in before the server reads it as `FrontMcpMetadata`.
+ */
+export type FrontMcpMetadataInput =
+  | WithPaginationInput<FrontMcpMultiAppMetadata>
+  | WithPaginationInput<FrontMcpSplitByAppMetadata>;
 
 /**
  * Type guard for persistence object shape (simplified - no enabled flag)

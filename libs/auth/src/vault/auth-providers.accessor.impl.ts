@@ -50,6 +50,18 @@ const refreshesOfVaults = new WeakMap<object, Map<string, RunningRefresh>>();
 /** How long a wait for a lock lasts at most before it looks again, in ms. */
 const MAX_LOCK_POLL_MS = 250;
 
+let unappliedGetOptionsNoted = false;
+
+/** Say once per process that `get()` was given `scopes` or `timeout`, which it accepts but does not apply yet. */
+function noteUnappliedGetOptions(logger: AuthLogger | undefined): void {
+  if (unappliedGetOptionsNoted || !logger) return;
+  unappliedGetOptionsNoted = true;
+  logger.warn(
+    'this.authProviders.get() was given scopes or timeout, which are accepted but not applied yet: the ' +
+      'credential is acquired as without them. Only forceRefresh changes what get() does.',
+  );
+}
+
 /** Whether two credentials are the same, whatever the order of their members. */
 function sameCredential(a: Credential | undefined, b: Credential | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
@@ -100,6 +112,8 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     providerName: string,
     options?: GetCredentialOptions,
   ): Promise<ResolvedCredential<T> | null> {
+    if (options?.scopes !== undefined || options?.timeout !== undefined) noteUnappliedGetOptions(this.logger);
+
     // 1. Check if provider is registered
     const config = this.registry.get<T>(providerName);
     if (!config) {

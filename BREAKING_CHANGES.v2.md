@@ -243,3 +243,135 @@ In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's cred
 ```
 
 **Automatic fix:** no
+
+## BC2-011: A hook's answer to a tool call is the tool's output
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a hook's `ctx.respond(value)` on `tools:call-tool` sends `value` as a whole `CallToolResult`, so a hook that answers for the tool with its output value (as a cache that stored `toolContext.output` would) reaches the client with an empty `content` and no `structuredContent`, unchecked against the tool's `outputSchema`; `ctx.state.toolContext.respond(value)` finalizes the same value as the tool's output. In 1.15 the first such answer for a tool logs a one-time warning that names the tool and the option. In 2.0 a hook that answers before the call has an output (the tool did not run, or did not return) passes the tool's output: `finalize` checks it against `outputSchema` and builds `content` and `structuredContent` from it, as `future: { finalizeHookAnswers: true }` does in 1.15. A result with a `content` array is sent as it is either way, and answers after `finalize` (an `Around('finalize')` hook that redacts the result, `Will('fitAnswer')`) stay whole results. To prepare: answer with the tool's output, or with a complete result that has `content`, then set the flag.
+
+**Before:**
+
+```typescript
+// 1.x: the value is sent as a whole result, so the client gets { id: 'T-1', content: [] }
+@ToolHook.Will('execute') answer(ctx) { ctx.respond({ id: 'T-1', status: 'open' }); }
+```
+
+**After:**
+
+```typescript
+// 2.0, or future: { finalizeHookAnswers: true } in 1.15: checked against outputSchema, sent as content and structuredContent
+@ToolHook.Will('execute') answer(ctx) { ctx.respond({ id: 'T-1', status: 'open' }); }
+```
+
+**Automatic fix:** no
+
+## BC2-012: A flow name another class registered is refused
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `scope.registryFlows()` with a class whose name another class already registered, a built-in flow such as `tools:list-tools` included, replaces that flow. In 1.15 the replacement logs a one-time warning that names the flow and the option. In 2.0 it is refused with `FlowNameConflictError` and the registered flow stays, as `future: { uniqueFlowNames: true }` does in 1.15. Registering the same class again stays allowed. To prepare: give your flow a name of its own, or change a built-in flow with hooks on its stages, then set the flag.
+
+**Before:**
+
+```typescript
+// 1.x: replaces the built-in tools/list flow, with a one-time warning
+await scope.registryFlows(MyToolList); // @Flow({ name: 'tools:list-tools', ... })
+```
+
+**After:**
+
+```typescript
+// 2.0, or future: { uniqueFlowNames: true } in 1.15: refused with FlowNameConflictError
+await scope.registryFlows(MyToolList); // give it a name of its own, or hook the stages of tools:list-tools
+```
+
+**Automatic fix:** no
+
+## BC2-013: A streamed 2026-07-28 request closes once its stream ends
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Under MCP 2026-07-28 a request answered with an SSE stream (a tool call that reports progress or logs, `subscriptions/listen`) does its work while the host drains the stream, after `http:request` has returned. In 1.x the closing stages of `http:request` (`audit`, `metrics`, `releaseSemaphore`, `releaseQuota`, `finalize`) and their hooks run before the stream starts, so before the tool runs. In 1.15 the first such request with a hook on those stages logs a one-time warning that names the option. In 2.0 they run once the stream ends (drained, failed, or closed by the client), in the request's context, with their errors logged since the response is already sent, as `future: { finalizeAfterStream: true }` does in 1.15. A response that is not streamed is unchanged. To prepare: check that a hook on those stages does not rely on running before the tool, then set the flag.
+
+**Before:**
+
+```typescript
+// 1.x: under 2026-07-28, runs before a streamed tool call's tool starts, with a one-time warning
+@HttpHook.Did('finalize') audit(ctx) { recordRequest(ctx); }
+```
+
+**After:**
+
+```typescript
+// 2.0, or future: { finalizeAfterStream: true } in 1.15: runs once the stream ends, after the tool
+@HttpHook.Did('finalize') audit(ctx) { recordRequest(ctx); }
+```
+
+**Automatic fix:** no
+
+## BC2-014: An availableWhen value FrontMCP never reports fails startup
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `availableWhen` values are not checked: a value FrontMCP never reports for its axis (`runtime: ['nodejs']`, `os: ['macos']`) never matches, so the entry is unavailable everywhere. In 1.15 such an entry logs a one-time startup warning that names it, its values and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { strictAvailableWhen: true }` does in 1.15. The axes checked are `os`, `platform`, `runtime`, `deployment`, `provider` and `target`; `env` takes any `NODE_ENV`. To prepare: use the values the environment reference lists, then set the flag.
+
+**Before:**
+
+```typescript
+// 1.x: never available, with a one-time warning
+@Tool({ name: 'export_to_disk', availableWhen: { runtime: ['nodejs'] } })
+```
+
+**After:**
+
+```typescript
+// 2.0, or future: { strictAvailableWhen: true } in 1.15: startup fails with EntryValidationError
+@Tool({ name: 'export_to_disk', availableWhen: { runtime: ['node'] } })
+```
+
+**Automatic fix:** no
+
+## BC2-015: Two available entries of one app under one name fail startup
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x two tools, or two prompts, of one app (or of the server) declared under the same name and both available raise no error: only the first is listed and called. In 1.15 such a pair logs a one-time startup warning that names the entry and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { uniqueEntryNames: true }` does in 1.15. Versions of an entry whose `availableWhen` keeps them apart (a runtime each, or surfaces that do not overlap) stay allowed. To prepare: rename one of them, or make their `availableWhen` exclusive, then set the flag.
+
+**Before:**
+
+```typescript
+// 1.x: only the first echo is listed and called, with a one-time warning
+@App({ id: 'desk', tools: [EchoTool, OtherEchoTool] }) // both @Tool({ name: 'echo' })
+```
+
+**After:**
+
+```typescript
+// 2.0, or future: { uniqueEntryNames: true } in 1.15: startup fails with EntryValidationError
+@App({ id: 'desk', tools: [EchoTool, OtherEchoTool] }) // give each its own name, or exclusive availableWhen
+```
+
+**Automatic fix:** no
+
+## BC2-016: A throttle.storage with keys it does not read stops startup
+
+**Package:** `@frontmcp/guard` | **Category:** change | **Severity:** low
+
+`throttle.storage` takes a `StorageConfig` (`type`, `memory`, `redis`, `vercelKv`, `cloudflareKv`, `upstash`, `sqlite`, `prefix`, `fallback`), but its schema accepts any object, so the top-level `redis` shape (`{ provider: 'redis', host }`) is taken without a word and the storage is built from none of its keys: auto-detected, which without `REDIS_URL` is per-instance memory. In 1.15 such a config still starts the server, and the first guard built on it logs a one-time notice naming the keys. In 2.0 it stops startup with a `GuardError` (`GUARD_STORAGE_UNKNOWN_KEYS`), as `future: { strictThrottleStorage: true }` does in 1.15. To prepare: write the storage as `{ type: 'redis', redis: { config: { host } } }` (or `redis: { url }`), then set the flag.
+
+**Before:**
+
+```typescript
+// 1.x: rate limits run on per-instance memory, and a one-time notice names provider and host
+throttle: { enabled: true, storage: { provider: 'redis', host: 'redis.internal' } }
+```
+
+**After:**
+
+```typescript
+// 2.0, or future: { strictThrottleStorage: true } in 1.15: the StorageConfig shape
+throttle: { enabled: true, storage: { type: 'redis', redis: { config: { host: 'redis.internal' } } } }
+```
+
+**Automatic fix:** no

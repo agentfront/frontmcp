@@ -1292,7 +1292,10 @@ requires `mcp-from-openapi` >= 2.5.0, which DNS-resolves hosts and validates the
 re-validates every redirect hop. FrontMCP's secure defaults:
 
 - **External `$ref` resolution is OFF by default** — only internal `#/...` refs
-  resolve; set `loadOptions.refResolution` to opt in.
+  resolve; set `loadOptions.refResolution` to opt in. A spec with external refs
+  left unresolved logs one warning naming them. A `url` naming a local file
+  (`./openapi.yaml`, an absolute path or a `file:` URL) is read from disk; a
+  `$ref` to a file next to it needs `allowedProtocols: ['file']`.
 - **Spec-URL redirects are NOT followed by default** — set
   `loadOptions.followRedirects: true` to opt in.
 - **Internal/private targets are blocked** for the spec URL and `$ref`s alike

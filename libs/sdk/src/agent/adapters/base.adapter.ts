@@ -65,6 +65,18 @@ export interface LlmRequestOptions {
 // Base Adapter Class
 // ============================================================================
 
+/** `LlmAdapterError` codes that fail the same way on every attempt. */
+const NON_RETRYABLE_CODES = new Set([
+  'missing_dependency',
+  'authentication',
+  'model_not_found',
+  'context_length_exceeded',
+  'invalid_config',
+]);
+
+/** The 4xx statuses a later attempt can get past: timeout, conflict, rate limit. */
+const RETRYABLE_4XX = new Set([408, 409, 429]);
+
 /**
  * Abstract base class for LLM adapters with common functionality.
  *
@@ -189,9 +201,17 @@ export abstract class BaseLlmAdapter implements AgentLlmAdapter {
   }
 
   /**
-   * Check if an error should not be retried.
+   * Check if an error should not be retried: a missing provider package, a bad key or model, a
+   * request the provider refused (a 4xx other than 408, 409 and 429), or a message that says so.
    */
   protected isNonRetryableError(error: Error): boolean {
+    if (error instanceof LlmAdapterError) {
+      const status = error.statusCode;
+      // A server error is retried whatever its message says, as before
+      if (typeof status === 'number' && status >= 500) return false;
+      if (error.code && NON_RETRYABLE_CODES.has(error.code)) return true;
+      if (typeof status === 'number' && status >= 400 && status < 500 && !RETRYABLE_4XX.has(status)) return true;
+    }
     const message = error.message.toLowerCase();
     return (
       message.includes('invalid api key') ||

@@ -103,14 +103,14 @@ The plugin adds `featureFlag` to `@Tool`, `@Resource`, `@ResourceTemplate`, `@Pr
 
 Every adapter also takes:
 
-| Option               | Type                                                | Default            | Description                                                                                                                                    |
-| -------------------- | --------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `defaultValue`       | `boolean`                                           | `false`            | What `this.featureFlags.isEnabled()` returns, when the call passes no default, for an unknown flag or an error.                                |
-| `gateDefaultValue`   | `boolean`                                           | `false`            | What lists and gates answer for an unknown flag, or an adapter error, when the entry's `featureFlag` has no `defaultValue`. `true` fails open. |
-| `cacheStrategy`      | `'session' \| 'request' \| 'none'`                  | `'none'`           | Caches `this.featureFlags.isEnabled()` results. Lists and gates never cache.                                                                   |
-| `cacheTtlMs`         | `number`                                            | `30000`            | How long a cached result lasts, in milliseconds.                                                                                               |
-| `userIdResolver`     | `(ctx: FrontMcpContext) => string \| undefined`     | the signed-in user | The `userId` adapters evaluate flags for. An anonymous caller has none.                                                                        |
-| `attributesResolver` | `(ctx: FrontMcpContext) => Record<string, unknown>` | `{}`               | Targeting attributes, such as a tenant or a plan.                                                                                              |
+| Option               | Type                                                | Default            | Description                                                                                                                                                                                  |
+| -------------------- | --------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `defaultValue`       | `boolean`                                           | `false`            | What `this.featureFlags.isEnabled()` returns, when the call passes no default, for an unknown flag or an error.                                                                              |
+| `gateDefaultValue`   | `boolean`                                           | `false`            | What lists and gates answer for an unknown flag, or an adapter error, when the entry's `featureFlag` has no `defaultValue`. `true` fails open.                                               |
+| `cacheStrategy`      | `'session' \| 'request' \| 'none'`                  | `'none'`           | Caches `this.featureFlags.isEnabled()` results: `'session'` for the requests of a session (a caller without one, for the request), `'request'` for the request. Lists and gates never cache. |
+| `cacheTtlMs`         | `number`                                            | `30000`            | How long a cached result lasts, in milliseconds.                                                                                                                                             |
+| `userIdResolver`     | `(ctx: FrontMcpContext) => string \| undefined`     | the signed-in user | The `userId` adapters evaluate flags for. An anonymous caller has none.                                                                                                                      |
+| `attributesResolver` | `(ctx: FrontMcpContext) => Record<string, unknown>` | `{}`               | Targeting attributes, such as a tenant or a plan.                                                                                                                                            |
 
 `FeatureFlagPlugin.init()` without a supported `adapter` throws a `FeatureFlagConfigurationError`.
 

@@ -147,4 +147,57 @@ describe('resolveDevLaunch', () => {
     expect(launch.port).toBeGreaterThanOrEqual(3000);
     expect(launch.childEnv['PORT']).toBe(String(launch.port));
   });
+
+  describe('PORT and transport.http.port', () => {
+    async function configurePort(http: Record<string, unknown>): Promise<void> {
+      await writeFile(
+        path.join(root, 'frontmcp.config.json'),
+        JSON.stringify({
+          name: 'launch-demo',
+          entry: './src/main.ts',
+          deployments: [{ target: 'node' }],
+          transport: { http },
+        }),
+      );
+    }
+
+    it('keeps transport.http.port ahead of PORT by default, and says once that PORT is not used', async () => {
+      await configurePort({ port: 4317 });
+      process.env['PORT'] = '4318';
+      const log = jest.fn();
+
+      const launch = await resolveDevLaunch({ _: [] } as never, { log });
+
+      expect(launch.port).toBe(4317);
+      expect(launch.childEnv['PORT']).toBe('4317');
+      const notices = log.mock.calls.map(([message]) => String(message)).filter((m) => m.includes('PORT=4318'));
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toContain('transport.http.preferEnvPort: true');
+      expect(notices[0]).toContain('2.0');
+    });
+
+    it('says nothing when PORT and transport.http.port agree', async () => {
+      await configurePort({ port: 4317 });
+      process.env['PORT'] = '4317';
+      const log = jest.fn();
+
+      await resolveDevLaunch({ _: [] } as never, { log });
+
+      expect(log.mock.calls.map(([message]) => String(message)).filter((m) => m.includes('preferEnvPort'))).toEqual([]);
+    });
+
+    it('with transport.http.preferEnvPort, listens on PORT, and on transport.http.port without it', async () => {
+      await configurePort({ port: 4317, preferEnvPort: true });
+      process.env['PORT'] = '4319';
+      const log = jest.fn();
+
+      const fromEnv = await resolveDevLaunch({ _: [] } as never, { log });
+      delete process.env['PORT'];
+      const fromConfig = await resolveDevLaunch({ _: [] } as never, { log });
+      const fromFlag = await resolveDevLaunch({ _: [], port: 4320 } as never, { log });
+
+      expect([fromEnv.port, fromConfig.port, fromFlag.port]).toEqual([4319, 4317, 4320]);
+      expect(log.mock.calls.map(([message]) => String(message)).filter((m) => m.includes('preferEnvPort'))).toEqual([]);
+    });
+  });
 });
