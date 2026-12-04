@@ -832,7 +832,7 @@ export interface DirectClient {
    * List all available jobs.
    *
    * @param options - Optional filter options (tags, labels)
-   * @returns List of job definitions with count
+   * @returns List of job definitions with count; none on a server without jobs
    */
   listJobs(options?: ListJobsOptions): Promise<ListJobsResult>;
 
@@ -862,7 +862,7 @@ export interface DirectClient {
    * List all available workflows.
    *
    * @param options - Optional filter options (tags, labels)
-   * @returns List of workflow definitions with count
+   * @returns List of workflow definitions with count; none on a server without workflows
    */
   listWorkflows(options?: ListWorkflowsOptions): Promise<ListWorkflowsResult>;
 

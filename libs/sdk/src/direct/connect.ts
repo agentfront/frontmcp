@@ -198,6 +198,9 @@ export async function connect(
  * }]
  * ```
  *
+ * `strict` is `true` for a tool whose every argument is required, as OpenAI's strict mode needs, and `false` for a
+ * tool with an optional argument.
+ *
  * @param config - FrontMCP configuration
  * @param options - Connection options (session, authToken)
  * @returns Connected DirectClient with OpenAI formatting
