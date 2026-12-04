@@ -7,6 +7,7 @@ import ConfirmTool from './tools/confirm.tool';
 import EchoTool from './tools/echo.tool';
 import ListWorkspacesTool from './tools/list-workspaces.tool';
 import RegionQueryTool from './tools/region-query.tool';
+import RelayCallTool from './tools/relay-call.tool';
 import SummarizeTool from './tools/summarize.tool';
 
 /**
@@ -20,7 +21,7 @@ import SummarizeTool from './tools/summarize.tool';
 @App({
   name: 'proto',
   description: 'Protocol 2026-07-28 conformance fixture',
-  tools: [EchoTool, RegionQueryTool, ConfirmTool, SummarizeTool, ListWorkspacesTool, ChattyTool],
+  tools: [EchoTool, RegionQueryTool, ConfirmTool, SummarizeTool, ListWorkspacesTool, ChattyTool, RelayCallTool],
   resources: [ConfigResource],
   prompts: [GreetingPrompt],
 })
