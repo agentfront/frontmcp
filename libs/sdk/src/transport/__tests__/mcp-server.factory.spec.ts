@@ -1,13 +1,22 @@
-import { ElicitRequestSchema, InMemoryTransport, McpServer } from '@frontmcp/protocol';
+import { AjvJsonSchemaValidator, ElicitRequestSchema, InMemoryTransport, McpServer } from '@frontmcp/protocol';
 import { Client } from '@frontmcp/protocol/client';
 
 import { createMcpServer } from '../mcp-server.factory';
 
-// The module the MCP SDK's Ajv validator comes from. The SDK bundles Ajv into it, so the spec counts the
-// validators built rather than the Ajv instances.
-const ajvModule: {
-  AjvJsonSchemaValidator: new (...args: never[]) => object;
-} = require('@modelcontextprotocol/server/validators/ajv');
+// Counts the validators built through `@frontmcp/protocol`, the only place the factory takes its validator from.
+jest.mock('@frontmcp/protocol', () => {
+  const actual = jest.requireActual<typeof import('@frontmcp/protocol')>('@frontmcp/protocol');
+  class CountingValidator extends actual.AjvJsonSchemaValidator {
+    static built = 0;
+    constructor(...args: ConstructorParameters<typeof actual.AjvJsonSchemaValidator>) {
+      super(...args);
+      CountingValidator.built++;
+    }
+  }
+  return { ...actual, AjvJsonSchemaValidator: CountingValidator };
+});
+
+const validators = AjvJsonSchemaValidator as unknown as { built: number };
 
 const info = { name: 'factory-test', version: '1.0.0' };
 const requestedSchema = {
@@ -25,25 +34,18 @@ async function connectElicitingClient(server: McpServer, content: Record<string,
 }
 
 describe('createMcpServer', () => {
-  let validatorsBuilt: jest.SpyInstance;
-
   beforeEach(() => {
-    const Original = ajvModule.AjvJsonSchemaValidator;
-    validatorsBuilt = jest.spyOn(ajvModule, 'AjvJsonSchemaValidator').mockImplementation(function (...args: never[]) {
-      return new Original(...args);
-    });
+    validators.built = 0;
   });
-
-  afterEach(() => validatorsBuilt.mockRestore());
 
   it('builds no Ajv validator until it validates an elicitation result, then reuses it', async () => {
     const server = createMcpServer(info, { capabilities: {} });
     const client = await connectElicitingClient(server, { age: 30 });
-    expect(validatorsBuilt).not.toHaveBeenCalled();
+    expect(validators.built).toBe(0);
 
     await server.elicitInput({ message: 'Age?', requestedSchema });
     await server.elicitInput({ message: 'Age?', requestedSchema });
-    expect(validatorsBuilt).toHaveBeenCalledTimes(1);
+    expect(validators.built).toBe(1);
     await client.close();
   });
 

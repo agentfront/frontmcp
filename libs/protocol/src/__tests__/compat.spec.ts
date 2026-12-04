@@ -4,7 +4,7 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
-import { Client, StreamableHTTPClientTransport } from '../compat-client';
+import { Client, readGenerationKey, StreamableHTTPClientTransport } from '../compat-client';
 import { ErrorCode, McpError } from '../compat-errors';
 import { Server } from '../compat-server';
 import { CallToolResultSchema, ToolSchema } from '../compat-types';
@@ -235,6 +235,78 @@ describe('resource not found across connections', () => {
     client.onerror = onerror;
     await serverTransport.send({ jsonrpc: '2.0', id: 999, error: { code: -32002, message: 'late' } });
     expect(onerror).toHaveBeenCalled();
+    await client.close();
+  });
+});
+
+describe('resources/read leaves nothing behind per URI', () => {
+  /** v2's eviction counters, by key; the spec fails if v2 renames them, rather than passing on an empty stand-in. */
+  function generations(client: Client): Map<string, number> {
+    const map = (client as unknown as { _cache: { _evictionGeneration: Map<string, number> } })._cache
+      ._evictionGeneration;
+    expect(map).toBeInstanceOf(Map);
+    return map;
+  }
+  const readKeys = (client: Client) =>
+    [...generations(client).keys()].filter((key) => key.startsWith('resources/read'));
+
+  async function serving(answer: (uri: string) => Promise<Record<string, unknown>>) {
+    const server = new Server({ name: 'test', version: '1.0.0' }, { capabilities: { resources: {} } });
+    server.setRequestHandler(ReadResourceRequestSchema, async (request: { params: { uri: string } }) =>
+      answer(request.params.uri),
+    );
+    return connected(server);
+  }
+  const text = (uri: string) => ({ contents: [{ uri, text: uri.slice(0, 16) }] });
+
+  it('keeps no counter for the URIs it read, answered or refused', async () => {
+    const client = await serving(async (uri) => {
+      if (uri.startsWith('missing://')) throw new McpError(-32002, 'Resource not found', { uri });
+      return text(uri);
+    });
+
+    for (let index = 0; index < 50; index++) await client.readResource({ uri: `notes://${index}${'x'.repeat(1024)}` });
+    await expect(client.readResource({ uri: 'missing://gone' })).rejects.toMatchObject({ code: -32002 });
+
+    expect(readKeys(client)).toEqual([]);
+    await client.close();
+  });
+
+  it('keeps the counter while a read of its URI is in flight, so an update meanwhile still stops a stale write', async () => {
+    const gates: Array<() => void> = [];
+    const client = await serving(
+      (uri) => new Promise((resolve) => gates.push(() => resolve({ ...text(uri), ttlMs: 60_000 }))),
+    );
+    const key = readGenerationKey('notes://shared');
+
+    const first = client.readResource({ uri: 'notes://shared' }, { cacheMode: 'bypass' });
+    const second = client.readResource({ uri: 'notes://shared' }, { cacheMode: 'bypass' });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(gates).toHaveLength(2);
+    expect(generations(client).has(key)).toBe(true);
+
+    gates[0]();
+    await first;
+    expect(generations(client).has(key)).toBe(true);
+
+    gates[1]();
+    await second;
+    expect(generations(client).has(key)).toBe(false);
+    await client.close();
+  });
+
+  it('still serves a result the server allowed to be cached', async () => {
+    let reads = 0;
+    const client = await serving(async (uri) => {
+      reads++;
+      return { ...text(uri), ttlMs: 60_000 };
+    });
+
+    await client.readResource({ uri: 'notes://cached' });
+    await client.readResource({ uri: 'notes://cached' });
+
+    expect(reads).toBe(1);
+    expect(readKeys(client)).toEqual([]);
     await client.close();
   });
 });

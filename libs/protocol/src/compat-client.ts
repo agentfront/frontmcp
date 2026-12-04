@@ -7,6 +7,10 @@
  *   validates the result itself, so a result schema passed as the second argument is dropped.
  * - An error a server answered with `-32002` keeps that code. v2 turns a `-32002` whose data names a `uri` into its
  *   `ResourceNotFoundError`, whose code is `-32602`; v1 kept the server's code.
+ * - A `resources/read` leaves nothing behind once it is answered. v2 records an eviction counter for every URI it
+ *   reads, cached or not, and never drops it, so a client that reads URIs its callers choose (a remote app, the
+ *   direct client) grew with each one. The counter is kept while a read of its URI is in flight, which is all v2
+ *   needs it for, and dropped after.
  */
 import {
   isJSONRPCErrorResponse,
@@ -50,9 +54,49 @@ function isStandardSchema(value: unknown): boolean {
   return typeof value === 'object' && value !== null && '~standard' in value;
 }
 
+/** The `resources/read` path of v2's `Client` and the counters it keeps per URI. */
+interface ReadResourceInternals {
+  _readResource(params: { uri: string }, options?: unknown): Promise<unknown>;
+  _cache?: { _evictionGeneration?: Map<string, number> };
+}
+
+/** The key v2 keeps the eviction counter of a `resources/read` of `uri` under. */
+export function readGenerationKey(uri: string): string {
+  return `resources/read\0${uri}`;
+}
+
+/**
+ * Wraps v2's `_readResource` (behind both `readResource()` and the client's internal reads) so that the eviction
+ * counter of a URI is dropped once no read of it is in flight. v2 compares the counter between the start and the end
+ * of a read, so that a `resources/updated` arriving meanwhile stops a stale answer from being cached; with no read in
+ * flight there is nothing to compare, and the next read starts the counter again.
+ */
+function forgetSettledReads(client: V2Client): void {
+  const internals = client as unknown as ReadResourceInternals;
+  const read = internals._readResource;
+  if (typeof read !== 'function') return;
+  const inFlight = new Map<string, number>();
+  internals._readResource = async (params, options) => {
+    const uri = params.uri;
+    inFlight.set(uri, (inFlight.get(uri) ?? 0) + 1);
+    try {
+      return await read.call(client, params, options);
+    } finally {
+      const left = (inFlight.get(uri) ?? 1) - 1;
+      if (left > 0) {
+        inFlight.set(uri, left);
+      } else {
+        inFlight.delete(uri);
+        internals._cache?._evictionGeneration?.delete(readGenerationKey(uri));
+      }
+    }
+  };
+}
+
 export class Client extends V2Client {
   constructor(clientInfo: Implementation, options?: ClientOptions) {
     super(clientInfo, options);
+    forgetSettledReads(this);
   }
 
   /**
