@@ -103,6 +103,13 @@ const MAX_LIST_PAGES = 1000;
 // MAIN CLIENT CLASS
 // ═══════════════════════════════════════════════════════════════════
 
+/** The widget resource a `tools/list` entry names (MCP Apps `_meta.ui.resourceUri`), if any. */
+function widgetResourceUriOf(tool: Tool): string | undefined {
+  const ui = (tool._meta as Record<string, unknown> | undefined)?.['ui'];
+  const uri = typeof ui === 'object' && ui !== null ? (ui as Record<string, unknown>)['resourceUri'] : undefined;
+  return typeof uri === 'string' && uri !== '' ? uri : undefined;
+}
+
 /** The server answered `initialize` with 401/403 — an auth decision, not a server that is still starting. */
 function isAuthFailure(error: McpErrorInfo | undefined): boolean {
   return typeof error?.message === 'string' && /^HTTP (401|403)\b/.test(error.message);
@@ -184,6 +191,11 @@ export class McpTestClient {
   private readonly resourceSubscriptions = new Set<string>();
   /** Protocol 2026-07-28: whether the tools were listed since connecting, which mirrors `x-mcp-header` arguments. */
   private toolsListed = false;
+  /**
+   * Each tool's widget resource (`_meta.ui.resourceUri` of its `tools/list` entry), from the last
+   * `tools/list` this client ran since connecting; `undefined` until one ran. `hasToolUI()` reads it.
+   */
+  private toolWidgetUris: Map<string, string> | undefined;
   private transport: McpTransport | null = null;
   private initResult: InitializeResult | null = null;
   private requestIdCounter = 0;
@@ -275,6 +287,7 @@ export class McpTestClient {
     this.triedDiscoveredEntryPath = false;
     this.initResult = null;
     this.toolsListed = false;
+    this.toolWidgetUris = undefined;
 
     // Create transport based on config
     this.transport = this.createTransport();
@@ -526,16 +539,7 @@ export class McpTestClient {
     /**
      * List all available tools
      */
-    list: async (): Promise<Tool[]> => {
-      const tools = await this.listAllPages(
-        'tools/list',
-        'tools',
-        (cursor) => this.listTools(cursor),
-        (page) => page.tools,
-      );
-      this.toolsListed = true;
-      return tools;
-    },
+    list: (): Promise<Tool[]> => this.listAllTools(true),
 
     /**
      * Call a tool by name with arguments
@@ -547,7 +551,7 @@ export class McpTestClient {
     ): Promise<ToolResultWrapper> => {
       await this.learnToolSchemas();
       const response = await this.callTool(name, args, this.progressTokenFor(options));
-      return this.wrapToolResult(response);
+      return this.wrapToolResult(response, await this.widgetResourceUriFor(name, response));
     },
   };
 
@@ -1221,8 +1225,45 @@ export class McpTestClient {
     });
   }
 
-  private async listTools(cursor?: string): Promise<McpResponse<ListToolsResult>> {
-    return this.request<ListToolsResult>('tools/list', cursor ? { cursor } : {});
+  /**
+   * The widget resource a tool call's host loads (`_meta.ui.resourceUri` of the tool's `tools/list`
+   * entry), for `hasToolUI()`. The tools are listed once per connection when no `tools/list` ran
+   * yet, outside `mcp.trace`; a result that failed, or that carries its page in `_meta['ui/html']`, needs no list.
+   */
+  private async widgetResourceUriFor(name: string, response: McpResponse<CallToolResult>): Promise<string | undefined> {
+    const result = response.data;
+    if (!response.success || !result || result.isError === true) return undefined;
+    if ((result._meta as Record<string, unknown> | undefined)?.['ui/html'] !== undefined) return undefined;
+    if (!this.toolWidgetUris) {
+      await this.listAllTools(false).catch((error: unknown) => {
+        // Tried once for this connection: a server that refuses tools/list isn't asked on every call
+        this.toolWidgetUris = new Map();
+        this.log('warn', `Listing the tools for hasToolUI() failed: ${errorMessage(error)}`);
+      });
+    }
+    return this.toolWidgetUris?.get(name);
+  }
+
+  private async listTools(cursor?: string, traced = true): Promise<McpResponse<ListToolsResult>> {
+    return this.request<ListToolsResult>('tools/list', cursor ? { cursor } : {}, traced);
+  }
+
+  /** Every page of `tools/list`; `traced: false` keeps the client's own listing out of `mcp.trace`. */
+  private async listAllTools(traced: boolean): Promise<Tool[]> {
+    const tools = await this.listAllPages(
+      'tools/list',
+      'tools',
+      (cursor) => this.listTools(cursor, traced),
+      (page) => page.tools,
+    );
+    this.toolsListed = true;
+    this.toolWidgetUris = new Map(
+      tools.flatMap((tool) => {
+        const uri = widgetResourceUriOf(tool);
+        return uri === undefined ? [] : [[tool.name, uri] as const];
+      }),
+    );
+    return tools;
   }
 
   /**
@@ -1373,8 +1414,8 @@ export class McpTestClient {
    * Send a request, and answer each `input_required` result (protocol 2026-07-28) by sending the
    * request again with the answers and the server's `requestState`, until the server settles.
    */
-  private async request<T>(method: string, params: Record<string, unknown>): Promise<McpResponse<T>> {
-    let response = await this.send<T>(method, params);
+  private async request<T>(method: string, params: Record<string, unknown>, traced = true): Promise<McpResponse<T>> {
+    let response = await this.send<T>(method, params, traced);
     for (let round = 1; response.success && isInputRequired(response.data); round++) {
       const { inputRequests, requestState } = response.data;
       const inputResponses =
@@ -1389,11 +1430,11 @@ export class McpTestClient {
           error: { code: -32603, message: `${method}: ${inputResponses}` },
         };
       }
-      const retried = await this.send<T>(method, {
-        ...params,
-        inputResponses,
-        ...(requestState !== undefined && { requestState }),
-      });
+      const retried = await this.send<T>(
+        method,
+        { ...params, inputResponses, ...(requestState !== undefined && { requestState }) },
+        traced,
+      );
       response = { ...retried, durationMs: response.durationMs + retried.durationMs };
     }
     return response;
@@ -1422,11 +1463,11 @@ export class McpTestClient {
     }
   }
 
-  private async send<T>(method: string, params: Record<string, unknown>): Promise<McpResponse<T>> {
+  private async send<T>(method: string, params: Record<string, unknown>, traced = true): Promise<McpResponse<T>> {
     const transport = this.getConnectedTransport();
 
     const id = ++this.requestIdCounter;
-    this._lastRequestId = id;
+    if (traced) this._lastRequestId = id;
     const start = Date.now();
 
     try {
@@ -1442,7 +1483,7 @@ export class McpTestClient {
 
       if ('error' in response && response.error) {
         const error = response.error as McpErrorInfo;
-        this.traceRequest(method, params, id, response, durationMs);
+        if (traced) this.traceRequest(method, params, id, response, durationMs);
         return {
           success: false,
           error,
@@ -1451,7 +1492,7 @@ export class McpTestClient {
         };
       }
 
-      this.traceRequest(method, params, id, response, durationMs);
+      if (traced) this.traceRequest(method, params, id, response, durationMs);
       return {
         success: true,
         data: response.result as T,
@@ -1496,14 +1537,15 @@ export class McpTestClient {
   // PRIVATE: RESULT WRAPPERS
   // ═══════════════════════════════════════════════════════════════════
 
-  private wrapToolResult(response: McpResponse<CallToolResult>): ToolResultWrapper {
+  private wrapToolResult(response: McpResponse<CallToolResult>, widgetResourceUri?: string): ToolResultWrapper {
     const raw = response.data ?? { content: [] };
     const isError = !response.success || raw.isError === true;
 
-    // Check for Tool UI response - has UI metadata in _meta
-    // All platforms use ui/* namespace per MCP Apps specification
+    // The result carries the widget page itself (MCP Apps `ui/*` keys)
     const meta = raw._meta as Record<string, unknown> | undefined;
-    const hasUI = meta?.['ui/html'] !== undefined || meta?.['ui/component'] !== undefined;
+    const hasPage = meta?.['ui/html'] !== undefined;
+    // Or the host loads the widget from the resource the tool's `tools/list` entry names and hands it this result
+    const hasUI = !isError && (hasPage || widgetResourceUri !== undefined);
     const structuredContent = (raw as Record<string, unknown>)['structuredContent'];
 
     return {
@@ -1513,8 +1555,8 @@ export class McpTestClient {
       error: response.error,
       durationMs: response.durationMs,
       json<T>(): T {
-        // For Tool UI responses, return structuredContent (the typed output)
-        if (hasUI && structuredContent !== undefined) {
+        // For a result that carries its page, return structuredContent (the typed output)
+        if (hasPage && structuredContent !== undefined) {
           return structuredContent as T;
         }
         // For regular responses, parse text content as JSON
