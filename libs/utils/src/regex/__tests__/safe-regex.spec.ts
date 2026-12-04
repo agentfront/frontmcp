@@ -85,6 +85,57 @@ describe('safe-regex', () => {
     });
   });
 
+  describe('overlapping adjacent quantifiers and flags', () => {
+    it('refuses two adjacent quantifiers that match the same characters', () => {
+      expect(isPatternSafe('^Bearer\\s+(.+)$')).toBe(false);
+      expect(isPatternSafe('^Bearer\\s+(.+)$', 'polynomial', '')).toBe(false);
+      expect(analyzePattern('^Bearer\\s+(.+)$')).toMatchObject({
+        safe: false,
+        vulnerabilityType: 'overlapping_quantifiers',
+      });
+      expect(isPatternSafe(/^Bearer\s+(.+)$/i)).toBe(false);
+    });
+
+    it('accepts disjoint adjacent quantifiers', () => {
+      expect(isPatternSafe('^Bearer[ \\t]+(\\S.*)$', 'polynomial', 'i')).toBe(true);
+    });
+
+    it('reads a string pattern with the flags given, and cautiously without them', () => {
+      expect(isPatternSafe('^[A-Z]+[a-z]+$', 'polynomial', '')).toBe(true);
+      expect(isPatternSafe('^[A-Z]+[a-z]+$', 'polynomial', 'i')).toBe(false);
+      expect(isPatternSafe('^[A-Z]+[a-z]+$')).toBe(false);
+    });
+
+    it('reads a RegExp with its own flags, unless flags are given', () => {
+      expect(isPatternSafe(/^[A-Z]+[a-z]+$/)).toBe(true);
+      expect(isPatternSafe(/^[A-Z]+[a-z]+$/i)).toBe(false);
+      expect(isPatternSafe(/^[A-Z]+[a-z]+$/, 'polynomial', 'i')).toBe(false);
+    });
+
+    it('refuses flags the pattern cannot run with', () => {
+      expect(analyzePattern('[a-z]+', 'polynomial', 'q')).toMatchObject({
+        safe: false,
+        vulnerabilityType: 'invalid_syntax',
+      });
+      expect(analyzePattern('\\p{Lu}+', 'polynomial', 'u').safe).toBe(true);
+    });
+
+    it('createSafeRegExp analyzes the pattern with the flags it builds it with', () => {
+      expect(createSafeRegExp('^Bearer\\s+(.+)$')).toBeNull();
+      expect(createSafeRegExp('^Bearer\\s+(.+)$', 'i')).toBeNull();
+      expect(() => createSafeRegExp('^Bearer\\s+(.+)$', 'i', { throwOnVulnerable: true })).toThrow(
+        /overlapping|quantifier/i,
+      );
+      expect(createSafeRegExp('^[A-Z]+[a-z]+$')).toBeInstanceOf(RegExp);
+      expect(createSafeRegExp('^[A-Z]+[a-z]+$', 'i')).toBeNull();
+    });
+
+    it('reports exponential shapes only at the catastrophic level', () => {
+      expect(isPatternSafe('^Bearer\\s+(.+)$', 'catastrophic')).toBe(true);
+      expect(isPatternSafe('(a+)+', 'catastrophic')).toBe(false);
+    });
+  });
+
   describe('safeTest', () => {
     it('should return true for matching input', () => {
       expect(safeTest(/foo/, 'foobar')).toBe(true);

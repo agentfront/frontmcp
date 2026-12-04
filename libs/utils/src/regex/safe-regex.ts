@@ -57,19 +57,26 @@ export interface PatternAnalysisResult {
  * Analyze a regex pattern for ReDoS vulnerability.
  *
  * Uses ast-guard's analyzeForReDoS to detect patterns that could cause
- * exponential or polynomial backtracking on malicious input.
+ * exponential or polynomial backtracking on malicious input. At `polynomial` this
+ * includes two adjacent quantifiers that can match the same characters, such as
+ * `^Bearer\s+(.+)$` (`\s+` and `.+` both match a tab).
  *
- * **Limitation:** it does not detect two adjacent quantifiers that can match the
- * same characters, such as `^Bearer\s+(.+)$` (`\s+` and `.+` both match a tab):
- * that pattern is reported safe with score 0, yet takes quadratic time on a long
- * run of tabs that fails at the end. A `safe` result is therefore not proof of
- * linear time. For patterns written in the source, the lint rules
- * `regexp/no-super-linear-backtracking` and `regexp/no-super-linear-move`
- * (eslint-plugin-regexp, enabled in the root `eslint.config.mjs`) catch these;
- * for patterns built at run time, also bound the input with `maxInputLength`.
+ * Whether two quantifiers overlap can depend on the flags (`[A-Z]+[a-z]+` overlaps
+ * only with `i`), so pass the flags the pattern runs with:
+ * - a `RegExp` is analyzed with its own flags, unless `flags` is given;
+ * - a string with `flags` (`''` for none, as for a JSON Schema `pattern`) is read
+ *   with exactly those;
+ * - a string without `flags` gets the cautious reading: as written and as `i`
+ *   reads it.
+ *
+ * The analysis is static and conservative, not a proof of linear time: keep
+ * `maxInputLength` on every operation on untrusted input. For patterns written in
+ * the source, the lint rules `regexp/no-super-linear-backtracking` and
+ * `regexp/no-super-linear-move` (root `eslint.config.mjs`) stay the gate.
  *
  * @param pattern - Regex pattern to analyze (string or RegExp)
  * @param level - Analysis level: 'catastrophic' or 'polynomial'
+ * @param flags - The flags the pattern runs with; see above
  * @returns Analysis result with safety assessment
  *
  * @example
@@ -79,17 +86,21 @@ export interface PatternAnalysisResult {
  *
  * const result2 = analyzePattern('[a-z]+');
  * // result2.safe === true
+ *
+ * analyzePattern('^[A-Z]+[a-z]+$').safe; // false: with `i` the two classes overlap
+ * analyzePattern('^[A-Z]+[a-z]+$', 'polynomial', '').safe; // true
+ * analyzePattern(/^[A-Z]+[a-z]+$/i).safe; // false
  * ```
  */
 export function analyzePattern(
   pattern: string | RegExp,
   level: 'catastrophic' | 'polynomial' = 'polynomial',
+  flags?: string,
 ): PatternAnalysisResult {
-  const patternStr = typeof pattern === 'string' ? pattern : pattern.source;
-
-  // First, check if the pattern is syntactically valid
+  // First, check that the pattern is valid with the flags it runs with
   try {
-    new RegExp(patternStr);
+    if (typeof pattern === 'string') new RegExp(pattern, flags);
+    else if (flags !== undefined) new RegExp(pattern.source, flags);
   } catch {
     return {
       safe: false,
@@ -100,7 +111,7 @@ export function analyzePattern(
   }
 
   try {
-    const result = analyzeForReDoS(patternStr, level);
+    const result = analyzeForReDoS(pattern, level, flags);
 
     return {
       safe: !result.vulnerable,
@@ -122,11 +133,12 @@ export function analyzePattern(
 /**
  * Check if a regex pattern is safe from ReDoS vulnerabilities.
  *
- * Shares {@link analyzePattern}'s limitation: overlapping adjacent quantifiers
- * (`\s+(.+)$`) pass. Keep `maxInputLength` on every operation on untrusted input.
+ * Reads the flags as {@link analyzePattern} does: pass the flags a string pattern
+ * runs with (`''` for none); a `RegExp` brings its own.
  *
  * @param pattern - Regex pattern to check (string or RegExp)
  * @param level - Analysis level: 'catastrophic' or 'polynomial'
+ * @param flags - The flags the pattern runs with
  * @returns true if pattern is safe, false if vulnerable
  *
  * @example
@@ -134,21 +146,27 @@ export function analyzePattern(
  * isPatternSafe('(a+)+'); // false - nested quantifiers
  * isPatternSafe('[a-z]+'); // true
  * isPatternSafe(/^foo$/); // true
+ * isPatternSafe('^Bearer\\s+(.+)$'); // false - \s+ and .+ both match a tab
+ * isPatternSafe('^[A-Z]+[a-z]+$', 'polynomial', ''); // true without the `i` flag
  * ```
  */
-export function isPatternSafe(pattern: string | RegExp, level: 'catastrophic' | 'polynomial' = 'polynomial'): boolean {
-  return analyzePattern(pattern, level).safe;
+export function isPatternSafe(
+  pattern: string | RegExp,
+  level: 'catastrophic' | 'polynomial' = 'polynomial',
+  flags?: string,
+): boolean {
+  return analyzePattern(pattern, level, flags).safe;
 }
 
 /**
  * Create a validated RegExp that has been checked for ReDoS vulnerabilities.
  *
- * The check is {@link analyzePattern}'s, so overlapping adjacent quantifiers
- * pass it: run the returned RegExp through {@link safeTest} / {@link safeMatch}
- * with `maxInputLength` on untrusted input.
+ * The pattern is analyzed with the flags it is built with (none when `flags` is
+ * omitted). Still run the returned RegExp through {@link safeTest} /
+ * {@link safeMatch} with `maxInputLength` on untrusted input.
  *
  * @param pattern - Pattern string
- * @param flags - Optional regex flags
+ * @param flags - Optional regex flags; the analysis reads the pattern with them
  * @param options - Safety options
  * @returns RegExp if pattern is safe, null if vulnerable or invalid
  *
@@ -163,7 +181,7 @@ export function isPatternSafe(pattern: string | RegExp, level: 'catastrophic' | 
 export function createSafeRegExp(pattern: string, flags?: string, options: SafeRegexOptions = {}): RegExp | null {
   const { level = 'polynomial', throwOnVulnerable = false } = options;
 
-  const analysis = analyzePattern(pattern, level);
+  const analysis = analyzePattern(pattern, level, flags ?? '');
 
   if (!analysis.safe) {
     if (throwOnVulnerable) {

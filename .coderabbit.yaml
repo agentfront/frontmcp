@@ -227,7 +227,9 @@ reviews:
         classes instead. `Authorization` headers must use `parseBearerToken`
         from `@frontmcp/utils`. Patterns built at run time must go through
         `createSafeRegExp` and `safeTest` / `safeMatch` with
-        `maxInputLength`. Every `eslint-disable` of a `regexp/*` rule must
+        `maxInputLength`, and a call to `isPatternSafe` / `analyzePattern` /
+        `createSafeRegExp` must pass the flags the pattern runs with (`''`
+        for none). Every `eslint-disable` of a `regexp/*` rule must
         say why the input is bounded or trusted.
 
     - path: "**/eslint.config.mjs"
