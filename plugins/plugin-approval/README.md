@@ -93,7 +93,9 @@ export default class Server {}
 A refused call is a tool error the model can read: `isError: true`, `_meta.code: 'APPROVAL_REQUIRED'`, and the text
 of the tool's `approvalMessage`, in production too (the approval errors extend `PublicMcpError`). The default
 message, `Tool "<id>" requires approval to execute. Allow?`, doesn't tell the model what to do next, so write your
-own. The tool's `category`, `riskLevel` and other fields stay on the server.
+own. `_meta.approval` holds `{ tool, state, options? }`: `state` is `'pending'`, `'denied'` or `'expired'`, and
+`options` the grant a UI may offer (`allowedScopes`, `defaultScope`, `maxTtlMs`). The tool's `category`,
+`riskLevel` and other fields stay on the server.
 
 ## The `approval` field on `@Tool`
 

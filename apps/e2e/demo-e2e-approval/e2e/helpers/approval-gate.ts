@@ -36,6 +36,20 @@ export function describeApprovalGate(setupName: string, serverEntry: string): vo
       expect(log.json()).toEqual({ deployed: [] });
     });
 
+    test('answers a refusal with the approval state and options in _meta.approval (#1704)', async ({ mcp }) => {
+      const refused = await mcp.tools.call('deploy-service', { service: 'billing' });
+
+      expect(refused).toBeError('APPROVAL_REQUIRED');
+      expect(refused.raw._meta).toMatchObject({
+        code: 'APPROVAL_REQUIRED',
+        approval: {
+          tool: expect.stringMatching(/deploy-service$/),
+          state: 'pending',
+          options: { defaultScope: 'session' },
+        },
+      });
+    });
+
     test('runs the tool once the session holds an approval', async ({ mcp }) => {
       expect(await mcp.tools.call('approve-deploy', {})).toBeSuccessful();
 
