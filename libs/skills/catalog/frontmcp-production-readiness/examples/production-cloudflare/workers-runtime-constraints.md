@@ -54,7 +54,7 @@ export class TransformDataTool extends ToolContext {
     });
 
     if (!response.ok) {
-      this.fail(new Error(`Transform API error: ${response.status}`));
+      this.fail(`Transform API error: ${response.status}`);
     }
 
     return {
