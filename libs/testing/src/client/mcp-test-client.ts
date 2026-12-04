@@ -1511,10 +1511,11 @@ export class McpTestClient {
         if (textContent && 'text' in textContent) {
           return textContent.text;
         }
-        return undefined;
+        // A call answered with a JSON-RPC error (an unknown tool, a missing capability) reads as its message
+        return response.error?.message;
       },
       hasTextContent(): boolean {
-        return raw.content?.some((c) => c.type === 'text') ?? false;
+        return (raw.content?.some((c) => c.type === 'text') ?? false) || response.error?.message !== undefined;
       },
       hasImageContent(): boolean {
         return raw.content?.some((c) => c.type === 'image') ?? false;
