@@ -77,14 +77,14 @@ describe('Authorities guards and required scopes E2E', () => {
     }
   });
 
-  it('names no scopes for a refusal scopeMapping maps nothing for', async () => {
+  it('answers a refusal scopeMapping maps nothing for as an unknown tool: the caller cannot act on it (#1704)', async () => {
     const viewer = await connectAs('viewer', []);
     try {
       const refused = await viewer.tools.call('permissions-required', {});
 
-      expect(refused).toBeError();
-      expect(refused.raw._meta).toMatchObject({ code: 'AUTHORITY_DENIED' });
-      expect(refused.raw._meta).not.toHaveProperty('requiredScopes');
+      expect(refused).toBeError(-32602);
+      expect(refused).toBeError('TOOL_NOT_FOUND');
+      expect(refused.error?.data).not.toHaveProperty('requiredScopes');
     } finally {
       await viewer.disconnect();
     }

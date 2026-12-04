@@ -9,6 +9,7 @@ import ErrorCodesResource from './resources/error-codes.resource';
 import ConfirmDeleteTool from './tools/confirm-delete.tool';
 import GetTicketTool from './tools/get-ticket.tool';
 import LookupOrdersTool from './tools/lookup-orders.tool';
+import PurgeCacheTool from './tools/purge-cache.tool';
 import ReportFailureTool from './tools/report-failure.tool';
 import SuccessfulTool from './tools/successful.tool';
 import SummarizeTicketTool from './tools/summarize-ticket.tool';
@@ -30,6 +31,7 @@ import ThrowValidationErrorTool from './tools/throw-validation-error.tool';
     ConfirmDeleteTool,
     LookupOrdersTool,
     ReportFailureTool,
+    PurgeCacheTool,
   ],
   resources: [ErrorCodesResource, ConfirmationResource, ArchivedReportResource, BrokenReportResource],
   prompts: [ErrorExplanationPrompt, ConfirmActionPrompt],
