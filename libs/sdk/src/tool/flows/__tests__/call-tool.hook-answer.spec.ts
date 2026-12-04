@@ -1,7 +1,6 @@
 /**
- * A hook's `ctx.respond(value)` on `tools:call-tool`, before the call has an output. By default the value is sent as
- * a whole result, as in 1.x, and a warning names the tool once. Under `future.finalizeHookAnswers` it is the tool's
- * output, finalized as `ctx.state.toolContext.respond(value)` finalizes it.
+ * A hook's `ctx.respond(value)` on `tools:call-tool`, before the call has an output, is the tool's output (BC2-011):
+ * finalized as `ctx.state.toolContext.respond(value)` finalizes it. A result with a `content` array is sent as it is.
  */
 import 'reflect-metadata';
 
@@ -58,85 +57,51 @@ class PinnedPlugin {
 @App({ id: 'desk', name: 'Desk', tools: [GetTicketTool], plugins: [PinnedPlugin] })
 class DeskApp {}
 
-function createServer(future?: { finalizeHookAnswers: boolean }): Promise<DirectMcpServer> {
+function createServer(): Promise<DirectMcpServer> {
   return FrontMcpInstance.createDirect({
     info: { name: 'call-tool-hook-answer', version: '1.0.0' },
     apps: [DeskApp],
-    ...(future ? { future } : {}),
     logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
   });
 }
 
-const hookAnswerWarnings = () => warnings.filter((message) => message.includes('finalizeHookAnswers'));
-
 describe('ctx.respond() in a tools:call-tool hook', () => {
-  describe('by default', () => {
-    let server: DirectMcpServer;
+  let server: DirectMcpServer;
 
-    beforeAll(async () => {
-      warnings.length = 0;
-      server = await createServer();
+  beforeAll(async () => {
+    warnings.length = 0;
+    server = await createServer();
+  });
+
+  afterAll(async () => {
+    await server.dispose();
+  });
+
+  it("finalizes the value as the tool's output, with content and structuredContent, by default", async () => {
+    const result = await server.callTool('get_ticket', { id: 'T-1' });
+
+    expect(result).toEqual({
+      content: [{ type: 'text', text: JSON.stringify({ id: 'T-1', status: 'open' }) }],
+      structuredContent: { id: 'T-1', status: 'open' },
     });
+    expect(warnings.filter((message) => message.includes('ctx.respond()'))).toEqual([]);
+  });
 
-    afterAll(async () => {
-      await server.dispose();
-    });
-
-    it('sends the value as a whole result, and warns once for the tool', async () => {
-      const first = await server.callTool('get_ticket', { id: 'T-1' });
-      await server.callTool('get_ticket', { id: 'T-1' });
-
-      expect(first).toEqual({ id: 'T-1', status: 'open', internalNote: 'not for the client', content: [] });
-      expect(hookAnswerWarnings()).toHaveLength(1);
-      expect(hookAnswerWarnings()[0]).toContain('"get_ticket"');
-    });
-
-    it('sends a complete result as it is', async () => {
-      await expect(server.callTool('get_ticket', { id: 'T-2' })).resolves.toEqual({
-        content: [{ type: 'text', text: 'T-2 is pinned' }],
-        structuredContent: { id: 'T-2', status: 'open' },
-      });
+  it('sends a complete result as it is', async () => {
+    await expect(server.callTool('get_ticket', { id: 'T-2' })).resolves.toEqual({
+      content: [{ type: 'text', text: 'T-2 is pinned' }],
+      structuredContent: { id: 'T-2', status: 'open' },
     });
   });
 
-  describe('under future.finalizeHookAnswers', () => {
-    let server: DirectMcpServer;
+  it('fails the call with INVALID_OUTPUT when the value does not match outputSchema', async () => {
+    await expect(server.callTool('get_ticket', { id: 'T-3' })).rejects.toBeInstanceOf(InvalidOutputError);
+  });
 
-    beforeAll(async () => {
-      warnings.length = 0;
-      server = await createServer({ finalizeHookAnswers: true });
-    });
-
-    afterAll(async () => {
-      await server.dispose();
-    });
-
-    it("finalizes the value as the tool's output, with content and structuredContent", async () => {
-      const result = await server.callTool('get_ticket', { id: 'T-1' });
-
-      expect(result).toEqual({
-        content: [{ type: 'text', text: JSON.stringify({ id: 'T-1', status: 'open' }) }],
-        structuredContent: { id: 'T-1', status: 'open' },
-      });
-      expect(hookAnswerWarnings()).toEqual([]);
-    });
-
-    it('sends a complete result as it is', async () => {
-      await expect(server.callTool('get_ticket', { id: 'T-2' })).resolves.toEqual({
-        content: [{ type: 'text', text: 'T-2 is pinned' }],
-        structuredContent: { id: 'T-2', status: 'open' },
-      });
-    });
-
-    it('fails the call with INVALID_OUTPUT when the value does not match outputSchema', async () => {
-      await expect(server.callTool('get_ticket', { id: 'T-3' })).rejects.toBeInstanceOf(InvalidOutputError);
-    });
-
-    it('leaves a call no hook answers to the tool', async () => {
-      await expect(server.callTool('get_ticket', { id: 'T-9' })).resolves.toEqual({
-        content: [{ type: 'text', text: JSON.stringify({ id: 'T-9', status: 'from-execute' }) }],
-        structuredContent: { id: 'T-9', status: 'from-execute' },
-      });
+  it('leaves a call no hook answers to the tool', async () => {
+    await expect(server.callTool('get_ticket', { id: 'T-9' })).resolves.toEqual({
+      content: [{ type: 'text', text: JSON.stringify({ id: 'T-9', status: 'from-execute' }) }],
+      structuredContent: { id: 'T-9', status: 'from-execute' },
     });
   });
 });

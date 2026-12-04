@@ -83,7 +83,6 @@ async function serverWith(
   options: {
     clientCredentials?: boolean;
     extra?: Record<string, unknown>;
-    future?: FrontMcpConfigInput['future'];
   } = {},
 ) {
   const auth = {
@@ -123,7 +122,6 @@ async function serverWith(
     apps: [DeskApp],
     auth,
     authorities: authoritiesConfig,
-    future: options.future,
   });
   servers.push(server);
   return server;
@@ -196,8 +194,8 @@ describe('client_credentials grant', () => {
     });
   });
 
-  it('keeps the machine token and its principal with future.reservedClaims', async () => {
-    const server = await serverWith({ future: { reservedClaims: true } });
+  it('keeps the machine token and its principal while verifier claims lose the reserved ones', async () => {
+    const server = await serverWith();
 
     const issued = await machineToken(server);
     const accessToken = issued.body['access_token'] as string;
@@ -442,12 +440,9 @@ describe('the client: subject namespace', () => {
     expect([(await signIn(off)).status, (await signIn(on)).status]).toEqual([302, 302]);
   });
 
-  it('keeps a person a person with future.reservedClaims when the verifier returns gty and client_id', async () => {
+  it('keeps a person a person by default when the verifier returns gty and client_id (BC2-007)', async () => {
     const machineLooking = { gty: 'client_credentials', client_id: 'person-1' };
-    const server = await serverWith({
-      future: { reservedClaims: true },
-      extra: personNamed('person-1', machineLooking),
-    });
+    const server = await serverWith({ extra: personNamed('person-1', machineLooking) });
 
     const code = redirectParams(await signIn(server)).get('code') ?? '';
     const issued = await exchangeCode(

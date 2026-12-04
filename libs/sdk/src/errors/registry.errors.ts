@@ -120,7 +120,7 @@ export class FlowNotRegisteredError extends InternalMcpError {
 }
 
 /**
- * Thrown under `future.uniqueFlowNames` when a flow class is registered under the name another class already has.
+ * Thrown when a flow class is registered under the name another class already has (BC2-012).
  */
 export class FlowNameConflictError extends InternalMcpError {
   constructor(flowName: string, registered: string, replacing: string) {

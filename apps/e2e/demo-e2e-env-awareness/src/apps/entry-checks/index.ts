@@ -42,10 +42,19 @@ export class ExportInBrowserTool extends ToolContext {
   }
 }
 
-/** Entries the startup checks report: an availableWhen typo, and two available tools under one name. */
+/** `ENTRY_CHECKS`: `values` adds the availableWhen typo, `names` the second `echo`; unset, every entry passes. */
+const check = process.env['ENTRY_CHECKS'];
+
+/** Entries the startup checks refuse (BC2-014, BC2-015), when `ENTRY_CHECKS` adds them, and two that pass. */
 @App({
   id: 'entry-checks',
   name: 'Entry Checks',
-  tools: [ExportToDiskTool, FirstEchoTool, SecondEchoTool, ExportOnServerTool, ExportInBrowserTool],
+  tools: [
+    ...(check === 'values' ? [ExportToDiskTool] : []),
+    FirstEchoTool,
+    ...(check === 'names' ? [SecondEchoTool] : []),
+    ExportOnServerTool,
+    ExportInBrowserTool,
+  ],
 })
 export class EntryChecksApp {}

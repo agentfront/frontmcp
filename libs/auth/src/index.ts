@@ -283,7 +283,6 @@ export type {
   AuthPrincipal,
   PrincipalKind,
   PrincipalResolver,
-  ReservePrincipalClaimsOptions,
   // OAuth Authorization Store types
   AuthorizationStore,
   PkceChallenge,

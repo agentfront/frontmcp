@@ -174,15 +174,11 @@ export default class PromptRegistry extends RegistryAbstract<
     this.reindex();
 
     // Log availability filtering at boot (registry-level, not HTTP/flow-level auth)
-    logAvailabilityFiltering('PromptRegistry', this.listAllInstances(), scope.logger, {
-      strictValues: scope.metadata?.future?.strictAvailableWhen,
-    });
-    // Two of the registry's own entries under one name: only the first is listed and called
+    logAvailabilityFiltering('PromptRegistry', this.listAllInstances(), scope.logger);
+    // Two of the registry's own entries under one name, both available, fail startup (BC2-015)
     reportDuplicateEntryNames(
       'Prompt',
       this.localRows.map((row) => row.instance),
-      scope.logger,
-      scope.metadata.future?.uniqueEntryNames === true,
     );
 
     this.bump('reset');

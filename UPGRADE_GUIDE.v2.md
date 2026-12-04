@@ -23,7 +23,7 @@
 | `uniqueEntryNames`      | [BC2-015](BREAKING_CHANGES.v2.md#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup): Two available entries of one app under one name fail startup         |
 | `strictThrottleStorage` | [BC2-016](BREAKING_CHANGES.v2.md#bc2-016-a-throttlestorage-with-keys-it-does-not-read-stops-startup): A throttle.storage with keys it does not read stops startup            |
 
-2.0 no longer accepts these flags; their behaviour is the default.
+2.0 makes each of them but `builtInHost` the behaviour and no longer accepts it: a JS or JSON config that still sets one starts, with one warning naming its entry, and a TypeScript config fails to compile. Delete them once your tests pass with them on. `builtInHost` stays a `future` flag in 2.0 until #1582 moves the Express host into `@frontmcp/host-express`; BC2-001 describes it.
 
 ### Opt-ins whose default flips in 2.0
 
@@ -135,6 +135,10 @@ To verify: run your client's tests against a 2.0 server, and in production check
 for the model is a `this.fail('message')`, a `ToolError` or a public FrontMCP error: a plain `Error` reads as
 `Internal FrontMCP error ... error ID`.
 
+- **BC2-013:** under MCP 2026-07-28, the closing stages of a streamed request (`audit`, `metrics`, `finalize`, ...) and
+  their hooks run once the stream ends. Check that an `http:request` hook on those stages does not expect to run
+  before the tool. Verify: a streamed tool call's audit record comes after the tool's own logs.
+
 ### The HTTP host and routes
 
 The built-in host, Express through `@frontmcp/host-express`, and `fetch` routes.
@@ -194,6 +198,11 @@ Public, remote and local modes.
 - [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata (planned)
 - [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly (planned)
 
+- **BC2-007:** a local `authenticate()` verifier's `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` claims are
+  dropped. Check: your 1.15 server logs `auth.authenticate returned the claim ...` once when a verifier returns one.
+  Change: give the claim a name of your own (`upstream_client_id`) and read it under that name. Verify: a person's
+  token shows `this.auth.principal.kind === 'person'`.
+
 <!-- TODO: what to check, what to change, how to verify -->
 
 ### Credentials and outbound requests
@@ -215,6 +224,10 @@ Public, remote and local modes.
 - [BC2-016](BREAKING_CHANGES.v2.md#bc2-016-a-throttlestorage-with-keys-it-does-not-read-stops-startup): A throttle.storage with keys it does not read stops startup
 - [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default (planned)
 - [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600
+
+- **BC2-016:** a `throttle.storage` with keys it does not read stops startup with `GUARD_STORAGE_UNKNOWN_KEYS`.
+  Check: your 1.15 server logs `throttle.storage has keys it does not read`. Change: write it as
+  `{ type: 'redis', redis: { config: { host } } }` (or `redis: { url }`). Verify: the server starts on 2.0.
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -256,6 +269,22 @@ What a hook's answer means, flow names, entries that clash, and calls between to
   list down to the plugin's own entries by hand. Rename one of two different plugin tools that share a name.
 - Verify: `tools/list` keeps the other apps' entries in their places, and the server starts (two plugin tools under
   one name stop it with `EntryValidationError`).
+
+**The flipped `future` flags (BC2-011 to BC2-015).**
+
+- **BC2-011:** a hook's `ctx.respond(value)` on `tools:call-tool`, before the tool has an output, is the tool's
+  output: checked against `outputSchema` and sent as `content` and `structuredContent`. Check: your 1.15 server
+  logs `A hook answered tool "..." with ctx.respond()`. Change: answer with the tool's output, or with a complete
+  result that has `content`. Verify: the client gets `structuredContent`.
+- **BC2-012:** `scope.registryFlows()` refuses a class under a flow name another class registered with
+  `FlowNameConflictError`. Change: give your flow a name of its own, or hook the stages of the built-in one.
+- **BC2-014 and BC2-015:** an `availableWhen` value FrontMCP never reports (`runtime: ['nodejs']`), or two available
+  tools or prompts of one app under one name, fail startup with `EntryValidationError`. Check: your 1.15 server's
+  startup warnings name them. Change: use the values the environment reference lists, and rename one entry or make
+  their `availableWhen` exclusive. Verify: the server starts on 2.0.
+- With all of them: run your tests on 1.15 with `future: { finalizeHookAnswers: true, uniqueFlowNames: true,
+finalizeAfterStream: true, strictAvailableWhen: true, uniqueEntryNames: true, strictThrottleStorage: true,
+reservedClaims: true }`, then delete the flags before you move to 2.0.
 
 ### In-process clients and LLM adapters
 
@@ -393,6 +422,13 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
 - [BC2-053](BREAKING_CHANGES.v2.md#bc2-053-the-pre-10-session-options-and-transportsessionmode-are-removed): The pre-1.0 session options and transport.sessionMode are removed (planned)
 - [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
 - [BC2-055](BREAKING_CHANGES.v2.md#bc2-055-the-orchestrated-auth-option-aliases-are-removed): The Orchestrated auth option aliases are removed (planned)
+
+- The 1.15 `future` flags `reservedClaims`, `finalizeHookAnswers`, `uniqueFlowNames`, `finalizeAfterStream`,
+  `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage`: delete them. A JS or JSON config that still
+  sets one logs `future.<flag> is no longer an option ...` with a link to its entry; a typo under `future` logs
+  `future.<key> is not a FrontMCP option`.
+- `reservePrincipalClaims()` from `@frontmcp/auth` takes the claims alone (`ReservePrincipalClaimsOptions` is gone), and
+  `createGuardManager()` from `@frontmcp/guard` no longer takes `rejectUnknownStorageKeys`.
 
 <!-- TODO: what to check, what to change, how to verify -->
 

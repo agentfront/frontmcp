@@ -411,8 +411,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   readonly secret: Uint8Array;
   /** Whether {@link secret} is the configured `JWT_SECRET`, not the random per-process fallback. */
   private readonly secretConfigured: boolean;
-  /** `future.reservedClaims`: verifier claims lose those FrontMCP reads to tell a person from a machine. */
-  private readonly reservedClaims: boolean;
   readonly logger: FrontMcpLogger;
   private jwks = new JwksService();
   /** The keys this server signs and verifies its own tokens with: `signKey`, else HS256 with {@link secret}. */
@@ -592,7 +590,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     super(options);
     this.logger = this.providers.getActiveScope().logger.child('LocalPrimaryAuth');
     this.port = this.providers.getActiveScope().metadata.http?.port ?? defaultHttpPort();
-    this.reservedClaims = this.providers.getActiveScope().metadata.future?.reservedClaims === true;
     // Boot-time host fallback for the issuer. Previously hard-coded to
     // 'localhost', which produced wrong issuer/discovery URLs behind a proxy
     // or tunnel (#467). An explicit `local.issuer` (preferred) or the
@@ -1269,10 +1266,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       // Reserved claims (sub/iss/exp/scope/…) are dropped so a verifier can never
       // forge identity/lifetime/scope claims; everything else is merged in.
       if (consentMetadata.customClaims) {
-        const verifierClaims = reservePrincipalClaims(consentMetadata.customClaims, {
-          reserved: this.reservedClaims,
-          warn,
-        });
+        const verifierClaims = reservePrincipalClaims(consentMetadata.customClaims);
         for (const [key, value] of Object.entries(verifierClaims)) {
           if (RESERVED_JWT_CLAIMS.has(key)) {
             warn(`Dropping reserved claim "${key}" from authenticate() custom claims`);

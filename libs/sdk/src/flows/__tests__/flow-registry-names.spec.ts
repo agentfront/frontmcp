@@ -1,6 +1,6 @@
 /**
- * A flow class registered under the name another class already registered, a built-in flow's included. By default it
- * replaces that flow, as in 1.x, and a warning names the flow once. Under `future.uniqueFlowNames` it is refused.
+ * A flow class registered under the name another class already registered, a built-in flow's included, is refused
+ * with `FlowNameConflictError` (BC2-012), and the registered flow stays. The same class registered again is allowed.
  */
 import 'reflect-metadata';
 
@@ -40,19 +40,20 @@ class FixedToolList extends FlowBase<typeof listName> {
   }
 }
 
-@Flow({ name: listName, plan, inputSchema: z.any(), outputSchema: z.any(), access: 'authorized' } as never)
-class EmptyToolList extends FlowBase<typeof listName> {
-  @(FlowHooksOf(listName).Stage('list' as never))
+const ownName = 'acme:list-tickets' as const;
+
+@Flow({ name: ownName, plan, inputSchema: z.any(), outputSchema: z.any(), access: 'authorized' } as never)
+class TicketList extends FlowBase<typeof listName> {
+  @(FlowHooksOf(ownName as never).Stage('list' as never))
   async list() {
-    this.respond({ tools: [] } as never);
+    this.respond({ tickets: [] } as never);
   }
 }
 
-async function createScope(future?: { uniqueFlowNames: boolean }): Promise<Scope> {
+async function createScope(): Promise<Scope> {
   const instance = await FrontMcpInstance.createForGraph({
     info: { name: 'flow-registry-names', version: '1.0.0' },
     apps: [],
-    ...(future ? { future } : {}),
     logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
   });
   return instance.getScopes()[0] as Scope;
@@ -62,51 +63,28 @@ const listTools = (scope: Scope) =>
   scope.runFlowForOutput(listName, { request: { method: 'tools/list' }, ctx: { authInfo: {} } } as never) as Promise<{
     tools: Array<{ name: string }>;
   }>;
-const nameWarnings = () => warnings.filter((message) => message.includes('uniqueFlowNames'));
 
 describe('a flow registered under a name another class registered', () => {
-  beforeEach(() => {
+  let scope: Scope;
+
+  beforeAll(async () => {
     warnings.length = 0;
+    scope = await createScope();
   });
 
-  describe('by default', () => {
-    let scope: Scope;
-
-    beforeAll(async () => {
-      scope = await createScope();
-    });
-
-    afterAll(async () => {
-      await scope.dispose();
-    });
-
-    it('replaces the registered flow, and warns once for the name', async () => {
-      await scope.registryFlows(FixedToolList);
-      await scope.registryFlows(EmptyToolList);
-      await scope.registryFlows(FixedToolList);
-
-      expect((await listTools(scope)).tools.map((tool) => tool.name)).toEqual(['fixed']);
-      expect(nameWarnings()).toHaveLength(1);
-      expect(nameWarnings()[0]).toContain('Flow "tools:list-tools" registered by FixedToolList');
-    });
+  afterAll(async () => {
+    await scope.dispose();
   });
 
-  describe('under future.uniqueFlowNames', () => {
-    let scope: Scope;
+  it('refuses the class by default, and keeps the registered flow', async () => {
+    await expect(scope.registryFlows(FixedToolList)).rejects.toBeInstanceOf(FlowNameConflictError);
 
-    beforeAll(async () => {
-      scope = await createScope({ uniqueFlowNames: true });
-    });
+    await expect(listTools(scope)).resolves.toEqual(expect.objectContaining({ tools: [] }));
+    expect(warnings.filter((message) => message.includes('tools:list-tools'))).toEqual([]);
+  });
 
-    afterAll(async () => {
-      await scope.dispose();
-    });
-
-    it('refuses the class, and keeps the registered flow', async () => {
-      await expect(scope.registryFlows(FixedToolList)).rejects.toBeInstanceOf(FlowNameConflictError);
-
-      await expect(listTools(scope)).resolves.toEqual(expect.objectContaining({ tools: [] }));
-      expect(nameWarnings()).toEqual([]);
-    });
+  it('allows the same class registered again', async () => {
+    await scope.registryFlows(TicketList);
+    await expect(scope.registryFlows(TicketList)).resolves.toBeUndefined();
   });
 });
