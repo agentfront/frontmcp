@@ -39,7 +39,11 @@ export interface SkillToolGuardHookOptions {
  */
 export interface SkillToolHookContext {
   state: {
-    tool?: { name?: string; metadata: { name: string; id?: string }; fullName?: string };
+    tool?: {
+      name?: string;
+      metadata: { name: string; id?: string; annotations?: Record<string, unknown> };
+      fullName?: string;
+    };
     input?: { name: string };
   };
 }
@@ -165,23 +169,22 @@ export function createSkillToolGuardHook(
         return;
       }
 
-      // Extract base name if fullName was used (strip owner prefix)
-      // Format is "owner:name" so we take everything after the last colon
-      const toolName = rawToolName.includes(':')
-        ? rawToolName.substring(rawToolName.lastIndexOf(':') + 1)
-        : rawToolName;
+      const names = allowlistNamesOf(rawToolName, tool);
 
       const sessionId = verifiedSessionId?.();
       if (sessionId && sessionManager.getActiveSession()?.sessionId !== sessionId) {
-        await sessionManager.runWithSession(sessionId, () => authorizeInActiveSession(toolName));
+        await sessionManager.runWithSession(sessionId, () => authorizeInActiveSession(names));
         return;
       }
-      await authorizeInActiveSession(toolName);
+      await authorizeInActiveSession(names);
     }
   }
 
-  async function authorizeInActiveSession(toolName: string): Promise<void> {
+  async function authorizeInActiveSession(names: readonly string[]): Promise<void> {
     const session = sessionManager.getActiveSession();
+    // The first name the allowlist holds, else the name without a namespace or owner, as 1.x checked it
+    const allowlist = sessionManager.getToolAllowlist();
+    const toolName = names.find((name) => allowlist.includes(name)) ?? names[names.length - 1];
 
     if (!session?.activeSkillId) {
       // Allowed unless the session manager requires a skill to be activated first
@@ -216,4 +219,22 @@ export function createSkillToolGuardHook(
   }
 
   return SkillToolGuardHookImpl;
+}
+
+/**
+ * The names a skill's allowlist may hold for a tool, most specific first: the name it is called by; for an `App.esm()`
+ * or `App.remote()` tool, its own name in the package or server (`esm.echo` → `echo`); for a full name `owner:name`,
+ * the name without the owner. A dotted name is never cut at an arbitrary dot, so `admin.tools.list` doesn't pass
+ * for an allowlisted `list`.
+ */
+function allowlistNamesOf(rawToolName: string, tool: SkillToolHookContext['state']['tool']): string[] {
+  const names = [rawToolName];
+  const annotations = tool?.metadata?.annotations;
+  const ownName = annotations?.['frontmcp:esmTool'] ?? annotations?.['frontmcp:remoteTool'];
+  if (typeof ownName === 'string' && ownName !== rawToolName) names.push(ownName);
+  // A full name is `owner:name`, with the owner's own id possibly holding `:` (`agent:x:name`)
+  if (tool?.fullName === rawToolName && rawToolName.includes(':')) {
+    names.push(rawToolName.slice(rawToolName.lastIndexOf(':') + 1));
+  }
+  return names;
 }

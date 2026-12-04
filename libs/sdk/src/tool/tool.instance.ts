@@ -2,6 +2,7 @@
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { CallToolRequest } from '@frontmcp/protocol';
+import { MAX_TOOL_NAME_LENGTH } from '@frontmcp/utils';
 
 import {
   ToolContext,
@@ -24,7 +25,7 @@ import {
 } from '../common';
 import { extendOutputSchemaForElicitation } from '../elicitation/helpers';
 import { InvalidRegistryKindError } from '../errors';
-import { InvalidHookFlowError } from '../errors/mcp.error';
+import { InternalMcpError, InvalidHookFlowError } from '../errors/mcp.error';
 import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../hooks/entry-class-hooks';
 import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
@@ -62,6 +63,7 @@ export class ToolInstance<
     this.owner = owner;
     this._providers = providers;
     this.name = record.metadata.id || record.metadata.name;
+    assertToolNameLength(this.name);
     this.fullName = this.owner.id + ':' + this.name;
     this.scope = this._providers.getActiveScope();
     this.hooks = this.scope.hooks;
@@ -265,4 +267,17 @@ class FunctionToolContext<
   execute(input: In): Promise<Out> {
     return this.record.provide(input, this);
   }
+}
+
+/**
+ * The MCP spec caps a tool name at 128 characters; a longer one (a long name, or a long ESM or remote namespace before
+ * it) stops startup rather than reach clients that reject it.
+ */
+function assertToolNameLength(name: string): void {
+  if (name.length <= MAX_TOOL_NAME_LENGTH) return;
+  throw new InternalMcpError(
+    `Tool name "${name.slice(0, 40)}…" is ${name.length} characters long; MCP allows at most ${MAX_TOOL_NAME_LENGTH}. ` +
+      "Shorten the tool's name, or give its App.esm() / App.remote() app a shorter `namespace`.",
+    'TOOL_NAME_TOO_LONG',
+  );
 }

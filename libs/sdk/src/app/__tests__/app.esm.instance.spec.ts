@@ -76,7 +76,7 @@ describe('App.esm()', () => {
   it('registers only the entries the filter lets through, matched by their package names', async () => {
     const srv = await createGateway({ filter: { exclude: { tools: ['drop-*'], prompts: ['greeting'] } } });
 
-    expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['acme:echo']);
+    expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['acme.echo']);
     expect((await srv.listPrompts()).prompts).toEqual([]);
     expect((await srv.listResources()).resources.map((resource) => resource.uri)).toEqual(['status://acme']);
   });
@@ -119,7 +119,7 @@ describe('App.esm()', () => {
   it('accepts a cacheTTL of 0', async () => {
     const srv = await createGateway({ cacheTTL: 0 });
 
-    expect((await srv.listTools()).tools.map((tool) => tool.name)).toContain('acme:echo');
+    expect((await srv.listTools()).tools.map((tool) => tool.name)).toContain('acme.echo');
   });
 
   it('hands the import map to the loader', async () => {
@@ -162,7 +162,7 @@ describe('App.esm() of one package more than once', () => {
     );
 
     expect((await srv.listTools()).tools.map((tool) => tool.name).sort()).toEqual(
-      namespaces.map((namespace) => `${namespace}:echo`).sort(),
+      namespaces.map((namespace) => `${namespace}.echo`).sort(),
     );
   });
 
@@ -174,7 +174,7 @@ describe('App.esm() of one package more than once', () => {
   it('names the tools of an app with neither a name nor a namespace after the unscoped package name', async () => {
     const srv = await createGateway(App.esm('@acme/deploy-tools@^1.0.0'));
 
-    expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['deploy-tools:echo']);
+    expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['deploy-tools.echo']);
   });
 
   it('stops the server when two apps of the package have neither a name nor a namespace of their own', async () => {
@@ -189,12 +189,12 @@ describe('App.esm() of one package more than once', () => {
     );
   });
 
-  it('keeps 1.x names and the 1.x id when the namespace is the full package name', async () => {
+  it('keeps the 1.x prefix and the 1.x id when the namespace is the full package name', async () => {
     const app = App.esm('@acme/deploy-tools@^1.0.0', { namespace: '@acme/deploy-tools' });
     expect(app.id).toBe('acme-deploy-tools');
     const srv = await createGateway(app);
 
-    expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['@acme/deploy-tools:echo']);
+    expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['@acme/deploy-tools.echo']);
   });
 });
 
@@ -253,12 +253,12 @@ describe('App.esm() with autoUpdate', () => {
     load.mockResolvedValueOnce(brokenVersion('1.1.0'));
 
     await poll();
-    expect(await toolNames(srv)).toEqual(['acme:echo']);
+    expect(await toolNames(srv)).toEqual(['acme.echo']);
 
     load.mockResolvedValueOnce(versionOf('1.1.0', 'echo_v2'));
     await poll();
     expect(load).toHaveBeenCalledTimes(3);
-    expect(await toolNames(srv)).toEqual(['acme:echo_v2']);
+    expect(await toolNames(srv)).toEqual(['acme.echo_v2']);
   });
 
   it('keeps the loaded version when the new one declares metadata no installed plugin enforces', async () => {
@@ -284,7 +284,7 @@ describe('App.esm() with autoUpdate', () => {
 
     await poll();
 
-    expect(await toolNames(srv)).toEqual(['acme:echo']);
+    expect(await toolNames(srv)).toEqual(['acme.echo']);
   });
 
   it('swaps the entries once per new version', async () => {
@@ -295,7 +295,7 @@ describe('App.esm() with autoUpdate', () => {
     await poll();
 
     expect(load).toHaveBeenCalledTimes(2);
-    expect(await toolNames(srv)).toEqual(['acme:echo_v2']);
+    expect(await toolNames(srv)).toEqual(['acme.echo_v2']);
   });
 });
 
@@ -344,7 +344,7 @@ describe('App.esm() plain-object tools', () => {
   it('sends an object answer as JSON, with its structuredContent', async () => {
     const srv = await createGateway();
 
-    const result = await srv.callTool('acme:get_status', { service: 'api' });
+    const result = await srv.callTool('acme.get_status', { service: 'api' });
 
     expect(result.content).toEqual([{ type: 'text', text: '{"service":"api","up":true}' }]);
     expect(result.structuredContent).toEqual({ service: 'api', up: true });
@@ -353,13 +353,13 @@ describe('App.esm() plain-object tools', () => {
   it('sends a string or a number answer as its text', async () => {
     const srv = await createGateway();
 
-    expect((await srv.callTool('acme:hello', {})).content).toEqual([{ type: 'text', text: 'hello' }]);
-    expect((await srv.callTool('acme:count', {})).content).toEqual([{ type: 'text', text: '3' }]);
+    expect((await srv.callTool('acme.hello', {})).content).toEqual([{ type: 'text', text: 'hello' }]);
+    expect((await srv.callTool('acme.count', {})).content).toEqual([{ type: 'text', text: '3' }]);
   });
 
   it('checks the arguments against the JSON Schema inputSchema', async () => {
     const srv = await createGateway();
 
-    await expect(srv.callTool('acme:get_status', { service: 42 })).rejects.toThrow('Invalid tool input');
+    await expect(srv.callTool('acme.get_status', { service: 42 })).rejects.toThrow('Invalid tool input');
   });
 });

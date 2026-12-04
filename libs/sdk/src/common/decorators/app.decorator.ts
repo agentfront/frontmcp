@@ -114,7 +114,7 @@ function namespaceIdOf(options?: { name?: string; namespace?: string }): Pick<Re
  * on it, and its providers stay up until the server shuts down.
  *
  * Without a `namespace` or a `name`, the namespace is the package name without its scope, limited to the characters
- * MCP allows in a tool name: `App.esm('@acme/status-tools')` serves `status-tools:get_status`, and its app id is
+ * MCP allows in a tool name: `App.esm('@acme/status-tools')` serves `status-tools.get_status`, and its app id is
  * `status-tools`. Two apps whose namespaces give one id stop startup with `DuplicateAppIdError`; give each its own
  * `namespace`.
  *

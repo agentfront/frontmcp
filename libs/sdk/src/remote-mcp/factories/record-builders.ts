@@ -8,6 +8,7 @@
 
 import type { Type } from '@frontmcp/di';
 import type { Prompt, Resource, ResourceTemplate, Tool } from '@frontmcp/protocol';
+import { namespacedName } from '@frontmcp/utils';
 
 import {
   PromptKind,
@@ -50,7 +51,7 @@ export function buildRemoteToolRecord(
   remoteAppId: string,
   namespace?: string,
 ): ToolClassTokenRecord {
-  const toolName = namespace ? `${namespace}:${remoteTool.name}` : remoteTool.name;
+  const toolName = namespace ? namespacedName(namespace, remoteTool.name) : remoteTool.name;
 
   const ContextClass = createRemoteToolContextClass(mcpClient, remoteAppId, remoteTool.name);
 
@@ -96,7 +97,7 @@ export function buildRemoteResourceRecord(
   remoteAppId: string,
   namespace?: string,
 ): ResourceClassTokenRecord {
-  const resourceName = namespace ? `${namespace}:${remoteResource.name}` : remoteResource.name;
+  const resourceName = namespace ? namespacedName(namespace, remoteResource.name) : remoteResource.name;
 
   const ContextClass = createRemoteResourceContextClass(mcpClient, remoteAppId);
 
@@ -130,7 +131,7 @@ export function buildRemoteResourceTemplateRecord(
   remoteAppId: string,
   namespace?: string,
 ): ResourceTemplateClassTokenRecord {
-  const resourceName = namespace ? `${namespace}:${remoteTemplate.name}` : remoteTemplate.name;
+  const resourceName = namespace ? namespacedName(namespace, remoteTemplate.name) : remoteTemplate.name;
 
   const ContextClass = createRemoteResourceContextClass(mcpClient, remoteAppId);
 
@@ -164,7 +165,7 @@ export function buildRemotePromptRecord(
   remoteAppId: string,
   namespace?: string,
 ): PromptClassTokenRecord {
-  const promptName = namespace ? `${namespace}:${remotePrompt.name}` : remotePrompt.name;
+  const promptName = namespace ? namespacedName(namespace, remotePrompt.name) : remotePrompt.name;
 
   const ContextClass = createRemotePromptContextClass(mcpClient, remoteAppId, remotePrompt.name);
 

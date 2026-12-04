@@ -9,6 +9,7 @@
 import type { Type } from '@frontmcp/di';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { CallToolResult } from '@frontmcp/protocol';
+import { namespacedName } from '@frontmcp/utils';
 
 import {
   PromptKind,
@@ -87,7 +88,7 @@ function isZodShape(schema: Record<string, unknown>): boolean {
  * @returns Standard ToolClassTokenRecord for use with ToolInstance
  */
 export function buildEsmToolRecord(tool: EsmToolDefinition, namespace?: string): ToolClassTokenRecord {
-  const toolName = namespace ? `${namespace}:${tool.name}` : tool.name;
+  const toolName = namespace ? namespacedName(namespace, tool.name) : tool.name;
 
   let inputSchema: Record<string, unknown> = {};
   let rawInputSchema: Record<string, unknown> | undefined = undefined;
@@ -164,7 +165,7 @@ function primitiveAnswerAsText(answer: unknown): unknown {
  * @returns Standard ResourceClassTokenRecord
  */
 export function buildEsmResourceRecord(resource: EsmResourceDefinition, namespace?: string): ResourceClassTokenRecord {
-  const resourceName = namespace ? `${namespace}:${resource.name}` : resource.name;
+  const resourceName = namespace ? namespacedName(namespace, resource.name) : resource.name;
 
   const ContextClass = createEsmResourceContextClass(resource.read, resource.name);
 
@@ -190,7 +191,7 @@ export function buildEsmResourceRecord(resource: EsmResourceDefinition, namespac
  * @returns Standard PromptClassTokenRecord
  */
 export function buildEsmPromptRecord(prompt: EsmPromptDefinition, namespace?: string): PromptClassTokenRecord {
-  const promptName = namespace ? `${namespace}:${prompt.name}` : prompt.name;
+  const promptName = namespace ? namespacedName(namespace, prompt.name) : prompt.name;
 
   const ContextClass = createEsmPromptContextClass(prompt.execute, prompt.name);
 

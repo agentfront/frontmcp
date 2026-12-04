@@ -33,8 +33,8 @@ describe('esm-record-builders', () => {
 
     it('adds namespace prefix when provided', () => {
       const record = buildEsmToolRecord(baseTool, 'my-pkg');
-      expect(record.metadata.name).toBe('my-pkg:echo');
-      expect(record.metadata.id).toBe('my-pkg:echo');
+      expect(record.metadata.name).toBe('my-pkg.echo');
+      expect(record.metadata.id).toBe('my-pkg.echo');
     });
 
     it('sets esm annotations', () => {
@@ -117,7 +117,7 @@ describe('esm-record-builders', () => {
 
     it('adds namespace prefix when provided', () => {
       const record = buildEsmResourceRecord(baseResource, 'ns');
-      expect(record.metadata.name).toBe('ns:status');
+      expect(record.metadata.name).toBe('ns.status');
     });
 
     it('uses default description when not provided', () => {
@@ -161,7 +161,7 @@ describe('esm-record-builders', () => {
 
     it('adds namespace prefix when provided', () => {
       const record = buildEsmPromptRecord(basePrompt, 'pkg');
-      expect(record.metadata.name).toBe('pkg:greeter');
+      expect(record.metadata.name).toBe('pkg.greeter');
     });
 
     it('uses default description when not provided', () => {

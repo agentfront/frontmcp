@@ -15,7 +15,7 @@ describe('remote record builders', () => {
     );
 
     expect(record.metadata).toEqual(
-      expect.objectContaining({ name: 'status:get_status', title: 'Get status', rawOutputSchema: outputSchema }),
+      expect.objectContaining({ name: 'status.get_status', title: 'Get status', rawOutputSchema: outputSchema }),
     );
   });
 
