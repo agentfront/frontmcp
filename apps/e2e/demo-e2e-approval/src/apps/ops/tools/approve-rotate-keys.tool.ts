@@ -2,7 +2,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { Tool, ToolContext } from '@frontmcp/sdk';
 
 /** The gate keys approvals by the tool's full name, which includes its app id. */
-const ROTATE_KEYS_TOOL_ID = 'ops:rotate-keys';
+const ROTATE_KEYS_TOOL_ID = 'ops.rotate-keys';
 
 const inputSchema = {};
 

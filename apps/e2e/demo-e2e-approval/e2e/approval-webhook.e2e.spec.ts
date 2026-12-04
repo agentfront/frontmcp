@@ -45,7 +45,7 @@ test.describe('Approval webhook mode', () => {
       sign(request.headers['webhook-id'], request.headers['webhook-timestamp'], request.body),
     );
     const payload = JSON.parse(request.body) as { toolId: string; codeVerifier: string; callbackPath: string };
-    expect(payload).toMatchObject({ toolId: 'ops:deploy-service', callbackPath: '/approval/callback' });
+    expect(payload).toMatchObject({ toolId: 'ops.deploy-service', callbackPath: '/approval/callback' });
 
     const forged = JSON.stringify({ codeVerifier: payload.codeVerifier, approved: true });
     const unsigned = await fetch(`${baseUrl}/approval/callback`, {

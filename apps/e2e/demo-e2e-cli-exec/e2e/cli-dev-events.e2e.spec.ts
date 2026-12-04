@@ -98,18 +98,18 @@ async function readEvents(file: string): Promise<DevEvent[]> {
 
 function expectCallsAndStall(events: DevEvent[]): void {
   expect(events).toContainEqual(
-    expect.objectContaining({ type: 'call', method: 'tools/call', entry: 'hello:hello', outcome: 'ok' }),
+    expect.objectContaining({ type: 'call', method: 'tools/call', entry: 'hello.hello', outcome: 'ok' }),
   );
   expect(events).toContainEqual(
     expect.objectContaining({
       type: 'call',
-      entry: 'hello:fail',
+      entry: 'hello.fail',
       outcome: 'error',
       error: expect.objectContaining({ code: expect.any(String) }),
     }),
   );
   const stall = events.find((event) => event.type === 'stall');
-  expect(stall?.calls?.map((call) => call.entry)).toContain('hello:busy-wait');
+  expect(stall?.calls?.map((call) => call.entry)).toContain('hello.busy-wait');
   expect(JSON.stringify(events)).not.toContain('Hello, events');
 }
 
@@ -196,7 +196,7 @@ describe('frontmcp dev — dev events', () => {
           30_000,
           'a call event in the dev events file',
         );
-        expect((await readEvents(eventsFile)).filter((event) => event.entry === 'hello:hello')).toHaveLength(1);
+        expect((await readEvents(eventsFile)).filter((event) => event.entry === 'hello.hello')).toHaveLength(1);
       } catch (err) {
         throw new Error(`${(err as Error).message}\noutput:\n${output()}`, { cause: err });
       }
