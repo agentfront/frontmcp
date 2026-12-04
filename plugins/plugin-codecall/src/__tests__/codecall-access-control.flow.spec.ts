@@ -201,6 +201,20 @@ describe('CodeCall tool access through the real tools:call-tool flow (GHSA-6w3j-
       expect(executedTools).toEqual([]);
     });
 
+    it('answers a script calling codecall:execute with SELF_REFERENCE and its public message (#1704)', async () => {
+      const outcome = await runScript(server(), `return await callTool('codecall:execute', { script: 'return 1' });`);
+
+      expect(outcome).toMatchObject({
+        status: 'tool_error',
+        error: {
+          toolName: 'codecall:execute',
+          code: 'SELF_REFERENCE',
+          message: expect.stringContaining('Attempted to call CodeCall tool "codecall:execute"'),
+        },
+      });
+      expect(executedTools).toEqual([]);
+    });
+
     it('describes no denied tool through getTool', async () => {
       const outcome = await runScript(
         server(),

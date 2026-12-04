@@ -1,5 +1,7 @@
 // file: libs/plugins/src/codecall/errors/tool-call.errors.ts
 
+import { PublicMcpError, ToolNotFoundError as SdkToolNotFoundError } from '@frontmcp/sdk';
+
 import { toClientErrorMessage } from '../utils/client-error-message';
 
 /**
@@ -140,47 +142,69 @@ function sanitizeValidationMessage(message: string): string {
  * FATAL: Self-reference attack detected.
  * This error is thrown internally and causes immediate execution termination.
  * The script NEVER sees this error - it only sees the sanitized version.
+ *
+ * A FrontMCP error (`SELF_REFERENCE`, 403, public): wherever it reaches a client it keeps its code and message,
+ * instead of a masked `TOOL_EXECUTION_ERROR`.
  */
-export class SelfReferenceError extends Error {
-  readonly code = TOOL_CALL_ERROR_CODES.SELF_REFERENCE;
+export class SelfReferenceError extends PublicMcpError {
+  override readonly code = TOOL_CALL_ERROR_CODES.SELF_REFERENCE;
   readonly toolName: string;
 
   constructor(toolName: string) {
-    super(`Self-reference attack: Attempted to call CodeCall tool "${toolName}" from within AgentScript`);
+    super(
+      `Self-reference attack: Attempted to call CodeCall tool "${toolName}" from within AgentScript`,
+      TOOL_CALL_ERROR_CODES.SELF_REFERENCE,
+      403,
+    );
     this.name = 'SelfReferenceError';
     this.toolName = toolName;
     Object.freeze(this);
+  }
+
+  override publicData(): { tool: string } {
+    return { tool: this.toolName };
   }
 }
 
 /**
  * Internal error for tool access denial.
  * Only the sanitized version is exposed to scripts.
+ *
+ * A FrontMCP error (`ACCESS_DENIED`, 403, public): a client reads `Access denied for tool "<name>"`; the `reason`
+ * names the policy that refused it, so it stays in `message`, which only the server's log reads.
  */
-export class ToolAccessDeniedError extends Error {
-  readonly code = TOOL_CALL_ERROR_CODES.ACCESS_DENIED;
+export class ToolAccessDeniedError extends PublicMcpError {
+  override readonly code = TOOL_CALL_ERROR_CODES.ACCESS_DENIED;
   readonly toolName: string;
   readonly reason: string;
 
   constructor(toolName: string, reason: string) {
-    super(`Access denied for tool "${toolName}": ${reason}`);
+    super(`Access denied for tool "${toolName}": ${reason}`, TOOL_CALL_ERROR_CODES.ACCESS_DENIED, 403);
     this.name = 'ToolAccessDeniedError';
     this.toolName = toolName;
     this.reason = reason;
     Object.freeze(this);
   }
+
+  /** The refusal without its reason, which names the server's policy. */
+  override getPublicMessage(): string {
+    return `Access denied for tool "${this.toolName}"`;
+  }
+
+  override publicData(): { tool: string } {
+    return { tool: this.toolName };
+  }
 }
 
 /**
- * Internal error for tool not found.
- * Only the sanitized version is exposed to scripts.
+ * A client's direct `tools/call` of a tool CodeCall hides from it: refused as the SDK refuses an unknown tool
+ * (it is the SDK's `ToolNotFoundError`, `TOOL_NOT_FOUND`), so the answer does not reveal that the tool exists.
  */
-export class ToolNotFoundError extends Error {
-  readonly code = TOOL_CALL_ERROR_CODES.NOT_FOUND;
+export class ToolNotFoundError extends SdkToolNotFoundError {
   readonly toolName: string;
 
   constructor(toolName: string) {
-    super(`Tool "${toolName}" not found`);
+    super(toolName);
     this.name = 'ToolNotFoundError';
     this.toolName = toolName;
     Object.freeze(this);

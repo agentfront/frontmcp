@@ -444,9 +444,8 @@ describe('Approval module', () => {
           message: 'Approval required',
         });
         const jsonRpc = error.toJsonRpcError();
-        expect(jsonRpc.code).toBe(-32600);
-        expect(jsonRpc.data.type).toBe('approval_required');
-        expect(jsonRpc.data.toolId).toBe('file_write');
+        expect(jsonRpc.code).toBe(-32003);
+        expect(jsonRpc.data.approval).toEqual({ tool: 'file_write', state: 'pending' });
       });
     });
 
@@ -462,7 +461,7 @@ describe('Approval module', () => {
       it('should convert to JSON-RPC error', () => {
         const error = new ApprovalOperationError('revoke', 'Not found');
         const jsonRpc = error.toJsonRpcError();
-        expect(jsonRpc.code).toBe(-32603);
+        expect(jsonRpc.code).toBe(-32602);
         expect(jsonRpc.data.operation).toBe('revoke');
       });
     });
@@ -504,8 +503,7 @@ describe('Approval module', () => {
       it('should convert to JSON-RPC error', () => {
         const error = new ChallengeValidationError('not_found');
         const jsonRpc = error.toJsonRpcError();
-        expect(jsonRpc.code).toBe(-32600);
-        expect(jsonRpc.data.type).toBe('challenge_validation_error');
+        expect(jsonRpc.code).toBe(-32602);
         expect(jsonRpc.data.reason).toBe('not_found');
       });
     });

@@ -3,11 +3,14 @@
  *
  * They are public MCP errors: a refusal is an answer for the caller, so its message reaches the
  * client as written, in every environment, instead of being wrapped as an internal server error.
+ * Each lists the fields a client may read in `publicData()`, which go to `_meta` of a `tools/call`
+ * error result and to `data` of a JSON-RPC error; the JSON-RPC code follows the HTTP status
+ * (403 `-32003`, 400 `-32602`).
  *
  * @module @frontmcp/plugin-approval
  */
 
-import { InternalMcpError, PublicMcpError } from '@frontmcp/sdk';
+import { InternalMcpError, jsonRpcCodeForStatus, PublicMcpError } from '@frontmcp/sdk';
 
 import type { ApprovalScope } from './types';
 
@@ -57,20 +60,37 @@ export class ApprovalRequiredError extends ApprovalError {
   }
 
   /**
-   * Convert to a JSON-RPC compatible error structure.
+   * What a client reads as `_meta.approval` (a JSON-RPC error's `data.approval`): the tool, the state of its
+   * approval, and the grant a UI may offer the user (scopes and the longest TTL). An explicit allow-list of
+   * `details`: the tool's `category` and `riskLevel` stay on the server.
    */
-  toJsonRpcError() {
-    return {
-      code: -32600, // Invalid Request
-      message: this.details.message,
-      data: {
-        type: 'approval_required',
-        toolId: this.details.toolId,
-        state: this.details.state,
-        options: this.details.approvalOptions,
-      },
+  override publicData(): { approval: ApprovalRequiredData } {
+    const { toolId, state, approvalOptions } = this.details;
+    const options = approvalOptions && {
+      ...(approvalOptions.allowedScopes !== undefined && { allowedScopes: approvalOptions.allowedScopes }),
+      ...(approvalOptions.defaultScope !== undefined && { defaultScope: approvalOptions.defaultScope }),
+      ...(approvalOptions.maxTtlMs !== undefined && { maxTtlMs: approvalOptions.maxTtlMs }),
     };
+    return { approval: { tool: toolId, state, ...(options && { options }) } };
   }
+
+  /** The JSON-RPC error, outside `tools/call`: `-32003` (forbidden), with the approval in `data`. */
+  toJsonRpcError() {
+    return { code: jsonRpcCodeForStatus(this.statusCode), message: this.details.message, data: this.publicData() };
+  }
+}
+
+/** `_meta.approval` of an `ApprovalRequiredError` answer. */
+export interface ApprovalRequiredData {
+  /** The full name of the tool that needs approval. */
+  tool: string;
+  state: 'pending' | 'denied' | 'expired';
+  /** What the user may grant, for a UI; absent for a denial. */
+  options?: {
+    allowedScopes?: ApprovalScope[];
+    defaultScope?: ApprovalScope;
+    maxTtlMs?: number;
+  };
 }
 
 /**
@@ -85,18 +105,13 @@ export class ApprovalOperationError extends ApprovalError {
     this.name = 'ApprovalOperationError';
   }
 
-  /**
-   * Convert to a JSON-RPC compatible error structure.
-   */
+  override publicData(): { operation: 'grant' | 'revoke' | 'query' } {
+    return { operation: this.operation };
+  }
+
+  /** The JSON-RPC error: `-32602`, a grant, revoke or query the caller got wrong. */
   toJsonRpcError() {
-    return {
-      code: -32603, // Internal Error
-      message: 'Approval operation failed',
-      data: {
-        type: 'approval_operation_error',
-        operation: this.operation,
-      },
-    };
+    return { code: jsonRpcCodeForStatus(this.statusCode), message: this.message, data: this.publicData() };
   }
 }
 
@@ -117,19 +132,13 @@ export class ApprovalScopeNotAllowedError extends ApprovalError {
     this.name = 'ApprovalScopeNotAllowedError';
   }
 
-  /**
-   * Convert to a JSON-RPC compatible error structure.
-   */
+  override publicData(): { requestedScope: ApprovalScope; allowedScopes: ApprovalScope[] } {
+    return { requestedScope: this.requestedScope, allowedScopes: this.allowedScopes };
+  }
+
+  /** The JSON-RPC error: `-32602` (invalid params). */
   toJsonRpcError() {
-    return {
-      code: -32602, // Invalid Params
-      message: this.message,
-      data: {
-        type: 'approval_scope_not_allowed',
-        requestedScope: this.requestedScope,
-        allowedScopes: this.allowedScopes,
-      },
-    };
+    return { code: jsonRpcCodeForStatus(this.statusCode), message: this.message, data: this.publicData() };
   }
 }
 
@@ -145,19 +154,13 @@ export class ApprovalExpiredError extends ApprovalError {
     this.name = 'ApprovalExpiredError';
   }
 
-  /**
-   * Convert to a JSON-RPC compatible error structure.
-   */
+  override publicData(): { tool: string; expiredAt: number } {
+    return { tool: this.toolId, expiredAt: this.expiredAt };
+  }
+
+  /** The JSON-RPC error: `-32003` (forbidden). */
   toJsonRpcError() {
-    return {
-      code: -32600, // Invalid Request
-      message: this.message,
-      data: {
-        type: 'approval_expired',
-        toolId: this.toolId,
-        expiredAt: this.expiredAt,
-      },
-    };
+    return { code: jsonRpcCodeForStatus(this.statusCode), message: this.message, data: this.publicData() };
   }
 }
 
@@ -173,17 +176,12 @@ export class ChallengeValidationError extends ApprovalError {
     this.name = 'ChallengeValidationError';
   }
 
-  /**
-   * Convert to a JSON-RPC compatible error structure.
-   */
+  override publicData(): { reason: 'invalid' | 'expired' | 'not_found' | 'already_used' } {
+    return { reason: this.reason };
+  }
+
+  /** The JSON-RPC error: `-32602` (invalid params). */
   toJsonRpcError() {
-    return {
-      code: -32600, // Invalid Request
-      message: this.message,
-      data: {
-        type: 'challenge_validation_error',
-        reason: this.reason,
-      },
-    };
+    return { code: jsonRpcCodeForStatus(this.statusCode), message: this.message, data: this.publicData() };
   }
 }

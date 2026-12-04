@@ -17,6 +17,9 @@ import EnclaveService from '../services/enclave.service';
 import ExecuteTool from '../tools/execute.tool';
 
 jest.mock('@frontmcp/sdk', () => ({
+  // CodeCall's error classes extend these (#1704)
+  PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
+  ToolNotFoundError: jest.requireActual('@frontmcp/sdk').ToolNotFoundError,
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
   getCallSurface: () => undefined,
   // Every tool is on: these specs set no `enabled`.

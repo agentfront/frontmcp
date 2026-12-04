@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 
-import { PublicMcpError, toMcpError } from '@frontmcp/sdk';
+import { PublicMcpError, toMcpAnswer, toMcpError } from '@frontmcp/sdk';
 
 import {
   ApprovalError,
@@ -44,12 +44,74 @@ describe('approval errors', () => {
       expect(texts).toEqual(['Deploying needs approval.', 'Deploying needs approval.']);
     });
 
-    it('keeps the JSON-RPC shape of a refusal', () => {
+    it('answers -32003 outside tools/call, with the approval in data (#1704)', () => {
       expect(refusal().toJsonRpcError()).toEqual({
-        code: -32600,
+        code: -32003,
         message: 'Deploying needs approval.',
-        data: { type: 'approval_required', toolId: 'ops:deploy', state: 'pending', options: undefined },
+        data: { approval: { tool: 'ops:deploy', state: 'pending' } },
       });
+    });
+
+    it('carries the state and options in _meta.approval of its error result (#1704)', () => {
+      const error = new ApprovalRequiredError({
+        toolId: 'ops:deploy',
+        state: 'expired',
+        message: 'Deploying needs approval.',
+        approvalOptions: {
+          allowedScopes: [ApprovalScope.SESSION, ApprovalScope.TIME_LIMITED],
+          defaultScope: ApprovalScope.SESSION,
+          maxTtlMs: 60_000,
+          riskLevel: 'high',
+          ...({ internalNote: 'not for clients' } as object),
+        },
+      });
+
+      const answer = toMcpAnswer(error, { method: 'tools/call', isDevelopment: false });
+
+      expect(answer).toMatchObject({
+        outcome: 'result',
+        result: {
+          isError: true,
+          content: [{ type: 'text', text: 'Deploying needs approval.' }],
+          _meta: {
+            code: 'APPROVAL_REQUIRED',
+            approval: {
+              tool: 'ops:deploy',
+              state: 'expired',
+              options: {
+                allowedScopes: [ApprovalScope.SESSION, ApprovalScope.TIME_LIMITED],
+                defaultScope: ApprovalScope.SESSION,
+                maxTtlMs: 60_000,
+              },
+            },
+          },
+        },
+      });
+      const sent = JSON.stringify(answer.outcome === 'result' && answer.result);
+      expect(sent).not.toContain('internalNote');
+      // The tool's category and riskLevel stay on the server
+      expect(sent).not.toContain('riskLevel');
+    });
+
+    it('answers outside tools/call with the class code from the status', () => {
+      const codes = [
+        new ApprovalRequiredError({ toolId: 't', state: 'denied', message: 'no' }),
+        new ApprovalExpiredError('t', 0),
+        new ApprovalOperationError('grant', 'ttlMs must be positive'),
+        new ApprovalScopeNotAllowedError(ApprovalScope.USER, [ApprovalScope.SESSION]),
+        new ChallengeValidationError(),
+      ].map((error) => {
+        const answer = toMcpAnswer(error, { method: 'resources/read', isDevelopment: false });
+        return answer.outcome === 'protocol' ? [answer.jsonRpc.code, answer.jsonRpc.data?.['code']] : answer.outcome;
+      });
+
+      expect(codes).toEqual([
+        [-32003, 'APPROVAL_REQUIRED'],
+        [-32003, 'APPROVAL_EXPIRED'],
+        [-32602, 'APPROVAL_OPERATION_FAILED'],
+        [-32602, 'APPROVAL_SCOPE_NOT_ALLOWED'],
+        [-32602, 'CHALLENGE_VALIDATION_FAILED'],
+      ]);
     });
 
     it('gives the other approval errors codes of their own', () => {
@@ -92,7 +154,6 @@ describe('approval errors', () => {
       const rpc = error.toJsonRpcError();
 
       expect(rpc.code).toBe(-32602);
-      expect(rpc.data.type).toBe('approval_scope_not_allowed');
       expect(rpc.data.requestedScope).toBe(ApprovalScope.CONTEXT_SPECIFIC);
       expect(rpc.data.allowedScopes).toEqual([ApprovalScope.SESSION]);
     });
@@ -133,8 +194,7 @@ describe('approval errors', () => {
       const error = new ChallengeValidationError('expired', 'Challenge expired');
       const rpc = error.toJsonRpcError();
 
-      expect(rpc.code).toBe(-32600);
-      expect(rpc.data.type).toBe('challenge_validation_error');
+      expect(rpc.code).toBe(-32602);
       expect(rpc.data.reason).toBe('expired');
     });
   });
@@ -156,9 +216,8 @@ describe('approval errors', () => {
       const error = new ApprovalExpiredError('tool-x', expiredAt);
       const rpc = error.toJsonRpcError();
 
-      expect(rpc.code).toBe(-32600);
-      expect(rpc.data.type).toBe('approval_expired');
-      expect(rpc.data.toolId).toBe('tool-x');
+      expect(rpc.code).toBe(-32003);
+      expect(rpc.data.tool).toBe('tool-x');
       expect(rpc.data.expiredAt).toBe(expiredAt);
     });
   });

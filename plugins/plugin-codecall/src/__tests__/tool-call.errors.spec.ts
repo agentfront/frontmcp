@@ -230,7 +230,8 @@ describe('ToolNotFoundError', () => {
   it('should create error with correct properties', () => {
     const error = new ToolNotFoundError('nonexistent:tool');
     expect(error.name).toBe('ToolNotFoundError');
-    expect(error.code).toBe('NOT_FOUND');
+    // The SDK's unknown-tool code: a hidden tool is refused exactly as an unknown one (#1704)
+    expect(error.code).toBe('TOOL_NOT_FOUND');
     expect(error.toolName).toBe('nonexistent:tool');
     expect(error.message).toBe('Tool "nonexistent:tool" not found');
   });
