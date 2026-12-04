@@ -837,7 +837,6 @@ export interface WidgetConfig<Input = Record<string, unknown>, Output = unknown>
    *
    * - `'inline'`: HTML embedded directly in tool response `_meta['ui/html']`
    * - `'static'`: Pre-compiled at startup, via `ui://` resource URI (MCP resources/read)
-   * - `'hybrid'`: Shell pre-compiled at startup, component in response
    * - `'direct-url'`: HTTP endpoint on MCP server
    * - `'custom-url'`: Custom URL (CDN or external hosting)
    *

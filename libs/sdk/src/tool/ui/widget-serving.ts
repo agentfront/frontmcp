@@ -1,4 +1,5 @@
 import type { WidgetServingMode } from '../../common';
+import { LEGACY_HYBRID_SERVING_MODE } from '../../common/metadata/ui-serving-mode';
 import { BUILT_ONCE_SERVING_MODES } from './serving-mode-default';
 
 /** Where a URL-served widget's page comes from: a route of the server, or a URL such as a CDN's. */
@@ -140,10 +141,11 @@ function describeBundlingModeProblems(toolName: string, ui: Record<string, unkno
     return [`Tool "${toolName}": \`ui.bundlingMode\` is ${JSON.stringify(bundlingMode)}; use 'static' or 'dynamic'.`];
   }
   const servingMode = ui['servingMode'];
-  const contradicts =
-    bundlingMode === 'dynamic'
-      ? (BUILT_ONCE_SERVING_MODES as readonly unknown[]).includes(servingMode)
-      : servingMode === 'inline';
+  // A removed 'hybrid' (BC2-043) is 'static', which builds the page once too
+  const builtOnce = (BUILT_ONCE_SERVING_MODES as readonly unknown[]).includes(
+    servingMode === LEGACY_HYBRID_SERVING_MODE ? 'static' : servingMode,
+  );
+  const contradicts = bundlingMode === 'dynamic' ? builtOnce : servingMode === 'inline';
   if (!contradicts) return [];
   const what =
     bundlingMode === 'dynamic'
@@ -151,7 +153,7 @@ function describeBundlingModeProblems(toolName: string, ui: Record<string, unkno
       : "`ui.bundlingMode: 'static'` builds the page once, at startup, but `ui.servingMode: 'inline'` renders it for each call";
   return [
     `Tool "${toolName}": ${what}. Remove one, or make them agree: 'dynamic' goes with 'inline', ` +
-      "and 'static' with 'static', 'hybrid', 'direct-url' or 'custom-url'.",
+      "and 'static' with 'static', 'direct-url' or 'custom-url'.",
   ];
 }
 

@@ -1585,9 +1585,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
     try {
       const scope = this.scope;
-      const { buildToolResponseContent, isUIRenderFailure, MCP_APPS_MIME_TYPE, resolveServingMode } = await import(
-        '../ui/ui-render.js'
-      );
+      const { buildToolResponseContent, isUIRenderFailure, resolveServingMode } = await import('../ui/ui-render.js');
 
       const requestId: string = randomUUID();
 
@@ -1633,29 +1631,6 @@ export default class CallToolFlow extends FlowBase<typeof name> {
           tool: tool.metadata.name,
           platform: platformType,
           servingMode,
-        });
-      } else if (servingMode === 'hybrid') {
-        // For hybrid mode: build the component payload
-        const componentPayload = scope.toolUI.buildHybridComponentPayload({
-          toolName: tool.metadata.name,
-          template: tool.metadata.ui?.template,
-          uiConfig: tool.metadata.ui,
-        });
-
-        if (componentPayload) {
-          uiMeta = {
-            'ui/component': componentPayload,
-            'ui/type': componentPayload['type'],
-            'ui/mimeType': MCP_APPS_MIME_TYPE,
-          };
-        }
-
-        this.logger.verbose('applyUI: UI using hybrid mode (structured data + component)', {
-          tool: tool.metadata.name,
-          platform: platformType,
-          hasComponent: !!componentPayload,
-          componentType: componentPayload?.['type'],
-          componentHash: componentPayload?.['hash'],
         });
       } else {
         // For inline mode (default): render HTML with data embedded
