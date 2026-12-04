@@ -96,9 +96,19 @@ export function mcpRefusal(error: unknown, options: McpRefusalOptions = {}): Mcp
     kind: 'json',
     status,
     contentType: 'application/json; charset=utf-8',
-    body: { jsonrpc: '2.0', id: options.id ?? null, error: refusal.jsonRpc },
+    body: { jsonrpc: '2.0', id: options.id ?? null, error: withoutStack(refusal.jsonRpc) },
     ...(Object.keys(headers).length > 0 ? { headers } : {}),
   };
+}
+
+/**
+ * A refusal at the HTTP level answers a request before any method runs, often from a caller not yet known: it never
+ * carries a stack, which names the server's installation paths, in development either.
+ */
+function withoutStack(error: JsonRpcErrorBody): JsonRpcErrorBody {
+  if (!error.data || !('stack' in error.data)) return error;
+  const { stack: _stack, ...data } = error.data;
+  return { ...error, data };
 }
 
 /** The HTTP status of an answered error: its `statusCode`, else 500. */

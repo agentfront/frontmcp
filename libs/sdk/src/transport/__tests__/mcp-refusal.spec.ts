@@ -86,6 +86,15 @@ describe('mcpRefusal', () => {
     });
   });
 
+  it('never sends a stack, which names installation paths, in development either', () => {
+    const answer = mcpRefusal(new SessionNotFoundError(), { isDevelopment: true });
+    const body = answer.body as { error: { data?: Record<string, unknown> } };
+
+    expect(body.error.data).toMatchObject({ code: 'SESSION_NOT_FOUND' });
+    expect(body.error.data).not.toHaveProperty('stack');
+    expect(JSON.stringify(answer.body)).not.toContain(__dirname);
+  });
+
   it('answers id null when none is given', () => {
     expect(mcpRefusal(new SessionNotFoundError()).body.id).toBeNull();
   });
