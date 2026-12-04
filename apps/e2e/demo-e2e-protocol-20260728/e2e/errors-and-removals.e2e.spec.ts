@@ -52,6 +52,13 @@ test.describe('protocol 2026-07-28 — removals and error codes', () => {
     expect(error).toBeDefined();
     expect(error.code).toBe(INVALID_PARAMS);
     expect(error.code).not.toBe(-32002);
+    // The same data a 2025-era session gets (#1704): the class's code, the error id and the uri
+    expect(error.data).toMatchObject({
+      code: 'RESOURCE_NOT_FOUND',
+      errorId: expect.any(String),
+      timestamp: expect.any(String),
+      uri: 'proto://does-not-exist',
+    });
   });
 
   test('HTTP GET on the MCP endpoint returns 405', async ({ server }) => {

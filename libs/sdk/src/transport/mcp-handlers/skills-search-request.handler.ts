@@ -1,4 +1,4 @@
-import { toSdkMcpError } from './mcp-error.utils';
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
 import {
@@ -26,7 +26,7 @@ export default function skillsSearchRequestHandler({
       try {
         return await scope.runFlowForOutput('skills:search', { request, ctx: withMcpSurface(scope, ctx) });
       } catch (error) {
-        throw toSdkMcpError(error);
+        throw protocolErrorOf(error, answerContextOf(request.method, ctx, { logger }));
       }
     },
   };

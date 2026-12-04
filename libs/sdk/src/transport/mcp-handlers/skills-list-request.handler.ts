@@ -8,7 +8,7 @@ import { createSkillEntryResolver, type SkillEntryResolver } from '../../skill/s
 import { filterDiscoverableSkillResults } from '../../skill/skill-filter.helper';
 import { type SkillListOptions } from '../../skill/skill-storage.interface';
 import { type SkillRegistryInterface } from '../../skill/skill.registry';
-import { toSdkMcpError } from './mcp-error.utils';
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
 import { decodeOffsetCursor, encodeOffsetCursor } from './skills-cursor';
@@ -120,7 +120,7 @@ export default function skillsListRequestHandler({
       try {
         await assertSkillCatalogLoaded(scope);
       } catch (error) {
-        throw toSdkMcpError(error);
+        throw protocolErrorOf(error, answerContextOf(request.method, ctx, { logger }));
       }
 
       // Remove the skills the caller can't discover (entry-level authorities, surface, then the
@@ -143,7 +143,7 @@ export default function skillsListRequestHandler({
         // A fractional offset starts where slice() does, so the next cursor is a whole position
         start = cursor !== undefined ? decodeOffsetCursor(cursor) : Math.floor(offset ?? 0);
       } catch (error) {
-        throw toSdkMcpError(error);
+        throw protocolErrorOf(error, answerContextOf(request.method, ctx, { logger }));
       }
       const page = visible.slice(start, start + (limit ?? DEFAULT_PAGE_SIZE));
       const end = start + page.length;

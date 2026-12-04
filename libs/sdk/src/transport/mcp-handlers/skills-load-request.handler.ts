@@ -1,4 +1,4 @@
-import { toSdkMcpError } from './mcp-error.utils';
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
 import {
@@ -27,7 +27,7 @@ export default function skillsLoadRequestHandler({
         // A denied skill keeps its MCP code (AuthorityDeniedError: -32003), as a denied tools/call does
         return await scope.runFlowForOutput('skills:load', { request, ctx: withMcpSurface(scope, ctx) });
       } catch (error) {
-        throw toSdkMcpError(error);
+        throw protocolErrorOf(error, answerContextOf(request.method, ctx, { logger }));
       }
     },
   };

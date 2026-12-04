@@ -52,10 +52,24 @@ test.describe('One error contract E2E', () => {
     const archived = await mcp.resources.read('errors://archived-report');
 
     expect(broken).toBeError(-32603);
-    expect(broken.error?.data).toMatchObject({ code: 'RESOURCE_READ_ERROR' });
+    expect(broken).toBeError('RESOURCE_READ_ERROR');
     expect(archived).toBeError(-32603);
-    expect(archived.error?.data).toMatchObject({ code: 'RESOURCE_ERROR' });
+    expect(archived).toBeError('RESOURCE_ERROR');
     expect(archived.error?.message).toContain('This report is archived; read errors://codes instead.');
     expect(archived.error?.data).toMatchObject({ errorId: expect.any(String), timestamp: expect.any(String) });
+  });
+
+  test('answers a malformed request to any method -32602 naming the problem, not -32603', async ({ mcp }) => {
+    const response = await mcp.raw.request({
+      jsonrpc: '2.0',
+      id: 'complete-1',
+      method: 'completion/complete',
+      params: { ref: { type: 'ref/prompt', name: 'confirm-action' }, argument: { name: 'path' } },
+    });
+
+    // 1.x sent -32603 with the raw validation issues as its message
+    const error = (response as { error?: { code: number; message: string } }).error;
+    expect(error?.code).toBe(-32602);
+    expect(error?.message).toContain('Invalid params: params.argument.value:');
   });
 });

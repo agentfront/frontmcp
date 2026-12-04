@@ -6,6 +6,7 @@ import {
   type ListResourceTemplatesResult,
 } from '@frontmcp/protocol';
 
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
 
@@ -27,10 +28,8 @@ export default function listResourceTemplatesRequestHandler({
         logger.verbose('resources/listTemplates completed', { durationMs: Date.now() - start });
         return result;
       } catch (e) {
-        logger.error('resources/listTemplates failed', {
-          error: e instanceof Error ? { name: e.name, message: e.message, stack: e.stack } : e,
-        });
-        throw e;
+        // Masked in production and answered with data.code, as on every other path
+        throw protocolErrorOf(e, answerContextOf(request.method, ctx, { logger }));
       }
     },
   };
