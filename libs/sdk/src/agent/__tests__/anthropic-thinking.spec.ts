@@ -184,6 +184,29 @@ describe('AnthropicAdapter and thinking', () => {
       expect(warn).not.toHaveBeenCalled();
     });
 
+    it('leaves temperature out of the outer retry of a resent request that failed for another reason', async () => {
+      const create = jest
+        .fn()
+        .mockRejectedValueOnce(refusingTemperature())
+        .mockRejectedValueOnce(Object.assign(new Error('500 overloaded'), { status: 500 }))
+        .mockResolvedValue({ content: [{ type: 'text', text: 'Hi' }], stop_reason: 'end_turn', usage: undefined });
+      const adapter = new AnthropicAdapter({
+        model: MODEL,
+        client: { messages: { create } } as never,
+        temperature: 0.2,
+        keepThinking: true,
+        maxRetries: 2,
+      });
+      jest.spyOn(adapter as unknown as { sleep(ms: number): Promise<void> }, 'sleep').mockResolvedValue(undefined);
+
+      await expect(adapter.completion(prompt)).resolves.toMatchObject({ content: 'Hi' });
+
+      expect(create).toHaveBeenCalledTimes(3);
+      expect(create.mock.calls[0][0].temperature).toBe(0.2);
+      expect(create.mock.calls[1][0]).not.toHaveProperty('temperature');
+      expect(create.mock.calls[2][0]).not.toHaveProperty('temperature');
+    });
+
     it('still fails on another 400', async () => {
       const create = jest
         .fn()

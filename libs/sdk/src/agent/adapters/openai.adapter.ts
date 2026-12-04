@@ -962,7 +962,9 @@ export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
     if (message.includes('context_length_exceeded') || message.includes('maximum context length')) {
       return new LlmAdapterError(message, 'openai', 'context_length_exceeded', 400, error);
     }
-    if (statusCode === 404 || message.includes('model_not_found')) {
+    // A server error (5xx) keeps its status, so it is retried, whatever its message names
+    const serverError = typeof statusCode === 'number' && statusCode >= 500;
+    if (statusCode === 404 || (!serverError && message.includes('model_not_found'))) {
       return new LlmAdapterError(message, 'openai', 'model_not_found', 404, error);
     }
 

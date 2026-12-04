@@ -34,7 +34,7 @@
   },
   "dependencies": {
     "@frontmcp/skills": "1.15.1",
-    "@nx/devkit": "22.6.4",
+    "@nx/devkit": "22.7.12",
     "tslib": "^2.3.0"
   },
   "peerDependencies": {

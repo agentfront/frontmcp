@@ -259,6 +259,7 @@ describe('askPersistentQuestion', () => {
   it('tells a call that stopped before any answer came that the question has no answer yet', async () => {
     const error = await ask({ waitMs: 20 }).catch((e: unknown) => e);
 
+    expect(error).toBeInstanceOf(QuestionPendingError);
     expect((error as QuestionPendingError).message).toMatch(/^The question "deploy" has no answer yet\./);
   });
 
