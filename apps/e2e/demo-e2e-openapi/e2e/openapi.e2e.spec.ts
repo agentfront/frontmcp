@@ -32,6 +32,11 @@ describe('OpenAPI Adapter E2E', () => {
         },
         {
           method: 'GET',
+          path: '/products/missing',
+          response: { status: 404, body: { error: 'Product not found' } },
+        },
+        {
+          method: 'GET',
           path: '/products/:id',
           response: {
             body: { id: 'prod-1', name: 'Widget', price: 9.99, description: 'A useful widget' },
@@ -95,6 +100,24 @@ describe('OpenAPI Adapter E2E', () => {
       expect(toolNames).toContain('listProducts');
       expect(toolNames).toContain('getProduct');
       expect(toolNames).toContain('registerUser');
+    });
+  });
+
+  describe('Errors (#1704)', () => {
+    it('answers an upstream 404 with _meta.code OPENAPI_UPSTREAM_ERROR and the status, and no errorCode', async () => {
+      const result = await client.tools.call('getProduct', { id: 'missing' });
+
+      expect(result).toBeError('OPENAPI_UPSTREAM_ERROR');
+      expect(result.raw._meta).toMatchObject({ code: 'OPENAPI_UPSTREAM_ERROR', status: 404 });
+      expect(result.raw._meta).not.toHaveProperty('errorCode');
+      expect(JSON.parse(result.text() ?? '{}')).toMatchObject({ status: 404 });
+    });
+
+    it('answers an argument of the wrong shape with INVALID_INPUT, not TOOL_EXECUTION_ERROR', async () => {
+      const result = await client.tools.call('listProductReviews', { id: { nested: true } });
+
+      expect(result).toBeError('INVALID_INPUT');
+      expect(result).toHaveTextContent("path parameter 'id' cannot be an object");
     });
   });
 
