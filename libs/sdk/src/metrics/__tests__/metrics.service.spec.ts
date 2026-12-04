@@ -77,6 +77,22 @@ describe('MetricsService (issue #397)', () => {
       expect(service.authorize('Bearer inline')).toBe(200);
       expect(service.authorize('Bearer other')).toBe(403);
     });
+
+    it('reads the token case-insensitively after spaces or tabs, and answers 401 without one', () => {
+      const service = new MetricsService({ enabled: true, auth: { token: 'inline' } });
+      expect(service.authorize('bearer inline')).toBe(200);
+      expect(service.authorize('Bearer \t inline')).toBe(200);
+      expect(service.authorize('Bearer')).toBe(401);
+      expect(service.authorize('Bearerinline')).toBe(401);
+      expect(service.authorize('Bearer \t ')).toBe(401);
+    });
+
+    it('answers a header of 200,000 tabs and a newline in linear time', () => {
+      const service = new MetricsService({ enabled: true, auth: { token: 'inline' } });
+      const started = performance.now();
+      expect(service.authorize(`Bearer${'\t'.repeat(200_000)}\n`)).toBe(401);
+      expect(performance.now() - started).toBeLessThan(50);
+    });
   });
 
   describe('getMetrics() with injected snapshotSource', () => {
