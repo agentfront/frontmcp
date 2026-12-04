@@ -201,12 +201,9 @@ export class ToolAccessDeniedError extends PublicMcpError {
  * (it is the SDK's `ToolNotFoundError`, `TOOL_NOT_FOUND`), so the answer does not reveal that the tool exists.
  */
 export class ToolNotFoundError extends SdkToolNotFoundError {
-  readonly toolName: string;
-
   constructor(toolName: string) {
     super(toolName);
     this.name = 'ToolNotFoundError';
-    this.toolName = toolName;
     Object.freeze(this);
   }
 }
