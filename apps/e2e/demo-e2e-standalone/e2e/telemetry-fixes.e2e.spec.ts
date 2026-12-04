@@ -1,0 +1,232 @@
+/**
+ * E2E tests for tracing, logging and metrics as a client and an operator see them:
+ * - a `traceparent` in a request's `_meta` is the request's trace;
+ * - a failed `tools/list` ends its span with ERROR;
+ * - `/metrics` prints a counter's description as `# HELP`, also for a counter an ES-module project counts;
+ * - no warning for a `resources/templates/list` that finds no templates;
+ * - with logging off, the server prints nothing, the line saying where it listens included;
+ * - `health.enabled: false` and `health.keepLegacyRoute`;
+ * - `OTEL_EXPORTER_OTLP_ENDPOINT` and `observability.tracing.exportFromEnv`.
+ */
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+
+import { expect, test } from '@frontmcp/testing';
+
+const PROTOCOL = '2026-07-28';
+
+/** A 2026-07-28 tools/call, with `_meta` and the headers the caller passes. */
+function callTool(baseUrl: string, name: string, meta: Record<string, unknown>, headers: Record<string, string> = {}) {
+  return fetch(`${baseUrl}/`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': PROTOCOL,
+      'mcp-method': 'tools/call',
+      'mcp-name': name,
+      ...headers,
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name,
+        arguments: {},
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': PROTOCOL,
+          'io.modelcontextprotocol/clientInfo': { name: 'telemetry-e2e', version: '1.0.0' },
+          'io.modelcontextprotocol/clientCapabilities': {},
+          ...meta,
+        },
+      },
+    }),
+  });
+}
+
+/** The JSON a tool answered with, from its text content. */
+async function toolJson<T>(response: Response): Promise<T> {
+  const body = (await response.json()) as { result: { content: Array<{ text: string }> } };
+  return JSON.parse(body.result.content[0].text) as T;
+}
+
+// eslint-disable-next-line no-control-regex
+const ANSI = /\x1b\[[0-9;]*m/g;
+
+/** The server's output, line by line, without terminal colours. */
+const linesOf = (logs: string[]) => logs.join('\n').replace(ANSI, '').split('\n');
+
+test.describe('Tracing, trace context and /metrics', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-standalone/src/main-telemetry.ts',
+    project: 'demo-e2e-standalone',
+    publicMode: true,
+  });
+
+  test("uses a traceparent in _meta as the request's trace, and a traceparent header first", async ({ server }) => {
+    const metaTrace = '4bf92f3577b34da6a3ce929d0e0e4736';
+    const headerTrace = '0af7651916cd43dd8448eb211c80319c';
+    const traceparent = `00-${metaTrace}-00f067aa0ba902b7-01`;
+
+    const fromMeta = await toolJson<{ traceId: string }>(
+      await callTool(server.info.baseUrl, 'trace-id', { traceparent }),
+    );
+    const fromHeader = await toolJson<{ traceId: string }>(
+      await callTool(
+        server.info.baseUrl,
+        'trace-id',
+        { traceparent },
+        { traceparent: `00-${headerTrace}-b7ad6b7169203331-01` },
+      ),
+    );
+
+    expect(fromMeta.traceId).toBe(metaTrace);
+    expect(fromHeader.traceId).toBe(headerTrace);
+  });
+
+  test('ends the span of a tools/list that fails with ERROR', async ({ mcp }) => {
+    await mcp.tools.call('set-listing-outage', { broken: true });
+    try {
+      await expect(mcp.tools.list()).rejects.toThrow();
+    } finally {
+      await mcp.tools.call('set-listing-outage', { broken: false });
+    }
+
+    const result = await mcp.tools.call('list-span-statuses', {});
+    expect(result.json<{ statuses: string[] }>().statuses).toContain('error');
+  });
+
+  test("prints a counter's description as its # HELP line on /metrics", async ({ mcp, server }) => {
+    await mcp.tools.call('place-order', {});
+
+    const scrape = await (await fetch(`${server.info.baseUrl}/metrics`)).text();
+
+    expect(scrape).toContain(
+      '# HELP desk_orders_placed_total Orders placed at the help desk\n# TYPE desk_orders_placed_total counter\ndesk_orders_placed_total 1',
+    );
+  });
+
+  test('logs no warning for a resources/templates/list that finds no templates', async ({ mcp, server }) => {
+    await mcp.resources.listTemplates();
+
+    expect(server.getLogs().join('\n')).not.toContain('no resource templates found');
+  });
+});
+
+// Plain jest: this runs a script, not a server the harness starts
+describe('/metrics in an ES-module project', () => {
+  it('includes a counter the project counts on the ESM build', () => {
+    const run = spawnSync('node', [join(__dirname, '../src/esm-metrics.mjs')], {
+      cwd: join(__dirname, '..'),
+      encoding: 'utf8',
+      timeout: 60_000,
+      env: { ...process.env, NODE_OPTIONS: '' },
+    });
+
+    expect(run.stderr).toBe('');
+    expect(run.stdout).toContain('# HELP desk_esm_orders_total Orders counted in an ES-module project');
+    expect(run.stdout).toContain('desk_esm_orders_total 3');
+  });
+});
+
+test.describe('Logging off', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-standalone/src/main-logging-off.ts',
+    project: 'demo-e2e-standalone',
+    publicMode: true,
+  });
+
+  test('prints no "MCP HTTP ... on ..." line', async ({ mcp, server }) => {
+    await mcp.tools.list();
+
+    expect(server.getLogs().join('\n')).not.toContain('MCP HTTP');
+  });
+});
+
+test.describe('The startup line at the default level', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-standalone/src/main-observability.ts',
+    project: 'demo-e2e-standalone',
+    publicMode: true,
+  });
+
+  test('is logged as an INFO record', async ({ server }) => {
+    const line = linesOf(server.getLogs()).find((entry) => entry.includes('MCP HTTP ('));
+    expect(line).toMatch(/INFO .*MCP HTTP \(Express\) on 127\.0\.0\.1:\d+/);
+  });
+});
+
+/** The status of each health path. */
+async function healthStatuses(baseUrl: string): Promise<Record<string, number>> {
+  const statuses: Record<string, number> = {};
+  for (const path of ['/health', '/healthz', '/readyz']) statuses[path] = (await fetch(`${baseUrl}${path}`)).status;
+  return statuses;
+}
+
+const legacyRouteWarnings = (logs: string[]) => linesOf(logs).filter((line) => line.includes('health.keepLegacyRoute'));
+
+test.describe('health.enabled: false, by default', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-standalone/src/main-health-off.ts',
+    project: 'demo-e2e-standalone',
+    publicMode: true,
+  });
+
+  test('answers 404 on /health too, and warns once that 2.0 keeps it', async ({ server }) => {
+    expect(await healthStatuses(server.info.baseUrl)).toEqual({ '/health': 404, '/healthz': 404, '/readyz': 404 });
+    const warnings = legacyRouteWarnings(server.getLogs());
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('In 2.0 health.enabled: false keeps GET /health');
+  });
+});
+
+test.describe('health.enabled: false with keepLegacyRoute: true', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-standalone/src/main-health-off.ts',
+    project: 'demo-e2e-standalone',
+    publicMode: true,
+    env: { HEALTH_KEEP_LEGACY_ROUTE: 'true' },
+  });
+
+  test('keeps GET /health only, without the warning', async ({ server }) => {
+    expect(await healthStatuses(server.info.baseUrl)).toEqual({ '/health': 200, '/healthz': 404, '/readyz': 404 });
+    expect(await (await fetch(`${server.info.baseUrl}/health`)).json()).toEqual({ status: 'ok' });
+    expect(legacyRouteWarnings(server.getLogs())).toEqual([]);
+  });
+});
+
+const OTLP_ENV = { OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318', NODE_ENV: 'test' };
+
+test.describe('OTEL_EXPORTER_OTLP_ENDPOINT, by default', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-standalone/src/main-otlp-env.ts',
+    project: 'demo-e2e-standalone',
+    publicMode: true,
+    env: OTLP_ENV,
+  });
+
+  test('exports nothing and warns once that the variable is ignored', async ({ server }) => {
+    const warnings = linesOf(server.getLogs()).filter((line) => line.includes('OTEL_EXPORTER_OTLP_ENDPOINT is set'));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('tracing.exportFromEnv: true');
+    expect(warnings[0]).toContain('In 2.0 the variable alone turns the export on');
+  });
+});
+
+test.describe('OTEL_EXPORTER_OTLP_ENDPOINT with exportFromEnv: true', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-standalone/src/main-otlp-env.ts',
+    project: 'demo-e2e-standalone',
+    publicMode: true,
+    env: { ...OTLP_ENV, TRACING_EXPORT_FROM_ENV: 'true' },
+  });
+
+  // @opentelemetry/exporter-trace-otlp-http is not installed in this workspace, so the server says what to
+  // install instead of exporting; a span reaching a collector is covered by the package's unit tests.
+  test('sets up the OTLP export instead of warning that the variable is ignored', async ({ server }) => {
+    const output = server.getLogs().join('\n');
+    expect(output).not.toContain('OTEL_EXPORTER_OTLP_ENDPOINT is set');
+    expect(output).toContain('@opentelemetry/exporter-trace-otlp-http');
+  });
+});

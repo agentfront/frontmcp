@@ -9,7 +9,8 @@
  * import { createTestTracer, getFinishedSpans, assertSpanExists } from '@frontmcp/observability/testing';
  *
  * describe('my tool', () => {
- *   const { tracer, exporter, cleanup } = createTestTracer();
+ *   // Registered as the global TracerProvider, so FrontMCP's own spans (tool, flow, HTTP) land in `exporter`
+ *   const { exporter, cleanup } = createTestTracer();
  *
  *   afterEach(() => {
  *     exporter.reset();
@@ -28,7 +29,7 @@
  * ```
  */
 
-import { type Tracer } from '@opentelemetry/api';
+import { ProxyTracerProvider, trace, type Tracer } from '@opentelemetry/api';
 import type * as SdkTraceBase from '@opentelemetry/sdk-trace-base';
 import type { BasicTracerProvider, InMemorySpanExporter, ReadableSpan } from '@opentelemetry/sdk-trace-base';
 
@@ -45,15 +46,27 @@ export interface TestTracer {
   /** The test TracerProvider */
   provider: BasicTracerProvider;
 
-  /** Cleanup function — call in afterAll/afterEach to shutdown the provider */
+  /** Cleanup function — call in afterAll/afterEach to shutdown the provider (and unregister it, if it was registered) */
   cleanup: () => Promise<void>;
+}
+
+/** The provider the last `createTestTracer()` registered globally, until its `cleanup()`. */
+let registeredTestProvider: BasicTracerProvider | undefined;
+
+/** Whether a provider other than a test tracer's is registered: the global one has a delegate once registered. */
+function otherProviderRegistered(): boolean {
+  if (registeredTestProvider) return false;
+  const global = trace.getTracerProvider();
+  return !(global instanceof ProxyTracerProvider) || global.getDelegateTracer('frontmcp') !== undefined;
 }
 
 /**
  * Create a test tracer with an in-memory span exporter.
  *
- * Does NOT register globally — uses provider.getTracer() directly
- * to avoid polluting the global tracer provider across tests.
+ * The provider is registered as the global TracerProvider, so the spans FrontMCP records (`tool <name>`,
+ * the flow and HTTP spans) reach `exporter` as well as those of `tracer`. A later `createTestTracer()`
+ * takes over the registration, and `cleanup()` removes it. A provider the test registered itself is left
+ * in place: then only `tracer`'s spans reach `exporter`.
  *
  * @param name - Tracer name (default: 'test')
  */
@@ -66,11 +79,22 @@ export function createTestTracer(name = 'test'): TestTracer {
   });
   const tracer = provider.getTracer(name);
 
+  if (!otherProviderRegistered()) {
+    // The OTel API registers a global provider only once until `disable()`
+    if (registeredTestProvider) trace.disable();
+    trace.setGlobalTracerProvider(provider);
+    registeredTestProvider = provider;
+  }
+
   return {
     tracer,
     exporter,
     provider,
     cleanup: async () => {
+      if (registeredTestProvider === provider) {
+        trace.disable();
+        registeredTestProvider = undefined;
+      }
       exporter.reset();
       await provider.forceFlush();
       await provider.shutdown();

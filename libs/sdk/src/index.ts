@@ -1029,6 +1029,17 @@ export type {
   ExtAppsJsonRpcNotification,
 } from './ext-apps';
 
+// The `/metrics` endpoint (`metrics.enabled`): its service and routes, for a host that registers them itself
+export {
+  MetricsService,
+  registerMetricsRoutes,
+  MetricsObservabilityMissingError,
+  MetricsPathConflictError,
+  MetricsTokenNotConfiguredError,
+  type MetricsResponse,
+  type MetricsRouteServer,
+} from './metrics';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Auth Session Stores
 // ─────────────────────────────────────────────────────────────────────────────

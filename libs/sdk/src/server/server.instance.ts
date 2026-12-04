@@ -15,7 +15,13 @@ import { type HealthOptionsInterface } from '../common/types/options/health';
 import { type MetricsOptionsInterface } from '../common/types/options/metrics';
 import { resolveEntryPath } from '../common/utils/path.utils';
 import { HttpHostFeatureError } from '../errors/transport.errors';
-import { registerHealthRoutes, type HealthService } from '../health';
+import {
+  keepsLegacyHealthRoute,
+  LEGACY_HEALTH_ROUTE_OFF_WARNING,
+  registerHealthRoutes,
+  warnsOfLegacyHealthRoute,
+  type HealthService,
+} from '../health';
 import { serverCardPath } from '../mcp-registry/mcp-registry.utils';
 import { registerMetricsRoutes, type MetricsService } from '../metrics';
 import { type HostServerAdapter } from './adapters/base.host.adapter';
@@ -76,6 +82,8 @@ export class FrontMcpServerInstance extends FrontMcpServer {
   /** Write the host's notices to the SDK's logger, those given before it included. */
   setLogger(log: HostNoticeLog): void {
     this.notices.attach(log);
+    // A `hostFactory` host may be any FrontMcpServer, without the method
+    (this.host as Partial<HostServerAdapter>).setStartupLog?.((message) => log.info(message));
   }
 
   private setupDefaults() {
@@ -198,10 +206,13 @@ export class FrontMcpServerInstance extends FrontMcpServer {
       if (this._healthService && this._healthConfig) {
         // Enriched health/readiness endpoints
         registerHealthRoutes(this, this._healthService, this._healthConfig);
-      } else if (this._healthConfig?.enabled === false) {
+      } else if (this._healthConfig?.enabled === false && !keepsLegacyHealthRoute(this._healthConfig)) {
         // Health explicitly disabled — no routes registered
+        if (warnsOfLegacyHealthRoute(this._healthConfig)) {
+          this.notices.warn('legacy-health-route', LEGACY_HEALTH_ROUTE_OFF_WARNING);
+        }
       } else {
-        // Legacy fallback: bare-bones /health endpoint (no health config wired)
+        // Legacy fallback: bare-bones /health endpoint (no health config wired, or `health.keepLegacyRoute`)
         this.registerRoute(
           'GET',
           '/health',

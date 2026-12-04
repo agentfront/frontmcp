@@ -4,8 +4,12 @@
  */
 
 import type { MetricsCategory, MetricsOptionsInterface } from '../common';
-import { requireOptionalModule } from '../scope/optional-dependency.util';
-import { MetricsPathConflictError, MetricsTokenNotConfiguredError } from './metrics.errors';
+import { probeOptionalDependency, requireOptionalModule } from '../scope/optional-dependency.util';
+import {
+  MetricsObservabilityMissingError,
+  MetricsPathConflictError,
+  MetricsTokenNotConfiguredError,
+} from './metrics.errors';
 
 // Local mirrors of @frontmcp/observability public types. The SDK cannot
 // import these from @frontmcp/observability because observability depends
@@ -51,7 +55,13 @@ interface ProcessStatsCollectorCtorOptions {
 
 type ObservabilityRuntime = {
   getMetricSnapshot: () => CounterSnapshotEntry[];
-  renderPrometheusExposition: (counters: CounterSnapshotEntry[], gauges?: GaugeSnapshotEntry[]) => string;
+  /** Each counter's description by name; absent from an older @frontmcp/observability. */
+  getCounterHelp?: () => Record<string, string>;
+  renderPrometheusExposition: (
+    counters: CounterSnapshotEntry[],
+    gauges?: GaugeSnapshotEntry[],
+    options?: { counterHelp?: Record<string, string> },
+  ) => string;
   renderJsonExposition: (
     counters: CounterSnapshotEntry[],
     gauges?: GaugeSnapshotEntry[],
@@ -62,9 +72,17 @@ type ObservabilityRuntime = {
 let observabilityRuntime: ObservabilityRuntime | undefined;
 function loadObservability(): ObservabilityRuntime {
   if (!observabilityRuntime) {
-    observabilityRuntime = requireOptionalModule<ObservabilityRuntime>('@frontmcp/observability', () =>
-      require('@frontmcp/observability'),
-    );
+    try {
+      observabilityRuntime = requireOptionalModule<ObservabilityRuntime>('@frontmcp/observability', () =>
+        require('@frontmcp/observability'),
+      );
+    } catch (cause) {
+      // Say what to install, not a bare "Cannot find module"; a package that resolves but fails to load keeps its error
+      if (probeOptionalDependency('@frontmcp/observability', cause, require.resolve).status === 'not-installed') {
+        throw new MetricsObservabilityMissingError(cause);
+      }
+      throw cause;
+    }
   }
   return observabilityRuntime;
 }
@@ -184,9 +202,10 @@ export class MetricsService {
         body: JSON.stringify(obs.renderJsonExposition(counters, gauges)),
       };
     }
+    // A counter's description (`createCounter(name, description)`) is its `# HELP` line
     return {
       contentType: PROMETHEUS_CONTENT_TYPE,
-      body: obs.renderPrometheusExposition(counters, gauges),
+      body: obs.renderPrometheusExposition(counters, gauges, { counterHelp: obs.getCounterHelp?.() ?? {} }),
     };
   }
 

@@ -184,5 +184,5 @@ This skill is available over MCP under `skill://frontmcp-observability/SKILL.md`
 
 - Docs: https://frontmcp.dev/reference/deployment/health-and-metrics#metrics
 - Issue tracker: https://github.com/agentfront/frontmcp/issues/397
-- SDK exports: `MetricsService`, `registerMetricsRoutes`, `MetricsPathConflictError`, `MetricsTokenNotConfiguredError`
-- Observability exports: `renderPrometheusExposition`, `renderJsonExposition`, `ProcessStatsCollector`, `PROMETHEUS_CONTENT_TYPE`
+- SDK exports: `MetricsService`, `registerMetricsRoutes`, `MetricsObservabilityMissingError` (`metrics.enabled` without `@frontmcp/observability` installed), `MetricsPathConflictError`, `MetricsTokenNotConfiguredError`
+- Observability exports: `renderPrometheusExposition`, `renderJsonExposition`, `ProcessStatsCollector`, `PROMETHEUS_CONTENT_TYPE`, and `getCounterHelp()`: the description a counter was created with (`createCounter(name, description)`), which `/metrics` prints as its `# HELP` line

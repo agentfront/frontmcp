@@ -1,6 +1,17 @@
 import { FrontMcpServer } from '../../common';
 
 export abstract class HostServerAdapter extends FrontMcpServer {
+  /** Where the host writes the line saying where it listens: the console, until `setStartupLog()` names a logger. */
+  protected startupLog: (message: string) => void = (message) => console.log(message);
+
+  /**
+   * Write the line saying where the host listens (`MCP HTTP (…) on …`) with `log`. The server passes its
+   * logger's `info`, so the line follows `logging` like any other startup message.
+   */
+  setStartupLog(log: (message: string) => void): void {
+    this.startupLog = log;
+  }
+
   /**
    * Prepares the server routes without starting the HTTP listener.
    * Used for serverless deployments (Vercel, AWS Lambda, etc.)

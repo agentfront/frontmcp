@@ -23,7 +23,12 @@ import { normalizeEntryPrefix, normalizeScopeBase, resolveEntryPath } from '../c
 import { PayloadTooLargeError } from '../errors';
 import { findStartupMisconfiguration, misconfigurationBody } from '../errors/misconfiguration';
 import { machineIdHeader } from '../ha/ha-headers';
-import { isReadyzEnabled } from '../health/health.routes';
+import {
+  isReadyzEnabled,
+  keepsLegacyHealthRoute,
+  LEGACY_HEALTH_ROUTE_OFF_WARNING,
+  warnsOfLegacyHealthRoute,
+} from '../health/health.routes';
 import { isLandingPageRequest } from '../landing-page/landing-page.request';
 import { serverCardPath } from '../mcp-registry/mcp-registry.utils';
 import { MetricsPathConflictError } from '../metrics/metrics.errors';
@@ -228,6 +233,9 @@ function buildWebFetchHandler(
   // `health.enabled: false` turns the probes off entirely; an explicit
   // `options.healthPaths` keeps the legacy static-`ok` behaviour for those paths.
   const healthEnabled = healthConfig.enabled !== false;
+  // `health.keepLegacyRoute` keeps the static `/health` while the probes are off
+  const legacyHealthRoute = keepsLegacyHealthRoute(healthConfig);
+  if (warnsOfLegacyHealthRoute(healthConfig)) scope.logger.warn(LEGACY_HEALTH_ROUTE_OFF_WARNING);
   const healthzPath = healthConfig.healthzPath ?? '/healthz';
   const readyzPath = healthConfig.readyzPath ?? '/readyz';
   const readyzEnabled = isReadyzEnabled(healthConfig);
@@ -405,7 +413,11 @@ function buildWebFetchHandler(
     }
 
     // Liveness/readiness — cheap, no MCP server spin-up.
-    if (options.healthPaths ? options.healthPaths.includes(url.pathname) : healthEnabled) {
+    if (
+      options.healthPaths
+        ? options.healthPaths.includes(url.pathname)
+        : healthEnabled || (legacyHealthRoute && url.pathname === '/health')
+    ) {
       const isReadyz = !options.healthPaths && url.pathname === readyzPath && readyzEnabled;
       const isHealthz = options.healthPaths
         ? url.pathname !== '/readyz'
