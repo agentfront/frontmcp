@@ -7,7 +7,7 @@
  */
 import type { JSONWebKeySet } from 'jose';
 
-import { isRedirectResponse } from '@frontmcp/utils';
+import { isRedirectResponse, trimTrailing } from '@frontmcp/utils';
 
 import { verifyClientAssertion, type ClientAssertionCheck } from './cimd-client-assertion';
 import { createCimdCache, extractCacheHeaders, parseCacheHeaders, type CimdCacheBackend } from './cimd.cache';
@@ -645,7 +645,7 @@ function normalizeRedirectUri(uri: string): string {
     // `[::1]:5678`. Non-loopback hosts keep their `host` (port included).
     const host = isLoopbackHostname(url.hostname) ? url.hostname.toLowerCase() : url.host.toLowerCase();
     let normalized = `${url.protocol.toLowerCase()}//${host}`;
-    normalized += url.pathname.replace(/\/+$/, '') || '/';
+    normalized += trimTrailing(url.pathname, '/') || '/';
     if (url.search) normalized += url.search;
     return normalized;
   } catch {

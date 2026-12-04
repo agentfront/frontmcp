@@ -66,6 +66,14 @@ export interface EsmModuleLoaderOptions {
 }
 
 /**
+ * Whether `content` uses ESM `export` / `import` syntax at the start of a line.
+ * Spaces before the keyword stay on its line, so no two line starts scan the same spaces.
+ */
+export function looksLikeEsmSource(content: string): boolean {
+  return /^[^\S\n\r\u2028\u2029]*(?:export|import)\s/m.test(content);
+}
+
+/**
  * Core ESM module loader.
  *
  * Loads npm packages dynamically at runtime:
@@ -339,7 +347,7 @@ export class EsmModuleLoader {
    * Heuristic: content uses ESM export/import syntax at line boundaries.
    */
   private looksLikeEsm(content: string): boolean {
-    return /^\s*(export\s|import\s)/m.test(content);
+    return looksLikeEsmSource(content);
   }
 
   /**

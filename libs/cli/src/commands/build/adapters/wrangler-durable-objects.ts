@@ -4,6 +4,32 @@
 
 import { countUnclosedBrackets, isComment, isSectionHeader, parseTomlStringArray } from './wrangler-toml';
 
+const LINE_TERMINATORS = ['\n', '\r', '\u2028', '\u2029'];
+
+/**
+ * A `key = value` line in any table (dotted and quoted keys too): the key and the raw value.
+ * The value starts at its first non-space character, so the spaces before it and the value never overlap.
+ */
+export const TABLE_ASSIGNMENT = /^\s*([A-Za-z0-9_.\-"']+)\s*=\s*((?:\S.*)?)$/;
+
+/** `text` without its `#` comment: what `text.replace(/#.*$/, '')` gives, read once. */
+export function withoutComment(text: string): string {
+  // `.` stops at a line terminator, so the comment is the first `#` after the last one
+  const lastBreak = Math.max(...LINE_TERMINATORS.map((terminator) => text.lastIndexOf(terminator)));
+  const hash = text.indexOf('#', lastBreak + 1);
+  return hash === -1 ? text : text.slice(0, hash);
+}
+
+/** `text` without its trailing line breaks: what `text.replace(/(\r?\n)+$/, '')` gives, read once. */
+export function withoutTrailingLineBreaks(text: string): string {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '\n') {
+    end--;
+    if (end > 0 && text[end - 1] === '\r') end--;
+  }
+  return text.slice(0, end);
+}
+
 /** A Durable Object class the entry exports, and the binding it is reached through. */
 export interface DurableObjectClassBinding {
   binding: string;
@@ -33,7 +59,7 @@ interface TomlTable {
 }
 
 function headerOf(line: string): { name: string; arrayOfTables: boolean } {
-  const header = line.trim().replace(/#.*$/, '').trim();
+  const header = withoutComment(line.trim()).trim();
   const arrayOfTables = header.startsWith('[[');
   const name = header.replace(/^\[\[?/, '').replace(/\]\]?$/, '').replace(/\s+/g, '');
   return { name, arrayOfTables };
@@ -59,7 +85,7 @@ function readTables(content: string): { preambleKeys: string[]; tables: TomlTabl
       continue;
     }
     if (isComment(line)) continue;
-    const assignment = line.match(/^\s*([A-Za-z0-9_.\-"']+)\s*=\s*(.*)$/);
+    const assignment = line.match(TABLE_ASSIGNMENT);
     if (!assignment) continue;
     const key = assignment[1].replace(/["']/g, '');
     if (current) current.values.set(key, assignment[2]);
@@ -144,7 +170,7 @@ export function addDurableObjectBindings(content: string, wanted: DurableObjectC
   }
   if (blocks.length === 0) return content;
 
-  const body = content.replace(/(\r?\n)+$/, '');
+  const body = withoutTrailingLineBreaks(content);
   const separator = body ? `${lineEnding}${lineEnding}` : '';
   return `${body}${separator}${blocks.join(`${lineEnding}${lineEnding}`)}${lineEnding}`;
 }

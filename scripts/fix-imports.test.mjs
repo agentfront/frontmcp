@@ -50,3 +50,19 @@ test('a changed file named like an ESLint or Prettier option is processed as a f
   const changed = await fs.readFile(path.join(repo, 'changed.ts'), 'utf8');
   assert.match(changed, /^import \{ dirname, join \} from ["']node:path["'];\n/);
 });
+
+test('merges imports that end in spaces around the semicolon and carry inline type specifiers', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fix-imports-'));
+  tempDirs.push(dir);
+  const file = path.join(dir, 'spaced.ts');
+  await fs.writeFile(
+    file,
+    "import { join } from 'node:path' ;  \nimport { type PlatformPath, dirname } from 'node:path';\nexport const value = [join, dirname];\nexport type P = PlatformPath;\n",
+  );
+
+  const res = spawnSync(tsxPath, [scriptPath, file], { cwd: repoRoot, encoding: 'utf8' });
+
+  assert.equal(res.status, 0, res.stderr);
+  const merged = await fs.readFile(file, 'utf8');
+  assert.match(merged, /^import \{ dirname, join, type PlatformPath \} from ["']node:path["'];\n/);
+});

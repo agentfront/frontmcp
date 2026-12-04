@@ -130,7 +130,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +2,714: zod 4.6.1 -> 4.6.7
 // Then +8,362: fast-uri 3.1.9 and ajv 8.20.0 under the MCP SDK
 // Then -966: one copy each of @noble/ciphers and @noble/hashes
-const VITE_INITIAL_CHUNK_MAX_BYTES = 811_414;
+// Then +58: Authorization headers parsed without a regex, and the other regexes made linear
+const VITE_INITIAL_CHUNK_MAX_BYTES = 811_472;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

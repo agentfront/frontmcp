@@ -8,6 +8,8 @@
  * encode, and would accept a crafted literal that merely LOOKS encoded.
  */
 
+import { trimTrailing } from '@frontmcp/utils';
+
 const SENTINEL_PREFIX = '=?base64?';
 const SENTINEL_SUFFIX = '?=';
 
@@ -35,7 +37,7 @@ export function decodeHeaderValue(value: string): string | undefined {
     const buf = Buffer.from(payload, 'base64');
     // `Buffer.from` is lenient — round-trip to confirm the payload really was
     // Base64 rather than arbitrary text that happened to parse.
-    if (buf.toString('base64').replace(/=+$/, '') !== payload.replace(/=+$/, '')) return undefined;
+    if (trimTrailing(buf.toString('base64'), '=') !== trimTrailing(payload, '=')) return undefined;
     return buf.toString('utf8');
   } catch {
     return undefined;

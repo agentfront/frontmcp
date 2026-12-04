@@ -77,8 +77,9 @@ export function parseNotes(answer, version, requiredNumbers = []) {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   const cardVersion = card.match(/\btitle="FrontMCP v([^":]+): [^"]+"/)?.[1];
-  const hasBullet = /^\s*[-*]\s+\S/m.test(changelog);
-  const hasHighlight = /^[^\w*`\n]*\*\*[^*\n]+\*\*\s*[–—:-]/mu.test(card);
+  // The model's answer: what comes before a bullet or a highlight stays on its line, so each line is read once
+  const hasBullet = /^[^\S\n\r\u2028\u2029]*[-*]\s+\S/m.test(changelog);
+  const hasHighlight = /^[^\w*`\n\r\u2028\u2029]*\*\*[^*\n]+\*\*\s*[–—:-]/mu.test(card);
   const bulletLines = changelog.split('\n').filter((line) => /^\s*[-*]\s/.test(line));
   const cited = new Set(bulletLines.flatMap((line) => [...line.matchAll(/#(\d+)/g)].map((match) => Number(match[1]))));
   const citesEveryChange = requiredNumbers.every((number) => cited.has(number));
@@ -94,10 +95,13 @@ const capitalize = (text) => text.replace(/^\p{Ll}/u, (letter) => letter.toUpper
 const listOf = (items) => new Intl.ListFormat('en').format(items);
 
 function describeChange(change) {
+  // The summary starts at its first non-space character; the second branch keeps the old result for a title
+  // that ends in spaces after the colon (its last space), so the spaces and the summary never overlap
   const [, type = '', scope = '', breaking = '', summary = change.title] =
-    change.title.match(/^(\w+)(?:\(([^)]*)\))?(!?):\s*(.+)$/) ?? [];
+    change.title.match(/^(\w+)(?:\(([^)]*)\))?(!?):\s*(\S.*|[^\S\n\r\u2028\u2029])$/) ?? [];
   if (!change.title || (LEFT_OUT_TYPES.has(type) && !breaking)) return undefined;
-  const text = capitalize(summary.replace(/\s*\(#\d+\)$/, ''));
+  // The spaces before `(#123)` are matched from the first one only, so they are read once
+  const text = capitalize(summary.replace(/(?<!\s)\s*\(#\d+\)$/, ''));
   return { ...(breaking ? BREAKING_KIND : (KINDS[type] ?? OTHER_KIND)), scope, text, number: change.number };
 }
 

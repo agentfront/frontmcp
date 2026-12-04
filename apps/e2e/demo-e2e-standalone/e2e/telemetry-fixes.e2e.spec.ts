@@ -3,6 +3,7 @@
  * - a `traceparent` in a request's `_meta` is the request's trace;
  * - a failed `tools/list` ends its span with ERROR;
  * - `/metrics` prints a counter's description as `# HELP`, also for a counter an ES-module project counts;
+ * - `/metrics` with a token answers 200, 401 or 403 by the `Authorization: Bearer` header;
  * - no warning for a `resources/templates/list` that finds no templates;
  * - with logging off, the server prints nothing, the line saying where it listens included;
  * - `health.enabled: false` and `health.keepLegacyRoute`;
@@ -163,6 +164,28 @@ async function healthStatuses(baseUrl: string): Promise<Record<string, number>> 
   for (const path of ['/health', '/healthz', '/readyz']) statuses[path] = (await fetch(`${baseUrl}${path}`)).status;
   return statuses;
 }
+
+test.describe('/metrics with a token', () => {
+  const token = 'e2e-metrics-token';
+  test.use({
+    server: 'apps/e2e/demo-e2e-standalone/src/main-telemetry.ts',
+    project: 'demo-e2e-standalone',
+    publicMode: true,
+    env: { FRONTMCP_METRICS_TOKEN: token },
+  });
+
+  test('answers 200 for the token, 403 for another and 401 without one', async ({ server }) => {
+    const scrape = (authorization?: string) =>
+      fetch(`${server.info.baseUrl}/metrics`, { headers: authorization ? { authorization } : {} });
+
+    expect((await scrape(`Bearer ${token}`)).status).toBe(200);
+    expect((await scrape(`bearer \t${token}`)).status).toBe(200);
+    expect((await scrape('Bearer wrong-token')).status).toBe(403);
+    expect((await scrape()).status).toBe(401);
+    expect((await scrape(`Basic ${token}`)).status).toBe(401);
+    expect((await scrape(`Bearer${'\t'.repeat(4000)}`)).status).toBe(401);
+  });
+});
 
 const legacyRouteWarnings = (logs: string[]) => linesOf(logs).filter((line) => line.includes('health.keepLegacyRoute'));
 

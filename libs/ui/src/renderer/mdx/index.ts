@@ -271,7 +271,8 @@ export class MdxRenderer implements ContentRenderer {
       /import\s+/.test(content) ||
       /<[A-Z]/.test(content) ||
       /^#{1,6}\s+\S/m.test(content) ||
-      /^\s*[-*+]\s+\S/m.test(content)
+      // Spaces before the bullet stay on its line, so no two line starts scan the same spaces
+      /^[^\S\n\r\u2028\u2029]*[-*+]\s+\S/m.test(content)
     );
   }
 

@@ -50,6 +50,7 @@ import {
   randomBytes,
   randomUUID,
   StorageNotSupportedError,
+  trimTrailing,
   type StorageAdapter,
 } from '@frontmcp/utils';
 
@@ -261,7 +262,7 @@ export interface UpstreamProviderConfig {
  * `https://idp.example.com/` denote the same issuer.
  */
 function normalizeIssuer(value: string): string {
-  return value.replace(/\/+$/, '');
+  return trimTrailing(value, '/');
 }
 
 let remoteEndpointsNoted = false;
@@ -2145,6 +2146,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
 
     const options = this.options;
+    // eslint-disable-next-line regexp/no-super-linear-move -- the provider URL comes from the server's own config
     const base = options.provider.replace(/\/+$/, '');
     const cfg = options.providerConfig;
 

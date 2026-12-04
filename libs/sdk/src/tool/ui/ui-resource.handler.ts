@@ -27,6 +27,7 @@
 import type { ReadResourceResult } from '@frontmcp/protocol';
 import { createDefaultBaseTemplate } from '@frontmcp/uipack/adapters';
 import { buildUrlWidgetShell, widgetUrlOrigin } from '@frontmcp/uipack/shell';
+import { trimTrailing } from '@frontmcp/utils';
 
 import type { AIPlatformType } from '../../notification/notification.service';
 import { getUIResourceMimeType } from './ui-render';
@@ -257,8 +258,7 @@ function readUrlWidgetResource(
         "come over HTTP, so its URL is unknown: set FRONTMCP_PUBLIC_URL to the server's public origin.",
     };
   }
-  const url =
-    source.servingMode === 'custom-url' ? source.url : `${(serverUrl ?? '').replace(/\/+$/, '')}${source.path}`;
+  const url = source.servingMode === 'custom-url' ? source.url : `${trimTrailing(serverUrl ?? '', '/')}${source.path}`;
   let origin: string;
   try {
     origin = widgetUrlOrigin(url);

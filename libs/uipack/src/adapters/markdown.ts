@@ -29,7 +29,10 @@ const ENTITY_NAME_CHARACTER = /[a-z0-9#]/i;
 const HREF_END = /[)\s]/g;
 // Tested on the trimmed line: surrounding `\s*` on both sides would try every split of the whitespace
 const TABLE_DELIMITER = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/;
-const TASK_ITEM = /^\[([ xX])\]\s+(.*)$/;
+// The text after a marker starts at its first non-space character, so the spaces and the text never overlap
+export const TASK_ITEM = /^\[([ xX])\]\s+((?:\S.*)?)$/;
+export const HEADING = /^(#{1,6})\s+((?:\S.*)?)$/;
+export const LIST_ITEM = /^\s*([-*+]|\d+\.)\s+((?:\S.*)?)$/;
 
 function emphasis(text: string): string {
   return text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\*([^*]+)\*/g, '<em>$1</em>');
@@ -212,7 +215,7 @@ export function markdownToHtml(source: string, options: MarkdownOptions = {}): s
       continue;
     }
 
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    const heading = HEADING.exec(line);
     if (heading) {
       flushParagraph();
       flushList();
@@ -220,7 +223,7 @@ export function markdownToHtml(source: string, options: MarkdownOptions = {}): s
       continue;
     }
 
-    const item = /^\s*([-*+]|\d+\.)\s+(.*)$/.exec(line);
+    const item = LIST_ITEM.exec(line);
     if (item) {
       flushParagraph();
       const tag = /\d/.test(item[1]) ? 'ol' : 'ul';

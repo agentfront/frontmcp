@@ -91,7 +91,8 @@ export function rewriteExportDefault(source: string): string {
   result = result.replace(/^export\s+default\s+(\([^)]*\)\s*=>)/gm, 'var __default__ = $1');
 
   // `export default Identifier;` or `export default Identifier`
-  result = result.replace(/^export\s+default\s+(\w+)\s*;?\s*$/gm, 'var __default__ = $1;');
+  // The `;` sits in a group with the spaces before it, so the two runs of spaces never meet
+  result = result.replace(/^export\s+default\s+(\w+)(?:\s*;)?\s*$/gm, 'var __default__ = $1;');
 
   return result;
 }

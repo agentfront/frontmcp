@@ -18,7 +18,7 @@
 
 import * as path from 'path';
 
-import { ensureDir, fileExists, readdir, readFile, rm, writeFile } from '@frontmcp/utils';
+import { ensureDir, fileExists, readdir, readFile, rm, trimTrailing, writeFile } from '@frontmcp/utils';
 
 import {
   applyPlan,
@@ -868,35 +868,36 @@ function assertNoUnmanagedCodexTable(content: string, name: string, configPath: 
   }
 }
 
-function replaceCodexBlock(existing: string, name: string, newBlock: string): string {
+export function replaceCodexBlock(existing: string, name: string, newBlock: string): string {
   const start = `${CODEX_BLOCK_START}:${name}`;
   const end = `${CODEX_BLOCK_END}:${name}`;
   const startIdx = findMarkerLine(existing, start);
   if (startIdx === -1) {
     // Normalize the existing content to end in exactly one newline before
     // appending the new block, so we don't double-up on first insert.
-    const normalized = existing.length === 0 ? '' : existing.replace(/\n*$/, '\n');
+    const normalized = existing.length === 0 ? '' : `${trimTrailing(existing, '\n')}\n`;
     const sep = normalized.length === 0 ? '' : '\n';
     return `${normalized}${sep}${newBlock}\n`;
   }
   const endIdx = findMarkerLine(existing, end, startIdx);
   if (endIdx === -1) {
     // Corrupt block — treat as missing and append fresh.
-    return `${existing.replace(/\n*$/, '\n')}\n${newBlock}\n`;
+    return `${trimTrailing(existing, '\n')}\n\n${newBlock}\n`;
   }
   const before = existing.slice(0, startIdx);
   const after = existing.slice(endIdx + end.length).replace(/^\n/, '');
   return `${before}${newBlock}\n${after}`;
 }
 
-function stripCodexBlock(existing: string, name: string): string {
+export function stripCodexBlock(existing: string, name: string): string {
   const start = `${CODEX_BLOCK_START}:${name}`;
   const end = `${CODEX_BLOCK_END}:${name}`;
   const startIdx = findMarkerLine(existing, start);
   if (startIdx === -1) return existing;
   const endIdx = findMarkerLine(existing, end, startIdx);
   if (endIdx === -1) return existing;
-  const before = existing.slice(0, startIdx).replace(/\n+$/, '\n');
+  const head = existing.slice(0, startIdx);
+  const before = head.endsWith('\n') ? `${trimTrailing(head, '\n')}\n` : head;
   const after = existing.slice(endIdx + end.length).replace(/^\n+/, '\n');
   return (before + after).replace(/\n{3,}/g, '\n\n');
 }
