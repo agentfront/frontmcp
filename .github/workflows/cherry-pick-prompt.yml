@@ -139,6 +139,7 @@ jobs:
         if: steps.target.outputs.release_branch != ''
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ORIGINAL_BRANCH: ${{ github.event.pull_request.head.ref }}
           RELEASE_BRANCH: ${{ steps.target.outputs.release_branch }}
           CHERRY_BASE: ${{ steps.target.outputs.cherry_base }}
@@ -171,10 +172,22 @@ jobs:
             echo "Branch $CHERRY_BRANCH already exists locally, deleting..."
             git branch -D "$CHERRY_BRANCH"
           fi
-          if git ls-remote --heads origin "$CHERRY_BRANCH" | grep -q .; then
-            echo "Branch $CHERRY_BRANCH already exists on remote, deleting..."
-            git push origin --delete "$CHERRY_BRANCH" || true
-          fi
+          # On origin, a branch an open PR uses (a cherry-pick opened with `local-pr`, or by an earlier run) is never
+          # deleted or force-pushed: the run leaves it alone. Only a branch whose commits nothing needs starts over.
+          BRANCH_STATE="$RUNNER_TEMP/branch.json"
+          node scripts/cherry-pick-stack.mjs branch pull-request "$PR_NUMBER" "$CHERRY_BRANCH" "$CHERRY_BASE" > "$BRANCH_STATE"
+          jq -c 'del(.comment)' "$BRANCH_STATE"
+          case "$(jq -r .action "$BRANCH_STATE")" in
+            keep|leave)
+              echo "Leaving $CHERRY_BRANCH as it is on origin."
+              echo "left_alone=true" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+            replace)
+              echo "Branch $CHERRY_BRANCH already exists on remote, and nothing on it is needed: deleting..."
+              git push --force-with-lease="refs/heads/$CHERRY_BRANCH:$(jq -r .sha "$BRANCH_STATE")" origin --delete "$CHERRY_BRANCH"
+              ;;
+          esac
           git checkout -b "$CHERRY_BRANCH"
 
           # Attempt cherry-pick
@@ -394,6 +407,19 @@ jobs:
             echo "::warning::Could not create the hand-off issue. The PR comment and the step summary have the command."
           fi
 
+      - name: Comment on original PR (branch left alone)
+        if: steps.prepare.outputs.left_alone == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ORIGINAL_PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          MESSAGE="$RUNNER_TEMP/message.md"
+          jq -r .comment "$RUNNER_TEMP/branch.json" > "$MESSAGE"
+          { cat "$MESSAGE"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          gh pr comment "$ORIGINAL_PR" --body-file "$MESSAGE"
+
       - name: Comment on original PR (already applied)
         if: steps.prepare.outputs.already_applied == 'true'
         env:
@@ -574,20 +600,35 @@ jobs:
             echo "cherry_branch=cherry-pick/stack-$STACK-$DEFAULT_BRANCH"
           } >> "$GITHUB_OUTPUT"
 
+      # A branch an open PR uses (a cherry-pick opened with `local`, or by an earlier run) is never deleted or
+      # force-pushed: the run leaves it alone. Only a branch whose commits nothing needs starts over.
       - name: Cherry-pick the stack's PRs
         id: apply
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          STACK: ${{ steps.plan.outputs.stack }}
           CHERRY_BRANCH: ${{ steps.plan.outputs.cherry_branch }}
         run: |
           set -euo pipefail
           RESULT="$RUNNER_TEMP/result.json"
+          BRANCH_STATE="$RUNNER_TEMP/branch.json"
           git fetch --quiet origin "$DEFAULT_BRANCH"
           git checkout -B "$CHERRY_BRANCH" "origin/$DEFAULT_BRANCH"
-          if git ls-remote --heads origin "$CHERRY_BRANCH" | grep -q .; then
-            echo "Branch $CHERRY_BRANCH already exists on remote, deleting..."
-            git push origin --delete "$CHERRY_BRANCH" || true
-          fi
+          node scripts/cherry-pick-stack.mjs branch stack "$STACK" "$CHERRY_BRANCH" "$DEFAULT_BRANCH" > "$BRANCH_STATE"
+          jq -c 'del(.comment)' "$BRANCH_STATE"
+          case "$(jq -r .action "$BRANCH_STATE")" in
+            keep|leave)
+              echo "Leaving $CHERRY_BRANCH as it is on origin."
+              { echo "left_alone=true"; echo "picked=0"; } >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+            replace)
+              echo "Branch $CHERRY_BRANCH already exists on remote, and nothing on it is needed: deleting..."
+              git push --force-with-lease="refs/heads/$CHERRY_BRANCH:$(jq -r .sha "$BRANCH_STATE")" origin --delete "$CHERRY_BRANCH"
+              ;;
+          esac
           node scripts/cherry-pick-stack.mjs apply "$RUNNER_TEMP/plan.json" > "$RESULT"
           {
             echo "picked=$(jq '.picked | length' "$RESULT")"
@@ -714,8 +755,23 @@ jobs:
             echo "::warning::Could not create the hand-off issue. The PR comment and the step summary have the command."
           fi
 
+      - name: Leave the existing cherry-pick branch alone
+        if: steps.apply.outputs.left_alone == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          MESSAGE="$RUNNER_TEMP/message.md"
+          jq -r .comment "$RUNNER_TEMP/branch.json" > "$MESSAGE"
+          { cat "$MESSAGE"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            gh pr comment "$TOP_PR" --body-file "$MESSAGE"
+          fi
+
       - name: Report a stack the target branch already has
-        if: steps.apply.outputs.picked == '0' && steps.apply.outputs.conflict == ''
+        if: steps.apply.outputs.picked == '0' && steps.apply.outputs.conflict == '' && steps.apply.outputs.left_alone != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
