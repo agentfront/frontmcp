@@ -1,7 +1,7 @@
 import { PublicMcpError } from '../../errors';
 import type { SkillsExtensionEntry } from '../../skill/sep-2640/sep-2640.skill-entry';
 import { assertSkillCatalogLoaded } from '../../skill/skill-catalog-source';
-import { toSdkMcpError } from './mcp-error.utils';
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
 import { skillSummaryOf } from './skills-list-request.handler';
@@ -60,7 +60,7 @@ export default function skillsGetRequestHandler({
         if (!skill) throw notServed(uri);
         return { skill };
       } catch (error) {
-        throw toSdkMcpError(error);
+        throw protocolErrorOf(error, answerContextOf(request.method, ctx, { logger }));
       }
     },
   };

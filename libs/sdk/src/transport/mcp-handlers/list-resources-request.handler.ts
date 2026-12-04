@@ -2,6 +2,7 @@
 
 import { ListResourcesRequestSchema, type ListResourcesRequest, type ListResourcesResult } from '@frontmcp/protocol';
 
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
 
@@ -23,10 +24,8 @@ export default function listResourcesRequestHandler({
         logger.verbose('resources/list completed', { durationMs: Date.now() - start });
         return result;
       } catch (e) {
-        logger.error('resources/list failed', {
-          error: e instanceof Error ? { name: e.name, message: e.message, stack: e.stack } : e,
-        });
-        throw e;
+        // Masked in production and answered with data.code, as on every other path
+        throw protocolErrorOf(e, answerContextOf(request.method, ctx, { logger }));
       }
     },
   };

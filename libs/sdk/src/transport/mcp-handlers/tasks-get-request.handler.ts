@@ -1,6 +1,6 @@
 import { GetTaskRequestSchema, type GetTaskRequest, type GetTaskResult } from '@frontmcp/protocol';
 
-import { toSdkMcpError } from './mcp-error.utils';
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 
 export default function tasksGetRequestHandler({
@@ -15,8 +15,7 @@ export default function tasksGetRequestHandler({
         const result = await scope.runFlowForOutput('tasks:get', { request, ctx });
         return result as unknown as GetTaskResult;
       } catch (e) {
-        logger.error('tasks/get failed', { error: e instanceof Error ? e.message : e });
-        throw toSdkMcpError(e);
+        throw protocolErrorOf(e, answerContextOf(request.method, ctx, { logger }));
       }
     },
   } satisfies McpHandler<GetTaskRequest, GetTaskResult>;

@@ -49,6 +49,7 @@ import {
   AgentVisibilityError,
   InvalidHookFlowError,
   InvalidInputError,
+  failureOf,
 } from '../errors';
 import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../hooks/entry-class-hooks';
 import type HookRegistry from '../hooks/hook.registry';
@@ -61,7 +62,6 @@ import { assertEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { resolveStructuredContentValidation } from '../tool/tool-output-policy';
 import { ToolInstance } from '../tool/tool.instance';
 import { buildAgentToolDefinition, buildParsedToolResult, normalizeTool } from '../tool/tool.utils';
-import { errorBehindFlowControl } from '../transport/mcp-handlers/mcp-error.utils';
 import { createAdapter, type ConfigResolver, type CreateAdapterOptions } from './adapters';
 import {
   AGENT_BUILTIN_TOOL_DEFINITIONS,
@@ -944,7 +944,7 @@ export class AgentInstance<
         try {
           return await runAsTool(runningTool, () => Promise.resolve(toolContext.execute(args)));
         } catch (error) {
-          throw errorBehindFlowControl(error);
+          throw failureOf(error);
         }
       });
     };
@@ -977,7 +977,7 @@ export class AgentInstance<
       })
       .catch((error: unknown) => {
         // A tool that called `this.fail(error)` fails the flow with that error, which the model reads
-        throw errorBehindFlowControl(error);
+        throw failureOf(error);
       });
 
     // Extract the actual result from MCP CallToolResult format

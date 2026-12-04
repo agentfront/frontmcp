@@ -1,6 +1,6 @@
 import { CancelTaskRequestSchema, type CancelTaskRequest, type CancelTaskResult } from '@frontmcp/protocol';
 
-import { toSdkMcpError } from './mcp-error.utils';
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 
 export default function tasksCancelRequestHandler({
@@ -15,8 +15,7 @@ export default function tasksCancelRequestHandler({
         const result = await scope.runFlowForOutput('tasks:cancel', { request, ctx });
         return result as unknown as CancelTaskResult;
       } catch (e) {
-        logger.error('tasks/cancel failed', { error: e instanceof Error ? e.message : e });
-        throw toSdkMcpError(e);
+        throw protocolErrorOf(e, answerContextOf(request.method, ctx, { logger }));
       }
     },
   } satisfies McpHandler<CancelTaskRequest, CancelTaskResult>;

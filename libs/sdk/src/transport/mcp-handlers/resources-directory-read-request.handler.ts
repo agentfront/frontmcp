@@ -1,6 +1,6 @@
 import { PublicMcpError } from '../../errors';
 import { assertSkillCatalogLoaded } from '../../skill/skill-catalog-source';
-import { toSdkMcpError } from './mcp-error.utils';
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
 import { decodeOffsetCursor, encodeOffsetCursor } from './skills-cursor';
@@ -49,7 +49,7 @@ export default function resourcesDirectoryReadRequestHandler({
           ...(end < children.length && { nextCursor: encodeOffsetCursor(end) }),
         };
       } catch (error) {
-        throw toSdkMcpError(error);
+        throw protocolErrorOf(error, answerContextOf(request.method, ctx, { logger }));
       }
     },
   };

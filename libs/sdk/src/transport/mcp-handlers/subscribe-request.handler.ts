@@ -1,6 +1,6 @@
 import { SubscribeRequestSchema, type EmptyResult, type SubscribeRequest } from '@frontmcp/protocol';
 
-import { toSdkMcpError } from './mcp-error.utils';
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
 
@@ -16,7 +16,7 @@ export default function SubscribeRequestHandler({ scope }: McpHandlerOptions) {
       try {
         return await scope.runFlowForOutput('resources:subscribe', { request, ctx: withMcpSurface(scope, ctx) });
       } catch (error) {
-        throw toSdkMcpError(error);
+        throw protocolErrorOf(error, answerContextOf(request.method, ctx, { logger: scope.logger }));
       }
     },
   } satisfies McpHandler<SubscribeRequest, EmptyResult>;
