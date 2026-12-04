@@ -59,6 +59,15 @@ export interface PatternAnalysisResult {
  * Uses ast-guard's analyzeForReDoS to detect patterns that could cause
  * exponential or polynomial backtracking on malicious input.
  *
+ * **Limitation:** it does not detect two adjacent quantifiers that can match the
+ * same characters, such as `^Bearer\s+(.+)$` (`\s+` and `.+` both match a tab):
+ * that pattern is reported safe with score 0, yet takes quadratic time on a long
+ * run of tabs that fails at the end. A `safe` result is therefore not proof of
+ * linear time. For patterns written in the source, the lint rules
+ * `regexp/no-super-linear-backtracking` and `regexp/no-super-linear-move`
+ * (eslint-plugin-regexp, enabled in the root `eslint.config.mjs`) catch these;
+ * for patterns built at run time, also bound the input with `maxInputLength`.
+ *
  * @param pattern - Regex pattern to analyze (string or RegExp)
  * @param level - Analysis level: 'catastrophic' or 'polynomial'
  * @returns Analysis result with safety assessment
@@ -113,6 +122,9 @@ export function analyzePattern(
 /**
  * Check if a regex pattern is safe from ReDoS vulnerabilities.
  *
+ * Shares {@link analyzePattern}'s limitation: overlapping adjacent quantifiers
+ * (`\s+(.+)$`) pass. Keep `maxInputLength` on every operation on untrusted input.
+ *
  * @param pattern - Regex pattern to check (string or RegExp)
  * @param level - Analysis level: 'catastrophic' or 'polynomial'
  * @returns true if pattern is safe, false if vulnerable
@@ -130,6 +142,10 @@ export function isPatternSafe(pattern: string | RegExp, level: 'catastrophic' | 
 
 /**
  * Create a validated RegExp that has been checked for ReDoS vulnerabilities.
+ *
+ * The check is {@link analyzePattern}'s, so overlapping adjacent quantifiers
+ * pass it: run the returned RegExp through {@link safeTest} / {@link safeMatch}
+ * with `maxInputLength` on untrusted input.
  *
  * @param pattern - Pattern string
  * @param flags - Optional regex flags
