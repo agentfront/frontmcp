@@ -46,6 +46,8 @@ export default class WorkflowRegistry
   private localRows: IndexedWorkflow[] = [];
   private dynamicRows: IndexedWorkflow[] = [];
   private byName = new Map<string, IndexedWorkflow>();
+  /** Entries whose `id` replaced their `name`, by that declared `name`. */
+  private byDeclaredName = new Map<string, IndexedWorkflow>();
   private byId = new Map<string, IndexedWorkflow>();
 
   private version = 0;
@@ -105,8 +107,12 @@ export default class WorkflowRegistry
     return all.filter((w) => w.metadata.hideFromDiscovery !== true || includeHidden);
   }
 
+  /**
+   * The workflow named `name`: its id when it has one (the name it runs under), or else its declared `name`, so
+   * `@Workflow({ id: 'a', name: 'b' })` is found as `a` and as `b`.
+   */
   findByName(name: string): WorkflowEntry | undefined {
-    return this.byName.get(name)?.instance;
+    return (this.byName.get(name) ?? this.byDeclaredName.get(name))?.instance;
   }
 
   findById(id: string): WorkflowEntry | undefined {
@@ -223,6 +229,7 @@ export default class WorkflowRegistry
 
   private reindex() {
     this.byName.clear();
+    this.byDeclaredName.clear();
     this.byId.clear();
     const effective = [...this.localRows, ...this.dynamicRows];
     for (const r of effective) {
@@ -232,6 +239,8 @@ export default class WorkflowRegistry
         );
       }
       this.byName.set(r.baseName, r);
+      const declared = r.instance.metadata.name;
+      if (declared && declared !== r.baseName) this.byDeclaredName.set(declared, r);
 
       const idKey = r.instance.metadata.id ?? r.baseName;
       if (this.byId.has(idKey)) {

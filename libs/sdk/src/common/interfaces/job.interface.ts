@@ -19,7 +19,20 @@ export type JobCtorArgs<In> = ExecutionContextBaseArgs & {
   signal?: AbortSignal;
   /** Records what `progress()` reports on the attempt's run; a workflow step has none. */
   onProgress?: (progress: { progress: number; total?: number; message?: string }) => Promise<void>;
+  /**
+   * Where `progress()` notifies, before protocol 2026-07-28: the progress token (`_meta.progressToken`) and the
+   * JSON-RPC id of the call that runs the job inline. A background run has none.
+   */
+  progressTarget?: JobProgressTarget;
+  /** Keeps each line `log()` writes on the attempt's run as it is written; a workflow step has none. */
+  onLog?: (line: string) => void;
 };
+
+/** The call a job's `progress()` notifies about: its progress token, and its JSON-RPC request id. */
+export interface JobProgressTarget {
+  token: string | number;
+  requestId?: string | number;
+}
 
 export abstract class JobContext<
   InSchema extends ToolInputType = ToolInputType,
@@ -36,6 +49,8 @@ export abstract class JobContext<
   private readonly _attempt: number;
   private readonly _logs: string[] = [];
   private readonly onProgress?: JobCtorArgs<In>['onProgress'];
+  private readonly progressTarget?: JobProgressTarget;
+  private readonly onLog?: (line: string) => void;
 
   /**
    * Aborted when the attempt stops before it finishes, with the reason as `signal.reason`: a
@@ -47,12 +62,13 @@ export abstract class JobContext<
   declare readonly signal?: AbortSignal;
 
   constructor(args: JobCtorArgs<In>) {
-    const { metadata, input, providers, logger, attempt, signal, onProgress } = args;
+    const { metadata, input, providers, logger, attempt, signal, onProgress, runId, progressTarget, onLog } = args;
     super({
       providers,
       logger: logger.child(`job:${metadata.id ?? metadata.name}`),
       authInfo: args.authInfo,
       signal,
+      runId,
     });
     this.jobName = metadata.name;
     this.jobId = metadata.id ?? metadata.name;
@@ -60,6 +76,8 @@ export abstract class JobContext<
     this._input = input;
     this._attempt = attempt;
     this.onProgress = onProgress;
+    this.progressTarget = progressTarget;
+    this.onLog = onLog;
   }
 
   abstract execute(input: In): Promise<Out>;
@@ -90,23 +108,39 @@ export abstract class JobContext<
 
   /** Log a message within the job execution. A functional job calls it as `ctx.log()`. */
   log(message: string): void {
-    this._logs.push(`[${new Date().toISOString()}] ${message}`);
+    const line = `[${new Date().toISOString()}] ${message}`;
+    this._logs.push(line);
+    this.onLog?.(line);
     this.logger.info(message);
   }
 
   /**
-   * Report progress: it is kept on the run (`job://runs/{runId}` subscribers are told) and sent to the
-   * session as a progress notification. Returns false when neither took it. A functional job calls it
-   * as `ctx.progress()`.
+   * Report progress: it is kept on the run (`get_job_status` and `job://runs/{runId}` serve it, and the resource's
+   * subscribers are told), and, for a run `execute_job` runs inline whose caller sent a progress token
+   * (`_meta.progressToken`), sent to that caller as a `notifications/progress` under its token. A background run's
+   * progress is only kept: its call has ended. Returns false when it was neither kept nor sent. A functional job
+   * calls it as `ctx.progress()`.
    */
   async progress(pct: number, total?: number, msg?: string): Promise<boolean> {
     const recorded = this.onProgress ? await this.recordProgress({ progress: pct, total, message: msg }) : false;
+    // Protocol 2026-07-28: on the response stream of the call that runs the job, which owns its progress token
+    const sink = this.tryGetContext()?.getRequestNotificationSink?.();
+    if (sink) return sink.progress(pct, total, msg) || recorded;
+    // Earlier protocols: to the session, under the token of the call that runs the job inline
+    const target = this.progressTarget;
     const sessionId = this.authInfo.sessionId;
-    if (!sessionId) {
-      this.logger.debug('Cannot send progress: no session ID');
+    if (!target || !sessionId) {
+      this.logger.debug('Cannot send progress: the call that runs the job sent no progress token');
       return recorded;
     }
-    const sent = await this.scope.notifications.sendProgressNotification(sessionId, this.jobId, pct, total, msg);
+    const sent = this.scope.notifications.sendProgressNotification(
+      sessionId,
+      target.token,
+      pct,
+      total,
+      msg,
+      target.requestId,
+    );
     return sent || recorded;
   }
 
@@ -136,6 +170,7 @@ export abstract class JobContext<
   /** @internal Keep the log lines the job wrote where `execute()` ran, a worker thread. */
   keepLogs(lines: readonly string[]): void {
     this._logs.push(...lines);
+    for (const line of lines) this.onLog?.(line);
   }
 
   /** A job (or a workflow step running it) calls tools on the `'job'` surface. */

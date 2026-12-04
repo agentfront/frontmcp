@@ -36,6 +36,11 @@ export class LatestValueFlusher<T> {
     await this.tick();
   }
 
+  /** Drop what is pending, for a write that supersedes it; a write in flight still lands. */
+  drop(): void {
+    this.pending = undefined;
+  }
+
   /** Stop the ticks; what is still pending is dropped. */
   stop(): void {
     this.stopped = true;

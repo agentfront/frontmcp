@@ -125,7 +125,8 @@ export interface JobMetadata<
   OutSchema extends ToolOutputType = ToolOutputType,
 > extends ExtendFrontMcpJobMetadata {
   /**
-   * Optional unique identifier for the job.
+   * Optional unique identifier for the job. When set, it is the name the job runs under (its runs'
+   * `jobName`, its entry in `list_jobs`); `execute_job` and workflow steps find it by its `name` too.
    * If omitted, derived from the class or file name.
    */
   id?: string;

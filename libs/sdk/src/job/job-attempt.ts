@@ -3,6 +3,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { FlowControl, type ScopeEntry } from '../common';
 import { type JobEntry } from '../common/entries/job.entry';
+import { type JobProgressTarget } from '../common/interfaces/job.interface';
 import { type FrontMcpLogger } from '../common/interfaces/logger.interface';
 import { type JobCleanup, type JobInterruptReason, type JobRetryConfig } from '../common/metadata/job.metadata';
 import { FrontMcpContextStorage, type FrontMcpContext } from '../context';
@@ -41,6 +42,8 @@ export interface JobRunRecorder {
   recordAttempt(outcome: JobAttemptOutcome): Promise<void>;
   /** Keep the progress the job reported on the run record, and notify about it. */
   recordProgress?(progress: JobRunProgress): Promise<void>;
+  /** Keep a line the job logged on the run record while the run goes on. */
+  recordLog?(line: string): void;
 }
 
 /** The workflow step an attempt runs for. */
@@ -86,6 +89,8 @@ export interface JobAttemptRequest {
   timeoutMs?: number;
   /** The scope's admission; the attempt waits for a slot before its job is built. */
   admission?: JobAdmissionGate;
+  /** The call the job's `progress()` notifies before protocol 2026-07-28: an inline run's caller. */
+  progressTarget?: JobProgressTarget;
 }
 
 /** What a successful attempt returns. */
@@ -122,6 +127,7 @@ export async function runJobAttemptFlow(request: JobAttemptRequest): Promise<Job
         signal: request.signal,
         timeoutMs: request.timeoutMs,
         admission,
+        progressTarget: request.progressTarget,
       },
     });
 

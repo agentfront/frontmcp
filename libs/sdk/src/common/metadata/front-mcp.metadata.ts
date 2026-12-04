@@ -499,6 +499,13 @@ export interface FrontMcpBaseMetadata {
      */
     defaultTimeoutMs?: number;
     /**
+     * How long a run of a workflow that sets no `timeout` may run, in ms, before its running steps are aborted and
+     * the run fails with `WorkflowTimeoutError`; 0 for no limit. A workflow's own `timeout` wins.
+     *
+     * @default 600000
+     */
+    defaultWorkflowTimeoutMs?: number;
+    /**
      * Where the attempts of a job that sets no `runner` run: `'inline'` on the server's event loop, `'worker'` in a
      * worker thread of the offload pool, `'detached'` in a process of their own that survives a server restart
      * (Node only, from the server's entry, with a store other processes share).
@@ -945,6 +952,12 @@ export const frontMcpBaseSchema = z.object({
         .int()
         .nonnegative()
         .max(MAX_JOB_TIMER_MS, timerLimitMessage('jobs.defaultTimeoutMs'))
+        .optional(),
+      defaultWorkflowTimeoutMs: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(MAX_JOB_TIMER_MS, timerLimitMessage('jobs.defaultWorkflowTimeoutMs'))
         .optional(),
       runner: z
         .enum(['inline', 'worker', 'detached'], { message: "jobs.runner must be 'inline', 'worker' or 'detached'" })

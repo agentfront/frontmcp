@@ -8,8 +8,9 @@ import { jobRunUri } from '../job-run-access';
 @Tool({
   name: 'execute_job',
   description:
-    'Execute a registered job by name. Supports inline (synchronous) and background execution; a background run ' +
-    'answers at once with its runId and the job://runs/{runId} resource to read or subscribe to.',
+    'Execute a registered job by name (list_jobs lists the jobs you may run, with their input schemas). Supports ' +
+    'inline (synchronous) and background execution; a background run answers at once with its runId and the ' +
+    'job://runs/{runId} resource to read or subscribe to.',
   inputSchema: {
     name: z.string().describe('Job name to execute'),
     input: z.record(z.string(), z.unknown()).optional().describe('Job input data'),
@@ -48,6 +49,9 @@ export default class ExecuteJobTool extends ToolContext {
       authInfo: this.authInfo,
       context: this.context,
       authoritiesContextBuilder: this.scope.authoritiesContextBuilder,
+      ...(this._progressTokenInternal !== undefined && {
+        progressTarget: { token: this._progressTokenInternal, requestId: this._jsonRpcRequestIdInternal },
+      }),
     });
 
     return { ...result, uri: jobRunUri(result.runId) };

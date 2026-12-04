@@ -333,7 +333,7 @@ export interface WorkflowExecutionResult {
   runId: string;
   state: string;
   result?: unknown;
-  stepResults?: Record<string, { state: string; outputs?: unknown }>;
+  stepResults?: Record<string, { state: string; outputs?: unknown; error?: { message: string; name?: string } }>;
 }
 
 export interface WorkflowStatusResult extends JobStatusResult {
@@ -344,7 +344,7 @@ export interface WorkflowStatusResult extends JobStatusResult {
       jobName: string;
       state: string;
       outputs?: Record<string, unknown>;
-      error?: { message: string };
+      error?: { message: string; name?: string };
       startedAt: number;
       completedAt?: number;
     }

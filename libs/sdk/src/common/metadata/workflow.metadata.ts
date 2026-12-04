@@ -18,6 +18,8 @@ declare global {
 export interface WorkflowStepResult {
   outputs: Record<string, unknown>;
   state: 'completed' | 'failed' | 'skipped';
+  /** Why a failed step failed: the error its last attempt ended with. */
+  error?: { name: string; message: string };
 }
 
 export interface WorkflowStepContext {
@@ -122,7 +124,8 @@ export interface WorkflowScheduleConfig {
  */
 export interface WorkflowMetadata extends ExtendFrontMcpWorkflowMetadata {
   /**
-   * Optional unique identifier for the workflow.
+   * Optional unique identifier for the workflow. When set, it is the name the workflow runs under (its
+   * runs' `workflowName`, its entry in `list_workflows`); `execute_workflow` finds it by its `name` too.
    */
   id?: string;
 
@@ -173,7 +176,9 @@ export interface WorkflowMetadata extends ExtendFrontMcpWorkflowMetadata {
   runner?: WorkflowRunner;
 
   /**
-   * Maximum total execution time in ms. Default: 600000 (10 min).
+   * Maximum total execution time in ms. When it passes, the running steps' attempts are aborted and those steps fail
+   * with `WorkflowTimeoutError`, no step starts after it, and the run fails; the steps that ended keep their results.
+   * `0` sets no limit. Default: the server's `jobs.defaultWorkflowTimeoutMs`, which defaults to 600000 (10 min).
    */
   timeout?: number;
 
@@ -181,6 +186,15 @@ export interface WorkflowMetadata extends ExtendFrontMcpWorkflowMetadata {
    * Maximum parallel step concurrency. Default: 5
    */
   maxConcurrency?: number;
+
+  /**
+   * Start each step as soon as the steps it depends on are done (and a `maxConcurrency` slot is free). Off by
+   * default in 1.x, where the steps that are ready together run as a batch, and a step one of them makes ready
+   * waits until the whole batch ended, however long its other steps take: the first time a run of the workflow
+   * keeps a ready step waiting, a warning names this option. On by default in 2.0.
+   * @default false
+   */
+  startStepsWhenReady?: boolean;
 
   /**
    * Tags for categorization and filtering.
@@ -274,8 +288,9 @@ export const frontMcpWorkflowMetadataSchema = z
     event: z.string().min(1).optional(),
     schedule: workflowScheduleConfigSchema.optional(),
     runner: z.enum(['inline', 'detached'], { message: "runner must be 'inline' or 'detached'" }).optional(),
-    timeout: z.number().int().min(0).optional().default(600000),
+    timeout: z.number().int().min(0).optional(),
     maxConcurrency: z.number().int().min(1).optional().default(5),
+    startStepsWhenReady: z.boolean().optional(),
     tags: z.array(z.string().min(1)).optional(),
     labels: z.record(z.string(), z.string()).optional(),
     hideFromDiscovery: z.boolean().optional().default(false),
