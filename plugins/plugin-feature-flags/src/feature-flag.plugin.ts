@@ -4,7 +4,6 @@ import {
   FRONTMCP_CONTEXT,
   FrontMcpContextStorage,
   FrontMcpLogger,
-  isEntryGatedBy,
   ListResourcesHook,
   ListResourceTemplatesHook,
   ListToolsHook,
@@ -14,7 +13,6 @@ import {
   ToolHook,
   type FlowCtxOf,
   type FrontMcpContext,
-  type HookGatedEntry,
   type ListChangedKind,
   type PromptEntry,
   type ProviderType,
@@ -295,14 +293,13 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
    * Filter tools from list_tools based on feature flags.
    * Runs after findTools but before resolveConflicts for fewer conflicts.
    */
-  @ListToolsHook.Did('findTools', { priority: 50 })
+  @ListToolsHook.Did('findTools', { priority: 50, appliesTo: 'uncovered-apps' })
   async filterListTools(flowCtx: FlowCtxOf<'tools:list-tools'>) {
     const { tools } = flowCtx.state;
     if (!tools || tools.length === 0) return;
 
-    // Only the tools this plugin's own gate judges, so a tool is listed and called on one answer.
-    const judged = this.judgedItems(tools, (item) => ({ tool: item.tool }));
-    const flaggedTools = this.collectFlagRefs(judged, (item) => item.tool.metadata.featureFlag);
+    // The list holds the tools this plugin's own gate judges (its app's, and apps no instance covers)
+    const flaggedTools = this.collectFlagRefs(tools, (item) => item.tool.metadata.featureFlag);
     if (flaggedTools.size === 0) return;
 
     const adapter = this.get(FeatureFlagAdapterToken) as FeatureFlagAdapter;
@@ -310,7 +307,7 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
 
     const filtered = tools.filter((item) => {
       const ref = (item.tool.metadata as any)?.featureFlag as FeatureFlagRef | undefined;
-      if (!ref || !judged.has(item)) return true;
+      if (!ref) return true;
       return this.isRefEnabled(ref, flagResults);
     });
 
@@ -320,13 +317,12 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
   /**
    * Filter resources from list_resources based on feature flags.
    */
-  @ListResourcesHook.Did('findResources', { priority: 50 })
+  @ListResourcesHook.Did('findResources', { priority: 50, appliesTo: 'uncovered-apps' })
   async filterListResources(flowCtx: FlowCtxOf<'resources:list-resources'>) {
     const { resources } = flowCtx.state;
     if (!resources || resources.length === 0) return;
 
-    const judged = this.judgedItems(resources, (item) => ({ resource: item.resource }));
-    const flaggedResources = this.collectFlagRefs(judged, (item) => item.resource.metadata.featureFlag);
+    const flaggedResources = this.collectFlagRefs(resources, (item) => item.resource.metadata.featureFlag);
     if (flaggedResources.size === 0) return;
 
     const adapter = this.get(FeatureFlagAdapterToken) as FeatureFlagAdapter;
@@ -334,7 +330,7 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
 
     const filtered = resources.filter((item) => {
       const ref = (item.resource.metadata as any)?.featureFlag as FeatureFlagRef | undefined;
-      if (!ref || !judged.has(item)) return true;
+      if (!ref) return true;
       return this.isRefEnabled(ref, flagResults);
     });
 
@@ -346,13 +342,12 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
    *
    * GHSA-gf7p-j3hr-h5h4: templates were listed even when their flag was off.
    */
-  @ListResourceTemplatesHook.Did('findTemplates', { priority: 50 })
+  @ListResourceTemplatesHook.Did('findTemplates', { priority: 50, appliesTo: 'uncovered-apps' })
   async filterListResourceTemplates(flowCtx: FlowCtxOf<'resources:list-resource-templates'>) {
     const { templates } = flowCtx.state;
     if (!templates || templates.length === 0) return;
 
-    const judged = this.judgedItems(templates, (item) => ({ resource: item.template }));
-    const flaggedTemplates = this.collectFlagRefs(judged, (item) => item.template.metadata.featureFlag);
+    const flaggedTemplates = this.collectFlagRefs(templates, (item) => item.template.metadata.featureFlag);
     if (flaggedTemplates.size === 0) return;
 
     const adapter = this.get(FeatureFlagAdapterToken) as FeatureFlagAdapter;
@@ -360,7 +355,7 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
 
     const filtered = templates.filter((item) => {
       const ref = item.template.metadata.featureFlag;
-      if (!ref || !judged.has(item)) return true;
+      if (!ref) return true;
       return this.isRefEnabled(ref, flagResults);
     });
 
@@ -370,15 +365,15 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
   /**
    * Filter prompts from list_prompts based on feature flags.
    */
-  @ListPromptsHook.Did('findPrompts', { priority: 50 })
+  @ListPromptsHook.Did('findPrompts', { priority: 50, appliesTo: 'uncovered-apps' })
   async filterListPrompts(flowCtx: any) {
     const { prompts } = flowCtx.state;
     if (!prompts || prompts.length === 0) return;
 
-    const judged = this.judgedItems(prompts as ReadonlyArray<{ prompt: PromptEntry }>, (item) => ({
-      prompt: item.prompt,
-    }));
-    const flaggedPrompts = this.collectFlagRefs(judged, (item) => item.prompt.metadata.featureFlag);
+    const flaggedPrompts = this.collectFlagRefs(
+      prompts as ReadonlyArray<{ prompt: PromptEntry }>,
+      (item) => item.prompt.metadata.featureFlag,
+    );
     if (flaggedPrompts.size === 0) return;
 
     const adapter = this.get(FeatureFlagAdapterToken) as FeatureFlagAdapter;
@@ -386,7 +381,7 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
 
     const filtered = prompts.filter((item: any) => {
       const ref = (item.prompt.metadata as any)?.featureFlag as FeatureFlagRef | undefined;
-      if (!ref || !judged.has(item)) return true;
+      if (!ref) return true;
       return this.isRefEnabled(ref, flagResults);
     });
 
@@ -407,10 +402,9 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
     const { skills } = flowCtx.state;
     if (!skills || skills.length === 0) return;
 
-    // This flow runs every plugin's hook for every skill, so each plugin judges the skills of the
-    // app it covers: its own, and (`appliesTo: 'uncovered-apps'`) those of apps without the plugin.
-    const judged = this.judgedItems(skills, (skill) => ({ skill }));
-    const flaggedSkills = this.collectFlagRefs(judged, (skill) => skill.metadata.featureFlag);
+    // The list holds the skills of the app it covers: its own, and (`appliesTo: 'uncovered-apps'`)
+    // those of apps without the plugin.
+    const flaggedSkills = this.collectFlagRefs(skills, (skill) => skill.metadata.featureFlag);
     if (flaggedSkills.size === 0) return;
 
     const adapter = this.get(FeatureFlagAdapterToken) as FeatureFlagAdapter;
@@ -418,7 +412,7 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
 
     const filtered = skills.filter((skill) => {
       const ref = skill.metadata.featureFlag;
-      if (!ref || !judged.has(skill)) return true;
+      if (!ref) return true;
       return this.isRefEnabled(ref, flagResults);
     });
 
@@ -496,27 +490,6 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
   // ─────────────────────────────────────────────────────────────────────────
   // Private Helpers
   // ─────────────────────────────────────────────────────────────────────────
-
-  /**
-   * The listed items this plugin instance judges: those whose gate (tools/call, resources/read,
-   * prompts/get, or `skills:filter` for skills) runs this instance's hook when the entry is served.
-   *
-   * List flows run every app's plugin over every app's entries, while a call is judged only by the
-   * plugin that covers the entry's app. With a FeatureFlagPlugin on each of two apps, filtering
-   * everything let one app's flags hide the other app's entries, which its own plugin still served
-   * by name. When the scope can't be read (a plugin used outside a server), every item is judged.
-   */
-  private judgedItems<T>(items: readonly T[], entryOf: (item: T) => HookGatedEntry): Set<T> {
-    let scope: ScopeEntry | undefined;
-    try {
-      scope = this.get(ScopeEntry) as ScopeEntry | undefined;
-    } catch {
-      scope = undefined;
-    }
-    if (!scope?.hooks) return new Set(items);
-    const judgingScope = scope;
-    return new Set(items.filter((item) => isEntryGatedBy(judgingScope, entryOf(item), this)));
-  }
 
   /**
    * Collect unique flag keys from items that have a featureFlag metadata.
