@@ -15,9 +15,10 @@ interface CallerVaultLookup {
 /**
  * The secret of the credential the caller connected as `provider`: from the auth providers vault
  * (`this.authProviders`), else the session credential vault (`this.credentials`). A caller who has none gets a
- * `ToolCredentialsRequiredError` (JSON-RPC -32001), with the session vault's connect URL as `authUrl` when it has
- * one, or `signInRequired` when the caller isn't signed in. The error's message never holds the URL: it lets its
- * holder connect a credential for the caller, and the message reaches workflow errors and the audit log.
+ * `ToolCredentialsRequiredError`, with the session vault's connect URL as `authUrl` when it has one, or
+ * `signInRequired` when the caller isn't signed in. The client is asked to open the page (URL-mode elicitation), or the
+ * model is told to ask the user to (an `isError` result). The error's `message` never holds the URL, because the
+ * message reaches workflow errors and the audit log; only the answer the caller receives carries it.
  */
 export async function connectedCredentialOf(provider: string, toolCall: CallerVaultLookup): Promise<string> {
   const resolved = await toolCall.tryGet(AUTH_PROVIDERS_ACCESSOR)?.get(provider);

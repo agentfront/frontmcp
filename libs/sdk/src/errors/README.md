@@ -82,7 +82,7 @@ McpError (abstract base)
 | `UnauthorizedError`             | Public | 401  | Not authenticated                                                |
 | `SessionMissingError`           | Public | 401  | No valid session (deprecated: nothing throws it; removed in 2.0) |
 | `UnsupportedClientVersionError` | Public | 400  | Client version not supported                                     |
-| `AuthorizationRequiredError`    | Public | 403  | App authorization required                                       |
+| `AuthorizationRequiredError`    | Public | 403  | App authorization required (the user must act, see below)        |
 | `AuthConfigurationError`        | Public | 500  | Auth misconfiguration                                            |
 
 The errors `@frontmcp/auth` throws (`AuthProvidersNotConfiguredError`, `VaultLoadError` and the rest) reach the client
@@ -172,6 +172,13 @@ task runner (which stores exactly what it returns), `skills/*`, `events/*` and t
 - **Logged once**, with the `errorId` the client sees.
 - On protocol 2026-07-28 `-32002` is `-32602`; a missing client capability is `-32021` with HTTP 400. Nothing
   else in `-32020..-32099` is emitted.
+- **The user must act** (`urlElicitations()`: `ToolCredentialsRequiredError`, `AuthorizationRequiredError`). With
+  `context.client` (`answerClientOf` in the handlers: the session's capabilities on 2025, the request's MRTR exchange
+  on 2026-07-28), a client that declared URL-mode elicitation is asked to open the page: `-32042` with
+  `data.elicitations` on a 2025-era session, an `input_required` result on 2026-07-28 (a retry that already answered
+  gets the result below). Otherwise `tools/call` answers an `isError` result whose text names the page for the model
+  to pass on, and other methods `-32003`. The task runner passes no client, so a task stores the `isError` result.
+  Never `-32001`.
 
 ## Error Response Format
 

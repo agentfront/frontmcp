@@ -111,8 +111,9 @@ async function callContact(server: TestFetchServer, token: string, tool = 'crm_c
 /** The link a refused call carries, as a path and query on the server. */
 async function connectPathFrom(server: TestFetchServer, token: string, tool = 'crm_contact'): Promise<string> {
   const message = await callContact(server, token, tool);
-  expect(message.error?.code).toBe(-32001);
-  const authUrl = String((message.error?.data as { authUrl?: unknown }).authUrl);
+  // An isError result naming the connect page for the model (#1704 D4)
+  expect(message.result?.['isError']).toBe(true);
+  const authUrl = String((message.result?.['_meta'] as { authUrl?: unknown }).authUrl);
   expect(authUrl.startsWith(`${RESOURCE}/oauth/connect?token=`)).toBe(true);
   return authUrl.slice(RESOURCE.length);
 }
@@ -204,14 +205,14 @@ describe.each([
     for (let attempt = 1; attempt <= 5; attempt++) await submit(server, connectPath, `wrong-${attempt}`);
 
     expect(await submit(server, connectPath, 'crm_grace_right')).toContain('tried too many times');
-    expect((await callContact(server, await tokenFor('grace'))).error?.code).toBe(-32001);
+    expect((await callContact(server, await tokenFor('grace'))).result?.['isError']).toBe(true);
   });
 
   it('keeps the credential for the caller it was made for, never another', async () => {
     const connectPath = await connectPathFrom(server, await tokenFor('carol'));
     await submit(server, connectPath, 'crm_carol_c4r0');
 
-    expect((await callContact(server, await tokenFor('dave'))).error?.code).toBe(-32001);
+    expect((await callContact(server, await tokenFor('dave'))).result?.['isError']).toBe(true);
   });
 
   it('refuses a link whose token was changed', async () => {
@@ -283,7 +284,7 @@ describe('the connect page of a provider in transparent mode', () => {
     jest.restoreAllMocks();
 
     expect(answer).toContain('This connect link expired');
-    expect((await callContact(server, await tokenFor('judy'))).error?.code).toBe(-32001);
+    expect((await callContact(server, await tokenFor('judy'))).result?.['isError']).toBe(true);
   });
 });
 
@@ -326,8 +327,8 @@ describe('a provider without connect', () => {
 
     const message = await callContact(server, await issuer.sign({ aud: RESOURCE }, 'alice'));
 
-    expect(message.error?.code).toBe(-32001);
-    expect(message.error?.data).not.toHaveProperty('authUrl');
+    expect(message.result?.['isError']).toBe(true);
+    expect(message.result?.['_meta']).not.toHaveProperty('authUrl');
     expect((await httpGet(server.handler, '/oauth/connect?token=x', HOST)).status).toBe(404);
   });
 });

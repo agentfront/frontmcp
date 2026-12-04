@@ -1,5 +1,7 @@
 import { createMemoryStorage } from '@frontmcp/utils';
 
+import { FlowControl } from '../../../common/interfaces/flow.interface';
+import { ToolCredentialsRequiredError } from '../../../errors';
 import { StorageTaskStore } from '../../store/storage-task.store';
 import { TaskRegistry } from '../../task.registry';
 import type { TaskRecord } from '../../task.types';
@@ -61,3 +63,62 @@ describe('runTaskInBackground when its own bookkeeping fails', () => {
     expect(await store.createWithinLimit(newTask('task-next'), 1)).toBe(true);
   });
 });
+
+describe('runTaskInBackground when the user must connect a credential (D4, #1704)', () => {
+  const CONNECT_URL = 'https://server.example/oauth/connect?token=t';
+  let store: StorageTaskStore;
+
+  beforeEach(async () => {
+    const storage = createMemoryStorage({ prefix: 'mcp:task:' });
+    await storage.connect();
+    store = new StorageTaskStore(storage);
+  });
+
+  afterEach(async () => {
+    await store.destroy();
+  });
+
+  it.each([
+    ['thrown', (error: Error) => error],
+    ['passed to this.fail()', (error: Error) => failedWith(error)],
+  ])('stores the isError result telling the model what to ask the user, never -32042 (%s)', async (_how, raise) => {
+    const task = newTask('task-credentials');
+    await store.createWithinLimit(task, 1);
+    const error = new ToolCredentialsRequiredError({
+      toolId: 'export_report',
+      providers: ['github'],
+      authUrl: CONNECT_URL,
+    });
+
+    await runTaskInBackground({
+      record: task,
+      cleanedRequestParams: task.request.params,
+      // The request that created the task came from a client that declared URL-mode elicitation
+      ctx: { mrtrExchange: { supportsElicitation: () => true, resolveElicitation: jest.fn() } },
+      scope: { runFlowForOutput: jest.fn().mockRejectedValue(raise(error)) } as never,
+      store,
+      registry: new TaskRegistry(),
+      notifier: { sendStatus: jest.fn() } as unknown as TaskNotifier,
+    });
+
+    const record = await store.get(task.taskId, OWNER);
+    expect(record?.status).toBe('failed');
+    expect(record?.outcome).toEqual({
+      kind: 'ok',
+      data: expect.objectContaining({
+        isError: true,
+        content: [{ type: 'text', text: `Connect github to use export_report: ${CONNECT_URL}` }],
+        _meta: expect.objectContaining({ code: 'TOOL_CREDENTIALS_REQUIRED', authUrl: CONNECT_URL }),
+      }),
+    });
+  });
+});
+
+function failedWith(error: Error): FlowControl {
+  try {
+    FlowControl.fail(error);
+  } catch (signal) {
+    return signal as FlowControl;
+  }
+  throw new Error('FlowControl.fail did not throw');
+}

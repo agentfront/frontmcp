@@ -56,7 +56,7 @@ function _exitWithError(err, code) {
   if (connectHint) console.error(connectHint);
   process.exitCode = code || 1;
 }
-// A tool needing a credential the caller hasn't connected keeps its connect link in the error's data, not its message.
+// A JSON-RPC error for a credential the caller hasn't connected (-32003 or -32042) names the connect page in its data.
 function _connectHint(err) {
   var data = err && err.data;
   if (!data || !Array.isArray(data.providers)) return '';

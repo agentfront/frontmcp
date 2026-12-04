@@ -2,6 +2,7 @@ import { CallToolRequestSchema, type CallToolRequest, type CallToolResult } from
 
 import { toolCallRefusal } from '../../tool/tool-call-gate';
 import { toolCallErrorResult } from './call-tool-error.utils';
+import { answerClientOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
 
@@ -36,10 +37,12 @@ export default function callToolRequestHandler({
         return result;
       } catch (e) {
         const protocolVersion = (ctx as { protocolVersion?: unknown }).protocolVersion;
+        const client = answerClientOf(ctx, scope.notifications);
         return toolCallErrorResult(e, {
           toolName,
           logger,
           ...(typeof protocolVersion === 'string' ? { protocolVersion } : {}),
+          ...(client ? { client } : {}),
         });
       }
     },

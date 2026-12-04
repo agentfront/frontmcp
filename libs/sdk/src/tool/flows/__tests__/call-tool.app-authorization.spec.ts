@@ -121,7 +121,7 @@ describe('call-tool app-level authorization (progressive/incremental)', () => {
     expect(payload?.aud).toBe(incrementalTicketAudience(scope));
   });
 
-  it('names the scopes the tool asks of its auth providers in required_scopes', async () => {
+  it('names the scopes the tool asks of its auth providers in requiredScopes', async () => {
     const flow = makeFlow({
       tool: {
         ...TASKS_TOOL,
@@ -135,7 +135,7 @@ describe('call-tool app-level authorization (progressive/incremental)', () => {
     const error = await flow.checkToolAuthorization().catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(AuthorizationRequiredError);
-    expect((error as AuthorizationRequiredError).toMcpError()._meta.required_scopes).toEqual([
+    expect((error as AuthorizationRequiredError).toMcpError()._meta['requiredScopes']).toEqual([
       'chat:write',
       'channels:read',
     ]);
@@ -282,9 +282,10 @@ describe('call-tool app-level authorization (progressive/incremental)', () => {
     expect(err.code).toBe('AUTHORIZATION_REQUIRED');
     expect(err.statusCode).toBe(403);
     const mcp = err.toMcpError();
-    expect(mcp._meta.authorization_required).toBe(true);
-    expect(mcp._meta.app).toBe('tasks');
-    expect(mcp._meta.auth_url).toBe('/oauth/authorize?app=tasks');
-    expect(mcp._meta.supports_incremental).toBe(true);
+    expect(mcp.isError).toBe(true);
+    expect(mcp._meta).toEqual(
+      expect.objectContaining({ code: 'AUTHORIZATION_REQUIRED', app: 'tasks', authUrl: '/oauth/authorize?app=tasks' }),
+    );
+    expect(mcp.content[0].text).toBe('Authorize tasks to use tasks:create-task: /oauth/authorize?app=tasks');
   });
 });

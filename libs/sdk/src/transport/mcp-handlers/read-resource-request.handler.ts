@@ -31,6 +31,7 @@ export default function readResourceRequestHandler({
           e,
           answerContextOf(request.method, ctx, {
             logger,
+            sessions: scope.notifications,
             logContext: { flowName: 'resources:read-resource', uri: uri },
           }),
         );
