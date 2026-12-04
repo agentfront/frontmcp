@@ -217,9 +217,14 @@ export function parseAuthor(author: unknown): McpbAuthor {
   if (typeof author !== 'string') {
     return { name: String(author) };
   }
-  const match = author.match(/^([^<(]+?)(?:\s*<([^>]+)>)?(?:\s*\(([^)]+)\))?$/);
-  if (!match || !match[1]) return { name: author };
-  const [, name, email, url] = match;
+  // The name runs to the first `<` or `(`; the rest is the optional `<email>` and `(url)`. Splitting there,
+  // rather than a lazy name followed by `\s*`, keeps the parse linear: the name's trailing spaces are trimmed below.
+  const nameEnd = author.search(/[<(]/);
+  const name = nameEnd === -1 ? author : author.slice(0, nameEnd);
+  const contact = nameEnd === -1 ? '' : author.slice(nameEnd);
+  const match = name ? /^(?:<([^>]+)>)?(?:\s*\(([^)]+)\))?$/.exec(contact) : null;
+  if (!match) return { name: author };
+  const [, email, url] = match;
   return {
     name: name.trim(),
     ...(email ? { email: email.trim() } : {}),

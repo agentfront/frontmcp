@@ -3,6 +3,8 @@ import * as path from 'path';
 
 import { load as loadYaml } from 'js-yaml';
 
+import { trimTrailing } from '@frontmcp/utils';
+
 import { compareVersions, parseRange, UpgradeError } from './versions';
 
 export const DEPENDENCY_FIELDS = [
@@ -130,8 +132,14 @@ export function expandWorkspacePatterns(root: string, workspacePatterns: string[
   return [...new Set(included)].filter((dir) => !excluded.has(dir));
 }
 
+/** The path segments of a workspace glob, without a leading `./` or trailing slashes. */
+export function workspacePatternSegments(pattern: string): string[] {
+  const relative = pattern.startsWith('./') ? pattern.slice(2) : pattern;
+  return trimTrailing(relative, '/').split('/').filter(Boolean);
+}
+
 function matchDirectories(root: string, pattern: string): string[] {
-  const segments = pattern.replace(/^\.\//, '').replace(/\/+$/, '').split('/').filter(Boolean);
+  const segments = workspacePatternSegments(pattern);
   let current = [root];
   for (const segment of segments) {
     current = current.flatMap((dir) => matchSegment(dir, segment));

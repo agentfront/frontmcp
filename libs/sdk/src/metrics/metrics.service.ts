@@ -3,6 +3,8 @@
  * @description Core service backing the `/metrics` endpoint (issue #397).
  */
 
+import { parseBearerToken } from '@frontmcp/utils';
+
 import type { MetricsCategory, MetricsOptionsInterface } from '../common';
 import { probeOptionalDependency, requireOptionalModule } from '../scope/optional-dependency.util';
 import {
@@ -222,8 +224,8 @@ export class MetricsService {
     if (!authorizationHeader) return 401;
     const expected = this.resolvedToken;
     if (!expected) return 401;
-    const match = /^Bearer\s+(.+)$/i.exec(authorizationHeader);
-    if (!match) return 401;
-    return match[1] === expected ? 200 : 403;
+    const token = parseBearerToken(authorizationHeader);
+    if (token === undefined) return 401;
+    return token === expected ? 200 : 403;
   }
 }

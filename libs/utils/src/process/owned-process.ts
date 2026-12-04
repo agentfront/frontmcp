@@ -114,7 +114,8 @@ async function stopChild(child: ChildProcess, signal: NodeJS.Signals, graceMs: n
 export function parseProcessList(output: string): ProcessInfo[] {
   const processes: ProcessInfo[] = [];
   for (const line of output.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+    // The command starts at its first non-space character, so the spaces before it and the command never overlap
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+((?:\S.*)?)$/.exec(line);
     if (match) {
       processes.push({
         pid: Number(match[1]),

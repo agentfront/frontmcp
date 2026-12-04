@@ -26,6 +26,7 @@ export async function fetchFromNpm(pkg: string, tmpDir: string, registryUrl?: st
   }
 
   // npm pack produces tarballs like scope-name-version.tgz (@ removed, / replaced by -)
+  // eslint-disable-next-line regexp/no-super-linear-move -- the package name is a short value from the developer's own command line
   const normalizedPkg = pkg.replace(/^@/, '').replace(/\//g, '-').replace(/@.*$/, '');
   const match = files.find((f) => f.startsWith(normalizedPkg));
   const tarball = path.join(tmpDir, match ?? files[0]);

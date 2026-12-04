@@ -42,6 +42,12 @@ interface KeySpan {
  */
 const SECTION_HEADER = /^\[\[?[A-Za-z0-9_.\-"' ]+\]\]?\s*(#.*)?$/;
 
+/**
+ * A top-level `key = value` line: the key and the raw value.
+ * The value starts at its first non-space character, so the spaces before it and the value never overlap.
+ */
+export const TOML_ASSIGNMENT = /^\s*([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*((?:\S.*)?)$/;
+
 export function isSectionHeader(line: string): boolean {
   return SECTION_HEADER.test(line.trim());
 }
@@ -123,7 +129,7 @@ function findManagedKeySpans(lines: string[]): { spans: Map<ManagedKey, KeySpan>
     }
     if (isComment(line)) continue;
 
-    const assignment = line.match(/^\s*([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(.*)$/);
+    const assignment = line.match(TOML_ASSIGNMENT);
     if (!assignment) {
       openBrackets += countUnclosedBrackets(line);
       continue;

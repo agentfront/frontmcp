@@ -28,6 +28,7 @@
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
 
 import { mockServerOrigin } from '@frontmcp/auth/testing';
+import { trimBoth } from '@frontmcp/utils';
 
 // ═══════════════════════════════════════════════════════════════════
 // TYPES
@@ -437,10 +438,7 @@ export class MockCimdServer {
   }
 
   private nameToPath(name: string): string {
-    return name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '');
+    return trimBoth(name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), '-');
   }
 
   private log(message: string): void {

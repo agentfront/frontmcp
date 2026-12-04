@@ -23,10 +23,12 @@ import { getRequestBaseUrl, ServerRequestTokens, type HttpCookie, type ServerReq
 export function signinCookiePath(issuer: string, scopePath: string): string {
   let issuerPath: string;
   try {
+    // eslint-disable-next-line regexp/no-super-linear-move -- the issuer comes from the server's own config
     issuerPath = new URL(issuer).pathname.replace(/\/+$/, '');
   } catch {
     return '/';
   }
+  // eslint-disable-next-line regexp/no-super-linear-move -- the scope path comes from the server's own config
   return issuerPath === '' && scopePath.replace(/\/+$/, '') === '' ? '/oauth' : '/';
 }
 

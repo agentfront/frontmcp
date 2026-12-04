@@ -56,6 +56,7 @@ export { AUTH_MOUNT_ID };
 export function authUiExtraPath(fullPath: string): string {
   // Trim any trailing slash(es) so a `fullPath` of "/mcp/" doesn't yield a
   // double-slash ("/mcp//oauth/ui/extra") that breaks strict route matching.
+  // eslint-disable-next-line regexp/no-super-linear-move -- the mount path comes from the server's own config
   return `${fullPath.replace(/\/+$/, '')}/oauth/ui/extra`;
 }
 

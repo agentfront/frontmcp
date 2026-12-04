@@ -213,8 +213,25 @@ function addHttpsUrlIssue(path: string, value: string, add: AddIssue): void {
   if (parseUrl(value)?.protocol !== 'https:') add(path, `must be an absolute https URL ("${value}")`);
 }
 
+/** Each `{name}` in `value` replaced by `placeholder`: what `value.replace(/\{[^}]+\}/g, 'placeholder')` gives, read once. */
+export function withPlaceholders(value: string): string {
+  let result = '';
+  let copied = 0;
+  let close = -1;
+  for (let open = value.indexOf('{'); open !== -1; open = value.indexOf('{', open + 1)) {
+    // The closing brace is the first `}` after the `{`; a `{` before it shares that search
+    if (close <= open) close = value.indexOf('}', open + 1);
+    if (close === -1) break;
+    if (close === open + 1) continue;
+    result += `${value.slice(copied, open)}placeholder`;
+    copied = close + 1;
+    open = close;
+  }
+  return result + value.slice(copied);
+}
+
 function addRemoteUrlIssue(path: string, value: string, add: AddIssue): void {
-  const url = parseUrl(value.replace(/\{[^}]+\}/g, 'placeholder'));
+  const url = parseUrl(withPlaceholders(value));
   if (url?.protocol !== 'https:') {
     add(path, `must be an absolute https URL ("${value}")`);
   } else if (LOCAL_HOSTNAMES.includes(url.hostname) || url.hostname.endsWith('.localhost')) {

@@ -62,7 +62,7 @@ interface ImportSpec {
 }
 
 function parseImportLine(line: string): { module: string; specifiers: ImportSpec[]; isTypeImport: boolean } | null {
-  const match = line.match(/^import\s+(type\s+)?{([^}]*)}\s+from\s+['"]([^'"]+)['"]\s*;?\s*$/);
+  const match = line.match(/^import\s+(type\s+)?{([^}]*)}\s+from\s+['"]([^'"]+)['"](?:\s*;)?\s*$/);
   if (!match) return null;
 
   const isTypeImport = !!match[1];
@@ -71,7 +71,7 @@ function parseImportLine(line: string): { module: string; specifiers: ImportSpec
     .map((s) => s.trim())
     .filter(Boolean)
     .map((s): ImportSpec => {
-      const tm = s.match(/^type\s+(.+)$/);
+      const tm = s.match(/^type\s+(\S.*)$/);
       if (tm) return { name: tm[1].trim(), isType: true };
       return { name: s.trim(), isType: isTypeImport };
     });

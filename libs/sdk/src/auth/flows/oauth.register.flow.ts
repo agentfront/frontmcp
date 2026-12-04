@@ -41,7 +41,7 @@
 
 import { clientRegistrationSchema, isLoopbackRedirectUri, type RegisteredClient } from '@frontmcp/auth';
 import { internalZ as z, type ZodError } from '@frontmcp/lazy-zod';
-import { base64urlEncode, randomBytes, randomUUID } from '@frontmcp/utils';
+import { base64urlEncode, parseBearerToken, randomBytes, randomUUID } from '@frontmcp/utils';
 
 import {
   enforceGlobalRateLimit,
@@ -105,9 +105,7 @@ function registrationValidationError(error: ZodError): { error: string; error_de
 /** Read the `Authorization: Bearer <token>` header, if present. */
 function extractBearer(headers: Record<string, string> | undefined): string | undefined {
   const raw = headers?.['authorization'] ?? headers?.['Authorization'];
-  if (typeof raw !== 'string') return undefined;
-  const match = /^Bearer\s+(.+)$/i.exec(raw.trim());
-  return match ? match[1].trim() : undefined;
+  return typeof raw === 'string' ? parseBearerToken(raw) : undefined;
 }
 
 @Flow({

@@ -31,6 +31,7 @@ export function resolveRegistryUrl(flag: string | undefined, project: RegistryPr
   if (protocol !== 'https:' && !isLocalHttp) {
     throw new RegistryError(`The registry URL must be HTTPS (http only for localhost): ${registryUrl}`);
   }
+  // eslint-disable-next-line regexp/no-super-linear-move -- the registry URL comes from the developer's own config or command line
   return registryUrl.replace(/\/+$/, '');
 }
 

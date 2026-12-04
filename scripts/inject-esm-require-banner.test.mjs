@@ -27,6 +27,7 @@ async function bundleWithBanner(body) {
 test('the banner does not statically import the node "module" builtin (browser bundlers stub it)', async () => {
   const file = await bundleWithBanner('export const ok = true;\n');
   const out = await fs.readFile(file, 'utf8');
+  // eslint-disable-next-line regexp/no-super-linear-move -- reads the test's own build output
   assert.doesNotMatch(out, /^\s*import\b.*['"]module['"]/m);
   assert.doesNotMatch(out, /from\s+['"](node:)?module['"]/);
 });
@@ -87,6 +88,7 @@ const repoRoot = path.resolve(__dirname, '..');
 
 /** Strip comments so a `require(` in a doc comment does not count. */
 function stripComments(source) {
+  // eslint-disable-next-line regexp/no-super-linear-move -- reads the test's own build output
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 }
 

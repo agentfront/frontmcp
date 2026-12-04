@@ -12,7 +12,9 @@ export function join(..._segments: string[]): string {
 
 export function basename(p: string, ext?: string): string {
   // Strip trailing separators to match Node behavior (e.g. "foo/bar/" → "bar")
-  const trimmed = p.replace(/[/\\]+$/, '');
+  let end = p.length;
+  while (end > 0 && (p[end - 1] === '/' || p[end - 1] === '\\')) end--;
+  const trimmed = p.slice(0, end);
   const lastSep = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
   let base = lastSep >= 0 ? trimmed.slice(lastSep + 1) : trimmed;
   if (ext && base.endsWith(ext)) {

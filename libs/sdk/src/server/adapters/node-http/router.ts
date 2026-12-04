@@ -85,6 +85,7 @@ export const compileExpress4Path: PathCompiler = (path, end) => {
 /** What path-to-regexp 8 (Express 5's router) builds: trailing slashes dropped except on `/`, then one allowed. */
 export const compileExpress5Path: PathCompiler = (path, end) => {
   const keys: string[] = [];
+  // eslint-disable-next-line regexp/no-super-linear-move -- route paths are registered by the server's own code
   const loose = path === '/' ? path : path.replace(/\/+$/, '');
   const source = loose.replace(/:(\w+)|\./g, (match, key: string | undefined) => {
     if (match === '.') return '\\.';

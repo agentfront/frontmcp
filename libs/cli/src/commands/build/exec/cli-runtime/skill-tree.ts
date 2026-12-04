@@ -71,6 +71,7 @@ export function skillFolderName(name: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .slice(0, MAX_FOLDER_LENGTH)
+    // eslint-disable-next-line regexp/no-super-linear-move -- the name is cut to 64 characters above, and the replace before it leaves single dashes
     .replace(/^-+|-+$/g, '');
   return kebab || 'skill';
 }
@@ -82,6 +83,7 @@ export function assignSkillFolders(names: string[], reserved: Iterable<string>):
     const base = skillFolderName(name);
     let folder = base;
     for (let suffix = 2; taken.has(folder); suffix++) {
+      // eslint-disable-next-line regexp/no-super-linear-move -- the folder name is at most 64 characters
       folder = `${base.slice(0, MAX_FOLDER_LENGTH - String(suffix).length - 1).replace(/-+$/, '')}-${suffix}`;
     }
     taken.add(folder);

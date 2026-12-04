@@ -39,11 +39,14 @@ function withoutQuery(url: string): string {
   return end === -1 ? url : `${url.slice(0, end)}?${REDACTED}`;
 }
 
-/** `apiKey`, `api_key` and `API Key` as `api-key`. */
-function dashedWordsOf(name: string): string {
+/**
+ * `apiKey`, `api_key` and `API Key` as `api-key`.
+ * A run of capitals is matched from its first letter only (`(?<![A-Z])`), so it is read once.
+ */
+export function dashedWordsOf(name: string): string {
   return name
     .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')
+    .replace(/(?<![A-Z])([A-Z]+)([A-Z][a-z])/g, '$1-$2')
     .replace(/[_\s]+/g, '-')
     .toLowerCase();
 }

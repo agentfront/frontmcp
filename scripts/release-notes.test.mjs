@@ -148,3 +148,35 @@ test('says so when a release has only chores', () => {
   assert.match(fallbackCard, /title="FrontMCP v1\.9\.7: Maintenance release"/);
   assert.match(fallbackCard, /This release has no user-facing changes\./);
 });
+
+test('reads the type, scope and summary of unusual titles as before', () => {
+  const titles = [
+    'feat: add a thing (#12)',
+    'feat:   spaced summary',
+    'fix(cli)!: break it',
+    'feat:',
+    'feat:  ',
+    'feat: \t',
+    'docs: x',
+    'feat:\tTabbed',
+    'feat:\nNext line',
+    'weird title',
+    'feat: a\nb',
+  ];
+  const { changelog } = fallbackNotes(
+    '1.0.0',
+    titles.map((title, index) => ({ title, number: 100 + index })),
+  );
+  assert.equal(
+    changelog,
+    '**Breaking Changes**\n\n- **cli:** Break it (#102)\n\n**Features**\n\n- Add a thing (#100)\n- Spaced summary (#101)\n-   (#104)\n- \t (#105)\n- Tabbed (#107)\n- Next line (#108)\n\n**Improvements**\n\n- Feat: (#103)\n- Weird title (#109)\n- Feat: a\nb (#110)\n\n**Documentation**\n\n- X (#106)',
+  );
+});
+
+test('reads a long title and a long answer in linear time', () => {
+  const started = performance.now();
+  fallbackNotes('1.0.0', [{ title: `feat:${' '.repeat(100_000)}x\n`, number: 1 }]);
+  assert.equal(parseNotes(`${'\n'.repeat(100_000)}x`, '1.0.0'), undefined);
+  assert.equal(parseNotes(`${card('1.0.0', `${'\r'.repeat(100_000)}x`)}`, '1.0.0'), undefined);
+  assert.ok(performance.now() - started < 50, `took ${performance.now() - started} ms`);
+});

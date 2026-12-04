@@ -43,6 +43,7 @@ export function userConfigKeyToEnvName(key: string): string {
   return key
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/[^A-Za-z0-9]+/g, '_')
+    // eslint-disable-next-line regexp/no-super-linear-move -- the replace above leaves single underscores, and keys come from the project's own manifest
     .replace(/^_+|_+$/g, '')
     .toUpperCase();
 }

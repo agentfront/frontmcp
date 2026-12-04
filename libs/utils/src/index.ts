@@ -51,6 +51,8 @@ export {
   readBodyWithLimit,
   readTextWithLimit,
   ResponseTooLargeError,
+  parseBearerToken,
+  parseAuthorizationCredentials,
 } from './http';
 export type { CookieOptions, SecureDetectionRequest, LimitedBodySource } from './http';
 

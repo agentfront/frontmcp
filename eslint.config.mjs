@@ -1,4 +1,5 @@
 import nx from '@nx/eslint-plugin';
+import regexp from 'eslint-plugin-regexp';
 
 export default [
   ...nx.configs['flat/base'],
@@ -87,6 +88,16 @@ export default [
     // Override or add rules here
     rules: {
       '@typescript-eslint/no-unsafe-function-type': 'off',
+    },
+  },
+  {
+    // Regular expressions must run in linear time. A disable needs a reason
+    // (why the input is bounded or trusted); see "Regular expressions" in CLAUDE.md.
+    files: ['**/*.ts', '**/*.tsx', '**/*.cts', '**/*.mts', '**/*.js', '**/*.jsx', '**/*.cjs', '**/*.mjs'],
+    plugins: { regexp },
+    rules: {
+      'regexp/no-super-linear-backtracking': 'error',
+      'regexp/no-super-linear-move': 'error',
     },
   },
   {

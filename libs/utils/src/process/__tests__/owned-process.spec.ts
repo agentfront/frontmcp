@@ -120,6 +120,33 @@ describe('parseProcessList', () => {
       { pid: 813, ppid: 1, pgid: 1, zombie: true, command: '[node] <defunct>' },
     ]);
   });
+
+  it('reads the same lines as the previous regular expression', () => {
+    const previous = (line: string) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+    const lines = [
+      '  1 0 1 S cmd',
+      '1 0 1 S   cmd  with  args  ',
+      '1 0 1 S ',
+      '1 0 1 S \t ',
+      '1 0 1 S',
+      '1 0 1 S\tcmd\r',
+      '1 0 1 S \r cmd',
+      '1 0 1 S \u00a0cmd',
+      'x 0 1 S cmd',
+    ];
+    for (const line of lines) {
+      const expected = previous(line);
+      const [info] = parseProcessList(line);
+      expect([line, info?.command]).toEqual([line, expected?.[5]]);
+    }
+  });
+
+  it('reads a line with a long run of spaces that fails at the end in linear time', () => {
+    const line = `1 0 1 S${' '.repeat(100_000)}x\r`;
+    const started = performance.now();
+    parseProcessList(line);
+    expect(performance.now() - started).toBeLessThan(50);
+  });
 });
 
 describe('reapOrphans', () => {

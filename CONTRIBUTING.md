@@ -64,6 +64,8 @@ transport/session/auth flows, also try the Inspector (`npx frontmcp inspector`) 
 - Formatting is enforced by Prettier and lint rules (run `yarn nx lint <project>` locally). Husky + lint-staged will
   format staged files on commit.
 - Add concise comments only when necessary to explain non-obvious intent.
+- Regular expressions must run in linear time on any input; see "Regular Expressions" in [CLAUDE.md](./CLAUDE.md). The
+  `regexp/no-super-linear-*` lint rules enforce it, and a disable needs a reason.
 
 ## Testing Expectations
 

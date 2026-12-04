@@ -479,12 +479,15 @@ async function scanInstalledSkills(base: string): Promise<InstalledSkillSummary[
   return summaries;
 }
 
-function extractFrontmatterDescription(content: string): string | undefined {
+/** The `description` in a SKILL.md's frontmatter, unquoted. */
+export function extractFrontmatterDescription(content: string): string | undefined {
   if (!hasFrontmatter(content)) return undefined;
   const end = content.indexOf('\n---', 4);
   if (end < 0) return undefined;
   const frontmatter = content.slice(4, end);
-  const match = frontmatter.match(/^description:\s*(.+)$/m);
+  // The value starts at its first non-space character, so the spaces before it and the value never overlap.
+  // The second branch keeps the old result for a value of only spaces at the end: its last space.
+  const match = frontmatter.match(/^description:\s*(\S.*|[^\S\n\r\u2028\u2029])$/m);
   if (!match) return undefined;
   const raw = match[1].trim();
   if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
