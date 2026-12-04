@@ -71,6 +71,15 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Keep this run's cherry-pick scripts
+        # Later steps check out other revisions (main, or a parent PR's cherry-pick branch), whose scripts can be
+        # older than this workflow and miss commands it calls. Every call runs this revision's copy instead.
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/cherry-pick-scripts"
+          cp scripts/cherry-pick-stack.mjs scripts/cherry-pick-commits.mjs "$RUNNER_TEMP/cherry-pick-scripts/"
+          echo "CHERRY_PICK_STACK=$RUNNER_TEMP/cherry-pick-scripts/cherry-pick-stack.mjs" >> "$GITHUB_ENV"
+
       - name: Configure git user
         run: |
           git config user.name "agentfront[bot]"
@@ -175,7 +184,7 @@ jobs:
           # On origin, a branch an open PR uses (a cherry-pick opened with `local-pr`, or by an earlier run) is never
           # deleted or force-pushed: the run leaves it alone. Only a branch whose commits nothing needs starts over.
           BRANCH_STATE="$RUNNER_TEMP/branch.json"
-          node scripts/cherry-pick-stack.mjs branch pull-request "$PR_NUMBER" "$CHERRY_BRANCH" "$CHERRY_BASE" > "$BRANCH_STATE"
+          node "$CHERRY_PICK_STACK" branch pull-request "$PR_NUMBER" "$CHERRY_BRANCH" "$CHERRY_BASE" > "$BRANCH_STATE"
           jq -c 'del(.comment)' "$BRANCH_STATE"
           case "$(jq -r .action "$BRANCH_STATE")" in
             keep|leave)
@@ -287,7 +296,7 @@ jobs:
         run: |
           set -euo pipefail
           FILES="$RUNNER_TEMP/workflow-files.txt"
-          node scripts/cherry-pick-stack.mjs workflow-files "origin/$CHERRY_BASE" > "$FILES"
+          node "$CHERRY_PICK_STACK" workflow-files "origin/$CHERRY_BASE" > "$FILES"
           if [ -s "$FILES" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "The cherry-pick changes workflow files:"
@@ -385,7 +394,7 @@ jobs:
           HANDOFF="$RUNNER_TEMP/handoff.json"
           OPEN_ISSUES="$RUNNER_TEMP/open-issues.json"
           gh issue list --state open --label cherry-pick --limit 200 --json number,title,body,url > "$OPEN_ISSUES" || echo '[]' > "$OPEN_ISSUES"
-          node scripts/cherry-pick-stack.mjs render handoff pull-request "$ORIGINAL_PR" "$CHERRY_BASE" "$CHERRY_BRANCH" "$RUNNER_TEMP/workflow-files.txt" \
+          node "$CHERRY_PICK_STACK" render handoff pull-request "$ORIGINAL_PR" "$CHERRY_BASE" "$CHERRY_BRANCH" "$RUNNER_TEMP/workflow-files.txt" \
             --release-branch "$RELEASE_BRANCH" --open-issues "$OPEN_ISSUES" > "$HANDOFF"
           # A warning, not a notice: it shows at the top of the run page and on the PR's checks.
           jq -r .warning "$HANDOFF"
@@ -573,6 +582,15 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Keep this run's cherry-pick scripts
+        # Later steps check out other revisions (main, or a parent PR's cherry-pick branch), whose scripts can be
+        # older than this workflow and miss commands it calls. Every call runs this revision's copy instead.
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/cherry-pick-scripts"
+          cp scripts/cherry-pick-stack.mjs scripts/cherry-pick-commits.mjs "$RUNNER_TEMP/cherry-pick-scripts/"
+          echo "CHERRY_PICK_STACK=$RUNNER_TEMP/cherry-pick-scripts/cherry-pick-stack.mjs" >> "$GITHUB_ENV"
+
       - name: Configure git user
         run: |
           git config user.name "agentfront[bot]"
@@ -591,7 +609,7 @@ jobs:
         run: |
           set -euo pipefail
           PLAN="$RUNNER_TEMP/plan.json"
-          node scripts/cherry-pick-stack.mjs plan "$STACK_INPUT" --pull-requests "$PULL_REQUESTS" --wait "$WAIT_SECONDS" > "$PLAN"
+          node "$CHERRY_PICK_STACK" plan "$STACK_INPUT" --pull-requests "$PULL_REQUESTS" --wait "$WAIT_SECONDS" > "$PLAN"
           jq -c '{stack, releaseBranch, open, closed, pullRequests: [.pullRequests[] | {number, commits}]}' "$PLAN"
           STACK=$(jq -r .stack "$PLAN")
           {
@@ -616,7 +634,7 @@ jobs:
           BRANCH_STATE="$RUNNER_TEMP/branch.json"
           git fetch --quiet origin "$DEFAULT_BRANCH"
           git checkout -B "$CHERRY_BRANCH" "origin/$DEFAULT_BRANCH"
-          node scripts/cherry-pick-stack.mjs branch stack "$STACK" "$CHERRY_BRANCH" "$DEFAULT_BRANCH" > "$BRANCH_STATE"
+          node "$CHERRY_PICK_STACK" branch stack "$STACK" "$CHERRY_BRANCH" "$DEFAULT_BRANCH" > "$BRANCH_STATE"
           jq -c 'del(.comment)' "$BRANCH_STATE"
           case "$(jq -r .action "$BRANCH_STATE")" in
             keep|leave)
@@ -629,7 +647,7 @@ jobs:
               git push --force-with-lease="refs/heads/$CHERRY_BRANCH:$(jq -r .sha "$BRANCH_STATE")" origin --delete "$CHERRY_BRANCH"
               ;;
           esac
-          node scripts/cherry-pick-stack.mjs apply "$RUNNER_TEMP/plan.json" > "$RESULT"
+          node "$CHERRY_PICK_STACK" apply "$RUNNER_TEMP/plan.json" > "$RESULT"
           {
             echo "picked=$(jq '.picked | length' "$RESULT")"
             echo "already_applied=$(jq -r '[.alreadyApplied[] | "#\(.number)"] | join(", ")' "$RESULT")"
@@ -672,7 +690,7 @@ jobs:
         run: |
           set -euo pipefail
           FILES="$RUNNER_TEMP/workflow-files.txt"
-          node scripts/cherry-pick-stack.mjs workflow-files "origin/$DEFAULT_BRANCH" > "$FILES"
+          node "$CHERRY_PICK_STACK" workflow-files "origin/$DEFAULT_BRANCH" > "$FILES"
           if [ -s "$FILES" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "The cherry-pick changes workflow files:"
@@ -692,7 +710,7 @@ jobs:
           set -euo pipefail
           PULL_REQUEST="$RUNNER_TEMP/pull-request.json"
           git push origin "$CHERRY_BRANCH"
-          node scripts/cherry-pick-stack.mjs render pull-request "$RUNNER_TEMP/result.json" "$DEFAULT_BRANCH" "$CHERRY_BRANCH" > "$PULL_REQUEST"
+          node "$CHERRY_PICK_STACK" render pull-request "$RUNNER_TEMP/result.json" "$DEFAULT_BRANCH" "$CHERRY_BRANCH" > "$PULL_REQUEST"
           PR_URL=$(gh pr create \
             --base "$DEFAULT_BRANCH" \
             --head "$CHERRY_BRANCH" \
@@ -711,7 +729,7 @@ jobs:
           STACK: ${{ steps.plan.outputs.stack }}
           PR_URL: ${{ steps.pr.outputs.pr_url }}
         run: |
-          node scripts/cherry-pick-stack.mjs render comment "$STACK" "$DEFAULT_BRANCH" "$PR_URL" | gh pr comment "$TOP_PR" --body-file -
+          node "$CHERRY_PICK_STACK" render comment "$STACK" "$DEFAULT_BRANCH" "$PR_URL" | gh pr comment "$TOP_PR" --body-file -
 
       - name: Hand the cherry-pick to a maintainer (workflow files)
         if: steps.apply.outputs.conflict == '' && steps.workflows.outputs.changed == 'true'
@@ -731,7 +749,7 @@ jobs:
           HANDOFF="$RUNNER_TEMP/handoff.json"
           OPEN_ISSUES="$RUNNER_TEMP/open-issues.json"
           gh issue list --state open --label cherry-pick --limit 200 --json number,title,body,url > "$OPEN_ISSUES" || echo '[]' > "$OPEN_ISSUES"
-          node scripts/cherry-pick-stack.mjs render handoff stack "$STACK" "$DEFAULT_BRANCH" "$CHERRY_BRANCH" "$RUNNER_TEMP/workflow-files.txt" \
+          node "$CHERRY_PICK_STACK" render handoff stack "$STACK" "$DEFAULT_BRANCH" "$CHERRY_BRANCH" "$RUNNER_TEMP/workflow-files.txt" \
             --pull-requests "$PULL_REQUESTS" --release-branch "$RELEASE_BRANCH" --open-issues "$OPEN_ISSUES" > "$HANDOFF"
           # A warning, not a notice: it shows at the top of the run page and on the PR's checks.
           jq -r .warning "$HANDOFF"
@@ -811,7 +829,7 @@ jobs:
           else
             git push origin "$CHERRY_BRANCH"
           fi
-          node scripts/cherry-pick-stack.mjs render issue "$RUNNER_TEMP/result.json" "$DEFAULT_BRANCH" "$CHERRY_BRANCH" "${RENDER_ARGS[@]}" > "$ISSUE"
+          node "$CHERRY_PICK_STACK" render issue "$RUNNER_TEMP/result.json" "$DEFAULT_BRANCH" "$CHERRY_BRANCH" "${RENDER_ARGS[@]}" > "$ISSUE"
           ISSUE_URL=$(gh issue create \
             --title "$(jq -r .title "$ISSUE")" \
             --body "$(jq -r .body "$ISSUE")" \

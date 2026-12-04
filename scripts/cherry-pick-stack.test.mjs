@@ -1059,7 +1059,7 @@ describe('the cherry-pick branch on origin', () => {
   test('both jobs ask the script before they delete the branch, and delete only the head they checked', async () => {
     const workflow = await fs.readFile(workflowPath, 'utf8');
     assert.ok(!workflow.includes('git push origin --delete'), 'an unguarded delete of the cherry-pick branch');
-    assert.equal(workflow.match(/cherry-pick-stack\.mjs branch (stack|pull-request) /g).length, 2);
+    assert.equal(workflow.match(/node "\$CHERRY_PICK_STACK" branch (stack|pull-request) /g).length, 2);
     const deletes = workflow.match(/^.*--delete "\$CHERRY_BRANCH".*$/gm);
     assert.equal(deletes.length, 2);
     for (const line of deletes) {
@@ -1069,6 +1069,40 @@ describe('the cherry-pick branch on origin', () => {
       );
     }
     assert.equal(workflow.match(/outputs\.left_alone == 'true'/g).length, 2);
+  });
+
+  test("both jobs run this revision's copy of the script, kept before they check out another revision", async () => {
+    const workflow = await fs.readFile(workflowPath, 'utf8');
+    for (const job of ['cherry-pick', 'cherry-pick-stack']) {
+      const start = workflow.indexOf(`\n  ${job}:\n`);
+      assert.ok(start >= 0, `job ${job}`);
+      const next = workflow.slice(start + 1).search(/\n  [a-z-]+:\n/);
+      const body = next < 0 ? workflow.slice(start) : workflow.slice(start, start + 1 + next);
+      const pin = body.indexOf(
+        'cp scripts/cherry-pick-stack.mjs scripts/cherry-pick-commits.mjs "$RUNNER_TEMP/cherry-pick-scripts/"',
+      );
+      assert.ok(pin >= 0, `${job} keeps its own copy of the scripts`);
+      assert.ok(pin < body.indexOf('git checkout'), `${job} keeps the copy before it checks out another revision`);
+      assert.ok(!/^\s*[^#\s].*node scripts\/cherry-pick-stack\.mjs /m.test(body), `${job} runs the checked-out script`);
+      assert.ok(body.includes('node "$CHERRY_PICK_STACK" '), `${job} runs the kept copy`);
+    }
+  });
+
+  test('the kept copy runs from a folder of its own', async () => {
+    const folder = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cherry-pick-scripts-')));
+    try {
+      for (const file of ['cherry-pick-stack.mjs', 'cherry-pick-commits.mjs']) {
+        await fs.copyFile(path.join(__dirname, file), path.join(folder, file));
+      }
+      const res = spawnSync(process.execPath, [path.join(folder, 'cherry-pick-stack.mjs'), 'mode', 'abc'], {
+        cwd: folder,
+        encoding: 'utf8',
+      });
+      assert.equal(res.status, 1);
+      assert.match(res.stderr, /Expected a stack or pull request number, got "abc"/);
+    } finally {
+      await fs.rm(folder, { recursive: true, force: true });
+    }
   });
 
   describe('the branch command', () => {
