@@ -18,6 +18,7 @@ interface ProviderLike {
   scope?: ProviderScope;
   description?: string;
   id?: string;
+  perEndpoint?: boolean;
   metadata?: ProviderMetadata;
 }
 
@@ -46,6 +47,7 @@ function extractProviderMetadata(item: ProviderLike): ProviderMetadata {
   if (item.scope !== undefined) topLevel.scope = item.scope;
   if (item.description !== undefined) topLevel.description = item.description;
   if (item.id !== undefined) topLevel.id = item.id;
+  if (item.perEndpoint !== undefined) topLevel.perEndpoint = item.perEndpoint;
 
   // Merge: nested first, then top-level overrides
   // Provide a default name if none specified

@@ -31,9 +31,11 @@ import type { HealthService } from '../health';
 import type { FileLogTransportInstance } from '../logger/instances/instance.file-logger';
 import LoggerRegistry from '../logger/logger.registry';
 import type { MetricsService } from '../metrics';
-import { containerHandleOf } from '../provider/container-handle';
+import { serverProvidersOn } from '../provider/borrow-providers';
+import { containerHandleOf, type ContainerHandle } from '../provider/container-handle';
 import ProviderRegistry from '../provider/provider.registry';
-import { type Scope } from '../scope/scope.instance';
+import { assertSharedServerProviders, splitServerProviders } from '../provider/server-providers';
+import { Scope } from '../scope/scope.instance';
 import { ScopeRegistry } from '../scope/scope.registry';
 import { type FrontMcpServerInstance } from '../server/server.instance';
 import type { SharedServerOptions } from '../shared/shared-server.options';
@@ -173,6 +175,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
   private logger: LoggerRegistry;
   private providers: ProviderRegistry;
   private scopes: ScopeRegistry;
+  /** The server's providers shared by every scope (`@FrontMcp({ providers })`), built once before them. */
+  private serverProviders?: ProviderRegistry;
   private log?: FrontMcpLogger;
   private shutdownPromise?: Promise<void>;
   /** The start itself, before a failure is released: shutdown waits for it, since `ready` waits for shutdown. */
@@ -228,8 +232,24 @@ export class FrontMcpInstance implements FrontMcpInterface {
     const tag = [name, version].filter(Boolean).join(' v');
     this.log?.info(`Initializing FrontMCP${tag ? ` "${tag}"` : ''}...`);
 
-    this.scopes = new ScopeRegistry(this.providers);
+    await this.buildServerProviders(container);
+    this.scopes = new ScopeRegistry(this.providers, this.serverProviders);
     await this.scopes.ready;
+  }
+
+  /**
+   * The server's providers (`@FrontMcp({ providers })`), built once before any scope, so every endpoint (the root,
+   * each `standalone` app, each app of `splitByApp`) uses one instance: their `onBootstrap()` runs here, once. Those
+   * marked `perEndpoint: true`, and those built per request, are left to each scope. A shared provider that injects
+   * what each scope builds for itself is refused before anything is built.
+   */
+  private async buildServerProviders(container: ContainerHandle | undefined): Promise<void> {
+    const declared = serverProvidersOn(this.config.providers ?? [], container);
+    const { shared, perEndpoint } = splitServerProviders(declared, Scope.frameworkTokens);
+    assertSharedServerProviders(shared, perEndpoint, Scope.ownTokens);
+    // Kept before it is ready, so a start that fails here still shuts down the providers it bootstrapped
+    this.serverProviders = new ProviderRegistry(shared, this.providers);
+    await this.serverProviders.ready;
   }
 
   async start() {
@@ -307,6 +327,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /** Run every provider's `onReady()`, once; a host built from `createForGraph()` calls it when it starts serving. */
   async emitProvidersReady(): Promise<void> {
+    // The shared server providers first, once, then each scope's (its apps', plugins' and agents')
+    if (this.serverProviders && this.log) await this.serverProviders.runReadyHooks(this.log);
     for (const scope of this.getScopes() as Scope[]) {
       await scope.providers.runReadyHooks(scope.logger);
     }
@@ -338,8 +360,29 @@ export class FrontMcpInstance implements FrontMcpInterface {
     for (const scope of scopes) {
       await this.bestEffort('scope dispose', () => scope.dispose(), failures);
     }
+    // The shared server providers shut down once, after every scope has stopped
+    await this.bestEffort('server providers shutdown', () => this.shutdownServerProviders(), failures);
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) throw new AggregateError(failures, `Graceful shutdown: ${failures.length} steps failed`);
+  }
+
+  /**
+   * Dispose every scope, then shut the server's shared providers down: what an in-process server (`connect()`) does
+   * once its last client is gone. Each runs once, whichever path asks first.
+   *
+   * @internal
+   */
+  async disposeScopes(): Promise<void> {
+    await Promise.all((this.scopes?.getScopes() ?? []).map((scope) => (scope as Scope).dispose()));
+    await this.shutdownServerProviders();
+  }
+
+  /** Run the shared server providers' `onShutdown()` (after every scope's), then release them; once. */
+  private async shutdownServerProviders(): Promise<void> {
+    const serverProviders = this.serverProviders;
+    if (!serverProviders) return;
+    if (this.log) await serverProviders.runShutdownHooks(this.log);
+    serverProviders.dispose();
   }
 
   private async bestEffort(step: string, run: () => Promise<void> | undefined, failures: unknown[]): Promise<void> {

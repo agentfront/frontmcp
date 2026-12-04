@@ -145,3 +145,35 @@ export class InvalidDependencyScopeError extends InternalMcpError {
     super(message, 'INVALID_DEPENDENCY_SCOPE');
   }
 }
+
+/** The catalog entry of the 2.0 server-provider default, which the errors below name. */
+const SHARED_SERVER_PROVIDERS_ENTRY =
+  'https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-041-server-providers-are-one-instance-per-server';
+
+/**
+ * A server provider (`@FrontMcp({ providers })`) is one instance for every endpoint, built before any of them, so it
+ * can't inject what each endpoint builds for itself (`Scope`, `ScopeEntry`, `FrontMcpContextStorage`, ...), nor a
+ * server provider built per endpoint (`perEndpoint: true`).
+ */
+export class ServerProviderScopeTokenError extends InternalMcpError {
+  constructor(providerName: string, injectedName: string) {
+    super(
+      `Server provider "${providerName}" injects "${injectedName}", which each endpoint builds for itself, ` +
+        'but a server provider is one instance for every endpoint. ' +
+        `Set perEndpoint: true on "${providerName}" to build it once per endpoint, ` +
+        `or move it to @App({ providers }). See ${SHARED_SERVER_PROVIDERS_ENTRY}`,
+      'SERVER_PROVIDER_SCOPE_TOKEN',
+    );
+  }
+}
+
+/** `perEndpoint: true` on a provider that isn't a server provider: an app's providers already belong to its endpoint. */
+export class PerEndpointProviderError extends InternalMcpError {
+  constructor(providerName: string, owner: string) {
+    super(
+      `Provider "${providerName}" of ${owner} sets perEndpoint, which only @FrontMcp({ providers }) takes: ` +
+        "an app's providers already belong to its endpoint. Remove perEndpoint, or move the provider to the server",
+      'PER_ENDPOINT_PROVIDER',
+    );
+  }
+}

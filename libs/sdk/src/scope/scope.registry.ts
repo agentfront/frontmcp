@@ -21,10 +21,20 @@ import { normalizeAppScope, normalizeMultiAppScope, scopeDiscoveryDeps } from '.
 export class ScopeRegistry extends RegistryAbstract<ScopeEntry, ScopeRecord, FrontMcpConfigType> {
   private logger?: FrontMcpLogger;
 
-  constructor(globalProviders: ProviderRegistry) {
+  /**
+   * @param serverProviders - The server's shared providers, built once before the scopes; each scope's providers are
+   *   built below them.
+   */
+  constructor(
+    globalProviders: ProviderRegistry,
+    private readonly serverProviders?: ProviderRegistry,
+  ) {
     const metadata = globalProviders.get(FrontMcpConfig);
-    super('ScopeRegistry', globalProviders, metadata);
+    // Built here rather than by the base class, which would start before `serverProviders` is set
+    super('ScopeRegistry', globalProviders, metadata, false);
     this.logger = globalProviders.get(FrontMcpLogger)?.child('ScopeRegistry');
+    this.buildGraph();
+    this.ready = this.initialize();
   }
 
   protected override buildMap(metadata: FrontMcpConfigType): RegistryBuildMapResult<ScopeRecord> {
@@ -100,10 +110,10 @@ export class ScopeRegistry extends RegistryAbstract<ScopeEntry, ScopeRecord, Fro
       let scope: ScopeEntry;
       switch (rec.kind) {
         case ScopeKind.SPLIT_BY_APP:
-          scope = new Scope(rec, this.providers);
+          scope = new Scope(rec, this.providers, this.serverProviders);
           break;
         case ScopeKind.MULTI_APP:
-          scope = new rec.provide(rec, this.providers);
+          scope = new rec.provide(rec, this.providers, this.serverProviders);
           break;
         default:
           throw new InvalidRegistryKindError('scope', String((rec as { kind: string }).kind));

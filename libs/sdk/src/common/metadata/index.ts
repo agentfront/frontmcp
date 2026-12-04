@@ -1,7 +1,6 @@
 // Re-export DI metadata types for backwards compatibility
-// ProviderScope is an enum (has runtime value), ProviderMetadata is type-only
+// ProviderScope is an enum (has runtime value); ProviderMetadata (with `perEndpoint`) is ./provider.metadata's
 export { ProviderScope } from '@frontmcp/di';
-export type { ProviderMetadata } from '@frontmcp/di';
 
 export * from './front-mcp.metadata';
 export * from './output-policy';

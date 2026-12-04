@@ -8,6 +8,7 @@ import PluginRegistry, { type PluginScopeInfo } from '../../plugin/plugin.regist
 import PromptRegistry from '../../prompt/prompt.registry';
 import { borrowProviders } from '../../provider/borrow-providers';
 import ProviderRegistry from '../../provider/provider.registry';
+import { refusePerEndpoint } from '../../provider/server-providers';
 import ResourceRegistry from '../../resource/resource.registry';
 import SkillRegistry from '../../skill/skill.registry';
 import ToolRegistry from '../../tool/tool.registry';
@@ -41,6 +42,8 @@ export class AppLocalInstance extends AppEntry<LocalAppMetadata> {
   protected async initialize() {
     this.logger?.verbose(`Initializing app: ${this.metadata.name} (id: ${this.id})`);
 
+    // `perEndpoint` is the server's: an app's providers already belong to its endpoint
+    refusePerEndpoint(this.metadata.providers ?? [], `@App "${this.metadata.name}"`);
     // On a container, the app's own providers it built are used as they are
     const built = this.scopeProviders.container?.apps.get(this.token);
     this.appProviders = new ProviderRegistry(
