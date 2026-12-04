@@ -152,49 +152,52 @@ class DeployAppTool extends ToolContext {
 For a `required: true` provider with no credentials, the framework's call-tool
 flow runs a credential gate **before** `execute()`:
 
-1. The framework aborts the call BEFORE `execute()` runs.
-2. The client receives a JSON-RPC error with **code `-32001`** (MCP `UNAUTHORIZED`)
-   and this `data` payload:
+1. The framework aborts the call BEFORE `execute()` runs with `ToolCredentialsRequiredError`.
+2. The answer depends on the client, so the user always sees what to do:
+   - **The client declared URL-mode elicitation** (`capabilities.elicitation.url`): it is asked to open the connect
+     page. On a 2025-11-25 session that is JSON-RPC error **`-32042`** (URLElicitationRequiredError), whose
+     `data.elicitations` lists one URL-mode elicitation per provider (`mode: 'url'`, `elicitationId`, `url`,
+     `message`); the client opens the page and retries the call. On protocol 2026-07-28 it is an `input_required`
+     result whose input request `connect-<provider>` is a URL-mode `elicitation/create`; the client's retry carries
+     the answer, and the gate checks the credential again. A retry that still has no credential (the user declined,
+     or accepted without connecting) gets the result below instead of a new question.
+   - **Any other client**: an `isError` result whose text tells the model what to ask the user, and `_meta` with the
+     same fields:
 
    ```json
    {
-     "tool": "deploy_app",
-     "providers": ["github"],
-     "authUrl": "https://your-server/oauth/connect?token=…",
-     "auth_url": "https://your-server/oauth/connect?token=…"
+     "isError": true,
+     "content": [
+       { "type": "text", "text": "Connect github to use deploy_app: https://your-server/oauth/connect?token=…" }
+     ],
+     "_meta": {
+       "code": "TOOL_CREDENTIALS_REQUIRED",
+       "tool": "deploy_app",
+       "providers": ["github"],
+       "authUrl": "https://your-server/oauth/connect?token=…",
+       "errorId": "err_…",
+       "timestamp": "…"
+     }
    }
    ```
 
    - `tool` — the tool that was gated.
    - `providers` — every required provider whose credential is missing.
-   - `authUrl` / `auth_url` — the same connect/authorize URL under both the
-     camelCase key (primary) and the snake_case key (matching the app-level
-     `authorization_required` error), so either convention resolves. Present
-     when the framework can mint a connect URL for the session.
-   - `signInRequired: true` — set instead of `authUrl` when the caller isn't
-     signed in: no connect URL works before sign-in, so none is given.
+   - `authUrl` — the connect page of the first one, when the framework can mint one for the session.
+   - `signInRequired: true` — set instead of `authUrl` when the caller isn't signed in: no connect URL works before
+     sign-in, so none is given, and the text says `Sign in to this server, then connect github to use deploy_app.`
 
-   The message names the provider and points at the data, never holding the
-   URL: clients echo messages into transcripts and logs, and the signed link
-   lets whoever holds it connect a credential for the caller for 10 minutes.
-
-   ```text
-   Tool "deploy_app" requires credentials for github which are not connected for this session. Connect github to continue: open the link in this error's data (authUrl).
-   Tool "deploy_app" requires credentials for github, and this caller isn't signed in. Sign in to this server, then connect github.
-   ```
+   The connect link is bound to the signed-in browser (the link's holder still has to be that user), so passing it
+   through the model is safe. It stays out of the error's own `message`, which reaches logs.
 
 3. The user opens the URL and connects the credential. A signed-in caller who has no credential vault yet gets one
    created there.
 4. The client retries the tool call — the gate now passes and `execute()` runs.
 
-A client that declared URL-mode elicitation (`capabilities.elicitation.url`) is
-asked to open the connect page instead (`elicitation/create` with `mode: 'url'`
-and the URL), on a server with `elicitation: { enabled: true }`. When the user
-accepts, the gate checks again and the call runs if the credential is now
-connected; otherwise it answers the same `-32001`. On protocol 2026-07-28 the
-question travels as an `input_required` result under the key
-`connect-<provider>`, and the client's retry carries the answer. A caller who
-has to sign in first isn't asked.
+A tool that throws `ToolCredentialsRequiredError` itself, or passes it to `this.fail()`, gets the same answer. A
+resource or prompt that raises it is asked the same way with URL-mode elicitation, and otherwise answers JSON-RPC
+`-32003` with the same `data`. A task stores the `isError` result: a stored outcome can't ask the client.
+FrontMCP never answers it with `-32001`.
 
 This is handled by the framework — you don't write any of this in `execute()`.
 
@@ -208,7 +211,7 @@ This is handled by the framework — you don't write any of this in `execute()`.
 `@frontmcp/plugin-skilled-openapi` reads the same providers for a bundle's auth
 bindings: `SkilledOpenApiPlugin.init({ authProviders: { 'billing-token': 'billing' } })`
 sends each caller the credential they connected as `billing`, and a caller who
-hasn't connected it gets the same `-32001` error, from the action that needed it.
+hasn't connected it gets the same answer, from the action that needed it.
 A `vaultRef` listed in both its `credentials` and `authProviders` is refused at
 startup (`VaultRefListedTwiceError`).
 
@@ -291,9 +294,9 @@ with a signed-in user (`transparent` and `remote` included):
 }
 ```
 
-- A tool that lists `crm` in `authProviders` and has none is refused with JSON-RPC error `-32001`, whose
-  `data.authUrl` is `<server>/oauth/connect?token=…`, or with a URL-mode elicitation when the client takes one. A caller
-  who isn't signed in gets `signInRequired: true` and no link.
+- A tool that lists `crm` in `authProviders` and has none is refused with a URL-mode elicitation when the client takes
+  one, else an `isError` result whose text and `_meta.authUrl` give `<server>/oauth/connect?token=…`. A caller who
+  isn't signed in gets `signInRequired: true` and no link.
 - The link is signed for the caller (subject, issuer and tenant) and the provider, works once, and lasts ten minutes.
   `{ ok: false, message }` shows the page again with the message and leaves the link usable. What `verify` returns is
   kept with `set()`, so the change is reported and the cache plugin drops the caller's entries.
