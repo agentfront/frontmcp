@@ -1,6 +1,7 @@
 // dynamic-adapter.ts
 import { DynamicAdapterNameError, InvalidEntityError } from '../../errors';
 import { type AdapterInterface, type AdapterType, type FrontMcpAdapterResponse, type Reference } from '../interfaces';
+import { ADAPTER_TOKEN_PREFIX } from './adapter-token';
 import { isAdapterInstance } from './dynamic.utils';
 
 // keep your original options union; just add optional `providers`
@@ -34,9 +35,6 @@ type AdapterOptionsOf<TThis extends AdapterClassWithOptions<unknown>> = TThis['p
 
 /** `init()` returns a value record, or a factory record for `init({ useFactory })`, never a `useClass` record. */
 type AdapterReturn<T> = Exclude<AdapterType, { useClass: unknown }>;
-
-/** Tracks adapter names per class to detect duplicates at registration time */
-const usedAdapterNames = new WeakMap<object, Set<string>>();
 
 /** The options each `init(options)` adapter was built with. */
 const initOptionsByAdapter = new WeakMap<object, object>();
@@ -99,11 +97,13 @@ export abstract class DynamicAdapter<TOptions extends object> implements Adapter
    * of the same class with different configurations (e.g., multiple OpenAPI
    * adapters for different APIs).
    *
-   * **IMPORTANT:** The `name` option must be unique per adapter class.
-   * Registering two adapters with the same class and name will throw an error.
+   * **IMPORTANT:** The `name` option must be unique per adapter class within one
+   * `adapters` list: a server built with two adapters of the same class and name
+   * fails to start with `DynamicAdapterNameError`. Another server in the process
+   * (a test, a hot reload) may use the name again.
    *
    * @param options - Adapter options including required `name` field
-   * @throws Error if `name` is missing/empty or if a duplicate name is detected
+   * @throws Error if `name` is missing/empty
    */
   static init<TThis extends AdapterClassWithOptions<any>>(
     this: TThis,
@@ -123,26 +123,12 @@ export abstract class DynamicAdapter<TOptions extends object> implements Adapter
       );
     }
 
-    // Check for duplicate names within the same adapter class
-    let namesForClass = usedAdapterNames.get(this);
-    if (!namesForClass) {
-      namesForClass = new Set();
-      usedAdapterNames.set(this, namesForClass);
-    }
-
-    if (namesForClass.has(adapterName)) {
-      throw new DynamicAdapterNameError(
-        `Duplicate adapter name '${adapterName}' for ${this.name}. ` +
-          `Each adapter instance must have a unique name within the same adapter class. ` +
-          `Already registered: [${[...namesForClass].join(', ')}]`,
-      );
-    }
-    namesForClass.add(adapterName);
-
     // Create unique token for this adapter instance.
     // Using Symbol.for() ensures stable identity across module boundaries
-    // while allowing multiple adapters of the same class.
-    const uniqueToken = Symbol.for(`adapter:${this.name}:${adapterName}`);
+    // while allowing multiple adapters of the same class. Two adapters of one class and name are
+    // refused where a server registers them (`AdapterRegistry`), not here: a name kept for the life
+    // of the process would refuse it to the next server (a test, a hot reload).
+    const uniqueToken = Symbol.for(`${ADAPTER_TOKEN_PREFIX}${this.name}:${adapterName}`);
 
     if ('useFactory' in options) {
       const { inject, useFactory, ...rest } = typedOptions;

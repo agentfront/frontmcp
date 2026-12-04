@@ -142,8 +142,9 @@ function errorMessage(err: unknown): string {
  * the value is a literal, ternary, env-gated, or function call.
  *
  * Approach: locate `@FrontMcp(`, find the matching `)`, walk that slice
- * tracking brace/paren depth, and at depth==1 inside a `{ ... }` collect
- * `<key>:` identifiers. Comments and strings are stripped first so a literal
+ * tracking braces and parens, and collect the `<key>:` identifiers of the
+ * outer `{ ... }` and of the objects spread into it (`...(cond ? { redis:
+ * {...} } : {})`). Comments and strings are stripped first so a literal
  * `// sqlite: { ... }` or a `'sqlite:'` string don't false-positive. Failures
  * (no decorator found, syntax we can't parse) return an empty list — never
  * throws, since this is a best-effort safety net layered on top of runtime
@@ -176,39 +177,41 @@ function scanFrontMcpDecoratorKeys(entry: string): string[] {
   }
   if (stripped[i] !== '{') return [];
 
-  // Walk the object literal, collecting top-level keys. Depth-1 = the
-  // outer `{ ... }`; deeper braces (nested object literals, ternary
-  // branches, function bodies) are skipped.
+  // Walk the object literal, collecting its top-level keys. Each open `{` or `(` pushes a frame; keys are
+  // collected in a `{` frame that holds the config's own keys: the outer `{ ... }`, and an object spread into it,
+  // `...{ redis: {...} }` or `...(cond ? { redis: {...} } : {})`, whose ternary branches (and grouping parens)
+  // are object literals of that spread. Deeper braces (nested values, call arguments, function bodies) are skipped.
   const keys = new Set<string>();
-  let depth = 0;
-  let parenDepth = 0;
-  // Detect property keys: an identifier (letters/_/$) followed by `:` at depth==1.
+  const frames: Array<{ brace: boolean; ownKeys: boolean }> = [];
+  // Detect property keys: an identifier (letters/_/$) followed by `:` in a frame of own keys.
   const keyRe = /[A-Za-z_$][A-Za-z0-9_$]*/y;
+  /** The last non-space character before `index`, and whether `...` ends there. */
+  const before = (index: number): { ch: string; spread: boolean } => {
+    let j = index - 1;
+    while (j >= 0 && /\s/.test(stripped[j])) j--;
+    return { ch: stripped[j] ?? '', spread: stripped.slice(Math.max(0, j - 2), j + 1) === '...' };
+  };
   while (i < stripped.length) {
     const ch = stripped[i];
-    if (ch === '{') {
-      depth++;
+    const top = frames[frames.length - 1];
+    if (ch === '{' || ch === '(') {
+      const prev = before(i);
+      // A spread into the config, or a branch or group of one: not a call's argument list or a function body.
+      const ofSpread =
+        top === undefined ||
+        (top.brace && top.ownKeys && prev.spread) ||
+        (!top.brace && top.ownKeys && !/[A-Za-z0-9_$)\]]/.test(prev.ch));
+      frames.push({ brace: ch === '{', ownKeys: ofSpread });
       i++;
       continue;
     }
-    if (ch === '}') {
-      depth--;
+    if (ch === '}' || ch === ')') {
+      frames.pop();
       i++;
-      if (depth === 0 && parenDepth === 0) break;
+      if (frames.length === 0) break;
       continue;
     }
-    if (ch === '(') {
-      parenDepth++;
-      i++;
-      continue;
-    }
-    if (ch === ')') {
-      parenDepth--;
-      i++;
-      if (depth === 0 && parenDepth < 0) break;
-      continue;
-    }
-    if (depth === 1 && parenDepth === 0 && /[A-Za-z_$]/.test(ch)) {
+    if (top?.brace && top.ownKeys && /[A-Za-z_$]/.test(ch)) {
       keyRe.lastIndex = i;
       const m = keyRe.exec(stripped);
       if (m) {

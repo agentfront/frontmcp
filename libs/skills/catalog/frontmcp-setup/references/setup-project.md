@@ -409,6 +409,11 @@ frontmcp dev --show-conflict
 > metadata reads it via `Number(process.env.PORT) || 3000`. Hard-coding
 > `http.port: 4000` in metadata makes the child bind to 4000 regardless of
 > `--port`/`PORT`, so the pre-flight probe becomes advisory only.
+>
+> The port `frontmcp dev` picks: `--port`, then `transport.http.port` in
+> `frontmcp.config`, then `PORT`. When `transport.http.port` and `PORT` differ,
+> it logs once that `PORT` is not used; set `transport.http.preferEnvPort: true`
+> to put `PORT` ahead of `transport.http.port`, the order 2.0 makes the default.
 
 Ctrl+C, or `SIGINT` / `SIGTERM` sent to the `frontmcp dev` process alone
 (`kill <pid>`), stops the whole tree — tsx, the server it forks and the type

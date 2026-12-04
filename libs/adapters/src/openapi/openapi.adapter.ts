@@ -29,6 +29,34 @@ import {
   type ToolTransform,
 } from './openapi.types';
 
+/**
+ * The local file a `url` option names, or `undefined` for a URL to fetch: a `file:` URL, or a string without a
+ * `scheme://` prefix (`./openapi.yaml`, `/srv/openapi.json`, `C:\specs\openapi.json`).
+ */
+export function specFilePath(url: string): string | undefined {
+  if (/^file:/i.test(url)) {
+    // `file:///C:/specs/x.json` names `C:/specs/x.json` on Windows.
+    return decodeURIComponent(new URL(url).pathname).replace(/^\/([A-Za-z]:\/)/, '$1');
+  }
+  return /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(url) ? undefined : url;
+}
+
+/** The distinct `$ref`s of `document` that point outside it (not `#...`). */
+function externalRefs(document: unknown): string[] {
+  const refs = new Set<string>();
+  const seen = new Set<object>();
+  const stack: unknown[] = [document];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object' || seen.has(node)) continue;
+    seen.add(node);
+    const ref = (node as { $ref?: unknown }).$ref;
+    if (typeof ref === 'string' && !ref.startsWith('#')) refs.add(ref);
+    for (const value of Object.values(node)) stack.push(value);
+  }
+  return [...refs];
+}
+
 /** Reserved keys that cannot be used as inputKey (prototype pollution protection) */
 const RESERVED_KEYS = ['__proto__', 'constructor', 'prototype'];
 
@@ -90,6 +118,7 @@ function createConsoleLogger(prefix: string): FrontMcpLogger {
 export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions> {
   private generator?: OpenAPIToolGenerator;
   private logger: FrontMcpLogger;
+  private warnedUnresolvedRefs = false;
   public options: OpenApiAdapterOptions;
   private poller: OpenApiSpecPoller | null = null;
   private updateCallbacks = new Set<(response: FrontMcpAdapterResponse) => void>();
@@ -114,6 +143,9 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       throw new Error(
         `[OpenAPI Adapter: ${options.name}] Polling requires URL-based options (use 'url' instead of 'spec').`,
       );
+    }
+    if (options.polling?.enabled && 'url' in options && specFilePath(options.url) !== undefined) {
+      throw new Error(`[OpenAPI Adapter: ${options.name}] Polling requires an http(s) url, not a local file.`);
     }
   }
 
@@ -291,13 +323,38 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       refResolution: this.resolveRefResolution(),
     };
 
+    let generator: OpenAPIToolGenerator;
     if ('url' in this.options) {
-      return await OpenAPIToolGenerator.fromURL(this.options.url, loadOptions);
+      const filePath = specFilePath(this.options.url);
+      generator =
+        filePath !== undefined
+          ? await OpenAPIToolGenerator.fromFile(filePath, loadOptions)
+          : await OpenAPIToolGenerator.fromURL(this.options.url, loadOptions);
     } else if ('spec' in this.options) {
-      return await OpenAPIToolGenerator.fromJSON(this.options.spec, loadOptions);
+      generator = await OpenAPIToolGenerator.fromJSON(this.options.spec, loadOptions);
     } else {
       throw new Error('Either url or spec must be provided in OpenApiAdapterOptions');
     }
+    this.warnOfUnresolvedRefs(generator);
+    return generator;
+  }
+
+  /**
+   * External `$ref`s stay as they are under the default `refResolution` (no protocol allowed), and a tool
+   * whose schema holds one describes nothing of it. Say so once, naming them and the option that resolves them.
+   */
+  private warnOfUnresolvedRefs(generator: OpenAPIToolGenerator): void {
+    if (this.warnedUnresolvedRefs || this.options.loadOptions?.refResolution !== undefined) return;
+    const refs = externalRefs(generator.getDocument?.());
+    if (refs.length === 0) return;
+    this.warnedUnresolvedRefs = true;
+    const shown = refs.slice(0, 3).join(', ') + (refs.length > 3 ? `, and ${refs.length - 3} more` : '');
+    this.logger.warn(
+      `[OpenAPI Adapter: ${this.options.name}] The spec's external $refs stay unresolved (${shown}): ` +
+        'external $ref resolution is off by default. Set loadOptions.refResolution to resolve them, e.g. ' +
+        "{ allowedProtocols: ['https'], allowedHosts: ['schemas.example.com'] }, or ['file'] for files next to a " +
+        'local spec you trust.',
+    );
   }
 
   /**
