@@ -44,6 +44,7 @@ import {
 import { hookOwnerName } from '../hooks/hook-order';
 import type HookRegistry from '../hooks/hook.registry';
 import { bindContextHookTargets, sourceMetadataOf, staticHooksFor } from '../hooks/hooks.utils';
+import { runOnOwnSlice, runsOnOwnSlice } from '../hooks/own-app-slices';
 import type ProviderRegistry from '../provider/provider.registry';
 import { sdkHttpHandler } from '../server/sdk-http-handler';
 import { writeHttpResponse } from '../server/server.validation';
@@ -595,7 +596,13 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
 
     const trace: HookTraceEntry[] | undefined = this.tracesHooks ? [] : undefined;
     const traceObserver = trace && recordHookTrace(trace);
-    const runHook: HookRunner = ({ stage, target, metadata }, run) => {
+    // A list flow runs each app's hooks on that app's entries only (BC2-042)
+    const listSlices = (FlowClass as typeof FlowBase).listHookSlices;
+    const runHook: HookRunner = ({ stage, target, metadata }, unsliced) => {
+      const run =
+        listSlices && runsOnOwnSlice(metadata)
+          ? () => runOnOwnSlice(context.state, scope, name, listSlices, metadata, unsliced)
+          : unsliced;
       const installed = observersOf(currentContext);
       const observers = traceObserver ? [...installed, traceObserver] : installed;
       if (observers.length === 0) return run();

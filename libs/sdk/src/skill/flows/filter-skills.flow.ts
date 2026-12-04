@@ -4,6 +4,8 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions, type SkillEntry } from '../../common';
 import { InvalidInputError } from '../../errors';
+import { listHookSlicesOf } from '../../hooks/own-app-slices';
+import { appOwnerIdOf } from '../../utils/lineage.utils';
 
 // z.any() used because SkillEntry is a complex abstract class type
 const skillsSchema = z.array(z.any() as z.ZodType<SkillEntry>);
@@ -51,7 +53,8 @@ const { Stage } = FlowHooksOf<'skills:filter'>(name);
  * drops is treated as absent there: left out of listings and not found when named.
  *
  * `filterSkills` is the extension point: hook it with `Will`/`Did`/`Around` and replace
- * `state.skills` with the skills the caller may see.
+ * `state.skills` with the skills the caller may see. A plugin installed on an app sees that app's
+ * skills only, unless its hook says `appliesTo: 'all-apps'`.
  */
 @Flow({
   name,
@@ -61,6 +64,11 @@ const { Stage } = FlowHooksOf<'skills:filter'>(name);
   access: 'public',
 })
 export default class FilterSkillsFlow extends FlowBase<typeof name> {
+  /** Each app's hooks run on that app's skills only (BC2-042). */
+  static override readonly listHookSlices = listHookSlicesOf(['skills'], (skill, scope) =>
+    appOwnerIdOf(scope.skills.lineageOf?.(skill as SkillEntry) ?? [], (skill as SkillEntry).owner),
+  );
+
   @Stage('parseInput')
   async parseInput() {
     const parsed = inputSchema.safeParse(this.rawInput);

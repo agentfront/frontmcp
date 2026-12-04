@@ -25,9 +25,12 @@ export const HookPhase = {
 } as const;
 
 /**
- * Which entries a hook of a plugin installed on an app runs for, in the flows about one entry
- * (`tools/call`, `resources/read`, `prompts/get`, `completion/complete`). Hooks of server-level
- * plugins, and every hook in list flows, run for every app's entries regardless.
+ * Which entries a hook of a plugin installed on an app runs for: in the flows about one entry
+ * (`tools/call`, `resources/read`, `prompts/get`, `completion/complete`), and in the list flows
+ * (`tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`), where it runs on
+ * those entries of the list only and its changes go back in their places (an `Around` list hook
+ * wraps the whole stage, so it sees every entry). A `tools/call` for a name no app has runs no
+ * app's hooks. Hooks of server-level plugins run for every app's entries regardless.
  *
  * - `'own-app'` (default): only the entries of the app the plugin is installed on.
  * - `'uncovered-apps'`: those, plus the entries of any other app for which no instance of the

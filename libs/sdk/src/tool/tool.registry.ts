@@ -31,6 +31,7 @@ import { EntryLineageIndex, ownerKeyOf, qualifiedNameOf } from '../utils/lineage
 import { normalizeOwnerPath, normalizeProviderId, normalizeSegment } from '../utils/naming.utils';
 import CallToolFlow from './flows/call-tool.flow';
 import ToolsListFlow from './flows/tools-list.flow';
+import { assertPluginToolSources } from './plugin-tool-names.check';
 import { loadExternalToolRecords } from './tool-external.loader';
 import { ToolEmitter, type ToolChangeEvent } from './tool.events';
 import { ToolInstance } from './tool.instance';
@@ -181,6 +182,9 @@ export default class ToolRegistry extends RegistryAbstract<
       scope.logger,
       scope.metadata.future?.uniqueEntryNames === true,
     );
+
+    // The scope's registry sees every app's plugin tools: one name, one source (BC2-042)
+    if (this.owner?.kind === 'scope') assertPluginToolSources(this.listAllInstances());
 
     this.bump('reset');
 

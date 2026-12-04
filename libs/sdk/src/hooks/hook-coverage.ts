@@ -54,9 +54,8 @@ function gateOf(scope: ScopeEntry, entry: HookGatedEntry): { flow: FlowName; own
  * `prompts/get` for a prompt, and `skills:filter` for a skill. The hooks are selected as those
  * flows select them, for the entry's app, so a hook's `appliesTo` counts.
  *
- * List flows run every app plugin's hooks over every app's entries. A list hook that hides what
- * its own plugin's gate refuses judges only the entries that gate judges, so each entry is listed
- * and served on the answer of the same plugin instance.
+ * List flows run an app plugin's hooks on the entries this function says they gate (BC2-042), so
+ * each entry is listed and served on the answer of the same plugin instance.
  */
 export function isEntryGatedBy(scope: ScopeEntry, entry: HookGatedEntry, target: object): boolean {
   const { flow, ownerId } = gateOf(scope, entry);
