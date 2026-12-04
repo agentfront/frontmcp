@@ -1,8 +1,12 @@
 /**
- * What a caller missing a credential sees (-32001), over real sessions against the `auth.mode: 'local'` credentials
+ * What a caller missing a credential sees (#1704 D4), over real sessions against the `auth.mode: 'local'` credentials
  * server (main.credentials.ts), where `gated-globex` needs a `globex` credential no sign-in stores:
- *   - the connect link is in the error's data, never its message;
- *   - a client that declared URL-mode elicitation is asked to open the link, and the call runs once it's connected;
+ *   - a client without URL-mode elicitation gets an isError result telling the model what to ask the user, with the
+ *     connect link in the text and `_meta.authUrl` (never -32001);
+ *   - a 2025-11-25 client that declared URL-mode elicitation gets -32042 listing the connect page, opens it, and the
+ *     retry runs;
+ *   - a 2026-07-28 request that declares URL-mode elicitation gets an `input_required` result asking to open it;
+ *   - a tool that passes the error to `this.fail()` answers the same;
  *   - an anonymous caller is told to sign in, with no link (none works before sign-in).
  */
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
@@ -15,17 +19,53 @@ const CLIENT_ID = 'local-credentials-required-client';
 const REDIRECT_URI = 'http://127.0.0.1:9881/callback';
 const API_KEY = 'sk-test-credentials-secret';
 
-interface AskedElicitation {
-  mode: string;
-  message: string;
-  url?: string;
-}
-
 interface CredentialsRequiredData {
+  code?: string;
   tool?: string;
   providers?: string[];
   authUrl?: string;
   signInRequired?: boolean;
+  elicitations?: Array<{ mode: string; elicitationId: string; url: string; message: string }>;
+}
+
+const URL_ELICITATION = { elicitation: { form: {}, url: {} } };
+
+/** One raw 2026-07-28 request (no session), signed in with a bearer token. */
+async function call20260728(
+  baseUrl: string,
+  token: string,
+  method: string,
+  params: Record<string, unknown>,
+  clientCapabilities: Record<string, unknown>,
+): Promise<{ result?: Record<string, any>; error?: { code: number; message: string; data?: any } }> {
+  const response = await fetch(baseUrl, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      authorization: `Bearer ${token}`,
+      'mcp-protocol-version': '2026-07-28',
+      'mcp-method': method,
+      ...(typeof params['name'] === 'string' ? { 'mcp-name': params['name'] as string } : {}),
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          'io.modelcontextprotocol/clientCapabilities': clientCapabilities,
+          'io.modelcontextprotocol/clientInfo': { name: 'local-auth-e2e', version: '1.0.0' },
+        },
+      },
+    }),
+  });
+  const text = (await response.text()).trim();
+  const frames = text.startsWith('event:') || text.startsWith('data:') ? text.split(/\r?\n/) : [];
+  const last = frames.filter((line) => line.startsWith('data:')).pop();
+  return JSON.parse(last ? last.slice('data:'.length) : text);
 }
 
 async function connectThroughPage(baseUrl: string, connectUrl: string): Promise<void> {
@@ -68,98 +108,157 @@ describe('LOCAL-mode credentials-required answer', () => {
     if (server) await server.stop();
   });
 
+  async function signInToken(): Promise<string> {
+    return signInWithApiKey(baseUrl, { clientId: CLIENT_ID, redirectUri: REDIRECT_URI, apiKey: API_KEY });
+  }
+
   async function signedInClient(capabilities?: Record<string, unknown>): Promise<McpTestClient> {
-    const token = await signInWithApiKey(baseUrl, { clientId: CLIENT_ID, redirectUri: REDIRECT_URI, apiKey: API_KEY });
+    const token = await signInToken();
     const builder = McpTestClient.create({ baseUrl, transport: 'streamable-http', auth: { token } });
     return (capabilities ? builder.withCapabilities(capabilities) : builder).buildAndConnect();
   }
 
-  it('names the provider in the message and keeps the connect link in the data', async () => {
-    const client = await signedInClient();
-    try {
-      const result = await client.tools.call('gated-globex', {});
+  it.each([['gated-globex'], ['fail-without-globex']])(
+    'answers %s with an isError result that tells the model what to ask the user, never -32001',
+    async (tool) => {
+      const client = await signedInClient();
+      try {
+        const result = await client.tools.call(tool, {});
 
-      expect(result.error?.code).toBe(-32001);
-      expect(result.error?.message).toContain(
-        "Connect globex to continue: open the link in this error's data (authUrl).",
-      );
-      expect(result.error?.message).not.toContain('/oauth/connect');
-      const data = result.error?.data as CredentialsRequiredData | undefined;
-      expect(data?.providers).toEqual(['globex']);
-      expect(data?.authUrl).toContain('/oauth/connect?token=');
-      expect(data?.signInRequired).toBeUndefined();
-    } finally {
-      await client.disconnect();
-    }
-  });
+        expect(result.isError).toBe(true);
+        const text = result.text() ?? '';
+        expect(text).toMatch(/^Connect globex to use \S+: http:\/\/\S+\/oauth\/connect\?token=/);
+        const meta = (result.raw as { _meta?: CredentialsRequiredData })._meta;
+        expect(meta).toEqual(expect.objectContaining({ code: 'TOOL_CREDENTIALS_REQUIRED', providers: ['globex'] }));
+        expect(meta?.authUrl).toContain('/oauth/connect?token=');
+        expect(text).toContain(meta?.authUrl ?? 'no link');
+        expect(meta).not.toHaveProperty('auth_url');
+      } finally {
+        await client.disconnect();
+      }
+    },
+  );
 
-  it('asks a client that declared URL-mode elicitation to open the connect page, then runs the call', async () => {
-    const client = await signedInClient({ elicitation: { form: {}, url: {} } });
-    const asked: AskedElicitation[] = [];
-    client.onElicitation(async (request) => {
-      asked.push(request);
-      await connectThroughPage(baseUrl, request.url ?? '');
-      return { action: 'accept' };
+  it.each([['gated-globex'], ['fail-without-globex']])(
+    'answers %s to a 2025-11-25 client that declared URL-mode elicitation with -32042, and the retry runs once connected',
+    async (tool) => {
+      const client = await signedInClient(URL_ELICITATION);
+      const asked: unknown[] = [];
+      client.onElicitation(async (request) => {
+        asked.push(request);
+        return { action: 'accept' };
+      });
+      try {
+        const refused = await client.tools.call(tool, {});
+
+        expect(refused.error?.code).toBe(-32042);
+        const data = refused.error?.data as CredentialsRequiredData | undefined;
+        expect(data?.code).toBe('TOOL_CREDENTIALS_REQUIRED');
+        expect(data?.elicitations).toEqual([
+          {
+            mode: 'url',
+            elicitationId: expect.any(String),
+            url: expect.stringContaining('/oauth/connect?token='),
+            message: expect.stringMatching(/^Connect globex to continue: tool "\S+" needs it\.$/),
+          },
+        ]);
+        // The page is in the error: nothing is asked in band
+        expect(asked).toEqual([]);
+
+        await connectThroughPage(baseUrl, data?.elicitations?.[0]?.url ?? '');
+        const retried = await client.tools.call(tool, {});
+        expect(retried.isError).toBe(false);
+        expect(retried.json<{ ok: boolean; provider: string }>()).toEqual({ ok: true, provider: 'globex' });
+      } finally {
+        await client.disconnect();
+      }
+    },
+  );
+
+  it('answers a 2026-07-28 request that declares URL-mode elicitation with an input_required URL elicitation', async () => {
+    const token = await signInToken();
+
+    const first = await call20260728(
+      baseUrl,
+      token,
+      'tools/call',
+      { name: 'gated-globex', arguments: {} },
+      URL_ELICITATION,
+    );
+
+    expect(first.error).toBeUndefined();
+    expect(first.result?.['resultType']).toBe('input_required');
+    const inputRequests = first.result?.['inputRequests'] as Record<
+      string,
+      { method: string; params: Record<string, unknown> }
+    >;
+    expect(Object.keys(inputRequests)).toEqual(['connect-globex']);
+    expect(inputRequests['connect-globex']).toEqual({
+      method: 'elicitation/create',
+      params: expect.objectContaining({ mode: 'url', url: expect.stringContaining('/oauth/connect?token=') }),
     });
-    try {
-      const result = await client.tools.call('gated-globex', {});
-
-      expect(result.isError).toBe(false);
-      expect(result.json<{ ok: boolean; provider: string }>()).toEqual({ ok: true, provider: 'globex' });
-      expect(asked).toEqual([
-        expect.objectContaining({
-          mode: 'url',
-          message: 'Connect globex to continue: tool "Credentials:gated-globex" needs it.',
-          url: expect.stringContaining('/oauth/connect?token='),
-          elicitationId: expect.any(String),
-        }),
-      ]);
-    } finally {
-      await client.disconnect();
-    }
   });
 
-  it('answers -32001, with the link in the data, when the user declines the connect page', async () => {
-    const client = await signedInClient({ elicitation: { form: {}, url: {} } });
-    client.onElicitation(async () => ({ action: 'decline' }));
-    try {
-      const result = await client.tools.call('gated-globex', {});
+  it('answers a 2026-07-28 retry the user declined with the isError result, not another question', async () => {
+    const token = await signInToken();
+    const first = await call20260728(
+      baseUrl,
+      token,
+      'tools/call',
+      { name: 'gated-globex', arguments: {} },
+      URL_ELICITATION,
+    );
 
-      expect(result.error?.code).toBe(-32001);
-      expect(result.error?.message).not.toContain('/oauth/connect');
-      expect((result.error?.data as CredentialsRequiredData | undefined)?.authUrl).toContain('/oauth/connect?token=');
-    } finally {
-      await client.disconnect();
-    }
+    const retry = await call20260728(
+      baseUrl,
+      token,
+      'tools/call',
+      {
+        name: 'gated-globex',
+        arguments: {},
+        inputResponses: { 'connect-globex': { action: 'decline' } },
+        requestState: first.result?.['requestState'],
+      },
+      URL_ELICITATION,
+    );
+
+    expect(retry.error).toBeUndefined();
+    expect(retry.result).toEqual(
+      expect.objectContaining({
+        isError: true,
+        _meta: expect.objectContaining({ code: 'TOOL_CREDENTIALS_REQUIRED', providers: ['globex'] }),
+      }),
+    );
   });
 
-  it('tells an anonymous caller to sign in, with no connect link', async () => {
+  it('answers a 2026-07-28 request without URL-mode elicitation with the isError result', async () => {
+    const token = await signInToken();
+
+    const answer = await call20260728(baseUrl, token, 'tools/call', { name: 'gated-globex', arguments: {} }, {});
+
+    expect(answer.error).toBeUndefined();
+    expect(answer.result?.['isError']).toBe(true);
+    expect(answer.result?.['content']?.[0]?.text).toMatch(/^Connect globex to use \S+: http/);
+  });
+
+  it('tells an anonymous caller to sign in, with no connect link, even when it takes URL-mode elicitation', async () => {
     const client = await McpTestClient.create({
       baseUrl,
       transport: 'streamable-http',
       auth: { token: await anonymousToken(baseUrl) },
     })
-      .withCapabilities({ elicitation: { form: {}, url: {} } })
+      .withCapabilities(URL_ELICITATION)
       .buildAndConnect();
-    const asked: AskedElicitation[] = [];
-    client.onElicitation(async (request) => {
-      asked.push(request);
-      return { action: 'accept' };
-    });
     try {
       const result = await client.tools.call('gated-globex', {});
 
-      expect(result.error?.code).toBe(-32001);
-      expect(result.error?.message).toContain(
-        'Tool "Credentials:gated-globex" requires credentials for globex, and this caller isn\'t signed in. ' +
-          'Sign in to this server, then connect globex.',
-      );
-      const data = result.error?.data as CredentialsRequiredData | undefined;
-      expect(data).toEqual(
+      expect(result.isError).toBe(true);
+      expect(result.text()).toBe('Sign in to this server, then connect globex to use Credentials:gated-globex.');
+      const meta = (result.raw as { _meta?: CredentialsRequiredData })._meta;
+      expect(meta).toEqual(
         expect.objectContaining({ tool: 'Credentials:gated-globex', providers: ['globex'], signInRequired: true }),
       );
-      expect(data?.authUrl).toBeUndefined();
-      expect(asked).toEqual([]);
+      expect(meta?.authUrl).toBeUndefined();
     } finally {
       await client.disconnect();
     }
