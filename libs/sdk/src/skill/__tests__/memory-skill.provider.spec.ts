@@ -228,6 +228,23 @@ describe('MemorySkillProvider', () => {
       expect(results.find((r) => r.metadata.id === 'refunds')?.bundleVersion).toBe('2026.11.04-1');
       expect(results.find((r) => r.metadata.id === 'github-pr')).not.toHaveProperty('bundleVersion');
     });
+
+    it('orders results with the same score by priority, highest first', async () => {
+      const twin = { name: 'Rotate keys', description: 'Rotate the signing keys', tools: [{ name: 'kms' }] };
+      // Registered lowest priority first, so registration order alone would put it first.
+      await provider.addMany([
+        createTestSkill({ ...twin, id: 'rotate-a', priority: 1 }),
+        createTestSkill({ ...twin, id: 'rotate-b', priority: 5 }),
+        createTestSkill({ ...twin, id: 'rotate-c' }),
+      ] as SkillContent[]);
+
+      const results = (await provider.search('rotate signing keys')).filter((r) =>
+        (r.metadata.id ?? '').startsWith('rotate-'),
+      );
+
+      expect(new Set(results.map((r) => r.score)).size).toBe(1);
+      expect(results.map((r) => r.metadata.id)).toEqual(['rotate-b', 'rotate-a', 'rotate-c']);
+    });
   });
 
   describe('search (single-document corpus)', () => {

@@ -7,6 +7,12 @@ import { FileWatcherChannel } from './channels/file-watcher.channel';
 import { ManualStatusChannel } from './channels/manual-status.channel';
 import { MessagingServiceChannel } from './channels/messaging-service.channel';
 import { ReplayAlertChannel } from './channels/replay-alert.channel';
+import {
+  CloseTicketTool,
+  GetTicketIntakeLogTool,
+  TicketCallerTool,
+  TicketIntakeChannel,
+} from './channels/ticket-intake.channel';
 import { deployFinished, DeployStarted } from './events/deploy.events';
 import EmitAppEventTool from './tools/emit-app-event.tool';
 import ListReplyLogTool from './tools/list-reply-log.tool';
@@ -34,6 +40,7 @@ import SimulateIncomingTool, { ListSentMessagesTool } from './tools/simulate-inc
     MessagingServiceChannel,
     ReplayAlertChannel,
     FileWatcherChannel,
+    TicketIntakeChannel,
   ],
   events: [DeployStarted, deployFinished],
   tools: [
@@ -51,6 +58,9 @@ import SimulateIncomingTool, { ListSentMessagesTool } from './tools/simulate-inc
     ClearSessionNotificationsTool,
     ManageChannelSubscriptionTool,
     PushTargetedNotificationTool,
+    TicketCallerTool,
+    CloseTicketTool,
+    GetTicketIntakeLogTool,
   ],
 })
 export class ChannelsApp {}

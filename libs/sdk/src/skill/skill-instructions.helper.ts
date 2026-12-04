@@ -319,7 +319,7 @@ export function composeInitializeInstructions(options: ComposeOptions): string {
  * Build the channel-instructions hint emitted to clients when the scope
  * exposes any channel, or an event with the `channel` option. Shared by stdio
  * (`front-mcp.ts`) and HTTP (`transport.local.adapter.ts`) so both transports
- * stay in sync.
+ * stay in sync. Each channel with a `description` gets a sentence naming it.
  *
  * Returns `''` when the scope sends nothing as a `<channel>` tag.
  */
@@ -333,6 +333,12 @@ export function buildChannelInstructions(
   const sentences = ['Events arrive as <channel> tags.'];
   if (channels?.getChannelInstances().some((ch) => ch.twoWay)) sentences.push(CHANNEL_REPLY_HINT);
   if (tellsEvents) sentences.push(CHANNEL_EVENT_HINT);
+  // Each channel's `description` says what its events are; the tag's source attribute is the channel's name.
+  for (const ch of channels?.getChannelInstances() ?? []) {
+    const description = ch.metadata?.description?.trim();
+    if (ch.name && description)
+      sentences.push(`Channel ${ch.name}: ${/[.!?]$/.test(description) ? description : `${description}.`}`);
+  }
   return sentences.join(' ');
 }
 
@@ -347,7 +353,7 @@ const CHANNEL_EVENT_HINT =
  */
 interface ChannelRegistryLike {
   hasAny(): boolean;
-  getChannelInstances(): Array<{ twoWay?: boolean }>;
+  getChannelInstances(): Array<{ twoWay?: boolean; name?: string; metadata?: { description?: string } }>;
 }
 
 /** The events a scope sends to Claude Code sessions, as `buildChannelInstructions` reads them. */
