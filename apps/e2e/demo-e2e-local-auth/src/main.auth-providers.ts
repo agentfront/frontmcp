@@ -7,6 +7,8 @@ import { AuthProvidersApp } from './apps/auth-providers';
 const port = parseInt(process.env['PORT'] ?? '3160', 10);
 const instanceName = process.env['INSTANCE_NAME'] ?? 'instance';
 const apiKey = 'sk-test-auth-providers';
+// Options accepted but not applied yet, which the server names at startup (e2e/local-auth-unapplied-options.e2e.spec.ts)
+const unappliedOptions = process.env['AUTH_PROVIDERS_UNAPPLIED_OPTIONS'] === '1';
 
 let acquisitions = 0;
 
@@ -36,7 +38,8 @@ let acquisitions = 0;
       {
         name: 'github',
         scope: 'user',
-        loading: 'lazy',
+        loading: unappliedOptions ? 'eager' : 'lazy',
+        ...(unappliedOptions && { required: true }),
         factory: async () => ({ type: 'bearer', token: `github-${instanceName}-${++acquisitions}` }),
       },
     ],

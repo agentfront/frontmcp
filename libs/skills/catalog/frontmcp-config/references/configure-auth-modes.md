@@ -22,7 +22,7 @@ auth: {
 
 Anonymous callers hold `anonymousScopes`. With `publicAccess`, they list, call and complete (`completion/complete`) only the named tools/prompts (a name two apps share stays app-qualified, e.g. `billing:search`) (others answer `PUBLIC_ACCESS_DENIED`, -32003/403), within `rateLimit` (default 60) calls a minute per IP; callers with a verified token are not restricted.
 
-A JWT bearer is still verified against this instance's own key: HS256 with `JWT_SECRET`, or the `signKey` option (the same as local mode's `local.signKey`, with `jwks` beside it). A bearer that is **not** a JWT is ignored and the request is served anonymously — public mode has no issuer or JWKS to verify it against, and a credentialed request must never fare worse than an anonymous one. For a first-class shared secret, use static mode below.
+A JWT bearer is still verified against this instance's own key: HS256 with `JWT_SECRET`, or the `signKey` option (the same as local mode's `local.signKey`, with `jwks` beside it). A bearer that is **not** a JWT is ignored and the request is served anonymously — public mode has no issuer or JWKS to verify it against, and a credentialed request must never fare worse than an anonymous one. A JWT this instance does not verify (another issuer's, an expired one) is answered 401 by default; `foreignTokens: 'anonymous'` (since 1.15.2) serves it anonymously instead, exactly as a request without a token: none of its claims count. The first such 401 logs a warning, and 2.0 makes `'anonymous'` the default. For a first-class shared secret, use static mode below.
 
 Public and static mode have no authorization server: `/.well-known/oauth-authorization-server` answers 404 and the protected resource metadata omits `authorization_servers` (local/remote serve their own metadata and name themselves; transparent names `provider` in `authorization_servers`, and its own `/.well-known/oauth-authorization-server` redirects to the provider's).
 
@@ -180,11 +180,23 @@ auth: {
 Endpoints are derived from `provider` using standard OIDC paths
 (`/authorize`, `/token`, `/userinfo`, `/.well-known/jwks.json`). For
 non-standard IdPs, override them with
-`providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}`.
+`providerConfig.{authEndpoint,tokenEndpoint,userInfoEndpoint,jwksUri}`, or set
+`providerConfig.discoveryEnabled: true` (since 1.15.2) to read them from the
+provider's RFC 8414 or OpenID metadata at startup (the document whose `issuer`
+is `provider`; startup fails without one). Without it, a server with a derived
+endpoint logs a warning once, and 2.0 makes discovery the default.
 The code exchange and the refresh at the token endpoint follow no redirect (a
 redirect answers `provider_error`), and the userinfo request follows one only
 within its origin, so set these to the provider's final addresses. Up to 1.13
 they followed every redirect.
+
+FrontMCP's token takes the provider's `sub`, `email` and `name`. Other claims of
+its id_token or userinfo (a tenant, groups, roles) are added only when
+`providerConfig.forwardClaims` lists them (since 1.15.2): `['tenant']` adds a
+claim under its own name, `{ roles: 'idp_roles' }` under another, which
+`authorities.claimsMapping` can then read. A claim FrontMCP sets itself (`sub`,
+`iss`, `aud`, `exp`, `scope`, `roles`, …) is never overwritten. Without the
+option, the first sign-in whose provider sends other claims logs a warning.
 
 **Client approval:** the IdP signs the user in under FrontMCP's own `clientId`, so
 its screen (if it shows one) names FrontMCP, not the MCP client. Before a code goes

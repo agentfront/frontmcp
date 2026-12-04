@@ -44,6 +44,7 @@ async function runCheckAuthorization(opts: {
   authOptions: unknown;
   tokenStore?: InMemoryOrchestratedTokenStore;
   token?: string;
+  remoteProviderId?: string;
 }): Promise<Map<unknown, unknown>> {
   const contextTokens = new Map<unknown, unknown>();
   const fakeContext = {
@@ -58,6 +59,7 @@ async function runCheckAuthorization(opts: {
   // Attach the token store + the real (orchestrated) options to the primary auth.
   (scope as unknown as { auth: Record<string, unknown> }).auth.orchestratedTokenStore = opts.tokenStore;
   (scope as unknown as { auth: Record<string, unknown> }).auth.options = opts.authOptions;
+  (scope as unknown as { auth: Record<string, unknown> }).auth.remoteProviderId = opts.remoteProviderId;
 
   const token = opts.token ?? TOKEN;
   (scope.runFlow as jest.Mock).mockResolvedValue({
@@ -93,6 +95,35 @@ describe('HTTP Request Flow — this.orchestration binding', () => {
     // The live accessor resolves the REAL decrypted upstream token.
     const token = await accessor!.getToken('github');
     expect(token).toBe('gh-upstream-token-xyz');
+  });
+
+  it("resolves getToken() without an id to remote mode's one provider", async () => {
+    const tokenStore = new InMemoryOrchestratedTokenStore({ encryptionKey: new Uint8Array(32).fill(7) });
+    await tokenStore.storeTokens(deriveAuthorizationId(TOKEN), 'idp', { accessToken: 'idp-upstream-token' });
+
+    const contextTokens = await runCheckAuthorization({
+      authOptions: { mode: 'remote', provider: 'https://idp.example.com' },
+      tokenStore,
+      remoteProviderId: 'idp',
+    });
+
+    const accessor = contextTokens.get(ORCHESTRATED_AUTH_ACCESSOR) as OrchestratedAuthAccessor | undefined;
+    await expect(accessor!.getToken()).resolves.toBe('idp-upstream-token');
+    await expect(accessor!.tryGetToken()).resolves.toBe('idp-upstream-token');
+  });
+
+  it('still needs an id in local mode, which has no single provider', async () => {
+    const tokenStore = new InMemoryOrchestratedTokenStore({ encryptionKey: new Uint8Array(32).fill(7) });
+    await tokenStore.storeTokens(deriveAuthorizationId(TOKEN), 'github', { accessToken: 'gh-upstream-token-xyz' });
+
+    const contextTokens = await runCheckAuthorization({
+      authOptions: { mode: 'local', providers: [{ id: 'github' }] },
+      tokenStore,
+    });
+
+    const accessor = contextTokens.get(ORCHESTRATED_AUTH_ACCESSOR) as OrchestratedAuthAccessor | undefined;
+    await expect(accessor!.getToken()).rejects.toThrow(/No provider ID/);
+    await expect(accessor!.tryGetToken()).resolves.toBeNull();
   });
 
   it('does NOT bind the accessor for a non-orchestrated (public) scope', async () => {

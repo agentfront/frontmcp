@@ -6,11 +6,12 @@ import NotesListResource from './resources/notes-list.resource';
 import CreateNoteTool from './tools/create-note.tool';
 import ListNotesTool from './tools/list-notes.tool';
 import NotesResetTool from './tools/notes-reset.tool';
+import WhoamiTool from './tools/whoami.tool';
 
 @App({
   name: 'Notes',
   description: 'Note-taking application for E2E testing',
-  tools: [CreateNoteTool, ListNotesTool, NotesResetTool],
+  tools: [CreateNoteTool, ListNotesTool, NotesResetTool, WhoamiTool],
   resources: [NotesListResource],
   prompts: [SummarizeNotesPrompt],
   plugins: [FlowAccessPlugin],

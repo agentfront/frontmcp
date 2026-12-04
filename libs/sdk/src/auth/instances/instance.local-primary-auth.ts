@@ -264,6 +264,78 @@ function normalizeIssuer(value: string): string {
   return value.replace(/\/+$/, '');
 }
 
+let remoteEndpointsNoted = false;
+
+/** The endpoints remote mode reads from its provider's metadata (`providerConfig.discoveryEnabled`). */
+interface RemoteProviderEndpoints {
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  userInfoEndpoint?: string;
+  jwksUri?: string;
+}
+
+/**
+ * The endpoints of the authorization server `provider` names, from the first RFC 8414 or OpenID metadata document
+ * whose `issuer` is `provider`. An endpoint must be https, unless `provider` itself is http (a development server).
+ *
+ * @throws When no such document is found, so a server asked to discover its provider never starts without it.
+ */
+async function discoverRemoteProviderEndpoints(provider: string): Promise<RemoteProviderEndpoints> {
+  const issuer = normalizeIssuer(provider);
+  const url = new URL(issuer);
+  const path = url.pathname === '/' ? '' : url.pathname;
+  const candidates = [
+    `${url.origin}/.well-known/oauth-authorization-server${path}`,
+    `${url.origin}/.well-known/openid-configuration${path}`,
+    `${issuer}/.well-known/openid-configuration`,
+  ];
+  const insecureAllowed = url.protocol === 'http:';
+  const endpoint = (value: unknown): string | undefined => {
+    if (typeof value !== 'string') return undefined;
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol === 'https:' || (insecureAllowed && parsed.protocol === 'http:') ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const problems: string[] = [];
+  for (const candidate of [...new Set(candidates)]) {
+    let metadata: Record<string, unknown> | undefined;
+    try {
+      const response = await fetch(candidate, {
+        headers: { accept: 'application/json' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000),
+      });
+      metadata = response.ok ? ((await response.json()) as Record<string, unknown>) : undefined;
+    } catch {
+      metadata = undefined;
+    }
+    if (!metadata || typeof metadata['issuer'] !== 'string') {
+      problems.push(`${candidate}: no metadata`);
+      continue;
+    }
+    if (normalizeIssuer(metadata['issuer']) !== issuer) {
+      problems.push(`${candidate}: its issuer is "${metadata['issuer']}"`);
+      continue;
+    }
+    const authorizationEndpoint = endpoint(metadata['authorization_endpoint']);
+    const tokenEndpoint = endpoint(metadata['token_endpoint']);
+    if (!authorizationEndpoint || !tokenEndpoint) {
+      problems.push(`${candidate}: no usable authorization_endpoint and token_endpoint`);
+      continue;
+    }
+    return {
+      authorizationEndpoint,
+      tokenEndpoint,
+      userInfoEndpoint: endpoint(metadata['userinfo_endpoint']),
+      jwksUri: endpoint(metadata['jwks_uri']),
+    };
+  }
+  throw new Error(`Remote mode: no authorization server metadata for ${provider} (${problems.join('; ')})`);
+}
+
 /**
  * Validate an RFC 9207 `iss` authorization-response parameter.
  *
@@ -606,8 +678,24 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       const cimdConfig = options.cimd;
       this.cimdService = new CimdService(this.logger, cimdConfig);
     }
+    if (isLocalMode(options)) this.noteLoginWithoutEmail(options);
 
     this.ready = this.initialize();
+  }
+
+  /**
+   * `login.fields` replace the email input of the built-in sign-in page. Without an `authenticate` verifier, a field
+   * named `email` or `requireEmail: false`, nothing can satisfy the email the callback requires, so say so at startup.
+   */
+  private noteLoginWithoutEmail(options: LocalAuthOptions): void {
+    const { login } = options;
+    if (!login?.fields || login.render || options.authenticate || options.requireEmail === false) return;
+    if ('email' in login.fields) return;
+    this.logger.warn(
+      'auth.login.fields replace the email input of the built-in sign-in page, and no authenticate verifier is ' +
+        "set, so every sign-in is refused with 'Email is required'. Add authenticate to verify the fields, a " +
+        'field named email, or requireEmail: false.',
+    );
   }
 
   /**
@@ -2070,13 +2158,17 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       return;
     }
 
+    const discovered = cfg?.discoveryEnabled
+      ? await discoverRemoteProviderEndpoints(options.provider)
+      : this.noteAppendedEndpoints(options.provider, cfg);
+
     this.registerProvider({
       id,
       name: cfg?.name ?? id,
-      authorizationEndpoint: cfg?.authEndpoint ?? `${base}/authorize`,
-      tokenEndpoint: cfg?.tokenEndpoint ?? `${base}/token`,
-      userInfoEndpoint: cfg?.userInfoEndpoint ?? `${base}/userinfo`,
-      jwksUri: cfg?.jwksUri ?? `${base}/.well-known/jwks.json`,
+      authorizationEndpoint: cfg?.authEndpoint ?? discovered?.authorizationEndpoint ?? `${base}/authorize`,
+      tokenEndpoint: cfg?.tokenEndpoint ?? discovered?.tokenEndpoint ?? `${base}/token`,
+      userInfoEndpoint: cfg?.userInfoEndpoint ?? discovered?.userInfoEndpoint ?? `${base}/userinfo`,
+      jwksUri: cfg?.jwksUri ?? discovered?.jwksUri ?? `${base}/.well-known/jwks.json`,
       jwks: cfg?.jwks,
       clientId: client.clientId,
       clientSecret: client.clientSecret,
@@ -2088,6 +2180,22 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       additionalIssuers: cfg?.additionalIssuers,
       verifyIssuer: cfg?.verifyIssuer,
     });
+  }
+
+  /**
+   * Without `providerConfig.discoveryEnabled`, an endpoint the config does not set is the provider URL followed by a
+   * standard path. Say so once, when at least one is, since a provider whose endpoints live elsewhere fails sign-in.
+   */
+  private noteAppendedEndpoints(provider: string, cfg: RemoteAuthOptions['providerConfig']): undefined {
+    if (remoteEndpointsNoted) return undefined;
+    if (cfg?.authEndpoint && cfg.tokenEndpoint && cfg.userInfoEndpoint && (cfg.jwksUri || cfg.jwks)) return undefined;
+    remoteEndpointsNoted = true;
+    this.logger.warn(
+      `Remote mode: the endpoints of ${provider} that providerConfig does not set are its URL followed by ` +
+        '/authorize, /token, /userinfo and /.well-known/jwks.json. Set providerConfig.discoveryEnabled to read ' +
+        "them from the provider's metadata instead; 2.0 makes that the default.",
+    );
+    return undefined;
   }
 
   /**
