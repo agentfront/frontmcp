@@ -63,7 +63,7 @@ import { assertEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { resolveStructuredContentValidation } from '../tool/tool-output-policy';
 import { ToolInstance } from '../tool/tool.instance';
 import { buildAgentToolDefinition, buildParsedToolResult, normalizeTool } from '../tool/tool.utils';
-import { createAdapter, type ConfigResolver, type CreateAdapterOptions } from './adapters';
+import { createAdapter, withProviderToolNames, type ConfigResolver, type CreateAdapterOptions } from './adapters';
 import {
   AGENT_BUILTIN_TOOL_DEFINITIONS,
   offeredAgentBuiltinTools,
@@ -427,7 +427,8 @@ export class AgentInstance<
     }
 
     try {
-      this.llmAdapter = createAdapter(llmConfig, adapterOptions);
+      // The model sees tool names its provider accepts (`esm.echo` is sent as `esm_echo`) and calls come back mapped
+      this.llmAdapter = withProviderToolNames(createAdapter(llmConfig, adapterOptions));
     } catch (error) {
       this.scope.logger.error(`Failed to create LLM adapter for agent ${this.name}`, error);
       throw error;

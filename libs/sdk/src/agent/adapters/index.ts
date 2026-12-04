@@ -73,6 +73,9 @@ export {
 } from './adapter.factory';
 export type { CreateAdapterOptions, ConfigResolver, ProviderResolver } from './adapter.factory';
 
+// Tool names a provider accepts
+export { withProviderToolNames } from './provider-tool-names.adapter';
+
 // Re-export core LLM types for convenience
 export { LLM_ADAPTER } from '../../common/interfaces/llm-adapter.interface';
 export type {
