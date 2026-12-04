@@ -1,6 +1,7 @@
 import type { AutoFix } from './auto-fix';
 import { betterSqlite3Dependency } from './better-sqlite3-dependency';
 import { directMcpServerScope } from './direct-mcp-server-scope';
+import { esmAppNamespace } from './esm-app-namespace';
 import { mockOAuthServerLenient } from './mock-oauth-server-lenient';
 import { servingModeHybrid } from './serving-mode-hybrid';
 
@@ -10,6 +11,7 @@ export const AUTO_FIXES: readonly AutoFix[] = [
   betterSqlite3Dependency,
   directMcpServerScope,
   servingModeHybrid,
+  esmAppNamespace,
 ];
 
 export function findAutoFix(id: string): AutoFix | undefined {
