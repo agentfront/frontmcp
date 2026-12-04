@@ -262,10 +262,22 @@ What a hook's answer means, flow names, entries that clash, and calls between to
 
 Provider scope, ESM app namespaces, the namespace separator, duplicate names.
 
-- [BC2-041](BREAKING_CHANGES.v2.md#bc2-041-server-providers-are-one-instance-per-server): Server providers are one instance per server (planned)
+- [BC2-041](BREAKING_CHANGES.v2.md#bc2-041-server-providers-are-one-instance-per-server): Server providers are one instance per server
 - [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name (planned)
 - [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of : (planned)
 - [BC2-015](BREAKING_CHANGES.v2.md#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup): Two available entries of one app under one name fail startup
+
+**Server providers (BC2-041).** Only a server with more than one endpoint (a `standalone` app, or `splitByApp`) sees a
+difference in what is built, but every server is checked at startup.
+
+- Check: list the providers in `@FrontMcp({ providers })`. For each, ask whether it keeps state that must differ per
+  endpoint (a cache keyed only by path, a client per app). Look for constructor parameters or `inject` lists naming
+  `ScopeEntry`, `FrontMcpContextStorage`, `OffloadService` or `EventPublisher`.
+- Change: mark those `perEndpoint: true` (`@Provider({ name, perEndpoint: true })`, or `perEndpoint: true` on the
+  provider object), or move them to the app's own `providers`. Remove `perEndpoint` from any `@App({ providers })`.
+- Verify: the server starts (a shared provider that injects an endpoint token stops it with
+  `ServerProviderScopeTokenError`, naming the provider and the token), and each `onBootstrap()`, `onReady()` and
+  `onShutdown()` of a shared provider logs once.
 
 <!-- TODO: what to check, what to change, how to verify -->
 

@@ -955,9 +955,34 @@ The OpenAI, LangChain and Vercel adapters return every tool result in one docume
 
 ## BC2-041: Server providers are one instance per server
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-A `@FrontMcp({ providers })` provider is built once per server, before the scopes, instead of once per endpoint; `perEndpoint: true` keeps one per endpoint, and a server provider that injects a scope-level token fails startup. Per-request providers are unchanged (#1706).
+In 1.x a `@FrontMcp({ providers })` provider is built once per endpoint: a server with a `standalone` app, or with `splitByApp`, has one scope per endpoint (the root, `/<app>`), and each builds its own instance and runs its `onBootstrap()`, `onReady()` and `onShutdown()`, so a database pool opens once per endpoint and a `@Duty` or `@Worker` is built once per endpoint, each copy waiting for one lease. In 2.0 the server builds it once, before any endpoint, and every endpoint uses that instance (#1706): `onBootstrap()` runs once before the endpoints are built, `onReady()` once after all of them, and `onShutdown()` once after every endpoint has stopped; a `@Duty` or `@Worker` takes one lease for the server, and an `App.esm()` hot reload or the rebuild of one endpoint never shuts it down. This is the path `@FrontMcp({ container })` already took, which stays for borrowing a host's instances. A provider marked `perEndpoint: true` (in `@Provider({ perEndpoint: true })` or on a provider object) is built once per endpoint, as in 1.x; it is valid only in `@FrontMcp({ providers })`, and `@App({ providers })` refuses it with `PerEndpointProviderError`. A shared provider that injects a token each endpoint builds for itself (`ScopeEntry`, `FrontMcpContextStorage`, `OffloadService`, `EventPublisher`, or a `perEndpoint` provider) fails startup with `ServerProviderScopeTokenError`, which names the provider, the token and both fixes. Unchanged: a server with one endpoint builds the provider once either way (but there too, a shared provider that injects an endpoint token fails startup); a provider with `scope: ProviderScope.CONTEXT` is still built for each request, in each endpoint; an app's own providers stay the app's; a server provider that names a framework token (`FrontMcpLogger`, ...) still loses to the endpoint's own. State a provider kept per endpoint on purpose (a cache keyed only by path, an auth client per app) is now shared: startup catches injected endpoint tokens, not intent. To prepare: check each server provider of a server with a `standalone` app or `splitByApp`; mark the ones that must stay per endpoint `perEndpoint: true`, or move them to the app's `providers`.
+
+**Before:**
+
+```typescript
+@Provider({ name: 'db' }) class Db { constructor() { openPool(); } }
+@FrontMcp({ info, apps: [MainApp, AdminApp /* standalone */], providers: [Db] })
+// 1.x: two pools, one for / and one for /admin; onBootstrap, onReady and onShutdown run twice
+```
+
+**After:**
+
+```typescript
+@Provider({ name: 'db' })
+class Db {
+  constructor() {
+    openPool();
+  }
+}
+@FrontMcp({ info, apps: [MainApp, AdminApp /* standalone */], providers: [Db] })
+// 2.0: one pool for both endpoints; each hook runs once
+@Provider({ name: 'endpoint-cache', perEndpoint: true })
+class EndpointCache {
+  constructor(scope: ScopeEntry) {}
+} // one per endpoint
+```
 
 **Automatic fix:** no
 
