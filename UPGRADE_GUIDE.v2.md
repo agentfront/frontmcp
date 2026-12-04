@@ -244,9 +244,17 @@ What a hook's answer means, flow names, entries that clash, and calls between to
 - [BC2-015](BREAKING_CHANGES.v2.md#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup): Two available entries of one app under one name fail startup
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602
 - [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError
-- [BC2-042](BREAKING_CHANGES.v2.md#bc2-042-an-apps-plugin-hooks-see-only-that-apps-entries): An app's plugin hooks see only that app's entries (planned)
+- [BC2-042](BREAKING_CHANGES.v2.md#bc2-042-an-apps-plugin-hooks-see-only-that-apps-entries): An app's plugin hooks see only that app's entries
 
-<!-- TODO: what to check, what to change, how to verify -->
+**App plugin hooks (BC2-042).**
+
+- Check: find the list hooks (`ListToolsHook`, `ListResourcesHook`, `ListResourceTemplatesHook`, `ListPromptsHook`,
+  `skills:filter`) of plugins installed on an `@App`. Ask whether each needs other apps' entries: a dedupe, a reorder, a
+  catalog built from the whole list, a filter meant for every app.
+- Change: give those hooks `appliesTo: 'all-apps'`, or install the plugin on the server. Drop code that filtered the
+  list down to the plugin's own entries by hand. Rename one of two different plugin tools that share a name.
+- Verify: `tools/list` keeps the other apps' entries in their places, and the server starts (two plugin tools under
+  one name stop it with `EntryValidationError`).
 
 ### In-process clients and LLM adapters
 
