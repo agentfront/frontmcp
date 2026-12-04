@@ -1,7 +1,9 @@
 /**
  * E2E: what a client reads of a failure.
  *
- * - A tool's `this.fail(error)` reaches the `catch` around `this.callTool()` with the error's message.
+ * - A tool's `this.fail(error)` reaches the `catch` around `this.callTool()` as a `CalledToolError` that names the
+ *   called tool and carries its error; uncaught, it answers `CALLED_TOOL_FAILED`, and a signal the client must handle
+ *   (credentials required) passes through nested calls unwrapped.
  * - A public error reads the same from a tool, a resource and a prompt, and an internal error's text carries
  *   no stack of the error it wraps.
  * - A resource error with its own JSON-RPC code names the error in `data.code` too.
@@ -17,11 +19,52 @@ test.describe('Error reporting E2E', () => {
     publicMode: true,
   });
 
-  test("hands the catch around this.callTool() the called tool's message and error", async ({ mcp }) => {
+  test("hands the catch around this.callTool() a CalledToolError with the called tool's error", async ({ mcp }) => {
     const result = await mcp.tools.call('summarize-ticket', { id: 'T-9' });
 
     expect(result).toBeSuccessful();
-    expect(result.json()).toEqual({ caught: true, message: "There's no ticket T-9.", code: 'NO_TICKET' });
+    expect(result.json()).toEqual({
+      caught: true,
+      code: 'CALLED_TOOL_FAILED',
+      message: `Tool "get-ticket" failed: There's no ticket T-9.`,
+      innerCode: 'NO_TICKET',
+      innerTool: 'get-ticket',
+      causeMessage: "There's no ticket T-9.",
+    });
+  });
+
+  test('answers an uncaught this.callTool() failure as CALLED_TOOL_FAILED, naming the called tool', async ({ mcp }) => {
+    const result = await mcp.tools.call('relay-call', { tool: 'get-ticket', args: { id: 'T-9' } });
+
+    expect(result).toBeError('CALLED_TOOL_FAILED');
+    expect(result.text()).toBe(`Tool "get-ticket" failed: There's no ticket T-9.`);
+    expect(result.raw._meta).toMatchObject({ innerCode: 'NO_TICKET', innerTool: 'get-ticket' });
+  });
+
+  test("names the called tool's internal error code, with its message outside production only", async ({ mcp }) => {
+    const result = await mcp.tools.call('relay-call', { tool: 'lookup-orders', args: {} });
+
+    expect(result).toBeError('CALLED_TOOL_FAILED');
+    expect(result.raw._meta).toMatchObject({ innerCode: 'TOOL_EXECUTION_ERROR', innerTool: 'lookup-orders' });
+    // Outside production: the called tool's message, then the line saying production masks it
+    expect(result.text()).toContain('the orders backend is down');
+    expect(result.text()).toContain('production masks this message');
+  });
+
+  test('wraps an unknown tool called with this.callTool() as TOOL_NOT_FOUND', async ({ mcp }) => {
+    const result = await mcp.tools.call('relay-call', { tool: 'no-such-tool', args: {} });
+
+    expect(result).toBeError('CALLED_TOOL_FAILED');
+    expect(result.raw._meta).toMatchObject({ innerCode: 'TOOL_NOT_FOUND', innerTool: 'no-such-tool' });
+  });
+
+  test('passes a credentials signal through two levels of this.callTool() unwrapped', async ({ mcp }) => {
+    const result = await mcp.tools.call('relay-call', {
+      tool: 'relay-call',
+      args: { tool: 'report-failure', args: { how: 'need-credentials' } },
+    });
+
+    expect(result).toBeError('TOOL_CREDENTIALS_REQUIRED');
   });
 
   test("answers a tool's public error with its public text, as a resource and a prompt do", async ({ mcp }) => {

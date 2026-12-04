@@ -1,5 +1,5 @@
 import { z } from '@frontmcp/lazy-zod';
-import { Tool, ToolContext } from '@frontmcp/sdk';
+import { CalledToolError, Tool, ToolContext } from '@frontmcp/sdk';
 
 const inputSchema = {
   id: z.string().describe('Ticket ID'),
@@ -17,8 +17,15 @@ export default class SummarizeTicketTool extends ToolContext {
       await this.callTool('get-ticket', { id: input.id });
       return { caught: false };
     } catch (error) {
-      const original = (error as { originalError?: { code?: string } }).originalError;
-      return { caught: true, message: (error as Error).message, code: original?.code };
+      if (!(error instanceof CalledToolError)) throw error;
+      return {
+        caught: true,
+        code: error.code,
+        message: error.message,
+        innerCode: error.innerCode,
+        innerTool: error.innerTool,
+        causeMessage: (error.cause as Error).message,
+      };
     }
   }
 }

@@ -104,8 +104,9 @@ test.describe('CodeCall Plugin E2E', () => {
       // Verify search result structure
       expect(searchResult.tools).toBeDefined();
       expect(searchResult.tools.length).toBeGreaterThan(0);
-      // 10 CRM tools (including crm-reset and tickets-get); the three the access policy withholds are not indexed.
-      expect(searchResult.totalAvailableTools).toBe(10);
+      // 11 CRM tools (including crm-reset, tickets-get and tickets-sync); the three the access policy withholds are not
+      // indexed.
+      expect(searchResult.totalAvailableTools).toBe(11);
 
       // Verify users-list is found with relevance score
       const usersList = searchResult.tools.find((t) => t.name === 'users-list');
