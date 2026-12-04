@@ -7,6 +7,7 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  decideExistingBranch,
   decideLocalRun,
   findHandoffIssue,
   handoffIssueKey,
@@ -17,6 +18,7 @@ import {
   parsePullRequestList,
   planStack,
   refreshLockfile,
+  renderBranchLeftAlone,
   renderCreatedComment,
   renderHandoff,
   renderHandoffIssue,
@@ -35,6 +37,7 @@ import {
   stackBranch,
   stackMode,
   withRetry,
+  WORKFLOW_COMMITTER,
   workflowFiles,
   worktreeHolding,
 } from './cherry-pick-stack.mjs';
@@ -959,4 +962,234 @@ test('--help says where to run the local commands', () => {
     res.stdout,
     /Run them from the root of a clean checkout of agentfront\/frontmcp, on a branch that already has the merged change \(for example an up-to-date release\/<line>\.x\)/,
   );
+});
+
+describe('the cherry-pick branch on origin', () => {
+  const url = 'https://github.com/agentfront/frontmcp/pull/1727';
+  const sha = '1f672e5d7c837f72bb5495a37721a4fc62fe47fd';
+  const other = 'maintainer@example.com';
+
+  test('make the branch when origin has none', () => {
+    assert.deepEqual(decideExistingBranch({ sha: '' }), { action: 'create' });
+    assert.deepEqual(decideExistingBranch({}), { action: 'create' });
+  });
+
+  test('leave a branch an open PR uses alone, whoever made its commits (#1727)', () => {
+    const open = [{ url, state: 'OPEN', headRefOid: sha }];
+    const keep = { action: 'keep', reason: 'open-pull-request', pullRequest: url };
+    assert.deepEqual(decideExistingBranch({ sha, pullRequests: open, committers: [other] }), keep);
+    assert.deepEqual(decideExistingBranch({ sha, pullRequests: open, committers: [WORKFLOW_COMMITTER] }), keep);
+    assert.deepEqual(decideExistingBranch({ sha, pullRequests: open, committers: [] }), keep);
+    const closedThenOpen = [{ url: 'https://example.test/pull/1', state: 'CLOSED', headRefOid: 'a' }, ...open];
+    assert.deepEqual(decideExistingBranch({ sha, pullRequests: closedThenOpen, committers: [other] }), keep);
+  });
+
+  test('start over on a branch with no open PR whose commits nothing needs', () => {
+    assert.deepEqual(decideExistingBranch({ sha, committers: [] }), { action: 'replace', reason: 'on-base' });
+    assert.deepEqual(
+      decideExistingBranch({ sha, pullRequests: [{ url, state: 'MERGED', headRefOid: sha }], committers: [other] }),
+      { action: 'replace', reason: 'merged' },
+    );
+    assert.deepEqual(
+      decideExistingBranch({
+        sha,
+        pullRequests: [{ url, state: 'CLOSED', headRefOid: sha }],
+        committers: [WORKFLOW_COMMITTER, WORKFLOW_COMMITTER],
+      }),
+      { action: 'replace', reason: 'leftover' },
+    );
+  });
+
+  test('leave a branch with no open PR and commits the workflow did not make', () => {
+    const leave = { action: 'leave', reason: 'other-commits' };
+    assert.deepEqual(decideExistingBranch({ sha, committers: [WORKFLOW_COMMITTER, other] }), leave);
+    assert.deepEqual(
+      decideExistingBranch({ sha, pullRequests: [{ url, state: 'CLOSED', headRefOid: sha }], committers: [other] }),
+      leave,
+    );
+    // A merged PR from an older head says nothing about the commits pushed since.
+    assert.deepEqual(
+      decideExistingBranch({ sha, pullRequests: [{ url, state: 'MERGED', headRefOid: 'older' }], committers: [other] }),
+      leave,
+    );
+  });
+
+  test("the workflow's own commits are the ones it makes", async () => {
+    const workflow = await fs.readFile(workflowPath, 'utf8');
+    const emails = [...workflow.matchAll(/git config user\.email "([^"]+)"/g)].map((match) => match[1]);
+    assert.equal(emails.length, 2);
+    assert.deepEqual([...new Set(emails)], [WORKFLOW_COMMITTER]);
+  });
+
+  test('the comment names the open PR, or the branch and how to go on', () => {
+    const stack = { kind: 'stack', number: 1724, branch: 'cherry-pick/stack-1724-main', base: 'main' };
+    assert.equal(
+      renderBranchLeftAlone({ action: 'keep', pullRequest: url }, stack),
+      [
+        '## Cherry-pick PR already open',
+        '',
+        `${url} already uses \`cherry-pick/stack-1724-main\`, so this run left that branch and its PR as they are: it did not cherry-pick stack #1724 again, push, or open an issue.`,
+        '',
+        'If that PR is missing changes of stack #1724, merge or close it first, then run the **Cherry-pick to main** workflow by hand with `stack: 1724`.',
+      ].join('\n'),
+    );
+    const single = { kind: 'pull-request', number: 1686, branch: 'fix/x-cherry-pick-main', base: 'main' };
+    assert.equal(
+      renderBranchLeftAlone({ action: 'leave' }, single),
+      [
+        '## Cherry-pick branch left as it is',
+        '',
+        '`fix/x-cherry-pick-main` is already on origin with commits this workflow did not make, and no open PR uses it, so this run left it alone: it did not cherry-pick #1686, push, or open an issue.',
+        '',
+        'If it holds the cherry-pick, open its PR against `main`. If nothing on it is needed, delete it (`git push origin --delete fix/x-cherry-pick-main`), then run `node scripts/cherry-pick-stack.mjs local-pr 1686` from a checkout of the release branch.',
+      ].join('\n'),
+    );
+  });
+
+  test('a stack PR left out of the cherry-pick says to merge or close it before a run by hand', () => {
+    const picked = [{ number: 1709, title: 'fix(sdk): errors', author: 'octocat', commits: ['a'] }];
+    const result = { stack: 1724, releaseBranch: 'release/1.15.x', pullRequests: picked, picked, alreadyApplied: [] };
+    Object.assign(result, { open: [1726], closed: [] });
+    assert.match(
+      renderPullRequest(result, 'main').body,
+      /To cherry-pick them once they merge, merge or close this PR, then run the \*\*Cherry-pick to main\*\* workflow by hand with `stack: 1724`\./,
+    );
+  });
+
+  test('both jobs ask the script before they delete the branch, and delete only the head they checked', async () => {
+    const workflow = await fs.readFile(workflowPath, 'utf8');
+    assert.ok(!workflow.includes('git push origin --delete'), 'an unguarded delete of the cherry-pick branch');
+    assert.equal(workflow.match(/node "\$CHERRY_PICK_STACK" branch (stack|pull-request) /g).length, 2);
+    const deletes = workflow.match(/^.*--delete "\$CHERRY_BRANCH".*$/gm);
+    assert.equal(deletes.length, 2);
+    for (const line of deletes) {
+      assert.match(
+        line,
+        /git push --force-with-lease="refs\/heads\/\$CHERRY_BRANCH:\$\(jq -r \.sha "\$BRANCH_STATE"\)" origin --delete/,
+      );
+    }
+    assert.equal(workflow.match(/outputs\.left_alone == 'true'/g).length, 2);
+  });
+
+  test("both jobs run this revision's copy of the script, kept before they check out another revision", async () => {
+    const workflow = await fs.readFile(workflowPath, 'utf8');
+    for (const job of ['cherry-pick', 'cherry-pick-stack']) {
+      const start = workflow.indexOf(`\n  ${job}:\n`);
+      assert.ok(start >= 0, `job ${job}`);
+      const next = workflow.slice(start + 1).search(/\n  [a-z-]+:\n/);
+      const body = next < 0 ? workflow.slice(start) : workflow.slice(start, start + 1 + next);
+      const pin = body.indexOf(
+        'cp scripts/cherry-pick-stack.mjs scripts/cherry-pick-commits.mjs "$RUNNER_TEMP/cherry-pick-scripts/"',
+      );
+      assert.ok(pin >= 0, `${job} keeps its own copy of the scripts`);
+      assert.ok(pin < body.indexOf('git checkout'), `${job} keeps the copy before it checks out another revision`);
+      assert.ok(!/^\s*[^#\s].*node scripts\/cherry-pick-stack\.mjs /m.test(body), `${job} runs the checked-out script`);
+      assert.ok(body.includes('node "$CHERRY_PICK_STACK" '), `${job} runs the kept copy`);
+    }
+  });
+
+  test('the kept copy runs from a folder of its own', async () => {
+    const folder = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cherry-pick-scripts-')));
+    try {
+      for (const file of ['cherry-pick-stack.mjs', 'cherry-pick-commits.mjs']) {
+        await fs.copyFile(path.join(__dirname, file), path.join(folder, file));
+      }
+      const res = spawnSync(process.execPath, [path.join(folder, 'cherry-pick-stack.mjs'), 'mode', 'abc'], {
+        cwd: folder,
+        encoding: 'utf8',
+      });
+      assert.equal(res.status, 1);
+      assert.match(res.stderr, /Expected a stack or pull request number, got "abc"/);
+    } finally {
+      await fs.rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  describe('the branch command', () => {
+    let scratch;
+    let origin;
+    let repo;
+    let bin;
+
+    function git(cwd, ...args) {
+      const res = spawnSync('git', args, { cwd, encoding: 'utf8' });
+      assert.equal(res.status, 0, res.stderr);
+      return res.stdout.trim();
+    }
+
+    function commitAs(email, file) {
+      git(repo, '-c', `user.email=${email}`, '-c', 'user.name=Someone', 'commit', '-q', '--allow-empty', '-m', file);
+      return git(repo, 'rev-parse', 'HEAD');
+    }
+
+    function branch(pullRequests = [], kind = 'stack') {
+      const res = spawnSync(
+        process.execPath,
+        [scriptPath, 'branch', kind, '1724', 'cherry-pick/stack-1724-main', 'main'],
+        {
+          cwd: repo,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+            FAKE_PRS: JSON.stringify(pullRequests),
+          },
+        },
+      );
+      assert.equal(res.status, 0, res.stderr);
+      return JSON.parse(res.stdout);
+    }
+
+    before(async () => {
+      scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'cherry-pick-branch-'));
+      origin = path.join(scratch, 'origin.git');
+      repo = path.join(scratch, 'repo');
+      bin = path.join(scratch, 'bin');
+      git(scratch, 'init', '-q', '--bare', '-b', 'main', origin);
+      git(scratch, 'clone', '-q', origin, repo);
+      commitAs('test@example.com', 'start');
+      git(repo, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+      // A stand-in for gh: `gh pr list` prints the PRs the test gives it.
+      await fs.mkdir(bin);
+      await fs.writeFile(path.join(bin, 'gh'), '#!/bin/sh\nprintf "%s" "$FAKE_PRS"\n', { mode: 0o755 });
+    });
+
+    after(async () => {
+      await fs.rm(scratch, { recursive: true, force: true });
+    });
+
+    test('a branch whose name only ends the same is not the branch', () => {
+      git(repo, 'push', '-q', 'origin', 'HEAD:refs/heads/old/cherry-pick/stack-1724-main');
+      assert.deepEqual(branch(), { action: 'create', sha: '', comment: '' });
+    });
+
+    test('keep the branch of an open PR made by hand, and print the comment naming it', () => {
+      git(repo, 'checkout', '-q', '-B', 'by-hand', 'origin/main');
+      const sha = commitAs('maintainer@example.com', 'picked by hand');
+      git(repo, 'push', '-q', 'origin', 'HEAD:refs/heads/cherry-pick/stack-1724-main');
+      const url = 'https://github.com/agentfront/frontmcp/pull/1727';
+      const out = branch([{ url, state: 'OPEN', headRefOid: sha }]);
+      assert.equal(out.action, 'keep');
+      assert.equal(out.sha, sha);
+      assert.match(
+        out.comment,
+        /^## Cherry-pick PR already open\n\nhttps:\/\/github\.com\/agentfront\/frontmcp\/pull\/1727 already uses/,
+      );
+      assert.deepEqual(branch([], 'pull-request').action, 'leave');
+    });
+
+    test("replace the workflow's own leftover with no PR, naming the head to delete", () => {
+      git(repo, 'checkout', '-q', '-B', 'leftover', 'origin/main');
+      commitAs(WORKFLOW_COMMITTER, 'picked by the workflow');
+      const sha = commitAs(WORKFLOW_COMMITTER, 're-pin');
+      git(repo, 'push', '-q', '-f', 'origin', 'HEAD:refs/heads/cherry-pick/stack-1724-main');
+      assert.deepEqual(branch(), { action: 'replace', reason: 'leftover', sha, comment: '' });
+    });
+
+    test('replace a branch main already has', () => {
+      const sha = git(repo, 'rev-parse', 'origin/main');
+      git(repo, 'push', '-q', '-f', 'origin', `${sha}:refs/heads/cherry-pick/stack-1724-main`);
+      assert.deepEqual(branch(), { action: 'replace', reason: 'on-base', sha, comment: '' });
+    });
+  });
 });
