@@ -309,3 +309,47 @@ Under MCP 2026-07-28 a request answered with an SSE stream (a tool call that rep
 ```
 
 **Automatic fix:** no
+
+## BC2-014: An availableWhen value FrontMCP never reports fails startup
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `availableWhen` values are not checked: a value FrontMCP never reports for its axis (`runtime: ['nodejs']`, `os: ['macos']`) never matches, so the entry is unavailable everywhere. In 1.15 such an entry logs a one-time startup warning that names it, its values and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { strictAvailableWhen: true }` does in 1.15. The axes checked are `os`, `platform`, `runtime`, `deployment`, `provider` and `target`; `env` takes any `NODE_ENV`. To prepare: use the values the environment reference lists, then set the flag.
+
+**Before:**
+
+```typescript
+// 1.x: never available, with a one-time warning
+@Tool({ name: 'export_to_disk', availableWhen: { runtime: ['nodejs'] } })
+```
+
+**After:**
+
+```typescript
+// 2.0, or future: { strictAvailableWhen: true } in 1.15: startup fails with EntryValidationError
+@Tool({ name: 'export_to_disk', availableWhen: { runtime: ['node'] } })
+```
+
+**Automatic fix:** no
+
+## BC2-015: Two available entries of one app under one name fail startup
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x two tools, or two prompts, of one app (or of the server) declared under the same name and both available raise no error: only the first is listed and called. In 1.15 such a pair logs a one-time startup warning that names the entry and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { uniqueEntryNames: true }` does in 1.15. Versions of an entry whose `availableWhen` keeps them apart (a runtime each, or surfaces that do not overlap) stay allowed. To prepare: rename one of them, or make their `availableWhen` exclusive, then set the flag.
+
+**Before:**
+
+```typescript
+// 1.x: only the first echo is listed and called, with a one-time warning
+@App({ id: 'desk', tools: [EchoTool, OtherEchoTool] }) // both @Tool({ name: 'echo' })
+```
+
+**After:**
+
+```typescript
+// 2.0, or future: { uniqueEntryNames: true } in 1.15: startup fails with EntryValidationError
+@App({ id: 'desk', tools: [EchoTool, OtherEchoTool] }) // give each its own name, or exclusive availableWhen
+```
+
+**Automatic fix:** no
