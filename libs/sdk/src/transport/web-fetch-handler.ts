@@ -50,6 +50,7 @@ import {
 } from '../server/security/resolve-allowed-hosts';
 import { parseByteLimit } from './body-limit';
 import { flowErrorToHttpOutput } from './flow-error-output';
+import { mcpFlowErrorOutput } from './mcp-refusal';
 import { serveHttpRouteWeb } from './web-http-route';
 import { renderHttpOutputToWebResponse } from './web-response.renderer';
 import { type WebStandardMcpPair } from './web-standard-mcp';
@@ -644,7 +645,7 @@ export async function runHttpRequestFlowWeb(
       } as never),
     )) as HttpOutput | undefined;
   } catch (error) {
-    output = flowErrorToHttpOutput(error);
+    output = mcpFlowErrorOutput(error, { body: serverRequest.body, logger: scope.logger });
   }
   return output ? renderHttpOutputToWebResponse(output) : undefined;
 }

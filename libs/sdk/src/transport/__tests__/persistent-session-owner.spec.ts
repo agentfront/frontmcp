@@ -148,7 +148,7 @@ async function callPing2026(
 async function expectSessionNotFound(response: Response): Promise<void> {
   expect(response.status).toBe(404);
   const body = (await response.json()) as { error?: { code?: number; message?: string } };
-  expect(body.error).toEqual({ code: -32001, message: 'Session not found' });
+  expect(body.error).toMatchObject({ code: -32600, message: 'Session not found', data: { code: 'SESSION_NOT_FOUND' } });
 }
 
 describe('persistent session ownership', () => {

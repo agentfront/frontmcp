@@ -89,7 +89,11 @@ describe('http:request checkIpFilter — ipFilter enforcement (GHSA-hwfp-xv2f-fr
 
     expect(responded).toHaveLength(1);
     expect(responded[0].status).toBe(403);
-    expect(responded[0].body).toMatchObject({ jsonrpc: '2.0', id: 7, error: { code: -32001 } });
+    expect(responded[0].body).toMatchObject({
+      jsonrpc: '2.0',
+      id: 7,
+      error: { code: -32003, message: 'Forbidden: client IP rejected by ipFilter', data: { code: 'IP_REJECTED' } },
+    });
   });
 
   it('runs before the rate-limit and authorization stages', () => {

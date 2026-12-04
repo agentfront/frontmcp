@@ -15,7 +15,6 @@ import {
   authInfoFromAuthorization,
   authorizeSessionTermination,
   buildPartitionContext,
-  challengeHeaders,
   decideIntent,
   decisionSchema,
   enforceIpFilter,
@@ -42,15 +41,25 @@ import {
 } from '../../common';
 import { toLegacyProtocolFlags } from '../../common/types/options/transport/schema';
 import {
+  InternalMcpError,
+  InvalidMcpRequestError,
   InvalidTransportSessionError,
+  IpRejectedError,
+  PublicMcpError,
+  RateLimitError,
   SessionEndUnconfirmedError,
+  SessionNotFoundError,
+  SessionNotInitializedError,
   SessionOwnerUnreachableError,
   SessionVerificationFailedError,
+  UnauthorizedError,
+  UnsupportedMediaTypeError,
 } from '../../errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
 import { isLandingPageRequest, landingPageOptionsOf } from '../../landing-page/landing-page.request';
 import { detectSkillsOnlyMode, SKILLS_ONLY_REQUEST } from '../../skill/skill-mode.utils';
 import { isProtocol20260728Request } from '../../transport/mcp-20260728';
+import { mcpRefusal, requestIdOf, type McpRefusalOptions } from '../../transport/mcp-refusal';
 import { type PersistentSessionOwnerStore } from '../../transport/persistent-session-owner';
 import { type Scope } from '../scope.instance';
 import { headersForLog } from './request-log.redaction';
@@ -126,19 +135,6 @@ export const httpRequestStateSchema = z.object({
   verifyResult: sessionVerifyOutputSchema,
 });
 
-let missingSessionStatusNoted = false;
-
-/** Say once per process that a request without a session id was answered 200, and how to answer 400. */
-function noteMissingSessionStatus(logger: { warn(message: string): void }): void {
-  if (missingSessionStatusNoted) return;
-  missingSessionStatusNoted = true;
-  logger.warn(
-    'A JSON-RPC request without a session id was answered with HTTP 200 and the JSON-RPC error -32600. ' +
-      'Set transport.sessions.missingSessionStatus to 400 to answer 400, as the MCP spec recommends; ' +
-      '2.0 makes 400 the default.',
-  );
-}
-
 const name = 'http:request' as const;
 const { Stage } = FlowHooksOf('http:request');
 
@@ -167,6 +163,8 @@ declare global {
 export default class HttpRequestFlow extends FlowBase<typeof name> {
   /** An MCP 2026-07-28 request answered with an SSE stream closes once the stream ends (`future.finalizeAfterStream`). */
   static override readonly closesAfterStreamedAnswer = true;
+  /** The MCP endpoint: an error out of a run is a JSON-RPC error envelope with `data.code`. */
+  static override readonly answersAsJsonRpc = true;
 
   logger = this.scope.logger.child('HttpRequestFlow');
   private requestStartTime = 0;
@@ -236,16 +234,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
 
   @Stage('checkIpFilter')
   async checkIpFilter() {
-    enforceIpFilter(this.scope, this.tryGetContext()?.metadata.clientIp, () =>
-      httpRespond.json(
-        {
-          jsonrpc: '2.0',
-          id: this.jsonRpcRequestId(),
-          error: { code: -32001, message: 'Forbidden: client IP rejected by ipFilter' },
-        },
-        { status: 403 },
-      ),
-    );
+    enforceIpFilter(this.scope, this.tryGetContext()?.metadata.clientIp, () => this.refusal(new IpRejectedError()));
   }
 
   @Stage('checkContentType')
@@ -253,16 +242,8 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const { request } = this.rawInput;
     if (request.method.toUpperCase() !== 'POST' || isJsonContentType(request.headers?.['content-type'])) return;
     this.logger.warn(`[${this.requestId}] refused a POST whose Content-Type is not application/json`);
-    this.respond(
-      httpRespond.json(
-        {
-          jsonrpc: '2.0',
-          id: null,
-          error: { code: -32000, message: 'Unsupported Media Type: Content-Type must be application/json' },
-        },
-        { status: 415 },
-      ),
-    );
+    // The body was not read as JSON, so the request has no id
+    this.respond(this.refusal(new UnsupportedMediaTypeError(), { id: null }));
   }
 
   /**
@@ -290,12 +271,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     } catch (error) {
       if (!(error instanceof SessionOwnerUnreachableError)) throw error;
       this.logger.warn(`[${this.requestId}] session owner unreachable: ${error.reason}`, { owner: owner.nodeId });
-      this.respond(
-        httpRespond.json(
-          { jsonrpc: '2.0', id: this.jsonRpcRequestId(), error: { code: -32000, message: error.getPublicMessage() } },
-          { status: error.statusCode, headers: { 'Retry-After': String(error.retryAfterSeconds) } },
-        ),
-      );
+      this.respond(this.refusal(error, { headers: { 'Retry-After': String(error.retryAfterSeconds) } }));
       return;
     }
     this.handled();
@@ -327,41 +303,46 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       // refusal is the public 503 the guard documents, not an unhandled flow error (a bare 500).
       if (!(error instanceof GuardStorageUnavailableError)) throw error;
       this.logger.warn(`[${this.requestId}] acquireQuota: ${error.message}`);
-      this.respond(
-        httpRespond.json(
-          {
-            jsonrpc: '2.0',
-            id: this.jsonRpcRequestId(),
-            error: {
-              code: -32603,
-              message: 'Service temporarily unavailable: the rate-limit store cannot be reached',
-              data: { code: error.code },
-            },
-          },
-          { status: error.statusCode, headers: { 'Retry-After': '1' } },
-        ),
-      );
+      this.respond(this.refusal(error, { headers: { 'Retry-After': '1' } }));
       return;
     }
     context?.set(GLOBAL_RATE_LIMIT_CHECKED, true);
     if (result.allowed) return;
 
-    const retryAfter = Math.ceil((result.retryAfterMs ?? 60_000) / 1000);
-    this.respond(
-      httpRespond.json(
-        {
-          jsonrpc: '2.0',
-          id: this.jsonRpcRequestId(),
-          error: { code: -32029, message: `Rate limit exceeded. Retry after ${retryAfter} seconds` },
-        },
-        { status: 429, headers: { 'Retry-After': String(retryAfter) } },
-      ),
-    );
+    const retryAfter = Math.max(1, Math.ceil((result.retryAfterMs ?? 60_000) / 1000));
+    this.respond(this.refusal(new RateLimitError(retryAfter), { headers: { 'Retry-After': String(retryAfter) } }));
   }
 
-  private jsonRpcRequestId(): string | number | null {
-    const requestBody = this.rawInput.request.body as { id?: string | number | null } | undefined;
-    return requestBody?.id ?? null;
+  /**
+   * The JSON-RPC error envelope a refusal on the MCP endpoint answers with (the error contract): the request's id
+   * when its body parsed, the error's code and `data.code`, its HTTP status and its `WWW-Authenticate` challenge.
+   */
+  private refusal(error: unknown, options: McpRefusalOptions = {}) {
+    const body = this.rawInput.request.body as { method?: unknown } | undefined;
+    return mcpRefusal(error, {
+      id: requestIdOf(body),
+      logger: this.logger,
+      logContext: {
+        requestId: this.requestId,
+        ...(typeof body?.method === 'string' ? { requestMethod: body.method } : {}),
+      },
+      ...options,
+    });
+  }
+
+  /**
+   * A 401 on the MCP endpoint: `-32001`, with the `WWW-Authenticate` challenge the MCP auth spec requires. A
+   * bare-token static server (a custom header, no scheme) has no challenge to send.
+   */
+  private unauthorized(challenge: string | undefined) {
+    return this.refusal(new UnauthorizedError('Unauthorized', challenge));
+  }
+
+  /** A 403 for a token without the scopes the server requires: `-32003`, with its `insufficient_scope` challenge. */
+  private insufficientScope(challenge: string | undefined) {
+    return this.refusal(
+      new PublicMcpError('The caller lacks the scopes the server requires', 'INSUFFICIENT_SCOPE', 403, challenge),
+    );
   }
 
   @Stage('serveLandingPage')
@@ -517,12 +498,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       const transportConfig = this.scope.metadata.transport;
       if (!transportConfig) {
         this.logger.error(`[${this.requestId}] transport config not found in scope metadata`);
-        this.respond(
-          httpRespond.json(
-            { error: 'Internal Server Error', message: 'Transport configuration missing' },
-            { status: 500 },
-          ),
-        );
+        this.respond(this.refusal(new InternalMcpError('Transport configuration missing', 'TRANSPORT_CONFIG_MISSING')));
         return;
       }
       // Convert protocol preset to legacy boolean flags for decideIntent
@@ -570,11 +546,11 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
           request[ServerRequestTokens.auth] = verify.authorization;
         } else if (verify.kind === 'forbidden') {
           this.logger.warn(`[${this.requestId}] mcp-20260728: forbidden, insufficient scope`);
-          this.respond(httpRespond.forbidden({ headers: challengeHeaders(verify.prmMetadataHeader) }));
+          this.respond(this.insufficientScope(verify.prmMetadataHeader));
           return;
         } else {
           this.logger.warn(`[${this.requestId}] mcp-20260728: unauthorized`);
-          this.respond(httpRespond.unauthorized({ headers: challengeHeaders(verify.prmMetadataHeader) }));
+          this.respond(this.unauthorized(verify.prmMetadataHeader));
           return;
         }
 
@@ -599,26 +575,12 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
         typeof routerBody['method'] === 'string' &&
         routerBody['method'] !== 'initialize';
       const respondNoSession = (): never => {
-        const requestId = (routerBody?.['id'] as string | number | null | undefined) ?? null;
-        const status = this.scope.metadata.transport?.sessions?.missingSessionStatus ?? 200;
-        if (status === 200) noteMissingSessionStatus(this.logger);
+        // HTTP 400, as the MCP spec says; `transport.sessions.missingSessionStatus: 200` keeps the 1.x status
+        const status = this.scope.metadata.transport?.sessions?.missingSessionStatus ?? 400;
         // `this.respond(...)` always throws a FlowControl envelope; we cast the
         // call to `never` rather than emitting an unreachable Error so the
         // dependency on FlowControl semantics is explicit.
-        return this.respond({
-          kind: 'json',
-          status,
-          contentType: 'application/json; charset=utf-8',
-          body: {
-            jsonrpc: '2.0',
-            id: requestId,
-            error: {
-              code: -32600,
-              message: 'Session not initialized — send `initialize` first',
-              data: { transport: 'streamable-http', expected: 'initialize' },
-            },
-          },
-        }) as never;
+        return this.respond(this.refusal(new SessionNotInitializedError(), { status })) as never;
       };
 
       // Handle DELETE method immediately - it's for session termination
@@ -656,16 +618,14 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
         if (deleteAuthz.kind === 'unauthorized') {
           this.logger.warn(`[${this.requestId}] DELETE session denied: request is not authenticated`);
           this.respond(
-            httpRespond.unauthorized({
-              headers: challengeHeaders((deleteVerify as { prmMetadataHeader?: string }).prmMetadataHeader ?? 'Bearer'),
-            }),
+            this.unauthorized((deleteVerify as { prmMetadataHeader?: string }).prmMetadataHeader ?? 'Bearer'),
           );
           return;
         }
         if (deleteAuthz.kind === 'forbidden') {
           this.logger.warn(`[${this.requestId}] DELETE session denied: caller does not own the requested session id`);
           // Never terminate (or confirm the existence of) another caller's session.
-          this.respond(httpRespond.notFound('Session not found'));
+          this.respond(this.refusal(new SessionNotFoundError()));
           return;
         }
         if (this.scope.notifications.isSessionEnded(deleteAuthz.sessionId)) {
@@ -676,7 +636,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
           await this.scope.skillSession?.endSession(deleteAuthz.sessionId).catch((error: unknown) => {
             this.logger.warn(`[${this.requestId}] Failed to forget the skill session again: ${String(error)}`);
           });
-          this.respond(httpRespond.notFound('Session not found'));
+          this.respond(this.refusal(new SessionNotFoundError()));
           return;
         }
         // Bind the VERIFIED authorization + session id so handleDeleteSession
@@ -725,7 +685,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
               // Fall through to decision-based routing (don't return 404)
             } else {
               this.logger.warn(`[${this.requestId}] Request to terminated session: ${sessionId.slice(0, 20)}...`);
-              this.respond(httpRespond.notFound('Session not found'));
+              this.respond(this.refusal(new SessionNotFoundError()));
               return;
             }
           }
@@ -770,11 +730,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
         }
         // Token is valid but has insufficient scopes (RFC 6750 §3.1 → 403)
         this.logger.warn(`[${this.requestId}] forbidden: insufficient scope`);
-        this.respond(
-          httpRespond.forbidden({
-            headers: challengeHeaders(verifyResult.prmMetadataHeader),
-          }),
-        );
+        this.respond(this.insufficientScope(verifyResult.prmMetadataHeader));
       } else {
         this.logger.verbose(`[${this.requestId}] not authorized request, check decision intent: ${decision.intent}`);
         if (decision.intent === 'unknown') {
@@ -791,11 +747,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
         this.logger.warn(`[${this.requestId}] decision is ${decision.intent}, but not authorized, respond with 401`);
         // if the decision is specific mcp transport and no auth
         // then respond with 401
-        this.respond(
-          httpRespond.unauthorized({
-            headers: challengeHeaders(verifyResult.prmMetadataHeader),
-          }),
-        );
+        this.respond(this.unauthorized(verifyResult.prmMetadataHeader));
       }
     } catch (error) {
       // FlowControl is expected control flow, not an error
@@ -858,12 +810,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
 
     this.logger.warn(`[${this.requestId}] Persistent session refused: it was opened by another caller`);
     // What MCP answers for a session it doesn't know: the client starts a new one.
-    this.respond(
-      httpRespond.json(
-        { jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null },
-        { status: 404 },
-      ),
-    );
+    this.respond(this.refusal(new SessionNotFoundError()));
   }
 
   @Stage('handleWebFetch')
@@ -1089,7 +1036,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
 
       if (!sessionId || typeof sessionId !== 'string') {
         this.logger.warn(`[${this.requestId}] DELETE request without valid session ID`);
-        this.respond(httpRespond.rpcError('No valid session ID provided'));
+        this.respond(this.refusal(new InvalidMcpRequestError('No valid session ID provided')));
         return;
       }
 
@@ -1136,16 +1083,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
         this.logger.warn(
           `[${this.requestId}] Session ${sessionId.slice(0, 20)}... ended, unconfirmed by ${unconfirmed.holder}: ${unconfirmed.reason}`,
         );
-        this.respond(
-          httpRespond.json(
-            {
-              jsonrpc: '2.0',
-              id: null,
-              error: { code: -32000, message: unconfirmed.getPublicMessage(), data: { code: unconfirmed.code } },
-            },
-            { status: unconfirmed.statusCode, headers: { 'Retry-After': String(unconfirmed.retryAfterSeconds) } },
-          ),
-        );
+        this.respond(this.refusal(unconfirmed, { headers: { 'Retry-After': String(unconfirmed.retryAfterSeconds) } }));
         return;
       }
 

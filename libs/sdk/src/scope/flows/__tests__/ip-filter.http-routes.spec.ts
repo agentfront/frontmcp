@@ -104,7 +104,11 @@ describe('ipFilter on every HTTP route (GHSA-hwfp-xv2f-fr8g)', () => {
         arguments: {},
       });
 
-      expect({ status: response.status, code: response.message.error?.code }).toEqual({ status: 403, code: -32001 });
+      expect({
+        status: response.status,
+        code: response.message.error?.code,
+        dataCode: (response.message.error?.data as { code?: string } | undefined)?.code,
+      }).toEqual({ status: 403, code: -32003, dataCode: 'IP_REJECTED' });
     });
 
     it.each(HTTP_ROUTES)('rejects $method $path with 403', async (route) => {
@@ -148,7 +152,11 @@ describe('ipFilter on every HTTP route (GHSA-hwfp-xv2f-fr8g)', () => {
     it('rejects the MCP endpoint when the runtime reports no peer', async () => {
       const response = await rpc20260728(server.handler, 'tools/call', { name: 'ping', arguments: {} });
 
-      expect({ status: response.status, code: response.message.error?.code }).toEqual({ status: 403, code: -32001 });
+      expect({
+        status: response.status,
+        code: response.message.error?.code,
+        dataCode: (response.message.error?.data as { code?: string } | undefined)?.code,
+      }).toEqual({ status: 403, code: -32003, dataCode: 'IP_REJECTED' });
     });
 
     it('rejects a discovery route when the runtime reports no peer', async () => {
