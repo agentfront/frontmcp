@@ -117,6 +117,52 @@ export default class App {}
   });
 });
 
+describe('loadEntryDecoratorInfo — keys spread into the config', () => {
+  it('captures a key inside a parenthesized spread, in either branch of its ternary', async () => {
+    const { dir, entry } = await makeEntry(`
+import { FrontMcp } from '@frontmcp/sdk';
+
+const base = { http: { port: 3000 } };
+
+@FrontMcp({
+  ...base,
+  info: { name: 'spread', version: '1.0.0' },
+  ...(process.env.REDIS_HOST ? { redis: { host: process.env.REDIS_HOST } } : {}),
+  ...(process.env.DB ? {} : { sqlite: { path: '~/db.sqlite' } }),
+  ...{ pubsub: { provider: 'redis' } },
+})
+export default class App {}
+`);
+    try {
+      const info = await loadEntryDecoratorInfo(entry);
+      expect(info.keysSeenInSource).toEqual(expect.arrayContaining(['info', 'redis', 'sqlite', 'pubsub']));
+      expect(info.keysSeenInSource).not.toContain('host');
+      expect(info.keysSeenInSource).not.toContain('path');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("skips the keys of a call's argument inside a spread", async () => {
+    const { dir, entry } = await makeEntry(`
+import { FrontMcp } from '@frontmcp/sdk';
+import { withDefaults } from './defaults';
+
+@FrontMcp({
+  info: { name: 'spread', version: '1.0.0' },
+  ...(process.env.X ? withDefaults({ redis: 'not-the-config-key' }) : {}),
+})
+export default class App {}
+`);
+    try {
+      const info = await loadEntryDecoratorInfo(entry);
+      expect(info.keysSeenInSource).toEqual(['info']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('loadEntryDecoratorInfo — TypeScript entries never reach require() (#537)', () => {
   it('reads the decorator config without emitting a Node ESM load warning', async () => {
     const { dir, entry } = await makeEntry(`

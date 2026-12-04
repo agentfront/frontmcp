@@ -9,7 +9,8 @@ import {
   type AdapterRegistryInterface,
   type AdapterType,
 } from '../common';
-import { RegistryDefinitionNotFoundError, RegistryGraphEntryNotFoundError } from '../errors';
+import { initAdapterIdentity } from '../common/dynamic/adapter-token';
+import { DynamicAdapterNameError, RegistryDefinitionNotFoundError, RegistryGraphEntryNotFoundError } from '../errors';
 import type ProviderRegistry from '../provider/provider.registry';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
 import { AdapterInstance } from './adapter.instance';
@@ -37,10 +38,12 @@ export default class AdapterRegistry
     const tokens = new Set<Token>();
     const defs = new Map<Token, AdapterRecord>();
     const graph = new Map<Token, Set<Token>>();
+    const initRecords = new Map<Token, AdapterType>();
 
     for (const raw of list) {
       const rec = normalizeAdapter(raw);
       const provide = rec.provide;
+      refuseDuplicateInitName(initRecords, provide, raw);
       tokens.add(provide);
       defs.set(provide, rec);
       graph.set(provide, new Set());
@@ -115,4 +118,26 @@ export default class AdapterRegistry
       }
     }
   }
+}
+
+/**
+ * Two `init()` records of one adapter class and name in one list: the second would replace the first, so the
+ * server refuses them. The same record listed twice is one adapter, as it always was.
+ */
+function refuseDuplicateInitName(seen: Map<Token, AdapterType>, provide: Token, raw: AdapterType): void {
+  const identity = initAdapterIdentity(provide);
+  if (!identity) return;
+  const earlier = seen.get(provide);
+  if (earlier !== undefined && earlier !== raw) {
+    const names = [...seen.keys()].flatMap((token) => {
+      const other = initAdapterIdentity(token);
+      return other && other.className === identity.className ? [other.name] : [];
+    });
+    throw new DynamicAdapterNameError(
+      `Duplicate adapter name '${identity.name}' for ${identity.className}. ` +
+        `Each adapter instance must have a unique name within the same adapter class. ` +
+        `Already registered: [${names.join(', ')}]`,
+    );
+  }
+  seen.set(provide, raw);
 }

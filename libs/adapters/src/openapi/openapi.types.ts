@@ -794,6 +794,9 @@ interface BaseOptions {
    * re-validates redirect hops; `allowedHosts` / `blockedHosts` /
    * `allowInternalIPs` apply to both the spec URL and `$ref`s.
    *
+   * External `$ref`s (to another document or file) are left unresolved unless
+   * `loadOptions.refResolution` is set; the adapter then warns once, naming them.
+   *
    * @see LoadOptions from mcp-from-openapi
    */
   loadOptions?: Omit<LoadOptions, 'baseUrl'>; // baseUrl is in BaseOptions
@@ -1063,8 +1066,10 @@ interface SpecOptions extends BaseOptions {
 
 interface UrlOptions extends BaseOptions {
   /**
-   * The URL of the OpenAPI specification.
-   * Can be a local file path or a remote URL.
+   * Where the OpenAPI specification is read from: an `http(s)` URL, a `file:` URL, or a local file
+   * path (absolute, or relative to the working directory; Node only). A `$ref` to another file next
+   * to a local spec is resolved only with `file` in `loadOptions.refResolution.allowedProtocols`.
+   * Polling (`polling`) needs an `http(s)` URL.
    */
   url: string;
 }

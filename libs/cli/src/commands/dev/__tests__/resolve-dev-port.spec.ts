@@ -69,6 +69,31 @@ describe('resolveDevPort (issue #398)', () => {
     }
   });
 
+  it('offers PORT=<other-port> only when nothing ahead of PORT chose the port', async () => {
+    const probe = await holdPort();
+    const sentinel = new Error('__resolveDevPortExitedSentinel__');
+    const hints = async (opts: { port?: number; envPort?: string }) => {
+      const logs: string[] = [];
+      await expect(
+        resolveDevPort({
+          ...opts,
+          log: (m) => logs.push(m),
+          exit: (() => {
+            throw sentinel;
+          }) as never,
+        }),
+      ).rejects.toThrow(sentinel);
+      return logs.join('\n');
+    };
+    try {
+      expect(await hints({ envPort: String(probe.port) })).toMatch(/PORT=<other-port> frontmcp dev/);
+      // --port (or transport.http.port without preferEnvPort) wins over PORT, so PORT would not help.
+      expect(await hints({ port: probe.port })).not.toMatch(/PORT=<other-port>/);
+    } finally {
+      await probe.release();
+    }
+  });
+
   it('auto-picks the next free port when --auto-port is set', async () => {
     const probe = await holdPort();
     try {

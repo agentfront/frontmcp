@@ -201,7 +201,7 @@ class MyApp {}
 class MyApp {}
 ```
 
-Each `init()` call creates a unique `Symbol.for('adapter:MyApiAdapter:<name>')` token, so the SDK treats them as separate adapters. The `name` must be unique per adapter class — duplicates throw at registration time.
+Each `init()` call creates a unique `Symbol.for('adapter:MyApiAdapter:<name>')` token, so the SDK treats them as separate adapters. The `name` must be unique per adapter class within one `adapters` list — a server built with two such adapters fails to start with `DynamicAdapterNameError`. Another server in the same process (a test, a hot reload) may use the name again.
 
 **`init()` with factory injection:**
 

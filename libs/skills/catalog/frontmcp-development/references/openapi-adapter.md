@@ -423,13 +423,18 @@ FrontMCP's secure defaults:
 
 - **External `$ref` resolution is disabled by default** — only internal `#/...`
   refs resolve; inline `spec:` is unaffected. Enable by setting
-  `loadOptions.refResolution` explicitly.
+  `loadOptions.refResolution` explicitly. A spec with external refs left
+  unresolved logs one warning naming them.
 - **Spec-URL redirects are not followed by default** — opt in with
   `loadOptions.followRedirects: true` (each hop is still re-validated).
 - **Internal/private targets are blocked** for the spec `url` and `$ref`s alike
   (loopback, RFC 1918, CGNAT, link-local/cloud-metadata `169.254/16`, multicast,
   IPv6 ULA/link-local), and hostnames are **DNS-resolved** and re-checked.
-- **`file://` is blocked** (prevents local file reads).
+- **`file://` is blocked** for `$ref`s (prevents local file reads). The spec
+  `url` itself may name a local file (`./openapi.yaml`, an absolute path or a
+  `file:` URL); a `$ref` to a file next to it needs
+  `refResolution: { allowedProtocols: ['file'] }`, which allows any file the
+  process can read, so set it only for a spec you trust.
 
 ### Tool-execution redirects (a separate phase)
 

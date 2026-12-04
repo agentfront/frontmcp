@@ -175,3 +175,66 @@ describe('frontmcp dev — port conflict end-to-end (issue #398)', () => {
     TEST_TIMEOUT,
   );
 });
+
+/** A project whose frontmcp.config.json sets `transport.http`; `frontmcp dev` runs from its folder. */
+async function makeProject(http: Record<string, unknown>): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), 'dev-port-config-e2e-'));
+  await writeFile(path.join(dir, 'main.ts'), 'setTimeout(() => {}, 60_000);\n');
+  await writeFile(
+    path.join(dir, 'frontmcp.config.json'),
+    JSON.stringify({
+      name: 'dev-port-config',
+      entry: './main.ts',
+      deployments: [{ target: 'node' }],
+      transport: { http },
+    }),
+  );
+  return dir;
+}
+
+describe('frontmcp dev — PORT and transport.http.port', () => {
+  it(
+    'keeps transport.http.port ahead of PORT by default, says once that PORT is not used, and offers no PORT= hint',
+    async () => {
+      const configPort = await holdPort();
+      const envPort = await holdPort();
+      await envPort.release();
+      const dir = await makeProject({ port: configPort.port });
+      try {
+        const { exitCode, stderr } = runFrontmcpCli(['dev'], { PORT: String(envPort.port) }, dir);
+
+        const cleaned = stripAnsi(stderr);
+        expect(exitCode).toBe(1);
+        expect(cleaned).toMatch(new RegExp(`Port ${configPort.port} is already in use`));
+        expect(cleaned.split(`PORT=${envPort.port} is not used`).length - 1).toBe(1);
+        expect(cleaned).toContain('transport.http.preferEnvPort: true');
+        expect(cleaned).not.toContain('PORT=<other-port>');
+      } finally {
+        await configPort.release();
+      }
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'with transport.http.preferEnvPort, listens on PORT and offers the PORT= hint',
+    async () => {
+      const envPort = await holdPort();
+      const configPort = await holdPort();
+      await configPort.release();
+      const dir = await makeProject({ port: configPort.port, preferEnvPort: true });
+      try {
+        const { exitCode, stderr } = runFrontmcpCli(['dev'], { PORT: String(envPort.port) }, dir);
+
+        const cleaned = stripAnsi(stderr);
+        expect(exitCode).toBe(1);
+        expect(cleaned).toMatch(new RegExp(`Port ${envPort.port} is already in use`));
+        expect(cleaned).toContain('PORT=<other-port> frontmcp dev');
+        expect(cleaned).not.toContain('is not used');
+      } finally {
+        await envPort.release();
+      }
+    },
+    TEST_TIMEOUT,
+  );
+});
