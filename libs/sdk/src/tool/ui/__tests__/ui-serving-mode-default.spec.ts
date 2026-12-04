@@ -27,10 +27,19 @@ import {
   ToolContext,
   type FrontMcpConfigInput,
   type LogRecord,
+  type WidgetServingMode,
 } from '../../../common';
-import { resolveWidgetServingMode, WIDGET_SERVING_MODES } from '../../../common/metadata/ui-serving-mode';
+import {
+  HYBRID_REMOVED_URL,
+  normalizeWidgetServingMode,
+  resolveWidgetServingMode,
+  WIDGET_SERVING_MODES,
+} from '../../../common/metadata/ui-serving-mode';
 import { toolServingMode, type ServingModeScope } from '../serving-mode-default';
 import { describeServingModeDefault } from '../ui-option-warnings';
+
+/** The 1.x `'hybrid'` mode, removed from the type in 2.0 (BC2-043), as a JavaScript config still says it. */
+const HYBRID = 'hybrid' as unknown as WidgetServingMode;
 
 /** An MCP Apps host: declares the `io.modelcontextprotocol/ui` extension. */
 const MCP_APPS_HOST = { capabilities: { extensions: { 'io.modelcontextprotocol/ui': {} } } };
@@ -148,6 +157,68 @@ describe('server-level ui.servingMode (#720)', () => {
     }
     expect(frontMcpMetadataSchema.safeParse(config('cached')).success).toBe(false);
   });
+
+  it("still accepts the removed 'hybrid' (BC2-043), kept as written so startup can warn about it", () => {
+    expect(WIDGET_SERVING_MODES).not.toContain('hybrid');
+    const parsed = frontMcpMetadataSchema.parse({
+      info: { name: 'x', version: '1.0.0' },
+      apps: [TravelApp],
+      ui: { servingMode: 'hybrid' },
+    });
+    expect(parsed.ui?.servingMode).toBe('hybrid');
+  });
+});
+
+describe("a removed 'hybrid' (BC2-043) is served as 'static'", () => {
+  @Tool({
+    name: 'queue',
+    inputSchema: {},
+    ui: { template: '<div id="queue-widget">queue</div>', servingMode: HYBRID },
+  })
+  class HybridQueueTool extends ToolContext {
+    async execute() {
+      return { waiting: 4 };
+    }
+  }
+
+  @App({ id: 'queues', name: 'queues', tools: [HybridQueueTool] })
+  class QueuesApp {}
+
+  @App({ id: 'inherits', name: 'inherits', tools: [ChartTool], ui: { servingMode: HYBRID } })
+  class InheritsHybridApp {}
+
+  let server: TestFetchServer;
+
+  beforeAll(async () => {
+    server = await serve({ apps: [QueuesApp, InheritsHybridApp] });
+  });
+
+  it.each(['queue', 'chart'])(
+    "answers %s with its data and no page or ui/component, as 'static' does",
+    async (name) => {
+      const message = await call(server, name);
+      const resultMeta = meta(message);
+
+      expect(resultMeta['ui/html']).toBeUndefined();
+      expect(resultMeta['ui/component']).toBeUndefined();
+      expect(resultMeta['ui/type']).toBeUndefined();
+      expect(resultMeta['ui/mimeType']).toBeUndefined();
+      expect(message.result?.['structuredContent']).toBeDefined();
+    },
+  );
+
+  it('serves the widget page compiled at startup from its ui:// resource', async () => {
+    const { message } = await rpc20260728(
+      server.handler,
+      'resources/read',
+      { uri: 'ui://widget/queue.html' },
+      MCP_APPS_HOST,
+    );
+    const contents = message.result?.['contents'] as Array<{ text?: string }> | undefined;
+
+    expect(message.error).toBeUndefined();
+    expect(contents?.[0]?.text).toContain('queue-widget');
+  });
 });
 
 const warnings: string[] = [];
@@ -161,12 +232,12 @@ class CaptureLogTransport extends LogTransportInterface {
 
 describe('startup notices for a default that does not do what it says', () => {
   it('warns once for the server default and once for an app default, not once per tool', async () => {
-    @App({ id: 'hybrid-reports', name: 'hybrid-reports', tools: [ChartTool], ui: { servingMode: 'hybrid' } })
+    @App({ id: 'hybrid-reports', name: 'hybrid-reports', tools: [ChartTool], ui: { servingMode: HYBRID } })
     class HybridReportsApp {}
     warnings.length = 0;
     await serve({
       apps: [TravelApp, HybridReportsApp],
-      ui: { servingMode: 'hybrid' },
+      ui: { servingMode: HYBRID },
       logging: { level: LogLevel.Warn, enableConsole: false, transports: [CaptureLogTransport] },
     });
 
@@ -204,12 +275,22 @@ describe('toolServingMode', () => {
 
   it('falls back to the server when the owning app is not found or sets nothing', () => {
     const owner = { kind: 'app', id: 'gone' } as const;
-    expect(toolServingMode(tool(undefined, owner), scope('hybrid'))).toBe('hybrid');
+    expect(toolServingMode(tool(undefined, owner), scope('direct-url'))).toBe('direct-url');
     expect(toolServingMode(tool(undefined, owner), scope(undefined, [{ id: 'gone' }]))).toBe('auto');
   });
 
   it("prefers the tool's own mode", () => {
     expect(toolServingMode(tool('inline', { kind: 'app', id: 'a' }), scope('static'))).toBe('inline');
+  });
+
+  it("reads a removed 'hybrid' (BC2-043) as 'static', on the tool, its app or the server", () => {
+    const owner = { kind: 'app', id: 'a' } as const;
+    expect(toolServingMode(tool('hybrid', owner), scope('inline'))).toBe('static');
+    expect(toolServingMode(tool(undefined, owner), scope('inline', [{ id: 'a', ui: { servingMode: 'hybrid' } }]))).toBe(
+      'static',
+    );
+    expect(toolServingMode(tool(undefined, owner), scope('hybrid'))).toBe('static');
+    expect(toolServingMode(tool(undefined, owner, 'static'), scope('hybrid'))).toBe('static');
   });
 
   describe('with ui.bundlingMode', () => {
@@ -225,7 +306,7 @@ describe('toolServingMode', () => {
       expect(toolServingMode(tool(undefined, owner, 'static'), scope())).toBe('static');
       expect(toolServingMode(tool('auto', owner, 'static'), scope())).toBe('static');
       expect(toolServingMode(tool(undefined, owner, 'static'), scope('inline'))).toBe('static');
-      for (const inherited of ['hybrid', 'direct-url', 'custom-url']) {
+      for (const inherited of ['direct-url', 'custom-url']) {
         expect(toolServingMode(tool(undefined, owner, 'static'), scope(inherited))).toBe(inherited);
       }
     });
@@ -239,16 +320,28 @@ describe('toolServingMode', () => {
 
 describe('resolveWidgetServingMode', () => {
   it('takes the tool, then the app, then the server, then auto', () => {
-    expect(resolveWidgetServingMode('inline', 'static', 'hybrid')).toBe('inline');
-    expect(resolveWidgetServingMode(undefined, 'static', 'hybrid')).toBe('static');
-    expect(resolveWidgetServingMode(undefined, undefined, 'hybrid')).toBe('hybrid');
+    expect(resolveWidgetServingMode('inline', 'static', 'direct-url')).toBe('inline');
+    expect(resolveWidgetServingMode(undefined, 'static', 'direct-url')).toBe('static');
+    expect(resolveWidgetServingMode(undefined, undefined, 'direct-url')).toBe('direct-url');
     expect(resolveWidgetServingMode(undefined)).toBe('auto');
+  });
+
+  it("serves a removed 'hybrid' (BC2-043) as 'static' at every level", () => {
+    expect(resolveWidgetServingMode(HYBRID, 'inline', 'inline')).toBe('static');
+    expect(resolveWidgetServingMode(undefined, HYBRID, 'inline')).toBe('static');
+    expect(resolveWidgetServingMode(undefined, undefined, HYBRID)).toBe('static');
+    expect(normalizeWidgetServingMode('hybrid')).toBe('static');
+    expect(normalizeWidgetServingMode('inline')).toBe('inline');
+    expect(normalizeWidgetServingMode(undefined)).toBeUndefined();
   });
 });
 
 describe('describeServingModeDefault', () => {
-  it('explains what a hybrid default sends', () => {
-    expect(describeServingModeDefault('App "a" `@App({ ui })`', 'hybrid')[0]).toContain("_meta['ui/component']");
+  it("says a 'hybrid' default was removed and is served as 'static', naming BC2-043", () => {
+    const [message] = describeServingModeDefault('App "a" `@App({ ui })`', 'hybrid');
+    expect(message).toMatch(/^App "a" `@App\(\{ ui \}\)`: `ui.servingMode: 'hybrid'` was removed in FrontMCP 2.0/);
+    expect(message).toContain("served as 'static'");
+    expect(message).toContain(`BC2-043: ${HYBRID_REMOVED_URL}`);
   });
 
   it('has nothing to say about the modes that do what they say, or no default', () => {

@@ -268,9 +268,6 @@ export type TemplateBuilderFn<In = unknown, Out = unknown> = (ctx: TemplateConte
  * - `'static'`: Pre-compiled at startup, resolved via `tools/list` (ui:// resource URI).
  *   Widget is fetched via MCP `resources/read`.
  *
- * - `'hybrid'`: Shell (React runtime + bridge) pre-compiled at startup.
- *   Component code transpiled per-request and delivered in `_meta['ui/component']`.
- *
  * - `'direct-url'`: Compiled at startup, as with `'static'`, and served on a route of the server
  *   (`directPath`). The `ui://` resource is a small page that frames that URL and relays the host's
  *   bridge messages. Results carry no page.
@@ -278,6 +275,10 @@ export type TemplateBuilderFn<In = unknown, Out = unknown> = (ctx: TemplateConte
  * - `'custom-url'`: The page at `customWidgetUrl` (a CDN, a separate deployment) is the widget; the
  *   `ui://` resource frames it, as for `'direct-url'`. FrontMCP doesn't render `template` for it.
  *   Results carry no page.
+ *
+ * `'hybrid'` was removed in 2.0 (BC2-043): it only added a code-free `_meta['ui/component']`
+ * reference to the `'static'` widget. A JavaScript or JSON config that still says it is served as
+ * `'static'`, with a startup warning.
  *
  * ## Claude target caveat (issue #447)
  *
@@ -294,7 +295,6 @@ export type WidgetServingMode =
   | 'auto' // Automatically select based on client capabilities (default)
   | 'inline' // HTML embedded directly in tool response _meta
   | 'static' // Pre-compiled at startup, resolved via tools/list (ui:// resource URI)
-  | 'hybrid' // Shell (React + renderer) cached, component + data in response
   | 'direct-url' // Compiled at startup, served on a server route that the ui:// resource frames
   | 'custom-url'; // The page at customWidgetUrl, which the ui:// resource frames
 
@@ -504,9 +504,6 @@ export interface UITemplateConfig<In = unknown, Out = unknown> {
    *   Client fetches via `resources/read`. Good for OpenAI's template system.
    *   Widget is resolved during `tools/list`, not dependent on tool call.
    *
-   * - `'hybrid'`: Shell (React runtime + bridge) pre-compiled at startup.
-   *   Component code transpiled per-request and delivered in `_meta['ui/component']`.
-   *
    * - `'direct-url'`: Compiled at startup, as with `'static'`, and served from the server's own
    *   HTTP route (`directPath`). The `ui://` resource is a small page that frames that URL, so the
    *   widget runs on the server's origin, and relays the host's bridge messages to it. The resource
@@ -705,7 +702,7 @@ export interface UITemplateConfig<In = unknown, Out = unknown> {
    *
    * It picks the serving mode where `servingMode` leaves the choice open: with `servingMode` unset
    * (an app or server default included) or `'auto'`, `'dynamic'` serves `'inline'` on every
-   * platform, and `'static'` serves `'static'`, or keeps an inherited `'hybrid'`, `'direct-url'` or
+   * platform, and `'static'` serves `'static'`, or keeps an inherited `'direct-url'` or
    * `'custom-url'`, which build the page once as well. Startup refuses a tool's own `servingMode`
    * that contradicts it: `'dynamic'` goes with `'inline'` only, and `'static'` with anything but
    * `'inline'`.
@@ -732,7 +729,7 @@ export interface UITemplateConfig<In = unknown, Out = unknown> {
    *   the value explicitly to opt out of the detection.
    *
    *   **Auto-detection only applies to per-call rendering modes (inline /
-   *   hybrid / lean).** Static-mode widgets compile at server startup, before
+   *   lean).** Static-mode widgets compile at server startup, before
    *   any client connects, so the platform isn't known. If your tool uses
    *   `servingMode: 'static'` and targets Claude, set `resourceMode: 'inline'`
    *   explicitly.

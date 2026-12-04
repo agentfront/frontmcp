@@ -1,7 +1,7 @@
 // file: libs/sdk/src/tool/ui/serving-mode-default.ts
 
 import type { EntryLineage, ScopeEntry, ToolEntry, WidgetServingMode } from '../../common';
-import { resolveWidgetServingMode } from '../../common/metadata/ui-serving-mode';
+import { normalizeWidgetServingMode, resolveWidgetServingMode } from '../../common/metadata/ui-serving-mode';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
 
 /** The parts of a tool the serving-mode lookup reads. */
@@ -15,7 +15,7 @@ export interface ServingModeScope<Tool extends ServingModeTool = ToolEntry> {
 }
 
 /** The serving modes whose page is built once, at startup or elsewhere, rather than for each call. */
-export const BUILT_ONCE_SERVING_MODES: readonly WidgetServingMode[] = ['static', 'hybrid', 'direct-url', 'custom-url'];
+export const BUILT_ONCE_SERVING_MODES: readonly WidgetServingMode[] = ['static', 'direct-url', 'custom-url'];
 
 /**
  * A serving mode narrowed by a tool's `ui.bundlingMode`: `'dynamic'` renders the page for each call
@@ -32,7 +32,8 @@ function withBundlingMode(mode: WidgetServingMode, bundlingMode: unknown): Widge
  * The serving mode `tool`'s widget uses (#720): its own `ui.servingMode`, else its app's
  * `@App({ ui: { servingMode } })`, else the server's `@FrontMcp({ ui: { servingMode } })`, else
  * `'auto'`. The tool's own `ui.bundlingMode` then picks between rendering per call and building
- * once where that mode leaves it open (`'auto'`, or an inherited default). `tools/call` (the
+ * once where that mode leaves it open (`'auto'`, or an inherited default). A removed `'hybrid'` at
+ * any level is `'static'` (BC2-043). `tools/call` (the
  * `applyUI` stage) and the widget pre-compilation at startup both read it, so a tool is rendered
  * and served by the same mode.
  *
@@ -44,7 +45,8 @@ export function toolServingMode<Tool extends ServingModeTool>(
   tool: Tool,
   scope: ServingModeScope<Tool>,
 ): WidgetServingMode {
-  const own = tool.metadata.ui?.servingMode;
+  // A removed 'hybrid' (BC2-043), cast past the type or written in JavaScript, is 'static'
+  const own = normalizeWidgetServingMode(tool.metadata.ui?.servingMode);
   // A tool's own mode that disagrees with its bundlingMode is refused at startup
   if (own !== undefined && own !== 'auto') return own;
   const bundlingMode = tool.metadata.ui?.bundlingMode;

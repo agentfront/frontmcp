@@ -76,14 +76,6 @@ export interface CompileStaticWidgetOptions {
   [key: string]: unknown;
 }
 
-export interface HybridComponentPayload {
-  [key: string]: unknown;
-}
-
-export interface BuildHybridComponentPayloadOptions {
-  [key: string]: unknown;
-}
-
 export interface RenderTemplateOptions {
   [key: string]: unknown;
 }

@@ -1418,43 +1418,6 @@ export class Scope extends ScopeEntry {
         `Pre-compiled ${inlineCompiledCount}/${inlineTools.length} lean widget shell(s) for inline mode tools`,
       );
     }
-
-    // Pre-compile hybrid widget shells for hybrid mode tools
-    const hybridTools = toolsWithUI.filter(
-      (t) => t.metadata.ui && servingModes.get(t) === 'hybrid' && t.metadata.ui.template,
-    );
-
-    if (hybridTools.length > 0) {
-      let hybridCompiledCount = 0;
-      await Promise.all(
-        hybridTools.map(async (tool) => {
-          const uiConfig = tool.metadata.ui;
-          if (!uiConfig) {
-            this.logger.warn(
-              `Skipping hybrid widget pre-compile for tool "${tool.metadata.name}" due to missing ui config`,
-            );
-            return;
-          }
-          try {
-            await this.toolUIRegistry.compileHybridWidgetAsync({
-              toolName: tool.metadata.name,
-              template: uiConfig.template,
-              uiConfig,
-            });
-            hybridCompiledCount++;
-            this.logger.verbose(`Compiled hybrid widget shell for tool: ${tool.metadata.name}`);
-          } catch (error) {
-            const errorMessage = error instanceof Error ? error.message : String(error);
-            this.logger.error(
-              `Failed to compile hybrid widget shell for tool "${tool.metadata.name}": ${errorMessage}`,
-            );
-          }
-        }),
-      );
-      this.logger.info(
-        `Pre-compiled ${hybridCompiledCount}/${hybridTools.length} hybrid widget shell(s) for hybrid mode tools`,
-      );
-    }
   }
 
   /**

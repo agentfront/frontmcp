@@ -297,37 +297,6 @@ export class ToolUIRegistry {
     await this.compileStaticWidgetAsync(options);
   }
 
-  async compileHybridWidgetAsync(options: Record<string, unknown>): Promise<void> {
-    // Hybrid compiles the shell but not data.
-    // Template functions may fail at startup (no real data available),
-    // so set a fallback manifest to ensure buildHybridComponentPayload works.
-    await this.load();
-    try {
-      await this.compileStaticWidgetAsync(options);
-    } catch {
-      const toolName = options['toolName'] as string;
-      const template = options['template'];
-      if (toolName && template) {
-        const uiType = this.detectUIType(template, options['uiConfig'] as Record<string, unknown> | undefined);
-        this.manifests.set(toolName, { uiType, hash: '', size: 0 });
-      }
-    }
-  }
-
-  buildHybridComponentPayload(options: Record<string, unknown>): Record<string, unknown> | undefined {
-    const toolName = options['toolName'] as string;
-    if (!toolName) return undefined;
-
-    const manifest = this.manifests.get(toolName);
-    if (!manifest) return undefined;
-
-    return {
-      type: manifest['uiType'],
-      hash: manifest['hash'],
-      toolName,
-    };
-  }
-
   /**
    * Render a tool call's widget for the caller that made the call.
    *
