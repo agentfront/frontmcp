@@ -141,5 +141,27 @@
     "old": "// 1.x: under 2026-07-28, runs before a streamed tool call's tool starts, with a one-time warning\n@HttpHook.Did('finalize') audit(ctx) { recordRequest(ctx); }",
     "new": "// 2.0, or future: { finalizeAfterStream: true } in 1.15: runs once the stream ends, after the tool\n@HttpHook.Did('finalize') audit(ctx) { recordRequest(ctx); }",
     "migration": "Under MCP 2026-07-28 a request answered with an SSE stream (a tool call that reports progress or logs, `subscriptions/listen`) does its work while the host drains the stream, after `http:request` has returned. In 1.x the closing stages of `http:request` (`audit`, `metrics`, `releaseSemaphore`, `releaseQuota`, `finalize`) and their hooks run before the stream starts, so before the tool runs. In 1.15 the first such request with a hook on those stages logs a one-time warning that names the option. In 2.0 they run once the stream ends (drained, failed, or closed by the client), in the request's context, with their errors logged since the response is already sent, as `future: { finalizeAfterStream: true }` does in 1.15. A response that is not streamed is unchanged. To prepare: check that a hook on those stages does not rely on running before the tool, then set the flag."
+  },
+  {
+    "id": "BC2-014",
+    "title": "An availableWhen value FrontMCP never reports fails startup",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: never available, with a one-time warning\n@Tool({ name: 'export_to_disk', availableWhen: { runtime: ['nodejs'] } })",
+    "new": "// 2.0, or future: { strictAvailableWhen: true } in 1.15: startup fails with EntryValidationError\n@Tool({ name: 'export_to_disk', availableWhen: { runtime: ['node'] } })",
+    "migration": "In 1.x `availableWhen` values are not checked: a value FrontMCP never reports for its axis (`runtime: ['nodejs']`, `os: ['macos']`) never matches, so the entry is unavailable everywhere. In 1.15 such an entry logs a one-time startup warning that names it, its values and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { strictAvailableWhen: true }` does in 1.15. The axes checked are `os`, `platform`, `runtime`, `deployment`, `provider` and `target`; `env` takes any `NODE_ENV`. To prepare: use the values the environment reference lists, then set the flag."
+  },
+  {
+    "id": "BC2-015",
+    "title": "Two available entries of one app under one name fail startup",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: only the first echo is listed and called, with a one-time warning\n@App({ id: 'desk', tools: [EchoTool, OtherEchoTool] }) // both @Tool({ name: 'echo' })",
+    "new": "// 2.0, or future: { uniqueEntryNames: true } in 1.15: startup fails with EntryValidationError\n@App({ id: 'desk', tools: [EchoTool, OtherEchoTool] }) // give each its own name, or exclusive availableWhen",
+    "migration": "In 1.x two tools, or two prompts, of one app (or of the server) declared under the same name and both available raise no error: only the first is listed and called. In 1.15 such a pair logs a one-time startup warning that names the entry and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { uniqueEntryNames: true }` does in 1.15. Versions of an entry whose `availableWhen` keeps them apart (a runtime each, or surfaces that do not overlap) stay allowed. To prepare: rename one of them, or make their `availableWhen` exclusive, then set the flag."
   }
 ]

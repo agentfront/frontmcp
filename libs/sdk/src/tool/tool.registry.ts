@@ -12,7 +12,7 @@ import {
   type ToolRecord,
   type ToolType,
 } from '../common';
-import { logAvailabilityFiltering } from '../common/availability';
+import { logAvailabilityFiltering, reportDuplicateEntryNames } from '../common/availability';
 import { resolveToolVisibility } from '../common/metadata/tool.metadata';
 import { externalEntryAfterStartup } from '../common/utils/external-entry.utils';
 import { describeToolAliasConflicts, type ToolAliasCandidate } from '../common/utils/tool-lookup.utils';
@@ -171,7 +171,16 @@ export default class ToolRegistry extends RegistryAbstract<
 
     // Log availability filtering results at boot time.
     // This is a REGISTRY-LEVEL concern — not HTTP/flow-level auth or rule-based filtering.
-    logAvailabilityFiltering('ToolRegistry', this.listAllInstances(), scope.logger);
+    logAvailabilityFiltering('ToolRegistry', this.listAllInstances(), scope.logger, {
+      strictValues: scope.metadata?.future?.strictAvailableWhen,
+    });
+    // Two of the registry's own entries under one name: only the first is listed and called
+    reportDuplicateEntryNames(
+      'Tool',
+      this.localRows.map((row) => row.instance),
+      scope.logger,
+      scope.metadata.future?.uniqueEntryNames === true,
+    );
 
     this.bump('reset');
 
@@ -617,7 +626,9 @@ export default class ToolRegistry extends RegistryAbstract<
 
   /**
    * Replace all tools owned by the given owner.
-   * Clears local rows, rebuilds from new list, reindexes, and emits 'reset'.
+   * Replaces the registry's own tools (its list, and the ones registered under its owner or `owner`) with `list`,
+   * reindexes, and emits 'reset'. Tools other code registered into it under another owner stay, such as
+   * FrontMCP's job, workflow and system tools on the scope's registry, agents' tools and remote apps' tools.
    * Used by adapter polling to hot-swap tools when specs change.
    */
   replaceAll(list: ToolType[], owner: EntryOwnerRef): void {
@@ -625,14 +636,22 @@ export default class ToolRegistry extends RegistryAbstract<
     const external = [...defs.values()].find(isExternalToolRecord);
     if (external) throw externalEntryAfterStartup('tool', external);
 
-    const replaced = new Set<ToolEntry>(this.instances.values());
+    const replacedRows = this.localRows.filter((row) => this.isReplacedBy(row, owner));
+    const replaced = new Set<ToolEntry>(replacedRows.map((row) => row.instance));
     const kept = [...this.listAllInstances(), ...this.scopeToolsBeside()].filter((tool) => !replaced.has(tool));
     assertNoAliasConflicts([...kept, ...[...defs.values()].map((rec) => aliasCandidateOf(rec, owner))]);
 
-    // Clear local rows, instances, and remote app tool tracking
-    this.localRows = [];
-    this.instances.clear();
-    this.remoteAppTools.clear();
+    // Drop the replaced rows and instances; the rows other owners registered stay, remote apps' tracked with them
+    this.localRows = this.localRows.filter((row) => !replaced.has(row.instance));
+    for (const [token, tool] of this.instances) {
+      if (replaced.has(tool)) this.instances.delete(token);
+    }
+    for (const [appId, rows] of this.remoteAppTools) {
+      this.remoteAppTools.set(
+        appId,
+        rows.filter((row) => !replaced.has(row.instance)),
+      );
+    }
 
     // Clear internal maps from base class
     this.tokens.clear();
@@ -669,6 +688,15 @@ export default class ToolRegistry extends RegistryAbstract<
     // Rebuild indexes and notify
     this.reindex();
     this.bump('reset');
+  }
+
+  /** Whether `replaceAll(list, owner)` replaces a row: one of the registry's list, or registered under its owner or `owner`. */
+  private isReplacedBy(row: IndexedTool, owner: EntryOwnerRef): boolean {
+    if (this.defs.has(row.token)) return true;
+    const rowOwner = row.instance.owner;
+    const same = (other: EntryOwnerRef | undefined) =>
+      other !== undefined && rowOwner?.kind === other.kind && rowOwner.id === other.id;
+    return same(owner) || same(this.owner);
   }
 
   /**

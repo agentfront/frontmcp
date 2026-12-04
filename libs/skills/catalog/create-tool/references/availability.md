@@ -41,6 +41,8 @@ On Linux / Windows servers, this tool simply doesn't exist — it's not in `tool
 - **Multiple axes** are AND-ed. `{ os: ['darwin'], env: ['production'] }` means macOS in production.
 - **Multiple values within an axis** are OR-ed. `os: ['darwin', 'linux']` means macOS OR Linux (not Windows).
 - **Omitted axes** are wildcard. No `env` field → matches every env.
+- **Unknown values** never match. A value FrontMCP never reports for its axis (`runtime: ['nodejs']`, `os: ['macos']`) leaves the entry unavailable everywhere, and a startup warning names the entry once; `future: { strictAvailableWhen: true }` in `@FrontMcp` (the 2.0 default) fails startup with `EntryValidationError` instead. `env` takes any `NODE_ENV` value and is not checked.
+- **Versions under one name.** Two tools (or prompts) of one app may share a name when their `availableWhen` keeps them apart (by runtime, or by `surface`). When both are available, only the first is listed and called, and a startup warning names them once; `future: { uniqueEntryNames: true }` in `@FrontMcp` (the 2.0 default) fails startup with `EntryValidationError` instead.
 
 ```typescript
 @Tool({
