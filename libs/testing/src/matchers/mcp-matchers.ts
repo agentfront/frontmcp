@@ -86,6 +86,14 @@ const toBeSuccessful: MatcherFunction<[]> = function (received) {
   };
 };
 
+/** The FrontMCP code of a failed call: `_meta.code` of an `isError` result, else `data.code` of its JSON-RPC error. */
+function frontMcpCodeOf(result: ResultWrapper): unknown {
+  const metaCode = (result as ToolResultWrapper).raw?._meta?.['code'];
+  if (metaCode !== undefined) return metaCode;
+  const data = result.error?.data;
+  return typeof data === 'object' && data !== null ? (data as Record<string, unknown>)['code'] : undefined;
+}
+
 /**
  * Check if result is an error, optionally with a specific error code
  */
@@ -99,7 +107,8 @@ const toBeError: MatcherFunction<[expectedCode?: number | string]> = function (r
     };
   }
 
-  const receivedCode = typeof expectedCode === 'string' ? result.raw?._meta?.['code'] : result.error?.code;
+  // A string is the FrontMCP code: `_meta.code` of an `isError` result, or `data.code` of a JSON-RPC error
+  const receivedCode = typeof expectedCode === 'string' ? frontMcpCodeOf(result) : result.error?.code;
   const codeMatches = expectedCode === undefined || receivedCode === expectedCode;
   const pass = result.isError && codeMatches;
 
