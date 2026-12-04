@@ -9,6 +9,7 @@
  *   node scripts/cherry-pick-stack.mjs apply <plan.json>
  *   node scripts/cherry-pick-stack.mjs render <pull-request|issue> <result.json> <default-branch> <branch> [--not-pushed]
  *   node scripts/cherry-pick-stack.mjs render comment <stack-number> <default-branch> <pr-url>
+ *   node scripts/cherry-pick-stack.mjs branch <stack|pull-request> <number> <branch> <base>
  *   node scripts/cherry-pick-stack.mjs workflow-files <base-ref>
  *   node scripts/cherry-pick-stack.mjs render <workflow-files|handoff> <stack|pull-request> <number> <base> <branch>
  *     <files.txt> [--pull-requests <numbers>] [--release-branch <branch>] [--open-issues <issues.json>]
@@ -29,6 +30,10 @@
  * already has: a commit says "Cherry-picked from #<number>", or picking it changes nothing. It prints the result as
  * JSON and never pushes. `render` prints the title and body of the
  * cherry-pick PR, or of the issue for a conflict, as JSON; `render comment` prints the comment for the stack's top PR.
+ *
+ * `branch` says, as JSON, what the workflow does with its cherry-pick branch when origin has it already (see
+ * `decideExistingBranch`): it never deletes a branch an open PR uses, and prints the comment for a branch it leaves
+ * alone. `<base>` is the branch the pick is made onto, fetched as origin/<base>.
  *
  * `workflow-files` prints the files under .github/workflows/ that HEAD changes compared with the base ref, one per
  * line. GitHub Actions' own token can't push those, so the workflow then hands the cherry-pick to a maintainer
@@ -244,7 +249,8 @@ export function renderPullRequest(result, defaultBranch) {
       '### Not merged when this ran, left out',
       ...notMerged.map((number) => `- #${number}`),
       '',
-      `To cherry-pick them once they merge, ${rerunHint(result.stack)}.`,
+      // A run leaves an open PR's branch alone, so this PR has to be merged or closed first.
+      `To cherry-pick them once they merge, merge or close this PR, then ${rerunHint(result.stack)}.`,
     );
   }
   body.push(
@@ -508,6 +514,90 @@ export function renderHandoff(handoff, openIssues = []) {
     issue: renderHandoffIssue(handoff),
     existingIssue: existing ? existing.url : null,
   };
+}
+
+// The cherry-pick branch on origin, before the workflow picks: `branch`.
+
+/** The committer of the workflow's own commits (its "Configure git user" steps). */
+export const WORKFLOW_COMMITTER = 'agentfront[bot]@users.noreply.github.com';
+
+/**
+ * What the workflow does with its cherry-pick branch when origin may have it already. `sha` is the branch's head on
+ * origin ('' for none), `pullRequests` the PRs from it (`gh pr list --head <branch> --state all --json
+ * url,state,headRefOid`) and `committers` the committer emails of its commits the base lacks.
+ *
+ * `create`: no such branch. `keep`: an open PR uses it (a cherry-pick opened with `local`, or by an earlier run), so
+ * the run leaves it and its PR alone. `replace`: nothing on it would be lost, as the base has its commits, its merged
+ * PR carried them, or they are all the workflow's own leftover picks, so the run deletes it and starts over, as it
+ * always did. `leave`: it holds someone else's commits and no open PR, so the run leaves it alone too.
+ */
+export function decideExistingBranch({ sha = '', pullRequests = [], committers = [] }) {
+  if (!sha) return { action: 'create' };
+  const open = pullRequests.find((pullRequest) => pullRequest.state === 'OPEN');
+  if (open) return { action: 'keep', reason: 'open-pull-request', pullRequest: open.url };
+  if (committers.length === 0) return { action: 'replace', reason: 'on-base' };
+  if (pullRequests.some((pullRequest) => pullRequest.state === 'MERGED' && pullRequest.headRefOid === sha)) {
+    return { action: 'replace', reason: 'merged' };
+  }
+  if (committers.every((email) => email === WORKFLOW_COMMITTER)) return { action: 'replace', reason: 'leftover' };
+  return { action: 'leave', reason: 'other-commits' };
+}
+
+/** The comment a run that left the branch alone posts on the merged PR, or on the stack's top PR. */
+export function renderBranchLeftAlone({ action, pullRequest = null }, { kind, number, branch, base }) {
+  const subject = kind === 'stack' ? `stack #${number}` : `#${number}`;
+  const rerun =
+    kind === 'stack'
+      ? rerunHint(number)
+      : `run \`${localCommand('pull-request', number)}\` from a checkout of the release branch`;
+  if (action === 'keep') {
+    return [
+      '## Cherry-pick PR already open',
+      '',
+      `${pullRequest} already uses \`${branch}\`, so this run left that branch and its PR as they are: it did not cherry-pick ${subject} again, push, or open an issue.`,
+      '',
+      `If that PR is missing changes of ${subject}, merge or close it first, then ${rerun}.`,
+    ].join('\n');
+  }
+  return [
+    '## Cherry-pick branch left as it is',
+    '',
+    `\`${branch}\` is already on origin with commits this workflow did not make, and no open PR uses it, so this run left it alone: it did not cherry-pick ${subject}, push, or open an issue.`,
+    '',
+    `If it holds the cherry-pick, open its PR against \`${base}\`. If nothing on it is needed, delete it (\`git push origin --delete ${branch}\`), then ${rerun}.`,
+  ].join('\n');
+}
+
+/** The head of `branch` on origin, or '' when origin has no such branch. */
+function remoteHead(branch) {
+  const ref = `refs/heads/${branch}`;
+  const line = run('git', ['ls-remote', 'origin', ref])
+    .split('\n')
+    .find((entry) => entry.endsWith(`\t${ref}`));
+  return line ? line.split('\t')[0] : '';
+}
+
+/** What `decideExistingBranch` needs, read from origin and GitHub. Any failure stops the run before it deletes. */
+function existingBranchFacts(branch, base) {
+  const sha = remoteHead(branch);
+  if (!sha) return { sha };
+  run('git', ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
+  const committers = run('git', ['log', '--format=%ce', `origin/${base}..${sha}`])
+    .split('\n')
+    .filter(Boolean);
+  const listed = run('gh', [
+    'pr',
+    'list',
+    '--head',
+    branch,
+    '--state',
+    'all',
+    '--limit',
+    '100',
+    '--json',
+    'url,state,headRefOid',
+  ]);
+  return { sha, committers, pullRequests: JSON.parse(listed || '[]') };
 }
 
 // Local runs: `local` and `local-pr`.
@@ -1065,6 +1155,13 @@ async function main() {
     } else {
       print(renderHandoff(handoff, values['open-issues'] ? readJson(values['open-issues']) : []));
     }
+  } else if (command === 'branch' && ['stack', 'pull-request'].includes(args[0]) && args.length === 4) {
+    const [kind, number, branch, base] = args;
+    const facts = existingBranchFacts(branch, base);
+    const decision = decideExistingBranch(facts);
+    const left = decision.action === 'keep' || decision.action === 'leave';
+    const context = { kind, number: parseNumber(number), branch, base };
+    print({ ...decision, sha: facts.sha, comment: left ? renderBranchLeftAlone(decision, context) : '' });
   } else if (command === 'workflow-files' && args[0]) {
     process.stdout.write(
       changedWorkflowFiles(args[0])
