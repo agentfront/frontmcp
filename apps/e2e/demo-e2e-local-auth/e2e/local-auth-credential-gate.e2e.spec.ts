@@ -9,8 +9,8 @@
  *   - `gated-optional`→ authProviders: [{ name: 'globex', required: false }]
  *
  * Asserts, over a real authenticated MCP session:
- *   - `gated-globex` is REJECTED before execute() with MCP -32001, and the error
- *     data names the missing provider + carries an authUrl (the message doesn't);
+ *   - `gated-globex` is REJECTED before execute() with an isError result whose
+ *     text and `_meta` name the missing provider and its connect page (authUrl);
  *   - `gated-acme` EXECUTES (credential present);
  *   - `gated-optional` EXECUTES (optional provider never gates);
  *   - after the mid-session connect flow ADDS `globex`, `gated-globex` executes.
@@ -120,15 +120,14 @@ describe('LOCAL-mode tool-level authProviders credential gate E2E', () => {
     try {
       const result = await client.tools.call('gated-globex', {});
       expect(result.isError).toBe(true);
-      // MCP UNAUTHORIZED — the documented tool-level credential gate code.
-      expect(result.error?.code).toBe(-32001);
-      const data = result.error?.data as { tool?: string; providers?: string[]; authUrl?: string } | undefined;
-      expect(data?.providers).toContain('globex');
-      // A connect/authorize URL is surfaced so the agent can (re)authorize.
-      expect(typeof data?.authUrl).toBe('string');
-      expect(data?.authUrl).toContain('/oauth/connect?token=');
-      // The link is in the data only: messages reach transcripts and logs.
-      expect(result.error?.message).not.toContain('/oauth/connect');
+      // An isError result for the model, never a -32001 JSON-RPC error (#1704 D4)
+      expect(result.raw.isError).toBe(true);
+      const meta = result.raw._meta as { code?: string; providers?: string[]; authUrl?: string } | undefined;
+      expect(meta?.code).toBe('TOOL_CREDENTIALS_REQUIRED');
+      expect(meta?.providers).toContain('globex');
+      // A connect URL is surfaced so the user can connect the provider; the model reads it in the text.
+      expect(meta?.authUrl).toContain('/oauth/connect?token=');
+      expect(result.text()).toContain(meta?.authUrl ?? 'no link');
     } finally {
       await client.disconnect();
     }
@@ -177,7 +176,7 @@ describe('LOCAL-mode tool-level authProviders credential gate E2E', () => {
       // Gated first — globex is absent.
       const before = await client.tools.call('gated-globex', {});
       expect(before.isError).toBe(true);
-      const connectUrl = (before.error?.data as { authUrl?: string } | undefined)?.authUrl;
+      const connectUrl = (before.raw._meta as { authUrl?: string } | undefined)?.authUrl;
       expect(connectUrl).toBeTruthy();
 
       // Connect globex via the framework-signed resume URL (authenticate()'s
