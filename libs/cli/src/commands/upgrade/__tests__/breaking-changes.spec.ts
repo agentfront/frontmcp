@@ -10,6 +10,7 @@ const REPO_ROOT = path.resolve(__dirname, '../../../../../..');
 /** The 2.0 entries an automatic fix covers, and the fix's id. */
 const AUTO_FIXES_IN_TWO: Record<string, string> = {
   'BC2-043': 'serving-mode-hybrid',
+  'BC2-044': 'esm-app-namespace',
 };
 
 describe('breaking-changes catalog', () => {
