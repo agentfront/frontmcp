@@ -234,8 +234,10 @@ export class StreamableHttpTransport implements McpTransport {
         const errorText = await response.text();
         this.log(`HTTP Error ${response.status}: ${errorText}`);
 
-        // A 2026-07-28 server answers a refused request with an HTTP error carrying the JSON-RPC error
-        const rpcError = stateless && !isAuthStatus(response.status) ? jsonRpcErrorIn(errorText) : undefined;
+        // A FrontMCP 2.0 server answers every refusal on the MCP endpoint with an HTTP error carrying the JSON-RPC
+        // error (`data.code` says which), on every protocol revision; 401/403 stay `HTTP 401` / `HTTP 403`, which
+        // the client's authentication handling reads
+        const rpcError = !isAuthStatus(response.status) ? jsonRpcErrorIn(errorText) : undefined;
         jsonResponse = rpcError ?? {
           jsonrpc: '2.0',
           id: message.id ?? null,
