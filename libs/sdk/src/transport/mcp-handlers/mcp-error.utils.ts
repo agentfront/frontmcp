@@ -4,7 +4,8 @@
  * instead of the default -32603.
  *
  * Errors that already expose a `toJsonRpcError()` method (e.g. TaskNotFoundError)
- * keep its code, message and data, plus their `errorId`. Other public errors keep
+ * keep its code, message and data, plus their `errorId` and (unless the data has
+ * one) their string `code`. Other public errors keep
  * their message and get a code from their HTTP status; internal errors are masked
  * in production. A public error's remedy is sent as `data.remedy`.
  *
@@ -72,7 +73,9 @@ export function toSdkMcpError(err: unknown): McpError {
   if (error instanceof McpError) return error;
   if (hasJsonRpcError(error)) {
     const jsonRpc = error.toJsonRpcError();
+    // `data.code` names the error as on every other error; a mapping that sets its own `data.code` keeps it
     return new McpError(jsonRpc.code, jsonRpc.message, {
+      code: error.code,
       ...jsonRpc.data,
       errorId: error.errorId,
       ...remedyData(error),

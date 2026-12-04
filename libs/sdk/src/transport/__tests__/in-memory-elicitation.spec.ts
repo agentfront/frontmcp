@@ -162,6 +162,6 @@ describe('elicitation through the in-memory transport', () => {
     await client.close();
 
     expect(result.isError).toBe(true);
-    expect(result.content?.[0]?.text).toContain('Elicitation request timed out after');
+    expect(result.content?.[0]?.text).toContain('Elicitation request timed out. The user did not respond');
   });
 });

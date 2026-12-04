@@ -1,14 +1,24 @@
 import { InternalMcpError, MCP_ERROR_CODES, PublicMcpError } from '../../errors/mcp.error';
 
-/** A persistent question has no answer yet: it stays in the inbox, and the next call that asks it gets the answer. */
+/**
+ * A call stopped waiting for a persistent question: it has no answer yet, or its answer came when the call could no
+ * longer take it. The question, and its answer, stay in the inbox, and the next call that asks it gets the answer.
+ */
 export class QuestionPendingError extends PublicMcpError {
   readonly key: string;
   readonly expiresAt: number;
 
-  constructor(key: string, expiresAt: number) {
+  /**
+   * @param answered The question was answered, and its answer put back for the next call: the message says so,
+   *   so a caller who already answered knows to call again.
+   */
+  constructor(key: string, expiresAt: number, answered = false) {
+    const until = new Date(expiresAt).toISOString();
     super(
-      `The question "${key}" has no answer yet. It waits in the inbox until ${new Date(expiresAt).toISOString()}; ` +
-        'call again to get its answer.',
+      answered
+        ? `The question "${key}" was answered, but this call stopped before it could take the answer. ` +
+            `The answer waits in the inbox until ${until}; call again to get it.`
+        : `The question "${key}" has no answer yet. It waits in the inbox until ${until}; call again to get its answer.`,
       'QUESTION_PENDING',
       408,
     );

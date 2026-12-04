@@ -70,7 +70,7 @@ When the constraint fails at call time, FrontMCP throws `EntryUnavailableError` 
 }
 ```
 
-`resources/read` and `prompts/get` answer with that JSON-RPC error. `tools/call` answers an `isError: true` result instead: the same message with the remedy as a last `To fix:` line, and `_meta.code: 'ENTRY_UNAVAILABLE'` and `_meta.remedy`.
+`resources/read` and `prompts/get` answer with that JSON-RPC error. `tools/call` answers an `isError: true` result instead: the same message with the remedy as a last `To fix:` line, and `_meta.code: 'ENTRY_UNAVAILABLE'`, `_meta.remedy` and the same `missingAxes`, `constraint` and `context` in `_meta`.
 
 ## Imperative checks
 

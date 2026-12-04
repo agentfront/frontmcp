@@ -10,7 +10,13 @@ import {
   type AgentCompletionOptions,
   type AgentLlmAdapter,
 } from '../../common';
-import { AgentLlmError, AgentLoopExceededError, AgentTimeoutError, PublicMcpError } from '../../errors';
+import {
+  AgentLlmError,
+  AgentLoopExceededError,
+  AgentTimeoutError,
+  InvalidInputError,
+  PublicMcpError,
+} from '../../errors';
 import {
   AgentExecutionLoop,
   type AgentExecutionResult,
@@ -956,6 +962,40 @@ describe('AgentExecutionLoop', () => {
       expect(result.messages[2]).toMatchObject({ role: 'tool', content: '{"error":"lookup is down"}' });
       expect(result.content).toBe('Sorry');
     });
+
+    it.each(['run', 'runStreaming'] as const)(
+      'tells the model which arguments a tool refused, as a direct call is told (%s)',
+      async (mode) => {
+        const toolCalls = [{ id: 'c1', name: 'lookup', arguments: { limit: 'ten' } }];
+        const refused = new InvalidInputError('Invalid tool input', [
+          { code: 'invalid_type', expected: 'number', path: ['limit'], message: 'Expected number, received string' },
+        ]);
+        const executor = jest.fn().mockRejectedValue(refused);
+        const loop = new AgentExecutionLoop({
+          adapter:
+            mode === 'run'
+              ? createMockAdapter([
+                  { content: null, finishReason: 'tool_calls', toolCalls },
+                  { content: 'Sorry', finishReason: 'stop' },
+                ])
+              : streamingAdapter([
+                  [{ type: 'done', completion: { content: null, finishReason: 'tool_calls', toolCalls } }],
+                  [{ type: 'done', completion: { content: 'Sorry', finishReason: 'stop' } }],
+                ]),
+          systemInstructions: 'x',
+          tools: [],
+        });
+
+        const messages =
+          mode === 'run'
+            ? (await loop.run('Hi', executor)).messages
+            : (await drain(loop.runStreaming('Hi', executor))).result.messages;
+
+        const toolMessage = messages?.find((message) => message.role === 'tool');
+        expect(JSON.parse(toolMessage?.content as string)).toEqual({ error: refused.getPublicMessage() });
+        expect(toolMessage?.content).toContain('Expected number, received string');
+      },
+    );
 
     it('fails with the maximum iterations error when the model keeps calling tools', async () => {
       const loop = new AgentExecutionLoop({
