@@ -83,6 +83,39 @@ describe('AgentExecutionLoop', () => {
   });
 
   describe('Basic Execution', () => {
+    it('flags and logs a final reply cut off at the token limit', async () => {
+      const warn = jest.fn();
+      const loop = new AgentExecutionLoop({
+        adapter: createMockAdapter([{ content: 'The three causes are: first, the', finishReason: 'length' }]),
+        systemInstructions: 'x',
+        tools: [],
+        agentId: 'summarizer',
+        logger: { warn, debug: jest.fn() } as never,
+      });
+
+      const result = await loop.run('Why?', jest.fn());
+
+      expect(result).toMatchObject({ success: true, truncated: true, content: 'The three causes are: first, the' });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('Agent summarizer');
+      expect(warn.mock.calls[0][0]).toContain('llm.maxTokens');
+    });
+
+    it('does not flag a reply that stopped on its own', async () => {
+      const warn = jest.fn();
+      const loop = new AgentExecutionLoop({
+        adapter: createMockAdapter([{ content: 'Done', finishReason: 'stop' }]),
+        systemInstructions: 'x',
+        tools: [],
+        logger: { warn, debug: jest.fn() } as never,
+      });
+
+      const result = await loop.run('Hi', jest.fn());
+
+      expect(result).not.toHaveProperty('truncated');
+      expect(warn).not.toHaveBeenCalled();
+    });
+
     it('should execute a simple prompt without tool calls', async () => {
       const adapter = createMockAdapter([
         {
@@ -795,6 +828,27 @@ describe('AgentExecutionLoop', () => {
 
     afterEach(() => {
       jest.useRealTimers();
+    });
+
+    it('flags a streamed final reply cut off at the token limit', async () => {
+      const warn = jest.fn();
+      const loop = new AgentExecutionLoop({
+        adapter: streamingAdapter([
+          [
+            { type: 'content', content: 'Half an' },
+            { type: 'done', completion: { content: 'Half an', finishReason: 'length' } },
+          ],
+        ]),
+        systemInstructions: 'x',
+        tools: [],
+        logger: { warn, debug: jest.fn() } as never,
+      });
+
+      const { events, result } = await drain(loop.runStreaming('Hi', jest.fn()));
+
+      expect(result).toMatchObject({ success: true, truncated: true, content: 'Half an' });
+      expect(events[events.length - 1]).toMatchObject({ type: 'done', result: { truncated: true } });
+      expect(warn).toHaveBeenCalledTimes(1);
     });
 
     it('yields the text as it arrives and returns the run result, as its last event does', async () => {

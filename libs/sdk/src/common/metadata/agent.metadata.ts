@@ -191,6 +191,15 @@ export interface AgentLlmBuiltinConfig {
    * Maximum tokens for responses.
    */
   maxTokens?: number;
+
+  /**
+   * Anthropic only: support models that think. Keep each reply's thinking blocks and send them back
+   * with the tool results, and when a request is refused because of `temperature`, send it again
+   * without it. Off by default in 1.x (a warning names this option the first time it would have
+   * mattered); on by default in 2.0. See `AnthropicAdapterOptions.keepThinking`.
+   * @default false
+   */
+  keepThinking?: boolean;
 }
 
 /**
@@ -582,6 +591,7 @@ const builtinAdapterConfigSchema = z.object({
   baseUrl: z.union([z.string(), withConfigSchema]).optional(),
   temperature: z.number().min(0).max(2).optional(),
   maxTokens: z.number().positive().optional(),
+  keepThinking: z.boolean().optional(),
 });
 
 const adapterConfigSchema = z.object({
@@ -592,6 +602,10 @@ const llmConfigSchema = z.union([
   builtinAdapterConfigSchema,
   adapterConfigSchema,
   z.custom<symbol>((v) => typeof v === 'symbol', { message: 'Must be a symbol token' }), // Token<AgentLlmAdapter>
+  // A provider class used as its own token (`llm: MyAdapterProvider`); `isClass` from @frontmcp/di
+  z.custom<Type>((v) => typeof v === 'function' && !!(v as { prototype?: unknown }).prototype, {
+    message: 'Must be a class token',
+  }),
   // Allow direct adapter instances (must have completion method)
   z.custom<AgentLlmAdapterLocal>(
     (v) =>
