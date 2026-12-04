@@ -12,7 +12,7 @@ interface ProviderLike {
   useClass?: Type;
   useValue?: unknown;
   useFactory?: (...args: unknown[]) => unknown;
-  inject?: () => readonly Token[];
+  inject?: (() => readonly Token[]) | readonly Token[];
   // Top-level metadata fields (can override nested metadata)
   name?: string;
   scope?: ProviderScope;
@@ -90,7 +90,8 @@ export function normalizeProvider(item: Type | ProviderLike): ProviderRecord {
       if (typeof useFactory !== 'function') {
         throw new InvalidUseFactoryError('provider', tokenName(provide));
       }
-      const inj = typeof inject === 'function' ? inject : () => [] as const;
+      // `inject` lists the tokens directly or returns them; without it the factory receives no dependencies
+      const inj = typeof inject === 'function' ? inject : Array.isArray(inject) ? () => inject : () => [] as const;
       return {
         kind: ProviderKind.FACTORY,
         provide,
