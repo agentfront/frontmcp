@@ -20,7 +20,7 @@ export interface ProtocolRequester {
 /** Listens to every notification the client receives; returns the function that stops listening. */
 export type NotificationSource = (handler: (notification: { method: string; params?: unknown }) => void) => () => void;
 
-/** An `EventRequestError` for an MCP error, without the "MCP error <code>:" prefix the protocol client adds. */
+/** An `EventRequestError` for an MCP error, without the "MCP error <code>:" prefix of its message. */
 function requestErrorOf(method: string, error: unknown): unknown {
   const { code, message, data } = (error ?? {}) as { code?: unknown; message?: unknown; data?: unknown };
   if (typeof code !== 'number') return error;
