@@ -131,6 +131,7 @@ export function expandWorkspacePatterns(root: string, workspacePatterns: string[
 }
 
 function matchDirectories(root: string, pattern: string): string[] {
+  // eslint-disable-next-line regexp/no-super-linear-move -- workspace globs are short values from the project's own package.json
   const segments = pattern.replace(/^\.\//, '').replace(/\/+$/, '').split('/').filter(Boolean);
   let current = [root];
   for (const segment of segments) {

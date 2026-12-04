@@ -15,6 +15,7 @@
 - Keep auth-related code in `libs/auth`, not `libs/sdk`.
 - Test files must use `.spec.ts` or `.spec.tsx` naming.
 - Avoid legacy or compatibility re-exports in barrel files.
+- Regular expressions must run in linear time: prefer string methods, use `parseBearerToken` for `Authorization` headers, and see "Regular Expressions" in `CLAUDE.md` (enforced by `regexp/no-super-linear-*` lint rules).
 - Install dependencies: `yarn install`
 - Run demo app: `yarn dev`
 - Build all projects: `yarn build`

@@ -437,10 +437,13 @@ export class MockCimdServer {
   }
 
   private nameToPath(name: string): string {
-    return name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '');
+    return (
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        // eslint-disable-next-line regexp/no-super-linear-move -- the replace above leaves single dashes, and names come from the test's own fixtures
+        .replace(/^-+|-+$/g, '')
+    );
   }
 
   private log(message: string): void {

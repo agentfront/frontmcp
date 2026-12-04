@@ -74,6 +74,7 @@ function normalizeOptions(opts: ParsedArgs): RuntimeBridgeOptions {
 
 /** `''` / `'mcp'` / `'/mcp/'` → `/` / `/mcp` / `/mcp` — the path the SDK mounts. */
 export function mcpPathOf(entryPath: string | undefined): string {
+  // eslint-disable-next-line regexp/no-super-linear-move -- the entry path is a short value from the developer's own command line or config
   const trimmed = (entryPath ?? '').replace(/^\/+|\/+$/g, '');
   return trimmed ? `/${trimmed}` : '/';
 }

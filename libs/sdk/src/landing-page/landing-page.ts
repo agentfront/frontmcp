@@ -39,6 +39,7 @@ function installNameOf(name: string): string {
   return (
     name
       .replace(/[^A-Za-z0-9_-]+/g, '-')
+      // eslint-disable-next-line regexp/no-super-linear-move -- the server name comes from its own config
       .replace(/^-+|-+$/g, '')
       .slice(0, 64) || 'mcp-server'
   );

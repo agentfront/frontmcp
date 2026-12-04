@@ -507,6 +507,7 @@ function toB64Url(data: Uint8Array): string {
     typeof Buffer !== 'undefined'
       ? Buffer.from(data).toString('base64')
       : btoa(Array.from(data, (b) => String.fromCodePoint(b)).join(''));
+  // eslint-disable-next-line regexp/no-super-linear-move -- Base64 ends in at most two `=`
   return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 

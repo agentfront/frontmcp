@@ -74,6 +74,16 @@ export * from './errors';
 // ❌ export { AstGuardError as JSAstValidatorError } // WRONG
 ```
 
+### Regular Expressions
+
+Every regular expression must run in linear time on any input.
+
+- **Prefer string methods** (`indexOf`, `startsWith`, `slice`, `split`, `trim`) for simple parsing. `@frontmcp/utils` has `trimLeading`, `trimTrailing`, `trimBoth` and `trimChars` for patterns like `/\/+$/`.
+- **Never put adjacent quantifiers that can match the same characters** on input from outside the process (HTTP, files a user supplies, tool or LLM output, network responses). `/\s+(.+)$/` is quadratic because `\s+` and `.+` both match a tab; write `/\s+(\S.*)$/` (disjoint) or use string methods.
+- **`Authorization` headers**: use `parseBearerToken` (or `parseAuthorizationCredentials` for another scheme) from `@frontmcp/utils`, never a regex.
+- **Patterns built at run time**: use `createSafeRegExp`, then `safeTest` / `safeMatch` with `maxInputLength`. `isPatternSafe` alone misses overlapping adjacent quantifiers.
+- **Enforced by lint**: `regexp/no-super-linear-backtracking` and `regexp/no-super-linear-move` are errors in the root `eslint.config.mjs`. A disable needs a reason: `// eslint-disable-next-line regexp/no-super-linear-move -- <why the input is bounded>`.
+
 ## Project-Specific Notes
 
 ### Primary Packages (`@frontmcp/*`)

@@ -114,6 +114,7 @@ export function parseCallerDir(stack: string | undefined, skipBasenames: readonl
     if (line.length > 2048) continue;
     // Match "at func (...:line:col)" and "at ...:line:col"; the capture group
     // greedily includes a `file://` scheme when present.
+    // eslint-disable-next-line regexp/no-super-linear-move -- stack frame lines over 2,048 characters are skipped above
     const match = line.match(/\(([^)]+):\d+:\d+\)/) || line.match(/at\s+([^\s]+):\d+:\d+/);
     if (!match) continue;
 

@@ -52,6 +52,7 @@ function readPublicUrlPin(): string | undefined {
     if (typeof process !== 'undefined' && process.env) {
       const v = process.env['FRONTMCP_PUBLIC_URL'];
       if (typeof v === 'string' && v.trim()) {
+        // eslint-disable-next-line regexp/no-super-linear-move -- FRONTMCP_PUBLIC_URL is set by the operator
         return v.trim().replace(/\/+$/, '');
       }
     }
@@ -178,6 +179,7 @@ export function resourceUriMatches(provided: string, canonical: string): boolean
 /** Derive a safe provider id from a URL when no id is provided. */
 export function urlToSafeId(url: string): string {
   const u = new URL(url);
+  // eslint-disable-next-line regexp/no-super-linear-move -- the provider URL comes from the server's own config
   const raw = (u.host + (u.pathname && u.pathname !== '/' ? u.pathname : '')).replace(/\/+$/, '');
   return trimSlashes(raw).replace(/[^a-zA-Z0-9_-]/g, '-');
 }

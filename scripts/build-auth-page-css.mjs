@@ -19,6 +19,7 @@ export const OUTPUT = path.join(UI_DIR, 'auth-page-styles.ts');
 function defaultThemeColors(baseLayout) {
   const block = baseLayout.match(/DEFAULT_THEME[^=]*=\s*\{\s*colors:\s*\{([^}]*)\}/)?.[1];
   if (!block) throw new Error('DEFAULT_THEME.colors not found in base-layout.ts');
+  // eslint-disable-next-line regexp/no-super-linear-move -- reads the repository's own base-layout.ts
   return [...block.matchAll(/'?([\w-]+)'?:\s*'([^']+)'/g)].map((match) => [match[1], match[2]]);
 }
 

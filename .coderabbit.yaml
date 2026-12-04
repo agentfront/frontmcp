@@ -214,6 +214,22 @@ reviews:
           on `@frontmcp/*` deps.
         - `engines.node` should match the root package.json (`>=24.0.0`).
 
+    - path: "**/*.{ts,tsx,mts,cts,js,mjs,cjs}"
+      instructions: >
+        Regular expressions (see "Regular Expressions" in CLAUDE.md). Flag
+        any new or changed regex that runs on input from outside the process
+        (HTTP headers, bodies or paths, files a user supplies, tool or LLM
+        output, network responses) when it is not clearly linear: adjacent
+        quantifiers that can match the same characters (`\s+(.+)$`,
+        `\s*;?\s*$`), or an unanchored quantifier that rescans from every
+        position (`/\/+$/` on a long run of `/`). Suggest string methods,
+        `trimTrailing` / `trimBoth` / `trimChars`, or disjoint character
+        classes instead. `Authorization` headers must use `parseBearerToken`
+        from `@frontmcp/utils`. Patterns built at run time must go through
+        `createSafeRegExp` and `safeTest` / `safeMatch` with
+        `maxInputLength`. Every `eslint-disable` of a `regexp/*` rule must
+        say why the input is bounded or trusted.
+
     - path: "**/eslint.config.mjs"
       instructions: >
         Per-project ESLint config. Keep aligned with the root
