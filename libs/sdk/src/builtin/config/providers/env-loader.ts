@@ -373,6 +373,9 @@ function schemaAtPath(schema: z.ZodType, path: string): z.ZodType | undefined {
 const TRUE_STRINGS: ReadonlySet<string> = new Set(['true', '1', 'yes', 'on']);
 const FALSE_STRINGS: ReadonlySet<string> = new Set(['false', '0', 'no', 'off']);
 
+/** A decimal number as written in an environment variable: an optional sign, digits, an optional fraction. */
+const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+
 /**
  * Convert an environment variable's string to the type its schema field expects.
  *
@@ -390,8 +393,8 @@ function coerceEnvValue(fieldSchema: z.ZodType | undefined, value: string): unkn
   const trimmed = value.trim();
 
   if (kind === 'number' || kind === 'ZodNumber') {
-    const num = Number(trimmed);
-    return trimmed !== '' && !Number.isNaN(num) ? num : value;
+    // Plain decimals only: Number() would also take 'Infinity', '0x10', '0b11' and '1e3'
+    return DECIMAL.test(trimmed) ? Number(trimmed) : value;
   }
   if (kind === 'boolean' || kind === 'ZodBoolean') {
     const lower = trimmed.toLowerCase();

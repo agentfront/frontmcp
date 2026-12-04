@@ -211,4 +211,23 @@ describe('loadConfig — values from the environment', () => {
       /app\.port: Invalid input: expected number, received string[\s\S]*app\.debug: Invalid input: expected boolean/,
     );
   });
+
+  it.each(['Infinity', '-Infinity', '0x10', '0b11', '1e3', '1_000'])(
+    'converts only plain decimals, so %s is left for the schema to report',
+    async (spelling) => {
+      await writeFile(join(dir, '.env'), [`APP_PORT=${spelling}`, 'APP_NAME=desk'].join('\n'));
+
+      await expect(loadConfig(schema, { basePath: dir, populateProcessEnv: false })).rejects.toThrow(
+        /app\.port: Invalid input: expected number, received string/,
+      );
+    },
+  );
+
+  it('converts signed and fractional decimals', async () => {
+    await writeFile(join(dir, '.env'), ['APP_PORT=-12', 'APP_RATIO=.5', 'APP_NAME=desk'].join('\n'));
+
+    const config = await loadConfig(schema, { basePath: dir, populateProcessEnv: false });
+
+    expect(config.app).toMatchObject({ port: -12, ratio: 0.5 });
+  });
 });
