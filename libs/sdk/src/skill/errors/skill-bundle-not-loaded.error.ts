@@ -12,16 +12,13 @@ export class SkillBundleNotLoadedError extends PublicMcpError {
     super(`No skill bundle is loaded: ${reason}`, 'SKILL_BUNDLE_NOT_LOADED', 503);
   }
 
-  toJsonRpcError(): { code: number; message: string; data: Record<string, unknown> } {
-    return {
-      code: MCP_ERROR_CODES.INTERNAL_ERROR,
-      message: this.getPublicMessage(),
-      data: { code: this.code, retryable: true },
-    };
+  readonly mcpErrorCode = MCP_ERROR_CODES.INTERNAL_ERROR;
+
+  override publicData(): { retryable: true } {
+    return { retryable: true };
   }
 
-  override toMcpError(isDevelopment = false): ReturnType<PublicMcpError['toMcpError']> {
-    const response = super.toMcpError(isDevelopment);
-    return response._meta ? { ...response, _meta: { ...response._meta, retryable: true } } : response;
+  toJsonRpcError(): { code: number; message: string; data: Record<string, unknown> } {
+    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
   }
 }

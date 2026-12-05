@@ -22,9 +22,9 @@ import type { CallToolResult } from '@frontmcp/protocol';
 import { runRequestExclusive } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common';
-import { ErrorHandler, InputRequiredSignal } from '../../errors';
-import { toolCallErrorResult } from '../../transport/mcp-handlers/call-tool-error.utils';
-import { toSdkMcpError } from '../../transport/mcp-handlers/mcp-error.utils';
+import { toMcpAnswer } from '../../errors';
+import { failureOf, isInputRequired, resultTextOf } from '../../errors/mcp-answer';
+import { respondedResultOf, toolCallAnswer } from '../../transport/mcp-handlers/call-tool-error.utils';
 import type { TaskStore } from '../store';
 import type { TaskRegistry } from '../task.registry';
 import { isTerminal, type TaskJsonRpcError, type TaskRecord } from '../task.types';
@@ -106,7 +106,9 @@ async function executeTask(params: RunTaskParams): Promise<void> {
       // reads `inputRequests` from `tasks/get` and answers with `tasks/update`,
       // which resumes execution. This is NOT a terminal state, so return before
       // the terminal write below.
-      if (err instanceof InputRequiredSignal) {
+      // A request for input passed to `this.fail()` pauses the task too, as a thrown one does.
+      const failure = failureOf(err);
+      if (isInputRequired(failure)) {
         // Never overwrite a terminal state. A concurrent `tasks/cancel` may have
         // already settled this record, and the spec requires a cancelled task to
         // STAY cancelled even if execution continued past the signal.
@@ -122,24 +124,24 @@ async function executeTask(params: RunTaskParams): Promise<void> {
         const paused = await store.update(taskId, sessionId, {
           status: 'input_required',
           statusMessage: 'The task is waiting for additional input.',
-          inputRequests: err.inputRequests,
+          inputRequests: failure.inputRequests,
         });
         logger?.info('[task-runner] task paused awaiting input', {
           taskId,
-          keys: Object.keys(err.inputRequests),
+          keys: Object.keys(failure.inputRequests),
         });
         if (paused) notifier.sendStatus(paused);
         return;
       }
-      // The same outcome an inline call gets: an `isError` result, or a JSON-RPC error for a protocol-level one.
-      try {
-        outcomeOk = toolCallErrorResult(err, {
-          errorHandler: new ErrorHandler({ logger }),
-          toolName: String(cleanedRequestParams['name'] ?? 'unknown'),
-          logger,
-        });
-      } catch (protocolError) {
-        outcomeErr = toJsonRpcError(protocolError);
+      // The same answer an inline call gets (toMcpAnswer), stored as it is: an `isError` result, or the JSON-RPC
+      // error of a protocol-level one (a missing client capability is -32021 here too).
+      const toolName = String(cleanedRequestParams['name'] ?? 'unknown');
+      outcomeOk = respondedResultOf(err, { toolName, logger });
+      if (!outcomeOk) {
+        const answer = toolCallAnswer(err, { toolName, logger });
+        if (answer.outcome === 'result') outcomeOk = answer.result;
+        else if (answer.outcome === 'protocol') outcomeErr = answer.jsonRpc as TaskJsonRpcError;
+        else outcomeErr = toJsonRpcError(new Error('A task cannot ask for input outside protocol 2026-07-28'));
       }
     }
 
@@ -192,7 +194,7 @@ async function executeTask(params: RunTaskParams): Promise<void> {
     });
     if (!controller.signal.aborted) controller.abort('task-runner error');
     try {
-      const failure = toJsonRpcError(err);
+      const failure = toJsonRpcError(err, logger);
       const failed = await store.update(taskId, sessionId, {
         status: 'failed',
         statusMessage: failure.message,
@@ -223,12 +225,12 @@ async function executeTask(params: RunTaskParams): Promise<void> {
   }
 }
 
-/** The JSON-RPC error a protocol-level failure answers with; an internal error is masked in production. */
-function toJsonRpcError(err: unknown): TaskJsonRpcError {
-  const sdkError = toSdkMcpError(err);
-  // McpError prefixes its message with "MCP error <code>: "; the code is already in the payload.
-  const message = sdkError.message.replace(/^MCP error -?\d+: /, '');
-  return sdkError.data === undefined
-    ? { code: sdkError.code, message }
-    : { code: sdkError.code, message, data: sdkError.data };
+/** The JSON-RPC error a failure of the task's own bookkeeping answers with: masked in production, as on every path. */
+function toJsonRpcError(err: unknown, logger?: FrontMcpLogger): TaskJsonRpcError {
+  const answer = toMcpAnswer(err, { method: 'tools/call', ...(logger ? { logger } : {}) });
+  if (answer.outcome === 'protocol') return answer.jsonRpc as TaskJsonRpcError;
+  if (answer.outcome === 'result') {
+    return { code: -32603, message: resultTextOf(answer.result), data: answer.result._meta };
+  }
+  return { code: -32603, message: answer.signal.message };
 }

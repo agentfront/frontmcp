@@ -25,7 +25,7 @@
 import { MCP_ERROR_CODES, PublicMcpError } from './mcp.error';
 
 /** JSON-RPC `data` payload for {@link ToolCredentialsRequiredError}. */
-export interface ToolCredentialsRequiredData {
+export type ToolCredentialsRequiredData = {
   /** The tool that required the missing credential(s). */
   tool: string;
   /** Provider id(s) whose credential is required but unavailable. */
@@ -36,11 +36,13 @@ export interface ToolCredentialsRequiredData {
   auth_url?: string;
   /** Set when the caller isn't signed in: it signs in to this server first, so no connect URL is given. */
   signInRequired?: true;
-}
+};
 
 export class ToolCredentialsRequiredError extends PublicMcpError {
   /** JSON-RPC code: MCP UNAUTHORIZED (-32001). */
   readonly mcpErrorCode = MCP_ERROR_CODES.UNAUTHORIZED;
+  /** A JSON-RPC error in `tools/call` too, thrown or passed to `this.fail()`. */
+  override readonly outcome = 'protocol';
 
   /** Tool id that triggered the gate. */
   readonly toolId: string;
@@ -88,15 +90,15 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
     message: string;
     data: ToolCredentialsRequiredData;
   } {
+    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
+  }
+
+  override publicData(): ToolCredentialsRequiredData {
     return {
-      code: this.mcpErrorCode,
-      message: this.getPublicMessage(),
-      data: {
-        tool: this.toolId,
-        providers: this.providers,
-        ...(this.authUrl ? { authUrl: this.authUrl, auth_url: this.authUrl } : {}),
-        ...(this.signInRequired ? { signInRequired: true } : {}),
-      },
+      tool: this.toolId,
+      providers: this.providers,
+      ...(this.authUrl ? { authUrl: this.authUrl, auth_url: this.authUrl } : {}),
+      ...(this.signInRequired ? { signInRequired: true as const } : {}),
     };
   }
 }

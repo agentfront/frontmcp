@@ -11,7 +11,7 @@ import {
   OffloadNotCloneableError,
   OffloadWorkerError,
 } from '../../errors/offload.errors';
-import { toSdkMcpError } from '../../transport/mcp-handlers/mcp-error.utils';
+import { protocolErrorOf } from '../../transport/mcp-handlers/mcp-error.utils';
 import { OffloadPool, tsxApiOf } from '../offload-pool';
 import { workerJobKey, workerResourceKey } from '../offload-worker.globals';
 import type { OffloadRun } from '../offload.types';
@@ -31,7 +31,8 @@ class NotFound extends BrandedMcpError {
     Object.assign(this, { name: 'ResourceNotFoundError', uri, isPublic: true, code: 'RESOURCE_NOT_FOUND', statusCode: 404 });
     this.remedy = { say: 'List the resources first', tool: 'list_reports' };
   }
-  toJsonRpcError() { return { code: -32002, message: this.message, data: { uri: this.uri } }; }
+  publicData() { return { uri: this.uri }; }
+  toJsonRpcError() { return { code: -32002, message: this.message, data: this.publicData() }; }
 }
 export function refuse() { throw new NotFound('report://x'); }
 export function refuseWithRemedy() {
@@ -278,14 +279,14 @@ describe('OffloadPool', () => {
       code: 'RESOURCE_NOT_FOUND',
       statusCode: 404,
     });
-    const answered = toSdkMcpError(await refusal.catch((error: unknown) => error));
+    const answered = answeredAsJsonRpc(await refusal.catch((error: unknown) => error));
     expect(answered.code).toBe(-32002);
     expect(answered.data).toMatchObject({
       uri: 'report://x',
       remedy: { say: 'List the resources first', tool: 'list_reports' },
     });
 
-    const refused = toSdkMcpError(await runExport(offload, 'refuseWithRemedy').catch((error: unknown) => error));
+    const refused = answeredAsJsonRpc(await runExport(offload, 'refuseWithRemedy').catch((error: unknown) => error));
     expect(refused.code).toBe(-32003);
     expect(refused.data).toMatchObject({ code: 'REFUSED', remedy: { say: 'Turn on Reviews' } });
   });
@@ -518,3 +519,12 @@ describe('tsxApiOf', () => {
     expect(tsxApiOf(['--enable-source-maps'], process.cwd())).toBeUndefined();
   });
 });
+
+/** The JSON-RPC error a client receives for `error` on a `resources/read`. */
+function answeredAsJsonRpc(error: unknown): { code: number; message: string; data?: unknown } {
+  return protocolErrorOf(error, { method: 'resources/read' }) as unknown as {
+    code: number;
+    message: string;
+    data?: unknown;
+  };
+}

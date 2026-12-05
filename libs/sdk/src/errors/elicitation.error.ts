@@ -72,8 +72,12 @@ export class ElicitationNotOwnedError extends PublicMcpError {
     this.elicitId = elicitId;
   }
 
+  override publicData(): { elicitId: string } {
+    return { elicitId: this.elicitId };
+  }
+
   toJsonRpcError(): { code: number; message: string; data: { elicitId: string } } {
-    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: { elicitId: this.elicitId } };
+    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
   }
 }
 

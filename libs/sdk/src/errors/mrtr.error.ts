@@ -13,7 +13,7 @@
 
 import type { InputRequests } from '@frontmcp/protocol';
 
-import { PublicMcpError } from './mcp.error';
+import { MCP_ERROR_CODES, PublicMcpError } from './mcp.error';
 
 /**
  * Raised when execution cannot continue without client-supplied input.
@@ -56,12 +56,20 @@ export class SamplingNotAvailableError extends PublicMcpError {
 }
 
 export class MissingClientCapabilityError extends PublicMcpError {
+  /** `-32021` on every path, a task's stored outcome included, with HTTP 400 where the transport answers at HTTP level. */
+  readonly mcpErrorCode = MCP_ERROR_CODES.MISSING_REQUIRED_CLIENT_CAPABILITY;
+  override readonly outcome = 'protocol';
+
   constructor(
     /** The capability set the server needs, in `ClientCapabilities` shape. */
     public readonly requiredCapabilities: Record<string, unknown>,
     message = 'Request requires a client capability that was not declared',
   ) {
     super(message, 'MISSING_REQUIRED_CLIENT_CAPABILITY', 400);
+  }
+
+  override publicData(): { requiredCapabilities: Record<string, unknown> } {
+    return { requiredCapabilities: this.requiredCapabilities };
   }
 }
 

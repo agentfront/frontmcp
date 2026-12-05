@@ -24,8 +24,7 @@ export function markDashboardGatePassed(ctx: ContextStore | undefined): void {
 
 /** The dashboard is turned off (`enabled: false`, or the production default): its MCP endpoint and tools refuse. */
 export class DashboardDisabledError extends PublicMcpError {
-  readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
-
+  /** Its JSON-RPC code comes from its 404, as for anything that is not served. */
   constructor() {
     super('The FrontMCP dashboard is disabled.', 'DASHBOARD_DISABLED', 404);
   }

@@ -258,7 +258,7 @@ describe('a live surface through the flows', () => {
       expect(result.structuredContent).toEqual({ refusedWith: 'FEATURE_OFF' });
     });
 
-    it('refuse a read of a resource or a template URI that is off, with status 403 in data', async () => {
+    it('refuse a read of a resource or a template URI that is off, with the entry in data', async () => {
       for (const [uri, entryType] of [
         ['live://off', 'Resource'],
         ['live://off-report/7', 'ResourceTemplate'],
@@ -267,7 +267,6 @@ describe('a live surface through the flows', () => {
 
         expect(refusal?.data).toMatchObject({
           code: 'FEATURE_OFF',
-          status: 403,
           entryType,
           remedy: expect.any(Object),
         });
@@ -276,14 +275,13 @@ describe('a live surface through the flows', () => {
 
     it('refuse a subscription to a resource that is off, as its read is refused', async () => {
       const refusal = await refusalOf(client.subscribeResource('live://off'));
-      expect(refusal?.data).toMatchObject({ code: 'FEATURE_OFF', status: 403, entryType: 'Resource' });
+      expect(refusal?.data).toMatchObject({ code: 'FEATURE_OFF', entryType: 'Resource' });
     });
 
     it('refuse a get of a prompt that is off', async () => {
       const refusal = await refusalOf(client.getPrompt('off-prompt'));
       expect(refusal?.data).toMatchObject({
         code: 'FEATURE_OFF',
-        status: 403,
         entryType: 'Prompt',
         entry: 'off-prompt',
       });

@@ -10,6 +10,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { App, LogLevel, Prompt, PromptContext, Resource, ResourceContext, Tool, ToolContext } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { ElicitationDisabledError } from '../elicitation.error';
+import { MASKED_ERROR_HINT } from '../mcp.error';
 
 const PUBLIC_TEXT = 'Elicitation is disabled on this server.';
 
@@ -74,11 +75,11 @@ describe('the text of an entry error in development', () => {
     expect((prompt as Error).message).toContain(PUBLIC_TEXT);
   });
 
-  it("is an internal error's own message, without the stack of the error it wraps", async () => {
+  it("is an internal error's own message with a hint to use ToolError, without the stack of the error it wraps", async () => {
     const tool = await callTool('crash');
     const [content] = tool.content;
 
-    expect(content.text).toBe('Tool "confirm" execution failed: lookup is down');
+    expect(content.text).toBe(`Tool "confirm" execution failed: lookup is down\n${MASKED_ERROR_HINT}`);
     expect(tool._meta?.['stack']).toEqual(expect.any(String));
   });
 });

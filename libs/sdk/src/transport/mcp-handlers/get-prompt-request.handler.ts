@@ -1,7 +1,6 @@
 import { GetPromptRequestSchema, type GetPromptRequest, type GetPromptResult } from '@frontmcp/protocol';
 
-import { ErrorHandler, isMrtrSignal } from '../../errors';
-import { errorBehindFlowControl, toReportedError, toSdkMcpError } from './mcp-error.utils';
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
 
@@ -9,7 +8,6 @@ export default function getPromptRequestHandler({
   scope,
 }: McpHandlerOptions): McpHandler<GetPromptRequest, GetPromptResult> {
   const logger = scope.logger.child('get-prompt-request-handler');
-  const errorHandler = new ErrorHandler({ logger });
 
   return {
     requestSchema: GetPromptRequestSchema,
@@ -22,12 +20,15 @@ export default function getPromptRequestHandler({
         logger.verbose('prompts/get completed', { prompt: promptName, durationMs: Date.now() - start });
         return result;
       } catch (e) {
-        // MRTR signals, thrown or passed to this.fail(), are answered by the 2026-07-28 dispatcher
-        const cause = errorBehindFlowControl(e);
-        if (isMrtrSignal(cause)) throw cause;
-        const failure = toReportedError(cause);
-        errorHandler.logError(failure, { flowName: 'prompts:get-prompt', prompt: promptName });
-        throw toSdkMcpError(failure);
+        // A request for client input, thrown or passed to this.fail(), is answered by the 2026-07-28 dispatcher;
+        // anything else is the JSON-RPC error of its answer, logged once with the errorId the client sees
+        throw protocolErrorOf(
+          e,
+          answerContextOf(request.method, ctx, {
+            logger,
+            logContext: { flowName: 'prompts:get-prompt', prompt: promptName },
+          }),
+        );
       }
     },
   };

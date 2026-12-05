@@ -9,6 +9,8 @@ export {
   type ErrorRemedy,
   type RefusalOptions,
   // Tool errors
+  ToolError,
+  type ToolErrorOptions,
   ToolNotFoundError,
   ToolNotConsentedError,
   ToolExecutionError,
@@ -59,7 +61,23 @@ export {
   // Error codes
   MCP_ERROR_CODES,
   type McpErrorCode,
+  // The answer contract (its helpers stay internal: import them from ./mcp.error and ./mcp-answer)
+  type ErrorOutcome,
+  type ErrorAnswerData,
+  type AnswerableError,
 } from './mcp.error';
+
+// One error contract: the answer every error gets on every path
+export {
+  toMcpAnswer,
+  type McpAnswer,
+  type McpAnswerContext,
+  type ErrorStage,
+  type AnswerLogger,
+  type JsonRpcErrorBody,
+  type ToolErrorResult,
+} from './mcp-answer';
+export type { InputRequiredLike } from './mcp-answer';
 
 // Export authorization required error for progressive auth
 export {

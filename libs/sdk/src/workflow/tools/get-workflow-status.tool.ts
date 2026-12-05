@@ -42,7 +42,9 @@ export default class GetWorkflowStatusTool extends ToolContext {
     // Scoped to the caller who started the run — step results carry the
     // workflow's inputs and outputs (GHSA-58v2-gpcc-jmqv).
     if (!record || !(await mayAccessRun(this.scope, record, 'read', this.authInfo))) {
-      return this.fail(new Error(`Run "${input.runId}" not found`));
+      // A public message, the same for another caller's run as for an unknown id: a plain Error is masked with a
+      // new error id each time, which tells the two apart
+      return this.fail(`Run "${input.runId}" not found`);
     }
 
     const workflowRecord = record as WorkflowRunRecord;

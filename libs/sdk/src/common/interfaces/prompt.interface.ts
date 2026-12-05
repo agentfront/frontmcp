@@ -3,6 +3,7 @@
 import { type FuncType, type Type } from '@frontmcp/di';
 import { type AuthInfo, type GetPromptResult } from '@frontmcp/protocol';
 
+import { ToolError } from '../../errors/mcp.error';
 import { type PromptMetadata } from '../metadata';
 import { type PromptEsmTargetRecord, type PromptRemoteRecord } from '../records/prompt.record';
 import { ExecutionContextBase } from './execution-context.interface';
@@ -96,6 +97,11 @@ export abstract class PromptContext extends ExecutionContextBase<PromptExecuteRe
 
   public get outputHistory(): ReadonlyArray<HistoryEntry<PromptExecuteResult>> {
     return this._outputHistory;
+  }
+
+  /** The public error `this.fail(message)` fails with: a `ToolError` whose code is `PROMPT_ERROR`. */
+  protected override failureFor(message: string): Error {
+    return new ToolError(message, { code: 'PROMPT_ERROR' });
   }
 
   respond(value: GetPromptResult): never {
