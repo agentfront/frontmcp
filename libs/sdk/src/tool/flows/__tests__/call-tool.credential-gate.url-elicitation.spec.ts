@@ -118,7 +118,7 @@ describe('the credential gate under MCP 2026-07-28', () => {
     expect(message.result).toEqual(
       expect.objectContaining({
         isError: true,
-        content: [{ type: 'text', text: `Connect github to use cloud:deploy: ${CONNECT_URL}` }],
+        content: [{ type: 'text', text: `Connect github to use cloud.deploy: ${CONNECT_URL}` }],
         _meta: expect.objectContaining({
           code: 'TOOL_CREDENTIALS_REQUIRED',
           providers: ['github'],

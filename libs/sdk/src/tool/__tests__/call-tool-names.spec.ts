@@ -100,10 +100,11 @@ describe('tools/call tool names', () => {
 
   it('no longer finds a tool by the 1.x full name desk:get_ticket', async () => {
     const client = await connect(serverConfig);
-    const result = (await client.callTool('desk:get_ticket', { id: 'T-1' })) as { isError?: boolean };
+    // An unknown tool is -32602 (#1704)
+    const refusal = await client.callTool('desk:get_ticket', { id: 'T-1' }).catch((error: unknown) => error);
     await client.close();
 
-    expect(result.isError).toBe(true);
+    expect(refusal).toMatchObject({ code: -32602 });
   });
 
   it('still answers an internal tool called owner.name like an unknown tool', async () => {
