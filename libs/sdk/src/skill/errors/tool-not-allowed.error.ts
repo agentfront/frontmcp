@@ -106,20 +106,20 @@ export class ToolNotAllowedError extends PublicMcpError {
     return this.message;
   }
 
-  toJsonRpcError() {
+  override publicData(): Record<string, unknown> {
     return {
-      code: this.mcpErrorCode,
-      message: this.getPublicMessage(),
-      data: {
-        toolName: this.toolName,
-        skillId: this.skillId,
-        skillName: this.skillName,
-        activeSkillIds: this.activeSkillIds,
-        activeSkillNames: this.activeSkillNames,
-        reason: this.reason,
-        allowedTools: this.allowedTools,
-      },
+      toolName: this.toolName,
+      skillId: this.skillId,
+      skillName: this.skillName,
+      activeSkillIds: this.activeSkillIds,
+      activeSkillNames: this.activeSkillNames,
+      reason: this.reason,
+      allowedTools: this.allowedTools,
     };
+  }
+
+  toJsonRpcError() {
+    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
   }
 }
 
@@ -145,15 +145,11 @@ export class ToolApprovalRequiredError extends PublicMcpError {
     return this.message;
   }
 
+  override publicData(): Record<string, unknown> {
+    return { toolName: this.toolName, skillId: this.skillId, requiresApproval: true };
+  }
+
   toJsonRpcError() {
-    return {
-      code: this.mcpErrorCode,
-      message: this.getPublicMessage(),
-      data: {
-        toolName: this.toolName,
-        skillId: this.skillId,
-        requiresApproval: true,
-      },
-    };
+    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
   }
 }

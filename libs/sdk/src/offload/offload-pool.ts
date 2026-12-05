@@ -35,6 +35,9 @@ interface SerializedError {
   statusCode?: number;
   remedy?: ErrorRemedy;
   jsonRpc?: { code: number; message: string; data?: Record<string, unknown> };
+  /** A public error's `publicData()`, which its answer carries in `data` / `_meta`. */
+  publicData?: Record<string, unknown>;
+  mcpErrorCode?: number;
 }
 
 type WorkerMessage =
@@ -331,9 +334,23 @@ function fromWorker(serialized: SerializedError): Error {
   return error;
 }
 
-function publicError({ message, code, statusCode, remedy, jsonRpc }: SerializedError): PublicMcpError {
+function publicError({
+  message,
+  code,
+  statusCode,
+  remedy,
+  jsonRpc,
+  publicData,
+  mcpErrorCode,
+}: SerializedError): PublicMcpError {
   const error = new PublicMcpError(message, code, statusCode, undefined, remedy);
-  return jsonRpc ? Object.assign(error, { toJsonRpcError: () => jsonRpc }) : error;
+  // The worker's error answers as it would on the main thread: its JSON-RPC code and its public data
+  return Object.assign(
+    error,
+    jsonRpc ? { toJsonRpcError: () => jsonRpc } : {},
+    publicData ? { publicData: () => ({ ...publicData }) } : {},
+    mcpErrorCode !== undefined ? { mcpErrorCode } : {},
+  );
 }
 
 function pickEnv(names: readonly string[]): Record<string, string> {

@@ -55,10 +55,8 @@ export class SignInRefusedError extends PublicMcpError {
   }
 }
 
-/** Too many wrong sign-in tokens or codes from one client. */
+/** Too many wrong sign-in tokens or codes from one client: an HTTP route's 429, with no MCP code of its own. */
 export class SignInLockedError extends PublicMcpError {
-  readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
-
   constructor() {
     super('Too many failed sign-in attempts; wait a minute and try again.', 'SIGN_IN_LOCKED', 429);
   }

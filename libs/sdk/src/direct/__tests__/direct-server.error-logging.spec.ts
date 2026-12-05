@@ -3,6 +3,7 @@ import 'reflect-metadata';
 import { inspect } from 'node:util';
 
 import { App, LogLevel, LogTransport, LogTransportInterface, Tool, ToolContext, type LogRecord } from '../../common';
+import { ToolExecutionError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type DirectMcpServer } from '../direct.types';
 
@@ -61,10 +62,12 @@ describe('DirectMcpServer failure logging', () => {
     expect(failureLines[0]).toContain("flowName: 'tools:call-tool'");
   });
 
-  it('rejects with the Error passed to this.fail() and logs it once with the flow name', async () => {
+  it('rejects with the plain Error passed to this.fail() as TOOL_EXECUTION_ERROR, as when it is thrown, and logs it once with the flow name', async () => {
     capturedLogLines.length = 0;
 
-    await expect(server.callTool('reserve_stock', {})).rejects.toBe(reservationFailure);
+    const rejection = await server.callTool('reserve_stock', {}).catch((error: unknown) => error);
+    expect(rejection).toBeInstanceOf(ToolExecutionError);
+    expect((rejection as ToolExecutionError).originalError).toBe(reservationFailure);
 
     const failureLines = capturedLogLines.filter((line) => line.includes(reservationFailure.message));
     expect(failureLines).toHaveLength(1);

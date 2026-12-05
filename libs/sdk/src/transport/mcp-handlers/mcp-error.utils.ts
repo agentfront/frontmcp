@@ -1,91 +1,54 @@
 /**
- * Translate thrown FrontMCP errors into protocol-level `McpError` instances so
- * the transport layer emits the correct JSON-RPC code (e.g. -32602, -32601)
- * instead of the default -32603.
- *
- * Errors that already expose a `toJsonRpcError()` method (e.g. TaskNotFoundError)
- * keep its code, message and data, plus their `errorId` and (unless the data has
- * one) their string `code`. Other public errors keep
- * their message and get a code from their HTTP status; internal errors are masked
- * in production. A public error's remedy is sent as `data.remedy`.
- *
- * Imports go through `@frontmcp/protocol` so we can later drop the direct
- * dependency on the upstream MCP SDK package without touching call sites.
+ * What a request handler throws for a failure: the JSON-RPC error of the error's answer (`toMcpAnswer`), so every
+ * method answers an error class the same, masked in production, with `data.code` and `data.errorId`.
  *
  * @module transport/mcp-handlers/mcp-error.utils
  */
 
 import { McpError } from '@frontmcp/protocol';
-import { isProduction } from '@frontmcp/utils';
 
-import { FlowControl } from '../../common';
-import {
-  InternalMcpError,
-  isPublicError,
-  MCP_ERROR_CODES,
-  toMcpError,
-  type ErrorRemedy,
-  type McpError as FrontMcpError,
-} from '../../errors';
+import { toMcpAnswer, type AnswerLogger, type McpAnswerContext } from '../../errors';
+import { failureOf, resultTextOf } from '../../errors/mcp-answer';
 
-type JsonRpcErrorSource = {
-  toJsonRpcError: () => { code: number; message: string; data?: Record<string, unknown> };
-};
-
-function hasJsonRpcError(err: unknown): err is JsonRpcErrorSource {
-  return typeof (err as Partial<JsonRpcErrorSource> | null)?.toJsonRpcError === 'function';
-}
-
-function jsonRpcCodeForStatus(statusCode: number): number {
-  if (statusCode === 401) return MCP_ERROR_CODES.UNAUTHORIZED;
-  if (statusCode === 403) return MCP_ERROR_CODES.FORBIDDEN;
-  return statusCode < 500 ? MCP_ERROR_CODES.INVALID_PARAMS : MCP_ERROR_CODES.INTERNAL_ERROR;
+/** The context a handler answers with: its method, and the protocol revision the dispatcher put on `ctx`. */
+export function answerContextOf(
+  method: string,
+  ctx: unknown,
+  options: { logger?: AnswerLogger; logContext?: Record<string, unknown> } = {},
+): McpAnswerContext {
+  const protocolVersion = (ctx as { protocolVersion?: unknown } | undefined)?.protocolVersion;
+  return {
+    method,
+    ...(typeof protocolVersion === 'string' ? { protocolVersion } : {}),
+    ...(options.logger ? { logger: options.logger } : {}),
+    ...(options.logContext ? { logContext: options.logContext } : {}),
+  };
 }
 
 /**
- * The error a failed flow stands for: the one passed to `this.fail()`, or an
- * internal error for any other early exit. Other errors are returned as they are.
+ * The error a handler throws for a failure: a request for client input as it is (the 2026-07-28 dispatcher answers
+ * it with an `input_required` result), otherwise the protocol `McpError` of its answer. The answer's error is logged
+ * once, with the `errorId` the client sees, when `context.logger` is set.
  */
-export function errorBehindFlowControl(err: unknown): unknown {
-  if (!(err instanceof FlowControl)) return err;
-  const original = (err as { originalError?: unknown }).originalError;
-  if (err.type === 'fail' && original !== undefined) return original;
-  return new InternalMcpError(`Flow ended with: ${err.type}`);
+export function protocolErrorOf(error: unknown, context: McpAnswerContext): Error {
+  const answer = toMcpAnswer(error, context);
+  if (answer.outcome === 'signal') return answer.signal;
+  if (answer.outcome === 'result') {
+    // Only `tools/call` answers with a result; its handler turns the answer into one itself
+    const text = resultTextOf(answer.result);
+    return new McpError(-32603, text, answer.result._meta);
+  }
+  return new McpError(answer.jsonRpc.code, answer.jsonRpc.message, answer.jsonRpc.data);
 }
 
 /**
- * The error a failed request answers with, as a FrontMCP error unless it is
- * already a protocol error. Log this one, then pass it to `toSdkMcpError`, so
- * the logged error id is the one the client sees.
+ * The protocol `McpError` a handler that does not name its method throws: the answer `toMcpAnswer` gives the error.
+ * Prefer `protocolErrorOf` with the request's method and logger.
  */
-export function toReportedError(err: unknown): McpError | FrontMcpError {
-  const failure = errorBehindFlowControl(err);
-  return failure instanceof McpError ? failure : toMcpError(failure);
+export function toSdkMcpError(error: unknown): McpError {
+  const answered = protocolErrorOf(error, { method: 'unknown' });
+  return answered instanceof McpError ? answered : new McpError(-32603, answered.message);
 }
 
-/** A public error's remedy, as the `data.remedy` its JSON-RPC error carries. */
-function remedyData(error: FrontMcpError): { remedy?: ErrorRemedy } {
-  return isPublicError(error) && error.remedy ? { remedy: error.remedy } : {};
-}
-
-export function toSdkMcpError(err: unknown): McpError {
-  const error = toReportedError(err);
-  if (error instanceof McpError) return error;
-  if (hasJsonRpcError(error)) {
-    const jsonRpc = error.toJsonRpcError();
-    // `data.code` names the error as on every other error; a mapping that sets its own `data.code` keeps it
-    return new McpError(jsonRpc.code, jsonRpc.message, {
-      code: error.code,
-      ...jsonRpc.data,
-      errorId: error.errorId,
-      ...remedyData(error),
-    });
-  }
-
-  const data = { errorId: error.errorId, code: error.code, ...remedyData(error) };
-  if (error.isPublic) {
-    return new McpError(jsonRpcCodeForStatus(error.statusCode), error.getPublicMessage(), data);
-  }
-  const message = isProduction() ? error.getPublicMessage() : error.message;
-  return new McpError(MCP_ERROR_CODES.INTERNAL_ERROR, message, data);
-}
+/** The error a failed flow stands for (see `failureOf`). */
+export const errorBehindFlowControl = failureOf;

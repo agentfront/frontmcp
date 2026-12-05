@@ -30,6 +30,7 @@ import {
   PromptExecutionError,
   PromptNotFoundError,
 } from '../../errors';
+import { entryFailure } from '../../errors/mcp-answer';
 import { invalidOutputFromParseFailure } from '../../errors/mcp.error';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
@@ -426,8 +427,8 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     } catch (error) {
       // `this.respond(value)` set the output and ends the prompt, which validateOutput and finalize treat as returned
       if (error instanceof FlowControl && error.type === 'respond') return;
-      if (error instanceof FlowControl || isClientFacingError(error)) throw error;
-      throw new PromptExecutionError(input.name, error instanceof Error ? error : undefined);
+      // Thrown or passed to this.fail(), a FrontMCP error keeps its code; anything else is PROMPT_EXECUTION_FAILED
+      throw entryFailure(error, (cause) => new PromptExecutionError(input.name, cause));
     }
   }
 

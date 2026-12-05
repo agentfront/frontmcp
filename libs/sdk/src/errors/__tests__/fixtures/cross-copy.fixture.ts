@@ -8,3 +8,6 @@ export { ConcurrencyLimitError, GuardStorageUnavailableError } from '@frontmcp/g
 export { DynamicPlugin } from '../../../common/dynamic/dynamic.plugin';
 export { FlowControl } from '../../../common/interfaces/flow.interface';
 export { GenericServerError, InternalMcpError, PublicMcpError, ToolNotFoundError, toMcpError } from '../../mcp.error';
+export { ToolError, RateLimitError, StaleToolListError } from '../../mcp.error';
+export { MissingClientCapabilityError, InputRequiredSignal } from '../../mrtr.error';
+export { TaskAugmentationRequiredError } from '../../task.error';

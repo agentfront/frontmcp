@@ -1,6 +1,5 @@
 import { CallToolRequestSchema, type CallToolRequest, type CallToolResult } from '@frontmcp/protocol';
 
-import { ErrorHandler } from '../../errors';
 import { toolCallErrorResult } from './call-tool-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -9,7 +8,6 @@ export default function callToolRequestHandler({
   scope,
 }: McpHandlerOptions): McpHandler<CallToolRequest, CallToolResult> {
   const logger = scope.logger.child('call-tool-request-handler');
-  const errorHandler = new ErrorHandler({ logger });
 
   return {
     requestSchema: CallToolRequestSchema,
@@ -28,7 +26,12 @@ export default function callToolRequestHandler({
         logger.verbose('tools/call completed', { tool: toolName, durationMs: Date.now() - start });
         return result;
       } catch (e) {
-        return toolCallErrorResult(e, { errorHandler, toolName, logger });
+        const protocolVersion = (ctx as { protocolVersion?: unknown }).protocolVersion;
+        return toolCallErrorResult(e, {
+          toolName,
+          logger,
+          ...(typeof protocolVersion === 'string' ? { protocolVersion } : {}),
+        });
       }
     },
   } satisfies McpHandler<CallToolRequest, CallToolResult>;

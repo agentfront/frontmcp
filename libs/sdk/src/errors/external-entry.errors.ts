@@ -34,10 +34,14 @@ export abstract class ExternalEntryError extends PublicMcpError {
     message: string;
     data: { entryKind: ExternalEntryKind; targetName?: string; source: string };
   } {
+    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
+  }
+
+  override publicData(): { entryKind: ExternalEntryKind; targetName?: string; source: string } {
     return {
-      code: this.mcpErrorCode,
-      message: this.getPublicMessage(),
-      data: { entryKind: this.entryKind, targetName: this.targetName, source: this.source },
+      entryKind: this.entryKind,
+      ...(this.targetName !== undefined ? { targetName: this.targetName } : {}),
+      source: this.source,
     };
   }
 }

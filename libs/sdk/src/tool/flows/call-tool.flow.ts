@@ -86,6 +86,7 @@ import {
   ToolNotConsentedError,
   ToolNotFoundError,
 } from '../../errors';
+import { entryFailure } from '../../errors/mcp-answer';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
@@ -1395,8 +1396,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       // from inside the tool). Re-throw without wrapping so callers (HTTP /
       // Direct / CLI) can extract the originating error from `originalError`
       // and surface its public message instead of a generic "Unknown error".
+      // `this.fail(error)` stays a FlowControl failure: its error keeps its code when it is a FrontMCP error, and
+      // anything else becomes TOOL_EXECUTION_ERROR, as when it is thrown (see entryFailure).
       if (error instanceof FlowControl) {
-        throw error;
+        throw entryFailure(error, (cause) => new ToolExecutionError(tool.metadata.name, cause));
       }
       // MRTR signals (protocol 2026-07-28) are control flow, not failures: the
       // tool is asking the client for input. Wrapping them in ToolExecutionError
@@ -1516,11 +1519,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       // A public error (e.g. InvalidInputError) already says what the caller should see; so does an
       // InvalidOutputError from a flow the tool delegates to (an agent's `agents:call-agent`), which
       // must reach the client as INVALID_OUTPUT, not wrapped with its stack.
-      if (isClientFacingError(error) || error instanceof InvalidOutputError) throw error;
-      throw new ToolExecutionError(
-        this.state.tool?.metadata.name || 'unknown',
-        error instanceof Error ? error : undefined,
-      );
+      // Any FrontMCP error (a guard's limit included) keeps its own code; anything else is TOOL_EXECUTION_ERROR.
+      throw entryFailure(error, (cause) => new ToolExecutionError(tool.metadata.name, cause));
     }
   }
 

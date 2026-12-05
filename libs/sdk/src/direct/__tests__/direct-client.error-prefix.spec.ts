@@ -6,6 +6,7 @@
 import 'reflect-metadata';
 
 import { Prompt, PromptContext, Resource, ResourceContext } from '../../common';
+import { MASKED_ERROR_HINT } from '../../errors/mcp.error';
 import type { DirectClient } from '../client.types';
 import { create } from '../create';
 import type { DirectMcpServer } from '../direct.types';
@@ -54,8 +55,9 @@ describe('protocol errors through create().connect()', () => {
     const resource = await failure(() => client.readResource('demo://broken'));
     const prompt = await failure(() => client.getPrompt('broken_prompt'));
 
-    expect(resource.message).toBe('MCP error -32603: Resource "demo://broken" read failed: boom');
-    expect(prompt.message).toBe('MCP error -32603: Prompt execution failed: pboom');
+    // Outside production a masked error reads its own message, with the hint to use ToolError
+    expect(resource.message).toBe(`MCP error -32603: Resource "demo://broken" read failed: boom\n${MASKED_ERROR_HINT}`);
+    expect(prompt.message).toBe(`MCP error -32603: Prompt execution failed: pboom\n${MASKED_ERROR_HINT}`);
     expect(prompt.code).toBe(-32603);
   });
 

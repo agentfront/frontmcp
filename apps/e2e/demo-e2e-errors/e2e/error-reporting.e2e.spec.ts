@@ -42,7 +42,9 @@ test.describe('Error reporting E2E', () => {
     const result = await mcp.tools.call('lookup-orders', {});
 
     expect(result).toBeError();
-    expect(result.text()).toBe('Tool "lookup-orders" execution failed: the orders backend is down');
+    // Outside production: the message itself, then the line saying production masks it (#1704)
+    expect(result.text().split('\n')[0]).toBe('Tool "lookup-orders" execution failed: the orders backend is down');
+    expect(result.text()).toContain('throw a ToolError');
     expect(result.text()).not.toContain('Original error');
   });
 

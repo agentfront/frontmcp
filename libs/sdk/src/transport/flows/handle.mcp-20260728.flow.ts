@@ -196,7 +196,7 @@ async function* streamMessageResponse(
 
   const id = requestId ?? null;
   if (failure !== undefined) {
-    const mapped = toJsonRpcError(failure);
+    const mapped = toJsonRpcError(failure, String(options.body['method']), options.scope.logger);
     yield frame({ jsonrpc: '2.0', id, error: mapped.error });
     return;
   }
@@ -524,7 +524,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
         signal: controller.signal,
       });
     } catch (failure) {
-      const mapped = toJsonRpcError(failure);
+      const mapped = toJsonRpcError(failure, 'events/stream', this.scope.logger);
       this.respond(errorResponse(mapped.status, mapped.error, requestId.data));
       return;
     }
