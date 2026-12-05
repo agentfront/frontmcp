@@ -3,7 +3,7 @@
  *
  * In 1.8.2 those options only reached the middleware that serves the HTML page. The page
  * holds no data: the inventory comes from the dashboard's own MCP endpoint (`POST /dashboard`,
- * with `dashboard:graph`, `dashboard:list-tools` and `dashboard:list-resources`), which stayed
+ * with `dashboard.graph`, `dashboard.list-tools` and `dashboard.list-resources`), which stayed
  * open with `enabled: false`, without the configured token, and at `/dashboard` whatever
  * `basePath` said. These tests drive a real Node HTTP server built by `createHandler`, the
  * same Express router `frontmcp` serves in production.
@@ -23,7 +23,7 @@ import type { DashboardPluginOptionsInput } from '../dashboard.types';
 const TOKEN = 'dashboard-test-token';
 /** A tool whose name is the secret the inventory would leak. */
 const CANARY = 'export_revenue_canary';
-/** The server node of `dashboard:graph`'s answer, present only when the graph was served. */
+/** The server node of `dashboard.graph`'s answer, present only when the graph was served. */
 const GRAPH_MARKER = 'server:inventory';
 
 @Tool({ name: CANARY, description: 'Internal revenue export', inputSchema: {} })
@@ -157,7 +157,7 @@ describe('Dashboard MCP endpoint', () => {
     });
 
     it('does not serve the inventory tools', async () => {
-      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard:graph');
+      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard.graph');
 
       expect(answered(res.body)).toBe(false);
       expect(res.status).toBe(404);
@@ -197,7 +197,7 @@ describe('Dashboard MCP endpoint', () => {
     });
 
     it('keeps the MCP endpoint off as well as the page', async () => {
-      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard:graph');
+      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard.graph');
 
       expect(answered(res.body)).toBe(false);
       expect(res.status).toBe(404);
@@ -214,7 +214,7 @@ describe('Dashboard MCP endpoint', () => {
       resetDashboardOptions();
     });
 
-    it.each(['dashboard:graph', 'dashboard:list-tools', 'dashboard:list-resources'])(
+    it.each(['dashboard.graph', 'dashboard.list-tools', 'dashboard.list-resources'])(
       'refuses %s without the token',
       async (tool) => {
         const res = await callTool(server.baseUrl, '/dashboard', tool);
@@ -225,7 +225,7 @@ describe('Dashboard MCP endpoint', () => {
     );
 
     it('refuses a wrong token', async () => {
-      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard:graph', {
+      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard.graph', {
         'x-frontmcp-dashboard-token': 'not-the-token',
       });
 
@@ -234,7 +234,7 @@ describe('Dashboard MCP endpoint', () => {
     });
 
     it('does not accept the token in the query string on the MCP endpoint', async () => {
-      const res = await callTool(server.baseUrl, `/dashboard?token=${TOKEN}`, 'dashboard:graph');
+      const res = await callTool(server.baseUrl, `/dashboard?token=${TOKEN}`, 'dashboard.graph');
 
       expect(answered(res.body)).toBe(false);
       expect(res.status).toBe(401);
@@ -248,7 +248,7 @@ describe('Dashboard MCP endpoint', () => {
     });
 
     it('serves the inventory with the token in x-frontmcp-dashboard-token', async () => {
-      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard:graph', {
+      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard.graph', {
         'x-frontmcp-dashboard-token': TOKEN,
       });
 
@@ -257,7 +257,7 @@ describe('Dashboard MCP endpoint', () => {
     });
 
     it('serves the inventory with the token as a bearer credential', async () => {
-      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard:graph', {
+      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard.graph', {
         authorization: `Bearer ${TOKEN}`,
       });
 
@@ -277,7 +277,7 @@ describe('Dashboard MCP endpoint', () => {
       // The cookie is a derived value, never the configured token itself.
       expect(cookie).not.toContain(TOKEN);
 
-      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard:graph', {
+      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard.graph', {
         cookie: (cookie ?? '').split(';')[0],
       });
 
@@ -316,7 +316,7 @@ describe('Dashboard MCP endpoint', () => {
     });
 
     it('does not accept a forged cookie', async () => {
-      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard:graph', {
+      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard.graph', {
         cookie: `frontmcp_dashboard=${TOKEN}`,
       });
 
@@ -342,11 +342,11 @@ describe('Dashboard MCP endpoint', () => {
         body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
       }).then((r) => r.text());
 
-      const withToken = await callToolInSession(server.baseUrl, sessionId, 'dashboard:graph', auth);
+      const withToken = await callToolInSession(server.baseUrl, sessionId, 'dashboard.graph', auth);
       expect(withToken.body).toContain(CANARY);
 
       // A session id is not a credential for the dashboard: the token is checked again.
-      const withoutToken = await callToolInSession(server.baseUrl, sessionId, 'dashboard:graph');
+      const withoutToken = await callToolInSession(server.baseUrl, sessionId, 'dashboard.graph');
       expect(withoutToken.status).toBe(401);
       expect(answered(withoutToken.body)).toBe(false);
     });
@@ -370,7 +370,7 @@ describe('Dashboard MCP endpoint', () => {
     });
 
     it('keeps the token requirement on the MCP endpoint when the page moves', async () => {
-      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard:graph');
+      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard.graph');
 
       expect(answered(res.body)).toBe(false);
       expect(res.status).toBe(401);
@@ -397,7 +397,7 @@ describe('Dashboard MCP endpoint', () => {
     });
 
     it('turns the MCP endpoint off too', async () => {
-      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard:graph');
+      const res = await callTool(server.baseUrl, '/dashboard', 'dashboard.graph');
 
       expect(answered(res.body)).toBe(false);
       expect(res.status).toBe(404);
@@ -427,7 +427,7 @@ describe('Dashboard tools without the HTTP gate', () => {
   it('refuses when the dashboard is disabled', async () => {
     const server = await directServer({ enabled: false });
     try {
-      await expect(server.callTool('dashboard:graph', {})).rejects.toMatchObject({ code: 'DASHBOARD_DISABLED' });
+      await expect(server.callTool('dashboard.graph', {})).rejects.toMatchObject({ code: 'DASHBOARD_DISABLED' });
     } finally {
       await server.dispose();
     }
@@ -436,7 +436,7 @@ describe('Dashboard tools without the HTTP gate', () => {
   it('refuses without the token when auth is on', async () => {
     const server = await directServer({ enabled: true, auth: { enabled: true, token: TOKEN } });
     try {
-      await expect(server.callTool('dashboard:graph', {})).rejects.toMatchObject({ code: 'DASHBOARD_UNAUTHORIZED' });
+      await expect(server.callTool('dashboard.graph', {})).rejects.toMatchObject({ code: 'DASHBOARD_UNAUTHORIZED' });
     } finally {
       await server.dispose();
     }
@@ -445,7 +445,7 @@ describe('Dashboard tools without the HTTP gate', () => {
   it('still answers when enabled with no auth (development)', async () => {
     const server = await directServer({ enabled: true });
     try {
-      const result = await server.callTool('dashboard:graph', {});
+      const result = await server.callTool('dashboard.graph', {});
 
       expect(result.isError).toBeFalsy();
       expect(JSON.stringify(result)).toContain(GRAPH_MARKER);
@@ -479,7 +479,7 @@ describe('Dashboard MCP endpoint through createFetchHandler', () => {
         accept: 'application/json, text/event-stream',
         'mcp-protocol-version': PROTOCOL,
         'mcp-method': 'tools/call',
-        'mcp-name': 'dashboard:graph',
+        'mcp-name': 'dashboard.graph',
         ...headers,
       },
       body: JSON.stringify({
@@ -487,7 +487,7 @@ describe('Dashboard MCP endpoint through createFetchHandler', () => {
         id: 1,
         method: 'tools/call',
         params: {
-          name: 'dashboard:graph',
+          name: 'dashboard.graph',
           arguments: {},
           _meta: {
             'io.modelcontextprotocol/protocolVersion': PROTOCOL,

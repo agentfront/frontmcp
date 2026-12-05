@@ -37,7 +37,7 @@ export type ListResourcesOutput = z.output<typeof listResourcesOutputSchema>;
  * Tool to list all resources available in the monitored server (parent scope).
  */
 @Tool({
-  name: 'dashboard:list-resources',
+  name: 'dashboard.list-resources',
   description: 'List all resources and resource templates registered in the monitored FrontMCP server.',
   inputSchema: listResourcesInputSchema,
   outputSchema: listResourcesOutputSchema,
