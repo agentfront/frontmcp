@@ -103,6 +103,49 @@ describe('Server with v1 handlers', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
+  it('names an issue without a path or a message as the request and "invalid"', async () => {
+    const server = new Server({ name: 'test', version: '1.0.0' });
+    const schema = {
+      shape: { method: { value: 'skills/search' } },
+      parse: () => {
+        throw Object.assign(new Error('refused'), { issues: [{}] });
+      },
+    };
+    server.setRequestHandler(schema, async () => ({}));
+    const client = await connected(server);
+
+    const refused = await client
+      .request(
+        { method: 'skills/search', params: {} },
+        { '~standard': { version: 1, vendor: 'test', validate: (value: unknown) => ({ value }) } },
+      )
+      .catch((error: unknown) => error as McpError);
+
+    expect(refused).toMatchObject({ code: ErrorCode.InvalidParams });
+    expect((refused as McpError).message).toContain('Invalid params: : invalid');
+  });
+
+  it("passes on a schema's error that names no issues, as an internal error", async () => {
+    const server = new Server({ name: 'test', version: '1.0.0' });
+    const schema = {
+      shape: { method: { value: 'skills/search' } },
+      parse: () => {
+        throw new Error('the schema itself is broken');
+      },
+    };
+    server.setRequestHandler(schema, async () => ({}));
+    const client = await connected(server);
+
+    const refused = await client
+      .request(
+        { method: 'skills/search', params: {} },
+        { '~standard': { version: 1, vendor: 'test', validate: (value: unknown) => ({ value }) } },
+      )
+      .catch((error: unknown) => error as McpError);
+
+    expect(refused).toMatchObject({ code: ErrorCode.InternalError });
+  });
+
   it("keeps v1's tools/call result checks", async () => {
     const server = new Server({ name: 'test', version: '1.0.0' }, { capabilities: { tools: {} } });
     server.setRequestHandler(CallToolRequestSchema, async (request: { params: { name: string } }) =>
