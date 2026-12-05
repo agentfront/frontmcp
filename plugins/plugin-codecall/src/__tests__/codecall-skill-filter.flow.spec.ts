@@ -132,8 +132,8 @@ describe('CodeCall skill search through the skills:filter flow', () => {
     return readStructured(result);
   }
 
-  it('leaves a skill the flow drops out of codecall:searchSkills and its total', async () => {
-    const { skills, totalExecutableSkills } = await search('codecall:searchSkills');
+  it('leaves a skill the flow drops out of codecall.searchSkills and its total', async () => {
+    const { skills, totalExecutableSkills } = await search('codecall.searchSkills');
     const names = (skills ?? []).map((skill) => skill.name);
 
     expect(names).toContain('refund-order');
@@ -141,8 +141,8 @@ describe('CodeCall skill search through the skills:filter flow', () => {
     expect(totalExecutableSkills).toBe(1);
   });
 
-  it('leaves a skill the flow drops out of codecall:searchKnowledge and its total', async () => {
-    const { knowledge, totalKnowledgeSkills } = await search('codecall:searchKnowledge');
+  it('leaves a skill the flow drops out of codecall.searchKnowledge and its total', async () => {
+    const { knowledge, totalKnowledgeSkills } = await search('codecall.searchKnowledge');
     const names = (knowledge ?? []).map((skill) => skill.name);
 
     expect(names).toContain('refund-policy');

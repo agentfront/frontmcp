@@ -57,7 +57,7 @@ describe('kept-value calls in the journal', () => {
     expect(isKeptValueCall('codecall:keep')).toBe(true);
     expect(isKeptValueCall('codecall:recall')).toBe(true);
     expect(isKeptValueCall('keep')).toBe(false);
-    expect(isKeptValueCall('codecall:execute')).toBe(false);
+    expect(isKeptValueCall('codecall.execute')).toBe(false);
   });
 
   it('marks a keep or recall entry with its kind and name, and a tool call with neither', () => {

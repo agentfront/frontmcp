@@ -1,5 +1,5 @@
 /**
- * Run records through a real server: each `codecall:execute` leaves one record with a journal entry per tool call,
+ * Run records through a real server: each `codecall.execute` leaves one record with a journal entry per tool call,
  * readable only by its owner until its TTL, the same on both runtimes and on memory and SQLite storage.
  */
 import 'reflect-metadata';
@@ -84,7 +84,7 @@ function structuredOf<T>(result: CallToolResult): T {
 
 async function execute(client: DirectClient, script: string, extra: Record<string, unknown> = {}) {
   return structuredOf<ExecuteOutcome>(
-    (await client.callTool('codecall:execute', { script, ...extra })) as CallToolResult,
+    (await client.callTool('codecall.execute', { script, ...extra })) as CallToolResult,
   );
 }
 
@@ -120,7 +120,7 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-describe.each(RUNTIMES)('codecall:execute run records on the %s runtime', (runtime) => {
+describe.each(RUNTIMES)('codecall.execute run records on the %s runtime', (runtime) => {
   describe.each<[string, () => StorageConfig]>([
     ['memory', () => ({ type: 'memory' })],
     ['sqlite', () => ({ type: 'sqlite', sqlite: { path: join(dir, `runs-${runtime}.sqlite`) } })],

@@ -54,7 +54,7 @@ export interface CodeCallPolicyEntry {
 /**
  * Whether the caller CodeCall acts for may reach a tool, by its `availableWhen.surface`.
  *
- * CodeCall runs tools on behalf of the client that called `codecall:*`, so a tool that client's own
+ * CodeCall runs tools on behalf of the client that called `codecall.*`, so a tool that client's own
  * `tools/call` would not find (an agent-only tool, for an MCP client) must not be reachable, or
  * even visible, through CodeCall. A caller with no surface (in-process dispatch) is not restricted.
  */
@@ -95,7 +95,7 @@ export interface CodeCallPolicyConfig {
   includeTools?: IncludeToolsFilterFn;
 }
 
-/** The `directCalls` options, which narrow `codecall:invoke` beyond the base policy. */
+/** The `directCalls` options, which narrow `codecall.invoke` beyond the base policy. */
 export interface CodeCallDirectCallsConfig {
   enabled: boolean;
   allowedTools?: string[];
@@ -232,7 +232,7 @@ export function checkCodeCallToolPolicy(
   const { name } = tool;
   const spellings = [...ownNamesOf(tool), ...(tool.aliases ?? [])];
 
-  if (spellings.some((candidate) => candidate.startsWith('codecall:'))) {
+  if (spellings.some((candidate) => candidate.startsWith('codecall.') || candidate.startsWith('codecall:'))) {
     return deny('CodeCall meta-tools are not callable from CodeCall');
   }
 
@@ -343,9 +343,9 @@ function findResolvableTool<T extends ResolvableEntry>(
 }
 
 /**
- * Apply the `directCalls` options to a `codecall:invoke` request.
+ * Apply the `directCalls` options to a `codecall.invoke` request.
  *
- * These options were declared in the plugin schema and read by nothing, so `codecall:invoke`
+ * These options were declared in the plugin schema and read by nothing, so `codecall.invoke`
  * proxied the entire registry regardless of how an operator configured it. They narrow the
  * base policy; they never widen it.
  */
@@ -391,8 +391,8 @@ export function readCodeCallPolicyConfig(config: PolicyConfigReader): CodeCallPo
 /**
  * Resolve a tool name and decide whether CodeCall may reach it.
  *
- * The one entry point for the meta-tools: `codecall:execute` calls it for every `callTool`
- * and `getTool`, `codecall:describe` for every name it is asked about, and `codecall:invoke`
+ * The one entry point for the meta-tools: `codecall.execute` calls it for every `callTool`
+ * and `getTool`, `codecall.describe` for every name it is asked about, and `codecall.invoke`
  * for its single target with `directCall: true`. Sharing it is the point — the advisory
  * existed because execution and discovery each had their own answer.
  *

@@ -96,7 +96,7 @@ interface MockedToolInstance {
 type MockedToolCtor = new () => MockedToolInstance;
 
 /**
- * Since GHSA-6w3j-82v5-6qrr, `codecall:invoke` consults the CodeCall access policy before
+ * Since GHSA-6w3j-82v5-6qrr, `codecall.invoke` consults the CodeCall access policy before
  * running anything, so a tool has to be registered and the plugin config reachable for a
  * call to get as far as the flow. These helpers give each fixture the surroundings a real
  * scope would have.
@@ -126,11 +126,11 @@ describe('InvokeTool', () => {
   });
 
   describe('Security: Self-Reference Blocking', () => {
-    it('should block invocation of codecall:execute', async () => {
+    it('should block invocation of codecall.execute', async () => {
       const tool = createInvokeTool();
 
       const result = await tool.execute({
-        tool: 'codecall:execute',
+        tool: 'codecall.execute',
         input: { script: 'return 1' },
       });
 
@@ -138,11 +138,11 @@ describe('InvokeTool', () => {
       expect(getResultText(result)).toContain('cannot be invoked directly');
     });
 
-    it('should block invocation of codecall:search', async () => {
+    it('should block invocation of codecall.search', async () => {
       const tool = createInvokeTool();
 
       const result = await tool.execute({
-        tool: 'codecall:search',
+        tool: 'codecall.search',
         input: { query: 'users' },
       });
 
@@ -150,11 +150,11 @@ describe('InvokeTool', () => {
       expect(getResultText(result)).toContain('cannot be invoked directly');
     });
 
-    it('should block invocation of codecall:describe', async () => {
+    it('should block invocation of codecall.describe', async () => {
       const tool = createInvokeTool();
 
       const result = await tool.execute({
-        tool: 'codecall:describe',
+        tool: 'codecall.describe',
         input: { toolNames: ['users:list'] },
       });
 
@@ -162,11 +162,11 @@ describe('InvokeTool', () => {
       expect(getResultText(result)).toContain('cannot be invoked directly');
     });
 
-    it('should block invocation of codecall:invoke (self)', async () => {
+    it('should block invocation of codecall.invoke (self)', async () => {
       const tool = createInvokeTool();
 
       const result = await tool.execute({
-        tool: 'codecall:invoke',
+        tool: 'codecall.invoke',
         input: { tool: 'users:list', input: {} },
       });
 
@@ -214,12 +214,12 @@ describe('InvokeTool', () => {
 
       assertErrorResult(result);
       // Deliberately the same wording a withheld tool gets: telling the two apart would
-      // turn codecall:invoke into an existence oracle for tools the policy hides.
+      // turn codecall.invoke into an existence oracle for tools the policy hides.
       expect(getResultText(result)).toContain('not available');
       expect(getResultText(result)).toContain('nonexistent:tool');
     });
 
-    it('should suggest using codecall:search when a tool is unavailable', async () => {
+    it('should suggest using codecall.search when a tool is unavailable', async () => {
       const tool = createInvokeTool();
       setScope(
         tool,
@@ -232,7 +232,7 @@ describe('InvokeTool', () => {
       });
 
       assertErrorResult(result);
-      expect(getResultText(result)).toContain('codecall:search');
+      expect(getResultText(result)).toContain('codecall.search');
     });
   });
 
@@ -600,10 +600,10 @@ describe('Input Edge Cases', () => {
 describe('Integration: Self-Reference Guard', () => {
   it('should use the same guard as execute.tool.ts', () => {
     // Verify the guard works correctly
-    expect(isBlockedSelfReference('codecall:execute')).toBe(true);
-    expect(isBlockedSelfReference('codecall:invoke')).toBe(true);
-    expect(isBlockedSelfReference('codecall:search')).toBe(true);
-    expect(isBlockedSelfReference('codecall:describe')).toBe(true);
+    expect(isBlockedSelfReference('codecall.execute')).toBe(true);
+    expect(isBlockedSelfReference('codecall.invoke')).toBe(true);
+    expect(isBlockedSelfReference('codecall.search')).toBe(true);
+    expect(isBlockedSelfReference('codecall.describe')).toBe(true);
 
     // Non-codecall tools should be allowed
     expect(isBlockedSelfReference('users:list')).toBe(false);

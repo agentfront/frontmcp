@@ -61,7 +61,7 @@ const PAUSED_LINE =
   'the script again; codecall:cancel drops the run.';
 
 /**
- * The `codecall:execute` description for the server's resolved `vm` options, whether its `review` is on, how long
+ * The `codecall.execute` description for the server's resolved `vm` options, whether its `review` is on, how long
  * kept values last while `keep` is on, whether `budgets` are on, and whether runs pause (`runs.resume`).
  */
 export function buildExecuteToolDescription(

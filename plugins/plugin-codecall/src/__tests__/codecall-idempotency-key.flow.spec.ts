@@ -88,7 +88,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('this.idempotencyKe
       "await callTool('payments.charge', { cents: 100 });\n" +
       'return await payments.charge({ cents: 250 });';
     const executed = structuredOf<{ status: string; runId?: string }>(
-      (await client.callTool('codecall:execute', { script })) as CallToolResult,
+      (await client.callTool('codecall.execute', { script })) as CallToolResult,
     );
 
     expect(executed.status).toBe('ok');
@@ -99,16 +99,16 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('this.idempotencyKe
 
   it('gives another run of the same script other keys', async () => {
     const script = "return await callTool('payments.charge', { cents: 100 });";
-    await client.callTool('codecall:execute', { script });
-    await client.callTool('codecall:execute', { script });
+    await client.callTool('codecall.execute', { script });
+    await client.callTool('codecall.execute', { script });
 
     expect(keysSeen).toHaveLength(2);
     expect(keysSeen[0]).not.toBe(keysSeen[1]);
   });
 
-  it('gives a client call of the tool, direct or through codecall:invoke, no key', async () => {
+  it('gives a client call of the tool, direct or through codecall.invoke, no key', async () => {
     await client.callTool('payments.charge', { cents: 100, idempotencyKey: 'forged' });
-    await client.callTool('codecall:invoke', { tool: 'payments.charge', input: { cents: 100 } });
+    await client.callTool('codecall.invoke', { tool: 'payments.charge', input: { cents: 100 } });
 
     expect(keysSeen).toEqual([undefined, undefined]);
   });

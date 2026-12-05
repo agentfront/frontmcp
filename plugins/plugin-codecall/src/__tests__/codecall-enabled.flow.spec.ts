@@ -1,7 +1,7 @@
 /**
  * CodeCall finds and describes the tools `tools/list` shows its caller: a tool whose `enabled` is off, by its own
- * switch or by the server's `enabled` map, is left out of `codecall:search`, reported in `notFound` by
- * `codecall:describe`, and not returned by a script's `getTool()`.
+ * switch or by the server's `enabled` map, is left out of `codecall.search`, reported in `notFound` by
+ * `codecall.describe`, and not returned by a script's `getTool()`.
  */
 import 'reflect-metadata';
 
@@ -115,10 +115,10 @@ describe('CodeCall and enabled', () => {
     (await client.callTool({ name, arguments: args })) as CallToolResult;
   const searchNames = async (...queries: string[]) =>
     structured<{ tools: Array<{ name: string }> }>(
-      await call('codecall:search', { queries, minRelevanceScore: 0 }),
+      await call('codecall.search', { queries, minRelevanceScore: 0 }),
     ).tools.map((tool) => tool.name);
   const describeTools = async (...toolNames: string[]) =>
-    structured<{ tools: Array<{ name: string }>; notFound?: string[] }>(await call('codecall:describe', { toolNames }));
+    structured<{ tools: Array<{ name: string }>; notFound?: string[] }>(await call('codecall.describe', { toolNames }));
 
   it('searches only the tools that are on', async () => {
     const found = await searchNames('list users', 'beta usage report', 'export ledger');
@@ -145,7 +145,7 @@ describe('CodeCall and enabled', () => {
 
   it("gives a script's getTool() no tool that is off", async () => {
     const run = structured<{ status: string; result?: unknown }>(
-      await call('codecall:execute', {
+      await call('codecall.execute', {
         script: `return [getTool('users:list') !== undefined, getTool('reports:beta'), getTool('ledger:export')];`,
       }),
     );

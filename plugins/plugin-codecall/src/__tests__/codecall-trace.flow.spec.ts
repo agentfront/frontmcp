@@ -1,5 +1,5 @@
 /**
- * The trace of a `codecall:execute` run, for the agent in its result and for the operator as OpenTelemetry spans,
+ * The trace of a `codecall.execute` run, for the agent in its result and for the operator as OpenTelemetry spans,
  * both from the run's journal, the same on both runtimes, and without argument or result values unless configured.
  */
 import 'reflect-metadata';
@@ -67,7 +67,7 @@ const clients: DirectClient[] = [];
 async function execute(config: ReturnType<typeof serverConfig>, script: string): Promise<ExecuteOutcome> {
   const client = await connect(config, { session: { id: 'trace-session' } });
   clients.push(client);
-  const result = (await client.callTool('codecall:execute', { script })) as CallToolResult;
+  const result = (await client.callTool('codecall.execute', { script })) as CallToolResult;
   return result.structuredContent as unknown as ExecuteOutcome;
 }
 
@@ -95,7 +95,7 @@ afterAll(async () => {
   await provider.shutdown();
 });
 
-describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('codecall:execute trace on the %s runtime', (runtime) => {
+describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('codecall.execute trace on the %s runtime', (runtime) => {
   const vm = { preset: 'secure' as const, runtime };
 
   describe('for the agent', () => {

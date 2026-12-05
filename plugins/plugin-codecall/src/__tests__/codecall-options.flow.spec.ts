@@ -101,12 +101,12 @@ async function callCodeCall(server: CodeCallServer, name: string, args: Record<s
 }
 
 async function searchToolNames(server: CodeCallServer, args: Record<string, unknown>): Promise<string[]> {
-  const result = await callCodeCall(server, 'codecall:search', args);
+  const result = await callCodeCall(server, 'codecall.search', args);
   return readStructured<{ tools: Array<{ name: string }> }>(result).tools.map((tool) => tool.name);
 }
 
 async function runScript(server: CodeCallServer, script: string): Promise<{ status: string; error?: unknown }> {
-  return readStructured(await callCodeCall(server, 'codecall:execute', { script }));
+  return readStructured(await callCodeCall(server, 'codecall.execute', { script }));
 }
 
 describe('CodeCall topK', () => {
@@ -127,7 +127,7 @@ describe('CodeCall maxDefinitions', () => {
   const server = useCodeCallServer({ mode: 'codecall_only', maxDefinitions: 2 });
 
   it('refuses a describe call that names more tools than maxDefinitions', async () => {
-    const result = await callCodeCall(server(), 'codecall:describe', {
+    const result = await callCodeCall(server(), 'codecall.describe', {
       toolNames: ['create_ticket', 'get_ticket', 'close_ticket'],
     });
 
@@ -136,7 +136,7 @@ describe('CodeCall maxDefinitions', () => {
   });
 
   it('describes up to maxDefinitions tools', async () => {
-    const result = await callCodeCall(server(), 'codecall:describe', { toolNames: ['create_ticket', 'get_ticket'] });
+    const result = await callCodeCall(server(), 'codecall.describe', { toolNames: ['create_ticket', 'get_ticket'] });
 
     expect(result.isError).toBeFalsy();
     expect(readStructured<{ tools: unknown[] }>(result).tools).toHaveLength(2);
@@ -205,12 +205,12 @@ describe('CodeCall console in scripts', () => {
   });
 });
 
-describe('codecall:execute description', () => {
+describe('codecall.execute description', () => {
   const server = useCodeCallServer({ mode: 'codecall_only' });
 
   it('advertises only loops the default secure preset runs, and names console as blocked', async () => {
     const { tools } = await server().client.listTools();
-    const description = tools.find((tool) => tool.name === 'codecall:execute')?.description ?? '';
+    const description = tools.find((tool) => tool.name === 'codecall.execute')?.description ?? '';
     const allowedLine = description.split('\n').find((line) => line.startsWith('ALLOWED:')) ?? '';
     const blockedLine = description.split('\n').find((line) => line.startsWith('BLOCKED:')) ?? '';
 
@@ -233,23 +233,23 @@ describe('CodeCall tool descriptions follow the effective config', () => {
   describe('by default', () => {
     const server = useCodeCallServer({ mode: 'codecall_only' });
 
-    it('gives codecall:search the threshold its schema applies and the server topK', async () => {
-      const description = await listedDescription(server(), 'codecall:search');
+    it('gives codecall.search the threshold its schema applies and the server topK', async () => {
+      const description = await listedDescription(server(), 'codecall.search');
 
       expect(description).toContain('- topK?: number (default 8)');
       expect(description).toContain('- minRelevanceScore?: number (default 0.1)');
     });
 
-    it('gives codecall:execute the limits of the secure preset', async () => {
-      const description = await listedDescription(server(), 'codecall:execute');
+    it('gives codecall.execute the limits of the secure preset', async () => {
+      const description = await listedDescription(server(), 'codecall.execute');
 
       expect(lineStartingWith(description, 'LIMITS:')).toBe(
         'LIMITS: 10000 iterations per loop, 3.5s timeout, 5000 tool calls, 30 calls to one tool per 2s (parallel() included), 2000 values (array items and object keys, at every depth) in each tool result and in the return value',
       );
     });
 
-    it('tells codecall:execute which globals scripts lack, and what to use instead', async () => {
-      const description = await listedDescription(server(), 'codecall:execute');
+    it('tells codecall.execute which globals scripts lack, and what to use instead', async () => {
+      const description = await listedDescription(server(), 'codecall.execute');
 
       expect(lineStartingWith(description, 'NOT AVAILABLE:')).toBe(
         'NOT AVAILABLE: WeakMap, WeakSet, Symbol, RegExp, Promise, structuredClone, regex literals. ' +
@@ -267,12 +267,12 @@ describe('CodeCall tool descriptions follow the effective config', () => {
       vm: { timeoutMs: 1200, maxSteps: 40, allowLoops: true, disabledGlobals: ['JSON'], rapidEnumerationThreshold: 20 },
     });
 
-    it('gives codecall:search the configured topK', async () => {
-      expect(await listedDescription(server(), 'codecall:search')).toContain('- topK?: number (default 3)');
+    it('gives codecall.search the configured topK', async () => {
+      expect(await listedDescription(server(), 'codecall.search')).toContain('- topK?: number (default 3)');
     });
 
-    it('gives codecall:execute the configured limits, loops and disabled globals', async () => {
-      const description = await listedDescription(server(), 'codecall:execute');
+    it('gives codecall.execute the configured limits, loops and disabled globals', async () => {
+      const description = await listedDescription(server(), 'codecall.execute');
 
       expect(lineStartingWith(description, 'LIMITS:')).toBe(
         'LIMITS: 10000 iterations per loop, 1.2s timeout, 40 tool calls, 20 calls to one tool per 2s (parallel() included), 2000 values (array items and object keys, at every depth) in each tool result and in the return value',
@@ -293,10 +293,10 @@ describe('CodeCall configured through useFactory', () => {
   it('lists every meta-tool, described for the options the factory returned', async () => {
     const { tools } = await server().client.listTools();
 
-    expect(tools.map((tool) => tool.name).filter((name) => name.startsWith('codecall:'))).toEqual(
-      expect.arrayContaining(['codecall:search', 'codecall:describe', 'codecall:execute', 'codecall:invoke']),
+    expect(tools.map((tool) => tool.name).filter((name) => name.startsWith('codecall.'))).toEqual(
+      expect.arrayContaining(['codecall.search', 'codecall.describe', 'codecall.execute', 'codecall.invoke']),
     );
-    expect(await listedDescription(server(), 'codecall:search')).toContain('- topK?: number (default 4)');
+    expect(await listedDescription(server(), 'codecall.search')).toContain('- topK?: number (default 4)');
   });
 });
 

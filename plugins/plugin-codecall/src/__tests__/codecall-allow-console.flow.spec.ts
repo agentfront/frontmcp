@@ -57,7 +57,7 @@ async function runScript(
   server: DirectMcpServer,
   script: string,
 ): Promise<{ status: string; result?: unknown; error?: unknown }> {
-  const result = (await server.callTool('codecall:execute', { script })) as { structuredContent?: unknown };
+  const result = (await server.callTool('codecall.execute', { script })) as { structuredContent?: unknown };
   return result.structuredContent as { status: string; result?: unknown; error?: unknown };
 }
 
@@ -100,11 +100,11 @@ describe('vm.allowConsole: true', () => {
     ]);
   });
 
-  it('describes console in codecall:execute', async () => {
+  it('describes console in codecall.execute', async () => {
     const server = await startServer({ mode: 'codecall_only', vm: { allowConsole: true } });
 
     const tools = await server.listTools();
-    const execute = tools.tools.find((tool) => tool.name === 'codecall:execute');
+    const execute = tools.tools.find((tool) => tool.name === 'codecall.execute');
 
     expect(execute?.description).toContain('LOGGING: console.log/info/warn/error/debug');
     expect(execute?.description).not.toContain('console (use mcpLog)');

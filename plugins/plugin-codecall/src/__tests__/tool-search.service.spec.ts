@@ -123,12 +123,12 @@ describe('ToolSearchService', () => {
 
   describe('Tool filtering', () => {
     describe('CodeCall meta-tools exclusion', () => {
-      it('should always exclude codecall:* meta-tools', async () => {
+      it('should always exclude codecall.* meta-tools', async () => {
         const tools = [
-          createMockTool('codecall:search'),
-          createMockTool('codecall:describe'),
-          createMockTool('codecall:execute'),
-          createMockTool('codecall:invoke'),
+          createMockTool('codecall.search'),
+          createMockTool('codecall.describe'),
+          createMockTool('codecall.execute'),
+          createMockTool('codecall.invoke'),
           createMockTool('users:list', { description: 'List users' }),
         ];
         const { scope } = createMockScope(tools);
@@ -138,10 +138,10 @@ describe('ToolSearchService', () => {
 
         expect(service.getTotalCount()).toBe(1);
         expect(service.hasTool('users:list')).toBe(true);
-        expect(service.hasTool('codecall:search')).toBe(false);
-        expect(service.hasTool('codecall:describe')).toBe(false);
-        expect(service.hasTool('codecall:execute')).toBe(false);
-        expect(service.hasTool('codecall:invoke')).toBe(false);
+        expect(service.hasTool('codecall.search')).toBe(false);
+        expect(service.hasTool('codecall.describe')).toBe(false);
+        expect(service.hasTool('codecall.execute')).toBe(false);
+        expect(service.hasTool('codecall.invoke')).toBe(false);
       });
     });
 

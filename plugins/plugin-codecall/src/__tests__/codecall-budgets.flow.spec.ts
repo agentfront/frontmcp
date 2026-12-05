@@ -187,7 +187,7 @@ async function open(
 }
 
 async function execute(client: DirectClient, script: string): Promise<ExecuteOutcome> {
-  return structuredOf<ExecuteOutcome>((await client.callTool('codecall:execute', { script })) as CallToolResult);
+  return structuredOf<ExecuteOutcome>((await client.callTool('codecall.execute', { script })) as CallToolResult);
 }
 
 async function readRun(client: DirectClient, runId: string): Promise<CodeCallRunRecord | null> {
@@ -198,7 +198,7 @@ async function readRun(client: DirectClient, runId: string): Promise<CodeCallRun
 
 async function executeDescriptionOf(client: DirectClient): Promise<string> {
   const tools = (await client.listTools()) as Array<{ name: string; description?: string }>;
-  return tools.find((tool) => tool.name === 'codecall:execute')?.description ?? '';
+  return tools.find((tool) => tool.name === 'codecall.execute')?.description ?? '';
 }
 
 const accept: ConnectOptions['onElicitation'] = async () => ({ action: 'accept', content: { approve: true } });
@@ -323,10 +323,10 @@ describe('CodeCall budgets', () => {
     expect(executed).toEqual(['tickets.echo', 'tickets.echo', 'tickets.archive:1']);
   });
 
-  it('counts codecall:invoke calls with the scripts, and stops one over the budget', async () => {
+  it('counts codecall.invoke calls with the scripts, and stops one over the budget', async () => {
     const ada = await open(serverConfig({ directCalls: { enabled: true }, budgets: threeCallsPerHour() }), 'ada');
     await execute(ada, "await callTool('tickets.get', { id: 1 });\nawait callTool('tickets.get', { id: 2 });");
-    const invoke = (id: number) => ada.callTool('codecall:invoke', { tool: 'tickets.get', input: { id } });
+    const invoke = (id: number) => ada.callTool('codecall.invoke', { tool: 'tickets.get', input: { id } });
 
     expect(((await invoke(3)) as CallToolResult).isError).toBeFalsy();
     const stopped = (await invoke(4)) as CallToolResult;
@@ -591,7 +591,7 @@ describe('approving a call over a budget', () => {
     expect(executed).toContain('tickets.delete:7');
   });
 
-  it('asks a person through elicitation in the same call, for a script and for codecall:invoke', async () => {
+  it('asks a person through elicitation in the same call, for a script and for codecall.invoke', async () => {
     const config = serverConfig(
       { directCalls: { enabled: true }, budgets: threeCallsPerHour() },
       { approvalPlugin: false, elicitation: true },
@@ -603,7 +603,7 @@ describe('approving a call over a budget', () => {
       status: 'ok',
       result: { id: 4 },
     });
-    const invoked = (await ada.callTool('codecall:invoke', {
+    const invoked = (await ada.callTool('codecall.invoke', {
       tool: 'tickets.get',
       input: { id: 5 },
     })) as CallToolResult;
@@ -677,7 +677,7 @@ describe('approving a call over a budget', () => {
       },
     });
 
-    const invoked = (await ada.callTool('codecall:invoke', {
+    const invoked = (await ada.callTool('codecall.invoke', {
       tool: 'tickets.delete',
       input: { id: 9 },
     })) as CallToolResult;
@@ -690,7 +690,7 @@ describe('approving a call over a budget', () => {
     expect(executed).toEqual(['tickets.get:1']);
   });
 
-  it('asks an elicitation-only client to approve each budget a codecall:invoke is over', async () => {
+  it('asks an elicitation-only client to approve each budget a codecall.invoke is over', async () => {
     const limits = [
       { name: 'calls-per-hour', counts: 'toolCalls' as const, limit: 1, windowSeconds: 3600 },
       { name: 'calls-per-day', counts: 'toolCalls' as const, limit: 1, windowSeconds: 86400 },
@@ -708,7 +708,7 @@ describe('approving a call over a budget', () => {
     });
     await execute(ada, "await callTool('tickets.get', { id: 1 });");
 
-    const invoked = (await ada.callTool('codecall:invoke', {
+    const invoked = (await ada.callTool('codecall.invoke', {
       tool: 'tickets.get',
       input: { id: 2 },
     })) as CallToolResult;

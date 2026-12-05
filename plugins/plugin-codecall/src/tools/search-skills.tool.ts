@@ -27,7 +27,7 @@ interface SkillMatch {
 }
 
 @Tool({
-  name: 'codecall:searchSkills',
+  name: 'codecall.searchSkills',
   cache: {
     ttl: 60,
     slideWindow: false,

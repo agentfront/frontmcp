@@ -175,7 +175,7 @@ describe('error codes a script sees', () => {
   });
 
   async function run(script: string): Promise<{ status: string; result?: unknown; error?: unknown }> {
-    const result = (await client.callTool({ name: 'codecall:execute', arguments: { script } })) as CallToolResult;
+    const result = (await client.callTool({ name: 'codecall.execute', arguments: { script } })) as CallToolResult;
     return result.structuredContent as unknown as { status: string; result?: unknown; error?: unknown };
   }
 

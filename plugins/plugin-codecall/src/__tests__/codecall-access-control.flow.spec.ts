@@ -143,11 +143,11 @@ async function callCodeCall(server: CodeCallServer, name: string, args: Record<s
 }
 
 async function runScript(server: CodeCallServer, script: string): Promise<ExecuteOutcome> {
-  return readStructured<ExecuteOutcome>(await callCodeCall(server, 'codecall:execute', { script }));
+  return readStructured<ExecuteOutcome>(await callCodeCall(server, 'codecall.execute', { script }));
 }
 
 async function invoke(server: CodeCallServer, tool: string): Promise<CallToolResult> {
-  return callCodeCall(server, 'codecall:invoke', { tool, input: {} });
+  return callCodeCall(server, 'codecall.invoke', { tool, input: {} });
 }
 
 const EXCLUDE_ADMIN_TOOLS: CodeCallPluginOptionsInput['includeTools'] = (tool) => !tool.name.startsWith('admin:');
@@ -179,7 +179,7 @@ function useCodeCallServer(
 describe('CodeCall tool access through the real tools:call-tool flow (GHSA-6w3j-82v5-6qrr)', () => {
   const server = useCodeCallServer({ mode: 'codecall_only', includeTools: EXCLUDE_ADMIN_TOOLS });
 
-  describe('codecall:execute', () => {
+  describe('codecall.execute', () => {
     it.each(DENIED_TOOLS)('refuses callTool("%s") and never runs the tool', async (name) => {
       const outcome = await runScript(server(), `return await callTool('${name}', {});`);
 
@@ -195,21 +195,21 @@ describe('CodeCall tool access through the real tools:call-tool flow (GHSA-6w3j-
     });
 
     it('still blocks a script calling a CodeCall meta-tool', async () => {
-      const outcome = await runScript(server(), `return await callTool('codecall:invoke', { tool: 'users:list' });`);
+      const outcome = await runScript(server(), `return await callTool('codecall.invoke', { tool: 'users:list' });`);
 
       expect(outcome.status).not.toBe('ok');
       expect(executedTools).toEqual([]);
     });
 
-    it('answers a script calling codecall:execute with SELF_REFERENCE and its public message (#1704)', async () => {
-      const outcome = await runScript(server(), `return await callTool('codecall:execute', { script: 'return 1' });`);
+    it('answers a script calling codecall.execute with SELF_REFERENCE and its public message (#1704)', async () => {
+      const outcome = await runScript(server(), `return await callTool('codecall.execute', { script: 'return 1' });`);
 
       expect(outcome).toMatchObject({
         status: 'tool_error',
         error: {
-          toolName: 'codecall:execute',
+          toolName: 'codecall.execute',
           code: 'SELF_REFERENCE',
-          message: expect.stringContaining('Attempted to call CodeCall tool "codecall:execute"'),
+          message: expect.stringContaining('Attempted to call CodeCall tool "codecall.execute"'),
         },
       });
       expect(executedTools).toEqual([]);
@@ -250,7 +250,7 @@ describe('CodeCall tool access through the real tools:call-tool flow (GHSA-6w3j-
     });
   });
 
-  describe('codecall:invoke', () => {
+  describe('codecall.invoke', () => {
     it.each(DENIED_TOOLS)('refuses "%s" and never runs the tool', async (name) => {
       const result = await invoke(server(), name);
 
@@ -266,16 +266,16 @@ describe('CodeCall tool access through the real tools:call-tool flow (GHSA-6w3j-
     });
 
     it('still refuses a CodeCall meta-tool', async () => {
-      const result = await invoke(server(), 'codecall:execute');
+      const result = await invoke(server(), 'codecall.execute');
 
       expect(result.isError).toBe(true);
     });
   });
 
-  describe('codecall:describe', () => {
+  describe('codecall.describe', () => {
     it('reports every denied tool as not found, exactly like an unknown name', async () => {
       const outcome = readStructured<DescribeOutcome>(
-        await callCodeCall(server(), 'codecall:describe', { toolNames: [...DENIED_TOOLS, 'no-such-tool'] }),
+        await callCodeCall(server(), 'codecall.describe', { toolNames: [...DENIED_TOOLS, 'no-such-tool'] }),
       );
 
       expect(outcome.tools).toEqual([]);
@@ -284,17 +284,17 @@ describe('CodeCall tool access through the real tools:call-tool flow (GHSA-6w3j-
 
     it('still describes an allowed tool', async () => {
       const outcome = readStructured<DescribeOutcome>(
-        await callCodeCall(server(), 'codecall:describe', { toolNames: ['users:list', 'get-report'] }),
+        await callCodeCall(server(), 'codecall.describe', { toolNames: ['users:list', 'get-report'] }),
       );
 
       expect(outcome.tools.map((tool) => tool.name)).toEqual(['users:list', 'get_report']);
     });
   });
 
-  describe('codecall:search', () => {
+  describe('codecall.search', () => {
     it('indexes exactly the tools execution allows', async () => {
       const outcome = readStructured<SearchOutcome>(
-        await callCodeCall(server(), 'codecall:search', {
+        await callCodeCall(server(), 'codecall.search', {
           queries: [
             'delete user',
             'export users',
@@ -358,14 +358,14 @@ describe('CodeCall directCalls.allowedTools (GHSA-6w3j-82v5-6qrr)', () => {
 describe('CodeCall with directCalls disabled (GHSA-6w3j-82v5-6qrr)', () => {
   const server = useCodeCallServer({ mode: 'codecall_only', directCalls: { enabled: false } });
 
-  it('refuses every codecall:invoke request', async () => {
+  it('refuses every codecall.invoke request', async () => {
     const result = await invoke(server(), 'users:list');
 
     expect(result.isError).toBe(true);
     expect(executedTools).toEqual([]);
   });
 
-  it('keeps codecall:execute available for allowed tools', async () => {
+  it('keeps codecall.execute available for allowed tools', async () => {
     const outcome = await runScript(server(), `return await callTool('users:list', {});`);
 
     expect(outcome.status).toBe('ok');
@@ -404,7 +404,7 @@ describe('CodeCall and tool aliases', () => {
     expect(executedTools).toEqual([]);
   });
 
-  it('refuses codecall:invoke of an alias of a tool the policy denies', async () => {
+  it('refuses codecall.invoke of an alias of a tool the policy denies', async () => {
     const result = await invoke(server(), 'get-report');
 
     expect(result.isError).toBe(true);
@@ -438,25 +438,25 @@ describe('CodeCall includeTools filtering by appId (GHSA-6w3j-82v5-6qrr)', () =>
     expect(executedTools).toEqual([]);
   });
 
-  it.each(ADMIN_TOOLS)('refuses codecall:invoke of "%s" from the excluded app', async (name) => {
+  it.each(ADMIN_TOOLS)('refuses codecall.invoke of "%s" from the excluded app', async (name) => {
     const result = await invoke(server(), name);
 
     expect(result.isError).toBe(true);
     expect(executedTools).toEqual([]);
   });
 
-  it('reports the excluded app tools as not found from codecall:describe', async () => {
+  it('reports the excluded app tools as not found from codecall.describe', async () => {
     const outcome = readStructured<DescribeOutcome>(
-      await callCodeCall(server(), 'codecall:describe', { toolNames: ADMIN_TOOLS }),
+      await callCodeCall(server(), 'codecall.describe', { toolNames: ADMIN_TOOLS }),
     );
 
     expect(outcome.tools).toEqual([]);
     expect(outcome.notFound).toEqual(ADMIN_TOOLS);
   });
 
-  it('leaves the excluded app tools out of codecall:search', async () => {
+  it('leaves the excluded app tools out of codecall.search', async () => {
     const outcome = readStructured<SearchOutcome>(
-      await callCodeCall(server(), 'codecall:search', {
+      await callCodeCall(server(), 'codecall.search', {
         queries: ['reset admin password', 'purge accounts'],
         topK: 50,
         minRelevanceScore: 0,

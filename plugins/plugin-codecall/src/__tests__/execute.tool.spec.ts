@@ -503,13 +503,13 @@ describe('ExecuteTool', () => {
           error: {
             name: 'SelfReferenceError',
             code: 'SELF_REFERENCE',
-            message: 'Cannot call codecall:execute from within CodeCall',
+            message: 'Cannot call codecall.execute from within CodeCall',
           },
         },
       });
 
       const result = await tool.execute({
-        script: 'return await callTool("codecall:execute", {script: "return 1;"});',
+        script: 'return await callTool("codecall.execute", {script: "return 1;"});',
       });
 
       expect(result.status).toBe('runtime_error');
@@ -749,7 +749,7 @@ describe('ExecuteTool', () => {
       expect(result.result.name).toBe('list');
     });
 
-    it.each(['codecall:invoke', 'codecall:execute', 'CodeCall:Search'])(
+    it.each(['codecall.invoke', 'codecall.execute', 'CodeCall:Search'])(
       'should not describe the CodeCall tool %p',
       async (name: string) => {
         const mockTools = [

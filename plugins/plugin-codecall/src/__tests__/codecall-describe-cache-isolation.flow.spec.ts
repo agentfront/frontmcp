@@ -1,5 +1,5 @@
 /**
- * `codecall:describe` answers from the cache of the server it runs on (#647).
+ * `codecall.describe` answers from the cache of the server it runs on (#647).
  *
  * Its result is cached for 60 seconds by the CachePlugin CodeCall installs, and that plugin's
  * memory store was created once, when the module loaded, so every server in the process shared
@@ -49,11 +49,11 @@ async function buildServer(codecallOptions: CodeCallPluginOptionsInput): Promise
 }
 
 async function describeTools(server: DirectMcpServer, toolNames: string[]): Promise<DescribeOutcome> {
-  const result = await server.callTool('codecall:describe', { toolNames });
+  const result = await server.callTool('codecall.describe', { toolNames });
   return result.structuredContent as unknown as DescribeOutcome;
 }
 
-describe('codecall:describe — cached per server (#647)', () => {
+describe('codecall.describe — cached per server (#647)', () => {
   let everything: DirectMcpServer;
   let restricted: DirectMcpServer;
 

@@ -253,10 +253,10 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
       "const refund = await callTool('orders.refund', { id: kept.id, cents: -1 });\n" +
       'return { kept, refund };';
 
-    const paused = await call(client, 'codecall:execute', { script });
+    const paused = await call(client, 'codecall.execute', { script });
     expect(paused).toMatchObject({ status: 'tool_error', paused: { call: { position: 3, tool: 'orders.refund' } } });
     const keptAgain = "await keep('order', { id: 'o2' });\nreturn 1;";
-    expect(await call(client, 'codecall:execute', { script: keptAgain })).toMatchObject({ status: 'ok' });
+    expect(await call(client, 'codecall.execute', { script: keptAgain })).toMatchObject({ status: 'ok' });
     keptValueCalls.mockClear();
 
     const resumed = await call(client, 'codecall:resume', {
@@ -270,14 +270,14 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
       kept: ['order'],
     });
     expect(keptValueCalls).not.toHaveBeenCalled();
-    const recalled = await call(client, 'codecall:execute', { script: "return await recall('order');" });
+    const recalled = await call(client, 'codecall.execute', { script: "return await recall('order');" });
     expect(recalled).toMatchObject({ status: 'ok', result: { id: 'o2' } });
   });
 
   it('pauses before a call whose input is refused, and resumes it with corrected arguments, once', async () => {
     const client = await open(serverConfig(options()), `pause-${runtime}`);
 
-    const paused = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
+    const paused = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
 
     expect(paused).toMatchObject({
       status: 'tool_error',
@@ -316,7 +316,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
 
   it('pauses again when the resumed call is refused again, keeping the first start and the corrected arguments', async () => {
     const client = await open(serverConfig(options()), `again-${runtime}`);
-    const { runId } = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
+    const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
 
     const second = await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 0 } });
 
@@ -338,7 +338,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
       "mcpLog('info', 'before');\n" +
       "const refund = await callTool('orders.refund', { id: 'o1', cents: -1 });\n" +
       "mcpLog('info', 'after');\nreturn refund.refunded;";
-    const { runId } = await call(client, 'codecall:execute', { script });
+    const { runId } = await call(client, 'codecall.execute', { script });
     const record = (await call<{ record: CodeCallRunRecord }>(client, 'runs.read', { runId })).record;
     expect(record).toMatchObject({ status: 'paused', outputs: 1 });
 
@@ -352,7 +352,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
 
   it('lets one of two resumes at once run the run', async () => {
     const client = await open(serverConfig(options()), `race-${runtime}`);
-    const { runId } = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
+    const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
 
     const answers = await Promise.all(
       [1, 2].map(() => call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } })),
@@ -365,10 +365,10 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
   it('does not pause when the tool ran and refused its input itself, or the script caught the refusal', async () => {
     const client = await open(serverConfig(options()), `no-pause-${runtime}`);
 
-    const ranTool = await call(client, 'codecall:execute', {
+    const ranTool = await call(client, 'codecall.execute', {
       script: "await callTool('orders.get', { id: 'o1' });\nreturn await callTool('orders.strict', {});",
     });
-    const caught = await call(client, 'codecall:execute', {
+    const caught = await call(client, 'codecall.execute', {
       script:
         "const refund = await callTool('orders.refund', { id: 'o1', cents: -1 }, { throwOnError: false });\n" +
         'return refund.success;',
@@ -384,8 +384,8 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     const config = serverConfig({ ...options(), runs: { storage: { type: 'memory' }, pause: { waitSeconds: 60 } } });
     const client = await open(config, `limits-${runtime}`);
     const stranger = await open(config, `stranger-${runtime}`);
-    const expiring = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
-    const cancelled = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
+    const expiring = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
+    const cancelled = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
 
     expect(await call(stranger, 'codecall:resume', { runId: expiring.runId })).toMatchObject({
       error: { message: expect.stringContaining('was not found') },
@@ -409,7 +409,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
       "const order = await callTool('orders.get', { id: 'o1' });\n" +
       "return await callTool('orders.refund', { id: 'o1', cents: String(order.total) });";
 
-    const paused = await call(client, 'codecall:execute', { script });
+    const paused = await call(client, 'codecall.execute', { script });
 
     expect(paused).toMatchObject({ status: 'needs_changes', paused: { call: { position: 2, tool: 'orders.refund' } } });
     expect(
@@ -430,7 +430,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
       "    : callTool('orders.strict', {}, { throwOnError: false }),\n" +
       ');\nreturn done.length;';
 
-    const paused = await call(client, 'codecall:execute', { script });
+    const paused = await call(client, 'codecall.execute', { script });
     expect(paused).toMatchObject({ paused: { call: { tool: 'orders.refund' } } });
     const resumed = await call(client, 'codecall:resume', { runId: paused.runId, arguments: { id: 'o1', cents: 2 } });
 
@@ -452,7 +452,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
       serverConfig({ vm, runs: { storage: { type: 'memory' } }, review: { reviewer, policy: 'Own mail' } }),
       `reviewers-${runtime}`,
     );
-    const paused = await call(client, 'codecall:execute', {
+    const paused = await call(client, 'codecall.execute', {
       script: "return await callTool('mail.send', { to: 'ops' });",
     });
     expect(paused).toMatchObject({ status: 'tool_error', paused: { call: { position: 1, tool: 'mail.send' } } });
@@ -477,7 +477,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
   it('refuses up front to resume a run whose replay needs replayed calls on an Enclave without them, and keeps it paused', async () => {
     jest.spyOn(RunReplay.prototype, 'needsCallTimes').mockReturnValue(true);
     const client = await open(serverConfig({ vm, runs: { storage: { type: 'memory' } } }), `needs-times-${runtime}`);
-    const { runId } = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
+    const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
     jest.restoreAllMocks();
     const replaysCallTimes = jest.spyOn(EnclaveService.prototype, 'replaysCallTimes').mockResolvedValue(false);
 
@@ -502,7 +502,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     });
     const config = serverConfig({ vm, runs: { storage: { type: 'memory' } }, review: { reviewer, policy: 'Any' } });
     const client = await open(config, `review-down-${runtime}`);
-    const { runId } = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
+    const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
     const later = Date.now() + 6 * 60_000;
     jest.spyOn(Date, 'now').mockImplementation(() => later);
 
@@ -532,7 +532,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     };
     const client = await open(config, `log-once-${runtime}`);
     const script = "mcpLog('info', 'refund asked');\nreturn await callTool('orders.refund', { id: 'o1', cents: -1 });";
-    const { runId } = await call(client, 'codecall:execute', { script });
+    const { runId } = await call(client, 'codecall.execute', { script });
 
     expect(await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
       status: 'ok',
@@ -542,7 +542,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
 
   it('keeps the run resuming while a resume runs it, so a second resume is refused', async () => {
     const client = await open(serverConfig({ vm, runs: { storage: { type: 'memory' } } }), `resuming-${runtime}`);
-    const { runId } = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
+    const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
     let release: () => void = () => undefined;
     refundHeld = new Promise((resolve) => {
       release = resolve;
@@ -580,7 +580,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
       "const order = await callTool('orders.lookup', { number: -1 });\n" +
       "const seen = await callTool('orders.peek', { id: order.id });\n" +
       "return await callTool('orders.void', { id: 'o' + seen.id.length });";
-    const paused = await call(client, 'codecall:execute', { script });
+    const paused = await call(client, 'codecall.execute', { script });
     expect(paused).toMatchObject({ paused: { call: { position: 1, tool: 'orders.lookup' } } });
 
     const resumed = await call(client, 'codecall:resume', { runId: paused.runId, arguments: { number: 7 } });
@@ -598,7 +598,7 @@ describe('resuming on another instance that shares the storage', () => {
     const first = await open(serverConfig(options), 'shared-session');
     const second = await open(serverConfig(options), 'shared-session');
 
-    const paused = await call(first, 'codecall:execute', { script: PAUSING_SCRIPT });
+    const paused = await call(first, 'codecall.execute', { script: PAUSING_SCRIPT });
     const resumed = await call(second, 'codecall:resume', { runId: paused.runId, arguments: { id: 'o1', cents: 7 } });
 
     expect(resumed).toMatchObject({ status: 'ok', runId: paused.runId, result: { refund: { refunded: 7 } } });

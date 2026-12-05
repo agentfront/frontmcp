@@ -21,7 +21,7 @@ interface KnowledgeMatch {
 }
 
 @Tool({
-  name: 'codecall:searchKnowledge',
+  name: 'codecall.searchKnowledge',
   cache: {
     ttl: 60,
     slideWindow: false,

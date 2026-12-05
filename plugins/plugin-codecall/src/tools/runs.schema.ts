@@ -2,14 +2,14 @@ import { z } from '@frontmcp/lazy-zod';
 
 import { looseObjectSchema, type pausedRunSchema } from './execute.schema';
 
-const runIdSchema = z.string().length(36).describe('The runId of a codecall:execute result');
+const runIdSchema = z.string().length(36).describe('The runId of a codecall.execute result');
 
-export const resumeToolDescription = `Resume a run whose codecall:execute result has "paused": it stopped before a call that did not run.
+export const resumeToolDescription = `Resume a run whose codecall.execute result has "paused": it stopped before a call that did not run.
 The calls that ran (before it, and beside it in a parallel()) get their recorded results without running again; the paused call runs now, then the rest of the script.
 Fix the cause first: a person approves it, or send corrected "arguments" for that call only.
-The answer is a codecall:execute result, which may pause again. A run resumes once; after "expiresAt" it is not found.`;
+The answer is a codecall.execute result, which may pause again. A run resumes once; after "expiresAt" it is not found.`;
 
-/** A codecall:execute result, listed loosely: the description says so, and execute's outputSchema lists it. */
+/** A codecall.execute result, listed loosely: the description says so, and execute's outputSchema lists it. */
 export const resumeToolOutputSchema = z.looseObject({ status: z.string() });
 
 export const resumeToolInputSchema = {
@@ -34,7 +34,7 @@ export type RunIdToolInput = z.infer<z.ZodObject<typeof runIdToolInputSchema>>;
 
 export const runStatusOutputSchema = z.object({
   runId: z.string(),
-  /** How the run ended (a codecall:execute status), `paused`, `resuming` while a resume runs it, or `cancelled`. */
+  /** How the run ended (a codecall.execute status), `paused`, `resuming` while a resume runs it, or `cancelled`. */
   status: z.string(),
   startedAt: z.string(),
   endedAt: z.string(),
