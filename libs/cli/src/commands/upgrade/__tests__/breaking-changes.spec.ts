@@ -11,6 +11,7 @@ const REPO_ROOT = path.resolve(__dirname, '../../../../../..');
 const AUTO_FIXES_IN_TWO: Record<string, string> = {
   'BC2-043': 'serving-mode-hybrid',
   'BC2-044': 'esm-app-namespace',
+  'BC2-056': 'plugin-tool-names',
 };
 
 describe('breaking-changes catalog', () => {
