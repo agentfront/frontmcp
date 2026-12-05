@@ -339,6 +339,8 @@
   "IpRejectedError": "class",
   "isCalledToolError": "function",
   "JOB_WORKER_MARKER": "string",
+  "JobAlreadyExistsError": "class",
+  "JobsDisabledError": "class",
   "JSON_RPC": "string",
   "Job": "function",
   "JobAdmission": "class",
