@@ -108,7 +108,7 @@ function parseRequest(schema: MethodSchema, request: { method: string; params: R
     return schema.parse(request);
   } catch (error) {
     const issues = (error as { issues?: Array<{ path?: PropertyKey[]; message?: string }> }).issues;
-    if (!Array.isArray(issues)) throw error;
+    if (!Array.isArray(issues) || issues.length === 0) throw error;
     const problems = issues.map(
       (issue) => `${(issue.path ?? []).map(String).join('.')}: ${issue.message ?? 'invalid'}`,
     );
