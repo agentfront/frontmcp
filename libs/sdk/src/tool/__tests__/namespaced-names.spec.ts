@@ -49,12 +49,13 @@ describe('owner-prefixed names', () => {
     const client = await connect(config);
     const tools = (await client.listTools()) as Array<{ name: string }>;
     const crm = (await client.callTool('crm.lookup', {})) as { structuredContent?: unknown };
-    const old = (await client.callTool('crm:lookup', {})) as { isError?: boolean };
+    // The 1.x name is an unknown tool now: -32602 (#1704)
+    const old = await client.callTool('crm:lookup', {}).catch((error: unknown) => error);
     await client.close();
 
     expect(tools.map((tool) => tool.name).sort()).toEqual(['crm.lookup', 'erp.lookup']);
     expect(crm.structuredContent).toEqual({ app: 'crm' });
-    expect(old.isError).toBe(true);
+    expect(old).toMatchObject({ code: -32602 });
   });
 
   it('lists two prompts of one name as app.name, and gets each by that name', async () => {

@@ -107,7 +107,7 @@ describe.each([
     const result = await refusal(connected);
 
     expect(result._meta?.['approval']).toEqual({
-      tool: 'ops:deploy_service',
+      tool: 'ops.deploy_service',
       state: 'pending',
       options: { defaultScope: 'session' },
     });
