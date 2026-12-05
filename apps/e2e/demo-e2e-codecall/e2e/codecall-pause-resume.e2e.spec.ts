@@ -1,6 +1,6 @@
 /**
  * Pause and resume over HTTP: a script whose third call needs a person's approval pauses before it; once a person
- * approves, codecall:resume runs the third call live without calling the first two again, and a parallel() whose third
+ * approves, codecall.resume runs the third call live without calling the first two again, and a parallel() whose third
  * call needs approval runs only that call; a run past its wait is not found, and so is a run another session tries to
  * resume.
  */
@@ -56,16 +56,16 @@ test.describe('CodeCall pause and resume E2E', () => {
       paused: { call: { position: 3, tool: 'users-offboard' } },
     });
     expect(await logged()).toHaveLength(2);
-    expect((await mcp.tools.call('codecall:status', { runId: paused.runId })).json<RunAnswer>().status).toBe('paused');
+    expect((await mcp.tools.call('codecall.status', { runId: paused.runId })).json<RunAnswer>().status).toBe('paused');
 
     await mcp.tools.call('approvals-grant', { id: paused.approval?.id });
-    const resumed = await mcp.tools.call('codecall:resume', { runId: paused.runId });
+    const resumed = await mcp.tools.call('codecall.resume', { runId: paused.runId });
 
     expect(resumed.json<RunAnswer>()).toMatchObject({ status: 'ok', result: true, runId: paused.runId });
     expect(await logged()).toHaveLength(2);
     const offboarded = await mcp.tools.call('codecall.invoke', { tool: 'users-get', input: { id: 'user-3' } });
     expect(offboarded.json<{ user: unknown }>().user).toBeNull();
-    expect(await mcp.tools.call('codecall:resume', { runId: paused.runId })).toBeError();
+    expect(await mcp.tools.call('codecall.resume', { runId: paused.runId })).toBeError();
   });
 
   test('keeps a resumed run that needs a credential as tool_error, and a later resume says to run the script again', async ({
@@ -77,12 +77,12 @@ test.describe('CodeCall pause and resume E2E', () => {
     expect(paused).toMatchObject({ status: 'needs_approval', paused: { call: { position: 3 } } });
     await mcp.tools.call('approvals-grant', { id: paused.approval?.id });
 
-    expect(await mcp.tools.call('codecall:resume', { runId: paused.runId })).toBeError('TOOL_CREDENTIALS_REQUIRED');
-    expect((await mcp.tools.call('codecall:status', { runId: paused.runId })).json<RunAnswer>()).toMatchObject({
+    expect(await mcp.tools.call('codecall.resume', { runId: paused.runId })).toBeError('TOOL_CREDENTIALS_REQUIRED');
+    expect((await mcp.tools.call('codecall.status', { runId: paused.runId })).json<RunAnswer>()).toMatchObject({
       status: 'tool_error',
       calls: 4,
     });
-    const resumedAgain = await mcp.tools.call('codecall:resume', { runId: paused.runId });
+    const resumedAgain = await mcp.tools.call('codecall.resume', { runId: paused.runId });
 
     expect(resumedAgain).toBeError('RUN_NOT_PAUSED');
     expect(resumedAgain.text()).toContain('needed the client (credentials or input)');
@@ -118,7 +118,7 @@ test.describe('CodeCall pause and resume E2E', () => {
     ]);
 
     await mcp.tools.call('approvals-grant', { id: paused.approval?.id });
-    const resumed = (await mcp.tools.call('codecall:resume', { runId: paused.runId })).json<RunAnswer>();
+    const resumed = (await mcp.tools.call('codecall.resume', { runId: paused.runId })).json<RunAnswer>();
 
     expect(resumed).toMatchObject({ status: 'ok', runId: paused.runId });
     expect((resumed.result as unknown[])[2]).toEqual({ offboarded: true });
@@ -135,7 +135,7 @@ test.describe('CodeCall pause and resume E2E', () => {
     await mcp.tools.call('approvals-grant', { id: paused.approval?.id });
 
     await new Promise((resolve) => setTimeout(resolve, 3500));
-    const late = await mcp.tools.call('codecall:resume', { runId: paused.runId });
+    const late = await mcp.tools.call('codecall.resume', { runId: paused.runId });
 
     expect(late).toBeError();
     expect(late.text()).toContain('was not found');
@@ -147,7 +147,7 @@ test.describe('CodeCall pause and resume E2E', () => {
     ).json<RunAnswer>();
     const stranger = await server.createClient();
 
-    const taken = await stranger.tools.call('codecall:resume', { runId: paused.runId });
+    const taken = await stranger.tools.call('codecall.resume', { runId: paused.runId });
 
     expect(taken).toBeError();
     expect(taken.text()).toContain('was not found');

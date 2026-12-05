@@ -11,7 +11,7 @@ import UsersOffboardTool from './apps/crm/tools/users-offboard.tool';
 
 const port = parseInt(process.env['PORT'] ?? '3108', 10);
 
-/** CodeCall with `review` on and runs that pause: a paused run waits 3 seconds for codecall:resume. */
+/** CodeCall with `review` on and runs that pause: a paused run waits 3 seconds for codecall.resume. */
 @App({
   name: 'CRM',
   plugins: [
