@@ -20,7 +20,7 @@ test.describe('CodeCall tool failures E2E', () => {
   });
 
   test('gives a script the message of a public error the tool passed to this.fail()', async ({ mcp }) => {
-    const result = await mcp.tools.call('codecall:execute', {
+    const result = await mcp.tools.call('codecall.execute', {
       script: `
         const asked = await callTool('tickets-get', { id: 'T-9' }, { throwOnError: false });
         let caught;
@@ -41,7 +41,7 @@ test.describe('CodeCall tool failures E2E', () => {
   });
 
   test('reports the same message when the script does not catch the failure', async ({ mcp }) => {
-    const result = await mcp.tools.call('codecall:execute', {
+    const result = await mcp.tools.call('codecall.execute', {
       script: `return await callTool('tickets-get', { id: 'T-9' });`,
     });
 
@@ -53,7 +53,7 @@ test.describe('CodeCall tool failures E2E', () => {
   test('answers the credentials signal of a called tool to the client, though the script catches it', async ({
     mcp,
   }) => {
-    const result = await mcp.tools.call('codecall:execute', {
+    const result = await mcp.tools.call('codecall.execute', {
       script: `
         try {
           await callTool('tickets-sync', {});

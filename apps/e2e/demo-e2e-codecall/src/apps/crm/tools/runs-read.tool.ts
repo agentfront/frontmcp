@@ -3,7 +3,7 @@ import { CodeCallRunStoreToken } from '@frontmcp/plugins';
 import { Tool, ToolContext } from '@frontmcp/sdk';
 
 const inputSchema = {
-  runId: z.string().describe('The run id a codecall:execute result returned'),
+  runId: z.string().describe('The run id a codecall.execute result returned'),
 };
 
 @Tool({

@@ -21,7 +21,7 @@ const SEED_ACTIVITY_STATS = {
 };
 
 /**
- * Response type from codecall:execute tool.
+ * Response type from codecall.execute tool.
  * Defined locally because @frontmcp/plugins only exports CodeCallExecuteInput, not the result type.
  */
 interface CodeCallExecuteResult<T> {
@@ -32,7 +32,7 @@ interface CodeCallExecuteResult<T> {
 }
 
 /**
- * Response type from codecall:search tool.
+ * Response type from codecall.search tool.
  * Defined locally because the exported CodeCallSearchResult has different fields
  * (internal API uses 'score' while tool response uses 'relevanceScore' and includes 'matchedQueries').
  */
@@ -59,21 +59,21 @@ test.describe('CodeCall Plugin E2E', () => {
     test('should expose CodeCall meta-tools', async ({ mcp }) => {
       const tools = await mcp.tools.list();
 
-      expect(tools).toContainTool('codecall:search');
-      expect(tools).toContainTool('codecall:describe');
-      expect(tools).toContainTool('codecall:execute');
+      expect(tools).toContainTool('codecall.search');
+      expect(tools).toContainTool('codecall.describe');
+      expect(tools).toContainTool('codecall.execute');
     });
 
-    test('should advertise no output schema for codecall:invoke, which returns the invoked tool result', async ({
+    test('should advertise no output schema for codecall.invoke, which returns the invoked tool result', async ({
       mcp,
     }) => {
       const tools = await mcp.tools.list();
-      const invokeTool = tools.find((tool) => tool.name === 'codecall:invoke');
+      const invokeTool = tools.find((tool) => tool.name === 'codecall.invoke');
 
       expect(invokeTool).toBeDefined();
       expect(invokeTool?.outputSchema).toBeUndefined();
 
-      const result = await mcp.tools.call('codecall:invoke', { tool: 'users-list', input: {} });
+      const result = await mcp.tools.call('codecall.invoke', { tool: 'users-list', input: {} });
 
       expect(result).toBeSuccessful();
       expect(Array.isArray(result.json<{ users: unknown }>().users)).toBe(true);
@@ -81,7 +81,7 @@ test.describe('CodeCall Plugin E2E', () => {
 
     test('should have CRM tools available for CodeCall execution', async ({ mcp }) => {
       // In codecall_only mode, tools are searchable via CodeCall even if visible in list
-      const result = await mcp.tools.call('codecall:search', {
+      const result = await mcp.tools.call('codecall.search', {
         queries: ['list users'],
       });
 
@@ -94,7 +94,7 @@ test.describe('CodeCall Plugin E2E', () => {
 
   test.describe('Tool Search', () => {
     test('should search for user tools and return matching results with scores', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:search', {
+      const result = await mcp.tools.call('codecall.search', {
         queries: ['list users'],
       });
 
@@ -116,7 +116,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should search for activity tools with multiple queries', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:search', {
+      const result = await mcp.tools.call('codecall.search', {
         queries: ['log activity', 'activity stats'],
       });
 
@@ -130,7 +130,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should respect topK parameter', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:search', {
+      const result = await mcp.tools.call('codecall.search', {
         queries: ['user management'],
         topK: 2,
       });
@@ -142,7 +142,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should find create tool when searching for creation', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:search', {
+      const result = await mcp.tools.call('codecall.search', {
         queries: ['create new user'],
       });
 
@@ -156,7 +156,7 @@ test.describe('CodeCall Plugin E2E', () => {
 
   test.describe('Tool Description', () => {
     test('should describe tools with full schema information', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:describe', {
+      const result = await mcp.tools.call('codecall.describe', {
         toolNames: ['users-list', 'users-create'],
       });
 
@@ -170,7 +170,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should include input schema properties for users-create', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:describe', {
+      const result = await mcp.tools.call('codecall.describe', {
         toolNames: ['users-create'],
       });
 
@@ -183,7 +183,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should include output schema information', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:describe', {
+      const result = await mcp.tools.call('codecall.describe', {
         toolNames: ['activities-stats'],
       });
 
@@ -197,7 +197,7 @@ test.describe('CodeCall Plugin E2E', () => {
 
   test.describe('Tool Execution', () => {
     test('should execute users-list and return seed data', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:execute', {
+      const result = await mcp.tools.call('codecall.execute', {
         script: `
           const result = await callTool('users-list', {});
           return result;
@@ -219,7 +219,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should execute activities-stats and return correct counts', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:execute', {
+      const result = await mcp.tools.call('codecall.execute', {
         script: `
           const stats = await callTool('activities-stats', {});
           return stats;
@@ -241,7 +241,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should execute multiple tools and aggregate results', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:execute', {
+      const result = await mcp.tools.call('codecall.execute', {
         script: `
           const users = await callTool('users-list', {});
           const stats = await callTool('activities-stats', {});
@@ -268,7 +268,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should get specific user by ID', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:execute', {
+      const result = await mcp.tools.call('codecall.execute', {
         script: `
           const user = await callTool('users-get', { id: 'user-1' });
           return user;
@@ -288,7 +288,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should create new user and verify creation', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:execute', {
+      const result = await mcp.tools.call('codecall.execute', {
         script: `
           const created = await callTool('users-create', {
             name: 'Test User',
@@ -319,7 +319,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should list activities for specific user', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:execute', {
+      const result = await mcp.tools.call('codecall.execute', {
         script: `
           const activities = await callTool('activities-list', { userId: 'user-1' });
           return activities;
@@ -342,7 +342,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should handle tool execution errors gracefully', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:execute', {
+      const result = await mcp.tools.call('codecall.execute', {
         script: `
           const result = await callTool('nonexistent-tool', {});
           return result;
@@ -356,7 +356,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should handle script errors gracefully', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:execute', {
+      const result = await mcp.tools.call('codecall.execute', {
         script: `
           throw new Error('Intentional test error');
         `,
@@ -436,7 +436,7 @@ test.describe('CodeCall Plugin E2E', () => {
 
   test.describe('Sandbox Boundary', () => {
     test('should expose tool schemas as inert JSON Schema documents', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:execute', {
+      const result = await mcp.tools.call('codecall.execute', {
         script: `
           const meta = getTool('users-list');
           const out = { name: meta.name, inputType: typeof meta.inputSchema };
@@ -470,7 +470,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should not reach a host constructor through a tool schema', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:execute', {
+      const result = await mcp.tools.call('codecall.execute', {
         script: `
           const k = ['con','struc','tor'].join('');
           const internalKey = ['_','z','o','d'].join('');
@@ -498,12 +498,12 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should not describe CodeCall meta-tools from inside a script', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:execute', {
+      const result = await mcp.tools.call('codecall.execute', {
         script: `
           return {
-            invoke: typeof getTool('codecall:invoke'),
-            execute: typeof getTool('codecall:execute'),
-            search: typeof getTool('codecall:search'),
+            invoke: typeof getTool('codecall.invoke'),
+            execute: typeof getTool('codecall.execute'),
+            search: typeof getTool('codecall.search'),
             hostTool: typeof getTool('users-list'),
           };
         `,
@@ -522,7 +522,7 @@ test.describe('CodeCall Plugin E2E', () => {
     });
 
     test('should keep the direct constructor escape blocked', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:execute', {
+      const result = await mcp.tools.call('codecall.execute', {
         script: `return ({}).constructor.constructor('return process')().pid;`,
       });
 
