@@ -353,7 +353,7 @@ Day-to-day skill / OpenAPI edits are pure hot-reload. `wrangler deploy` is only 
 
 ## Isolation Strategy
 
-`codecall:execute` runs agent-authored AgentScript inside the Worker isolate. Two layers:
+`codecall.execute` runs agent-authored AgentScript inside the Worker isolate. Two layers:
 
 1. **AST preflight on every call** via `@enclave-vm/ast` (pure-JS, Acorn-based, Worker-safe). Rejects `eval`, `Function`, `process`, `require`, dynamic `import`, raw `fetch`, prototype-walks, etc. before the script runs.
 2. **Frozen capability scope.** Script executes with `new Function('skills', 'ctx', code)` against a frozen object that holds only the active skills' generated namespaces + `callTool` / `getTool` / `mcpLog` / `mcpNotify`.

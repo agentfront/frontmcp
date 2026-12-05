@@ -387,14 +387,14 @@
         },
         {
           "name": "27-tool-with-examples-metadata",
-          "description": "Tool with the `examples: [...]` field on `@Tool({...})` — concrete input (and optional expected output) examples consumed by the CodeCall `codecall:describe` tool to give agents accurate usage examples.",
+          "description": "Tool with the `examples: [...]` field on `@Tool({...})` — concrete input (and optional expected output) examples consumed by the CodeCall `codecall.describe` tool to give agents accurate usage examples.",
           "level": "basic",
           "tags": ["examples-metadata", "codecall", "describe"],
           "features": [
-            "Adding `examples: [{ description, input, output? }]` to `@Tool({...})` so `codecall:describe` surfaces canned invocations",
+            "Adding `examples: [{ description, input, output? }]` to `@Tool({...})` so `codecall.describe` surfaces canned invocations",
             "Writing realistic example inputs so the generated describe output is concrete, not abstract",
             "Including `output?` for examples where showing the expected result helps an agent understand the tool",
-            "Why `examples` are advisory metadata — not emitted in `tools/list`, only consumed by `codecall:describe`"
+            "Why `examples` are advisory metadata — not emitted in `tools/list`, only consumed by `codecall.describe`"
           ]
         },
         {

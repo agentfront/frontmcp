@@ -677,7 +677,7 @@ class AuditServer {}
 
 ## CodeCall Compatibility
 
-When the `CodeCallPlugin` is active in `codecall_only` mode, all tools registered on the server are hidden from `list_tools`. The AI client only sees the three CodeCall meta-tools (`codecall:search`, `codecall:describe`, `codecall:execute`). This means skill instructions that reference tool names directly (e.g., "Use the `build_project` tool") become misleading -- the AI cannot call those tools: they do not appear in the tool listing, and a direct `tools/call` of a hidden tool is refused as for an unknown tool.
+When the `CodeCallPlugin` is active in `codecall_only` mode, all tools registered on the server are hidden from `list_tools`. The AI client only sees the three CodeCall meta-tools (`codecall.search`, `codecall.describe`, `codecall.execute`). This means skill instructions that reference tool names directly (e.g., "Use the `build_project` tool") become misleading -- the AI cannot call those tools: they do not appear in the tool listing, and a direct `tools/call` of a hidden tool is refused as for an unknown tool.
 
 ### When This Matters
 
@@ -696,16 +696,16 @@ Write skill instructions that work regardless of whether CodeCall is active. Ins
 ```markdown
 ## Step 1: Find Available Tools
 
-Search for tools related to your task using codecall:search.
+Search for tools related to your task using codecall.search.
 Query: ["build project", "run tests", "deploy"]
 
 ## Step 2: Describe Tool Interfaces
 
-Once you find matching tools, use codecall:describe to understand their input schemas.
+Once you find matching tools, use codecall.describe to understand their input schemas.
 
 ## Step 3: Execute
 
-Use codecall:execute with an AgentScript that calls the tools:
+Use codecall.execute with an AgentScript that calls the tools:
 const build = await callTool('build_project', { target: 'production' });
 const tests = await callTool('run_tests', { suite: 'e2e' });
 ```
@@ -725,16 +725,16 @@ If you want the skill to work with and without CodeCall, list the tool names in 
 
 ## Finding the Tools
 If tools are not directly visible, search for them:
-Use codecall:search with query ["build project", "run tests", "deploy to environment"].
-Then use codecall:describe on each result to confirm the input schema.
+Use codecall.search with query ["build project", "run tests", "deploy to environment"].
+Then use codecall.describe on each result to confirm the input schema.
 
 ## Step 1: Build
 Call build_project with the service name and target environment.
-If using CodeCall: codecall:execute with callTool('build_project', { ... }).
+If using CodeCall: codecall.execute with callTool('build_project', { ... }).
 
 ## Step 2: Test
 Call run_tests with the test suite name.
-If using CodeCall: codecall:execute with callTool('run_tests', { ... }).`,
+If using CodeCall: codecall.execute with callTool('run_tests', { ... }).`,
   tools: [BuildProjectTool, RunTestsTool, DeployToEnvTool],
 })
 class DeployServiceSkill extends SkillContext {}
@@ -749,7 +749,7 @@ class DeployServiceSkill extends SkillContext {}
 | Instruction source     | `instructions: { file: './skills/deploy.md' }` for long content                       | Inlining hundreds of lines in the decorator string             | File-based instructions keep decorator metadata readable and instructions maintainable       |
 | Skill visibility       | `visibility: 'both'` (default) for public skills                                      | Setting `visibility: 'mcp'` when HTTP discovery is also needed | Skills with `'mcp'` visibility are hidden from `/llm.txt` and `/skills` HTTP endpoints       |
 | Parameter types        | `parameters: [{ name: 'env', type: 'string', required: true }]`                       | `parameters: { env: 'string' }` (plain object shape)           | Parameters must be an array of `{ name, description, type, required?, default? }` objects    |
-| CodeCall compatibility | List tools AND include codecall:search/execute instructions                           | Only listing tools by name                                     | When CodeCall hides tools, AI can't find them without search instructions                    |
+| CodeCall compatibility | List tools AND include codecall.search/execute instructions                           | Only listing tools by name                                     | When CodeCall hides tools, AI can't find them without search instructions                    |
 
 ## Verification Checklist
 

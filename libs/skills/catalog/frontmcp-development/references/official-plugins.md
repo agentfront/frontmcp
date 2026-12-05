@@ -83,8 +83,8 @@ import CodeCallPlugin from '@frontmcp/plugin-codecall';
   plugins: [
     CodeCallPlugin.init({
       mode: 'codecall_only', // 'codecall_only' | 'codecall_opt_in' | 'metadata_driven'
-      topK: 8, // Search results per query when a codecall:search call names no topK
-      maxDefinitions: 8, // Max tool definitions per codecall:describe call (more is refused)
+      topK: 8, // Search results per query when a codecall.search call names no topK
+      maxDefinitions: 8, // Max tool definitions per codecall.describe call (more is refused)
       vm: {
         preset: 'secure', // 'locked_down' | 'secure' | 'balanced' | 'experimental'
         timeoutMs: 5000,
@@ -104,11 +104,11 @@ class MyServer {}
 
 `embedding.strategy: 'ml'` downloads `embedding.modelName` into `embedding.cacheDir` the first time tools are indexed. When the model can't be loaded or used (no network and nothing cached, `@huggingface/transformers` not installed, or embedding the tools fails), CodeCall logs one warning and searches with TF-IDF until the server restarts. A tool whose metadata can't be read is skipped with a warning, and a new index replaces the current one only once it is built, so the other tools stay searchable. Up to 1.9.4 that failure ended the process.
 
-`plugins: [CodeCallPlugin]` (the class, no `init()`) is the same as `CodeCallPlugin.init()`: default options, the six `codecall:*` meta-tools and `CodeCallConfig`. Up to 1.9.3 the class form installed no tools while `codecall_only` still hid the app's own, leaving `tools/list` empty.
+`plugins: [CodeCallPlugin]` (the class, no `init()`) is the same as `CodeCallPlugin.init()`: default options, the `codecall.*` meta-tools and `CodeCallConfig`. Up to 1.9.3 the class form installed no tools while `codecall_only` still hid the app's own, leaving `tools/list` empty.
 
 ### Modes
 
-- `codecall_only` -- Hides all tools from `list_tools` except CodeCall meta-tools. All other tools are discovered only via `codecall:search` and reached only through CodeCall: a client's direct `tools/call` of a hidden tool is refused. Best when the server has a large number of tools and you want the AI to search-then-execute. When `appIds` is set, only tools from those apps are hidden — tools from other apps remain visible.
+- `codecall_only` -- Hides all tools from `list_tools` except CodeCall meta-tools. All other tools are discovered only via `codecall.search` and reached only through CodeCall: a client's direct `tools/call` of a hidden tool is refused. Best when the server has a large number of tools and you want the AI to search-then-execute. When `appIds` is set, only tools from those apps are hidden — tools from other apps remain visible.
 - `codecall_opt_in` -- Shows tools in `list_tools` normally, except a tool with `visibleInListTools: false`. Tools opt-in to CodeCall execution via metadata. Useful when only some tools benefit from orchestrated execution.
 - `metadata_driven` -- Per-tool `metadata.codecall` controls visibility and CodeCall availability independently. Most granular control.
 
@@ -134,7 +134,7 @@ A tool CodeCall hides from `list_tools` (in any mode: every non-meta tool in `co
 so, in every mode, is a `visibility: 'hidden'` tool unless it sets `visibleInListTools: true`. A
 client's direct `tools/call` of it -- MCP, an MCP Apps widget, an in-page WebMCP agent, `DirectMcpServer.callTool()` --
 is answered exactly like a call of an unknown tool (`Tool "<name>" not found`), before its input is validated. Still
-allowed: CodeCall's own calls (`codecall:execute`, `codecall:invoke`), server-side composition (`this.callTool()` from
+allowed: CodeCall's own calls (`codecall.execute`, `codecall.invoke`), server-side composition (`this.callTool()` from
 a tool, agent or job), and the server's own system tools (such as `sendElicitationResult`). Give a tool that clients
 or widgets call directly `codecall: { visibleInListTools: true }`. Up to 1.8.7 the tool was only missing from the
 listing, and a client that knew its name ran it directly, past `includeTools`, `enabledInCodeCall`, the blocked
@@ -155,9 +155,9 @@ sets `vm.allowConsole: true` explicitly; no preset turns it on. Then each `conso
 per-script limits (1000 calls, 1 MB; one more call fails the script) and at most 50 lines a second per server (the rest
 of that second's are dropped, with one warning). Without it, a script that refers to the global `console` is refused
 before it runs (a field named `console` is fine): log with `mcpLog(level, message)`. Up to 1.11.2 `vm.allowConsole` had
-no effect. The `codecall:execute` description is written from the effective
+no effect. The `codecall.execute` description is written from the effective
 `vm` options (loops, `disabledBuiltins`/`disabledGlobals`, `timeoutMs`, the `maxToolCalls` tool-call cap), and
-`codecall:search`'s from `topK` and the `minRelevanceScore` default, `0.1` (up to 1.9.2 both named fixed values).
+`codecall.search`'s from `topK` and the `minRelevanceScore` default, `0.1` (up to 1.9.2 both named fixed values).
 `vm.disabledBuiltins` and `vm.disabledGlobals` refuse a script that refers to a listed global (`illegal_access`,
 `JSON is disabled by vm.disabledGlobals`); they add to what the sandbox already refuses (up to 1.9.2 they were
 ignored). Every loop that runs more than 10,000 times ends with `Maximum iteration limit exceeded (10000). This limit
@@ -191,17 +191,17 @@ unbreakable.
 
 CodeCall contributes 4 tools to your server:
 
-- `codecall:search` -- Semantic search over all registered tools using TF-IDF scoring with synonym expansion. Input: `{ queries: string[], topK?: number }` (array of atomic action phrases, max 10; `topK` defaults to the plugin's `topK`). Decompose complex requests into simple actions (e.g., "delete users and send email" becomes `queries: ["delete user", "send email"]`). Returns ranked tool names, descriptions, and relevance scores.
-- `codecall:describe` -- Returns full input/output JSON schemas for one or more tools. Input: `{ toolNames: string[] }` (tool names from search results; a call that would describe more than `maxDefinitions` tools is refused). Use after search to understand tool interfaces before execution. If `notFound` array is non-empty in the response, re-search with corrected queries. Results are cached for 60 seconds per server and per caller.
-- `codecall:execute` -- Runs an AgentScript program in the sandboxed VM. Input: `{ script: string }` (AgentScript code). Use `callTool(name, args)` to invoke tools within scripts. The script can call multiple tools, branch on results, and compose outputs.
-- `codecall:invoke` -- Direct single-tool invocation (available when `directCalls` is enabled). Bypasses the VM for simple one-shot calls.
+- `codecall.search` -- Semantic search over all registered tools using TF-IDF scoring with synonym expansion. Input: `{ queries: string[], topK?: number }` (array of atomic action phrases, max 10; `topK` defaults to the plugin's `topK`). Decompose complex requests into simple actions (e.g., "delete users and send email" becomes `queries: ["delete user", "send email"]`). Returns ranked tool names, descriptions, and relevance scores.
+- `codecall.describe` -- Returns full input/output JSON schemas for one or more tools. Input: `{ toolNames: string[] }` (tool names from search results; a call that would describe more than `maxDefinitions` tools is refused). Use after search to understand tool interfaces before execution. If `notFound` array is non-empty in the response, re-search with corrected queries. Results are cached for 60 seconds per server and per caller.
+- `codecall.execute` -- Runs an AgentScript program in the sandboxed VM. Input: `{ script: string }` (AgentScript code). Use `callTool(name, args)` to invoke tools within scripts. The script can call multiple tools, branch on results, and compose outputs.
+- `codecall.invoke` -- Direct single-tool invocation (available when `directCalls` is enabled). Bypasses the VM for simple one-shot calls.
 
-With `runs.resume` (on by default) it also lists `codecall:resume`, `codecall:status` and `codecall:cancel`, for runs
+With `runs.resume` (on by default) it also lists `codecall.resume`, `codecall.status` and `codecall.cancel`, for runs
 that pause (see [Pause and resume](#pause-and-resume)).
 
 ### Run records
 
-Each `codecall:execute` that has an owner (a session, or a signed-in caller) leaves a run record, and its result
+Each `codecall.execute` that has an owner (a session, or a signed-in caller) leaves a run record, and its result
 carries `runId`. The record holds the owner (session and caller), the script's SHA-256, the status, `startedAt` and
 `endedAt`, `reviewDecision` (the review's status, `'allow'` when it let the script run, `null` with `review` off), the
 return value's size in bytes, and a journal with
@@ -213,10 +213,10 @@ its tool ran; `review` for a call a call-phase decision of the review or a budge
 `durationMs` and `resultBytes`. A call's result is kept
 only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`. A run a call's client
 signal stopped (credentials, client input, a missing capability) is kept too, as `tool_error` with the calls that ran,
-before `codecall:execute` answers the signal; that answer carries no `runId`. A resumed run such a signal stops is kept
-the same way, never `paused`: a later `codecall:resume` of it is refused with `RUN_NOT_PAUSED`, whose message says to run
-the script again with `codecall:execute` once the client has handled the signal (credentials or input). A fresh
-`codecall:execute` does not replay the stopped run's journal: every call runs again, so a write that completed before
+before `codecall.execute` answers the signal; that answer carries no `runId`. A resumed run such a signal stops is kept
+the same way, never `paused`: a later `codecall.resume` of it is refused with `RUN_NOT_PAUSED`, whose message says to run
+the script again with `codecall.execute` once the client has handled the signal (credentials or input). A fresh
+`codecall.execute` does not replay the stopped run's journal: every call runs again, so a write that completed before
 the stop is repeated. Make such writes idempotent, or have the script check whether its work is already done before it
 writes. Once a signal
 stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
@@ -255,11 +255,11 @@ With `runs.resume` (on by default), a run that stops **before** a call ran is ke
 call-phase decision refused it (review's or a budget's `needs_approval`, or an uncaught `needs_changes` or `denied`),
 or the call flow refused it, uncaught, before its tool ran (its input, or a budget as the tool started). The result
 keeps its status and adds `paused: { call: { position, tool }, expiresAt }`. Fix the cause (a person approves, or send
-corrected arguments), then call `codecall:resume { runId, arguments? }` instead of sending the script again: it runs the
+corrected arguments), then call `codecall.resume { runId, arguments? }` instead of sending the script again: it runs the
 same script, answers each call that ran from the record (matched by position, tool and arguments), replays the
 script's `Date` and `Math.random()` values, and runs the paused call live, with `arguments` replacing that call's
-only. The answer is a `codecall:execute` result, which may pause again. `codecall:status` reads a run, and
-`codecall:cancel` ends a paused one. A run resumes once (a claim in `runs.storage`), only for its owner, within
+only. The answer is a `codecall.execute` result, which may pause again. `codecall.status` reads a run, and
+`codecall.cancel` ends a paused one. A run resumes once (a claim in `runs.storage`), only for its owner, within
 `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A resumed run that ends before any call
 (its script review failed or refused it) stays paused, and its answer has `paused` again. Lines the run logged before
 the pause are not written to the server's log again.
@@ -286,7 +286,7 @@ first call, fewer than 100 of them, within `vm.rapidEnumerationThreshold`. Up to
 
 ### Trace
 
-`codecall:execute` returns a short `trace` from the run's journal, one line per tool call:
+`codecall.execute` returns a short `trace` from the run's journal, one line per tool call:
 `2. users-get: failure (input), 3 ms` or `1. users-list: success, 4 ms, 412 bytes`. The server picks the level with
 `trace.level`: `'off'`, `'failure'` (the default: only a run whose status is not `ok`) or `'calls'` (every run). A
 trace has at most `trace.maxLines` lines (default 20): it keeps the last calls, and its first line counts the earlier
@@ -294,7 +294,7 @@ ones (`12 earlier calls not shown`). Lines show sizes, never values, unless `tra
 call's arguments and a successful call's result as JSON cut to 200 characters.
 
 With observability on (`@frontmcp/observability` tracing), each run is a `codecall run` span under the
-`codecall:execute` tool span (`codecall.run.id`, `codecall.run.status`, `codecall.run.calls`,
+`codecall.execute` tool span (`codecall.run.id`, `codecall.run.status`, `codecall.run.calls`,
 `codecall.run.result_bytes`, `codecall.script.hash`, `codecall.vm.runtime`, and with `review` on
 `codecall.review.decision`, `codecall.review.findings.count`, `codecall.review.findings.rules` and
 `codecall.review.findings`, the findings as JSON without suggestions), with a child span per tool call, `codecall call <tool>` (`codecall.call.position`, `.tool`,
@@ -339,7 +339,7 @@ The built-in rules use explicit tool annotations and input schemas, with no mode
   (`'denied'` by policy, `false` to turn it off).
 - `fanOut`: a call in a loop over a tool result with no bound below `vm.maxToolCalls`: `needs_changes`.
 
-`codecall:execute` then has four more statuses, listed in its description: `needs_changes` (`findings`),
+`codecall.execute` then has four more statuses, listed in its description: `needs_changes` (`findings`),
 `needs_approval` (`reason`, `approval`), `denied` (`reason`) and `review_failed` (`error.message`). A review that fails
 before the script runs leaves nothing run, and the same script can be sent again; one that fails at a call stops the run
 after the calls before it, whose effects are not rolled back, and the message says which. The model provider and the function reviewer get the script, its
@@ -357,7 +357,7 @@ every argument (canonical JSON, keys sorted, hidden characters escaped), once pe
 once they approve; arguments longer than 8192 characters are not asked about (`needs_approval` stays for the Approval
 plugin, else `denied`). An approved script runs again from the start, so a call that needs approval after a tool
 without `readOnlyHint` already ran in the script gets `needs_changes` (`approval-after-effects`): send that call in a
-script of its own, or run the earlier calls separately. `codecall:invoke` is reviewed the same way, as the one-call script it stands for. Tools a
+script of its own, or run the earlier calls separately. `codecall.invoke` is reviewed the same way, as the one-call script it stands for. Tools a
 client calls directly (listed outside `codecall_only`) are not reviewed yet.
 
 ### Per-Tool CodeCall Metadata
@@ -369,7 +369,7 @@ Control how individual tools interact with CodeCall:
   name: 'my_tool',
   codecall: {
     visibleInListTools: false, // Hide from list_tools; reached only through CodeCall (direct tools/call refused)
-    enabledInCodeCall: true, // Available for execution via codecall:execute
+    enabledInCodeCall: true, // Available for execution via codecall.execute
     tags: ['data', 'query'], // Extra indexing hints for semantic search
   },
 })
@@ -380,7 +380,7 @@ class MyTool extends ToolContext {
 
 ### Tool Access Policy
 
-One policy decides every CodeCall surface: `codecall:search`, `codecall:describe`, `callTool`/`getTool` and the namespace bindings in `codecall:execute`, and `codecall:invoke`. A withheld tool is not indexed, is reported in describe's `notFound`, and is refused at execution.
+One policy decides every CodeCall surface: `codecall.search`, `codecall.describe`, `callTool`/`getTool` and the namespace bindings in `codecall.execute`, and `codecall.invoke`. A withheld tool is not indexed, is reported in describe's `notFound`, and is refused at execution.
 
 ```typescript
 CodeCallPlugin.init({
@@ -395,21 +395,21 @@ CodeCallPlugin.init({
 });
 ```
 
-- Always withheld: `enabledInCodeCall: false` tools, hidden tools (`visibility: 'hidden'` / `hideFromDiscovery`), `visibility: 'internal'` tools, `codecall:*`, and any tool whose name, qualified name or requested spelling starts with `system:`, `internal:` or `__`.
+- Always withheld: `enabledInCodeCall: false` tools, hidden tools (`visibility: 'hidden'` / `hideFromDiscovery`), `visibility: 'internal'` tools, `codecall.*`, and any tool whose name, qualified name or requested spelling starts with `system:`, `internal:` or `__`.
 - `tool.appId` names the owning app for the tools its adapters and plugins provide too, so `includeTools: (tool) => tool.appId !== 'admin'` withholds every tool of app `admin`.
-- `codecall:searchSkills` and `codecall:searchKnowledge` run the SDK's `skills:filter` flow, so a skill a plugin withholds there (a flag-disabled skill, for one) is absent from both.
+- `codecall.searchSkills` and `codecall.searchKnowledge` run the SDK's `skills:filter` flow, so a skill a plugin withholds there (a flag-disabled skill, for one) is absent from both.
 - `directCalls.allowedTools` and `directCalls.filter` only narrow the base policy; listing a withheld tool does not make it callable. Unlisted tools are refused.
 - Hiding a tool from search is not the control; the refusal at execution is. Do not rely on search ranking to protect a tool. Hiding it from `list_tools` (`visibleInListTools: false`) does also refuse a client's direct `tools/call` of it, but CodeCall's own surfaces then apply this policy.
 - `includeTools` and `directCalls.filter` receive the same object, with the tool's `annotations` and declared `metadata` (`tool.metadata?.annotations` is the same object as `tool.annotations`). It is a deep read-only copy, so a filter cannot change what the next decision reads.
 - A lazy app's tools (`apps: [{ name, lazy }]`) are judged by what `frontmcp.manifest.json` records until the app's first call imports it, so they cannot declare `codecall` (`LazyAppConfigurationError: ... cannot be lazy`), and a filter should read their name, `appId`, tags or annotations rather than other metadata.
 - Namespace bindings (`mail.send({...})` for a tool named `mail.send`) are AgentScript wrappers over `callTool()` inside the sandbox: they count toward `vm.maxToolCalls` and pass the rate limit and suspicious-sequence checks exactly like `callTool('mail.send', {...})`. A binding with no argument sends `{}`.
-- The sandbox's rate checks: more than `vm.rapidEnumerationThreshold` calls (default 30; per tool with `vm.rapidEnumerationOverrides`) to one tool within about 2 seconds stop the script with `Suspicious pattern detected: … [RAPID_ENUMERATION]`, and all tool calls together are capped at 100 per second. Calls made through `parallel()` count, so a `parallel()` of 31 calls to one tool is stopped by default; batch it, or raise the threshold. The sandbox's message says "in 5s", but it keeps only the last 2 seconds of calls. The `codecall:execute` description names the effective limit.
+- The sandbox's rate checks: more than `vm.rapidEnumerationThreshold` calls (default 30; per tool with `vm.rapidEnumerationOverrides`) to one tool within about 2 seconds stop the script with `Suspicious pattern detected: … [RAPID_ENUMERATION]`, and all tool calls together are capped at 100 per second. Calls made through `parallel()` count, so a `parallel()` of 31 calls to one tool is stopped by default; batch it, or raise the threshold. The sandbox's message says "in 5s", but it keeps only the last 2 seconds of calls. The `codecall.execute` description names the effective limit.
 - A failed `callTool()` carries one of these codes (`error.code` with `{ throwOnError: false }`, the thrown error's `code`, and `tool_error.code` when the script doesn't catch it): `NOT_FOUND`, `VALIDATION` (the input fails the tool's schema), `EXECUTION`, `TIMEOUT` (the tool ran past its `timeout.executeMs`), `ACCESS_DENIED`, `RATE_LIMITED` (a rate limit, quota or concurrency limit refused the call), `RESULT_TOO_LARGE` (the result holds more values than `vm.maxSanitizeProperties`). Up to 1.9.4 schema and rate-limit refusals came back as `EXECUTION`.
 - CodeCall's exported error classes are FrontMCP errors: `SelfReferenceError` (`SELF_REFERENCE`, 403), `ToolAccessDeniedError` (`ACCESS_DENIED`, 403; the client reads `Access denied for tool "<name>"`, the reason stays in the server's log) and `ToolNotFoundError` (the SDK's `ToolNotFoundError`, `TOOL_NOT_FOUND`, the answer an unknown tool gets). Thrown from a hook or tool of your own, each answers with its code and message; in 1.x they were plain errors, masked as `TOOL_EXECUTION_ERROR` in production (#1704).
 - `vm.maxSanitizeProperties` (`secure`: 2,000) counts every array item and object key of a value, at every depth, and applies to each tool result and to the script's return value. A tool result over it fails that call with `RESULT_TOO_LARGE`, and the message names the tool and the count (`The result of "list_items" holds 5,549 values ...`); a return value over it is a `runtime_error` that says so. A page of about 400 rows of four fields reaches 2,000. Up to 1.12.2 both ended the script with `Tool handler return value exceeds maximum properties (2000).`, naming neither.
-- AgentScript has `Set`, `Map`, `Error`, `TypeError` and `RangeError` (Enclave 2.21). A script that returns a `Set` gives its values as an array, a `Map` its `[key, value]` pairs, and an `Error` `{ name, message }`; their entries count toward `vm.maxSanitizeProperties`. It has no `WeakMap`, `WeakSet`, `Symbol`, `RegExp` (or regex literals), `Promise` or `structuredClone`. The `codecall:execute` description lists those with what to use instead (`Map`, `Set`, plain objects and arrays, `parallel(items, fn)`), and a script that uses one is refused before it runs with the name it wrote and its line (`DISALLOWED_IDENTIFIER (line 2): WeakSet is not available in AgentScript; use a Set`). An undeclared name is refused as written, with the globals a script can use. Up to 1.12.2 the refusal named `__safe_Set`, and with `vm.runtime: 'interpreter'` it named no issue at all.
+- AgentScript has `Set`, `Map`, `Error`, `TypeError` and `RangeError` (Enclave 2.21). A script that returns a `Set` gives its values as an array, a `Map` its `[key, value]` pairs, and an `Error` `{ name, message }`; their entries count toward `vm.maxSanitizeProperties`. It has no `WeakMap`, `WeakSet`, `Symbol`, `RegExp` (or regex literals), `Promise` or `structuredClone`. The `codecall.execute` description lists those with what to use instead (`Map`, `Set`, plain objects and arrays, `parallel(items, fn)`), and a script that uses one is refused before it runs with the name it wrote and its line (`DISALLOWED_IDENTIFIER (line 2): WeakSet is not available in AgentScript; use a Set`). An undeclared name is refused as written, with the globals a script can use. Up to 1.12.2 the refusal named `__safe_Set`, and with `vm.runtime: 'interpreter'` it named no issue at all.
 - The code comes from the error's type, never from the words of its message, and the message is what an MCP client calling the tool would be told, without stack frames or server paths: a tool's `PublicMcpError` or `this.fail(...)` message reaches the script as written, and an internal error (a plain `Error`) reads `Tool "<name>" execution failed`. Up to 1.11.2 the code was guessed from the message's words, so `User u9 not found` became `NOT_FOUND` with `Tool "<name>" was not found`, and only `VALIDATION` kept the tool's message.
-- `codecall:execute` results never include a `stack`, in any environment. In `runtime_error`, `syntax_error` and `tool_error` messages, stack frames are dropped and absolute paths (POSIX, Windows, UNC, `file:` URLs, quoted paths) become `[path]`; other URLs are kept.
+- `codecall.execute` results never include a `stack`, in any environment. In `runtime_error`, `syntax_error` and `tool_error` messages, stack frames are dropped and absolute paths (POSIX, Windows, UNC, `file:` URLs, quoted paths) become `[path]`; other URLs are kept.
 - `illegal_access` messages name the script's own lines (`FORBIDDEN_LOOP (line 3): …`), whatever the enclave's transform printed; a line that is none of the script's is left out. `tool_error` results carry no `toolInput` (deprecated in the schema, never set).
 
 ### Power Features
@@ -1371,7 +1371,7 @@ The plugin hooks into listing and execution flows for tools, resources, resource
 | Resource          | `resources/list`                                                                                                                                                                                               | `resources/read`, `completion/complete`                                                                         |
 | Resource template | `resources/templates/list`                                                                                                                                                                                     | `resources/read` of any URI it matches, `completion/complete`                                                   |
 | Prompt            | `prompts/list`                                                                                                                                                                                                 | `prompts/get`, `completion/complete`                                                                            |
-| Skill             | `skills/search`, `skills/list`, `skill://index.json`, its `skill://<path>/SKILL.md` entry in `resources/list`, `GET /skills`, `/llm.txt`, `/llm_full.txt`, `codecall:searchSkills`, `codecall:searchKnowledge` | `skills/load`, `skill://<path>/SKILL.md` and its files, `GET /skills/{id}` (same answer as a nonexistent skill) |
+| Skill             | `skills/search`, `skills/list`, `skill://index.json`, its `skill://<path>/SKILL.md` entry in `resources/list`, `GET /skills`, `/llm.txt`, `/llm_full.txt`, `codecall.searchSkills`, `codecall.searchKnowledge` | `skills/load`, `skill://<path>/SKILL.md` and its files, `GET /skills/{id}` (same answer as a nonexistent skill) |
 
 The `toolName` completion of `ui://widget/{toolName}.html` runs the caller's `tools:list-tools` flow, so it offers only the UI tools `tools/list` shows that caller -- a flagged-off tool is left out there too ([#596](https://github.com/agentfront/frontmcp/issues/596)).
 
