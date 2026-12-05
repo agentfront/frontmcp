@@ -84,6 +84,8 @@ export {
   type UrlInputExchange,
 } from './mcp-answer';
 export type { InputRequiredLike } from './mcp-answer';
+// The _meta of an isError result, for a tool that answers an error with a result it builds itself
+export { answerDataOf } from './mcp.error';
 
 // Export authorization required error for progressive auth
 export {

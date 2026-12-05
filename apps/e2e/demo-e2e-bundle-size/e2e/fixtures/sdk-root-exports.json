@@ -21,6 +21,7 @@
   "AgentToolExecutionError": "class",
   "AgentToolNotFoundError": "class",
   "AgentVisibilityError": "class",
+  "answerDataOf": "function",
   "AnthropicAdapter": "class",
   "App": "function",
   "AppEntry": "class",

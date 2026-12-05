@@ -10,7 +10,7 @@
  * @module @frontmcp/plugin-approval
  */
 
-import { InternalMcpError, jsonRpcCodeForStatus, PublicMcpError } from '@frontmcp/sdk';
+import { InternalMcpError, MCP_ERROR_CODES, PublicMcpError } from '@frontmcp/sdk';
 
 import type { ApprovalScope } from './types';
 
@@ -76,7 +76,7 @@ export class ApprovalRequiredError extends ApprovalError {
 
   /** The JSON-RPC error, outside `tools/call`: `-32003` (forbidden), with the approval in `data`. */
   toJsonRpcError() {
-    return { code: jsonRpcCodeForStatus(this.statusCode), message: this.details.message, data: this.publicData() };
+    return { code: MCP_ERROR_CODES.FORBIDDEN, message: this.details.message, data: this.publicData() };
   }
 }
 
@@ -111,7 +111,7 @@ export class ApprovalOperationError extends ApprovalError {
 
   /** The JSON-RPC error: `-32602`, a grant, revoke or query the caller got wrong. */
   toJsonRpcError() {
-    return { code: jsonRpcCodeForStatus(this.statusCode), message: this.message, data: this.publicData() };
+    return { code: MCP_ERROR_CODES.INVALID_PARAMS, message: this.message, data: this.publicData() };
   }
 }
 
@@ -138,7 +138,7 @@ export class ApprovalScopeNotAllowedError extends ApprovalError {
 
   /** The JSON-RPC error: `-32602` (invalid params). */
   toJsonRpcError() {
-    return { code: jsonRpcCodeForStatus(this.statusCode), message: this.message, data: this.publicData() };
+    return { code: MCP_ERROR_CODES.INVALID_PARAMS, message: this.message, data: this.publicData() };
   }
 }
 
@@ -160,7 +160,7 @@ export class ApprovalExpiredError extends ApprovalError {
 
   /** The JSON-RPC error: `-32003` (forbidden). */
   toJsonRpcError() {
-    return { code: jsonRpcCodeForStatus(this.statusCode), message: this.message, data: this.publicData() };
+    return { code: MCP_ERROR_CODES.FORBIDDEN, message: this.message, data: this.publicData() };
   }
 }
 
@@ -182,6 +182,6 @@ export class ChallengeValidationError extends ApprovalError {
 
   /** The JSON-RPC error: `-32602` (invalid params). */
   toJsonRpcError() {
-    return { code: jsonRpcCodeForStatus(this.statusCode), message: this.message, data: this.publicData() };
+    return { code: MCP_ERROR_CODES.INVALID_PARAMS, message: this.message, data: this.publicData() };
   }
 }
