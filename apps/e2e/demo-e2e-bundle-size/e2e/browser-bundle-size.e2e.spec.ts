@@ -112,8 +112,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // only where the server enables it and the method can ask, telemetry without connect links
   // Then +302 and +302: the third review round (#1704): the lists each session was given, a direct call's own request
   // Then +2,980 and +2,979: server providers built once per server, perEndpoint and their startup errors (#1706)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_393_810 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_400_997 },
+  // Then +3,146 and +3,144: an app's list hooks run on its own app's slice (#1706)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_396_956 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_404_141 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -156,7 +157,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +411: the second review round (#1704): direct calls pass the tools/call gate, URL elicitation checks
 // Then +107: the third review round (#1704): the lists each session was given, a direct call's own request
 // Then +800: server providers built once per server, perEndpoint and their startup errors (#1706)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 809_258;
+// Then +22: an app's list hooks run on its own app's slice (#1706)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 809_280;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
