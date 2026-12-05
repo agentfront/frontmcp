@@ -6,7 +6,7 @@
  * as protocol-specific errors if needed.
  */
 
-import { brandClass, isBrandedInstance } from '@frontmcp/utils';
+import { brandClass, brandFrontMcpError, isBrandedInstance } from '@frontmcp/utils';
 
 /**
  * Base error class for all guard errors.
@@ -34,6 +34,7 @@ export class GuardError extends Error {
 }
 
 brandClass(GuardError, '@frontmcp/guard:GuardError');
+brandFrontMcpError(GuardError);
 
 /**
  * Thrown when execution exceeds its configured timeout.

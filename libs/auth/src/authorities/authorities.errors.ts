@@ -6,7 +6,7 @@
  * JSON-RPC error; `tools/call` answers it with an `isError: true` result.
  */
 
-import { brandClass, isBrandedInstance } from '@frontmcp/utils';
+import { brandClass, brandFrontMcpError, isBrandedInstance } from '@frontmcp/utils';
 
 import type { AuthoritiesDenial } from './authorities.types';
 
@@ -99,3 +99,4 @@ export class AuthorityDeniedError extends Error {
 }
 
 brandClass(AuthorityDeniedError, '@frontmcp/auth:AuthorityDeniedError');
+brandFrontMcpError(AuthorityDeniedError);
