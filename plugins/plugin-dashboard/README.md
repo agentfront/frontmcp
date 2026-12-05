@@ -39,7 +39,7 @@ Then open `/dashboard` on the server's port (`PORT`, else 3000), with the token 
 - **`GET /dashboard`** answers with an HTML page that loads React, React Flow and dagre from `esm.sh`, so the browser
   needs internet access.
 - **`/dashboard`** is also an MCP endpoint of its own, with three tools that describe the whole server:
-  `dashboard:graph`, `dashboard:list-tools` and `dashboard:list-resources`. They aren't listed at the server's main
+  `dashboard.graph`, `dashboard.list-tools` and `dashboard.list-resources`. They aren't listed at the server's main
   endpoint. The page reads from them.
 - **`DashboardPlugin.init()` alone serves nothing.** `DashboardApp` serves the dashboard, with the default options
   when there's no plugin.

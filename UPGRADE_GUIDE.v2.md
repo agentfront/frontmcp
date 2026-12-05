@@ -71,6 +71,7 @@ Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client
 - [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
 - [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name
 - [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of :
+- [BC2-056](BREAKING_CHANGES.v2.md#bc2-056-codecalls-and-the-dashboards-tools-are-named-with-): CodeCall's and the dashboard's tools are named with .
 - [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
 - [BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8): Form bodies and Express 4 query strings are flat fields, and JSON must be UTF-8
@@ -333,11 +334,25 @@ Widget serving modes.
 
 ### Plugins
 
-Cache and config.
+Cache, config, CodeCall and the dashboard.
 
 - [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)
 - [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)
 - [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)
+- [BC2-056](BREAKING_CHANGES.v2.md#bc2-056-codecalls-and-the-dashboards-tools-are-named-with-): CodeCall's and the dashboard's tools are named with .
+
+**CodeCall's and the dashboard's tool names (BC2-056).**
+
+- Check: every place that names a CodeCall or dashboard tool with `:`: tests and clients that call `codecall:execute`,
+  `codecall:search`, `codecall:resume` and the rest, or `dashboard:graph`; allow-lists, approval and budget rules
+  (`codecall:keep`, `codecall:recall` included); system prompts, skill instructions and docs that tell a model which
+  tool to call.
+- Change: run `frontmcp upgrade`. It rewrites each TypeScript or JavaScript string that is exactly one of these names
+  (`'codecall:execute'` becomes `'codecall.execute'`) and lists the strings and templates that hold one among other
+  text, such as a prompt, for you to change. Change Markdown, JSON and YAML by hand. Provider names (`codecall:config`)
+  and audit events (`codecall:execution:start`) keep their `:`.
+- Verify: `tools/list` shows `codecall.search`, `codecall.describe`, `codecall.execute` and the other CodeCall tools,
+  each call your tests make succeeds, and the dashboard page loads its graph (it calls `dashboard.graph`).
 
 <!-- TODO: what to check, what to change, how to verify -->
 
