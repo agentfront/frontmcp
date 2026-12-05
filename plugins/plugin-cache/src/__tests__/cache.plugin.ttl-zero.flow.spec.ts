@@ -3,7 +3,7 @@
  *
  * Any cache object counted as "cache this", and a TTL of 0 means an entry that never expires, so
  * a tool that asked not to be cached had its first result served forever. CodeCall's
- * `codecall:execute` and `codecall:invoke` set `ttl: 0` for exactly that reason: the second run
+ * `codecall.execute` and `codecall.invoke` set `ttl: 0` for exactly that reason: the second run
  * of a script returned the first run's result.
  */
 import 'reflect-metadata';

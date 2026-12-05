@@ -1,11 +1,11 @@
 // file: libs/plugins/src/codecall/tools/search-skills.schema.ts
 //
-// Schema for `codecall:searchSkills` — the new meta-tool that surfaces
+// Schema for `codecall.searchSkills` — the new meta-tool that surfaces
 // EXECUTABLE skills (skills that declare tools or referenced openapi
 // operations) so the agent can author AgentScript against their bindings
 // without a follow-up `describe` roundtrip.
 //
-// Companion to `codecall:searchKnowledge` which surfaces pure-knowledge
+// Companion to `codecall.searchKnowledge` which surfaces pure-knowledge
 // skills (no tools, no op refs) — useful as context but not callable.
 
 import { z } from '@frontmcp/lazy-zod';

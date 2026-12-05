@@ -1,6 +1,6 @@
 /**
  * A resumed run that a client signal stops (credentials, client input) is kept as `tool_error` with the calls that ran,
- * never left `resuming`, and the signal goes out unchanged. A later `codecall:resume` of it says the script must run
+ * never left `resuming`, and the signal goes out unchanged. A later `codecall.resume` of it says the script must run
  * again with `codecall.execute` once the client has handled the signal.
  */
 import 'reflect-metadata';
@@ -120,7 +120,7 @@ describe('CodeCall: a resumed run a client signal stops', () => {
     expect(paused).toMatchObject({ paused: { call: { position: 2, tool: 'orders.refund' } } });
     const runId = paused.runId as string;
 
-    const stopped = await call(client, 'codecall:resume', { runId, arguments: CORRECTION });
+    const stopped = await call(client, 'codecall.resume', { runId, arguments: CORRECTION });
 
     expect(stopped).toMatchObject({ status: 'error', error: { code: 'TOOL_CREDENTIALS_REQUIRED' } });
     return runId;
@@ -131,7 +131,7 @@ describe('CodeCall: a resumed run a client signal stops', () => {
 
     const runId = await stoppedAtDeploy();
 
-    expect(await call(client, 'codecall:status', { runId })).toMatchObject({ status: 'tool_error', calls: 3 });
+    expect(await call(client, 'codecall.status', { runId })).toMatchObject({ status: 'tool_error', calls: 3 });
     const [, kept] = keep.mock.calls[keep.mock.calls.length - 1];
     expect(kept).toMatchObject({
       status: 'tool_error',
@@ -149,7 +149,7 @@ describe('CodeCall: a resumed run a client signal stops', () => {
   it('answers a later resume with RUN_NOT_PAUSED, which says to run the script again with codecall.execute', async () => {
     const runId = await stoppedAtDeploy();
 
-    const resumedAgain = await call(client, 'codecall:resume', { runId, arguments: CORRECTION });
+    const resumedAgain = await call(client, 'codecall.resume', { runId, arguments: CORRECTION });
 
     expect(resumedAgain.error?.code).toBe('RUN_NOT_PAUSED');
     expect(resumedAgain.error?.message).toMatch(/needed the client \(credentials or input\)/);

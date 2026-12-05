@@ -4,7 +4,7 @@ import { getRunningTool } from '@frontmcp/sdk';
 
 /**
  * Marks the call context of a `tools:call-tool` run that CodeCall itself dispatched
- * (`codecall:execute`, `codecall:invoke`). A symbol, so no request a client sends can carry it.
+ * (`codecall.execute`, `codecall.invoke`). A symbol, so no request a client sends can carry it.
  */
 const CODECALL_DISPATCH = Symbol('frontmcp.codecall.dispatch');
 

@@ -1,7 +1,7 @@
 /**
  * Pause and resume inside `parallel()`, through a real server, on both runtimes: a call that needs approval, or whose
  * input is refused, stops the run once the other calls of the `parallel()` finished; they are recorded with their
- * results, and `codecall:resume` answers them from the record and runs only the paused call. No tool runs twice, with
+ * results, and `codecall.resume` answers them from the record and runs only the paused call. No tool runs twice, with
  * several calls that need approval, with an approval a person refused, and when a call does not finish in time.
  */
 import 'reflect-metadata';
@@ -244,7 +244,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
       ]);
 
       await call(client, 'approvals.grant', { id: paused.approval?.id as string });
-      const resumed = await call(client, 'codecall:resume', { runId });
+      const resumed = await call(client, 'codecall.resume', { runId });
 
       expect(resumed).toMatchObject({
         status: 'ok',
@@ -255,7 +255,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
       expect(calls.filter((entry) => entry.tool === 'orders.void')).toEqual([
         { tool: 'orders.void', id: 'o3', key: callIdempotencyKey(runId, 2) },
       ]);
-      expect(await call(client, 'codecall:status', { runId })).toMatchObject({ status: 'ok', calls: 5 });
+      expect(await call(client, 'codecall.status', { runId })).toMatchObject({ status: 'ok', calls: 5 });
     });
 
     it('pauses at the first of several calls that need approval, then at the next, and runs each call once', async () => {
@@ -269,14 +269,14 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
       const runId = first.runId as string;
 
       await call(client, 'approvals.grant', { id: first.approval?.id as string });
-      const second = await call(client, 'codecall:resume', { runId });
+      const second = await call(client, 'codecall.resume', { runId });
 
       expect(second).toMatchObject({ status: 'needs_approval', runId, paused: { call: { position: 4 } } });
       expect([ran('orders.void', 'o2'), ran('orders.void', 'o4')]).toEqual([1, 0]);
       expect(second.approval?.id).not.toBe(first.approval?.id);
 
       await call(client, 'approvals.grant', { id: second.approval?.id as string });
-      const done = await call(client, 'codecall:resume', { runId });
+      const done = await call(client, 'codecall.resume', { runId });
 
       expect(done).toMatchObject({
         status: 'ok',
@@ -292,7 +292,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
       expect(paused.paused).toMatchObject({ call: { position: 3 } });
 
       await call(client, 'approvals.deny', { id: paused.approval?.id as string });
-      const refused = await call(client, 'codecall:resume', { runId: paused.runId });
+      const refused = await call(client, 'codecall.resume', { runId: paused.runId });
 
       expect(refused).toMatchObject({
         status: 'denied',
@@ -345,7 +345,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
       });
       expect(['o1', 'o2', 'o3', 'o4', 'o5'].map((id) => ran('orders.refund', id))).toEqual([1, 1, 0, 1, 1]);
 
-      const resumed = await call(client, 'codecall:resume', {
+      const resumed = await call(client, 'codecall.resume', {
         runId: paused.runId,
         arguments: { id: 'o3', cents: 300 },
       });
@@ -375,7 +375,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
       const paused = await call(client, 'codecall.execute', { script });
 
       expect(paused).toMatchObject({ status: 'needs_changes', paused: { call: { position: 4, tool: 'orders.note' } } });
-      const resumed = await call(client, 'codecall:resume', { runId: paused.runId, arguments: { id: 'o4' } });
+      const resumed = await call(client, 'codecall.resume', { runId: paused.runId, arguments: { id: 'o4' } });
 
       expect(resumed).toMatchObject({
         status: 'ok',
@@ -431,7 +431,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
 
       const now = Date.now();
       jest.spyOn(Date, 'now').mockReturnValue(now + 61_000);
-      const late = await call(client, 'codecall:resume', { runId: paused.runId });
+      const late = await call(client, 'codecall.resume', { runId: paused.runId });
 
       expect(late).toMatchObject({ error: { message: expect.stringContaining('was not found') } });
       expect(ran('orders.void')).toBe(0);

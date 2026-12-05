@@ -13,7 +13,7 @@ import { NO_APPROVAL_CHANNEL, type ApprovalCall, type ReviewRules, type RulesVer
 /** A `pre` hook of Enclave's review: CodeCall's own, or a reviewer the server configured. */
 export type CodeCallPreReviewer = (input: PreReviewInput) => Promise<ReviewDecision>;
 
-/** The statuses a review gives `codecall:execute`. */
+/** The statuses a review gives `codecall.execute`. */
 export type CodeCallReviewStatus = 'needs_changes' | 'needs_approval' | 'denied' | 'review_failed';
 
 /** How the review ended a run. */
@@ -42,7 +42,7 @@ export interface RunReviewOptions {
   canPause?: () => boolean;
   /** Whether the run replays a record: its script's approvals are then left to each live call, as it is made. */
   replaysRecord?: boolean;
-  /** `codecall:invoke`: its one call runs right after the review of its script, which spends the call's approval. */
+  /** `codecall.invoke`: its one call runs right after the review of its script, which spends the call's approval. */
   spendsAtScriptReview?: boolean;
 }
 

@@ -10,7 +10,7 @@ type ScriptAnalyzer = (code: string) => ScriptAnalysis;
 
 const loadAnalyzer = async (): Promise<ScriptAnalyzer> => (await loadWorkerEntry())['analyzeScript'] as ScriptAnalyzer;
 
-/** The one-call script a `codecall:invoke` stands for: what the server's reviewers read, and what approvals cover. */
+/** The one-call script a `codecall.invoke` stands for: what the server's reviewers read, and what approvals cover. */
 export function invocationScriptOf(toolName: string, input: unknown): string {
   return `return await callTool(${JSON.stringify(toolName)}, ${canonicalJson(input ?? {})});`;
 }
@@ -24,7 +24,7 @@ function failureReasonOf(error: unknown): string {
 }
 
 /**
- * The review of a `codecall:invoke`, as of the one-call script it stands for: undefined when it may run, otherwise
+ * The review of a `codecall.invoke`, as of the one-call script it stands for: undefined when it may run, otherwise
  * the result that refuses it. A reviewer that fails, or takes longer than `review.timeoutMs`, refuses it with
  * `review_failed`, as it would a script.
  */

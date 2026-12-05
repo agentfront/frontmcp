@@ -1,8 +1,8 @@
 /**
  * Pause and resume through a real server, on both runtimes: a run whose call fails input validation, or is refused by
- * a call-phase review decision, is kept `paused` before that call; `codecall:resume` runs it again from its journal,
+ * a call-phase review decision, is kept `paused` before that call; `codecall.resume` runs it again from its journal,
  * once, with the calls before it answered from their recorded results, the paused call live with corrected arguments,
- * and the same clock values; `codecall:status` and `codecall:cancel` read and end it; and another instance sharing the
+ * and the same clock values; `codecall.status` and `codecall.cancel` read and end it; and another instance sharing the
  * storage resumes it too.
  */
 import 'reflect-metadata';
@@ -259,7 +259,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     expect(await call(client, 'codecall.execute', { script: keptAgain })).toMatchObject({ status: 'ok' });
     keptValueCalls.mockClear();
 
-    const resumed = await call(client, 'codecall:resume', {
+    const resumed = await call(client, 'codecall.resume', {
       runId: paused.runId,
       arguments: { id: 'o1', cents: 5 },
     });
@@ -286,7 +286,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     });
     expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 0]);
     const runId = paused.runId as string;
-    expect(await call(client, 'codecall:status', { runId })).toMatchObject({ status: 'paused', calls: 2 });
+    expect(await call(client, 'codecall.status', { runId })).toMatchObject({ status: 'paused', calls: 2 });
     const record = (await call<{ record: CodeCallRunRecord }>(client, 'runs.read', { runId })).record;
     expect(record).toMatchObject({
       status: 'paused',
@@ -295,7 +295,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
       pause: { call: { position: 3, arrivedAtMs: expect.any(Number) } },
     });
 
-    const resumed = await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1250 } });
+    const resumed = await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 1250 } });
 
     expect(resumed).toMatchObject({
       status: 'ok',
@@ -304,9 +304,9 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     });
     expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
     expect(calls.at(-1)?.key).toBe(callIdempotencyKey(runId, 2));
-    expect(await call(client, 'codecall:status', { runId })).toMatchObject({ status: 'ok', calls: 3 });
+    expect(await call(client, 'codecall.status', { runId })).toMatchObject({ status: 'ok', calls: 3 });
 
-    const again = await call(client, 'codecall:resume', { runId });
+    const again = await call(client, 'codecall.resume', { runId });
     expect(again).toMatchObject({
       status: 'error',
       error: { message: expect.stringContaining('is not paused: it is ok') },
@@ -318,15 +318,15 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     const client = await open(serverConfig(options()), `again-${runtime}`);
     const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
 
-    const second = await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 0 } });
+    const second = await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 0 } });
 
     expect(second).toMatchObject({ status: 'tool_error', runId, paused: { call: { position: 3 } } });
     const pauseOf = async () =>
       (await call<{ record: CodeCallRunRecord }>(client, 'runs.read', { runId })).record.pause;
     expect(await pauseOf()).toMatchObject({ arguments: { id: 'o1', cents: 0 } });
-    expect(await call(client, 'codecall:resume', { runId })).toMatchObject({ status: 'tool_error', paused: {} });
+    expect(await call(client, 'codecall.resume', { runId })).toMatchObject({ status: 'tool_error', paused: {} });
     expect(await pauseOf()).toMatchObject({ arguments: { id: 'o1', cents: 0 } });
-    expect(await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 5 } })).toMatchObject({
+    expect(await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 5 } })).toMatchObject({
       status: 'ok',
     });
     expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
@@ -342,7 +342,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     const record = (await call<{ record: CodeCallRunRecord }>(client, 'runs.read', { runId })).record;
     expect(record).toMatchObject({ status: 'paused', outputs: 1 });
 
-    const resumed = await call<Answer & { logs?: string[] }>(client, 'codecall:resume', {
+    const resumed = await call<Answer & { logs?: string[] }>(client, 'codecall.resume', {
       runId,
       arguments: { id: 'o1', cents: 3 },
     });
@@ -355,7 +355,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
 
     const answers = await Promise.all(
-      [1, 2].map(() => call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } })),
+      [1, 2].map(() => call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 1 } })),
     );
 
     expect(answers.map((answer) => answer.status).sort()).toEqual(['error', 'ok']);
@@ -387,17 +387,17 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     const expiring = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
     const cancelled = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
 
-    expect(await call(stranger, 'codecall:resume', { runId: expiring.runId })).toMatchObject({
+    expect(await call(stranger, 'codecall.resume', { runId: expiring.runId })).toMatchObject({
       error: { message: expect.stringContaining('was not found') },
     });
-    expect(await call(client, 'codecall:cancel', { runId: cancelled.runId })).toMatchObject({ status: 'cancelled' });
-    expect(await call(client, 'codecall:resume', { runId: cancelled.runId })).toMatchObject({
+    expect(await call(client, 'codecall.cancel', { runId: cancelled.runId })).toMatchObject({ status: 'cancelled' });
+    expect(await call(client, 'codecall.resume', { runId: cancelled.runId })).toMatchObject({
       error: { message: expect.stringContaining('is not paused: it is cancelled') },
     });
 
     const now = Date.now();
     jest.spyOn(Date, 'now').mockReturnValue(now + 61_000);
-    expect(await call(client, 'codecall:resume', { runId: expiring.runId })).toMatchObject({
+    expect(await call(client, 'codecall.resume', { runId: expiring.runId })).toMatchObject({
       error: { message: expect.stringContaining('was not found') },
     });
     expect(called('orders.refund')).toBe(0);
@@ -413,10 +413,10 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
 
     expect(paused).toMatchObject({ status: 'needs_changes', paused: { call: { position: 2, tool: 'orders.refund' } } });
     expect(
-      await call(client, 'codecall:resume', { runId: paused.runId, arguments: { id: 'o1', cents: 'x' } }),
+      await call(client, 'codecall.resume', { runId: paused.runId, arguments: { id: 'o1', cents: 'x' } }),
     ).toMatchObject({ status: 'needs_changes', paused: { call: { position: 2 } } });
     expect(
-      await call(client, 'codecall:resume', { runId: paused.runId, arguments: { id: 'o1', cents: 1250 } }),
+      await call(client, 'codecall.resume', { runId: paused.runId, arguments: { id: 'o1', cents: 1250 } }),
     ).toMatchObject({ status: 'ok', result: { refunded: 1250 } });
     expect([called('orders.get'), called('orders.refund')]).toEqual([1, 1]);
   });
@@ -432,7 +432,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
 
     const paused = await call(client, 'codecall.execute', { script });
     expect(paused).toMatchObject({ paused: { call: { tool: 'orders.refund' } } });
-    const resumed = await call(client, 'codecall:resume', { runId: paused.runId, arguments: { id: 'o1', cents: 2 } });
+    const resumed = await call(client, 'codecall.resume', { runId: paused.runId, arguments: { id: 'o1', cents: 2 } });
 
     expect(resumed).toMatchObject({ status: 'ok', result: 2 });
     expect([called('orders.refund'), called('orders.strict')]).toEqual([1, 1]);
@@ -457,7 +457,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     });
     expect(paused).toMatchObject({ status: 'tool_error', paused: { call: { position: 1, tool: 'mail.send' } } });
 
-    const refused = await call(client, 'codecall:resume', { runId: paused.runId, arguments: { to: 'x@evil.com' } });
+    const refused = await call(client, 'codecall.resume', { runId: paused.runId, arguments: { to: 'x@evil.com' } });
 
     expect(refused).toMatchObject({
       status: 'denied',
@@ -465,9 +465,9 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
       runId: paused.runId,
     });
     expect(called('mail.send')).toBe(0);
-    expect(await call(client, 'codecall:status', { runId: paused.runId })).toMatchObject({ status: 'paused' });
+    expect(await call(client, 'codecall.status', { runId: paused.runId })).toMatchObject({ status: 'paused' });
     expect(
-      await call(client, 'codecall:resume', { runId: paused.runId, arguments: { to: 'ops@example.com' } }),
+      await call(client, 'codecall.resume', { runId: paused.runId, arguments: { to: 'ops@example.com' } }),
     ).toMatchObject({
       status: 'ok',
       result: { sent: 'ops@example.com' },
@@ -481,15 +481,15 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     jest.restoreAllMocks();
     const replaysCallTimes = jest.spyOn(EnclaveService.prototype, 'replaysCallTimes').mockResolvedValue(false);
 
-    const refused = await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } });
+    const refused = await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 1 } });
 
     expect(refused).toMatchObject({
       error: { message: expect.stringContaining('needs @enclave-vm/core 2.21.1 or later') },
     });
-    expect(await call(client, 'codecall:status', { runId })).toMatchObject({ status: 'paused' });
+    expect(await call(client, 'codecall.status', { runId })).toMatchObject({ status: 'paused' });
     expect(called('orders.refund')).toBe(0);
     replaysCallTimes.mockResolvedValue(true);
-    expect(await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
+    expect(await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
       status: 'ok',
     });
   });
@@ -507,12 +507,12 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     jest.spyOn(Date, 'now').mockImplementation(() => later);
 
     reviewerDown = true;
-    const failed = await call(client, 'codecall:resume', { runId });
+    const failed = await call(client, 'codecall.resume', { runId });
     reviewerDown = false;
 
     expect(failed).toMatchObject({ status: 'review_failed', runId, paused: { call: { tool: 'orders.refund' } } });
-    expect(await call(client, 'codecall:status', { runId })).toMatchObject({ status: 'paused' });
-    expect(await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
+    expect(await call(client, 'codecall.status', { runId })).toMatchObject({ status: 'paused' });
+    expect(await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
       status: 'ok',
     });
     expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
@@ -534,7 +534,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     const script = "mcpLog('info', 'refund asked');\nreturn await callTool('orders.refund', { id: 'o1', cents: -1 });";
     const { runId } = await call(client, 'codecall.execute', { script });
 
-    expect(await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
+    expect(await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
       status: 'ok',
     });
     expect(logged.filter((line) => line === 'refund asked')).toHaveLength(1);
@@ -548,7 +548,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
       release = resolve;
     });
 
-    const first = call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } });
+    const first = call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 1 } });
     let firstEnded = false;
     void first.then(() => {
       firstEnded = true;
@@ -559,8 +559,8 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
       expect(called('orders.refund')).toBe(1);
-      const status = await call(client, 'codecall:status', { runId });
-      const second = await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } });
+      const status = await call(client, 'codecall.status', { runId });
+      const second = await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 1 } });
 
       expect(status).toMatchObject({ status: 'resuming' });
       expect(second).toMatchObject({ error: { message: expect.stringContaining('is not paused: it is resuming') } });
@@ -583,7 +583,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     const paused = await call(client, 'codecall.execute', { script });
     expect(paused).toMatchObject({ paused: { call: { position: 1, tool: 'orders.lookup' } } });
 
-    const resumed = await call(client, 'codecall:resume', { runId: paused.runId, arguments: { number: 7 } });
+    const resumed = await call(client, 'codecall.resume', { runId: paused.runId, arguments: { number: 7 } });
 
     expect(resumed).toMatchObject({ status: 'ok', result: { voided: 'o2' } });
     expect(onElicitation).toHaveBeenCalledTimes(1);
@@ -599,10 +599,10 @@ describe('resuming on another instance that shares the storage', () => {
     const second = await open(serverConfig(options), 'shared-session');
 
     const paused = await call(first, 'codecall.execute', { script: PAUSING_SCRIPT });
-    const resumed = await call(second, 'codecall:resume', { runId: paused.runId, arguments: { id: 'o1', cents: 7 } });
+    const resumed = await call(second, 'codecall.resume', { runId: paused.runId, arguments: { id: 'o1', cents: 7 } });
 
     expect(resumed).toMatchObject({ status: 'ok', runId: paused.runId, result: { refund: { refunded: 7 } } });
     expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
-    expect(await call(first, 'codecall:resume', { runId: paused.runId })).toMatchObject({ status: 'error' });
+    expect(await call(first, 'codecall.resume', { runId: paused.runId })).toMatchObject({ status: 'error' });
   });
 });

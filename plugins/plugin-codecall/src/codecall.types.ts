@@ -460,7 +460,7 @@ const storageOptionSchema = z
 
 export const codeCallRunsOptionsSchema = z
   .object({
-    /** Keep a record of each `codecall:execute` run that has an owner, a session or a signed-in caller (true by default). */
+    /** Keep a record of each `codecall.execute` run that has an owner, a session or a signed-in caller (true by default). */
     enabled: z.boolean().default(true),
     /** How long a run record can be read, in seconds (600 by default). */
     ttlSeconds: z.number().int().min(1).default(600),
@@ -472,7 +472,7 @@ export const codeCallRunsOptionsSchema = z
       .default(256 * 1024),
     /** Make runs replayable, so a run can be resumed: results and clock values stay in memory during the run (true by default). */
     resume: z.boolean().default(true),
-    /** How long a run paused before a call waits for `codecall:resume`, and how long it lives in total from its start. */
+    /** How long a run paused before a call waits for `codecall.resume`, and how long it lives in total from its start. */
     pause: z
       .object({
         /** Seconds a paused run waits to be resumed (1800). */
@@ -538,7 +538,7 @@ const sharedStorageSchema = z
   .default({ type: 'auto' });
 
 export const codeCallBudgetsOptionsSchema = z.object({
-  /** The budgets each caller has, across all of its scripts and `codecall:invoke` calls. */
+  /** The budgets each caller has, across all of its scripts and `codecall.invoke` calls. */
   limits: z
     .array(codeCallBudgetSchema)
     .min(1)
@@ -551,7 +551,7 @@ export const codeCallBudgetsOptionsSchema = z.object({
   namespace: z.string().min(1).default('codecall-budgets'),
 });
 
-/** Which runs' tool calls `codecall:execute` lists in its result. */
+/** Which runs' tool calls `codecall.execute` lists in its result. */
 export const codeCallTraceLevelSchema = z.enum(['off', 'failure', 'calls']);
 
 export const codeCallTraceOptionsSchema = z
@@ -657,13 +657,13 @@ const codeCallPluginOptionsObjectSchema = z.object({
   appIds: z.array(z.string()).optional(),
 
   /**
-   * Search results per query when a `codecall:search` call names no `topK`
+   * Search results per query when a `codecall.search` call names no `topK`
    * @default 8
    */
   topK: z.number().positive().default(8),
 
   /**
-   * Most tool definitions one `codecall:describe` call returns; a call that would describe more is refused
+   * Most tool definitions one `codecall.describe` call returns; a call that would describe more is refused
    * @default 8
    */
   maxDefinitions: z.number().int().positive().default(8),
@@ -695,10 +695,10 @@ const codeCallPluginOptionsObjectSchema = z.object({
    */
   sidecar: codeCallSidecarOptionsSchema,
 
-  /** A record of each `codecall:execute` run, with a journal of its tool calls, readable by its owner. */
+  /** A record of each `codecall.execute` run, with a journal of its tool calls, readable by its owner. */
   runs: codeCallRunsOptionsSchema,
 
-  /** The trace of tool calls `codecall:execute` returns to the agent. */
+  /** The trace of tool calls `codecall.execute` returns to the agent. */
   trace: codeCallTraceOptionsSchema,
 
   /** Values a script keeps with `keep(name, value)` for a later script of the same owner to `recall(name)`. */

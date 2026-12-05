@@ -3,10 +3,10 @@ import { z } from '@frontmcp/lazy-zod';
 
 import { codeCallPluginOptionsSchema } from '../codecall.types';
 
-/** The `minRelevanceScore` a `codecall:search` call that names none is given. */
+/** The `minRelevanceScore` a `codecall.search` call that names none is given. */
 export const DEFAULT_MIN_RELEVANCE_SCORE = 0.1;
 
-/** The `codecall:search` description for a server whose `topK` is `topK`. */
+/** The `codecall.search` description for a server whose `topK` is `topK`. */
 export function buildSearchToolDescription(topK: number): string {
   return `Find tools by splitting user request into atomic actions.
 

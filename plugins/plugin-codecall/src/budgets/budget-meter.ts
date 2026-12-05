@@ -28,7 +28,7 @@ const SUGGESTION_BY_DECISION: Record<CodeCallBudget['onExceeded'], string> = {
 };
 
 /** What a suggestion adds where the run can pause at the call: resuming it stands in for a new script. */
-const IF_PAUSED = '; if the result has "paused", codecall:resume the run then instead of sending a script';
+const IF_PAUSED = '; if the result has "paused", codecall.resume the run then instead of sending a script';
 
 /** A script can name any string as a tool; a finding shows at most this much of it. */
 const MAX_TOOL_NAME_CHARS = 128;
@@ -119,7 +119,7 @@ export interface BudgetApprovals {
   canApprove: boolean;
   /** The tools with effects that already ran in this run, which approving a later call would run again. */
   effectsSoFar?: (starting?: JournaledCall) => readonly string[];
-  /** Whether the run can pause at the call at `callIndex`, so `codecall:resume` runs it without the calls before it. */
+  /** Whether the run can pause at the call at `callIndex`, so `codecall.resume` runs it without the calls before it. */
   canPause?: (callIndex?: number) => boolean;
   /** Whether the name is a tool this caller may call; a name that is not gets its own refusal, never a budget's. */
   reachesTool?: (toolName: string) => boolean;

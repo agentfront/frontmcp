@@ -224,7 +224,7 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       const client = await open(setup);
 
       expect(await executeDescriptionOf(client)).toContain('| needs_changes | needs_approval | denied | review_failed');
-      expect(await executeDescriptionOf(client)).toContain('then codecall:resume { runId, arguments? }');
+      expect(await executeDescriptionOf(client)).toContain('then codecall.resume { runId, arguments? }');
     });
 
     it('asks for changes to a literal argument of the wrong type, with its place, and runs nothing', async () => {
@@ -366,7 +366,7 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
 
       await grant(client, asked.approval?.id as string);
       const resume = async (runId: string) =>
-        structuredOf<ExecuteOutcome>((await client.callTool('codecall:resume', { runId })) as CallToolResult);
+        structuredOf<ExecuteOutcome>((await client.callTool('codecall.resume', { runId })) as CallToolResult);
       const second = await resume(asked.runId as string);
       expect(second).toMatchObject({ status: 'needs_approval', paused: { call: { position: 2 } } });
       expect(executed).toEqual(['users.close:u1']);
@@ -406,7 +406,7 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
 
       await grant(client, asked.approval?.id as string);
       const resumed = structuredOf<ExecuteOutcome>(
-        (await client.callTool('codecall:resume', { runId: asked.runId })) as CallToolResult,
+        (await client.callTool('codecall.resume', { runId: asked.runId })) as CallToolResult,
       );
       expect(resumed).toMatchObject({ status: 'ok', result: 'closed', runId: asked.runId });
       expect(executed).toEqual(['mail.send:ops@example.com', 'users.list', 'users.close:u1']);
@@ -497,7 +497,7 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
         expect(executed).toEqual(['users.list', 'users.close:u1', 'users.close:u2']);
 
         const resumed = structuredOf<ExecuteOutcome>(
-          (await client.callTool('codecall:resume', { runId: limited.runId })) as CallToolResult,
+          (await client.callTool('codecall.resume', { runId: limited.runId })) as CallToolResult,
         );
         expect(resumed).toMatchObject({ status: 'needs_approval', paused: { call: { position: 4 } } });
         expect(executed).toEqual(['users.list', 'users.close:u1', 'users.close:u2']);
@@ -515,7 +515,7 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       expect(limited).toMatchObject({ status: 'needs_approval', paused: { call: { position: 3 } } });
       const resume = async () =>
         structuredOf<ExecuteOutcome>(
-          (await client.callTool('codecall:resume', { runId: limited.runId as string })) as CallToolResult,
+          (await client.callTool('codecall.resume', { runId: limited.runId as string })) as CallToolResult,
         );
 
       const third = await resume();
@@ -535,7 +535,7 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       expect(asked).toMatchObject({ status: 'needs_approval', paused: { call: { position: 2 } } });
 
       const corrected = structuredOf<ExecuteOutcome>(
-        (await client.callTool('codecall:resume', {
+        (await client.callTool('codecall.resume', {
           runId: asked.runId as string,
           arguments: { id: 'u3' },
         })) as CallToolResult,
@@ -544,7 +544,7 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       await grant(client, corrected.approval?.id as string);
 
       const resumed = structuredOf<ExecuteOutcome>(
-        (await client.callTool('codecall:resume', { runId: asked.runId as string })) as CallToolResult,
+        (await client.callTool('codecall.resume', { runId: asked.runId as string })) as CallToolResult,
       );
       expect(resumed).toMatchObject({ status: 'ok', result: 'closed' });
       expect(executed).toEqual(['users.list', 'users.close:u3']);
@@ -672,7 +672,7 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       expect(person.questions).toEqual([]);
 
       await grant(client, asked.approval?.id as string);
-      const resumed = await client.callTool('codecall:resume', { runId: asked.runId as string });
+      const resumed = await client.callTool('codecall.resume', { runId: asked.runId as string });
       expect(structuredOf<ExecuteOutcome>(resumed as CallToolResult)).toMatchObject({ status: 'ok', result: 'closed' });
       expect(executed).toEqual(['users.close:u3']);
     });

@@ -80,7 +80,7 @@ import {
   type ExecuteToolInput,
 } from './execute.schema';
 
-/** A paused run that `codecall:resume` runs again: its first start, and what it replays. */
+/** A paused run that `codecall.resume` runs again: its first start, and what it replays. */
 export interface ResumedRun {
   startedAt: string;
   source: RunReplaySource;
@@ -157,7 +157,7 @@ function toolCallErrorOf(thrown: unknown, toolName: string): ToolCallError {
     : createToolCallError(code, toolName);
 }
 
-/** The run of a script, shared by `codecall.execute` and `codecall:resume`: its review, journal, record and answer. */
+/** The run of a script, shared by `codecall.execute` and `codecall.resume`: its review, journal, record and answer. */
 export abstract class CodeCallScriptTool extends ToolContext {
   /** The id of this call's run: its record's, and what each call's idempotency key is derived from. */
   protected scriptRunId: string = randomUUID();

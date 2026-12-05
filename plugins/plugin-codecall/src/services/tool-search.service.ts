@@ -571,7 +571,7 @@ export class ToolSearchService implements ToolSearch {
 
   /**
    * Whether a tool belongs in the search index: exactly when CodeCall may execute it.
-   * The decision is `codecall:execute`'s own, so search cannot show a tool execution refuses
+   * The decision is `codecall.execute`'s own, so search cannot show a tool execution refuses
    * or hide one it runs (GHSA-6w3j-82v5-6qrr).
    */
   private shouldIndexTool(tool: ToolEntry<any, any>): boolean {

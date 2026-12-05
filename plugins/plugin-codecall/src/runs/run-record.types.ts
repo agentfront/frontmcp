@@ -6,7 +6,7 @@ import type { Reference } from '@frontmcp/sdk';
 import type { CodeCallExecuteResult } from '../tools/execute.schema';
 import type { CodeCallRunStore } from './run-record.store';
 
-/** How a run ended: the `status` of its `codecall:execute` result. */
+/** How a run ended: the `status` of its `codecall.execute` result. */
 export type CodeCallRunStatus = CodeCallExecuteResult['status'];
 
 /**
@@ -94,7 +94,7 @@ export interface CodeCallRunPause {
   needsReplayedCalls?: boolean;
 }
 
-/** What one `codecall:execute` did, kept for its owner until `runs.ttlSeconds` runs out. */
+/** What one `codecall.execute` did, kept for its owner until `runs.ttlSeconds` runs out. */
 export interface CodeCallRunRecord {
   runId: string;
   /** Who may read it: the session and the authenticated caller it ran for, as result handles bind theirs. */

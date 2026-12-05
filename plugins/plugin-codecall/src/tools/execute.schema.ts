@@ -32,7 +32,7 @@ const BUDGET_STATUSES = ' | needs_changes | needs_approval | denied';
 const REVIEW_LINE =
   '\nREVIEW: the server checks each script and call first. ' +
   'needs_changes: fix what the findings say and send again. ' +
-  'needs_approval: a person approves, then codecall:resume the run if the result has "paused", else send the same script again. ' +
+  'needs_approval: a person approves, then codecall.resume the run if the result has "paused", else send the same script again. ' +
   'denied: do not retry. review_failed: its message says whether anything ran.';
 
 /** How a script keeps values for the caller's later scripts, for `keep.ttlSeconds`. */
@@ -52,13 +52,13 @@ const BUDGET_LINE =
   'failed; once it answers, send only the calls that did not run, in a new script. A call stopped as it starts fails ' +
   'with RATE_LIMITED and the same advice.';
 
-const BUDGET_PAUSED_LINE = ' With "paused", codecall:resume the run instead, once approved, reset or answered.';
+const BUDGET_PAUSED_LINE = ' With "paused", codecall.resume the run instead, once approved, reset or answered.';
 
 const PAUSED_LINE =
   '\nPAUSED: a result with "paused" stopped before that call, which did not run. Calls before or beside it in a ' +
   'parallel() that completed ran once, and resume answers them from the record; other refused calls are asked again. ' +
-  'Fix the cause (approval, or corrected arguments), then codecall:resume { runId, arguments? } instead of sending ' +
-  'the script again; codecall:cancel drops the run.';
+  'Fix the cause (approval, or corrected arguments), then codecall.resume { runId, arguments? } instead of sending ' +
+  'the script again; codecall.cancel drops the run.';
 
 /**
  * The `codecall.execute` description for the server's resolved `vm` options, whether its `review` is on, how long
@@ -176,7 +176,7 @@ const timeoutErrorPayloadSchema = z.object({
   message: z.string(),
 });
 
-/** A run paused before a call that did not run: `codecall:resume` with its `runId` runs it again from that call. */
+/** A run paused before a call that did not run: `codecall.resume` with its `runId` runs it again from that call. */
 export const pausedRunSchema = z.object({
   /** The call the run stopped before: its position in the run, from 1, and its tool. */
   call: z.object({ position: z.number(), tool: z.string() }),
@@ -188,7 +188,7 @@ export const pausedRunSchema = z.object({
 const runFields = {
   /** The id of the run's record, set when one was kept. */
   runId: z.string().optional(),
-  /** Set when the run paused before a call that did not run; resume it with `codecall:resume`. */
+  /** Set when the run paused before a call that did not run; resume it with `codecall.resume`. */
   paused: pausedRunSchema.optional(),
   /** A line per tool call (position, tool, outcome, duration, size), when the server's `trace.level` shows them. */
   trace: z.array(z.string()).optional(),

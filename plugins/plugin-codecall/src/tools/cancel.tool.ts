@@ -12,7 +12,7 @@ import {
 
 /** Cancels one of the caller's paused runs: it claims the pause, so no resume can, and keeps the run `cancelled`. */
 @Tool({
-  name: 'codecall:cancel',
+  name: 'codecall.cancel',
   cache: { ttl: 0, slideWindow: false },
   codecall: { enabledInCodeCall: false, visibleInListTools: true },
   description: cancelToolDescription,

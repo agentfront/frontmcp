@@ -478,8 +478,7 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
     // falsy value would throw inside the list_tools filter (taking down
     // the whole listing instead of returning false for this single tool).
     const name = tool.name || tool.fullName;
-    // `codecall:` until the run tools (resume, status, cancel) are renamed too.
-    return typeof name === 'string' && (name.startsWith('codecall.') || name.startsWith('codecall:'));
+    return typeof name === 'string' && name.startsWith('codecall.');
   }
 
   /**
