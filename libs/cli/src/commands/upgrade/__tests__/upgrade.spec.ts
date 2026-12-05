@@ -26,6 +26,27 @@ const FIXTURE: Record<string, string> = {
   'src/unrelated.ts': 'export const answer = 42;\n',
 };
 
+/** Code the 2.0 automatic fixes rewrite: BC2-043 (`servingMode: 'hybrid'`) and BC2-044 (an un-namespaced `App.esm()`). */
+const TWO_FIXTURE: Record<string, string> = {
+  'src/widget.ts': "export const ui = { template: '<p></p>', servingMode: 'hybrid' };\n",
+  'src/apps.ts': "import { App } from '@frontmcp/sdk';\nexport const statusTools = App.esm('@acme/status-tools@^1');\n",
+};
+
+function writeFiles(root: string, files: Record<string, string>): void {
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  }
+}
+
+/** Moves every FrontMCP package of the fixture from `from` to `to`, keeping its `^`, `~` or exact spec. */
+function moveFrontMcp(root: string, from: string, to: string): void {
+  for (const manifest of ['package.json', 'packages/tools/package.json']) {
+    const file = path.join(root, manifest);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split(from).join(to));
+  }
+}
+
 function createProject(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-upgrade-'));
   for (const [file, text] of Object.entries(FIXTURE)) {
@@ -35,8 +56,12 @@ function createProject(): string {
   return root;
 }
 
+function readFiles(root: string, files: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.keys(files).map((file) => [file, fs.readFileSync(path.join(root, file), 'utf8')]));
+}
+
 function readProject(root: string): Record<string, string> {
-  return Object.fromEntries(Object.keys(FIXTURE).map((file) => [file, fs.readFileSync(path.join(root, file), 'utf8')]));
+  return readFiles(root, FIXTURE);
 }
 
 function services(overrides: Partial<UpgradeServices> = {}) {
@@ -194,6 +219,76 @@ describe('frontmcp upgrade', () => {
     expect(readProject(root)).toEqual(FIXTURE);
     expect(lines).toEqual([]);
     expect(install).not.toHaveBeenCalled();
+  });
+
+  it('applies the 1.x fixes a 1.x project crosses, then the 2.0 ones, when it moves to 2.0', async () => {
+    writeFiles(root, TWO_FIXTURE);
+    const { value, lines, install } = services({ cliVersion: '2.0.0' });
+
+    const result = await runUpgrade({ cwd: root, to: '2.0.0' }, value);
+
+    expect(
+      result.autoFixes.map((applied) => [
+        `${applied.entry.id} ${applied.id}`,
+        applied.changedFiles.map((file) => path.relative(root, file)),
+      ]),
+    ).toEqual([
+      ['BC-059 mock-oauth-server-lenient', [path.join('test', 'auth.spec.ts')]],
+      ['BC-060 better-sqlite3-dependency', ['package.json']],
+      ['BC-061 direct-mcp-server-scope', [path.join('test', 'double.ts')]],
+      ['BC2-043 serving-mode-hybrid', [path.join('src', 'widget.ts')]],
+      ['BC2-044 esm-app-namespace', [path.join('src', 'apps.ts')]],
+      ['BC2-056 plugin-tool-names', []],
+    ]);
+    const after = { ...readProject(root), ...readFiles(root, TWO_FIXTURE) };
+    expect(after['src/widget.ts']).toBe("export const ui = { template: '<p></p>', servingMode: 'static' };\n");
+    expect(after['src/apps.ts']).toContain("App.esm('@acme/status-tools@^1', { namespace: '@acme/status-tools' })");
+    expect(after['test/auth.spec.ts']).toContain("{ pkce: 'lenient', resourceIndicators: false }");
+    expect(JSON.parse(after['package.json']).dependencies['@frontmcp/sdk']).toBe('^2.0.0');
+    expect(install).toHaveBeenCalledWith('yarn', root);
+
+    const manualIds = result.manualEntries.map((entry) => entry.id);
+    expect(manualIds).toContain('BC-058');
+    expect(manualIds).toContain('BC2-001');
+    expect(manualIds.findIndex((id) => id.startsWith('BC2-'))).toBeGreaterThan(manualIds.lastIndexOf('BC-091'));
+    const output = lines.join('\n');
+    expect(output).toContain('FrontMCP 1.13.2 -> 2.0.0 (yarn)');
+    expect(output).toContain('Applied 5 automatic fixes:');
+    expect(output).toContain('BREAKING_CHANGES.v1.md#bc-058-114-baselayout-styles-inline');
+    expect(output).toContain('BREAKING_CHANGES.v2.md#bc2-001-');
+    expect(output).not.toMatch(/BREAKING_CHANGES\.v1\.md#bc2-/);
+  });
+
+  it('runs only the 2.0 fixes for a project on a 2.0.0 pre-release, and none for one on 2.0.0', async () => {
+    writeFiles(root, TWO_FIXTURE);
+    moveFrontMcp(root, '1.13.2', '2.0.0-rc.1');
+    const fromPreRelease = services({ cliVersion: '2.0.0' });
+
+    const result = await runUpgrade({ cwd: root, to: '2.0.0', dryRun: true }, fromPreRelease.value);
+
+    expect(result.fromVersion).toBe('2.0.0-rc.1');
+    expect(result.autoFixes.map((applied) => [applied.entry.id, applied.changedFiles.length])).toEqual([
+      ['BC2-043', 1],
+      ['BC2-044', 1],
+      ['BC2-056', 0],
+    ]);
+    expect(result.manualEntries.every((entry) => entry.id.startsWith('BC2-'))).toBe(true);
+    expect(fromPreRelease.lines.join('\n')).not.toContain('BREAKING_CHANGES.v1.md');
+
+    moveFrontMcp(root, '2.0.0-rc.1', '2.0.0');
+    const fromTwo = services({ cliVersion: '2.1.0' });
+
+    const later = await runUpgrade({ cwd: root, to: '2.1.0' }, fromTwo.value);
+
+    expect(later.fromVersion).toBe('2.0.0');
+    expect(later.autoFixes).toEqual([]);
+    expect(later.manualEntries).toEqual([]);
+    expect(later.changedFiles.map((file) => path.relative(root, file)).sort()).toEqual([
+      'package.json',
+      path.join('packages', 'tools', 'package.json'),
+    ]);
+    expect(readFiles(root, TWO_FIXTURE)).toEqual(TWO_FIXTURE);
+    expect(readProject(root)['test/auth.spec.ts']).toBe(FIXTURE['test/auth.spec.ts']);
   });
 
   it('lists the packages it leaves as they are when nothing else moves', async () => {
