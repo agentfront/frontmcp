@@ -218,7 +218,7 @@ describe('the resolved hook order print', () => {
       `Hook order of 'tools:call-tool' for 'stages' and EchoTool${HEADER_END}`,
       `Hook order of 'tools:call-tool' for 'stages'${HEADER_END}`,
       `Hook order of 'tools:call-tool' for 'stages' and GuardedTool${HEADER_END}`,
-      `Hook order of 'tools:call-tool'${HEADER_END}`,
+      // 'missing' is an unknown tool: answered -32602 before its flow runs, so it prints no hook order (#1704)
     ]);
     expect(callTool[1].split('\n').slice(1)).toEqual([
       '  findTool: stage CallToolFlow.findTool (0) → did StageTracePlugin.didFindTool (0)',

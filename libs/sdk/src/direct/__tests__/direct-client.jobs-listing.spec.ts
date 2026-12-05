@@ -61,7 +61,7 @@ describe('job and workflow listings of a connect() client', () => {
     await expect(connection.client.listWorkflows()).resolves.toEqual({ workflows: [], count: 0 });
   });
 
-  it("rejects another job call with the tool's error result, not a JSON SyntaxError", async () => {
+  it('rejects another job call with the unknown-tool protocol error, not a JSON SyntaxError', async () => {
     const connection = await connectTo({
       info: { name: 'no-jobs', version: '1.0.0' },
       apps: [PlainApp],
@@ -71,8 +71,9 @@ describe('job and workflow listings of a connect() client', () => {
 
     const error = await connection.client.getJobStatus('run-1').catch((e: unknown) => e);
 
-    expect(error).toBeInstanceOf(ToolCallError);
-    expect((error as ToolCallError).result._meta).toMatchObject({ code: 'TOOL_NOT_FOUND' });
+    // An unknown tool is JSON-RPC -32602 with data.code TOOL_NOT_FOUND (#1704)
+    expect(error).not.toBeInstanceOf(ToolCallError);
+    expect(error).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND', tool: 'get_job_status' } });
   });
 
   it('still lists the jobs of a server with jobs', async () => {

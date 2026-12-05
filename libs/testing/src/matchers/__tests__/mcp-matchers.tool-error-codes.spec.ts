@@ -75,7 +75,11 @@ describe('toBeError with tool error codes', () => {
 describe('toBeError with the data.code of a JSON-RPC error', () => {
   const failedRead = {
     isError: true,
-    error: { code: -32603, message: 'Internal FrontMCP error', data: { code: 'RESOURCE_READ_ERROR', errorId: 'err_1' } },
+    error: {
+      code: -32603,
+      message: 'Internal FrontMCP error',
+      data: { code: 'RESOURCE_READ_ERROR', errorId: 'err_1' },
+    },
   } as unknown as ToolResultWrapper;
 
   it('matches a FrontMCP code against data.code when there is no _meta.code', () => {
@@ -85,5 +89,50 @@ describe('toBeError with the data.code of a JSON-RPC error', () => {
 
   it('names the received data.code when the expected code differs', () => {
     expect(() => expect(failedRead).toBeError('RESOURCE_NOT_FOUND')).toThrow(/RESOURCE_READ_ERROR/);
+  });
+});
+
+describe('a tools/call answered with a JSON-RPC error (an unknown tool, #1704)', () => {
+  const realFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it('is an error whose code, data.code and message a test reads like a tool result', async () => {
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const message = JSON.parse(String(init?.body)) as { id?: number; method?: string };
+      const body =
+        message.method === 'initialize'
+          ? {
+              result: {
+                protocolVersion: '2025-06-18',
+                capabilities: {},
+                serverInfo: { name: 'test', version: '1.0.0' },
+              },
+            }
+          : message.method === 'tools/call'
+            ? {
+                error: {
+                  code: -32602,
+                  message: 'MCP error -32602: Tool "nope" not found',
+                  data: { code: 'TOOL_NOT_FOUND', tool: 'nope' },
+                },
+              }
+            : undefined;
+      if (!body) return new Response(null, { status: 202 });
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: message.id, ...body }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+    const mcp = McpTestClient.create({ baseUrl: BASE_URL, publicMode: true }).build();
+    await mcp.connect();
+
+    const result = await mcp.tools.call('nope', {});
+
+    expect(result).toBeError(-32602);
+    expect(result).toBeError('TOOL_NOT_FOUND');
+    expect(result).toHaveTextContent('not found');
   });
 });

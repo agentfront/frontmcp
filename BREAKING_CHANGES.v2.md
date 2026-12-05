@@ -564,9 +564,35 @@ In 1.x the same failure reached a client with a different code depending on how 
 
 ## BC2-030: An unknown tool is answered with -32602
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-An unknown tool, a hidden one or a malformed `tools/call` is a JSON-RPC `-32602` error, answered before any app hook runs, not an `isError` result; a tool removed since the session's list answers `StaleToolListError` as an `isError` result (#1704).
+The MCP spec lists an unknown tool and a malformed `tools/call` as protocol errors (`-32602`), and argument validation as a tool execution error (#1704). In 1.x FrontMCP answered both with an `isError` result (`_meta.code: TOOL_NOT_FOUND`). In 2.0 a client's `tools/call` to an unknown tool, or to a tool hidden from it, is a JSON-RPC `-32602` error with `data.code: TOOL_NOT_FOUND` and `data.tool`, answered before any flow or app hook runs. A hidden tool gets exactly the same answer, so its existence doesn't leak: an `internal` tool, a tool `availableWhen` keeps from this environment or surface (in 1.x `ENTRY_UNAVAILABLE` with the axes it missed; an in-process `this.callTool()` still gets that), a tool for the MCP Apps page only on a client that renders no page, any tool in skills-only mode, and a tool whose `authorities` leave it out of the caller's list when the call's arguments don't change that and `authorities.scopeMapping` names no scope that would grant it (a refusal the caller can act on keeps `AUTHORITY_DENIED` with `requiredScopes`). A malformed `tools/call` is `-32602` with `data.code: INVALID_REQUEST_PARAMS`; arguments that fail the tool's input schema stay an `isError` result (`INVALID_INPUT`). A tool the session's list named and that is gone since (removed, hidden or turned off) is still `STALE_TOOL_LIST`, an `isError` result whose remedy is to list the tools again, so the model can recover; a name the list never showed is now unknown, not stale. FrontMCP remembers what each session was listed by the hash of its list, one copy of each distinct list. On protocol 2026-07-28, a tool with `taskSupport: 'required'` called without the tasks extension is answered `-32021` with HTTP 400 and `data.requiredCapabilities`, as the spec requires (1.x: `-32602`, HTTP 200), and a hidden task tool is answered as unknown. Because the refusal comes before any flow, plugins that hook `tools:call-tool` (the call recorder included) no longer see a call to an unknown tool. To change: a client that read `result.isError` and `_meta.code === 'TOOL_NOT_FOUND'` catches the JSON-RPC error and reads `error.code === -32602` and `error.data.code`; FrontMCP's `connect()` client and `DirectMcpServer.callTool()` reject with that error (`McpError`), `@frontmcp/testing`'s `toBeError('TOOL_NOT_FOUND')` matches it, and the Direct client's job and workflow listings still answer empty on a server without jobs.
+
+**Before:**
+
+```typescript
+// 1.x: tools/call of an unknown or internal tool
+{ "jsonrpc": "2.0", "id": 7, "result": { "isError": true,
+  "content": [{ "type": "text", "text": "Tool \"purge_cache\" not found" }],
+  "_meta": { "errorId": "err_41", "code": "TOOL_NOT_FOUND", "timestamp": "..." } } }
+// 1.x (2026-07-28): a taskSupport: 'required' tool without the tasks extension, HTTP 200
+{ "jsonrpc": "2.0", "id": 8, "error": { "code": -32602, "message": "Tool \"nightly_report\" runs as a task; declare the io.modelcontextprotocol/tasks extension in clientCapabilities" } }
+```
+
+**After:**
+
+```typescript
+// 2.0: the same for an unknown tool and any tool hidden from the caller, before any hook runs
+{ "jsonrpc": "2.0", "id": 7, "error": { "code": -32602, "message": "Tool \"purge_cache\" not found",
+  "data": { "code": "TOOL_NOT_FOUND", "tool": "purge_cache", "errorId": "err_41", "timestamp": "..." } } }
+// 2.0: a tool the session was listed and that is gone since: still an isError result
+{ "jsonrpc": "2.0", "id": 9, "result": { "isError": true,
+  "content": [{ "type": "text", "text": "Tool \"review_list\" is not in the current tool list; this session's tool list is out of date\nTo fix: Call tools/list again, then call a tool from the new list." }],
+  "_meta": { "code": "STALE_TOOL_LIST", "tool": "review_list", "remedy": { "say": "Call tools/list again, then call a tool from the new list." }, "errorId": "err_42", "timestamp": "..." } } }
+// 2.0 (2026-07-28): HTTP 400
+{ "jsonrpc": "2.0", "id": 8, "error": { "code": -32021, "message": "Tool \"nightly_report\" runs as a task; declare the io.modelcontextprotocol/tasks extension in clientCapabilities",
+  "data": { "code": "MISSING_REQUIRED_CLIENT_CAPABILITY", "requiredCapabilities": { "extensions": { "io.modelcontextprotocol/tasks": {} } } } } }
+```
 
 **Automatic fix:** no
 

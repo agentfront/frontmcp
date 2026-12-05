@@ -12,6 +12,7 @@ export {
   ToolError,
   type ToolErrorOptions,
   ToolNotFoundError,
+  InvalidRequestParamsError,
   ToolNotConsentedError,
   ToolExecutionError,
   // Availability errors

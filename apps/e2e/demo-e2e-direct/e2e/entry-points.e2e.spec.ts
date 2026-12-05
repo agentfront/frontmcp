@@ -58,13 +58,13 @@ describe('Direct entry points with a @FrontMcp class E2E', () => {
       }
     });
 
-    it("rejects another job call with the tool's error result", async () => {
+    it('rejects another job call with the unknown-tool protocol error (#1704)', async () => {
       const client = await connect(EntryPointsServer);
       try {
         const error = await client.getJobStatus('run-1').catch((e: unknown) => e);
 
-        expect(error).toBeInstanceOf(ToolCallError);
-        expect((error as ToolCallError).result._meta).toMatchObject({ code: 'TOOL_NOT_FOUND' });
+        expect(error).not.toBeInstanceOf(ToolCallError);
+        expect(error).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND', tool: 'get_job_status' } });
       } finally {
         await client.close();
       }

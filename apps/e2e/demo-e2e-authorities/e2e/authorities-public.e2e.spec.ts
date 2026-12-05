@@ -132,12 +132,12 @@ describe('Authorities in Public Mode', () => {
   // =============================================
 
   describe('Editor-or-admin tool with anonymous', () => {
-    it('should deny anonymous (no role, no permission)', async () => {
+    it('should deny anonymous (no role, no permission), as for an unknown tool (#1704)', async () => {
       const client = await connectAnonymous();
       const result = await client.tools.call('editor-or-admin', { content: 'nope' });
-      expect(result).toBeError();
-      const text = JSON.stringify(result);
-      expect(text.toLowerCase()).toMatch(/denied|authority|forbidden/i);
+      expect(result).toBeError('TOOL_NOT_FOUND');
+      // Outside production the answer says why the tool is hidden; production answers as for an unknown tool
+      expect(result.text()).toMatch(/its authorities refuse this caller/);
       await client.disconnect();
     });
   });

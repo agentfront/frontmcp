@@ -1,0 +1,287 @@
+/**
+ * The tools/call gate (#1704, D3): an unknown, hidden or malformed tools/call is a JSON-RPC -32602 protocol error,
+ * answered before any flow or app hook runs; a tool the session was listed and that is gone since is
+ * STALE_TOOL_LIST, an isError result the model can recover from; a tool that runs only as a task, called without
+ * the tasks extension, is -32021 with HTTP 400 on protocol 2026-07-28.
+ */
+import 'reflect-metadata';
+
+import {
+  createTestFetchServer,
+  rpc20260728,
+  type TestFetchServer,
+} from '../../__test-utils__/helpers/mcp-20260728.helpers';
+import { App, FlowHooksOf, LogLevel, Plugin, Tool, ToolContext } from '../../common';
+import { type EnabledSource } from '../../common/metadata/enabled.metadata';
+import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import type { Scope } from '../../scope/scope.instance';
+
+/** An `enabled` source a test turns on and off. */
+class Switch implements EnabledSource {
+  private readonly listeners = new Set<() => void>();
+  private on = true;
+
+  get(): boolean {
+    return this.on;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  set(on: boolean): void {
+    if (on === this.on) return;
+    this.on = on;
+    for (const listener of [...this.listeners]) listener();
+  }
+}
+
+const hookRuns: string[] = [];
+const reviews = new Switch();
+
+@Tool({ name: 'echo', inputSchema: {} })
+class EchoTool extends ToolContext {
+  async execute() {
+    return 'echo';
+  }
+}
+
+@Tool({ name: 'purge_cache', inputSchema: {}, visibility: 'internal' })
+class PurgeCacheTool extends ToolContext {
+  async execute() {
+    return 'purged';
+  }
+}
+
+@Tool({ name: 'cli_only', inputSchema: {}, availableWhen: { surface: ['cli'] } })
+class CliOnlyTool extends ToolContext {
+  async execute() {
+    return 'cli';
+  }
+}
+
+@Tool({ name: 'browser_only', inputSchema: {}, availableWhen: { runtime: ['browser'] } })
+class BrowserOnlyTool extends ToolContext {
+  async execute() {
+    return 'browser';
+  }
+}
+
+@Tool({ name: 'review_list', inputSchema: {}, enabled: reviews })
+class ReviewListTool extends ToolContext {
+  async execute() {
+    return 'reviews';
+  }
+}
+
+@Tool({ name: 'nightly_report', inputSchema: {}, execution: { taskSupport: 'required' } })
+class NightlyReportTool extends ToolContext {
+  async execute() {
+    return 'report';
+  }
+}
+
+@Tool({ name: 'secret_report', inputSchema: {}, visibility: 'internal', execution: { taskSupport: 'required' } })
+class SecretReportTool extends ToolContext {
+  async execute() {
+    return 'secret';
+  }
+}
+
+const CallToolHook = FlowHooksOf('tools:call-tool');
+
+/** An app plugin that records every tools/call its hooks see. */
+@Plugin({ name: 'call-watcher' })
+class CallWatcherPlugin {
+  @CallToolHook.Will('parseInput')
+  watch() {
+    hookRuns.push('parseInput');
+  }
+}
+
+@App({
+  id: 'desk',
+  name: 'Desk',
+  tools: [EchoTool, PurgeCacheTool, CliOnlyTool, BrowserOnlyTool, ReviewListTool, NightlyReportTool, SecretReportTool],
+  plugins: [CallWatcherPlugin],
+})
+class DeskApp {}
+
+type RpcFailure = Error & { code?: number; data?: Record<string, unknown> };
+
+describe('the tools/call gate on a 2025-11-25 session', () => {
+  let direct: Awaited<ReturnType<typeof FrontMcpInstance.createDirect>>;
+  let client: Awaited<ReturnType<typeof direct.connect>>;
+
+  beforeAll(async () => {
+    direct = await FrontMcpInstance.createDirect({
+      info: { name: 'tool-call-gate', version: '1.0.0' },
+      apps: [DeskApp],
+      logging: { level: LogLevel.Off },
+    });
+    client = await direct.connect();
+  });
+
+  afterAll(async () => {
+    await client.close();
+    await direct.dispose();
+  });
+
+  beforeEach(() => {
+    hookRuns.length = 0;
+    reviews.set(true);
+  });
+
+  const refusalOf = (name: string, args: unknown = {}) =>
+    client.callTool(name, args as Record<string, unknown>).then(
+      () => undefined,
+      (error: RpcFailure) => error,
+    );
+
+  it.each([
+    ['an unknown tool', 'no_such_tool'],
+    ['an internal tool', 'purge_cache'],
+    ['a tool availableWhen offers on another surface', 'cli_only'],
+  ])('answers %s with -32602 and data.code TOOL_NOT_FOUND, before any app hook runs', async (_case, name) => {
+    const refusal = await refusalOf(name);
+
+    expect(refusal).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND', tool: name } });
+    expect(refusal?.message).toContain(`Tool "${name}" not found`);
+    expect(hookRuns).toEqual([]);
+  });
+
+  it('says outside production why a tool that exists is hidden, and answers exactly as unknown in production', async () => {
+    const developmentAnswer = await refusalOf('browser_only');
+    const originalNodeEnv = process.env['NODE_ENV'];
+    process.env['NODE_ENV'] = 'production';
+    try {
+      const productionAnswer = await refusalOf('browser_only');
+      const unknownAnswer = await refusalOf('no_such_tool');
+
+      expect(developmentAnswer?.message).toContain('availableWhen keeps it from this environment');
+      expect(productionAnswer?.message).toBe(unknownAnswer?.message.split('no_such_tool').join('browser_only'));
+      expect(productionAnswer?.data).toMatchObject({ code: 'TOOL_NOT_FOUND', tool: 'browser_only' });
+      expect(productionAnswer?.data).not.toHaveProperty('stack');
+    } finally {
+      if (originalNodeEnv === undefined) delete process.env['NODE_ENV'];
+      else process.env['NODE_ENV'] = originalNodeEnv;
+    }
+  });
+
+  it('runs a callable tool through its flow and hooks as before', async () => {
+    const result = (await client.callTool('echo', {})) as { isError?: boolean };
+
+    expect(result.isError).not.toBe(true);
+    expect(hookRuns).toEqual(['parseInput']);
+  });
+
+  it('answers a tool the session was listed and that is gone since with STALE_TOOL_LIST, an isError result', async () => {
+    const listed = (await client.listTools()) as Array<{ name: string }>;
+    expect(listed.map((tool) => tool.name)).toContain('review_list');
+    reviews.set(false);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    const stale = (await client.callTool('review_list', {})) as { isError?: boolean; _meta?: Record<string, unknown> };
+
+    expect(stale.isError).toBe(true);
+    expect(stale._meta).toMatchObject({
+      code: 'STALE_TOOL_LIST',
+      tool: 'review_list',
+      remedy: { say: 'Call tools/list again, then call a tool from the new list.' },
+    });
+  });
+
+  it('answers a name the session was never listed as unknown, though its list changed since', async () => {
+    await client.listTools();
+    reviews.set(false);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    expect(await refusalOf('no_such_tool')).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND' } });
+  });
+
+  it('answers a malformed tools/call with -32602', async () => {
+    const refusal = await refusalOf('echo', 'not an object');
+
+    expect(refusal?.code).toBe(-32602);
+    expect(hookRuns).toEqual([]);
+  });
+});
+
+describe('DirectMcpServer.callTool() of a tool it cannot call', () => {
+  it('rejects with the -32602 protocol error connect() and MCP clients get (BC2-030)', async () => {
+    const server = await FrontMcpInstance.createDirect({
+      info: { name: 'tool-call-gate-direct', version: '1.0.0' },
+      apps: [DeskApp],
+      logging: { level: LogLevel.Off },
+    });
+    try {
+      for (const name of ['never_registered', 'purge_cache']) {
+        await expect(server.callTool(name, {})).rejects.toMatchObject({
+          code: -32602,
+          data: { code: 'TOOL_NOT_FOUND', tool: name },
+        });
+      }
+      await expect(server.callTool('echo', {})).resolves.toMatchObject({ content: expect.any(Array) });
+    } finally {
+      await server.dispose();
+    }
+  });
+});
+
+describe('the tools/call gate on protocol 2026-07-28', () => {
+  let server: TestFetchServer;
+
+  beforeAll(async () => {
+    server = await createTestFetchServer({
+      info: { name: 'tool-call-gate-2026', version: '1.0.0' },
+      apps: [DeskApp],
+      tasks: { enabled: true, defaultTtlMs: 60_000 },
+    });
+  });
+
+  afterAll(async () => {
+    for (const scope of server.instance.getScopes() as Scope[]) await scope.dispose();
+  });
+
+  beforeEach(() => {
+    hookRuns.length = 0;
+  });
+
+  it('answers an unknown tool with -32602 and HTTP 200', async () => {
+    const { status, message } = await rpc20260728(server.handler, 'tools/call', {
+      name: 'no_such_tool',
+      arguments: {},
+    });
+
+    expect(status).toBe(200);
+    expect(message.error).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND', tool: 'no_such_tool' } });
+    expect(hookRuns).toEqual([]);
+  });
+
+  it('answers a tool that runs only as a task, called without the tasks extension, with -32021 and HTTP 400', async () => {
+    const { status, message } = await rpc20260728(server.handler, 'tools/call', {
+      name: 'nightly_report',
+      arguments: {},
+    });
+
+    expect(status).toBe(400);
+    expect(message.error).toMatchObject({
+      code: -32021,
+      data: {
+        code: 'MISSING_REQUIRED_CLIENT_CAPABILITY',
+        requiredCapabilities: { extensions: { 'io.modelcontextprotocol/tasks': {} } },
+      },
+    });
+  });
+
+  it('answers a hidden task-only tool as unknown, not with the capability it needs', async () => {
+    const { status, message } = await rpc20260728(server.handler, 'tools/call', {
+      name: 'secret_report',
+      arguments: {},
+    });
+
+    expect(status).toBe(200);
+    expect(message.error).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND' } });
+  });
+});

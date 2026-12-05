@@ -76,7 +76,9 @@ Errors raised while a tool runs, including invalid input, come back as a tool re
 
 ```typescript
 expect(await client.tools.call('add_numbers', { a: 5 })).toBeError('INVALID_INPUT');
+// An unknown tool is JSON-RPC -32602 with data.code TOOL_NOT_FOUND; toBeError() reads either code
 expect(await client.tools.call('nonexistent_tool', {})).toBeError('TOOL_NOT_FOUND');
+expect(await client.tools.call('nonexistent_tool', {})).toBeError(-32602);
 expect(await client.prompts.get('nonexistent_prompt')).toBeError(-32602);
 ```
 

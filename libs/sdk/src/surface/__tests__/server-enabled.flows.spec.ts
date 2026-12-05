@@ -389,7 +389,8 @@ describe('the surface hash a call sends back', () => {
     billing.set(false);
 
     expect(await codeOfCall('invoice_list', before)).toBe('STALE_TOOL_LIST');
-    expect(await codeOfCall('no_such_tool', before)).toBe('STALE_TOOL_LIST');
+    // A name the older list did not show is unknown, whatever list the call came from (#1704)
+    expect(await codeOfCall('no_such_tool', before)).toBe('TOOL_NOT_FOUND');
   });
 
   it('answers as usual a call from the current list, or one that sends no hash', async () => {

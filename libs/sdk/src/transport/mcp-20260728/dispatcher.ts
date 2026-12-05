@@ -19,13 +19,16 @@ import {
 import { sha256Hex } from '@frontmcp/utils';
 
 import { issuerSubjectKey, resolveIssuer } from '../../common/utils/issuer-subject.utils';
+import { lookupTool } from '../../common/utils/tool-lookup.utils';
 import { type FrontMcpContext } from '../../context';
 import { toMcpAnswer, type AnswerLogger } from '../../errors';
 import { isInputRequired, resultTextOf } from '../../errors/mcp-answer';
 import { type Scope } from '../../scope';
 import { type TaskRecord } from '../../task/task.types';
+import { isToolHiddenFrom } from '../../tool/tool-call-gate';
 import { buildScopedServerOptions } from '../build-scoped-server-options';
 import { createMcpHandlers, methodOfSchema } from '../mcp-handlers';
+import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
 import { type McpHandler, type McpHandlerOptions } from '../mcp-handlers/mcp-handlers.types';
 import { buildDiscoverResult } from './discover';
 import { buildInputRequiredResult, MrtrExchange } from './mrtr';
@@ -131,7 +134,11 @@ export function resolveTaskPrincipal(authInfo: Record<string, unknown> | undefin
   return issuerSubjectKey(resolveIssuer(authInfo), clientId);
 }
 
-type TaskDecision = { kind: 'skip' } | { kind: 'create'; owner: string } | { kind: 'refuse'; reason: string };
+type TaskDecision =
+  | { kind: 'skip' }
+  | { kind: 'create'; owner: string }
+  | { kind: 'refuse'; reason: string }
+  | { kind: 'missing-extension'; reason: string };
 
 /**
  * Decide whether this `tools/call` should be answered with a task handle.
@@ -140,22 +147,24 @@ type TaskDecision = { kind: 'skip' } | { kind: 'create'; owner: string } | { kin
  * has to declare the extension, and the caller has to be identifiable (a task
  * outlives the request, and this revision has no session to scope it by).
  */
-function shouldCreateTask(params: {
+async function shouldCreateTask(params: {
   scope: Scope;
   method: string;
   params: Record<string, unknown>;
   clientCapabilities: Record<string, unknown>;
   taskPrincipal: string;
-}): TaskDecision {
+  ctx: Record<string, unknown>;
+}): Promise<TaskDecision> {
   if (params.method !== 'tools/call') return { kind: 'skip' };
   if (!params.scope.taskStore) return { kind: 'skip' };
 
   const toolName = params.params['name'];
   if (typeof toolName !== 'string') return { kind: 'skip' };
 
-  const tool = params.scope.tools
-    .getTools(true)
-    .find((entry) => entry.fullName === toolName || entry.metadata.name === toolName);
+  const tool = lookupTool(params.scope, toolName);
+  // A tool the caller cannot call is answered as unknown by the tools/call gate; its task support must not leak first
+  const args = params.params['arguments'] as Record<string, unknown> | undefined;
+  if (await isToolHiddenFrom(params.scope, tool, { ctx: params.ctx, args })) return { kind: 'skip' };
   const taskSupport = tool?.metadata.execution?.taskSupport;
   if (taskSupport !== 'required' && taskSupport !== 'optional') return { kind: 'skip' };
 
@@ -164,7 +173,7 @@ function shouldCreateTask(params: {
     // to poll for the outcome, so say so rather than silently blocking.
     if (taskSupport === 'required') {
       return {
-        kind: 'refuse',
+        kind: 'missing-extension',
         reason: `Tool "${toolName}" runs as a task; declare the ${TASKS_EXTENSION_ID} extension in clientCapabilities`,
       };
     }
@@ -401,7 +410,29 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
   // MAY hand back a task handle whenever the work is long-running, gated only on
   // the CLIENT declaring the extension. Reuse the existing task-creation stage by
   // supplying the augmentation it still keys off internally.
-  const taskDecision = shouldCreateTask({ scope, method, params, clientCapabilities, taskPrincipal });
+  const taskDecision = await shouldCreateTask({
+    scope,
+    method,
+    params,
+    clientCapabilities,
+    taskPrincipal,
+    ctx: { authInfo, surface: mcpRequestSurface(scope) },
+  });
+  // The spec's MUST for a request that needs a client capability the client did not declare: -32021, HTTP 400
+  if (taskDecision.kind === 'missing-extension') {
+    return {
+      kind: 'error',
+      status: 400,
+      error: {
+        code: MCP_20260728_ERROR_CODES.missingRequiredClientCapability,
+        message: taskDecision.reason,
+        data: {
+          code: 'MISSING_REQUIRED_CLIENT_CAPABILITY',
+          requiredCapabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } },
+        },
+      },
+    };
+  }
   if (taskDecision.kind === 'refuse') {
     return { kind: 'error', status: 200, error: { code: -32602, message: taskDecision.reason } };
   }

@@ -50,7 +50,8 @@ test.describe('Environment Awareness — NODE_ENV=development', () => {
   test('should return error calling test_env_only_tool when NODE_ENV=development', async ({ mcp }) => {
     const result = await mcp.tools.call('test_env_only_tool', { msg: 'nope' });
 
-    expect(result).toBeError();
-    expect(result).toHaveTextContent('not available in the current environment');
+    // A client is answered as for an unknown tool (#1704); outside production the message says why
+    expect(result).toBeError('TOOL_NOT_FOUND');
+    expect(result).toHaveTextContent('availableWhen keeps it from this environment');
   });
 });

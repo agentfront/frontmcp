@@ -90,22 +90,22 @@ them. `toMcpAnswer(error, { method, protocolVersion, stage })` returns the answe
 
 All from `@frontmcp/sdk`. The two roots: `PublicMcpError` (message reaches the client verbatim) and `InternalMcpError` (message is redacted; full details go to logs). `ToolError` is the public error for a message the model should read.
 
-| Class                   | Error code                                       | HTTP | When                                                              |
-| ----------------------- | ------------------------------------------------ | ---- | ----------------------------------------------------------------- |
-| `PublicMcpError`        | —                                                | —    | Base for public errors. Subclass for domain-specific cases.       |
-| `ToolError`             | `'TOOL_ERROR'` or its own (-32603)               | 400  | A message for the model; `this.fail('message')` makes one         |
-| `InternalMcpError`      | —                                                | —    | Base for redacted infra errors                                    |
-| `ResourceNotFoundError` | `'RESOURCE_NOT_FOUND'` (-32002 JSON-RPC)         | 404  | A specific resource doesn't exist                                 |
-| `ToolNotFoundError`     | `'TOOL_NOT_FOUND'`                               | 404  | Tool name not registered                                          |
-| `InvalidInputError`     | `'INVALID_INPUT'`                                | 400  | Cross-field / business-rule input invalid (Zod handles per-field) |
-| `InvalidMethodError`    | `'INVALID_METHOD'`                               | 400  | Wrong protocol method called                                      |
-| `UnauthorizedError`     | `'UNAUTHORIZED'` (-32001 JSON-RPC)               | 401  | Missing credentials                                               |
-| `EntryUnavailableError` | `'ENTRY_UNAVAILABLE'` (-32003 JSON-RPC)          | 403  | `availableWhen` mismatch at call time                             |
-| `FeatureOffError`       | `'FEATURE_OFF'` (-32003 JSON-RPC)                | 403  | The tool, resource or prompt's `enabled` is off                   |
-| `StaleToolListError`    | `'STALE_TOOL_LIST'`                              | 409  | A call to a tool not in the current list, made from an older list |
-| `RateLimitError`        | `'RATE_LIMIT_EXCEEDED'` (-32603), `retryAfterMs` | 429  | Rate-limit fired                                                  |
-| `QuotaExceededError`    | `'QUOTA_EXCEEDED'`                               | 429  | Quota-style limit fired                                           |
-| `PayloadTooLargeError`  | `'PAYLOAD_TOO_LARGE'`                            | 413  | Body limit exceeded                                               |
+| Class                   | Error code                                        | HTTP | When                                                              |
+| ----------------------- | ------------------------------------------------- | ---- | ----------------------------------------------------------------- |
+| `PublicMcpError`        | —                                                 | —    | Base for public errors. Subclass for domain-specific cases.       |
+| `ToolError`             | `'TOOL_ERROR'` or its own (-32603)                | 400  | A message for the model; `this.fail('message')` makes one         |
+| `InternalMcpError`      | —                                                 | —    | Base for redacted infra errors                                    |
+| `ResourceNotFoundError` | `'RESOURCE_NOT_FOUND'` (-32002 JSON-RPC)          | 404  | A specific resource doesn't exist                                 |
+| `ToolNotFoundError`     | `'TOOL_NOT_FOUND'` (-32602, also in `tools/call`) | 404  | Unknown tool, or one hidden from the caller                       |
+| `InvalidInputError`     | `'INVALID_INPUT'`                                 | 400  | Cross-field / business-rule input invalid (Zod handles per-field) |
+| `InvalidMethodError`    | `'INVALID_METHOD'`                                | 400  | Wrong protocol method called                                      |
+| `UnauthorizedError`     | `'UNAUTHORIZED'` (-32001 JSON-RPC)                | 401  | Missing credentials                                               |
+| `EntryUnavailableError` | `'ENTRY_UNAVAILABLE'` (-32003 JSON-RPC)           | 403  | `availableWhen` mismatch at call time                             |
+| `FeatureOffError`       | `'FEATURE_OFF'` (-32003 JSON-RPC)                 | 403  | The tool, resource or prompt's `enabled` is off                   |
+| `StaleToolListError`    | `'STALE_TOOL_LIST'` (an `isError` result)         | 409  | A call to a tool the caller's older list named and that is gone   |
+| `RateLimitError`        | `'RATE_LIMIT_EXCEEDED'` (-32603), `retryAfterMs`  | 429  | Rate-limit fired                                                  |
+| `QuotaExceededError`    | `'QUOTA_EXCEEDED'`                                | 429  | Quota-style limit fired                                           |
+| `PayloadTooLargeError`  | `'PAYLOAD_TOO_LARGE'`                             | 413  | Body limit exceeded                                               |
 
 `MCP_ERROR_CODES` is the JSON-RPC numeric-code constant map (`UNAUTHORIZED: -32001`, `RESOURCE_NOT_FOUND: -32002`, `FORBIDDEN: -32003`, `INVALID_PARAMS: -32602`, `INTERNAL_ERROR: -32603`, `MISSING_REQUIRED_CLIENT_CAPABILITY: -32021`, etc.). The classes use string error codes; the numeric codes appear on the JSON-RPC wire response of a request such as `resources/read` or `prompts/get`. `tools/call` answers each of these errors with an `isError: true` result instead, its string code in `_meta.code`, except a class whose `outcome` is `'protocol'` (a missing client capability, `TaskAugmentation*Error`, `PayloadTooLargeError`): those are JSON-RPC errors in `tools/call` too. On protocol 2026-07-28 a missing resource is `-32602`, not `-32002`.
 

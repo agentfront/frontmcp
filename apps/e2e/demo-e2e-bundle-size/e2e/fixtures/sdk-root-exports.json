@@ -291,6 +291,7 @@
   "HttpStreamSchema": "object",
   "HttpTextSchema": "object",
   "HttpWebResponseSchema": "object",
+  "InvalidRequestParamsError": "class",
   "IP_FILTER_REJECTION_BODY": "object",
   "ImageOutputSchema": "object",
   "InMemoryOrchestratedTokenStore": "class",

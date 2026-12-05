@@ -337,15 +337,16 @@ describe('a live surface through the flows', () => {
       expect(refused._meta).toMatchObject({ code: 'FEATURE_OFF' });
     });
 
-    it('answers a call to a tool the session never had as not found', async () => {
+    it('answers a call to a tool the session never had as an unknown tool, -32602, before the flow runs', async () => {
       await toolNames(client);
       reviews.set(false);
       await pause(250);
 
-      const stale = (await client.callTool('no_such_tool', {})) as CallToolResult;
-      expect(stale._meta).toMatchObject({ code: 'STALE_TOOL_LIST' });
-      const missing = (await client.callTool('no_such_tool', {})) as CallToolResult;
-      expect(missing._meta).toMatchObject({ code: 'TOOL_NOT_FOUND' });
+      // The list changed, but it never named this tool: not stale, unknown (#1704)
+      await expect(client.callTool('no_such_tool', {})).rejects.toMatchObject({
+        code: -32602,
+        data: { code: 'TOOL_NOT_FOUND', tool: 'no_such_tool' },
+      });
     });
 
     it("answers the task runner's run of a task as usual: the call that created it was checked", async () => {

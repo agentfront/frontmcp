@@ -1,6 +1,7 @@
 /**
- * A session whose tool list changed is answered STALE_TOOL_LIST for a tool its list cannot show,
- * an internal one included, so the answer does not tell such a tool from one that does not exist.
+ * A session whose tool list changed is answered STALE_TOOL_LIST only for a tool the list it was shown named (#1704).
+ * A name it was never shown, an internal tool's included, is answered as an unknown tool, so the answer does not tell
+ * a hidden tool from one that does not exist.
  */
 import 'reflect-metadata';
 
@@ -51,11 +52,11 @@ async function codeOfStaleCall(name: string): Promise<unknown> {
 }
 
 describe('a call from a session whose tool list changed', () => {
-  it('answers a tool that does not exist as a stale list', async () => {
-    expect(await codeOfStaleCall('no_such_tool')).toBe('STALE_TOOL_LIST');
+  it('answers a tool that does not exist as unknown: the session was never shown it', async () => {
+    expect(await codeOfStaleCall('no_such_tool')).toBe('TOOL_NOT_FOUND');
   });
 
   it('answers an internal tool the same way', async () => {
-    expect(await codeOfStaleCall('internal_helper')).toBe('STALE_TOOL_LIST');
+    expect(await codeOfStaleCall('internal_helper')).toBe('TOOL_NOT_FOUND');
   });
 });

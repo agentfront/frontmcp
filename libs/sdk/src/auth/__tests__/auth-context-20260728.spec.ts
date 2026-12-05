@@ -122,13 +122,11 @@ describe('auth context under MCP 2026-07-28 with transparent auth', () => {
     expect(message.result).toMatchObject({ structuredContent: { deleted: true } });
   });
 
-  it('refuses a caller without the mapped role with the AUTHORITY_DENIED code', async () => {
+  it('refuses a caller without the mapped role as for an unknown tool: the role hides it (#1704)', async () => {
     const { message } = await callTool('delete_user', memberHeaders);
-    const result = message.result as ToolCallResult | undefined;
-    const refusalCode = message.error?.code ?? result?._meta?.['code'];
 
-    expect(refusalCode).not.toBe('SERVER_ERROR');
-    expect([-32003, 'AUTHORITY_DENIED']).toContain(refusalCode);
+    expect(message.result).toBeUndefined();
+    expect(message.error).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND' } });
   });
 
   it('refuses an anonymous caller a tool guarded by the authenticated profile', async () => {
