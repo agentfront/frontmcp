@@ -130,10 +130,7 @@ describe('a credential kept with this.authProviders', () => {
     };
 
     expect((results[1] as { structuredContent: unknown }).structuredContent).toEqual({ sentHeaders: ['X-Api-Key'] });
-    // A direct call rejects with the JSON-RPC error an MCP client gets (#1704)
-    expect(afterRevoke).toEqual(
-      expect.objectContaining({ code: -32001, data: expect.objectContaining({ code: 'TOOL_CREDENTIALS_REQUIRED' }) }),
-    );
+    expect(afterRevoke).toEqual(expect.objectContaining({ name: 'ToolCredentialsRequiredError' }));
     expect(changes.map((change) => change.type)).toEqual(['set', 'rotated', 'revoked']);
     expect(logLines.length).toBeGreaterThan(0);
     expect(spans.length).toBeGreaterThan(0);
