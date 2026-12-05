@@ -35,12 +35,23 @@
     "build-tsc": {
       "executor": "@nx/js:tsc",
       "outputs": ["{options.outputPath}"],
-      "inputs": ["production", "^production", "{workspaceRoot}/breaking-changes.v1.json"],
+      "inputs": [
+        "production",
+        "^production",
+        "{workspaceRoot}/breaking-changes.v1.json",
+        "{workspaceRoot}/breaking-changes.v2.json"
+      ],
       "options": {
         "outputPath": "libs/cli/dist",
         "main": "libs/cli/src/index.ts",
         "tsConfig": "libs/cli/tsconfig.lib.json",
-        "assets": ["libs/cli/README.md", "LICENSE", "libs/cli/frontmcp.schema.json", "breaking-changes.v1.json"]
+        "assets": [
+          "libs/cli/README.md",
+          "LICENSE",
+          "libs/cli/frontmcp.schema.json",
+          "breaking-changes.v1.json",
+          "breaking-changes.v2.json"
+        ]
       }
     },
     "build": {
