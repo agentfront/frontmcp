@@ -5,7 +5,7 @@
  * but a client that knew a tool's name could still `tools/call` it directly, past every CodeCall
  * policy: `includeTools`, the blocked namespaces, `enabledInCodeCall: false` and `directCalls`. A
  * direct call of a hidden tool is now answered like a call of an unknown tool. CodeCall's own
- * calls (`codecall:execute`, `codecall:invoke`) and a tool calling another (`this.callTool()`)
+ * calls (`codecall.execute`, `codecall.invoke`) and a tool calling another (`this.callTool()`)
  * still reach it.
  */
 import 'reflect-metadata';
@@ -172,7 +172,7 @@ describe('CodeCall — direct tools/call of a tool it hides (#678)', () => {
     it('lists only the meta-tools and the tools marked visibleInListTools', async () => {
       const listed = await server.listed();
 
-      expect(listed).toEqual(expect.arrayContaining(['users:get', 'reports:users', 'codecall:execute']));
+      expect(listed).toEqual(expect.arrayContaining(['users:get', 'reports:users', 'codecall.execute']));
       expect(listed).not.toEqual(expect.arrayContaining(['users:list']));
       expect(listed.filter((name) => ['users:list', 'admin:purge', 'invoices:list'].includes(name))).toEqual([]);
     });
@@ -211,10 +211,10 @@ describe('CodeCall — direct tools/call of a tool it hides (#678)', () => {
       expect(executedTools).toEqual(['users:get']);
     });
 
-    it('runs the hidden tool through codecall:invoke and codecall:execute', async () => {
-      const invoked = await server.call('codecall:invoke', { tool: 'users:list', input: {} });
+    it('runs the hidden tool through codecall.invoke and codecall.execute', async () => {
+      const invoked = await server.call('codecall.invoke', { tool: 'users:list', input: {} });
       const executed = structured<{ status: string }>(
-        await server.call('codecall:execute', { script: `return await callTool('users:list', {});` }),
+        await server.call('codecall.execute', { script: `return await callTool('users:list', {});` }),
       );
 
       expect({ invoked: invoked.isError ?? false, executed: executed.status }).toEqual({
@@ -232,7 +232,7 @@ describe('CodeCall — direct tools/call of a tool it hides (#678)', () => {
     });
 
     it('keeps refusing through CodeCall what its policy withholds', async () => {
-      const invoked = await server.call('codecall:invoke', { tool: 'admin:purge', input: {} });
+      const invoked = await server.call('codecall.invoke', { tool: 'admin:purge', input: {} });
 
       expect(invoked.isError).toBe(true);
       expect(executedTools).toEqual([]);

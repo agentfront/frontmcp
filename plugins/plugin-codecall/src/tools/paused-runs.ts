@@ -21,7 +21,7 @@ export function runNotPausedError(runId: string, status: string): PublicMcpError
 export function runStoppedForClientError(runId: string): PublicMcpError {
   return new PublicMcpError(
     `Run "${runId}" is not paused: it ended as tool_error because a tool needed the client (credentials or input), ` +
-      'and such a run is not resumed. Once that is done, run the script again with codecall:execute.',
+      'and such a run is not resumed. Once that is done, run the script again with codecall.execute.',
     'RUN_NOT_PAUSED',
     409,
   );

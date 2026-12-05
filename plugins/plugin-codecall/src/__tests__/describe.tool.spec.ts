@@ -190,38 +190,38 @@ describe('DescribeTool', () => {
   });
 
   describe('Security: Self-Reference Blocking', () => {
-    it('should block codecall:execute', async () => {
-      const mockTools = [createMockTool({ name: 'codecall:execute', description: 'Execute code' })];
+    it('should block codecall.execute', async () => {
+      const mockTools = [createMockTool({ name: 'codecall.execute', description: 'Execute code' })];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['codecall:execute'] });
+      const result = await tool.execute({ toolNames: ['codecall.execute'] });
 
       expect(result.tools).toHaveLength(0);
-      expect(result.notFound).toEqual(['codecall:execute']);
+      expect(result.notFound).toEqual(['codecall.execute']);
     });
 
-    it('should block codecall:describe', async () => {
+    it('should block codecall.describe', async () => {
       const tool = createDescribeTool([]);
-      const result = await tool.execute({ toolNames: ['codecall:describe'] });
+      const result = await tool.execute({ toolNames: ['codecall.describe'] });
 
       expect(result.tools).toHaveLength(0);
-      expect(result.notFound).toEqual(['codecall:describe']);
+      expect(result.notFound).toEqual(['codecall.describe']);
     });
 
-    it('should block codecall:search', async () => {
+    it('should block codecall.search', async () => {
       const tool = createDescribeTool([]);
-      const result = await tool.execute({ toolNames: ['codecall:search'] });
+      const result = await tool.execute({ toolNames: ['codecall.search'] });
 
       expect(result.tools).toHaveLength(0);
-      expect(result.notFound).toEqual(['codecall:search']);
+      expect(result.notFound).toEqual(['codecall.search']);
     });
 
-    it('should block codecall:invoke', async () => {
+    it('should block codecall.invoke', async () => {
       const tool = createDescribeTool([]);
-      const result = await tool.execute({ toolNames: ['codecall:invoke'] });
+      const result = await tool.execute({ toolNames: ['codecall.invoke'] });
 
       expect(result.tools).toHaveLength(0);
-      expect(result.notFound).toEqual(['codecall:invoke']);
+      expect(result.notFound).toEqual(['codecall.invoke']);
     });
 
     it('should block CODECALL: (case-insensitive)', async () => {

@@ -31,7 +31,7 @@ export const describeToolInputSchema = {
       }
     })
     .describe(
-      'Array of unique tool names (from codecall:search results) to fetch their detailed schemas and usage examples. Example: ["users:list", "billing:getInvoice"]',
+      'Array of unique tool names (from codecall.search results) to fetch their detailed schemas and usage examples. Example: ["users:list", "billing:getInvoice"]',
     ),
 };
 

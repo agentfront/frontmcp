@@ -12,7 +12,7 @@ function answerOf(error: unknown) {
   return toMcpAnswer(error, {
     method: 'tools/call',
     stage: 'execute',
-    entryName: 'codecall:execute',
+    entryName: 'codecall.execute',
     isDevelopment: false,
   });
 }
@@ -20,7 +20,7 @@ function answerOf(error: unknown) {
 describe('CodeCall error classes in the error contract', () => {
   it('are FrontMCP errors', () => {
     for (const error of [
-      new SelfReferenceError('codecall:execute'),
+      new SelfReferenceError('codecall.execute'),
       new ToolAccessDeniedError('admin:delete', 'blocked namespace admin'),
       new ToolNotFoundError('users:list'),
     ]) {
@@ -29,14 +29,14 @@ describe('CodeCall error classes in the error contract', () => {
   });
 
   it('answers SelfReferenceError with SELF_REFERENCE and its message in production', () => {
-    expect(answerOf(new SelfReferenceError('codecall:execute'))).toMatchObject({
+    expect(answerOf(new SelfReferenceError('codecall.execute'))).toMatchObject({
       outcome: 'result',
       result: {
         isError: true,
         content: [
-          { text: 'Self-reference attack: Attempted to call CodeCall tool "codecall:execute" from within AgentScript' },
+          { text: 'Self-reference attack: Attempted to call CodeCall tool "codecall.execute" from within AgentScript' },
         ],
-        _meta: { code: 'SELF_REFERENCE', tool: 'codecall:execute' },
+        _meta: { code: 'SELF_REFERENCE', tool: 'codecall.execute' },
       },
     });
   });

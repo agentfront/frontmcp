@@ -50,11 +50,11 @@ describe('CodeCall and a lazy app', () => {
     );
   });
 
-  it('never runs an opted-out tool a stale manifest lists, through codecall:execute', async () => {
+  it('never runs an opted-out tool a stale manifest lists, through codecall.execute', async () => {
     const manifest = await buildManifest(lazyVaultServer(async () => ({ VaultAppBeforeTheOptOut })));
     const client = await connect(lazyVaultServer(async () => ({ VaultApp }), { manifest }));
 
-    const result = (await client.callTool('codecall:execute', {
+    const result = (await client.callTool('codecall.execute', {
       script: "return await callTool('purge', {});",
     })) as CallToolResult;
     await client.close();

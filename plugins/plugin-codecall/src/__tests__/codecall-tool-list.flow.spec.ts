@@ -160,7 +160,7 @@ async function answerOf(client: DirectClient, tool: string, args: Record<string,
 }
 
 const execute = (client: DirectClient, script: string, extra: Record<string, unknown> = {}) =>
-  answerOf(client, 'codecall:execute', { script, ...extra });
+  answerOf(client, 'codecall.execute', { script, ...extra });
 
 describe('the size of tools/list in codecall_only', () => {
   it.each([

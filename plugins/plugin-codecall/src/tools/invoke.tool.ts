@@ -73,13 +73,13 @@ function buildReviewResult(result: CodeCallReviewResult): CallToolResult {
  * Returns the same CallToolResult format as a standard MCP tool call.
  *
  * Security Considerations:
- * - Self-reference blocking: Cannot invoke codecall:* tools
- * - Shares the CodeCall access policy with `codecall:execute`, so a tool withheld from
+ * - Self-reference blocking: Cannot invoke codecall.* tools
+ * - Shares the CodeCall access policy with `codecall.execute`, so a tool withheld from
  *   scripts is not reachable by naming it here instead (GHSA-6w3j-82v5-6qrr)
  * - All middleware (auth, PII, rate limiting) applies via normal tool execution
  */
 @Tool({
-  name: 'codecall:invoke',
+  name: 'codecall.invoke',
   cache: {
     ttl: 0, // No caching - each invocation is unique
     slideWindow: false,
@@ -99,19 +99,19 @@ export default class InvokeTool extends ToolContext {
     const executionId = audit ? audit.generateExecutionId() : '';
     const startedAt = Date.now();
 
-    // Security: Cannot invoke codecall:* tools to prevent recursion attacks
+    // Security: Cannot invoke codecall.* tools to prevent recursion attacks
     if (isBlockedSelfReference(toolName)) {
       audit?.logSecuritySelfReference(executionId, toolName);
       return buildErrorResult(
-        `Tool "${toolName}" cannot be invoked directly. CodeCall tools are internal and not accessible via codecall:invoke.`,
+        `Tool "${toolName}" cannot be invoked directly. CodeCall tools are internal and not accessible via codecall.invoke.`,
       );
     }
 
-    // The same policy `codecall:execute` applies, plus the `directCalls` options. Without
+    // The same policy `codecall.execute` applies, plus the `directCalls` options. Without
     // it this tool is a plain proxy over the whole registry, and every CodeCall restriction
     // an operator configured is bypassed by invoking the tool directly.
     // One message for "denied" and for "no such tool": distinguishing them would turn this
-    // tool into an existence oracle for the tools the policy hides from codecall:search.
+    // tool into an existence oracle for the tools the policy hides from codecall.search.
     // CodeCall acts for the client that called this tool: that call's surface applies to the target.
     const surface = getCallSurface();
     const decision = checkCodeCallToolAccess<ToolEntry>(this.scope, this.get(CodeCallConfig), toolName, {
@@ -122,7 +122,7 @@ export default class InvokeTool extends ToolContext {
       // The real reason is audited server-side even though the response deliberately does not
       // carry it -- the generic message above is what keeps this from being an existence oracle.
       audit?.logSecurityAccessDenied(executionId, toolName, decision.reason);
-      return buildErrorResult(`Tool "${toolName}" is not available. Use codecall:search to discover available tools.`);
+      return buildErrorResult(`Tool "${toolName}" is not available. Use codecall.search to discover available tools.`);
     }
 
     const reviewService = this.tryGet(CodeCallReviewService);
@@ -179,7 +179,7 @@ export default class InvokeTool extends ToolContext {
     // Flow returns null if tool not found or other pre-execution errors
     if (!result) {
       audit?.logInvoke(executionId, toolName, false, Date.now() - startedAt);
-      return buildErrorResult(`Tool "${toolName}" not found. Use codecall:search to discover available tools.`);
+      return buildErrorResult(`Tool "${toolName}" not found. Use codecall.search to discover available tools.`);
     }
 
     // `success` is about the invocation reaching the tool, not about what the tool decided:
@@ -190,7 +190,7 @@ export default class InvokeTool extends ToolContext {
 
   /**
    * The server's review of the call, as of the one-call script it stands for: the same rules, reviewers and
-   * approvals as `codecall:execute`. A client that can answer is asked once to approve a destructive call.
+   * approvals as `codecall.execute`. A client that can answer is asked once to approve a destructive call.
    */
   private async review(
     reviewService: CodeCallReviewService,

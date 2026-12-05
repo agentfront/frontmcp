@@ -203,7 +203,7 @@ describe('CodeCall audit events reach the execution path', () => {
   it('a self-reference attempt is audited', async () => {
     const harness = createHarness();
     const env = await harness.run();
-    await env.callTool('codecall:execute', {}, { throwOnError: false }).catch(() => undefined);
+    await env.callTool('codecall.execute', {}, { throwOnError: false }).catch(() => undefined);
 
     expect(harness.types()).toContain(AUDIT_EVENT_TYPES.SECURITY_SELF_REFERENCE);
   });

@@ -12,20 +12,20 @@ import { assertNotSelfReference, getBlockedPatterns, isBlockedSelfReference } fr
 describe('CodeCall Security Hardening', () => {
   describe('Self-Reference Guard', () => {
     describe('isBlockedSelfReference', () => {
-      it('should block codecall:execute', () => {
-        expect(isBlockedSelfReference('codecall:execute')).toBe(true);
+      it('should block codecall.execute', () => {
+        expect(isBlockedSelfReference('codecall.execute')).toBe(true);
       });
 
-      it('should block codecall:search', () => {
-        expect(isBlockedSelfReference('codecall:search')).toBe(true);
+      it('should block codecall.search', () => {
+        expect(isBlockedSelfReference('codecall.search')).toBe(true);
       });
 
-      it('should block codecall:describe', () => {
-        expect(isBlockedSelfReference('codecall:describe')).toBe(true);
+      it('should block codecall.describe', () => {
+        expect(isBlockedSelfReference('codecall.describe')).toBe(true);
       });
 
-      it('should block codecall:invoke', () => {
-        expect(isBlockedSelfReference('codecall:invoke')).toBe(true);
+      it('should block codecall.invoke', () => {
+        expect(isBlockedSelfReference('codecall.invoke')).toBe(true);
       });
 
       it('should block any tool with codecall: prefix', () => {
@@ -53,8 +53,8 @@ describe('CodeCall Security Hardening', () => {
 
     describe('assertNotSelfReference', () => {
       it('should throw SelfReferenceError for blocked tools', () => {
-        expect(() => assertNotSelfReference('codecall:execute')).toThrow(SelfReferenceError);
-        expect(() => assertNotSelfReference('codecall:search')).toThrow(SelfReferenceError);
+        expect(() => assertNotSelfReference('codecall.execute')).toThrow(SelfReferenceError);
+        expect(() => assertNotSelfReference('codecall.search')).toThrow(SelfReferenceError);
       });
 
       it('should not throw for allowed tools', () => {
@@ -64,11 +64,11 @@ describe('CodeCall Security Hardening', () => {
 
       it('should include tool name in error', () => {
         try {
-          assertNotSelfReference('codecall:execute');
+          assertNotSelfReference('codecall.execute');
           fail('Should have thrown');
         } catch (error) {
           expect(error).toBeInstanceOf(SelfReferenceError);
-          expect((error as SelfReferenceError).toolName).toBe('codecall:execute');
+          expect((error as SelfReferenceError).toolName).toBe('codecall.execute');
         }
       });
     });
@@ -76,11 +76,12 @@ describe('CodeCall Security Hardening', () => {
     describe('getBlockedPatterns', () => {
       it('should return the blocked prefix and explicit list', () => {
         const patterns = getBlockedPatterns();
-        expect(patterns.prefix).toBe('codecall:');
-        expect(patterns.explicit).toContain('codecall:execute');
-        expect(patterns.explicit).toContain('codecall:search');
-        expect(patterns.explicit).toContain('codecall:describe');
-        expect(patterns.explicit).toContain('codecall:invoke');
+        expect(patterns.prefix).toBe('codecall.');
+        expect(patterns.prefixes).toEqual(['codecall.', 'codecall:']);
+        expect(patterns.explicit).toContain('codecall.execute');
+        expect(patterns.explicit).toContain('codecall.search');
+        expect(patterns.explicit).toContain('codecall.describe');
+        expect(patterns.explicit).toContain('codecall.invoke');
       });
     });
   });
@@ -143,18 +144,18 @@ describe('CodeCall Security Hardening', () => {
 
     describe('SelfReferenceError', () => {
       it('should have correct code', () => {
-        const error = new SelfReferenceError('codecall:execute');
+        const error = new SelfReferenceError('codecall.execute');
         expect(error.code).toBe(TOOL_CALL_ERROR_CODES.SELF_REFERENCE);
       });
 
       it('should be frozen', () => {
-        const error = new SelfReferenceError('codecall:execute');
+        const error = new SelfReferenceError('codecall.execute');
         expect(Object.isFrozen(error)).toBe(true);
       });
 
       it('should store tool name', () => {
-        const error = new SelfReferenceError('codecall:execute');
-        expect(error.toolName).toBe('codecall:execute');
+        const error = new SelfReferenceError('codecall.execute');
+        expect(error.toolName).toBe('codecall.execute');
       });
     });
 
@@ -212,7 +213,7 @@ describe('CodeCall Security Hardening', () => {
       it('should treat confusable characters correctly (Cyrillic а vs Latin a)', () => {
         // Cyrillic 'а' (U+0430) vs Latin 'a' (U+0061) - visually identical
         const cyrillicCodecall = 'соdесаll:execute'; // uses Cyrillic о, е, а, и
-        const latinCodecall = 'codecall:execute';
+        const latinCodecall = 'codecall.execute';
 
         // They should NOT be treated the same
         expect(cyrillicCodecall).not.toBe(latinCodecall);
@@ -229,7 +230,7 @@ describe('CodeCall Security Hardening', () => {
       it('should handle Greek confusables (ο vs o)', () => {
         // Greek omicron (U+03BF) vs Latin o (U+006F)
         const greekO = 'cοdecall:execute'; // Greek omicron
-        const latinO = 'codecall:execute'; // Latin o
+        const latinO = 'codecall.execute'; // Latin o
 
         expect(greekO).not.toBe(latinO);
         expect(isBlockedSelfReference(latinO)).toBe(true);
@@ -240,7 +241,7 @@ describe('CodeCall Security Hardening', () => {
       it('should handle fullwidth characters', () => {
         // Fullwidth colon (U+FF1A) vs regular colon (U+003A)
         const fullwidthColon = 'codecall\uFF1Aexecute';
-        const regularColon = 'codecall:execute';
+        const regularColon = 'codecall.execute';
 
         expect(fullwidthColon).not.toBe(regularColon);
         expect(isBlockedSelfReference(regularColon)).toBe(true);
@@ -253,7 +254,7 @@ describe('CodeCall Security Hardening', () => {
       it('should handle zero-width space in tool names', () => {
         // U+200B Zero Width Space
         const withZWS = 'codecall\u200B:execute';
-        const without = 'codecall:execute';
+        const without = 'codecall.execute';
 
         expect(withZWS).not.toBe(without);
         expect(isBlockedSelfReference(without)).toBe(true);
@@ -286,21 +287,21 @@ describe('CodeCall Security Hardening', () => {
     describe('Bidirectional Text Attacks', () => {
       it('should handle right-to-left override (RLO)', () => {
         // U+202E Right-to-Left Override
-        const withRLO = '\u202Ecodecall:execute';
+        const withRLO = '\u202Ecodecall.execute';
 
         expect(typeof isBlockedSelfReference(withRLO)).toBe('boolean');
       });
 
       it('should handle left-to-right override (LRO)', () => {
         // U+202D Left-to-Right Override
-        const withLRO = '\u202Dcodecall:execute';
+        const withLRO = '\u202Dcodecall.execute';
 
         expect(typeof isBlockedSelfReference(withLRO)).toBe('boolean');
       });
 
       it('should handle bidirectional isolate characters', () => {
         // U+2066 Left-to-Right Isolate, U+2069 Pop Directional Isolate
-        const withLRI = '\u2066codecall:execute\u2069';
+        const withLRI = '\u2066codecall.execute\u2069';
 
         expect(typeof isBlockedSelfReference(withLRI)).toBe('boolean');
       });

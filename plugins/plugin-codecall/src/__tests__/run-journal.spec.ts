@@ -80,7 +80,7 @@ describe('RunJournal', () => {
 
   it('records a self-reference in the access phase, and an error without a code in the execute phase', () => {
     const journal = new RunJournal();
-    journal.begin('codecall:execute', {}).fail(new SelfReferenceError('codecall:execute'));
+    journal.begin('codecall.execute', {}).fail(new SelfReferenceError('codecall.execute'));
     journal.begin('users.get', {}).fail(new Error('boom'));
     journal.begin('users.get', {}).fail(null);
 

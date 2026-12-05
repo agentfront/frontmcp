@@ -95,7 +95,7 @@ function structuredOf<T>(result: CallToolResult): T {
 }
 
 async function execute(client: DirectClient, script: string): Promise<ExecuteOutcome> {
-  return structuredOf<ExecuteOutcome>((await client.callTool('codecall:execute', { script })) as CallToolResult);
+  return structuredOf<ExecuteOutcome>((await client.callTool('codecall.execute', { script })) as CallToolResult);
 }
 
 const RUNTIMES: CodeCallVmRuntime[] = ['node-vm', 'interpreter'];

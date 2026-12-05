@@ -162,7 +162,7 @@ describe('createToolCallError', () => {
 
   describe('SELF_REFERENCE error', () => {
     it('should create error with default message', () => {
-      const error = createToolCallError('SELF_REFERENCE', 'codecall:execute');
+      const error = createToolCallError('SELF_REFERENCE', 'codecall.execute');
       expect(error.code).toBe('SELF_REFERENCE');
       expect(error.message).toBe('Cannot call CodeCall tools from within AgentScript');
     });
@@ -185,22 +185,22 @@ describe('createToolCallError', () => {
 
 describe('SelfReferenceError', () => {
   it('should create error with correct properties', () => {
-    const error = new SelfReferenceError('codecall:execute');
+    const error = new SelfReferenceError('codecall.execute');
     expect(error.name).toBe('SelfReferenceError');
     expect(error.code).toBe('SELF_REFERENCE');
-    expect(error.toolName).toBe('codecall:execute');
+    expect(error.toolName).toBe('codecall.execute');
     expect(error.message).toBe(
-      'Self-reference attack: Attempted to call CodeCall tool "codecall:execute" from within AgentScript',
+      'Self-reference attack: Attempted to call CodeCall tool "codecall.execute" from within AgentScript',
     );
   });
 
   it('should be an instance of Error', () => {
-    const error = new SelfReferenceError('codecall:search');
+    const error = new SelfReferenceError('codecall.search');
     expect(error).toBeInstanceOf(Error);
   });
 
   it('should be frozen', () => {
-    const error = new SelfReferenceError('codecall:invoke');
+    const error = new SelfReferenceError('codecall.invoke');
     expect(Object.isFrozen(error)).toBe(true);
   });
 });

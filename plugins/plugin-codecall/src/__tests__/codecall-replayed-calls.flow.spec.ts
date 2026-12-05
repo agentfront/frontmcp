@@ -139,7 +139,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('replayed calls on 
   });
 
   async function pauseAndResume(script: string, recordedCalls: number, pausedTool = 'stock.reserve') {
-    const paused = await call(client, 'codecall:execute', { script });
+    const paused = await call(client, 'codecall.execute', { script });
     expect(paused).toMatchObject({ status: 'tool_error', paused: { call: { position: recordedCalls + 1 } } });
     const before = [...calls];
 

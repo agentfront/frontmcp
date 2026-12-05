@@ -81,7 +81,7 @@ describe('CodeCall: a call waiting in its flow when the run stops', () => {
     );
     try {
       const answer = await client
-        .callTool('codecall:execute', {
+        .callTool('codecall.execute', {
           script: `
             const slow = callTool('notes.slow_write', {}, { throwOnError: false });
             await callTool('github.deploy', {}, { throwOnError: false });
@@ -97,7 +97,7 @@ describe('CodeCall: a call waiting in its flow when the run stops', () => {
       expect(slowWrites).toBe(0);
 
       // Of two calls an hour, the deploy took one: the call the stop kept from its tool took none
-      const next = await client.callTool('codecall:execute', {
+      const next = await client.callTool('codecall.execute', {
         script: "return await callTool('notes.slow_write', {});",
       });
       expect((next as CallToolResult).structuredContent).toMatchObject({ status: 'ok', result: { written: true } });
