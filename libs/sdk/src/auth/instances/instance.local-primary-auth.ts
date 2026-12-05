@@ -25,6 +25,7 @@ import {
   StorageFederatedAuthSessionStore,
   StorageOrchestratedTokenStore,
   tokenStorageKeyHashSecret,
+  tokenVerifyFailureOf,
   verifyClientAssertion,
   verifyPkce,
   type AuthorizationStore,
@@ -1200,7 +1201,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         requiredClaims: ['exp'],
       });
       if (expectedAudience !== undefined && !audienceMatchesResource(payload.aud, expectedAudience)) {
-        return { ok: false, error: 'Token audience does not match this resource' };
+        return { ok: false, error: 'Token audience does not match this resource', failure: 'wrong_audience' };
       }
       return {
         ok: true,
@@ -1211,7 +1212,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'verification_failed';
-      return { ok: false, error: message };
+      // Which check refused it: a claim failure (`expired`, `wrong_issuer`, ...) means the signature checked out
+      // under these keys, which public mode's `foreignTokens` tells apart from a token it cannot verify (BC2-023).
+      return { ok: false, error: message, failure: tokenVerifyFailureOf(err) };
     }
   }
 

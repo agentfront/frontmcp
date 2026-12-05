@@ -211,6 +211,31 @@ describe('LocalPrimaryAuth.verifyGatewayToken', () => {
 
     expect((await auth.verifyGatewayToken(noExp, BASE_URL)).ok).toBe(false);
   });
+
+  it('names the check that refused a token, so public mode tells its own token from a foreign one (BC2-023)', async () => {
+    const auth = await makeAuth();
+    const secret = (auth as unknown as { secret: Uint8Array }).secret;
+    const sign = (issuer: string, exp: string | number, key: Uint8Array = secret) =>
+      new SignJWT({ sub: 'user-1', scope: 'read' })
+        .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+        .setIssuedAt()
+        .setIssuer(issuer)
+        .setExpirationTime(exp)
+        .sign(key);
+    const forDesk = await auth.signAccessToken({ sub: 'user-1' }, ['read'], 'https://desk.example.com/mcp');
+    const otherKey = new TextEncoder().encode('a-totally-different-secret-key-32bytes!');
+    const failureOf = async (token: string, audience?: string) =>
+      (await auth.verifyGatewayToken(token, BASE_URL, audience)).failure;
+
+    // Signed with this server's key: a claim failed.
+    expect(await failureOf(forDesk, 'https://billing.example.com/mcp')).toBe('wrong_audience');
+    expect(await failureOf(await sign(auth.issuer, Math.floor(Date.now() / 1000) - 60))).toBe('expired');
+    expect(await failureOf(await sign('https://billing.example.com', '1h'))).toBe('wrong_issuer');
+    // Not signed with it: the signature never checked out.
+    expect(await failureOf(await sign(auth.issuer, '1h', otherKey))).toBe('bad_signature');
+    expect(await failureOf('not-a-jwt')).toBe('malformed');
+    expect(await failureOf(forDesk, 'https://desk.example.com/mcp')).toBeUndefined();
+  });
 });
 
 describe('FrontMcpAuth.verifyGatewayToken — base default (non-gateway instances)', () => {
