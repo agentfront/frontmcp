@@ -12,7 +12,7 @@ test.describe('CodeCall without vm.allowConsole', () => {
   test.use({ server: 'apps/e2e/demo-e2e-codecall/src/main.ts', project: 'demo-e2e-codecall', publicMode: true });
 
   test('refuses a script that uses console before it runs', async ({ mcp }) => {
-    const result = await mcp.tools.call('codecall:execute', { script: "console.log('hi');\nreturn 1;" });
+    const result = await mcp.tools.call('codecall.execute', { script: "console.log('hi');\nreturn 1;" });
 
     expect(result.json<ExecuteResult>().status).toBe('illegal_access');
   });

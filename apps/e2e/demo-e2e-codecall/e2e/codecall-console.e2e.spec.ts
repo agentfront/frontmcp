@@ -18,7 +18,7 @@ test.describe('CodeCall with vm.allowConsole: true', () => {
   });
 
   test("sends the script's console lines to the server's logger", async ({ mcp, server }) => {
-    const result = await mcp.tools.call('codecall:execute', {
+    const result = await mcp.tools.call('codecall.execute', {
       script: "console.log('users', 3);\nconsole.warn('careful');\nreturn 'done';",
     });
 

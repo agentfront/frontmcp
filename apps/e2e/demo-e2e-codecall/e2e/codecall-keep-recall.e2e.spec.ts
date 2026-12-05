@@ -29,37 +29,37 @@ test.describe('CodeCall keep and recall E2E', () => {
     mcp,
     server,
   }) => {
-    const kept = (await mcp.tools.call('codecall:execute', { script: KEEP_OVERDUE })).json<ExecuteResult>();
+    const kept = (await mcp.tools.call('codecall.execute', { script: KEEP_OVERDUE })).json<ExecuteResult>();
     expect(kept).toMatchObject({ status: 'ok', kept: ['overdue'] });
     expect(JSON.stringify(kept)).not.toContain('@');
 
-    const recalled = (await mcp.tools.call('codecall:execute', { script: RECALL_OVERDUE })).json<ExecuteResult>();
+    const recalled = (await mcp.tools.call('codecall.execute', { script: RECALL_OVERDUE })).json<ExecuteResult>();
     expect(recalled.status).toBe('ok');
     expect(recalled.result).toEqual(expect.arrayContaining(['user-1']));
 
     const other = await server.createClient();
-    const elsewhere = (await other.tools.call('codecall:execute', { script: RECALL_OVERDUE })).json<ExecuteResult>();
+    const elsewhere = (await other.tools.call('codecall.execute', { script: RECALL_OVERDUE })).json<ExecuteResult>();
     expect(elsewhere).toMatchObject({ status: 'ok', result: 'not found' });
   });
 
   test('recalls nothing after the TTL', async ({ mcp }) => {
-    await mcp.tools.call('codecall:execute', { script: KEEP_OVERDUE });
+    await mcp.tools.call('codecall.execute', { script: KEEP_OVERDUE });
     await new Promise((resolve) => setTimeout(resolve, 5500));
 
-    const recalled = (await mcp.tools.call('codecall:execute', { script: RECALL_OVERDUE })).json<ExecuteResult>();
+    const recalled = (await mcp.tools.call('codecall.execute', { script: RECALL_OVERDUE })).json<ExecuteResult>();
     expect(recalled).toMatchObject({ status: 'ok', result: 'not found' });
   });
 
   test('passes a 5 MB string kept in one script to a tool in the next, outside the sandbox', async ({ mcp }) => {
     const kept = (
-      await mcp.tools.call('codecall:execute', {
+      await mcp.tools.call('codecall.execute', {
         script: `const doc = await callTool('docs-read', { bytes: ${FIVE_MB} });\nawait keep('doc', doc);\nreturn 'kept';`,
       })
     ).json<ExecuteResult>();
     expect(kept).toMatchObject({ status: 'ok', kept: ['doc'] });
 
     const measured = (
-      await mcp.tools.call('codecall:execute', {
+      await mcp.tools.call('codecall.execute', {
         script:
           "const doc = await recall('doc');\nconst measured = await callTool('docs-measure', { text: doc });\n" +
           'return { held: doc.length, measured };',
