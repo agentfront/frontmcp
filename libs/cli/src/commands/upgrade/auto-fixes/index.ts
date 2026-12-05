@@ -3,6 +3,7 @@ import { betterSqlite3Dependency } from './better-sqlite3-dependency';
 import { directMcpServerScope } from './direct-mcp-server-scope';
 import { esmAppNamespace } from './esm-app-namespace';
 import { mockOAuthServerLenient } from './mock-oauth-server-lenient';
+import { pluginToolNames } from './plugin-tool-names';
 import { servingModeHybrid } from './serving-mode-hybrid';
 
 /** Every automatic fix `frontmcp upgrade` can apply; a breaking-change entry names one by its id. */
@@ -12,6 +13,7 @@ export const AUTO_FIXES: readonly AutoFix[] = [
   directMcpServerScope,
   servingModeHybrid,
   esmAppNamespace,
+  pluginToolNames,
 ];
 
 export function findAutoFix(id: string): AutoFix | undefined {
