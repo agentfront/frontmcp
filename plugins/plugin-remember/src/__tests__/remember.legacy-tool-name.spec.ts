@@ -1,0 +1,146 @@
+/**
+ * Tool-scoped memory stored by 1.x, under the tool's `owner:name` name and encrypted for it, keeps being read by the
+ * tool after the upgrade to 2.0, where its name is `owner.name`. New values are written under the 2.0 name, and the
+ * 1.x entry is dropped once the key is written or forgotten. The fallback goes in 3.0.
+ */
+import type { FrontMcpContext, RunningTool } from '@frontmcp/sdk';
+
+import { legacyToolNameOf, RememberAccessor } from '../providers/remember-accessor.provider';
+import type { RememberStoreInterface } from '../providers/remember-store.interface';
+import { encryptAndSerialize, getKeySourceForScope } from '../remember.crypto';
+import type { RememberPluginOptions } from '../remember.types';
+
+let runningTool: RunningTool | undefined;
+
+jest.mock('@frontmcp/sdk', () => ({
+  ...jest.requireActual('@frontmcp/sdk'),
+  getRunningTool: () => runningTool,
+}));
+
+const SESSION = 'session-1';
+const CUSTOM_KEY = 'legacy-tool-name-test-key';
+const TOOL = { name: 'notes', fullName: 'notebook.notes' };
+const LEGACY_PREFIX = `remember:v2:tool:${encodeURIComponent('notebook:notes')}:${SESSION}:`;
+const NEW_PREFIX = `remember:v2:tool:notebook.notes:${SESSION}:`;
+
+class MapStore implements RememberStoreInterface {
+  readonly data = new Map<string, string>();
+  async setValue(key: string, value: unknown): Promise<void> {
+    this.data.set(key, typeof value === 'string' ? value : JSON.stringify(value));
+  }
+  async getValue<T = unknown>(key: string): Promise<T | undefined> {
+    return this.data.get(key) as T | undefined;
+  }
+  async delete(key: string): Promise<void> {
+    this.data.delete(key);
+  }
+  async exists(key: string): Promise<boolean> {
+    return this.data.has(key);
+  }
+  async keys(pattern = '*'): Promise<string[]> {
+    const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\\\\\*/g, '\u0000');
+    const regex = new RegExp('^' + escaped.replace(/\*/g, '.*').replace(/\u0000/g, '\\*') + '$');
+    return [...this.data.keys()].filter((key) => regex.test(key));
+  }
+  async close(): Promise<void> {
+    this.data.clear();
+  }
+}
+
+/** What 1.x wrote for `key`: the entry, encrypted for the tool's `owner:name` name. */
+async function legacyValue(value: unknown, toolName = 'notebook:notes'): Promise<string> {
+  const now = Date.now();
+  return encryptAndSerialize(
+    { value, createdAt: now, updatedAt: now },
+    getKeySourceForScope('tool', { sessionId: SESSION, toolName }, CUSTOM_KEY),
+  );
+}
+
+describe('RememberAccessor 1.x tool names', () => {
+  let store: MapStore;
+  let accessor: RememberAccessor;
+  const config: RememberPluginOptions = {
+    type: 'memory',
+    encryption: { enabled: true, customKey: CUSTOM_KEY },
+    skipLegacyPurge: true,
+  };
+
+  beforeEach(() => {
+    store = new MapStore();
+    const ctx = { sessionId: SESSION, authInfo: { sessionId: SESSION } } as unknown as FrontMcpContext;
+    accessor = new RememberAccessor(store, ctx, config);
+    runningTool = TOOL;
+  });
+
+  afterEach(() => {
+    runningTool = undefined;
+  });
+
+  it('gives the 1.x name of an owner-prefixed name: the first "." becomes ":"', () => {
+    expect(legacyToolNameOf('notebook.notes')).toBe('notebook:notes');
+    expect(legacyToolNameOf('a.b.c')).toBe('a:b.c');
+    expect(legacyToolNameOf('notes')).toBeUndefined();
+  });
+
+  it('reads a value 1.x stored under the owner:name key, decrypted with its 1.x context', async () => {
+    store.data.set(`${LEGACY_PREFIX}note`, await legacyValue('from 1.x'));
+
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.toBe('from 1.x');
+    await expect(accessor.knows('note', { scope: 'tool' })).resolves.toBe(true);
+    await expect(accessor.getEntry('note', { scope: 'tool' })).resolves.toMatchObject({ value: 'from 1.x' });
+    await expect(accessor.list({ scope: 'tool' })).resolves.toEqual(['note']);
+  });
+
+  it('does not decrypt a 1.x value encrypted for another tool', async () => {
+    store.data.set(`${LEGACY_PREFIX}note`, await legacyValue('other tool', 'notebook:other'));
+
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.toBeUndefined();
+  });
+
+  it('prefers the 2.0 value, and lists a key once', async () => {
+    store.data.set(`${LEGACY_PREFIX}note`, await legacyValue('from 1.x'));
+    await accessor.set('note', 'from 2.0', { scope: 'tool' });
+
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.toBe('from 2.0');
+    await expect(accessor.list({ scope: 'tool' })).resolves.toEqual(['note']);
+  });
+
+  it('writes under the 2.0 name only, and drops the 1.x entry', async () => {
+    store.data.set(`${LEGACY_PREFIX}note`, await legacyValue('from 1.x'));
+
+    await accessor.set('note', 'from 2.0', { scope: 'tool' });
+
+    expect([...store.data.keys()]).toEqual([`${NEW_PREFIX}note`]);
+  });
+
+  it('updates a 1.x value into the 2.0 key', async () => {
+    store.data.set(`${LEGACY_PREFIX}note`, await legacyValue('from 1.x'));
+
+    await expect(accessor.update('note', 'updated', { scope: 'tool' })).resolves.toBe(true);
+
+    expect([...store.data.keys()]).toEqual([`${NEW_PREFIX}note`]);
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.toBe('updated');
+  });
+
+  it('forgets the 1.x value too', async () => {
+    store.data.set(`${LEGACY_PREFIX}note`, await legacyValue('from 1.x'));
+
+    await accessor.forget('note', { scope: 'tool' });
+
+    expect(store.data.size).toBe(0);
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.toBeUndefined();
+  });
+
+  it('reads no 1.x value for a tool name without an owner', async () => {
+    runningTool = { name: 'notes', fullName: 'notes' };
+    store.data.set(`${LEGACY_PREFIX}note`, await legacyValue('from 1.x'));
+
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.toBeUndefined();
+  });
+
+  it('leaves the session scope alone', async () => {
+    store.data.set(`${LEGACY_PREFIX}note`, await legacyValue('from 1.x'));
+
+    await expect(accessor.get('note', { scope: 'session' })).resolves.toBeUndefined();
+  });
+});

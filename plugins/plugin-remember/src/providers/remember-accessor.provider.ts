@@ -10,7 +10,7 @@ import {
   type FrontMcpContext,
   type FrontMcpLogger,
 } from '@frontmcp/sdk';
-import { escapeGlob } from '@frontmcp/utils';
+import { escapeGlob, NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
 
 import { deserializeAndDecrypt, encryptAndSerialize, getKeySourceForScope } from '../remember.crypto';
 import { RememberIdentityError } from '../remember.errors';
@@ -45,6 +45,19 @@ const STORAGE_LAYOUT_VERSION = 'v2';
  */
 function encodeKeyPart(value: string): string {
   return encodeURIComponent(value);
+}
+
+/**
+ * The 1.x full name of a tool, whose owner and name were joined with `:`: `notebook:notes` for `notebook.notes` (the
+ * first `.` becomes `:`). `undefined` for a name with no `.`. Tool-scoped memory stored under it is read when the 2.0
+ * name has none, so it survives the upgrade; new values are written under the 2.0 name only.
+ *
+ * TODO(3.0): remove the 1.x tool-name fallback.
+ */
+export function legacyToolNameOf(toolName: string): string | undefined {
+  const at = toolName.indexOf(NAMESPACED_NAME_SEPARATOR);
+  if (at < 0) return undefined;
+  return `${toolName.slice(0, at)}:${toolName.slice(at + NAMESPACED_NAME_SEPARATOR.length)}`;
 }
 
 /**
@@ -154,6 +167,7 @@ export class RememberAccessor {
       : JSON.stringify(entry);
 
     await this.store.setValue(storageKey, serialized, ttlSeconds);
+    await this.forgetLegacyToolEntry(key, scope);
     return entry;
   }
 
@@ -166,7 +180,7 @@ export class RememberAccessor {
    */
   async get<T>(key: string, options: RememberGetOptions<T> = {}): Promise<T | undefined> {
     const scope = options.scope ?? 'session';
-    const entry = await this.readEntry<T>(this.buildStorageKey(key, scope), scope);
+    const entry = await this.readScopedEntry<T>(key, scope);
     return entry ? entry.value : options.defaultValue;
   }
 
@@ -179,7 +193,7 @@ export class RememberAccessor {
    */
   async getEntry<T>(key: string, options: { scope?: RememberScope } = {}): Promise<RememberEntry<T> | undefined> {
     const scope = options.scope ?? 'session';
-    return this.readEntry<T>(this.buildStorageKey(key, scope), scope);
+    return this.readScopedEntry<T>(key, scope);
   }
 
   /**
@@ -192,6 +206,7 @@ export class RememberAccessor {
     const scope = options.scope ?? 'session';
     const storageKey = this.buildStorageKey(key, scope);
     await this.store.delete(storageKey);
+    await this.forgetLegacyToolEntry(key, scope);
   }
 
   /**
@@ -203,7 +218,7 @@ export class RememberAccessor {
    */
   async knows(key: string, options: RememberKnowsOptions = {}): Promise<boolean> {
     const scope = options.scope ?? 'session';
-    return (await this.readEntry(this.buildStorageKey(key, scope), scope)) !== undefined;
+    return (await this.readScopedEntry(key, scope)) !== undefined;
   }
 
   /**
@@ -214,13 +229,23 @@ export class RememberAccessor {
    */
   async list(options: RememberListOptions = {}): Promise<string[]> {
     const scope = options.scope ?? 'session';
-    const scopePrefix = this.buildScopePrefix(scope);
+    const keys = await this.listReadableKeys(scope, options.pattern);
+    // TODO(3.0): remove the 1.x tool-name fallback.
+    const legacyToolName = scope === 'tool' ? legacyToolNameOf(this.toolName) : undefined;
+    if (!legacyToolName) return keys;
+    const legacyKeys = await this.listReadableKeys(scope, options.pattern, legacyToolName);
+    return [...new Set([...keys, ...legacyKeys])];
+  }
+
+  /** The keys of `scope` (of `toolName`'s tool memory, for the tool scope) that `get()` would return a value for. */
+  private async listReadableKeys(scope: RememberScope, pattern = '*', toolName = this.toolName): Promise<string[]> {
+    const scopePrefix = this.buildScopePrefix(scope, toolName);
     // An id may hold `*`, which encoding keeps: the ids are matched literally, and the prefix checked again.
     const literalPrefix = this.keyPrefix + escapeGlob(scopePrefix.slice(this.keyPrefix.length));
-    const storageKeys = (await this.store.keys(literalPrefix + (options.pattern ?? '*'))).filter((storageKey) =>
+    const storageKeys = (await this.store.keys(literalPrefix + pattern)).filter((storageKey) =>
       storageKey.startsWith(scopePrefix),
     );
-    const entries = await Promise.all(storageKeys.map((storageKey) => this.readEntry(storageKey, scope)));
+    const entries = await Promise.all(storageKeys.map((storageKey) => this.readEntry(storageKey, scope, toolName)));
 
     return storageKeys
       .filter((_storageKey, index) => entries[index] !== undefined)
@@ -264,6 +289,7 @@ export class RememberAccessor {
 
     const storageTtl = expiresAt !== undefined ? remainingSeconds(expiresAt, writtenAt) : undefined;
     await this.store.setValue(storageKey, serialized, storageTtl);
+    await this.forgetLegacyToolEntry(key, scope);
     return true;
   }
 
@@ -314,8 +340,33 @@ export class RememberAccessor {
   /**
    * Build the full storage key including scope prefix.
    */
-  private buildStorageKey(key: string, scope: RememberScope): string {
-    return this.buildScopePrefix(scope) + key;
+  private buildStorageKey(key: string, scope: RememberScope, toolName = this.toolName): string {
+    return this.buildScopePrefix(scope, toolName) + key;
+  }
+
+  /**
+   * The entry of `key` in `scope`. Tool-scoped memory stored by 1.x, under the tool's `owner:name` name (and
+   * encrypted for it), is read when the 2.0 name has no entry.
+   */
+  private async readScopedEntry<T>(key: string, scope: RememberScope): Promise<RememberEntry<T> | undefined> {
+    const entry = await this.readEntry<T>(this.buildStorageKey(key, scope), scope);
+    if (entry || scope !== 'tool') return entry;
+    // TODO(3.0): remove the 1.x tool-name fallback.
+    const legacyToolName = legacyToolNameOf(this.toolName);
+    if (!legacyToolName) return undefined;
+    return this.readEntry<T>(this.buildStorageKey(key, scope, legacyToolName), scope, legacyToolName);
+  }
+
+  /**
+   * Deletes the 1.x entry of a tool-scoped `key` once the 2.0 one is written or forgotten, so the fallback read never
+   * brings an older value back.
+   *
+   * TODO(3.0): remove the 1.x tool-name fallback.
+   */
+  private async forgetLegacyToolEntry(key: string, scope: RememberScope): Promise<void> {
+    if (scope !== 'tool') return;
+    const legacyToolName = legacyToolNameOf(this.toolName);
+    if (legacyToolName) await this.store.delete(this.buildStorageKey(key, scope, legacyToolName));
   }
 
   /**
@@ -386,7 +437,7 @@ export class RememberAccessor {
    * the same storage key as identity `a:b` with key `c` — one client reading or overwriting
    * another's value through nothing more exotic than a colon in a name.
    */
-  private buildScopePrefix(scope: RememberScope): string {
+  private buildScopePrefix(scope: RememberScope, toolName = this.toolName): string {
     switch (scope) {
       case 'session':
         return `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:session:${encodeKeyPart(this.resolveSessionIdentity())}:`;
@@ -407,7 +458,7 @@ export class RememberAccessor {
       case 'tool':
         return (
           `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:tool:` +
-          `${encodeKeyPart(this.toolName)}:${encodeKeyPart(this.resolveSessionIdentity())}:`
+          `${encodeKeyPart(toolName)}:${encodeKeyPart(this.resolveSessionIdentity())}:`
         );
       case 'global':
         return `${this.keyPrefix}global:`;
@@ -417,7 +468,7 @@ export class RememberAccessor {
   /**
    * Get the encryption key source for a scope.
    */
-  private getKeySource(scope: RememberScope) {
+  private getKeySource(scope: RememberScope, toolName = this.toolName) {
     // Must match the namespace: a key derived from the raw '__stateless__' id would be the
     // same constant for every client, exactly as the storage key was.
     const needsSessionIdentity = scope === 'session' || scope === 'tool';
@@ -427,21 +478,25 @@ export class RememberAccessor {
       {
         sessionId: needsSessionIdentity ? this.resolveSessionIdentity() : this.ctx.sessionId,
         userId: this.userIdentity,
-        toolName: scope === 'tool' ? this.toolName : undefined,
+        toolName: scope === 'tool' ? toolName : undefined,
       },
       this.config.encryption?.customKey,
     );
   }
 
   /** The entry stored under `storageKey`, if readable and unexpired; an expired one is deleted. */
-  private async readEntry<T>(storageKey: string, scope: RememberScope): Promise<RememberEntry<T> | undefined> {
+  private async readEntry<T>(
+    storageKey: string,
+    scope: RememberScope,
+    toolName = this.toolName,
+  ): Promise<RememberEntry<T> | undefined> {
     const stored = await this.store.getValue<unknown>(storageKey);
     if (!stored) return undefined;
     // Entries a Redis or Vercel KV store wrote before it JSON-encoded strings come back already parsed.
     const raw = typeof stored === 'string' ? stored : JSON.stringify(stored);
 
     const entry = this.encryptionEnabled
-      ? await deserializeAndDecrypt<RememberEntry<T>>(raw, this.getKeySource(scope))
+      ? await deserializeAndDecrypt<RememberEntry<T>>(raw, this.getKeySource(scope, toolName))
       : this.parseEntry<T>(raw);
     if (!entry) return undefined;
 
