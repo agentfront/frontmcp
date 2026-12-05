@@ -397,8 +397,8 @@ describe('EncryptedRedisVault', () => {
     it('should not store credential when consent blocks app', async () => {
       const consent: VaultConsentRecord = {
         enabled: true,
-        selectedToolIds: ['github:create_issue'],
-        availableToolIds: ['slack:send_message', 'github:create_issue'],
+        selectedToolIds: ['github.create_issue'],
+        availableToolIds: ['slack.send_message', 'github.create_issue'],
         consentedAt: Date.now(),
         version: '1.0',
       };
@@ -431,6 +431,44 @@ describe('EncryptedRedisVault', () => {
     });
 
     it('should store credential when consent allows app', async () => {
+      const consent: VaultConsentRecord = {
+        enabled: true,
+        selectedToolIds: ['slack.send_message'],
+        availableToolIds: ['slack.send_message'],
+        consentedAt: Date.now(),
+        version: '1.0',
+      };
+
+      const entry = await withContext(() =>
+        vault.create({
+          userSub: 'user-123',
+          clientId: 'client-456',
+          consent,
+        }),
+      );
+
+      await withContext(() =>
+        vault.addAppCredential(entry.id, {
+          appId: 'slack',
+          providerId: 'slack-oauth',
+          credential: {
+            type: 'oauth',
+            accessToken: 'token',
+            tokenType: 'Bearer',
+            scopes: [],
+          },
+          acquiredAt: Date.now(),
+          isValid: true,
+        }),
+      );
+
+      const credential = await withContext(() => vault.getCredential(entry.id, 'slack', 'slack-oauth'));
+      expect(credential).not.toBeNull();
+    });
+  });
+
+  describe('OAuth Refresh', () => {
+    it('still stores a credential for a consent stored before 2.0 under app:tool', async () => {
       const consent: VaultConsentRecord = {
         enabled: true,
         selectedToolIds: ['slack:send_message'],
@@ -557,7 +595,7 @@ describe('EncryptedRedisVault', () => {
       const pending = await withContext(() =>
         vault.createPendingAuth(entry.id, {
           appId: 'slack',
-          toolId: 'slack:send_message',
+          toolId: 'slack.send_message',
           authUrl: 'https://example.com/oauth',
         }),
       );

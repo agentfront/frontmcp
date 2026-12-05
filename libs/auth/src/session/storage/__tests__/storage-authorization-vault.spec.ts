@@ -31,8 +31,8 @@ describe('StorageAuthorizationVault', () => {
 
   const createTestConsent = (): VaultConsentRecord => ({
     enabled: true,
-    selectedToolIds: ['app1:tool1', 'app1:tool2'],
-    availableToolIds: ['app1:tool1', 'app1:tool2', 'app2:tool1'],
+    selectedToolIds: ['app1.tool1', 'app1.tool2'],
+    availableToolIds: ['app1.tool1', 'app1.tool2', 'app2:tool1'],
     consentedAt: Date.now(),
     version: '1.0',
   });
@@ -470,8 +470,8 @@ describe('StorageAuthorizationVault', () => {
           clientId: 'client456',
           consent: {
             enabled: true,
-            selectedToolIds: ['other-app:tool1'],
-            availableToolIds: ['app1:tool1', 'other-app:tool1'],
+            selectedToolIds: ['other-app.tool1'],
+            availableToolIds: ['app1.tool1', 'other-app.tool1'],
             consentedAt: Date.now(),
             version: '1.0',
           },
@@ -490,8 +490,8 @@ describe('StorageAuthorizationVault', () => {
           clientId: 'client456',
           consent: {
             enabled: true,
-            selectedToolIds: ['app1:tool1'],
-            availableToolIds: ['app1:tool1'],
+            selectedToolIds: ['app1.tool1'],
+            availableToolIds: ['app1.tool1'],
             consentedAt: Date.now(),
             version: '1.0',
           },
@@ -558,8 +558,8 @@ describe('StorageAuthorizationVault', () => {
           clientId: 'client456',
           consent: {
             enabled: true,
-            selectedToolIds: ['app1:tool1'],
-            availableToolIds: ['app1:tool1', 'app2:tool1'],
+            selectedToolIds: ['app1.tool1'],
+            availableToolIds: ['app1.tool1', 'app2:tool1'],
             consentedAt: Date.now(),
             version: '1.0',
           },
@@ -663,8 +663,8 @@ describe('StorageAuthorizationVault', () => {
           clientId: 'client456',
           consent: {
             enabled: true,
-            selectedToolIds: ['app1:tool1'],
-            availableToolIds: ['app1:tool1'],
+            selectedToolIds: ['app1.tool1'],
+            availableToolIds: ['app1.tool1'],
             consentedAt: Date.now(),
             version: '1.0',
           },
@@ -674,14 +674,31 @@ describe('StorageAuthorizationVault', () => {
         expect(should).toBe(true);
       });
 
+      it('still reads a consent stored before 2.0 under app:tool', async () => {
+        const entry = await vault.create({
+          userSub: 'user123',
+          clientId: 'client456',
+          consent: {
+            enabled: true,
+            selectedToolIds: ['app1:tool1'],
+            availableToolIds: ['app1:tool1'],
+            consentedAt: Date.now(),
+            version: '1.0',
+          },
+        });
+
+        expect(await vault.shouldStoreCredential(entry.id, 'app1')).toBe(true);
+        expect(await vault.shouldStoreCredential(entry.id, 'app')).toBe(false);
+      });
+
       it('should return false when app tools are not in consent', async () => {
         const entry = await vault.create({
           userSub: 'user123',
           clientId: 'client456',
           consent: {
             enabled: true,
-            selectedToolIds: ['other-app:tool1'],
-            availableToolIds: ['app1:tool1', 'other-app:tool1'],
+            selectedToolIds: ['other-app.tool1'],
+            availableToolIds: ['app1.tool1', 'other-app.tool1'],
             consentedAt: Date.now(),
             version: '1.0',
           },
@@ -697,17 +714,17 @@ describe('StorageAuthorizationVault', () => {
           clientId: 'client456',
           consent: {
             enabled: true,
-            selectedToolIds: ['app1:tool1'],
-            availableToolIds: ['app1:tool1', 'app1:tool2'],
+            selectedToolIds: ['app1.tool1'],
+            availableToolIds: ['app1.tool1', 'app1.tool2'],
             consentedAt: Date.now(),
             version: '1.0',
           },
         });
 
-        const shouldTool1 = await vault.shouldStoreCredential(entry.id, 'app1', ['app1:tool1']);
+        const shouldTool1 = await vault.shouldStoreCredential(entry.id, 'app1', ['app1.tool1']);
         expect(shouldTool1).toBe(true);
 
-        const shouldTool2 = await vault.shouldStoreCredential(entry.id, 'app1', ['app1:tool2']);
+        const shouldTool2 = await vault.shouldStoreCredential(entry.id, 'app1', ['app1.tool2']);
         expect(shouldTool2).toBe(false);
       });
     });
