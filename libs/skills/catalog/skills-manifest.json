@@ -448,7 +448,7 @@
         },
         {
           "name": "use-this-fail-for-business-errors",
-          "constraint": "`this.fail(new SomeMcpError(...))` for business-logic errors — never raw `throw new Error(...)`.",
+          "constraint": "`this.fail('message')`, `ToolError` or `this.fail(new SomeMcpError(...))` for business-logic errors — never raw `throw new Error(...)` or `this.fail(new Error(...))`.",
           "severity": "required"
         },
         {

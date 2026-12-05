@@ -1,6 +1,6 @@
 ---
 name: use-this-fail-for-business-errors
-constraint: '`this.fail(new SomeMcpError(...))` for business-logic errors — never raw `throw new Error(...)`.'
+constraint: "`this.fail('message')`, `ToolError` or `this.fail(new SomeMcpError(...))` for business-logic errors — never raw `throw new Error(...)` or `this.fail(new Error(...))`."
 severity: required
 ---
 
@@ -8,17 +8,25 @@ severity: required
 
 ## The rule
 
-For errors the user / agent should see (not-found, permission-denied, invalid-input, conflict, etc.), use `this.fail(new SomeMcpError(...))`. Never `throw new Error(...)` — the raw `Error` message gets REDACTED before reaching the client.
+For errors the user / agent should see (not-found, permission-denied, invalid-input, conflict, etc.), use `this.fail('message')`, `throw new ToolError(message, { code, data })`, or `this.fail(new SomeMcpError(...))`. Never `throw new Error(...)` or `this.fail(new Error(...))` for them: a plain `Error`'s message is MASKED in production, thrown or passed to `this.fail()` alike.
 
 ## Good
 
 ```typescript
-import { PublicMcpError, ResourceNotFoundError } from '@frontmcp/sdk';
+import { PublicMcpError, ResourceNotFoundError, ToolError } from '@frontmcp/sdk';
 
 async execute(input: { id: string }) {
   const record = await this.findRecord(input.id);
   if (!record) {
     this.fail(new ResourceNotFoundError(`record:${input.id}`)); // -32002, message reaches client
+  }
+
+  if (record.archived) {
+    this.fail(`Record ${input.id} is archived; restore it with restore_record first`); // TOOL_ERROR, public
+  }
+
+  if (record.locked) {
+    throw new ToolError('Record is locked by another edit', { code: 'RECORD_LOCKED', data: { id: input.id } });
   }
 
   if (record.tenantId !== this.auth.claims['tenantId']) {
@@ -32,29 +40,34 @@ async execute(input: { id: string }) {
 ## Bad
 
 ```typescript
-// ❌ raw Error — message REDACTED to "Internal error" before reaching client
+// ❌ raw Error — message MASKED in production before reaching the client
 async execute(input: { id: string }) {
   const record = await this.findRecord(input.id);
   if (!record) {
-    throw new Error(`record:${input.id} not found`); // client sees "Internal error"
+    throw new Error(`record:${input.id} not found`); // TOOL_EXECUTION_ERROR: "Internal FrontMCP error … error ID: err_…"
+  }
+  if (record.archived) {
+    this.fail(new Error('Record is archived')); // the same: TOOL_EXECUTION_ERROR, masked
   }
 }
 ```
 
 ## Why
 
-| You throw                              | Client sees                                                  |
-| -------------------------------------- | ------------------------------------------------------------ |
-| `new PublicMcpError('Quota exceeded')` | `{ code: -32603, message: 'Quota exceeded' }`                |
-| `new ResourceNotFoundError('user:42')` | `{ code: -32002, message: 'user:42' }`                       |
-| `new Error('Quota exceeded')`          | `{ code: -32603, message: 'Internal error' }` ← **redacted** |
+| You throw or pass to `this.fail()`     | `tools/call` answer (production)                                                      |
+| -------------------------------------- | ------------------------------------------------------------------------------------- |
+| `'Quota exceeded'` (to `this.fail`)    | `isError` result, text `Quota exceeded`, `_meta.code: 'TOOL_ERROR'`                   |
+| `new ToolError('Quota exceeded')`      | the same                                                                              |
+| `new ResourceNotFoundError('user:42')` | `isError` result, `_meta.code: 'RESOURCE_NOT_FOUND'` (`-32002` from `resources/read`) |
+| `new Error('Quota exceeded')`          | `isError` result, `_meta.code: 'TOOL_EXECUTION_ERROR'`, text **masked**               |
 
-Raw `Error`s are treated as potentially-sensitive infrastructure errors. The framework REDACTS the message before the client sees it (to avoid leaking stack traces, internal IDs, env vars, etc.). `PublicMcpError` (and subclasses) explicitly opt the message into the response.
+Raw `Error`s are treated as potentially-sensitive infrastructure errors. The framework MASKS the message before the client sees it in production (to avoid leaking stack traces, database URLs, env vars, etc.); in development it shows the message with a hint to use `ToolError`. A string passed to `this.fail()`, `ToolError` and `PublicMcpError` (and subclasses) explicitly opt the message into the response.
 
 ## Common error classes
 
 | Class                            | Error code                               | HTTP        | Use for                                                                    |
 | -------------------------------- | ---------------------------------------- | ----------- | -------------------------------------------------------------------------- |
+| `ToolError`                      | `'TOOL_ERROR'` or the `code` you pass    | 400         | A message for the model, with optional `data` and `remedy`                 |
 | `PublicMcpError`                 | —                                        | —           | Base. Subclass for domain-specific public errors                           |
 | `ResourceNotFoundError`          | `'RESOURCE_NOT_FOUND'` (-32002 JSON-RPC) | 404         | "Thing doesn't exist"                                                      |
 | `InvalidInputError`              | `'INVALID_INPUT'`                        | 400         | Cross-field / business-rule input validation (Zod handles per-field shape) |
@@ -64,7 +77,7 @@ Raw `Error`s are treated as potentially-sensitive infrastructure errors. The fra
 
 ## When to throw raw `Error` (or just let it propagate)
 
-For **infrastructure errors** that genuinely should be redacted — network failure, DB unavailable, file-system error. Don't catch them; just let them propagate. The framework wraps them in `InternalMcpError` with the message redacted, and logs the original for ops.
+For **infrastructure errors** that genuinely should be masked — network failure, DB unavailable, file-system error. Don't catch them; just let them propagate. The framework answers them as `TOOL_EXECUTION_ERROR` (`RESOURCE_READ_ERROR`, `PROMPT_EXECUTION_FAILED`) with the message masked in production, and logs the original once, with the error ID the client sees.
 
 ## Verification
 
