@@ -1,14 +1,25 @@
 /**
  * One error contract (#1704), through a real server and its MCP client: an error answers with the same code whether
  * a tool, resource or prompt throws it or passes it to `this.fail()`; `this.fail('message')` is public; a plain
- * `Error` is masked in production.
+ * `Error` is masked in production on every path, the list handlers included.
  */
 import 'reflect-metadata';
 
 import { ConcurrencyLimitError } from '@frontmcp/guard';
 import { z } from '@frontmcp/lazy-zod';
 
-import { App, LogLevel, Prompt, PromptContext, Resource, ResourceContext, Tool, ToolContext } from '../../common';
+import {
+  App,
+  FlowHooksOf,
+  LogLevel,
+  Plugin,
+  Prompt,
+  PromptContext,
+  Resource,
+  ResourceContext,
+  Tool,
+  ToolContext,
+} from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { ToolError } from '../mcp.error';
 
@@ -65,12 +76,24 @@ class BriefMessagePrompt extends PromptContext {
   }
 }
 
+const ListPromptsHook = FlowHooksOf('prompts:list-prompts');
+
+/** A plugin whose list hook fails with an error that carries a secret, as a database driver's does. */
+@Plugin({ name: 'leaky-list' })
+class LeakyListPlugin {
+  @ListPromptsHook.Will('findPrompts')
+  failList() {
+    throw new Error(`catalog query failed: ${SECRET}`);
+  }
+}
+
 @App({
   id: 'desk',
   name: 'Desk',
   tools: [LookupTool],
   resources: [ReportResource, ArchivedResource],
   prompts: [BriefPrompt, BriefMessagePrompt],
+  plugins: [LeakyListPlugin],
 })
 class DeskApp {}
 
@@ -155,5 +178,13 @@ describe('one error contract, in production', () => {
     expect(resource?.data).toMatchObject({ code: 'RESOURCE_ERROR' });
     expect(prompt?.message).toContain('No brief for an empty week.');
     expect(prompt?.data).toMatchObject({ code: 'PROMPT_ERROR' });
+  });
+
+  it('masks a list hook failure, as every other path does, with data.code and data.errorId', async () => {
+    const listed = await failure(() => client.listPrompts());
+
+    expect(listed?.code).toBe(-32603);
+    expect(listed?.message).not.toContain('hunter2');
+    expect(listed?.data).toMatchObject({ code: 'SERVER_ERROR', errorId: expect.any(String) });
   });
 });

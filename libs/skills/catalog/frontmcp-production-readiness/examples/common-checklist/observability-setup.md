@@ -43,7 +43,7 @@ export class MonitoredOperationTool extends ToolContext {
 
     if (!result) {
       // Use this.fail() with specific errors — never expose stack traces
-      this.fail(new Error(`Operation not found: ${input.operationId}`));
+      this.fail(`Operation not found: ${input.operationId}`);
     }
 
     // Report progress for long-running operations

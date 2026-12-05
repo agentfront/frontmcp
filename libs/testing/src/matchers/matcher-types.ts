@@ -41,7 +41,7 @@ export interface McpResultMatchers<R = unknown> {
 
   /**
    * Check if result is an error, optionally with a specific error code
-   * @param expectedCode - A JSON-RPC error code (number), or a tool error code (string) matched against `_meta.code`
+   * @param expectedCode - A JSON-RPC error code (number), or a FrontMCP error code (string) matched against `_meta.code` of an `isError` result or `data.code` of a JSON-RPC error
    *
    * @example
    * ```typescript

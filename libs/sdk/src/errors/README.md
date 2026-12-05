@@ -20,6 +20,7 @@ const response = formatMcpErrorResponse(error);
 ```
 McpError (abstract base)
 ├── PublicMcpError (safe to expose to clients)
+│   ├── ToolError (a message for the model; this.fail('message') makes one)
 │   ├── ToolNotFoundError
 │   ├── ResourceNotFoundError
 │   ├── InvalidResourceUriError
@@ -151,18 +152,41 @@ throw new ToolExecutionError('my-tool', dbError);
 // Prod: Internal FrontMCP error. Please contact support with error ID: err_a1b2c3d4
 ```
 
+## One error contract
+
+`toMcpAnswer(error, { method, protocolVersion, stage })` (`mcp-answer.ts`) is the one function that answers an error,
+on every path: `tools/call`, `resources/read`, `prompts/get`, the list and completion handlers, `tasks/*` and the
+task runner (which stores exactly what it returns), `skills/*`, `events/*` and the 2026-07-28 dispatcher.
+
+- **The class decides.** `code` is `_meta.code` / `data.code`. The JSON-RPC code is the class's `toJsonRpcError()`
+  code, else its `mcpErrorCode`, else its status's (`jsonRpcCodeForStatus`: 401 `-32001`, 403 `-32003`, 413
+  `-32600`, 400/404/422 `-32602`, anything else `-32603`). `outcome` is `'result'` (an `isError` result in
+  `tools/call`) or `'protocol'` (a JSON-RPC error there too). Every other method answers a JSON-RPC error.
+- **Thrown or failed, the same.** `this.fail(error)` answers as `throw error`. A plain `Error` out of an entry's own
+  code is `TOOL_EXECUTION_ERROR` / `RESOURCE_READ_ERROR` / `PROMPT_EXECUTION_FAILED` (`entryFailure`); out of a hook
+  or framework stage, `SERVER_ERROR`. Every FrontMCP error keeps its own code (`isClientFacingError`).
+- **Public by choice.** `this.fail('message')` and `new ToolError(message, { code, data, remedy })` are public. A
+  plain `Error`'s message is masked in production on every path; development shows it with `MASKED_ERROR_HINT`.
+- **Recognised by brand.** A FrontMCP error carries `Symbol.for('frontmcp.error')` and a string `code`
+  (`isFrontMcpError` in `@frontmcp/utils`), so another copy of the SDK's error answers the same.
+- **Logged once**, with the `errorId` the client sees.
+- On protocol 2026-07-28 `-32002` is `-32602`; a missing client capability is `-32021` with HTTP 400. Nothing
+  else in `-32020..-32099` is emitted.
+
 ## Error Response Format
 
-All errors are formatted as MCP-compliant responses:
+An `isError` result's `_meta` and a JSON-RPC error's `data` carry the same fields: `code`, `errorId`, `timestamp`,
+`remedy` when set, the class's `publicData()` (an explicit allow-list per class), and `stack` in development only.
 
 ```typescript
 {
   content: [{ type: 'text', text: 'Error message' }],
   isError: true,
   _meta: {
+    code: 'TOOL_ERROR',
     errorId: 'err_a1b2c3d4e5f6g7h8',
-    code: 'TOOL_NOT_FOUND',
     timestamp: '2025-01-04T10:30:00.000Z',
+    // ...publicData(), remedy
     stack: '...' // Only in development
   }
 }
@@ -197,6 +221,7 @@ MCP_ERROR_CODES.METHOD_NOT_FOUND; // -32601
 MCP_ERROR_CODES.INVALID_PARAMS; // -32602
 MCP_ERROR_CODES.INTERNAL_ERROR; // -32603
 MCP_ERROR_CODES.PARSE_ERROR; // -32700
+MCP_ERROR_CODES.MISSING_REQUIRED_CLIENT_CAPABILITY; // -32021 (MCP 2026-07-28)
 ```
 
 ## Usage Examples

@@ -2,11 +2,14 @@ import { App } from '@frontmcp/sdk';
 
 import ConfirmActionPrompt from './prompts/confirm-action.prompt';
 import ErrorExplanationPrompt from './prompts/error-explanation.prompt';
+import ArchivedReportResource from './resources/archived-report.resource';
+import BrokenReportResource from './resources/broken-report.resource';
 import ConfirmationResource from './resources/confirmation.resource';
 import ErrorCodesResource from './resources/error-codes.resource';
 import ConfirmDeleteTool from './tools/confirm-delete.tool';
 import GetTicketTool from './tools/get-ticket.tool';
 import LookupOrdersTool from './tools/lookup-orders.tool';
+import ReportFailureTool from './tools/report-failure.tool';
 import SuccessfulTool from './tools/successful.tool';
 import SummarizeTicketTool from './tools/summarize-ticket.tool';
 import ThrowCustomErrorTool from './tools/throw-custom-error.tool';
@@ -26,8 +29,9 @@ import ThrowValidationErrorTool from './tools/throw-validation-error.tool';
     SummarizeTicketTool,
     ConfirmDeleteTool,
     LookupOrdersTool,
+    ReportFailureTool,
   ],
-  resources: [ErrorCodesResource, ConfirmationResource],
+  resources: [ErrorCodesResource, ConfirmationResource, ArchivedReportResource, BrokenReportResource],
   prompts: [ErrorExplanationPrompt, ConfirmActionPrompt],
 })
 export class ErrorsApp {}

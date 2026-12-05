@@ -78,7 +78,7 @@ export class RateLimitedActionTool extends ToolContext {
     const { allowed, remaining } = await result.json();
 
     if (!allowed) {
-      this.fail(new Error(`Rate limit exceeded for user ${input.userId}`));
+      this.fail(`Rate limit exceeded for user ${input.userId}`);
     }
 
     return { allowed, remaining, action: input.action };

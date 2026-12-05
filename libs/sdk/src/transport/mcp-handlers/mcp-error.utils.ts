@@ -8,7 +8,7 @@
 import { McpError } from '@frontmcp/protocol';
 
 import { toMcpAnswer, type AnswerLogger, type McpAnswerContext } from '../../errors';
-import { failureOf, resultTextOf } from '../../errors/mcp-answer';
+import { resultTextOf } from '../../errors/mcp-answer';
 
 /** The context a handler answers with: its method, and the protocol revision the dispatcher put on `ctx`. */
 export function answerContextOf(
@@ -40,15 +40,3 @@ export function protocolErrorOf(error: unknown, context: McpAnswerContext): Erro
   }
   return new McpError(answer.jsonRpc.code, answer.jsonRpc.message, answer.jsonRpc.data);
 }
-
-/**
- * The protocol `McpError` a handler that does not name its method throws: the answer `toMcpAnswer` gives the error.
- * Prefer `protocolErrorOf` with the request's method and logger.
- */
-export function toSdkMcpError(error: unknown): McpError {
-  const answered = protocolErrorOf(error, { method: 'unknown' });
-  return answered instanceof McpError ? answered : new McpError(-32603, answered.message);
-}
-
-/** The error a failed flow stands for (see `failureOf`). */
-export const errorBehindFlowControl = failureOf;

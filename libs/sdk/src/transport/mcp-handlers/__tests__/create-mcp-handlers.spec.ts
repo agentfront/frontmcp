@@ -23,11 +23,13 @@ import {
   ListResourcesRequestSchema,
   ListResourceTemplatesRequestSchema,
   ListToolsRequestSchema,
+  McpError,
   ReadResourceRequestSchema,
   SubscribeRequestSchema,
   UnsubscribeRequestSchema,
 } from '@frontmcp/protocol';
 
+import { InvalidInputError } from '../../../errors';
 import { createMcpHandlers } from '../index';
 import { type McpHandlerOptions } from '../mcp-handlers.types';
 
@@ -170,5 +172,41 @@ describe('Empty-server list methods end-to-end (issue #407)', () => {
     } finally {
       await server.dispose();
     }
+  });
+});
+
+describe('createMcpHandlers answers every error through the error contract (#1704)', () => {
+  const originalNodeEnv = process.env['NODE_ENV'];
+
+  afterEach(() => {
+    if (originalNodeEnv === undefined) delete process.env['NODE_ENV'];
+    else process.env['NODE_ENV'] = originalNodeEnv;
+  });
+
+  const listTools = (runFlowForOutput: jest.Mock) => {
+    const options = makeOptions();
+    (options.scope as unknown as { runFlowForOutput: jest.Mock }).runFlowForOutput = runFlowForOutput;
+    const handler = createMcpHandlers(options).find((h) => h.requestSchema === ListToolsRequestSchema);
+    if (!handler) throw new Error('no tools/list handler');
+    return Promise.resolve(handler.handler({ method: 'tools/list', params: {} } as never, {} as never)).then(
+      () => undefined,
+      (error: unknown) => error as McpError,
+    );
+  };
+
+  it('masks a list failure in production and names it with data.code and data.errorId', async () => {
+    process.env['NODE_ENV'] = 'production';
+
+    const failure = await listTools(jest.fn().mockRejectedValue(new Error('select * failed: postgres://admin:pw@db')));
+
+    expect(failure).toBeInstanceOf(McpError);
+    expect(failure).toMatchObject({ code: -32603, data: { code: 'SERVER_ERROR', errorId: expect.any(String) } });
+    expect(failure?.message).not.toContain('postgres://');
+  });
+
+  it("answers a FrontMCP error a list raises with the class's code, not -32603", async () => {
+    const failure = await listTools(jest.fn().mockRejectedValue(new InvalidInputError('Invalid pagination cursor')));
+
+    expect(failure).toMatchObject({ code: -32602, data: { code: 'INVALID_INPUT' } });
   });
 });

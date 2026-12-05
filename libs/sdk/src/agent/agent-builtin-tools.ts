@@ -29,7 +29,7 @@ import {
 } from '../common';
 import { isOfferedOnSurface, type CallSurface } from '../common/availability';
 import { InvalidInputError } from '../errors';
-import { errorBehindFlowControl } from '../transport/mcp-handlers/mcp-error.utils';
+import { failureOf } from '../errors/mcp-answer';
 
 /** The surface the agent's model reads on: what `availableWhen.surface: ['agent']` offers. */
 const AGENT_SURFACE: CallSurface = 'agent';
@@ -144,7 +144,7 @@ export async function runAgentBuiltinTool(
   const run = <Name extends FlowName>(flow: Name, input: FlowInputOf<Name>): Promise<FlowOutputOf<Name>> =>
     scope.runFlowForOutput(flow, input).catch((error: unknown) => {
       // A flow that ended with `this.fail(error)` reports that error
-      throw errorBehindFlowControl(error);
+      throw failureOf(error);
     });
 
   switch (name) {

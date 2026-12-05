@@ -105,7 +105,7 @@ export class GetWeatherTool extends ToolContext {
     const response = await this.fetch(url);
 
     if (!response.ok) {
-      this.fail(new Error(`Weather API error: ${response.status} ${response.statusText}`));
+      this.fail(`Weather API error: ${response.status} ${response.statusText}`);
     }
 
     const data = await response.json();
