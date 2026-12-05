@@ -115,8 +115,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +3,146 and +3,144: an app's list hooks run on its own app's slice (#1706)
   // Then -1,431 and -1,434: servingMode 'hybrid' served as 'static' (#1706)
   // Then +318 and +319: namespaced names joined through NAMESPACED_NAME_SEPARATOR, and the 128-character check (#1706)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_395_843 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_403_026 },
+  // Then -61 and -62: owner-prefixed names are owner.name, through one helper (#1706)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_395_782 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_402_964 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
