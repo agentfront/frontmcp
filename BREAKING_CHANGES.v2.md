@@ -662,9 +662,53 @@ Only standard codes, with `data.code` / `_meta.code` as the contract: a rate lim
 
 ## BC2-033: this.callTool() rejects with CalledToolError
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-A failed `this.callTool()` rejects with `CalledToolError` (`CALLED_TOOL_FAILED`, with `cause`, `innerCode` and `innerTool`); input-required, elicitation, credential, capability and task signals still pass through unwrapped (#1704).
+In 1.x a failed `this.callTool()` rejected with what the called tool failed with: after its `this.fail(error)` a `FlowControl` whose message was the error's, with the error (and its `code`) on `originalError`; otherwise the error itself. Uncaught, the caller then answered the called tool's error as its own, so an inner `INVALID_INPUT` read as if the caller's own arguments were wrong (#1704). In 2.0 it rejects with `CalledToolError` (`CALLED_TOOL_FAILED`): `cause` is the called tool's error (a plain `Error` it threw arrives as the `ToolExecutionError` that wraps it), `innerCode` its code (`NO_TICKET`, `INVALID_INPUT`, `TOOL_NOT_FOUND`, `TOOL_EXECUTION_ERROR`, ...) and `innerTool` the name called. Its message names the called tool and, when that error is public, why (`Tool "get-ticket" failed: There's no ticket T-9.`); when it is internal the message is masked in production (`Tool "get-ticket" failed. Please contact support with error ID: ...`), as it would be had a client called that tool. Uncaught, the caller's result is an `isError` result with `_meta.code: CALLED_TOOL_FAILED`, `innerCode` and `innerTool` (`-32603` with the same `data` outside `tools/call`). Each level of nested calls wraps the one below it. A signal the client or the user must handle passes through unwrapped, at any depth and through CodeCall: input required (`INPUT_REQUIRED`, answered `input_required` on 2026-07-28), credentials or authorization required (`TOOL_CREDENTIALS_REQUIRED`, `AUTHORIZATION_REQUIRED`), a missing client capability (`MISSING_REQUIRED_CLIENT_CAPABILITY`, `-32021`), task augmentation (`TASK_AUGMENTATION_REQUIRED`, `TASK_AUGMENTATION_NOT_SUPPORTED`) and the elicitation fallback (`ELICITATION_FALLBACK`); `passesThroughCallTool(error)` says which, by brand and code (`CALL_TOOL_PASS_THROUGH_CODES`). A CodeCall script that calls a tool failing with such a signal stops there, whatever it catches, and `codecall:execute` answers the signal. An `isError` result the called tool answers (a remote tool's, one a hook reshaped) still resolves `this.callTool()`, unchanged. A job's retry reads the called tool's error: a public one is not retried, an internal one is. To change: a `catch` around `this.callTool()` that read `error.originalError` or `error.code` reads `error.cause` and `error.innerCode` (`error instanceof CalledToolError`); one that rethrew `FlowControl` rethrows when `passesThroughCallTool(error)`; a client or test that read the inner code from the caller's result reads `_meta.innerCode`. A tool that should answer the called tool's error as its own catches the `CalledToolError` and rethrows `error.cause`.
+
+**Before:**
+
+```typescript
+// 1.x: summarize-ticket calls get-ticket, which calls this.fail(new PublicMcpError("There's no ticket T-9.", 'NO_TICKET', 404))
+try {
+  await this.callTool('get-ticket', { id: 'T-9' });
+} catch (error) {
+  error instanceof FlowControl;  // true
+  error.message;                 // "There's no ticket T-9."
+  error.originalError.code;      // 'NO_TICKET'
+}
+// 1.x: uncaught, the caller answers get-ticket's error as its own
+{ "isError": true, "content": [{ "type": "text", "text": "There's no ticket T-9." }],
+  "_meta": { "code": "NO_TICKET", "errorId": "err_41", "timestamp": "2026-12-04T10:00:00.000Z" } }
+// 1.x: get-ticket called with { id: 7 }: reads as if the caller's own arguments were wrong
+{ "isError": true, "_meta": { "code": "INVALID_INPUT" } }
+```
+
+**After:**
+
+```typescript
+// 2.0: the same call
+try {
+  await this.callTool('get-ticket', { id: 'T-9' });
+} catch (error) {
+  if (passesThroughCallTool(error)) throw error;  // input required, credentials, -32021, ...: the client handles it
+  error instanceof CalledToolError;  // true
+  error.code;                        // 'CALLED_TOOL_FAILED'
+  error.message;                     // 'Tool "get-ticket" failed: There\'s no ticket T-9.'
+  error.innerCode;                   // 'NO_TICKET'
+  error.innerTool;                   // 'get-ticket'
+  error.cause;                       // the PublicMcpError get-ticket failed with
+}
+// 2.0: uncaught, the caller's result names get-ticket and why
+{ "isError": true, "content": [{ "type": "text", "text": "Tool \"get-ticket\" failed: There's no ticket T-9." }],
+  "_meta": { "innerCode": "NO_TICKET", "innerTool": "get-ticket", "code": "CALLED_TOOL_FAILED",
+             "errorId": "err_41", "timestamp": "2026-12-04T10:00:00.000Z" } }
+// 2.0: get-ticket throws new Error('orders db refused the connection'), in production
+{ "isError": true, "content": [{ "type": "text", "text": "Tool \"get-ticket\" failed. Please contact support with error ID: err_42" }],
+  "_meta": { "innerCode": "TOOL_EXECUTION_ERROR", "innerTool": "get-ticket", "code": "CALLED_TOOL_FAILED", "errorId": "err_42", "timestamp": "..." } }
+// 2.0: an elicitation two this.callTool() calls deep, on 2026-07-28: unchanged, the client answers it
+{ "resultType": "input_required", "inputRequests": { "...": { "method": "elicitation/create" } }, "requestState": "..." }
+```
 
 **Automatic fix:** no
 

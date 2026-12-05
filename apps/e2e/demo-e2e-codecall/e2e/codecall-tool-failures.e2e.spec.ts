@@ -1,6 +1,8 @@
 /**
  * E2E: a script reads the message of a public error a tool passes to `this.fail()`, as an MCP client
- * calling the tool reads it, whether it catches the failure or asks for it with `throwOnError: false`.
+ * calling the tool reads it, whether it catches the failure or asks for it with `throwOnError: false`. A signal the
+ * user must handle (credentials required) is not a failure the script sees: it stops the run and reaches the client
+ * unwrapped, as it passes through `this.callTool()` (#1704).
  */
 import { expect, test } from '@frontmcp/testing';
 
@@ -46,5 +48,22 @@ test.describe('CodeCall tool failures E2E', () => {
     const run = result.json<CodeCallExecuteResult<unknown>>();
     expect(run.status).toBe('tool_error');
     expect(run.error).toMatchObject({ toolName: 'tickets-get', message: "There's no ticket T-9." });
+  });
+
+  test('answers the credentials signal of a called tool to the client, though the script catches it', async ({
+    mcp,
+  }) => {
+    const result = await mcp.tools.call('codecall:execute', {
+      script: `
+        try {
+          await callTool('tickets-sync', {});
+        } catch (error) {
+          return { caught: error.message };
+        }
+        return { caught: false };
+      `,
+    });
+
+    expect(result).toBeError('TOOL_CREDENTIALS_REQUIRED');
   });
 });

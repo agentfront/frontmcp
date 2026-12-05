@@ -1,16 +1,25 @@
 import { z } from '@frontmcp/lazy-zod';
-import { ConcurrencyLimitError, Tool, ToolContext, ToolError } from '@frontmcp/sdk';
+import { ConcurrencyLimitError, Tool, ToolContext, ToolCredentialsRequiredError, ToolError } from '@frontmcp/sdk';
 
 /** Fails the way its `how` says, so a client can compare the answers (#1704). */
 const inputSchema = {
-  how: z.enum(['throw-plain', 'fail-plain', 'fail-message', 'throw-tool-error', 'throw-guard', 'fail-guard']),
+  how: z.enum([
+    'throw-plain',
+    'fail-plain',
+    'fail-message',
+    'throw-tool-error',
+    'throw-guard',
+    'fail-guard',
+    'need-credentials',
+  ]),
 };
 
 type Input = z.infer<z.ZodObject<typeof inputSchema>>;
 
 @Tool({
   name: 'report-failure',
-  description: 'Fails by throwing or by this.fail(), with a plain error, a message, a ToolError or a guard error',
+  description:
+    'Fails by throwing or by this.fail(), with a plain error, a message, a ToolError, a guard error or missing credentials',
   inputSchema,
 })
 export default class ReportFailureTool extends ToolContext {
@@ -30,6 +39,9 @@ export default class ReportFailureTool extends ToolContext {
         throw new ConcurrencyLimitError('report-failure', 1);
       case 'fail-guard':
         this.fail(new ConcurrencyLimitError('report-failure', 1));
+        break;
+      case 'need-credentials':
+        throw new ToolCredentialsRequiredError({ toolId: 'report-failure', providers: ['github'] });
     }
     return { ok: true };
   }
