@@ -1,7 +1,7 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Tool, ToolContext } from '../../common';
-import { JobNotAuthorizedError } from '../../errors';
+import { JobNotAuthorizedError, JobsDisabledError } from '../../errors';
 import type { JobExecutionManager } from '../execution/job-execution.manager';
 import { jobRunUri } from '../job-run-access';
 
@@ -31,7 +31,7 @@ export default class ExecuteJobTool extends ToolContext {
     const jobRegistry = this.scope.jobs;
 
     if (!executionManager || !jobRegistry) {
-      return this.fail(new Error('Jobs system is not enabled'));
+      return this.fail(new JobsDisabledError('job'));
     }
 
     const job = jobRegistry.findByName(input.name);

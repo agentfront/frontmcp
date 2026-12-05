@@ -174,7 +174,7 @@ describe('CodeCall Security Hardening', () => {
     describe('ToolNotFoundError', () => {
       it('should have correct code', () => {
         const error = new ToolNotFoundError('unknown:tool');
-        expect(error.code).toBe(TOOL_CALL_ERROR_CODES.NOT_FOUND);
+        expect(error.code).toBe('TOOL_NOT_FOUND');
       });
 
       it('should store tool name', () => {

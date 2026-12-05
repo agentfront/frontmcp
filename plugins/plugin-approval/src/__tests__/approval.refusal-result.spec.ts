@@ -102,6 +102,16 @@ describe.each([
 
     expect(result._meta?.['code']).toBe('APPROVAL_REQUIRED');
   });
+
+  it('carries the approval state and options in _meta.approval (#1704)', async () => {
+    const result = await refusal(connected);
+
+    expect(result._meta?.['approval']).toEqual({
+      tool: 'ops:deploy_service',
+      state: 'pending',
+      options: { defaultScope: 'session' },
+    });
+  });
 });
 
 describe('approval refusal result in production (#647)', () => {

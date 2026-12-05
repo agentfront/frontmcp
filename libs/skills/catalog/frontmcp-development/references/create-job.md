@@ -677,6 +677,18 @@ Leave it off unless an agent is genuinely meant to author jobs — with it on, a
 
 `get_job_status` / `get_workflow_status` (and `job://runs/{runId}`) return runs started by the calling subject, and another caller's runs only when the job or workflow declares a `read` rule the caller passes; a run record carries the job's inputs and results, so any other `runId` reads as "not found".
 
+The management tools answer each refusal as an `isError` result with its own `_meta.code` and a message the caller reads in production too:
+
+| Code                 | When                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------- |
+| `JOB_RUN_NOT_FOUND`  | `get_job_status`, `get_workflow_status` or `cancel_job` with an unknown run (`_meta.runId`) |
+| `JOBS_DISABLED`      | A job or workflow tool on a server whose jobs system is off (`JobsDisabledError`)           |
+| `JOB_ALREADY_EXISTS` | `register_job` / `register_workflow` with a name already taken                              |
+| `JOB_NOT_AUTHORIZED` | A job or workflow that doesn't exist, or that the caller may not touch                      |
+| `INVALID_INPUT`      | `update_*` or `remove_*` of an entry declared in code                                       |
+
+In 1.x an unknown run was `INVALID_INPUT` from `get_job_status` and a masked `SERVER_ERROR` from `get_workflow_status`, and a disabled jobs system, a taken name or removing an entry declared in code were plain errors, masked as `SERVER_ERROR` in production (#1704).
+
 For finer-grained control, opt out of auto-registration by importing the tool classes manually:
 
 ```typescript

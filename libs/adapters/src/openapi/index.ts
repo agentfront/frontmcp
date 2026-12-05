@@ -13,7 +13,7 @@ export {
 } from './openapi.security';
 export { OpenApiSpecPoller } from './openapi-spec-poller';
 export * from './openapi-spec-poller.types';
-export { OpenAPIFetchError } from './openapi.errors';
+export { OpenAPIFetchError, OpenApiRedirectNotFollowedError, OpenApiUpstreamError } from './openapi.errors';
 
 /**
  * Forward type re-exports from `mcp-from-openapi` so downstream consumers

@@ -80,6 +80,7 @@ export {
   ApprovalExpiredError,
   ChallengeValidationError,
   ApprovalConfigurationError,
+  type ApprovalRequiredData,
   // Grantor factories
   userGrantor,
   adminGrantor,

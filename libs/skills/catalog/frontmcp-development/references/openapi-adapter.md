@@ -436,12 +436,21 @@ FrontMCP's secure defaults:
   `refResolution: { allowedProtocols: ['file'] }`, which allows any file the
   process can read, so set it only for a spec you trust.
 
+### What a client reads when a call fails
+
+A non-2xx answer from the API is an `isError` result whose text is `{ status, error, data }` as JSON and whose
+`_meta` is `{ code: 'OPENAPI_UPSTREAM_ERROR', status, errorId, timestamp }` (`OpenApiUpstreamError`), so a client
+reads the upstream HTTP status from `_meta.status`. An argument of the wrong shape (an object or array for a path,
+header or cookie parameter, a missing required parameter, a path parameter left unresolved) is `INVALID_INPUT` with
+its message. In 1.x the upstream failure was `_meta.errorCode: 'OPENAPI_ERROR'`, and argument shape problems were
+masked as `TOOL_EXECUTION_ERROR` in production (#1704).
+
 ### Tool-execution redirects (a separate phase)
 
 The rules above cover _loading the spec_. **Calling** a generated tool is a different fetch,
 and it never follows redirects either (**GHSA-qh67-4345-cw2q**): the adapter sets
 `redirect: 'manual'` and refuses any 3xx -- and the status-0 `opaqueredirect` response browser
-runtimes return instead -- with `OPENAPI_REDIRECT_NOT_FOLLOWED`.
+runtimes return instead -- with an `isError` result whose `_meta` is `{ code: 'OPENAPI_REDIRECT_NOT_FOLLOWED', status }`.
 
 Following one would send the request to a destination the _upstream_ chose. Only `baseUrl` is
 validated, and only for its scheme, so a 3xx is an unvalidated hop -- including to an internal

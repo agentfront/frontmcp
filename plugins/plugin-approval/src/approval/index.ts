@@ -130,4 +130,5 @@ export {
   ApprovalExpiredError,
   ChallengeValidationError,
   ApprovalConfigurationError,
+  type ApprovalRequiredData,
 } from './errors';
