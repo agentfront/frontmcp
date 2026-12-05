@@ -54,12 +54,12 @@ async execute(input: { id: string }) {
 
 ## Why
 
-| You throw or pass to `this.fail()`     | `tools/call` answer (production)                                                      |
-| -------------------------------------- | ------------------------------------------------------------------------------------- |
-| `'Quota exceeded'` (to `this.fail`)    | `isError` result, text `Quota exceeded`, `_meta.code: 'TOOL_ERROR'`                   |
-| `new ToolError('Quota exceeded')`      | the same                                                                              |
-| `new ResourceNotFoundError('user:42')` | `isError` result, `_meta.code: 'RESOURCE_NOT_FOUND'` (`-32002` from `resources/read`) |
-| `new Error('Quota exceeded')`          | `isError` result, `_meta.code: 'TOOL_EXECUTION_ERROR'`, text **masked**               |
+| You throw or pass to `this.fail()`     | `tools/call` answer (production)                                                                                                         |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `'Quota exceeded'` (to `this.fail`)    | `isError` result, text `Quota exceeded`, `_meta.code: 'TOOL_ERROR'`                                                                      |
+| `new ToolError('Quota exceeded')`      | the same                                                                                                                                 |
+| `new ResourceNotFoundError('user:42')` | `isError` result, `_meta.code: 'RESOURCE_NOT_FOUND'` (from `resources/read`: `-32002` up to protocol 2025-11-25, `-32602` on 2026-07-28) |
+| `new Error('Quota exceeded')`          | `isError` result, `_meta.code: 'TOOL_EXECUTION_ERROR'`, text **masked**                                                                  |
 
 Raw `Error`s are treated as potentially-sensitive infrastructure errors. The framework MASKS the message before the client sees it in production (to avoid leaking stack traces, database URLs, env vars, etc.); in development it shows the message with a hint to use `ToolError`. A string passed to `this.fail()`, `ToolError` and `PublicMcpError` (and subclasses) explicitly opt the message into the response.
 
