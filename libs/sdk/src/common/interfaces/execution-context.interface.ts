@@ -20,7 +20,7 @@ import { ConfigService } from '../../builtin/config/providers/config.service';
 import { FRONTMCP_CONTEXT, type FrontMcpContext } from '../../context';
 import { workerEnvOf } from '../../context/frontmcp-context-storage';
 import { EventsNotEnabledError } from '../../errors/event.errors';
-import { DependencyNotFoundError, RequestContextNotAvailableError } from '../../errors/mcp.error';
+import { DependencyNotFoundError, RequestContextNotAvailableError, ToolError } from '../../errors/mcp.error';
 import { ProviderNotAvailableError } from '../../errors/provider.errors';
 import { OffloadService } from '../../offload/offload.service';
 import type { OffloadCallOptions, OffloadFunction, OffloadModuleRef } from '../../offload/offload.types';
@@ -392,13 +392,24 @@ export abstract class ExecutionContextBase<Out = unknown> {
   /**
    * Fail the execution and trigger error handling.
    *
-   * @throws Always: a `FlowControl` of type `'fail'` carrying `err`'s message, with `err` on `originalError`.
-   *   A surrounding `try`/`catch` catches it like any error, so rethrow a `FlowControl` there, or call
-   *   `this.fail()` outside the `try`.
+   * A message (`this.fail('City "Pariss" not found; did you mean Paris?')`) is public: the model, or the client,
+   * reads it as it is, in production too (see `failureFor`). An error keeps its own code when it is a FrontMCP
+   * error (`ToolError`, `PublicMcpError`, ...); a plain `Error` is answered as the entry's execution error, with its
+   * message masked in production, exactly as when it is thrown.
+   *
+   * @throws Always: a `FlowControl` of type `'fail'` carrying the error's message, with the error on
+   *   `originalError`. A surrounding `try`/`catch` catches it like any error, so rethrow a `FlowControl` there, or
+   *   call `this.fail()` outside the `try`.
    */
-  protected fail(err: Error): never {
-    this._error = err;
-    FlowControl.fail(err);
+  protected fail(err: Error | string): never {
+    const error = typeof err === 'string' ? this.failureFor(err) : err;
+    this._error = error;
+    FlowControl.fail(error);
+  }
+
+  /** The public error `this.fail(message)` fails with: a `ToolError` (`TOOL_ERROR`). */
+  protected failureFor(message: string): Error {
+    return new ToolError(message);
   }
 
   /**

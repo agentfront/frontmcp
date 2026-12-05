@@ -1,4 +1,4 @@
-import { InternalMcpError, MCP_ERROR_CODES, PublicMcpError } from '../../errors/mcp.error';
+import { InternalMcpError, PublicMcpError } from '../../errors/mcp.error';
 
 /**
  * A call stopped waiting for a persistent question: it has no answer yet, or its answer came when the call could no
@@ -39,8 +39,7 @@ export class QuestionSupersededError extends PublicMcpError {
 
 /** No question with this id is waiting for the person answering: it never was, it expired, or it is another's. */
 export class QuestionNotFoundError extends PublicMcpError {
-  readonly mcpErrorCode = MCP_ERROR_CODES.RESOURCE_NOT_FOUND;
-
+  /** An HTTP route's 404 (the question inbox), not a resource: it has no MCP code of its own. */
   constructor() {
     super('No such question.', 'QUESTION_NOT_FOUND', 404);
   }

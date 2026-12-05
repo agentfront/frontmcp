@@ -87,13 +87,13 @@ describe('tasks.maxConcurrentPerSession', () => {
   afterEach(() => finishRunningTasks());
 
   describe('under protocol 2026-07-28, per authenticated subject', () => {
-    it('refuses a task over the cap like the guard does, and admits one once a task finishes', async () => {
+    it('refuses a task over the cap with TASK_CONCURRENCY_LIMIT, and admits one once a task finishes', async () => {
       const responses = await Promise.all([startTask(server, KEY), startTask(server, KEY), startTask(server, KEY)]);
       const outcomes = responses.map(outcomeOf);
 
       expect(outcomes.filter((outcome) => outcome === 'task')).toHaveLength(1);
-      expect(outcomes.filter((outcome) => outcome === 'CONCURRENCY_LIMIT')).toHaveLength(2);
-      const refused = responses.find((response) => outcomeOf(response) === 'CONCURRENCY_LIMIT');
+      expect(outcomes.filter((outcome) => outcome === 'TASK_CONCURRENCY_LIMIT')).toHaveLength(2);
+      const refused = responses.find((response) => outcomeOf(response) === 'TASK_CONCURRENCY_LIMIT');
       expect(JSON.stringify(refused?.message.result)).toContain(
         'Too many tasks in progress for this caller (at most 1 at once)',
       );

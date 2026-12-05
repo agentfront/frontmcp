@@ -260,7 +260,9 @@ export class MrtrExchange {
  * `resultType` is set here rather than by the generic result decorator because
  * an interim result is precisely the case the decorator must not overwrite.
  */
-export function buildInputRequiredResult(signal: InputRequiredSignal): Record<string, unknown> {
+export function buildInputRequiredResult(
+  signal: Pick<InputRequiredSignal, 'inputRequests' | 'requestState'>,
+): Record<string, unknown> {
   return {
     resultType: 'input_required',
     inputRequests: signal.inputRequests,

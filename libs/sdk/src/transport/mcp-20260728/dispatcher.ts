@@ -13,18 +13,19 @@ import {
   MCP_20260728_ERROR_CODES,
   MCP_20260728_REMOVED_METHODS,
   McpError,
+  PROTOCOL_2026_07_28,
   type Implementation,
 } from '@frontmcp/protocol';
 import { sha256Hex } from '@frontmcp/utils';
 
 import { issuerSubjectKey, resolveIssuer } from '../../common/utils/issuer-subject.utils';
 import { type FrontMcpContext } from '../../context';
-import { InputRequiredSignal, MissingClientCapabilityError } from '../../errors';
+import { toMcpAnswer, type AnswerLogger } from '../../errors';
+import { isInputRequired, resultTextOf } from '../../errors/mcp-answer';
 import { type Scope } from '../../scope';
 import { type TaskRecord } from '../../task/task.types';
 import { buildScopedServerOptions } from '../build-scoped-server-options';
 import { createMcpHandlers, methodOfSchema } from '../mcp-handlers';
-import { toSdkMcpError } from '../mcp-handlers/mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from '../mcp-handlers/mcp-handlers.types';
 import { buildDiscoverResult } from './discover';
 import { buildInputRequiredResult, MrtrExchange } from './mrtr';
@@ -239,41 +240,27 @@ function describeInvalidParams(schema: McpHandler['requestSchema'], body: Record
 }
 
 /**
- * Map a thrown error onto a JSON-RPC error payload.
- *
- * The one substantive change from earlier revisions is resource-not-found:
- * `-32002` was retired in favour of `-32602` to align with JSON-RPC. Because
- * the shared handlers still raise the old code (they serve legacy clients too),
- * the translation happens here rather than at the source.
+ * Map a thrown error onto a JSON-RPC error payload: the answer `toMcpAnswer` gives it on protocol 2026-07-28, where a
+ * missing resource is `-32602` (the shared handlers raise `-32002` for 2025-era sessions) and a missing client
+ * capability is `-32021` with HTTP 400.
  */
-export function toJsonRpcError(error: unknown): { status: number; error: JsonRpcErrorPayload } {
-  if (error instanceof MissingClientCapabilityError) {
+export function toJsonRpcError(
+  error: unknown,
+  method = 'unknown',
+  logger?: AnswerLogger,
+): { status: number; error: JsonRpcErrorPayload } {
+  const answer = toMcpAnswer(error, { method, protocolVersion: PROTOCOL_2026_07_28, ...(logger ? { logger } : {}) });
+  if (answer.outcome === 'protocol') {
+    return { status: answer.httpStatus, error: answer.jsonRpc as JsonRpcErrorPayload };
+  }
+  if (answer.outcome === 'result') {
+    // Only tools/call answers with a result, and its handler returns it rather than throwing it
     return {
-      status: 400,
-      error: {
-        code: MCP_20260728_ERROR_CODES.missingRequiredClientCapability,
-        message: error.getPublicMessage(),
-        data: { requiredCapabilities: error.requiredCapabilities },
-      },
+      status: 200,
+      error: { code: -32603, message: resultTextOf(answer.result), data: answer.result._meta },
     };
   }
-
-  const withJsonRpc = error as { toJsonRpcError?: () => JsonRpcErrorPayload } | undefined;
-  let payload: JsonRpcErrorPayload;
-
-  if (typeof withJsonRpc?.toJsonRpcError === 'function') {
-    payload = withJsonRpc.toJsonRpcError();
-  } else {
-    const sdkError = toSdkMcpError(error);
-    // McpError prefixes its message with "MCP error <code>: "; the code is already in the payload
-    const message = sdkError.message.replace(/^MCP error -?\d+: /, '');
-    payload = { code: sdkError.code, message, data: sdkError.data };
-  }
-
-  // Retired in 2026-07-28: resource-not-found is now Invalid Params.
-  if (payload.code === -32002) payload = { ...payload, code: -32602 };
-
-  return { status: 200, error: payload };
+  return { status: 200, error: { code: -32603, message: answer.signal.message } };
 }
 
 /**
@@ -423,6 +410,8 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
 
   const ctx = {
     signal: signal ?? new AbortController().signal,
+    // The revision every shared handler answers its errors for (see toMcpAnswer)
+    protocolVersion: PROTOCOL_2026_07_28,
     requestId: body['id'] as string | number,
     // Tasks outlive the request, so they are stored under the caller's stable
     // principal rather than a per-request identifier that would never be found
@@ -448,7 +437,7 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
 
     return { kind: 'result', result: decorate(raw) };
   } catch (error) {
-    if (error instanceof InputRequiredSignal) {
+    if (isInputRequired(error)) {
       // The spec restricts interim results to prompts/get, resources/read and
       // tools/call. Anywhere else an `input_required` result would be a protocol
       // violation the client is not expecting, so surface it as a server error
@@ -465,7 +454,7 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
       }
       return { kind: 'result', result: decorate(buildInputRequiredResult(error)) };
     }
-    const mapped = toJsonRpcError(error);
+    const mapped = toJsonRpcError(error, method, scope.logger);
     return { kind: 'error', status: mapped.status, error: mapped.error };
   }
 }

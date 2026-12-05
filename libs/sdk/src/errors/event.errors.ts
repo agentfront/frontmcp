@@ -30,9 +30,14 @@ export abstract class EventProtocolError extends PublicMcpError {
     super(message, code, statusCode);
   }
 
+  /** The `data` the events protocol defines for the error. */
+  override publicData(): Record<string, unknown> {
+    return { ...this.data };
+  }
+
   /** The JSON-RPC error a client receives. */
   toJsonRpcError(): { code: number; message: string; data: Record<string, unknown> } {
-    return { code: this.jsonRpcCode, message: this.getPublicMessage(), data: this.data };
+    return { code: this.jsonRpcCode, message: this.getPublicMessage(), data: this.publicData() };
   }
 }
 

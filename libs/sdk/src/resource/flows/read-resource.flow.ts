@@ -33,6 +33,7 @@ import {
   ResourceNotFoundError,
   ResourceReadError,
 } from '../../errors';
+import { entryFailure } from '../../errors/mcp-answer';
 import { invalidOutputFromParseFailure } from '../../errors/mcp.error';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
@@ -489,8 +490,8 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     } catch (error) {
       // `this.respond(value)` set the output and ends the read, which validateOutput and finalize treat as returned
       if (error instanceof FlowControl && error.type === 'respond') return;
-      if (error instanceof FlowControl || isClientFacingError(error)) throw error;
-      throw new ResourceReadError(input.uri, error instanceof Error ? error : undefined);
+      // Thrown or passed to this.fail(), a FrontMCP error keeps its code; anything else is RESOURCE_READ_ERROR
+      throw entryFailure(error, (cause) => new ResourceReadError(input.uri, cause));
     }
   }
 

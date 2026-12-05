@@ -61,14 +61,14 @@ Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client
 
 - [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400 (planned)
 - [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted (planned)
-- [BC2-029](BREAKING_CHANGES.v2.md#bc2-029-one-error-contract-the-error-class-decides-the-answer): One error contract: the error class decides the answer (planned)
+- [BC2-029](BREAKING_CHANGES.v2.md#bc2-029-one-error-contract-the-error-class-decides-the-answer): One error contract: the error class decides the answer
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602 (planned)
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result (planned)
 - [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600 (planned)
 - [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors (planned)
 - [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes (planned)
 - [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code` (planned)
-- [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT (planned)
+- [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
 - [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name (planned)
 - [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of : (planned)
 - [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed (planned)
@@ -77,7 +77,28 @@ Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client
 - [BC2-013](BREAKING_CHANGES.v2.md#bc2-013-a-streamed-2026-07-28-request-closes-once-its-stream-ends): A streamed 2026-07-28 request closes once its stream ends
 - [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2
 
-<!-- TODO: what to check, what to change, how to verify -->
+What each error answers in 2.0 (#1704). A tool error is an `isError: true` result whose `_meta.code` names it; every
+other error is a JSON-RPC error whose `data.code` names it. `_meta` and `data` carry the same fields: `code`,
+`errorId`, `timestamp`, `remedy` when set, the error's own public fields, and `stack` outside production only. Check
+every client that reads codes against this table, FrontMCP's own included (`@frontmcp/testing`, `connect()`, the
+LLM adapters).
+
+| Case                                                                     | 1.x                                 | 2.0                                                                                           | Entry   |
+| ------------------------------------------------------------------------ | ----------------------------------- | --------------------------------------------------------------------------------------------- | ------- |
+| A tool's `this.fail(new Error())`                                        | `_meta.code: SERVER_ERROR`          | `TOOL_EXECUTION_ERROR`, as when thrown (masked in production either way)                      | BC2-029 |
+| A resource's or prompt's `this.fail(new Error())`                        | `-32603`, `data.code: SERVER_ERROR` | `-32603`, `RESOURCE_READ_ERROR` / `PROMPT_EXECUTION_FAILED`                                   | BC2-029 |
+| `this.fail('message')`, `ToolError`                                      | (new)                               | the message as it is; `TOOL_ERROR` (or `RESOURCE_ERROR`, `PROMPT_ERROR`, or the `code` given) | BC2-029 |
+| A guard error thrown in a tool                                           | `TOOL_EXECUTION_ERROR`              | its own code (`CONCURRENCY_LIMIT`, `EXECUTION_TIMEOUT`, ...)                                  | BC2-029 |
+| A 429, 408, 409 or 503 error outside `tools/call`                        | `-32602`                            | `-32603`, with `data.code` (`data.retryAfterMs` for a rate limit)                             | BC2-029 |
+| `RemoteResourceNotFoundError` on a 2025-era session                      | `-32602`                            | `-32002`, as `ResourceNotFoundError`                                                          | BC2-029 |
+| `data.status` (`FEATURE_OFF`, `LAZY_APP_LOAD_FAILED`, `STALE_TOOL_LIST`) | present                             | removed; `data.timestamp` added                                                               | BC2-029 |
+| A 2026-07-28 error with its own JSON-RPC shape                           | no `data.code` / `data.errorId`     | `data.code`, `data.errorId`                                                                   | BC2-029 |
+| `MissingClientCapabilityError` inside a task                             | stored as `-32602`                  | stored as `-32021`                                                                            | BC2-029 |
+| A task over `tasks.maxConcurrentPerSession`                              | `CONCURRENCY_LIMIT`                 | `TASK_CONCURRENCY_LIMIT`, with `maxConcurrent`                                                | BC2-037 |
+
+To verify: run your client's tests against a 2.0 server, and in production check that each error your server means
+for the model is a `this.fail('message')`, a `ToolError` or a public FrontMCP error: a plain `Error` reads as
+`Internal FrontMCP error ... error ID`.
 
 ### The HTTP host and routes
 
@@ -166,7 +187,7 @@ Public, remote and local modes.
 
 One code and shape per error class, on every path.
 
-- [BC2-029](BREAKING_CHANGES.v2.md#bc2-029-one-error-contract-the-error-class-decides-the-answer): One error contract: the error class decides the answer (planned)
+- [BC2-029](BREAKING_CHANGES.v2.md#bc2-029-one-error-contract-the-error-class-decides-the-answer): One error contract: the error class decides the answer
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602 (planned)
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result (planned)
 - [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600 (planned)
@@ -174,7 +195,7 @@ One code and shape per error class, on every path.
 - [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors (planned)
 - [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes (planned)
 - [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code` (planned)
-- [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT (planned)
+- [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
 - [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
 
 <!-- TODO: what to check, what to change, how to verify -->

@@ -1,10 +1,18 @@
-import { bytesToHex, randomBytes } from '@frontmcp/utils';
+import { brandClass, brandFrontMcpError, bytesToHex, isBrandedInstance, randomBytes } from '@frontmcp/utils';
 
 /**
  * Base class for @frontmcp/auth's errors. Lives here to avoid a circular dependency on the SDK, which answers
  * a request that fails with one under its `code`, and with its message only when it `isPublic`.
  */
 export abstract class AuthInternalError extends Error {
+  /**
+   * `instanceof AuthInternalError` also recognises an error from another copy of this package in the process, so
+   * every copy of `@frontmcp/sdk` answers it under its own code.
+   */
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return isBrandedInstance(this, value);
+  }
+
   /**
    * Unique error ID for tracking in logs.
    */
@@ -48,3 +56,6 @@ export abstract class AuthInternalError extends Error {
     return this.message;
   }
 }
+
+brandClass(AuthInternalError, '@frontmcp/auth:AuthInternalError');
+brandFrontMcpError(AuthInternalError);
