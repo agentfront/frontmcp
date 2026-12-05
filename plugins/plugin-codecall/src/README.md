@@ -890,9 +890,9 @@ policyVersion }>`), read from the Approval plugin's `this.approval` (`Symbol.for
 - `approval-elicitation.ts`: asking the person when the server enables elicitation and the client declares it. The
   question shows the tool and the canonical JSON of the arguments (or the script) with hidden characters escaped, and
   is not asked when that is longer than 8192 characters.
-  `codecall:execute` resumes the run from the approved call after each approval (or runs the same script again when
+  `codecall.execute` resumes the run from the approved call after each approval (or runs the same script again when
   it could not pause there), up to 5 times.
-- `review-invocation.ts`: `codecall:invoke` reviewed as `return await callTool(name, <canonical JSON>)`.
+- `review-invocation.ts`: `codecall.invoke` reviewed as `return await callTool(name, <canonical JSON>)`.
 
 The hooks get `{ session, subject, surface }` as `context`. Enclave's reviewers do not pass it on to `reviewer`
 (`ReviewerRequest` is `{ code, analysis, policy, tools }`), and keep decisions by the script's digest alone.
@@ -991,7 +991,7 @@ Behavior:
 
 - No VM is created and no user JS is run.
 - With `review` on, the call is reviewed first, as the one-call script it stands for: a refusal is an error result
-  whose `structuredContent` is the `codecall:execute` review payload (`needs_changes`, `needs_approval`, `denied`,
+  whose `structuredContent` is the `codecall.execute` review payload (`needs_changes`, `needs_approval`, `denied`,
   `review_failed`).
 
 Output:
