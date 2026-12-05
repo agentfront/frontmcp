@@ -58,5 +58,15 @@ export function describeApprovalGate(setupName: string, serverEntry: string): vo
       expect(deployment).toBeSuccessful();
       expect(deployment.json()).toEqual({ deployed: 'search' });
     });
+
+    test('runs the tool with a session approval stored under its 1.x id, ops:deploy-service', async ({ mcp }) => {
+      const granted = await mcp.tools.call('approve-deploy', { legacyId: true });
+      expect(granted.json()).toEqual({ approved: 'ops:deploy-service' });
+
+      const deployment = await mcp.tools.call('deploy-service', { service: 'ledger' });
+
+      expect(deployment).toBeSuccessful();
+      expect(deployment.json()).toEqual({ deployed: 'ledger' });
+    });
   });
 }
