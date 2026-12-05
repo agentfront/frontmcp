@@ -78,11 +78,15 @@ Requires Node.js 24 or later. To add FrontMCP to a project you already have, see
 
 `frontmcp upgrade` moves every `@frontmcp/*` package and `frontmcp` in the project's `package.json` files (workspaces
 included) to one version: `--to <version>`, or the npm `latest` tag. It then applies the automatic fixes of the
-[breaking changes](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v1.md) released in between (the
-edits it can make in your code for an entry), runs the install of the project's package manager, and lists the other
-changes to read and make by hand. `--dry-run` prints all of it and
-changes nothing. A CLI knows the breaking changes up to its own version, so one older than the target changes nothing
-and prints the command that runs the target's CLI (`npx frontmcp@<version> upgrade --to <version>`).
+breaking changes released in between (the edits it can make in your code for an entry), runs the install of the
+project's package manager, and lists the other changes to read and make by hand, each with a link to its entry in
+[`BREAKING_CHANGES.v1.md`](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v1.md) (`BC-` ids) or
+[`BREAKING_CHANGES.v2.md`](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md) (`BC2-` ids).
+`--dry-run` prints all of it and changes nothing. A move from 1.x to 2.x applies the fixes of the 1.x releases it
+crosses first, then those of 2.0. A project already on 2.0.0 or later gets none of the 2.0.0 fixes again; one on a
+2.0.0 pre-release gets them all, and each fix leaves code it already changed as it is. A CLI knows the breaking
+changes up to its own version, so one older than the target changes nothing and prints the command that runs the
+target's CLI (`npx frontmcp@<version> upgrade --to <version>`).
 The changes planned for 2.0 are in
 [`BREAKING_CHANGES.v2.md`](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md). 1.x keeps its
 behaviour; each entry names the one-time notice that points to it, if any, and the option that switches early.
