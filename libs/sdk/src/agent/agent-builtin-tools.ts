@@ -28,7 +28,8 @@ import {
   type ScopeEntry,
 } from '../common';
 import { isOfferedOnSurface, type CallSurface } from '../common/availability';
-import { InvalidInputError, failureOf } from '../errors';
+import { InvalidInputError } from '../errors';
+import { failureOf } from '../errors/mcp-answer';
 
 /** The surface the agent's model reads on: what `availableWhen.surface: ['agent']` offers. */
 const AGENT_SURFACE: CallSurface = 'agent';

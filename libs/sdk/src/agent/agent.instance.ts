@@ -49,8 +49,8 @@ import {
   AgentVisibilityError,
   InvalidHookFlowError,
   InvalidInputError,
-  failureOf,
 } from '../errors';
+import { failureOf } from '../errors/mcp-answer';
 import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../hooks/entry-class-hooks';
 import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';

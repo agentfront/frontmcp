@@ -1,6 +1,7 @@
 import { McpError as ProtocolMcpError, type McpServer } from '@frontmcp/protocol';
 
-import { isInputRequired, type AnswerLogger } from '../../errors';
+import { type AnswerLogger } from '../../errors';
+import { isInputRequired } from '../../errors/mcp-answer';
 import { servesSkillResources } from '../../skill/sep-2640/sep-2640.serving';
 import callToolRequestHandler from './call-tool-request.handler';
 import completeRequestHandler from './complete-request.handler';
