@@ -6,8 +6,8 @@ import {
 } from '../kept-values/kept-value-script';
 import type { CodeCallJournalEntry } from '../runs/run-record.types';
 
-const KEEP = "const keep = (name, value) => callTool('codecall:keep', { name, value });";
-const RECALL = "const recall = (name) => callTool('codecall:recall', { name });";
+const KEEP = "const keep = (name, value) => callTool('codecall.keep', { name, value });";
+const RECALL = "const recall = (name) => callTool('codecall.recall', { name });";
 
 describe('withKeptValueFunctions', () => {
   it('runs a script that uses neither function exactly as sent', () => {
@@ -54,29 +54,29 @@ describe('withKeptValueFunctions', () => {
 
 describe('kept-value calls in the journal', () => {
   it('tells keep and recall from tool calls by their reserved names', () => {
-    expect(isKeptValueCall('codecall:keep')).toBe(true);
-    expect(isKeptValueCall('codecall:recall')).toBe(true);
+    expect(isKeptValueCall('codecall.keep')).toBe(true);
+    expect(isKeptValueCall('codecall.recall')).toBe(true);
     expect(isKeptValueCall('keep')).toBe(false);
     expect(isKeptValueCall('codecall.execute')).toBe(false);
   });
 
   it('marks a keep or recall entry with its kind and name, and a tool call with neither', () => {
-    expect(keptValueCallOf('codecall:keep', { name: 'overdue', value: [1] })).toEqual({
+    expect(keptValueCallOf('codecall.keep', { name: 'overdue', value: [1] })).toEqual({
       kind: 'keep',
       name: 'overdue',
     });
-    expect(keptValueCallOf('codecall:recall', { name: 'n'.repeat(200) })).toEqual({
+    expect(keptValueCallOf('codecall.recall', { name: 'n'.repeat(200) })).toEqual({
       kind: 'recall',
       name: 'n'.repeat(128),
     });
-    expect(keptValueCallOf('codecall:recall', { name: 42 })).toEqual({ kind: 'recall' });
+    expect(keptValueCallOf('codecall.recall', { name: 42 })).toEqual({ kind: 'recall' });
     expect(keptValueCallOf('users:list', { name: 'overdue' })).toEqual({});
   });
 
   it('lists the names a run kept, once each, without failed keeps or recalls', () => {
     const entry = (fields: Partial<CodeCallJournalEntry>): CodeCallJournalEntry => ({
       position: 1,
-      tool: 'codecall:keep',
+      tool: 'codecall.keep',
       argumentsHash: 'a'.repeat(64),
       outcome: 'success',
       durationMs: 1,
@@ -86,7 +86,7 @@ describe('kept-value calls in the journal', () => {
     const journal = [
       entry({ kind: 'keep', name: 'overdue' }),
       entry({ kind: 'keep', name: 'failed', outcome: 'failure' }),
-      entry({ kind: 'recall', name: 'old', tool: 'codecall:recall' }),
+      entry({ kind: 'recall', name: 'old', tool: 'codecall.recall' }),
       entry({ kind: 'keep', name: 'overdue' }),
       entry({ kind: 'keep', name: 'totals' }),
       entry({ tool: 'users:list' }),

@@ -239,19 +239,19 @@ describe('every CodeCall result validates against the outputSchema its tool list
       paused: { call: { position: 2, tool: 'items.close' }, expiresAt: expect.any(String) },
     });
     const runId = paused['runId'] as string;
-    expect(await answerOf(client, 'codecall:status', { runId })).toMatchObject({
+    expect(await answerOf(client, 'codecall.status', { runId })).toMatchObject({
       status: 'paused',
       paused: { call: { position: 2 } },
     });
     await client.callTool('approvals.grant', { id: (paused['approval'] as { id: string }).id });
-    expect(await answerOf(client, 'codecall:resume', { runId })).toMatchObject({
+    expect(await answerOf(client, 'codecall.resume', { runId })).toMatchObject({
       status: 'ok',
       result: { closed: 'i1' },
       runId,
     });
 
     const cancelled = await execute(client, script.replace('page.items[0].id', "page.items[0].id + '-copy'"));
-    expect(await answerOf(client, 'codecall:cancel', { runId: cancelled['runId'] as string })).toMatchObject({
+    expect(await answerOf(client, 'codecall.cancel', { runId: cancelled['runId'] as string })).toMatchObject({
       status: 'cancelled',
     });
   });

@@ -143,7 +143,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('replayed calls on 
     expect(paused).toMatchObject({ status: 'tool_error', paused: { call: { position: recordedCalls + 1 } } });
     const before = [...calls];
 
-    const resumed = await call(client, 'codecall:resume', { runId: paused.runId, arguments: { units: 2 } });
+    const resumed = await call(client, 'codecall.resume', { runId: paused.runId, arguments: { units: 2 } });
 
     expect(resumed).toMatchObject({ status: 'ok', result: { reserved: 2 } });
     expect(calls).toEqual([...before, pausedTool]);

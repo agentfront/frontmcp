@@ -221,7 +221,7 @@ describe('CodeCall run storage and a signal that stops the run', () => {
       const runId = await keep.mock.results[0].value;
       expect(runId).toEqual(expect.any(String));
 
-      const resumed = (await client.callTool('codecall:resume', { runId })) as CallToolResult;
+      const resumed = (await client.callTool('codecall.resume', { runId })) as CallToolResult;
 
       expect(resumed).toMatchObject({ isError: true, _meta: { code: 'RUN_NOT_PAUSED' } });
       expect(JSON.stringify(resumed.content)).toMatch(

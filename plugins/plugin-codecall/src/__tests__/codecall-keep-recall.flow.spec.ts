@@ -163,8 +163,8 @@ describe.each(RUNTIMES)('keep and recall on the %s runtime', (runtime) => {
     expect(
       read.record.journal.map(({ position, tool, kind, name, outcome }) => ({ position, tool, kind, name, outcome })),
     ).toEqual([
-      { position: 1, tool: 'codecall:keep', kind: 'keep', name: 'totals', outcome: 'success' },
-      { position: 2, tool: 'codecall:recall', kind: 'recall', name: 'totals', outcome: 'success' },
+      { position: 1, tool: 'codecall.keep', kind: 'keep', name: 'totals', outcome: 'success' },
+      { position: 2, tool: 'codecall.recall', kind: 'recall', name: 'totals', outcome: 'success' },
     ]);
   });
 

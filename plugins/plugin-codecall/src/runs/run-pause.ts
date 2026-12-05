@@ -158,7 +158,7 @@ export function retrySourceOf(
 }
 
 /**
- * The record of a run that stopped before a call that did not run, saved `paused` so `codecall:resume` can run it
+ * The record of a run that stopped before a call that did not run, saved `paused` so `codecall.resume` can run it
  * again from its journal: undefined when it cannot pause, or its lifetime is over. It keeps the results and reads of
  * the calls before the paused one, which no other record keeps.
  */

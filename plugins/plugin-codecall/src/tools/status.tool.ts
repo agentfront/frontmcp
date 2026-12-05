@@ -13,7 +13,7 @@ import {
 
 /** The status of one of the caller's runs; a paused run past its wait is not found. */
 @Tool({
-  name: 'codecall:status',
+  name: 'codecall.status',
   cache: { ttl: 0, slideWindow: false },
   codecall: { enabledInCodeCall: false, visibleInListTools: true },
   description: statusToolDescription,

@@ -440,11 +440,11 @@ describe('CodeCall budgets', () => {
       approval: { toolName: 'tickets.get' },
       paused: { call: { position: 2, tool: 'tickets.get' } },
     });
-    expect(paused.findings?.[0]).toMatchObject({ suggestion: expect.stringContaining('codecall:resume') });
+    expect(paused.findings?.[0]).toMatchObject({ suggestion: expect.stringContaining('codecall.resume') });
     await ada.callTool('approvals.grant', { id: paused.approval?.id as string });
 
     const resumed = structuredOf<ExecuteOutcome>(
-      (await ada.callTool('codecall:resume', { runId: paused.runId as string })) as CallToolResult,
+      (await ada.callTool('codecall.resume', { runId: paused.runId as string })) as CallToolResult,
     );
 
     expect(resumed).toMatchObject({ status: 'ok', result: { id: 1 } });
@@ -462,7 +462,7 @@ describe('CodeCall budgets', () => {
 
     const resume = async () =>
       structuredOf<ExecuteOutcome>(
-        (await ada.callTool('codecall:resume', { runId: stopped.runId as string })) as CallToolResult,
+        (await ada.callTool('codecall.resume', { runId: stopped.runId as string })) as CallToolResult,
       );
     const asked = await resume();
     expect(asked).toMatchObject({ status: 'needs_approval', paused: { call: { position: 1 } } });
@@ -486,7 +486,7 @@ describe('CodeCall budgets', () => {
       expect(new Set(executed).size).toBe(3);
       const resume = async () =>
         structuredOf<ExecuteOutcome>(
-          (await ada.callTool('codecall:resume', { runId: stopped.runId as string })) as CallToolResult,
+          (await ada.callTool('codecall.resume', { runId: stopped.runId as string })) as CallToolResult,
         );
       const asked = await resume();
       expect(asked).toMatchObject({ status: 'needs_approval', paused: { call: stopped.paused?.call } });
@@ -508,7 +508,7 @@ describe('CodeCall budgets', () => {
     expect(paused).toMatchObject({ status: 'tool_error', paused: { call: { position: 3 } } });
 
     const resumed = structuredOf<ExecuteOutcome>(
-      (await ada.callTool('codecall:resume', {
+      (await ada.callTool('codecall.resume', {
         runId: paused.runId as string,
         arguments: { ids: ['t3'] },
       })) as CallToolResult,
@@ -534,7 +534,7 @@ describe('CodeCall budgets', () => {
     expect(description).toContain('the calls before a stopped one already ran');
     expect(description).toContain('budget-unavailable: the budget store failed; once it answers');
     expect(description).toContain('send only the calls that did not run, in a new script');
-    expect(description).toContain('With "paused", codecall:resume the run instead');
+    expect(description).toContain('With "paused", codecall.resume the run instead');
   });
 });
 

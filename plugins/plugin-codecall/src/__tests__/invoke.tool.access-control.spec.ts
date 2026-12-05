@@ -1,12 +1,12 @@
 /**
- * `codecall:invoke` enforces the same access policy as `codecall:execute` (GHSA-6w3j-82v5-6qrr).
+ * `codecall.invoke` enforces the same access policy as `codecall.execute` (GHSA-6w3j-82v5-6qrr).
  *
  * The advisory names this tool specifically: the `directCalls` options — `enabled`,
  * `allowedTools`, `filter` — are declared in the plugin schema and read by nothing. The tool
  * is registered unconditionally and its `execute()` checks only the self-reference guard
  * before handing the caller's tool name to `tools:call-tool`.
  *
- * That makes `codecall:invoke` a plain proxy around the whole tool registry: every restriction
+ * That makes `codecall.invoke` a plain proxy around the whole tool registry: every restriction
  * an operator configured for CodeCall — `enabledInCodeCall`, `includeTools`, the blocked
  * namespaces, and the direct-call allowlist itself — is bypassed by naming the tool here
  * instead of inside a script.

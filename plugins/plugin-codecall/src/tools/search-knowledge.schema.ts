@@ -1,6 +1,6 @@
 // file: libs/plugins/src/codecall/tools/search-knowledge.schema.ts
 //
-// Schema for `codecall:searchKnowledge` — surfaces KNOWLEDGE-ONLY skills
+// Schema for `codecall.searchKnowledge` — surfaces KNOWLEDGE-ONLY skills
 // (no tools, no referenced openapi operations). These skills carry domain
 // context (refund policy, eligibility matrices, glossary, runbooks) that
 // the agent should load BEFORE attempting an executable action.

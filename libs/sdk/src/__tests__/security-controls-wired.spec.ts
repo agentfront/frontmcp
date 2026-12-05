@@ -12,8 +12,8 @@
  *  1. A security **service or class** is called across package boundaries, so it is wired if any
  *     production file anywhere names it.
  *  2. An **enforcement method** is wired only if *every* path that needs it calls it. "Some caller
- *     exists" is too weak: GHSA-6w3j was `codecall:execute` consulting the policy while
- *     `codecall:invoke` did not, and a check that counted callers would have stayed green.
+ *     exists" is too weak: GHSA-6w3j was `codecall.execute` consulting the policy while
+ *     `codecall.invoke` did not, and a check that counted callers would have stayed green.
  *
  * Both rules read the TypeScript token stream rather than raw file text, because raw text cannot
  * tell enforcement from discussion of enforcement. `http.request.flow.ts` names `checkIpFilter`

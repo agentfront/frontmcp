@@ -29,7 +29,7 @@ import {
  * the run and may still call every tool whose result it replays; the run's own checks and review apply to the rest.
  */
 @Tool({
-  name: 'codecall:resume',
+  name: 'codecall.resume',
   cache: { ttl: 0, slideWindow: false },
   codecall: { enabledInCodeCall: false, visibleInListTools: true },
   description: resumeToolDescription,
