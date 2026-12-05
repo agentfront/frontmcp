@@ -141,8 +141,12 @@ for the model is a `this.fail('message')`, a `ToolError` or a public FrontMCP er
   their hooks run once the stream ends. Check that an `http:request` hook on those stages does not expect to run
   before the tool. Verify: a streamed tool call's audit record comes after the tool's own logs.
 
-- **BC2-023:** on a public server, a JWT the server does not verify is served as an anonymous caller instead of 401,
-  unless `publicAccess` admits no tool and no prompt. Keep 1.x with `auth.foreignTokens: 'reject'`.
+- **BC2-023:** on a public server, a JWT from an issuer the server does not know is served as an anonymous caller
+  instead of 401, unless `publicAccess` admits no tool and no prompt. Keep 1.x with `auth.foreignTokens: 'reject'`.
+  A JWT of the server's own (its `JWT_SECRET` or `signKey`, or naming it as the issuer) that is for another
+  resource, expired or otherwise fails a check stays 401 with `error="invalid_token"` under every setting, now
+  `'anonymous'` too. Check: a client that sends such a token gets a token for this server instead. Verify: a JWT
+  signed with the server's key for `https://other.example.com` gets 401 with `WWW-Authenticate`.
 
 ### The HTTP host and routes
 
