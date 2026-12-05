@@ -122,14 +122,14 @@ The dashboard uses a standalone app architecture:
 
 1. **HTML Serving**: The dashboard serves an HTML page that loads React and React Flow from CDN
 2. **SSE Connection**: The UI connects via SSE to `/dashboard/sse`
-3. **MCP Protocol**: The UI calls `dashboard:graph` tool via MCP JSON-RPC to get graph data
+3. **MCP Protocol**: The UI calls `dashboard.graph` tool via MCP JSON-RPC to get graph data
 4. **Graph Rendering**: React Flow renders the server structure as an interactive graph
 
 ## MCP Tools
 
 The dashboard exposes these MCP tools:
 
-### `dashboard:graph`
+### `dashboard.graph`
 
 Get the server graph showing all registered tools, resources, prompts, and apps.
 
@@ -140,7 +140,7 @@ Get the server graph showing all registered tools, resources, prompts, and apps.
 
 **Output:** GraphData object with nodes, edges, and metadata
 
-### `dashboard:list-tools`
+### `dashboard.list-tools`
 
 List all tools registered in the monitored server.
 
@@ -149,7 +149,7 @@ List all tools registered in the monitored server.
 - `filter` (string, optional): Regex pattern to filter tools by name
 - `includeSchemas` (boolean, default: false): Include schemas in response
 
-### `dashboard:list-resources`
+### `dashboard.list-resources`
 
 List all resources and resource templates.
 
@@ -186,9 +186,9 @@ libs/plugins/src/dashboard/
 ├── providers/
 │   └── graph-data.provider.ts   # Extracts graph from all scopes
 ├── tools/
-│   ├── graph.tool.ts            # dashboard:graph tool
-│   ├── list-tools.tool.ts       # dashboard:list-tools tool
-│   └── list-resources.tool.ts   # dashboard:list-resources tool
+│   ├── graph.tool.ts            # dashboard.graph tool
+│   ├── list-tools.tool.ts       # dashboard.list-tools tool
+│   └── list-resources.tool.ts   # dashboard.list-resources tool
 ├── html/
 │   └── html.generator.ts        # Generates dashboard HTML with CDN imports
 └── shared/

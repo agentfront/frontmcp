@@ -39,7 +39,7 @@ export type ListToolsOutput = z.output<typeof listToolsOutputSchema>;
  * Tool to list all tools available in the monitored server (parent scope).
  */
 @Tool({
-  name: 'dashboard:list-tools',
+  name: 'dashboard.list-tools',
   description:
     'List all tools registered in the monitored FrontMCP server. Returns tool names, descriptions, and optionally schemas.',
   inputSchema: listToolsInputSchema,

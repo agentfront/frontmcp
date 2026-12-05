@@ -19,7 +19,7 @@ export type GraphToolInput = z.infer<z.ZodObject<typeof graphToolInputSchema>>;
  * Tool to get the server graph showing all tools, resources, prompts, and their relationships.
  */
 @Tool({
-  name: 'dashboard:graph',
+  name: 'dashboard.graph',
   description:
     'Get the server graph showing all registered tools, resources, prompts, apps, and their relationships. Returns nodes and edges that can be visualized.',
   inputSchema: graphToolInputSchema,

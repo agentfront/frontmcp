@@ -19,7 +19,7 @@ function escapeForJs(str: string): string {
  * Generate the dashboard HTML page that loads UI from CDN and connects via MCP.
  *
  * The UI connects to the dashboard SSE endpoint and uses MCP protocol to:
- * - Call dashboard:graph tool to get graph data
+ * - Call dashboard.graph tool to get graph data
  * - Receive real-time notifications
  */
 /**
@@ -113,7 +113,7 @@ function generateExternalEntrypointHtml(options: DashboardPluginOptions, mcpPath
 
 /**
  * Generate inline dashboard HTML with embedded React app.
- * Uses MCP protocol via SSE to fetch data from dashboard:graph tool.
+ * Uses MCP protocol via SSE to fetch data from dashboard.graph tool.
  */
 function generateInlineDashboardHtml(options: DashboardPluginOptions, mcpPath: string): string {
   const { cdn } = options;
@@ -470,7 +470,7 @@ function generateInlineDashboardHtml(options: DashboardPluginOptions, mcpPath: s
 
       /**
        * Call an MCP tool via JSON-RPC over HTTP POST.
-       * @param {string} name - The tool name (e.g., 'dashboard:graph')
+       * @param {string} name - The tool name (e.g., 'dashboard.graph')
        * @param {object} args - The tool arguments
        * @returns {Promise<object>} The tool result
        */
@@ -526,8 +526,8 @@ function generateInlineDashboardHtml(options: DashboardPluginOptions, mcpPath: s
             setStatus('connecting');
             await client.connect();
 
-            // Call dashboard:graph tool via MCP protocol
-            const result = await client.callTool('dashboard:graph', {});
+            // Call dashboard.graph tool via MCP protocol
+            const result = await client.callTool('dashboard.graph', {});
 
             // Extract graph data from tool result
             let data;

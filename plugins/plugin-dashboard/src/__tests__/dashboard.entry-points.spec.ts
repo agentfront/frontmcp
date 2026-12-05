@@ -4,8 +4,8 @@
  *
  * `DashboardApp` is a standalone app, so it gets a scope of its own, created before the scope that
  * holds the server's other apps. These entry points served "the first scope", which was the
- * dashboard's: a client saw `dashboard:graph`, `dashboard:list-tools` and
- * `dashboard:list-resources` (the whole server's inventory) instead of the server's tools. The Node
+ * dashboard's: a client saw `dashboard.graph`, `dashboard.list-tools` and
+ * `dashboard.list-resources` (the whole server's inventory) instead of the server's tools. The Node
  * server was not affected: it routes `/dashboard` to the dashboard's scope, behind its token.
  */
 import 'reflect-metadata';
@@ -40,7 +40,7 @@ afterEach(() => resetDashboardOptions());
 
 function expectServerTools(names: string[]): void {
   expect(names).toContain(CANARY);
-  expect(names.filter((name) => name.startsWith('dashboard:'))).toEqual([]);
+  expect(names.filter((name) => name.startsWith('dashboard.'))).toEqual([]);
 }
 
 describe('entry points with DashboardApp in apps', () => {
@@ -49,7 +49,7 @@ describe('entry points with DashboardApp in apps', () => {
     try {
       const { tools } = await server.listTools();
       expectServerTools(tools.map((tool) => tool.name));
-      await expect(server.callTool('dashboard:graph', {})).rejects.toThrow();
+      await expect(server.callTool('dashboard.graph', {})).rejects.toThrow();
     } finally {
       await server.dispose();
     }

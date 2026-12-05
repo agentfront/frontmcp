@@ -60,7 +60,7 @@ class DashboardHttpPlugin extends DynamicPlugin<DashboardPluginOptions, Dashboar
    *
    * `enabled` and `auth` used to reach only the page middleware, so with the dashboard
    * turned off, or without its token, `POST /dashboard` still answered `initialize` and
-   * `dashboard:graph` returned the whole server's inventory. This hook runs in the
+   * `dashboard.graph` returned the whole server's inventory. This hook runs in the
    * dashboard scope's `http:request` flow, on Node and on the fetch handler alike, after
    * the router picked an MCP transport and before any of them runs. The server's own
    * authentication (the `checkAuthorization` stage) still applies first; the dashboard
@@ -173,7 +173,7 @@ class DashboardHttpPlugin extends DynamicPlugin<DashboardPluginOptions, Dashboar
   routes: [DashboardPageRoute],
   // No `auth` block: the dashboard scope INHERITS the server's authentication
   // policy. It used to hard-code `mode: 'public'`, which made
-  // `dashboard:graph` / `list-tools` / `list-resources` — and through them the
+  // `dashboard.graph` / `list-tools` / `list-resources` — and through them the
   // whole server's inventory — anonymously reachable regardless of how the
   // server itself was authenticated (GHSA-rgxj-434m-vxh3). A server that wants
   // an open dashboard declares `auth: { mode: 'public' }` for itself.
