@@ -72,6 +72,8 @@ export {
 // One error contract: the answer every error gets on every path
 export {
   toMcpAnswer,
+  // The error a failed flow stands for: what this.fail() passed, for a plugin that catches a flow's failure
+  failureOf,
   type McpAnswer,
   type McpAnswerContext,
   type ErrorStage,
