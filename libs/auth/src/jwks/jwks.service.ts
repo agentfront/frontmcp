@@ -74,10 +74,11 @@ const FAILURE_DEPTH: readonly TokenVerifyFailure[] = [
   'wrong_issuer',
   'not_yet_valid',
   'expired',
+  'wrong_audience',
 ];
 
 /** Which check refused a token, from the error `jose` threw. */
-function tokenVerifyFailureOf(error: unknown): TokenVerifyFailure {
+export function tokenVerifyFailureOf(error: unknown): TokenVerifyFailure {
   const { code, claim, reason } = (typeof error === 'object' && error !== null ? error : {}) as {
     code?: unknown;
     claim?: unknown;

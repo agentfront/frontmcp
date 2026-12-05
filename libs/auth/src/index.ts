@@ -34,7 +34,14 @@
 // ============================================
 // JWKS Module
 // ============================================
-export { JwksService, LocalTokenKeys, trimSlash, normalizeIssuer, decodeJwtPayloadSafe } from './jwks';
+export {
+  JwksService,
+  LocalTokenKeys,
+  trimSlash,
+  normalizeIssuer,
+  decodeJwtPayloadSafe,
+  tokenVerifyFailureOf,
+} from './jwks';
 export type {
   JwksServiceOptions,
   LocalSigningKeyConfig,

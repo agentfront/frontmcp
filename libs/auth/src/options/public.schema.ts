@@ -55,9 +55,11 @@ export const publicAuthOptionsSchema = z.object({
   signKey: jwkSchema.or(z.instanceof(Uint8Array)).optional(),
 
   /**
-   * What a request whose bearer is a JWT this server does not verify gets: `'auto'` serves it as an anonymous
-   * caller when the server admits anonymous callers and answers 401 otherwise, `'reject'` answers 401, and
-   * `'anonymous'` serves it as an anonymous caller, as a request without a token is.
+   * What a request whose bearer is a foreign JWT (from an issuer this server does not know, which it cannot verify)
+   * gets: `'auto'` serves it as an anonymous caller when the server admits anonymous callers and answers 401
+   * otherwise, `'reject'` answers 401, and `'anonymous'` serves it as an anonymous caller, as a request without a
+   * token is. A JWT of this server's own that fails a check (another resource, expired) is answered 401 under every
+   * setting.
    * @default 'auto'
    */
   foreignTokens: z.enum(['auto', 'reject', 'anonymous']).optional(),

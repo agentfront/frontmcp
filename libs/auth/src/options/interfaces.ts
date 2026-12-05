@@ -936,13 +936,15 @@ export interface PublicAuthOptionsInterface {
    */
   signKey?: JWK | Uint8Array;
   /**
-   * What a request whose bearer is a JWT this server does not verify (signed by another issuer, expired, or
-   * for another resource) gets. `'auto'` serves it as an anonymous caller when the server admits anonymous
-   * callers (unless `publicAccess` lists no tool and no prompt), and otherwise answers 401 with
-   * `WWW-Authenticate`, so an MCP client starts its OAuth flow. `'anonymous'` always serves it as an anonymous
-   * caller, and `'reject'` always answers 401, as 1.x did. An anonymous caller is served exactly as a request
-   * without a token, or with a bearer that is not a JWT: it never gets more than an anonymous caller. A JWT this
-   * server verifies is honored either way (BC2-023).
+   * What a request whose bearer is a foreign JWT gets: one from an issuer this server does not know, which it
+   * cannot verify. `'auto'` serves it as an anonymous caller when the server admits anonymous callers (unless
+   * `publicAccess` lists no tool and no prompt), and otherwise answers 401 with `WWW-Authenticate`, so an MCP
+   * client starts its OAuth flow. `'anonymous'` always serves it as an anonymous caller, and `'reject'` always
+   * answers 401, as 1.x did. An anonymous caller is served exactly as a request without a token, or with a bearer
+   * that is not a JWT: it never gets more than an anonymous caller. A JWT this server verifies is honored either
+   * way. A JWT of its own that fails a check (signed with this server's key but for another resource, expired, or
+   * naming another issuer; or naming this server as its issuer without verifying) is not foreign but invalid: 401
+   * with `WWW-Authenticate` under every setting, as the MCP authorization spec requires (BC2-023).
    * @default 'auto'
    */
   foreignTokens?: 'auto' | 'reject' | 'anonymous';

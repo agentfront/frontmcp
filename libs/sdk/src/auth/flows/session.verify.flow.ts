@@ -29,6 +29,7 @@ import {
   buildInsufficientScopeHeader,
   buildInvalidTokenHeader,
   buildUnauthorizedHeader,
+  decodeJwtPayloadSafe,
   deriveTypedUser,
   extractBearerToken,
   isAnonymousSubject,
@@ -40,6 +41,7 @@ import {
   type PrincipalResolver,
   type ProviderVerifyRef,
   type TenantResolver,
+  type TokenVerifyFailure,
   type VerifyResult,
 } from '@frontmcp/auth';
 import {
@@ -182,13 +184,38 @@ function buildStaticChallenge(options: StaticAuthOptions, description?: string):
 }
 
 /**
- * Whether a public server admits anonymous callers, which `foreignTokens: 'auto'` serves a JWT it does not verify as
+ * Whether a public server admits anonymous callers, which `foreignTokens: 'auto'` serves a foreign JWT as
  * (BC2-023): unless `publicAccess` lists no tool and no prompt for them.
  */
 function admitsAnonymousCallers(authOptions: PublicAuthOptions): boolean {
   const publicAccess = authOptions.publicAccess;
   const none = (allowed: 'all' | string[] | undefined) => Array.isArray(allowed) && allowed.length === 0;
   return !(publicAccess && none(publicAccess.tools) && none(publicAccess.prompts));
+}
+
+/** Refusals a token reaches only after its signature checked out under this server's own keys. */
+const OWN_KEY_FAILURES: ReadonlySet<TokenVerifyFailure> = new Set<TokenVerifyFailure>([
+  'missing_claim',
+  'wrong_issuer',
+  'not_yet_valid',
+  'expired',
+  'wrong_audience',
+]);
+
+/**
+ * Whether a JWT a public server refused is still one of its own, so an invalid token rather than a foreign one
+ * (BC2-023): its signature checked out under this server's keys and a claim failed (it is for another resource,
+ * expired, names another issuer that shares the key, ...), or it names this server as its issuer. The MCP
+ * authorization spec has a server reject a token that was not issued for it, so such a token is answered 401 with
+ * `WWW-Authenticate` under every `foreignTokens` setting. Only a token from an issuer this server does not know, which
+ * it cannot verify, is foreign.
+ */
+function isOwnToken(result: VerifyResult, token: string, ownIssuers: readonly string[]): boolean {
+  if (result.failure !== undefined && OWN_KEY_FAILURES.has(result.failure)) return true;
+  const iss = decodeJwtPayloadSafe(token)?.['iss'];
+  if (typeof iss !== 'string' || iss.length === 0) return false;
+  const named = normalizeIssuer(iss);
+  return ownIssuers.some((own) => normalizeIssuer(own) === named);
 }
 
 /** Public mode's `sessionTtl` when the options were not parsed with its default. */
@@ -657,6 +684,8 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
 
     let verify: Promise<VerifyResult>;
     const authOptions = auth.options;
+    /** The issuers a token of this server's own names (gateway modes): public mode's `foreignTokens` never covers it. */
+    let ownIssuers: readonly string[] = [];
 
     // Transparent mode uses remote provider's keys, all other modes use local keys
     const mode = isTransparentMode(authOptions) ? 'transparent' : 'gateway';
@@ -689,6 +718,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       // The issuer the token endpoint named for a request like this one, or one of the issuers of the
       // other `expectedAudience` addresses (`LocalPrimaryAuth.acceptedIssuersFor`).
       const issuer = (auth as Partial<LocalPrimaryAuth>).acceptedIssuersFor?.(this.rawInput.request);
+      ownIssuers = [auth.issuer, ...(issuer === undefined ? [] : typeof issuer === 'string' ? [issuer] : issuer)];
       verify = auth.verifyGatewayToken(token, this.state.required.baseUrl, configuredAudience ?? resource, issuer);
     }
 
@@ -763,10 +793,12 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
 
       return;
     }
-    if (isPublicMode(authOptions)) {
-      // A JWT this public server does not verify is not its own: it is ignored like a bearer that is not a JWT, and
-      // the request gets exactly what one without a token gets, with `foreignTokens: 'anonymous'`, or by default
-      // ('auto') when the server admits anonymous callers. Otherwise it is a 401 with WWW-Authenticate (BC2-023).
+    if (isPublicMode(authOptions) && !isOwnToken(result, token, ownIssuers)) {
+      // A JWT from an issuer this public server does not know, which it cannot verify, is foreign: it is ignored
+      // like a bearer that is not a JWT, and the request gets exactly what one without a token gets, with
+      // `foreignTokens: 'anonymous'`, or by default ('auto') when the server admits anonymous callers. Otherwise it
+      // is a 401 with WWW-Authenticate (BC2-023). A token of its own that fails a check (another resource, expired)
+      // is invalid, not foreign: it gets that 401 under every setting (ATK-AUDIENCE-20).
       const foreignTokens = authOptions.foreignTokens ?? 'auto';
       if (foreignTokens === 'anonymous' || (foreignTokens === 'auto' && admitsAnonymousCallers(authOptions))) {
         this.logger.verbose('verifyIfJwt: serving a JWT this server does not verify as an anonymous caller');

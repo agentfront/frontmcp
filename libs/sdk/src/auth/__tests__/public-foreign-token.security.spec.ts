@@ -4,8 +4,13 @@
  * exactly as a request without a token: the JWT's own claims (roles, scopes, subject) count for nothing, and what
  * `publicAccess` keeps from anonymous callers stays refused. A server whose `publicAccess` admits no tool and no prompt
  * answers 401 with `WWW-Authenticate`. `'reject'` and `'anonymous'` keep their fixed answers.
+ *
+ * A JWT of the server's own (signed with its key, or naming it as the issuer) that fails a check, such as one issued
+ * for another resource, is invalid, not foreign: 401 with `WWW-Authenticate` under every setting (ATK-AUDIENCE-20).
  */
 import 'reflect-metadata';
+
+import { SignJWT } from 'jose';
 
 import {
   createTestFetchServer,
@@ -15,6 +20,7 @@ import {
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
@@ -34,10 +40,19 @@ class DeleteTicketTool extends ToolContext {
 class DeskApp {}
 
 const ORIGIN = 'https://desk.example.com';
+const JWT_SECRET = 'd'.repeat(64);
 const servers: TestFetchServer[] = [];
+let previousSecret: string | undefined;
+
+beforeAll(() => {
+  previousSecret = process.env['JWT_SECRET'];
+  process.env['JWT_SECRET'] = JWT_SECRET;
+});
 
 afterAll(async () => {
   await disposeServers(servers);
+  if (previousSecret === undefined) delete process.env['JWT_SECRET'];
+  else process.env['JWT_SECRET'] = previousSecret;
 });
 
 async function publicServer(extra: Record<string, unknown> = {}): Promise<TestFetchServer> {
@@ -138,5 +153,61 @@ describe('a public server and a JWT it does not verify', () => {
 
   it('refuses a foreignTokens value other than auto, reject or anonymous at startup', async () => {
     await expect(publicServer({ foreignTokens: 'trust' })).rejects.toThrow();
+  });
+});
+
+describe('a public server and a JWT of its own that fails a check', () => {
+  /** A token naming the issuer this server names for `ORIGIN`, signed with `key` (default: the server's own). */
+  function ownToken(
+    server: TestFetchServer,
+    claims: { aud?: string; exp?: string | number; key?: string } = {},
+  ): Promise<string> {
+    const auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
+    const issuer = auth.issuerFor({ headers: { host: 'desk.example.com' }, protocol: 'https' } as never);
+    const jwt = new SignJWT({ sub: 'user-1', scope: 'openid' })
+      .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+      .setIssuer(issuer)
+      .setIssuedAt()
+      .setExpirationTime(claims.exp ?? '10m');
+    if (claims.aud !== undefined) jwt.setAudience(claims.aud);
+    return jwt.sign(new TextEncoder().encode(claims.key ?? JWT_SECRET));
+  }
+
+  async function expectInvalidToken(server: TestFetchServer, token: string) {
+    const response = await session(server, token)('initialize', INITIALIZE);
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('error="invalid_token"');
+  }
+
+  it.each([
+    ['by default', {}],
+    ["with foreignTokens: 'anonymous'", { foreignTokens: 'anonymous' }],
+    ["with foreignTokens: 'reject'", { foreignTokens: 'reject' }],
+  ])('refuses one issued for another resource with 401 and WWW-Authenticate %s', async (_label, extra) => {
+    const server = await publicServer(extra);
+
+    await expectInvalidToken(server, await ownToken(server, { aud: 'https://billing.example.com' }));
+  });
+
+  it("refuses an expired one with 401 under foreignTokens: 'anonymous'", async () => {
+    const server = await publicServer({ foreignTokens: 'anonymous' });
+
+    await expectInvalidToken(server, await ownToken(server, { aud: ORIGIN, exp: Math.floor(Date.now() / 1000) - 60 }));
+  });
+
+  it("refuses one that names this server as its issuer but another key signed, under foreignTokens: 'anonymous'", async () => {
+    const server = await publicServer({ foreignTokens: 'anonymous' });
+
+    await expectInvalidToken(server, await ownToken(server, { aud: ORIGIN, key: 'e'.repeat(64) }));
+  });
+
+  it('serves one issued for this resource as its user, not as an anonymous caller', async () => {
+    const server = await publicServer();
+    const send = session(server, await ownToken(server, { aud: ORIGIN }));
+
+    expect((await send('initialize', INITIALIZE)).status).toBe(200);
+    const whoami = await messageOf(await send('tools/call', { name: 'whoami', arguments: {} }));
+    expect(whoami.result?.['structuredContent']).toMatchObject({ anonymous: false });
   });
 });

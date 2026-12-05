@@ -52,7 +52,9 @@ export type TokenVerifyFailure =
   | 'missing_claim'
   | 'wrong_issuer'
   | 'not_yet_valid'
-  | 'expired';
+  | 'expired'
+  /** Every check passed but the token is for another resource (`aud`): the verifier was given the audience. */
+  | 'wrong_audience';
 
 export type VerifyResult = {
   ok: boolean;
