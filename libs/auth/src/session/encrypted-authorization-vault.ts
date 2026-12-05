@@ -24,7 +24,7 @@
  */
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { AsyncLocalStorage, randomUUID } from '@frontmcp/utils';
+import { AsyncLocalStorage, NAMESPACED_NAME_SEPARATOR, randomUUID } from '@frontmcp/utils';
 
 import { EncryptionContextNotSetError, VaultLoadError, VaultNotFoundError } from '../errors/auth-internal.errors';
 import type {
@@ -104,6 +104,16 @@ const encryptionContextStorage = new AsyncLocalStorage<EncryptionContext>();
  *
  * Use `runWithContext()` to set encryption context for concurrent safety.
  */
+
+/**
+ * Whether a consented tool id is one of `appId`'s: `app.tool`, or `app:tool` in a consent stored before 2.0, which is
+ * read until 3.0 so stored consents survive the upgrade (BC2-045).
+ */
+function isToolOfApp(toolId: string, appId: string): boolean {
+  // TODO(3.0): drop the 1.x `:` form
+  return toolId.startsWith(`${appId}${NAMESPACED_NAME_SEPARATOR}`) || toolId.startsWith(`${appId}:`);
+}
+
 export class EncryptedRedisVault implements AuthorizationVault {
   constructor(
     private readonly redis: any,
@@ -499,7 +509,7 @@ export class EncryptedRedisVault implements AuthorizationVault {
 
     const consentedToolIds = new Set(entry.consent.selectedToolIds);
     return allCredentials.filter((cred) => {
-      return Array.from(consentedToolIds).some((toolId) => toolId.startsWith(`${cred.appId}:`));
+      return Array.from(consentedToolIds).some((toolId) => isToolOfApp(toolId, cred.appId));
     });
   }
 
@@ -534,7 +544,7 @@ export class EncryptedRedisVault implements AuthorizationVault {
     }
 
     const consentedToolIds = entry.consent.selectedToolIds;
-    return consentedToolIds.some((toolId) => toolId.startsWith(`${appId}:`));
+    return consentedToolIds.some((toolId) => isToolOfApp(toolId, appId));
   }
 
   async invalidateCredential(vaultId: string, appId: string, providerId: string, reason: string): Promise<void> {
