@@ -598,9 +598,57 @@ The MCP spec lists an unknown tool and a malformed `tools/call` as protocol erro
 
 ## BC2-031: Credentials and authorization the user must give use URL elicitation or an isError result
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-`ToolCredentialsRequiredError` and `AuthorizationRequiredError` become URL elicitation when the client declares it, and otherwise an `isError` result that names the link; never the JSON-RPC `-32001` error (#1704).
+In 1.x a tool whose `authProviders` credential was missing (`ToolCredentialsRequiredError`) answered a JSON-RPC `-32001` error with the connect link in `data` (both `authUrl` and `auth_url`), or an `isError` result without that data when passed to `this.fail()`, and a client that declared URL-mode elicitation was asked in band before it; `AuthorizationRequiredError` (progressive app authorization) was an `isError` result with snake_case `_meta` (`authorization_required`, `auth_url`, `required_scopes`, `session_mode`, `supports_incremental`, `elicit_id`, `pending_auth_id`). Most clients swallow JSON-RPC errors, so the user never saw the link (#1704). In 2.0 both are errors the user must act on, and the answer reaches the user, thrown or passed to `this.fail()` alike. A client that declared URL-mode elicitation (`capabilities.elicitation.url`; on 2026-07-28 in the request's `clientCapabilities`) is asked to open the page the spec's way: on a 2025-11-25 session a JSON-RPC `-32042` (URLElicitationRequiredError) whose `data.elicitations` lists one URL-mode elicitation per page (`mode: 'url'`, `elicitationId`, `url`, `message`), after which the client retries the call; on 2026-07-28 an `input_required` result whose input request (`connect-<provider>`, `authorize-<app>`) is a URL-mode `elicitation/create`, and a retry that already carries the client's answer while the credential is still missing gets the result below instead of a second question (`-32042` is never sent on 2026-07-28). Any other client gets an `isError` result whose text tells the model what to ask the user (`Connect github to use deploy_app: <authUrl>`; `Authorize slack to use send_message: <authUrl>`; a sign-in sentence with no link for a caller that isn't signed in or a stateless session), with one camelCase `_meta`: `{ code, tool, providers, authUrl?, signInRequired? }` for `TOOL_CREDENTIALS_REQUIRED` and `{ code, tool, app, authUrl?, requiredScopes?, signInRequired? }` for `AUTHORIZATION_REQUIRED`, plus `errorId` and `timestamp`. The connect link is bound to the signed-in browser (#1694), so passing it through the model is safe; the error's own `message`, which reaches logs, still never holds it. A page that isn't an absolute `http(s)` URL (a path-only `authUrl`) or a caller who has to sign in is never asked by URL elicitation. Outside `tools/call` (a resource or prompt that raises one) a URL-mode client is asked the same way, and any other gets JSON-RPC `-32003` with the same `data`. A task stores the `isError` result: a stored outcome can't ask the client. The credential gate no longer sends an in-band `elicitation/create` on 2025-era sessions, so the server's `elicitation.enabled` no longer matters to it. Removed from `AuthorizationRequiredError`: `toMcpError()`'s own shape, `toAuthorizationRequiredData()`, `toElicitResponse()`, `getUserFacingMessage()`, `authorizationRequiredDataSchema`, `elicitResponseSchema`; `authorizationRequiredMetaSchema` describes the new `_meta`. Removed from `ToolCredentialsRequiredError`: `toJsonRpcError()` and `outcome: 'protocol'`; it gains `authUrls` (one page per provider). To change: a client that reads `-32001` and `data.authUrl` for a missing credential reads the `isError` result's `_meta.authUrl` (and `_meta.code: TOOL_CREDENTIALS_REQUIRED`), or declares URL-mode elicitation and handles `-32042` / the `input_required` URL elicitation; a client that reads `_meta.auth_url`, `authorization_required`, `required_scopes`, `session_mode` or `supports_incremental` reads `authUrl`, `code: AUTHORIZATION_REQUIRED`, `requiredScopes` and `signInRequired`; a test that pinned the old message text reads the new one.
+
+**Before:**
+
+```typescript
+// 1.x: a tool whose authProviders credential (github) is missing, thrown by the gate
+{ "code": -32001,
+  "message": "Tool \"deploy_app\" requires credentials for github which are not connected for this session. Connect github to continue: open the link in this error's data (authUrl).",
+  "data": { "tool": "deploy_app", "providers": ["github"],
+            "authUrl": "https://server/oauth/connect?token=...", "auth_url": "https://server/oauth/connect?token=..." } }
+// 1.x: the same error passed to this.fail(): an isError result without the link
+{ "isError": true, "content": [{ "type": "text", "text": "Tool \"deploy_app\" requires credentials for github ..." }],
+  "_meta": { "code": "TOOL_CREDENTIALS_REQUIRED", "errorId": "err_41", "timestamp": "..." } }
+// 1.x: AuthorizationRequiredError (progressive app authorization)
+{ "isError": true,
+  "content": [{ "type": "text", "text": "Authorization required for slack. Please authorize to use send_message.\n\nTo authorize, click: https://server/oauth/authorize?ticket=..." }],
+  "_meta": { "errorId": "err_42", "code": "AUTHORIZATION_REQUIRED", "timestamp": "...", "authorization_required": true,
+             "app": "slack", "tool": "send_message", "auth_url": "https://server/oauth/authorize?ticket=...",
+             "session_mode": "stateful", "supports_incremental": true } }
+```
+
+**After:**
+
+```typescript
+// 2.0: a client without URL-mode elicitation, thrown by the gate or passed to this.fail()
+{ "isError": true,
+  "content": [{ "type": "text", "text": "Connect github to use deploy_app: https://server/oauth/connect?token=..." }],
+  "_meta": { "code": "TOOL_CREDENTIALS_REQUIRED", "tool": "deploy_app", "providers": ["github"],
+             "authUrl": "https://server/oauth/connect?token=...", "errorId": "err_41", "timestamp": "..." } }
+// 2.0: a 2025-11-25 client that declared capabilities.elicitation.url
+{ "code": -32042, "message": "Connect github to use deploy_app: https://server/oauth/connect?token=...",
+  "data": { "code": "TOOL_CREDENTIALS_REQUIRED", "tool": "deploy_app", "providers": ["github"],
+            "authUrl": "https://server/oauth/connect?token=...", "errorId": "err_41", "timestamp": "...",
+            "elicitations": [{ "mode": "url", "elicitationId": "elicit-8c1f...", "url": "https://server/oauth/connect?token=...",
+                               "message": "Connect github to continue: tool \"deploy_app\" needs it." }] } }
+// 2.0: a 2026-07-28 request that declared elicitation.url in its clientCapabilities
+{ "resultType": "input_required", "requestState": "...",
+  "inputRequests": { "connect-github": { "method": "elicitation/create",
+    "params": { "mode": "url", "url": "https://server/oauth/connect?token=...", "elicitationId": "elicit-...",
+                "message": "Connect github to continue: tool \"deploy_app\" needs it.", "requestedSchema": { "type": "object", "properties": {} } } } } }
+// 2.0: AuthorizationRequiredError, a client without URL-mode elicitation
+{ "isError": true,
+  "content": [{ "type": "text", "text": "Authorize slack to use send_message: https://server/oauth/authorize?ticket=..." }],
+  "_meta": { "code": "AUTHORIZATION_REQUIRED", "app": "slack", "tool": "send_message",
+             "authUrl": "https://server/oauth/authorize?ticket=...", "requiredScopes": ["chat:write"], "errorId": "err_42", "timestamp": "..." } }
+// 2.0: a resource or prompt that raises either, without URL-mode elicitation
+{ "code": -32003, "message": "Connect github to use reports://q4: https://server/oauth/connect?token=...",
+  "data": { "code": "TOOL_CREDENTIALS_REQUIRED", "tool": "reports://q4", "providers": ["github"], "authUrl": "...", "errorId": "...", "timestamp": "..." } }
+```
 
 **Automatic fix:** no
 

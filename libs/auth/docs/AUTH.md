@@ -601,7 +601,7 @@ sequenceDiagram
   FrontMCP -->> Agent: Success
   Agent ->> FrontMCP: Call tool: slack:send_message
   FrontMCP ->> FrontMCP: Check vault: Slack ✗
-  FrontMCP -->> Agent: 403 Authorization Required<br/>{ auth_url: "/oauth/authorize?app=slack",<br/> message: "Click to authorize Slack" }
+  FrontMCP -->> Agent: isError result AUTHORIZATION_REQUIRED<br/>"Authorize slack to use slack:send_message: <authUrl>"<br/>(a URL-mode elicitation for a client that declared it)
   Agent -->> User: "I need Slack access.<br/>Please click: [Authorize Slack]"
   User ->> FrontMCP: Click auth link
   FrontMCP ->> Slack: OAuth flow
@@ -742,35 +742,26 @@ graph TB
 
 When a tool requires unauthorized access:
 
-```typescript
-// Tool execution with missing authorization
+```json
 {
-  "error"
-:
-  "authorization_required",
-    "code"
-:
-  "AUTH_REQUIRED",
-    "app"
-:
-  "slack",
-    "tool"
-:
-  "slack:send_message",
-    "required_scopes"
-:
-  ["chat:write"],
-    "auth_url"
-:
-  "https://my-server/oauth/authorize?app=slack&scope=chat:write",
-    "message"
-:
-  "Slack authorization required. Please authorize to use this tool.",
-    "hint"
-:
-  "Click the authorization link to grant access to Slack."
+  "isError": true,
+  "content": [
+    { "type": "text", "text": "Authorize slack to use slack:send_message: https://my-server/oauth/authorize?ticket=…" }
+  ],
+  "_meta": {
+    "code": "AUTHORIZATION_REQUIRED",
+    "app": "slack",
+    "tool": "slack:send_message",
+    "authUrl": "https://my-server/oauth/authorize?ticket=…",
+    "requiredScopes": ["chat:write"],
+    "errorId": "err_…",
+    "timestamp": "…"
+  }
 }
 ```
+
+A client that declared URL-mode elicitation is asked to open `authUrl` instead: JSON-RPC `-32042` on 2025-11-25, an
+`input_required` result on 2026-07-28.
 
 ### Session Token Structure
 

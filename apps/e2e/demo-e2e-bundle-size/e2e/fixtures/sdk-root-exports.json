@@ -716,7 +716,6 @@
   "authInfoFromAuthorization": "function",
   "authOptionsSchema": "object",
   "authenticateFnSchema": "object",
-  "authorizationRequiredDataSchema": "object",
   "authorizationRequiredMetaSchema": "object",
   "authorizationRequiredParamsSchema": "object",
   "authorizationSchema": "object",

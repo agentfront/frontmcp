@@ -3,18 +3,17 @@
  *
  * A tool's `authProviders` gate credential availability BEFORE execute():
  *  - a `required: true` provider with NO credential aborts with
- *    ToolCredentialsRequiredError (JSON-RPC -32001) carrying provider id(s)
- *    + an authUrl;
+ *    ToolCredentialsRequiredError carrying provider id(s) + their connect pages;
  *  - a provider whose credential IS present allows the call;
  *  - a `required: false` provider never gates (even when absent);
  *  - a tool with NO authProviders is unaffected (default preserved);
  *  - when NO credential accessor is wired the gate is a no-op (default
  *    preserved) — this is the common public/no-auth case;
  *  - trusted internal dispatch (`internalCall: true`) bypasses the gate;
- *  - the connect URL is in the error's data, never its message, and an
- *    anonymous caller gets signInRequired instead of a URL;
- *  - a client that declared URL-mode elicitation is asked to open the connect
- *    page, and the call runs when the credential is connected after it.
+ *  - the connect URL stays out of the error's message (only its public message
+ *    and data carry it), and an anonymous caller gets signInRequired instead;
+ *  - the gate never asks the client in band: the error answers itself
+ *    (`toMcpAnswer`, see mcp-answer.user-action.spec.ts).
  *
  * The stage is invoked directly with a seeded tool context whose `tryGet`
  * resolves fake accessors, so the test never spawns a server and asserts no
@@ -143,7 +142,7 @@ describe('call-tool credential gate (checkToolCredentials)', () => {
     await expect(flow.checkToolCredentials()).rejects.toBeInstanceOf(ToolCredentialsRequiredError);
   });
 
-  it('carries -32001 + provider id(s) + authUrl in the JSON-RPC error', async () => {
+  it('carries the provider id(s) and the connect page in the data, in one spelling', async () => {
     const flow = makeFlow({
       tool: { ...TOOL_BASE, metadata: { name: 'deploy', authProviders: ['github'] } },
       accessors: withCredentials({}),
@@ -156,13 +155,12 @@ describe('call-tool credential gate (checkToolCredentials)', () => {
       caught = e as ToolCredentialsRequiredError;
     }
     expect(caught).toBeInstanceOf(ToolCredentialsRequiredError);
-    const json = caught!.toJsonRpcError();
-    expect(json.code).toBe(-32001);
-    expect(json.data.tool).toBe('cloud:deploy');
-    expect(json.data.providers).toEqual(['github']);
-    // Both naming conventions are present and equal.
-    expect(json.data.authUrl).toBe('https://server/oauth/connect?token=tok');
-    expect(json.data.auth_url).toBe('https://server/oauth/connect?token=tok');
+    expect(caught!.publicData()).toEqual({
+      tool: 'cloud:deploy',
+      providers: ['github'],
+      authUrl: 'https://server/oauth/connect?token=tok',
+    });
+    expect(caught!.authUrls).toEqual({ github: 'https://server/oauth/connect?token=tok' });
   });
 
   it('allows the call when the required provider credential is present (via authProviders)', async () => {
@@ -206,7 +204,7 @@ describe('call-tool credential gate (checkToolCredentials)', () => {
         accessors: withConnectPage({}),
       });
 
-      expect((await gateErrorOf(flow)).toJsonRpcError().data.authUrl).toBe(PAGE_URL);
+      expect((await gateErrorOf(flow)).publicData().authUrl).toBe(PAGE_URL);
     });
   });
 
@@ -245,7 +243,7 @@ describe('call-tool credential gate (checkToolCredentials)', () => {
     }
     expect(caught).toBeInstanceOf(ToolCredentialsRequiredError);
     // Only github (required + missing) is reported; aws is optional.
-    expect(caught!.toJsonRpcError().data.providers).toEqual(['github']);
+    expect(caught!.publicData().providers).toEqual(['github']);
   });
 
   it('is a no-op when the tool declares no authProviders (default preserved)', async () => {
@@ -287,7 +285,7 @@ describe('call-tool credential gate (checkToolCredentials)', () => {
     await expect(flow.checkToolCredentials()).rejects.toBeInstanceOf(ToolCredentialsRequiredError);
   });
 
-  it('keeps the connect URL out of the message, which names the provider to connect', async () => {
+  it('keeps the connect URL out of the message, and gives it to the model in the public message', async () => {
     const error = await gateErrorOf(
       makeFlow({
         tool: { ...TOOL_BASE, metadata: { name: 'deploy', authProviders: ['github'] } },
@@ -295,9 +293,9 @@ describe('call-tool credential gate (checkToolCredentials)', () => {
       }),
     );
 
-    expect(error.message).not.toContain('http');
-    expect(error.message).toContain("Connect github to continue: open the link in this error's data (authUrl).");
-    expect(error.toJsonRpcError().data.authUrl).toBe(CONNECT_URL);
+    expect(error.message).toBe('Connect github to use cloud:deploy.');
+    expect(error.getPublicMessage()).toBe(`Connect github to use cloud:deploy: ${CONNECT_URL}`);
+    expect(error.publicData().authUrl).toBe(CONNECT_URL);
   });
 
   it('answers an anonymous caller with signInRequired and no connect URL', async () => {
@@ -311,90 +309,50 @@ describe('call-tool credential gate (checkToolCredentials)', () => {
       }),
     );
 
-    expect(error.toJsonRpcError()).toEqual({
-      code: -32001,
-      message:
-        'Tool "cloud:deploy" requires credentials for github, and this caller isn\'t signed in. ' +
-        'Sign in to this server, then connect github.',
-      data: { tool: 'cloud:deploy', providers: ['github'], signInRequired: true },
-    });
+    expect(error.getPublicMessage()).toBe('Sign in to this server, then connect github to use cloud:deploy.');
+    expect(error.publicData()).toEqual({ tool: 'cloud:deploy', providers: ['github'], signInRequired: true });
+    expect(error.urlElicitations()).toEqual([]);
   });
 
   describe('a client that declared URL-mode elicitation', () => {
     const tool = { ...TOOL_BASE, metadata: { name: 'deploy', authProviders: ['github'] } };
 
-    it('is asked to open the connect page, and the call runs once the credential is connected', async () => {
+    it('is not asked in band: the error names the page its answer asks the client to open', async () => {
       const { accessors, elicit } = credentialsConnectedOnAccept();
       const flow = makeFlow({ tool, accessors, elicitation: { clientCapabilities: URL_ELICITATION, elicit } });
 
-      await expect(flow.checkToolCredentials()).resolves.toBeUndefined();
-      expect(elicit).toHaveBeenCalledWith(
-        'Connect github to continue: tool "cloud:deploy" needs it.',
-        expect.anything(),
-        expect.objectContaining({ mode: 'url', url: CONNECT_URL, elicitationId: expect.any(String) }),
-      );
-    });
-
-    it('answers -32001 when the credential is still missing after the user accepted', async () => {
-      const elicit = jest.fn(async () => ({ status: 'accept' }));
-      const flow = makeFlow({
-        tool,
-        accessors: withCredentials({}),
-        elicitation: { clientCapabilities: URL_ELICITATION, elicit },
-      });
-
       const error = await gateErrorOf(flow);
-      expect(elicit).toHaveBeenCalledTimes(1);
-      expect(error.toJsonRpcError().data.authUrl).toBe(CONNECT_URL);
-    });
-
-    it.each([['decline'], ['cancel']])('answers -32001 when the user answers %s', async (status) => {
-      const { accessors } = credentialsConnectedOnAccept();
-      const elicit = jest.fn(async () => ({ status }));
-      const flow = makeFlow({ tool, accessors, elicitation: { clientCapabilities: URL_ELICITATION, elicit } });
-
-      await gateErrorOf(flow);
-      expect(elicit).toHaveBeenCalledTimes(1);
-    });
-
-    it('answers -32001 when asking fails', async () => {
-      const elicit = jest.fn(async () => {
-        throw new Error('the session closed');
-      });
-      const flow = makeFlow({
-        tool,
-        accessors: withCredentials({}),
-        elicitation: { clientCapabilities: URL_ELICITATION, elicit },
-      });
-
-      await gateErrorOf(flow);
-    });
-
-    it('is not asked when the caller has to sign in first', async () => {
-      const elicit = jest.fn();
-      const anonymousCredentials = {
-        requireConnect: jest.fn(async () => ({ connected: false, resumeUrl: '', signInRequired: true })),
-      };
-      const flow = makeFlow({
-        tool,
-        accessors: new Map<Token, unknown>([[CREDENTIALS_ACCESSOR, anonymousCredentials]]),
-        elicitation: { clientCapabilities: URL_ELICITATION, elicit },
-      });
-
-      expect((await gateErrorOf(flow)).signInRequired).toBe(true);
       expect(elicit).not.toHaveBeenCalled();
-    });
-  });
-
-  it('does not ask a client that declared only form elicitation', async () => {
-    const { accessors, elicit } = credentialsConnectedOnAccept();
-    const flow = makeFlow({
-      tool: { ...TOOL_BASE, metadata: { name: 'deploy', authProviders: ['github'] } },
-      accessors,
-      elicitation: { clientCapabilities: { elicitation: { form: {} } }, elicit },
+      expect(error.urlElicitations()).toEqual([
+        {
+          key: 'connect-github',
+          url: CONNECT_URL,
+          message: 'Connect github to continue: tool "cloud:deploy" needs it.',
+        },
+      ]);
     });
 
-    await gateErrorOf(flow);
-    expect(elicit).not.toHaveBeenCalled();
+    it('names every missing provider with its own page', async () => {
+      const pages: Record<string, string> = { github: CONNECT_URL, slack: 'https://server/oauth/connect?token=sl' };
+      const accessor = {
+        requireConnect: jest.fn(async ({ key }: { key: string }) => ({ connected: false, resumeUrl: pages[key] })),
+      };
+      const error = await gateErrorOf(
+        makeFlow({
+          tool: { ...TOOL_BASE, metadata: { name: 'deploy', authProviders: ['github', 'slack'] } },
+          accessors: new Map<Token, unknown>([[CREDENTIALS_ACCESSOR, accessor]]),
+        }),
+      );
+
+      expect(error.publicData()).toEqual({
+        tool: 'cloud:deploy',
+        providers: ['github', 'slack'],
+        authUrl: CONNECT_URL,
+      });
+      expect(error.urlElicitations().map(({ key, url }) => ({ key, url }))).toEqual([
+        { key: 'connect-github', url: CONNECT_URL },
+        { key: 'connect-slack', url: pages['slack'] },
+      ]);
+    });
   });
 });

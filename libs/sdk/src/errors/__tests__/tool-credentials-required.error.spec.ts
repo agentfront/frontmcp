@@ -1,66 +1,111 @@
-import { MCP_ERROR_CODES, PublicMcpError } from '../mcp.error';
+import { errorResultOf, MCP_ERROR_CODES, PublicMcpError } from '../mcp.error';
 import { ToolCredentialsRequiredError } from '../tool-credentials-required.error';
 
 const CONNECT_URL = 'https://server/oauth/connect?token=signed';
 
 describe('ToolCredentialsRequiredError', () => {
-  it('is a public -32001 error', () => {
+  it('is a public isError result in tools/call, and -32003 (never -32001) elsewhere', () => {
     const error = new ToolCredentialsRequiredError({ toolId: 'deploy', providers: ['github'] });
 
     expect(error).toBeInstanceOf(PublicMcpError);
-    expect(error.mcpErrorCode).toBe(MCP_ERROR_CODES.UNAUTHORIZED);
+    expect(error.outcome).toBe('result');
+    expect(error.mcpErrorCode).toBe(MCP_ERROR_CODES.FORBIDDEN);
     expect(error.code).toBe('TOOL_CREDENTIALS_REQUIRED');
   });
 
-  it('keeps the connect URL in its data, out of the message', () => {
-    const error = new ToolCredentialsRequiredError({
-      toolId: 'deploy',
-      providers: ['github', 'aws'],
-      authUrl: CONNECT_URL,
-    });
+  it('tells the model what to ask the user, with the connect page, and keeps the page out of its message', () => {
+    const error = new ToolCredentialsRequiredError({ toolId: 'deploy', providers: ['github'], authUrl: CONNECT_URL });
 
-    expect(error.toJsonRpcError()).toEqual({
-      code: -32001,
-      message:
-        'Tool "deploy" requires credentials for github, aws which are not connected for this session. ' +
-        "Connect github, aws to continue: open the link in this error's data (authUrl).",
-      data: { tool: 'deploy', providers: ['github', 'aws'], authUrl: CONNECT_URL, auth_url: CONNECT_URL },
-    });
-    expect(error.message).not.toContain(CONNECT_URL);
-  });
-
-  it('asks a caller that is not signed in to sign in, with no connect URL', () => {
-    const error = new ToolCredentialsRequiredError({ toolId: 'deploy', providers: ['github'], signInRequired: true });
-
-    expect(error.signInRequired).toBe(true);
-    expect(error.toJsonRpcError()).toEqual({
-      code: -32001,
-      message:
-        'Tool "deploy" requires credentials for github, and this caller isn\'t signed in. ' +
-        'Sign in to this server, then connect github.',
-      data: { tool: 'deploy', providers: ['github'], signInRequired: true },
+    expect(error.message).toBe('Connect github to use deploy.');
+    expect(error.getInternalMessage()).not.toContain('http');
+    expect(error.getPublicMessage()).toBe(`Connect github to use deploy: ${CONNECT_URL}`);
+    expect(errorResultOf(error, false)).toEqual({
+      content: [{ type: 'text', text: `Connect github to use deploy: ${CONNECT_URL}` }],
+      isError: true,
+      _meta: {
+        code: 'TOOL_CREDENTIALS_REQUIRED',
+        errorId: error.errorId,
+        timestamp: expect.any(String),
+        tool: 'deploy',
+        providers: ['github'],
+        authUrl: CONNECT_URL,
+      },
     });
   });
 
-  it('says to authorize the providers when there is no connect URL', () => {
-    const error = new ToolCredentialsRequiredError({ toolId: 'deploy', providers: ['github'] });
+  it('has one key spelling: no auth_url', () => {
+    const error = new ToolCredentialsRequiredError({ toolId: 'deploy', providers: ['github'], authUrl: CONNECT_URL });
 
-    expect(error.signInRequired).toBe(false);
-    expect(error.message).toBe(
-      'Tool "deploy" requires credentials for github which are not connected for this session. ' +
-        'Please authorize the required provider(s) and retry.',
-    );
-    expect(error.toJsonRpcError().data).toEqual({ tool: 'deploy', providers: ['github'] });
+    expect(Object.keys(error.publicData()).sort()).toEqual(['authUrl', 'providers', 'tool']);
   });
 
-  it('keeps a message it is given', () => {
+  it('asks a caller that is not signed in to sign in, with no URL', () => {
     const error = new ToolCredentialsRequiredError({
       toolId: 'deploy',
       providers: ['github'],
       authUrl: CONNECT_URL,
-      message: 'Connect github first.',
+      signInRequired: true,
     });
 
-    expect(error.message).toBe('Connect github first.');
+    expect(error.getPublicMessage()).toBe('Sign in to this server, then connect github to use deploy.');
+    expect(error.publicData()).toEqual({ tool: 'deploy', providers: ['github'], signInRequired: true });
+    expect(error.urlElicitations()).toEqual([]);
+  });
+
+  it('keeps a custom message and adds the page to it', () => {
+    const error = new ToolCredentialsRequiredError({
+      toolId: 'deploy',
+      providers: ['github'],
+      authUrl: CONNECT_URL,
+      message: 'Your GitHub account is not connected.',
+    });
+
+    expect(error.getPublicMessage()).toBe(`Your GitHub account is not connected: ${CONNECT_URL}`);
+  });
+
+  describe('urlElicitations()', () => {
+    it("names each provider's page, keyed for the 2026-07-28 retry", () => {
+      const error = new ToolCredentialsRequiredError({
+        toolId: 'deploy',
+        providers: ['github', 'slack'],
+        authUrls: { github: CONNECT_URL, slack: 'https://server/oauth/connect?token=slack' },
+      });
+
+      expect(error.authUrl).toBe(CONNECT_URL);
+      expect(error.urlElicitations()).toEqual([
+        { key: 'connect-github', url: CONNECT_URL, message: 'Connect github to continue: tool "deploy" needs it.' },
+        {
+          key: 'connect-slack',
+          url: 'https://server/oauth/connect?token=slack',
+          message: 'Connect slack to continue: tool "deploy" needs it.',
+        },
+      ]);
+    });
+
+    it('uses authUrl for a single provider', () => {
+      const error = new ToolCredentialsRequiredError({ toolId: 'deploy', providers: ['github'], authUrl: CONNECT_URL });
+
+      expect(error.urlElicitations()).toEqual([expect.objectContaining({ key: 'connect-github', url: CONNECT_URL })]);
+    });
+
+    it('names none when a provider has no page, or only a path', () => {
+      expect(
+        new ToolCredentialsRequiredError({
+          toolId: 'deploy',
+          providers: ['github', 'slack'],
+          authUrl: CONNECT_URL,
+        }).urlElicitations(),
+      ).toEqual([]);
+      expect(
+        new ToolCredentialsRequiredError({
+          toolId: 'deploy',
+          providers: ['github'],
+          authUrl: '/oauth/connect?token=x',
+        }).urlElicitations(),
+      ).toEqual([]);
+      expect(new ToolCredentialsRequiredError({ toolId: 'deploy', providers: ['github'] }).urlElicitations()).toEqual(
+        [],
+      );
+    });
   });
 });

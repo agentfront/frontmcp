@@ -5,15 +5,16 @@
  * Used for progressive/incremental authorization flow where users can skip apps
  * during initial auth and authorize later when needed.
  *
- * Behavior depends on session mode:
- * - Stateful: Returns auth_url link for incremental authorization
- * - Stateless: Returns unauthorized error (no link, must re-auth from scratch)
- *
- * Supports MCP elicit flow for clients that support it.
+ * The user has to act, so the answer reaches the user (see `toMcpAnswer`):
+ * - a client that declared URL-mode elicitation is asked to open the authorization page: JSON-RPC `-32042` on
+ *   2025-11-25, an `input_required` result on 2026-07-28;
+ * - otherwise `tools/call` answers an `isError` result whose text tells the model what to ask the user (with the
+ *   page in stateful sessions; a sign-in sentence in stateless ones), and other methods `-32003`, with
+ *   `{ app, tool, authUrl?, requiredScopes?, signInRequired? }` next to the contract's fields.
  */
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
-import { PublicMcpError } from './mcp.error';
+import { MCP_ERROR_CODES, PublicMcpError, type UrlElicitation } from './mcp.error';
 
 // ============================================
 // Session Mode Types
@@ -24,51 +25,9 @@ import { PublicMcpError } from './mcp.error';
  */
 export type SessionMode = 'stateful' | 'stateless';
 
-/**
- * Elicit response type for clients that support elicit flow
- */
-export const elicitResponseSchema = z.object({
-  /** Elicit request ID for tracking */
-  elicitId: z.string(),
-  /** Authorization URL to display */
-  authUrl: z.string().url(),
-  /** Message to display to user */
-  message: z.string(),
-  /** App being authorized */
-  appId: z.string(),
-  /** Tool that triggered auth */
-  toolId: z.string(),
-});
-
-export type ElicitResponse = z.infer<typeof elicitResponseSchema>;
-
 // ============================================
 // Schemas
 // ============================================
-
-/**
- * Schema for authorization required response data (stateful mode with link)
- */
-export const authorizationRequiredDataSchema = z.object({
-  /** Error type identifier */
-  error: z.literal('authorization_required'),
-  /** App ID that requires authorization */
-  app: z.string().min(1),
-  /** Tool ID that triggered the authorization requirement */
-  tool: z.string().min(1),
-  /** URL to authorize the app (only in stateful mode) */
-  auth_url: z.string().url().optional(),
-  /** Human-readable message */
-  message: z.string(),
-  /** Scopes required by the tool (optional) */
-  required_scopes: z.array(z.string()).optional(),
-  /** Session mode that determines behavior */
-  session_mode: z.enum(['stateful', 'stateless']).optional(),
-  /** Whether elicit flow is being used */
-  elicit_id: z.string().optional(),
-  /** Whether client can use incremental auth link */
-  supports_incremental: z.boolean().optional(),
-});
 
 /**
  * Schema for authorization required error constructor params
@@ -90,21 +49,23 @@ export const authorizationRequiredParamsSchema = z.object({
 });
 
 /**
- * Schema for the _meta field in MCP error response
+ * The fields a client reads in the error's `_meta` (an `isError` result) or `data` (a JSON-RPC error), next to the
+ * contract's `code`, `errorId` and `timestamp`: one camelCase spelling.
  */
 export const authorizationRequiredMetaSchema = z.object({
   errorId: z.string(),
-  code: z.string(),
+  code: z.literal('AUTHORIZATION_REQUIRED'),
   timestamp: z.string(),
-  authorization_required: z.literal(true),
+  /** The app the user has to authorize. */
   app: z.string(),
+  /** The tool that needs it. */
   tool: z.string(),
-  auth_url: z.string().optional(),
-  required_scopes: z.array(z.string()).optional(),
-  session_mode: z.enum(['stateful', 'stateless']),
-  supports_incremental: z.boolean(),
-  elicit_id: z.string().optional(),
-  pending_auth_id: z.string().optional(),
+  /** The page that authorizes the app (stateful sessions only). */
+  authUrl: z.string().optional(),
+  /** The scopes the tool asks of its auth providers. */
+  requiredScopes: z.array(z.string()).optional(),
+  /** Set on a stateless session: the user signs in again (no incremental link exists). */
+  signInRequired: z.literal(true).optional(),
 });
 
 // ============================================
@@ -112,17 +73,12 @@ export const authorizationRequiredMetaSchema = z.object({
 // ============================================
 
 /**
- * Data structure for authorization required responses
- */
-export type AuthorizationRequiredData = z.infer<typeof authorizationRequiredDataSchema>;
-
-/**
  * Constructor params for AuthorizationRequiredError
  */
 export type AuthorizationRequiredParams = z.infer<typeof authorizationRequiredParamsSchema>;
 
 /**
- * Meta field type for MCP error response
+ * The fields of the error's `_meta` / `data`.
  */
 export type AuthorizationRequiredMeta = z.infer<typeof authorizationRequiredMetaSchema>;
 
@@ -136,12 +92,8 @@ export type AuthorizationRequiredMeta = z.infer<typeof authorizationRequiredMeta
  * incrementally as needed rather than all at once.
  *
  * Behavior depends on session mode:
- * - **Stateful**: Returns auth_url link for incremental authorization
- *   - User can click link to authorize without full re-authentication
- *   - Supports elicit flow for interactive authorization
- * - **Stateless**: Returns unauthorized error only
- *   - No link provided (all state in JWT, cannot extend)
- *   - User must re-authenticate from scratch
+ * - **Stateful**: the answer carries `authUrl`, the page that authorizes the app without signing in again
+ * - **Stateless**: no link (all state is in the JWT, which can't be extended): `signInRequired`
  *
  * @example
  * ```typescript
@@ -164,6 +116,9 @@ export type AuthorizationRequiredMeta = z.infer<typeof authorizationRequiredMeta
  * ```
  */
 export class AuthorizationRequiredError extends PublicMcpError {
+  /** `-32003` outside `tools/call` for a client without URL-mode elicitation (never `-32001`). */
+  readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
+
   /** App ID that requires authorization */
   readonly appId: string;
 
@@ -195,10 +150,10 @@ export class AuthorizationRequiredError extends PublicMcpError {
     const sessionMode = params.sessionMode ?? 'stateful';
     const supportsIncremental = sessionMode === 'stateful';
 
-    // Message differs based on mode
+    // The message stays free of the link (it reaches logs); the public message adds it for the user
     const defaultMessage = supportsIncremental
-      ? `Authorization required for ${params.appId}. Please authorize to use ${params.toolId}.`
-      : `You are not authorized to use ${params.toolId}. Please re-authenticate to access this tool.`;
+      ? `Authorize ${params.appId} to use ${params.toolId}.`
+      : `Sign in again to use ${params.toolId}: this session can't add ${params.appId}.`;
 
     super(params.message || defaultMessage, 'AUTHORIZATION_REQUIRED', 403);
     this.appId = params.appId;
@@ -218,85 +173,36 @@ export class AuthorizationRequiredError extends PublicMcpError {
   }
 
   /**
-   * Convert to MCP error response format with authorization metadata.
-   * The _meta field includes structured data that AI agents can use
-   * to prompt users for authorization.
-   *
-   * In stateful mode: includes auth_url for AI to display
-   * In stateless mode: no auth_url, AI should inform user to re-authenticate
+   * What the model reads and tells the user: the message, with the authorization page when there is one. The page
+   * is bound to the signed-in browser, so passing it through the model is safe.
    */
-  override toMcpError(isDevelopment?: boolean): {
-    content: Array<{ type: 'text'; text: string }>;
-    isError: true;
-    _meta: AuthorizationRequiredMeta;
-  } {
-    // Build content text based on mode
-    let contentText = this.getPublicMessage();
-    if (this.supportsIncremental && this.authUrl) {
-      contentText += `\n\nTo authorize, click: ${this.authUrl}`;
-    } else if (!this.supportsIncremental) {
-      contentText += '\n\nPlease re-authenticate to access this tool.';
-    }
-
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: contentText,
-        },
-      ],
-      isError: true as const,
-      _meta: {
-        errorId: this.errorId,
-        code: this.code,
-        timestamp: new Date().toISOString(),
-        // Progressive auth specific fields for AI agents to use
-        authorization_required: true as const,
-        app: this.appId,
-        tool: this.toolId,
-        auth_url: this.authUrl,
-        required_scopes: this.requiredScopes,
-        session_mode: this.sessionMode,
-        supports_incremental: this.supportsIncremental,
-        elicit_id: this.elicitId,
-        pending_auth_id: this.pendingAuthId,
-      },
-    };
+  override getPublicMessage(): string {
+    return this.authUrl ? withLink(this.message, this.authUrl) : this.message;
   }
 
-  /**
-   * Convert to structured authorization required data
-   */
-  toAuthorizationRequiredData(): AuthorizationRequiredData {
+  override publicData(): Omit<AuthorizationRequiredMeta, 'code' | 'errorId' | 'timestamp'> {
     return {
-      error: 'authorization_required',
       app: this.appId,
       tool: this.toolId,
-      auth_url: this.authUrl,
-      message: this.getPublicMessage(),
-      required_scopes: this.requiredScopes,
-      session_mode: this.sessionMode,
-      elicit_id: this.elicitId,
-      supports_incremental: this.supportsIncremental,
+      ...(this.authUrl ? { authUrl: this.authUrl } : {}),
+      ...(this.requiredScopes?.length ? { requiredScopes: this.requiredScopes } : {}),
+      ...(this.supportsIncremental ? {} : { signInRequired: true as const }),
     };
   }
 
   /**
-   * Create an elicit response for clients that support it
-   * Only available in stateful mode
+   * The authorization page, asked of a client that declared URL-mode elicitation (`-32042` on 2025-11-25, an
+   * `input_required` result on 2026-07-28). None without an absolute page URL.
    */
-  toElicitResponse(): ElicitResponse | null {
-    if (!this.supportsIncremental || !this.authUrl || !this.elicitId) {
-      return null;
-    }
-
-    return {
-      elicitId: this.elicitId,
-      authUrl: this.authUrl,
-      message: this.getPublicMessage(),
-      appId: this.appId,
-      toolId: this.toolId,
-    };
+  urlElicitations(): UrlElicitation[] {
+    if (!this.authUrl || !isAbsoluteHttpUrl(this.authUrl)) return [];
+    return [
+      {
+        key: `authorize-${this.appId}`,
+        url: this.authUrl,
+        message: `Authorize ${this.appId} to continue: tool "${this.toolId}" needs it.`,
+      },
+    ];
   }
 
   /**
@@ -304,18 +210,6 @@ export class AuthorizationRequiredError extends PublicMcpError {
    */
   canUseIncrementalAuth(): boolean {
     return this.supportsIncremental && !!this.authUrl;
-  }
-
-  /**
-   * Get user-facing message based on mode
-   * - Stateful: includes link text
-   * - Stateless: tells user to re-authenticate
-   */
-  getUserFacingMessage(): string {
-    if (this.supportsIncremental && this.authUrl) {
-      return `${this.getPublicMessage()}\n\nClick here to authorize: ${this.authUrl}`;
-    }
-    return `${this.getPublicMessage()}\n\nYou are not authorized to use this tool. Please re-authenticate to access it.`;
   }
 
   /**
@@ -328,4 +222,16 @@ export class AuthorizationRequiredError extends PublicMcpError {
     }
     return `${baseMsg}\n\nPlease re-authenticate and try again.`;
   }
+}
+
+/** A message with the page that resolves it: `Connect github to use deploy: https://...`. */
+export function withLink(message: string, url: string): string {
+  let end = message.length;
+  while (end > 0 && (message[end - 1] === '.' || message[end - 1].trim() === '')) end -= 1;
+  return `${message.slice(0, end)}: ${url}`;
+}
+
+/** Whether a URL is absolute http(s): a URL-mode elicitation can't name a path-only page. */
+export function isAbsoluteHttpUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url);
 }

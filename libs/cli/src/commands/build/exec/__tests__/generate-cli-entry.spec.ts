@@ -642,7 +642,7 @@ describe('generateCliEntry', () => {
   });
 
   describe('auth error handling', () => {
-    it('should detect authorization_required in tool errors', () => {
+    it('should detect AUTHORIZATION_REQUIRED in tool errors', () => {
       const source = generateCliEntry(makeOptions({
         schema: makeSchema({
           tools: [{
@@ -653,7 +653,9 @@ describe('generateCliEntry', () => {
         }),
       }));
 
-      expect(source).toContain('authorization_required');
+      expect(source).toContain("meta.code === 'AUTHORIZATION_REQUIRED'");
+      expect(source).toContain('meta.authUrl');
+      expect(source).not.toContain('auth_url');
       expect(source).toContain('Authorization required');
       expect(source).toContain('login');
     });

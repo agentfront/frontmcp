@@ -443,6 +443,8 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     signal: signal ?? new AbortController().signal,
     // The revision every shared handler answers its errors for (see toMcpAnswer)
     protocolVersion: PROTOCOL_2026_07_28,
+    // What the client can take and how to ask it for input, for an error the user must act on (see answerClientOf)
+    mrtrExchange: exchange,
     requestId: body['id'] as string | number,
     // Tasks outlive the request, so they are stored under the caller's stable
     // principal rather than a per-request identifier that would never be found

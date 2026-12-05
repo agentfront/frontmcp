@@ -20,7 +20,7 @@
  */
 
 import type { CallToolResult, InputRequests } from '@frontmcp/protocol';
-import { escapeControlCharacters, isFrontMcpError, isProduction } from '@frontmcp/utils';
+import { escapeControlCharacters, isFrontMcpError, isProduction, randomUUID } from '@frontmcp/utils';
 
 import { FlowControl } from '../common/interfaces/flow.interface';
 import {
@@ -38,7 +38,11 @@ import {
   type AnswerableError,
   type ErrorAnswerData,
   type McpError,
+  type UrlElicitation,
 } from './mcp.error';
+
+/** JSON-RPC `-32042` (URLElicitationRequiredError): defined by protocol 2025-11-25, retired in 2026-07-28. */
+export const URL_ELICITATION_REQUIRED = -32042;
 
 /** The first protocol revision that answers a missing resource with `-32602` instead of `-32002`. */
 const FIRST_MODERN_PROTOCOL_VERSION = '2026-07-28';
@@ -69,6 +73,40 @@ export interface McpAnswerContext {
   logger?: AnswerLogger;
   /** Context logged next to the error. */
   logContext?: Record<string, unknown>;
+  /**
+   * What the client that sent the request can take. Without it the client is assumed to take nothing optional: an
+   * error the user must act on (see `McpError.urlElicitations`) is answered without URL-mode elicitation, as it is
+   * in a task's stored outcome.
+   */
+  client?: AnswerClient;
+}
+
+/** What the client can take: the capabilities an error's answer depends on. */
+export interface AnswerClient {
+  /**
+   * The client declared URL-mode elicitation: for its session on a 2025-era revision, in this request's
+   * `clientCapabilities` on 2026-07-28 (the same check `this.elicit({ mode: 'url' })` makes).
+   */
+  urlElicitation: boolean;
+  /** On 2026-07-28, this request's input round trip (the MRTR exchange), which asks the client for input. */
+  inputExchange?: UrlInputExchange;
+}
+
+/**
+ * The part of the 2026-07-28 MRTR exchange an answer uses: it returns the client's answer to the input request named
+ * `inputKey` when the retry carries one, else records the request and throws `InputRequiredSignal`.
+ */
+export interface UrlInputExchange {
+  resolveElicitation(
+    pending: {
+      message: string;
+      requestedSchema: Record<string, unknown>;
+      mode: 'url';
+      url: string;
+      elicitationId: string;
+    },
+    inputKey: string,
+  ): unknown;
 }
 
 /** The logger `toMcpAnswer` logs an answered error to. */
@@ -283,6 +321,9 @@ export function toMcpAnswer(error: unknown, context: McpAnswerContext): McpAnswe
   const answering = answeringErrorOf(failure, context);
   logOnce(answering, context, isDevelopment);
 
+  const asked = urlElicitationAnswerOf(answering, context, isDevelopment);
+  if (asked) return asked;
+
   const outcome = answering.outcome ?? 'result';
   if (context.method === 'tools/call' && outcome === 'result') {
     // A class with its own `toMcpError()` (another copy's, or a class that shapes its result) builds the result
@@ -299,4 +340,73 @@ export function toMcpAnswer(error: unknown, context: McpAnswerContext): McpAnswe
     jsonRpc: { code, message: answerMessageOf(answering, isDevelopment), data: answerDataOf(answering, isDevelopment) },
     httpStatus: httpStatusOf(code),
   };
+}
+
+/**
+ * The spec-native answer to an error the user must act on (`urlElicitations()`, e.g. connect a provider), when the
+ * client declared URL-mode elicitation: on 2026-07-28 an `input_required` result asking it to open each page, and
+ * before that a `-32042` URLElicitationRequiredError listing them. `undefined` otherwise, so the error answers as its
+ * class says (an `isError` result in `tools/call`): when the client did not declare URL mode, when the error names no
+ * page, and on a 2026-07-28 retry that already carries the client's answer to a page (declined, or accepted while the
+ * credential is still missing), so the model is told what to ask the user instead of the client being asked again.
+ */
+function urlElicitationAnswerOf(
+  error: AnswerableError,
+  context: McpAnswerContext,
+  isDevelopment: boolean,
+): McpAnswer | undefined {
+  const pages: UrlElicitation[] = typeof error.urlElicitations === 'function' ? error.urlElicitations() : [];
+  if (pages.length === 0 || context.client?.urlElicitation !== true) return undefined;
+
+  const exchange = context.client.inputExchange;
+  if (exchange) {
+    let signal: InputRequiredLike | undefined;
+    for (const page of pages) {
+      try {
+        exchange.resolveElicitation(
+          {
+            message: page.message,
+            requestedSchema: { type: 'object', properties: {} },
+            mode: 'url',
+            url: page.url,
+            elicitationId: elicitationIdOf(),
+          },
+          page.key,
+        );
+        // The retry carries the client's answer to this page, and the user still has to act
+        return undefined;
+      } catch (raised) {
+        // The exchange records every page it is asked for, so the last signal asks for all of them
+        if (!isInputRequired(raised)) throw raised;
+        signal = raised;
+      }
+    }
+    return signal ? { outcome: 'signal', signal } : undefined;
+  }
+
+  // -32042 was retired in 2026-07-28: a request of that revision without an exchange answers as the class says
+  if (isModernProtocol(context.protocolVersion)) return undefined;
+  const data = answerDataOf(error, isDevelopment);
+  return {
+    outcome: 'protocol',
+    error,
+    jsonRpc: {
+      code: URL_ELICITATION_REQUIRED,
+      message: answerMessageOf(error, isDevelopment),
+      data: {
+        ...data,
+        elicitations: pages.map((page) => ({
+          mode: 'url',
+          elicitationId: elicitationIdOf(),
+          url: page.url,
+          message: page.message,
+        })),
+      },
+    },
+    httpStatus: 200,
+  };
+}
+
+function elicitationIdOf(): string {
+  return `elicit-${randomUUID()}`;
 }
