@@ -232,9 +232,9 @@ describe('toMcpAnswer', () => {
       });
     });
 
-    it("carries the task cap's maxConcurrent in _meta", () => {
+    it("names the task cap TASK_CONCURRENCY_LIMIT, apart from the guard's CONCURRENCY_LIMIT", () => {
       expect(resultOf(toMcpAnswer(new TaskConcurrencyLimitError(4), { method: 'tools/call' }))._meta).toMatchObject({
-        code: 'CONCURRENCY_LIMIT',
+        code: 'TASK_CONCURRENCY_LIMIT',
         maxConcurrent: 4,
       });
     });

@@ -67,13 +67,13 @@ export class TaskAugmentationRequiredError extends PublicMcpError {
   }
 }
 
-/** At `tasks.maxConcurrentPerSession`: `CONCURRENCY_LIMIT`, as the guard answers, with `maxConcurrent` in the data. */
+/** The caller is at `tasks.maxConcurrentPerSession`: `TASK_CONCURRENCY_LIMIT`, with `maxConcurrent` in the data. */
 export class TaskConcurrencyLimitError extends PublicMcpError {
   readonly maxConcurrent: number;
   constructor(maxConcurrent: number) {
     super(
       `Too many tasks in progress for this caller (at most ${maxConcurrent} at once). Wait for one to finish, or cancel one.`,
-      'CONCURRENCY_LIMIT',
+      'TASK_CONCURRENCY_LIMIT',
       429,
     );
     this.maxConcurrent = maxConcurrent;
