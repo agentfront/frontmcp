@@ -7,7 +7,9 @@
  * - `auth.foreignTokens` (BC2-023): a JWT this server does not verify (another issuer's) is served by default
  *   (`'auto'`) as an anonymous caller, exactly as one without a token: the JWT's roles and scopes count for nothing,
  *   and a tool `publicAccess` keeps from anonymous callers stays refused. When `publicAccess` admits no tool and no
- *   prompt, or with `'reject'`, it gets 401 with `WWW-Authenticate`.
+ *   prompt, or with `'reject'`, it gets 401 with `WWW-Authenticate`. A JWT of the server's own (signed with its
+ *   `JWT_SECRET`, naming it as the issuer) that is issued for another resource is invalid, not foreign: 401 with
+ *   `WWW-Authenticate` under every setting (ATK-AUDIENCE-20), while one issued for this server is served as its user.
  */
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 
@@ -51,6 +53,29 @@ async function foreignJwt(): Promise<string> {
     .setIssuedAt()
     .setExpirationTime('10m')
     .sign(privateKey);
+}
+
+/** A JWT this server signed itself (its `JWT_SECRET`, its own issuer), issued for the resource `audience`. */
+function ownJwt(baseUrl: string, audience: string): Promise<string> {
+  return new SignJWT({ scope: 'notes:write' })
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+    .setIssuer(new URL(baseUrl).origin)
+    .setAudience(audience)
+    .setSubject('user-1')
+    .setIssuedAt()
+    .setExpirationTime('10m')
+    .sign(new TextEncoder().encode(JWT_SECRET));
+}
+
+const OTHER_RESOURCE = 'https://billing.example.com';
+
+/** An own JWT for another resource gets 401 with an invalid_token challenge, whatever `foreignTokens` says. */
+async function expectOwnTokenForAnotherResourceRefused(baseUrl: string): Promise<void> {
+  const token = await ownJwt(baseUrl, OTHER_RESOURCE);
+  const response = await post(baseUrl, INITIALIZE, { authorization: `Bearer ${token}` });
+
+  expect(response.status).toBe(401);
+  expect(response.headers.get('www-authenticate')).toContain('error="invalid_token"');
 }
 
 const SERVER = 'apps/e2e/demo-e2e-public/src/main.ts';
@@ -114,6 +139,42 @@ test.describe('a JWT the public server does not verify (default)', () => {
       await client.disconnect();
     }
   });
+
+  test('refuses a JWT of its own issued for another resource with 401 and WWW-Authenticate', async ({ server }) => {
+    await expectOwnTokenForAnotherResourceRefused(server.info.baseUrl);
+  });
+
+  test('serves a JWT of its own issued for this server as its user', async ({ server }) => {
+    const client = await server.createClient({ token: await ownJwt(server.info.baseUrl, server.info.baseUrl) });
+    try {
+      const whoami = await client.tools.call('whoami', {});
+
+      expect(whoami).toBeSuccessful();
+      expect(whoami.json()).toMatchObject({ anonymous: false });
+    } finally {
+      await client.disconnect();
+    }
+  });
+});
+
+test.describe("a JWT with foreignTokens: 'anonymous'", () => {
+  test.use({ server: SERVER, project: PROJECT, env: { JWT_SECRET, PUBLIC_FOREIGN_TOKENS: 'anonymous' } });
+
+  test("serves another issuer's as an anonymous caller", async ({ server }) => {
+    const client = await server.createClient({ token: await foreignJwt() });
+    try {
+      const whoami = await client.tools.call('whoami', {});
+
+      expect(whoami).toBeSuccessful();
+      expect(whoami.json()).toEqual({ anonymous: true, scopes: ['anonymous'], roles: [] });
+    } finally {
+      await client.disconnect();
+    }
+  });
+
+  test('refuses one of its own issued for another resource with 401 and WWW-Authenticate', async ({ server }) => {
+    await expectOwnTokenForAnotherResourceRefused(server.info.baseUrl);
+  });
 });
 
 test.describe('a JWT the public server does not verify, when publicAccess admits no tool and no prompt', () => {
@@ -135,5 +196,9 @@ test.describe("a JWT the public server does not verify with foreignTokens: 'reje
 
     expect(response.status).toBe(401);
     expect(response.headers.get('www-authenticate')).toContain('Bearer');
+  });
+
+  test('refuses a JWT of its own issued for another resource with 401 and WWW-Authenticate', async ({ server }) => {
+    await expectOwnTokenForAnotherResourceRefused(server.info.baseUrl);
   });
 });
