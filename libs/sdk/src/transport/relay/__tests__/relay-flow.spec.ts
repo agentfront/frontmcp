@@ -99,7 +99,7 @@ describe('serveRelayedHttpRequest', () => {
     expect(out.ended()).toBe(true);
   });
 
-  it('maps a public error to its status, and anything else to 500', async () => {
+  it('answers a public error at its status and anything else 500, both as JSON-RPC errors', async () => {
     const publicOut = createResponse();
     await serveRelayedHttpRequest(
       { runFlow: jest.fn().mockRejectedValue(new PublicMcpError('nope', 'NOPE', 409)) },
@@ -107,16 +107,27 @@ describe('serveRelayedHttpRequest', () => {
       publicOut.asServer,
     );
     expect(publicOut.heads[0].status).toBe(409);
-    expect(publicOut.body()).toContain('nope');
+    expect(JSON.parse(publicOut.body())).toMatchObject({
+      jsonrpc: '2.0',
+      error: { code: -32603, message: 'nope', data: { code: 'NOPE' } },
+    });
 
     const internalOut = createResponse();
+    const nodeEnv = process.env['NODE_ENV'];
+    process.env['NODE_ENV'] = 'production';
     await serveRelayedHttpRequest(
       { runFlow: jest.fn().mockRejectedValue(new Error('boom')) },
       request,
       internalOut.asServer,
-    );
+    ).finally(() => {
+      process.env['NODE_ENV'] = nodeEnv;
+    });
     expect(internalOut.heads[0].status).toBe(500);
-    expect(internalOut.body()).toBe('Internal Server Error');
+    const internal = JSON.parse(internalOut.body()) as {
+      error: { code: number; message: string; data: { code: string } };
+    };
+    expect(internal.error).toMatchObject({ code: -32603, data: { code: 'SERVER_ERROR' } });
+    expect(internal.error.message).not.toContain('boom');
   });
 
   it('does not render an output over a response that is already complete', async () => {

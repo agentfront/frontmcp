@@ -399,10 +399,19 @@ describe('SessionRelay', () => {
       const relaying = createRelay('node-b');
       const target = createTarget();
 
-      await relaying.forward('node-a', 'sess-1', request(), target);
+      const nodeEnv = process.env['NODE_ENV'];
+      process.env['NODE_ENV'] = 'production';
+      await relaying.forward('node-a', 'sess-1', request(), target).finally(() => {
+        process.env['NODE_ENV'] = nodeEnv;
+      });
 
       expect(target.status).toBe(500);
-      expect(target.text()).toContain('Internal error');
+      // In production, the error contract's masked -32603, never the flow's own message (#1704)
+      expect(JSON.parse(target.text())).toMatchObject({
+        jsonrpc: '2.0',
+        error: { code: -32603, data: { code: 'SERVER_ERROR' } },
+      });
+      expect(target.text()).not.toContain('flow exploded');
       expect(logger.warn).toHaveBeenCalledWith('[HA] Serving a relayed request failed', expect.any(Object));
     });
 

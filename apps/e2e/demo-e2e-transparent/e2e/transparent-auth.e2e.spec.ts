@@ -85,6 +85,12 @@ describe('Transparent Auth Mode E2E', () => {
 
       expect(response.status).toBe(401);
       expect(response.headers.get('WWW-Authenticate')).toContain('Bearer');
+      // A JSON-RPC error with data.code, as every refusal on the MCP endpoint (#1704); 1.x answered { error }
+      expect(await response.json()).toMatchObject({
+        jsonrpc: '2.0',
+        id: 1,
+        error: { code: -32001, message: 'Unauthorized', data: { code: 'UNAUTHORIZED' } },
+      });
     });
 
     it('should return 401 for invalid token', async () => {
@@ -104,6 +110,8 @@ describe('Transparent Auth Mode E2E', () => {
       });
 
       expect(response.status).toBe(401);
+      expect(response.headers.get('WWW-Authenticate')).toContain('Bearer');
+      expect(await response.json()).toMatchObject({ jsonrpc: '2.0', id: 1, error: { code: -32001 } });
     });
   });
 

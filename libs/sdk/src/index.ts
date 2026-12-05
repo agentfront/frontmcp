@@ -926,6 +926,9 @@ export type { BodyReader } from './server/adapters/utf8-json.body';
 export type { Scope } from './scope/scope.instance';
 
 // In-memory server for MCP SDK Client integration
+// HTTP refusals on the MCP endpoint: JSON-RPC error envelopes built by the error contract
+export { mcpRefusal } from './transport/mcp-refusal';
+export type { JsonRpcId, McpRefusalBody, McpRefusalOptions, McpRefusalOutput } from './transport/mcp-refusal';
 export { createInMemoryServer } from './transport/in-memory-server';
 export type { CreateInMemoryServerOptions, InMemoryServerResult } from './transport/in-memory-server';
 

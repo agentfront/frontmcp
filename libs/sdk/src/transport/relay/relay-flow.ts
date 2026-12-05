@@ -11,7 +11,7 @@
 import type { ServerRequest, ServerResponse } from '../../common';
 import type { HttpOutput } from '../../common/schemas/http-output.schema';
 import { writeHttpResponse } from '../../server/server.validation';
-import { flowErrorToHttpOutput } from '../flow-error-output';
+import { mcpFlowErrorOutput } from '../mcp-refusal';
 
 /** The part of the scope the adapter needs. */
 export interface RelayFlowRunner {
@@ -28,7 +28,7 @@ export async function serveRelayedHttpRequest(
   try {
     output = (await scope.runFlow('http:request', { request, response } as never)) as HttpOutput | undefined;
   } catch (error) {
-    output = flowErrorToHttpOutput(error);
+    output = mcpFlowErrorOutput(error, { body: request.body });
   }
 
   if (output && !response.writableEnded) {

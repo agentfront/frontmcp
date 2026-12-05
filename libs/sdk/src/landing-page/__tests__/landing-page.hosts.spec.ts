@@ -170,12 +170,26 @@ async function targetsFor(config: FrontMcpConfigInput) {
 }
 
 /** What must not change for an MCP client: status, type, the session header's presence and the body, ids masked. */
+/** A JSON-RPC error without the fields each answer has its own value of (`errorId`, `timestamp`, `stack`). */
+function withoutPerAnswerFields(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { error?: { data?: Record<string, unknown> } };
+    if (!parsed.error?.data) return body;
+    const { errorId: _errorId, timestamp: _timestamp, stack: _stack, ...data } = parsed.error.data;
+    return JSON.stringify({ ...parsed, error: { ...parsed.error, data } });
+  } catch {
+    return body;
+  }
+}
+
 function comparable(answer: Answer) {
   return {
     status: answer.status,
     contentType: answer.headers['content-type'],
     hasSessionId: answer.headers['mcp-session-id'] !== undefined,
-    body: answer.body.replace(/[A-Za-z0-9_-]{32,}/g, '<id>').replace(/"id":"[^"]+"/g, '"id":"<id>"'),
+    body: withoutPerAnswerFields(answer.body)
+      .replace(/[A-Za-z0-9_-]{32,}/g, '<id>')
+      .replace(/"id":"[^"]+"/g, '"id":"<id>"'),
   };
 }
 

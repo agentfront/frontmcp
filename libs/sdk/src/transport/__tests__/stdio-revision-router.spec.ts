@@ -813,12 +813,18 @@ describe('StdioRevisionRouter', () => {
       const { stdio } = await connect(scope);
       const runFlow = jest.spyOn(scope, 'runFlow').mockRejectedValueOnce(new Error('boom'));
       const request = modernRequest('tools/list');
+      const nodeEnv = process.env['NODE_ENV'];
+      process.env['NODE_ENV'] = 'production';
 
       stdio.receive(request);
-      const { error } = await stdio.reply(request.id);
+      const { error } = await stdio.reply(request.id).finally(() => {
+        process.env['NODE_ENV'] = nodeEnv;
+      });
       runFlow.mockRestore();
 
-      expect(error).toEqual({ code: -32603, message: 'Internal error' });
+      // The error contract's masked -32603 with data.code and data.errorId, not the flow's own message (#1704)
+      expect(error).toMatchObject({ code: -32603, data: { code: 'SERVER_ERROR', errorId: expect.any(String) } });
+      expect(error?.message).not.toContain('boom');
     });
 
     it('answers -32603 when the flow streams a body it cannot read', async () => {

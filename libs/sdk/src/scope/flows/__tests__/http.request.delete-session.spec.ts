@@ -12,6 +12,16 @@ import { InvalidTransportSessionError, SessionEndUnconfirmedError } from '../../
 import { NotificationService } from '../../../notification/notification.service';
 import HttpRequestFlow from '../http.request.flow';
 
+/** A session the server does not hold: a JSON-RPC -32600 envelope at HTTP 404, as an unknown id is answered (#1704). */
+const SESSION_NOT_FOUND = {
+  status: 404,
+  body: {
+    jsonrpc: '2.0',
+    id: null,
+    error: { code: -32600, message: 'Session not found', data: { code: 'SESSION_NOT_FOUND' } },
+  },
+};
+
 type TransportServiceStub = {
   destroyTransporter: jest.Mock;
   endSessionOnOtherInstances: jest.Mock;
@@ -148,9 +158,9 @@ describe('http:request handleDeleteSession', () => {
           jsonrpc: '2.0',
           id: null,
           error: {
-            code: -32000,
+            code: -32603,
             message: expect.stringContaining('Retry the DELETE'),
-            data: { code: 'SESSION_END_UNCONFIRMED' },
+            data: { code: 'SESSION_END_UNCONFIRMED', retryAfterMs: 7000, errorId: expect.any(String) },
           },
         },
       });
@@ -301,7 +311,7 @@ describe('http:request, a DELETE of a session already ended', () => {
     };
   }
 
-  it('answers 404 Session not found, as for an unknown id, and touches nothing', async () => {
+  it('answers 404 SESSION_NOT_FOUND, as for an unknown id, and touches nothing', async () => {
     const terminated = new Set<string>();
     const ended = new Set<string>();
     const notifications = notificationsOf(terminated, ended);
@@ -310,7 +320,7 @@ describe('http:request, a DELETE of a session already ended', () => {
     const second = await deleteThroughStages(notifications);
 
     expect(first.output).toMatchObject({ status: 204 });
-    expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
+    expect(second.output).toMatchObject(SESSION_NOT_FOUND);
     expect(second.transportService.destroyTransporter).not.toHaveBeenCalled();
     expect(second.transportService.deleteStoredSession).not.toHaveBeenCalled();
   });
@@ -324,7 +334,7 @@ describe('http:request, a DELETE of a session already ended', () => {
     await deleteThroughStages(notifications, undefined, skillSession);
     const second = await deleteThroughStages(notifications, undefined, skillSession);
 
-    expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
+    expect(second.output).toMatchObject(SESSION_NOT_FOUND);
     expect(skillSession.endSession).toHaveBeenCalledWith('sess-1');
     expect(second.transportService.destroyTransporter).not.toHaveBeenCalled();
   });
@@ -338,7 +348,7 @@ describe('http:request, a DELETE of a session already ended', () => {
     await deleteThroughStages(notifications);
     const second = await deleteThroughStages(notifications, undefined, skillSession);
 
-    expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
+    expect(second.output).toMatchObject(SESSION_NOT_FOUND);
   });
 
   it('answers 404 after a DELETE that found no transport left to close', async () => {
@@ -354,7 +364,7 @@ describe('http:request, a DELETE of a session already ended', () => {
     const second = await deleteThroughStages(notifications);
 
     expect(first.output).toMatchObject({ status: 204 });
-    expect(second.output).toMatchObject({ status: 404, body: 'Session not found' });
+    expect(second.output).toMatchObject(SESSION_NOT_FOUND);
   });
 
   it('lets a DELETE try again when the first could not tell whether a transport still runs', async () => {

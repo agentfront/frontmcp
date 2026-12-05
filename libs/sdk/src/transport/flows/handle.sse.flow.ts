@@ -7,7 +7,6 @@ import {
   FlowHooksOf,
   httpInputSchema,
   httpOutputSchema,
-  httpRespond,
   normalizeEntryPrefix,
   normalizeScopeBase,
   ServerRequestTokens,
@@ -16,9 +15,10 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
-import { TransportServiceNotAvailableError } from '../../errors';
+import { SessionNotFoundError, TransportServiceNotAvailableError } from '../../errors';
 import { applyNodeAffinity } from '../../ha/ha-headers';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
+import { mcpRefusal, requestIdOf } from '../mcp-refusal';
 
 export const plan = {
   pre: ['parseInput', 'router'],
@@ -180,7 +180,7 @@ export default class HandleSseFlow extends FlowBase<typeof name> {
     });
 
     if (resolution.responded404 || !resolution.session) {
-      this.respond(httpRespond.sessionNotFound('invalid session id'));
+      this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(this.rawInput.request.body) }));
       return;
     }
 
@@ -271,7 +271,7 @@ export default class HandleSseFlow extends FlowBase<typeof name> {
           method: body?.['method'],
           requestId: body?.['id'],
         });
-        this.respond(httpRespond.sessionExpired('session expired'));
+        this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(this.rawInput.request.body) }));
       } else {
         // Session was never created → HTTP 404 (per user requirement: invalid/missing session = 404)
         logger.warn('Session not initialized - client attempted request without initializing', {
@@ -281,7 +281,7 @@ export default class HandleSseFlow extends FlowBase<typeof name> {
           requestId: body?.['id'],
           userAgent: (request.headers?.['user-agent'] as string | undefined)?.slice(0, 50),
         });
-        this.respond(httpRespond.sessionNotFound('session not initialized'));
+        this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(this.rawInput.request.body) }));
       }
       return;
     }
