@@ -10,7 +10,7 @@
  *   2. `DashboardHttpPlugin.init({})` hard-coded empty options, so the
  *      operator's config could not have reached the middleware even if it had;
  *   3. the dashboard's own MCP scope declared `auth: { mode: 'public' }`, and
- *      its introspection tools reach the ROOT scope — so `dashboard:graph`
+ *      its introspection tools reach the ROOT scope — so `dashboard.graph`
  *      returned the whole server's inventory to an anonymous caller.
  *
  * The server under test configures the token exactly as the docs show.
@@ -178,7 +178,7 @@ describe('Dashboard MCP scope inherits server auth (GHSA-rgxj-434m-vxh3)', () =>
         jsonrpc: '2.0',
         id: 2,
         method: 'tools/call',
-        params: { name: 'dashboard:graph', arguments: {} },
+        params: { name: 'dashboard.graph', arguments: {} },
       }),
     });
 
