@@ -101,8 +101,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then -1,067 and -1,064: one copy each of @noble/ciphers and @noble/hashes (2.2.0)
   // Then -14,425 and -14,429: the MCP SDK v2 (#1475), whose browser build validates with @cfworker/json-schema, so
   // Ajv and fast-uri leave the bundle
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_380_642 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_387_829 },
+  // Then +4,015 and +4,013: the error contract (#1704): outcome and publicData() per class, toMcpAnswer, ToolError
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_384_657 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_391_842 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -134,7 +135,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then -966: one copy each of @noble/ciphers and @noble/hashes
 // Then +58: Authorization headers parsed without a regex, and the other regexes made linear
 // Then -13,664: the MCP SDK v2 (#1475)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 797_808;
+// Then +7,742: the error contract (#1704): outcome and publicData() per class, toMcpAnswer, ToolError
+const VITE_INITIAL_CHUNK_MAX_BYTES = 805_550;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
