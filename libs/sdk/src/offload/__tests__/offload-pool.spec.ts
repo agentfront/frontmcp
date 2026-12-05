@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { ensureDir, mkdtemp, pathJoin, pathToFileURL, realpath, rm, writeFile } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common/interfaces/logger.interface';
+import { toMcpAnswer } from '../../errors/mcp-answer';
 import { isPublicError, PublicMcpError } from '../../errors/mcp.error';
 import {
   InvalidOffloadCallError,
@@ -38,6 +39,13 @@ export function refuse() { throw new NotFound('report://x'); }
 export function refuseWithRemedy() {
   const error = new BrandedMcpError('Reviews are off');
   throw Object.assign(error, { isPublic: true, code: 'REFUSED', statusCode: 403, remedy: { say: 'Turn on Reviews' } });
+}
+export function needCapability() {
+  const error = new BrandedMcpError('This tool asks the user for input, and this client cannot be asked');
+  throw Object.assign(error, {
+    name: 'MissingClientCapabilityError', isPublic: true, code: 'MISSING_REQUIRED_CLIENT_CAPABILITY', statusCode: 400,
+    mcpErrorCode: -32021, outcome: 'protocol',
+  });
 }
 export function claimPublic() {
   throw Object.assign(new Error('connection string postgres://admin:hunter2@db'), { isPublic: true, statusCode: 400 });
@@ -289,6 +297,16 @@ describe('OffloadPool', () => {
     const refused = answeredAsJsonRpc(await runExport(offload, 'refuseWithRemedy').catch((error: unknown) => error));
     expect(refused.code).toBe(-32003);
     expect(refused.data).toMatchObject({ code: 'REFUSED', remedy: { say: 'Turn on Reviews' } });
+  });
+
+  it("keeps a protocol error's outcome, so tools/call answers it -32021 as on the main thread", async () => {
+    const offload = pool();
+
+    const failure = await runExport(offload, 'needCapability').catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ code: 'MISSING_REQUIRED_CLIENT_CAPABILITY', outcome: 'protocol' });
+    const answer = toMcpAnswer(failure, { method: 'tools/call', protocolVersion: '2025-11-25' });
+    expect(answer).toMatchObject({ outcome: 'protocol', jsonRpc: { code: -32021 } });
   });
 
   it('keeps an error that only claims isPublic internal, as it is on the main thread', async () => {

@@ -38,6 +38,8 @@ interface SerializedError {
   /** A public error's `publicData()`, which its answer carries in `data` / `_meta`. */
   publicData?: Record<string, unknown>;
   mcpErrorCode?: number;
+  /** A public error's `outcome`: whether `tools/call` answers it as an `isError` result or a JSON-RPC error. */
+  outcome?: 'result' | 'protocol';
 }
 
 type WorkerMessage =
@@ -342,14 +344,16 @@ function publicError({
   jsonRpc,
   publicData,
   mcpErrorCode,
+  outcome,
 }: SerializedError): PublicMcpError {
   const error = new PublicMcpError(message, code, statusCode, undefined, remedy);
-  // The worker's error answers as it would on the main thread: its JSON-RPC code and its public data
+  // The worker's error answers as it would on the main thread: its JSON-RPC code, its public data and its outcome
   return Object.assign(
     error,
     jsonRpc ? { toJsonRpcError: () => jsonRpc } : {},
     publicData ? { publicData: () => ({ ...publicData }) } : {},
     mcpErrorCode !== undefined ? { mcpErrorCode } : {},
+    outcome !== undefined ? { outcome } : {},
   );
 }
 

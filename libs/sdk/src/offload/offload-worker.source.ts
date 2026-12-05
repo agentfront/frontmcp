@@ -52,6 +52,7 @@ function describeError(error) {
     jsonRpc: isPublic && typeof error.toJsonRpcError === 'function' ? plainData(() => error.toJsonRpcError()) : undefined,
     publicData: isPublic && typeof error.publicData === 'function' ? plainData(() => error.publicData()) : undefined,
     mcpErrorCode: isPublic && Number.isSafeInteger(error.mcpErrorCode) ? error.mcpErrorCode : undefined,
+    outcome: isPublic && (error.outcome === 'protocol' || error.outcome === 'result') ? error.outcome : undefined,
   };
 }
 
