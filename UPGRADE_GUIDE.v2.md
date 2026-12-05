@@ -6,9 +6,16 @@
 
 ## Before you upgrade
 
-- Move to the latest 1.15.x and run `frontmcp upgrade`. <!-- TODO: steps -->
+- Move to the latest 1.15.x first: `npx frontmcp@1.15 upgrade --to 1.15`. It applies the 1.x automatic fixes of the
+  releases you cross and lists the 1.x entries to read; run your tests on 1.15.x before going on.
 - Read the one-time notices your server logs: each links to its entry below. <!-- TODO: how to find them -->
 - Turn on the `future` flags, then the opt-ins whose default flips, and run your tests. 1.x gets no other 2.0 options or notices: the rest changes in 2.0 alone.
+- Then preview the move to 2.0 with the 2.0 CLI, `npx frontmcp@2 upgrade --to 2.0.0 --dry-run`, and run it without
+  `--dry-run`. It applies the fixes of any 1.x release you have not crossed yet, then the 2.0 ones: it rewrites
+  `servingMode: 'hybrid'` to `'static'` (BC2-043) and gives each `App.esm()` without a `namespace` or `name` its 1.x
+  namespace (BC2-044). It lists every other 2.0 entry with its link into
+  [`BREAKING_CHANGES.v2.md`](BREAKING_CHANGES.v2.md). A project on a 2.0.0 pre-release gets the 2.0 fixes again, and
+  they leave code they already changed as it is; a project on 2.0.0 or later gets none of them.
 
 ### `future` flags (set in `@FrontMcp({ future })`)
 
