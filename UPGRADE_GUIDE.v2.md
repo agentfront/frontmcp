@@ -304,8 +304,9 @@ difference in what is built, but every server is checked at startup.
   client allow-lists and saved approvals, authorities rules, `publicAccess`, cache `toolPatterns` and invalidation
   targets, tests that assert `tools/list`. `frontmcp upgrade` changes none of them: `:` appears in too many other
   strings (scopes, flow names, URIs) to rewrite safely.
-- Change: write them with `.` (`billing.refund`, `status.get_status`), and grant approvals stored under the old ids
-  again. Shorten a namespace that makes a tool name longer than 128 characters.
+- Change: write them with `.` (`billing.refund`, `status.get_status`). Shorten a namespace that makes a tool name
+  longer than 128 characters. Stored approvals and tool-scoped remembered values need nothing: the approval and
+  remember plugins read the ones stored under a 1.x name (`billing:refund`) when the 2.0 name has none, until 3.0.
 - Verify: the server starts (`TOOL_NAME_TOO_LONG` names a tool that is too long), `tools/list` shows dotted names,
   and each client you support lists and calls them. An OpenAI or Claude model sees them with `_` through FrontMCP's
   LLM formats and agent adapters, which map the calls back.
