@@ -371,7 +371,6 @@ export class DirectMcpServerImpl implements DirectMcpServer {
   }
 }
 
-/** The error a direct call rejects with: FlowControl is a control flow mechanism, not an error. */
 /**
  * A `tools/call` failure the MCP spec answers as a protocol error (an unknown tool, a malformed call, a missing client
  * capability) rejects a direct call with the same JSON-RPC error `connect()` and MCP clients get (#1704). Any other
@@ -382,6 +381,7 @@ function protocolFailureOf(error: unknown): unknown {
   return protocolErrorOf(error, { method: 'tools/call' });
 }
 
+/** The error a direct call rejects with: FlowControl is a control flow mechanism, not an error. */
 function toDirectFailure(error: unknown): unknown {
   if (!(error instanceof FlowControl)) return error;
   // For `fail`, propagate the original error (set by FlowControl.fail)
