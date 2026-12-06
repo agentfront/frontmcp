@@ -93,7 +93,7 @@ describe('authentication against a transparent-mode server', () => {
     const token = await tokenFactory.createExpiredToken({ sub: 'expired' });
     await expect(
       McpTestClient.create({ baseUrl: server.info.baseUrl, auth: { token } }).buildAndConnect(),
-    ).rejects.toThrow(/HTTP 401: .* - \{.*"code":"[A-Z_]+".*"errorId":"[^"]+"/);
+    ).rejects.toThrow(/HTTP 401: [^(]*\(data\.code: [A-Z_]+, errorId: [^)\s]+\) - \{/);
   });
 
   it('access tokens from the mock OAuth server carry the granted scope', async () => {

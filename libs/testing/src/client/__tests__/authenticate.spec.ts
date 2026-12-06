@@ -102,8 +102,25 @@ describe('McpTestClient.authenticate', () => {
     const client = McpTestClient.create({ baseUrl: BASE_URL, publicMode: true }).build();
 
     await expect(client.connect()).rejects.toThrow(
-      /HTTP 401: Unauthorized - .*"code":"UNAUTHORIZED".*"errorId":"err_7f"/,
+      /HTTP 401: Unauthorized \(data\.code: UNAUTHORIZED, errorId: err_7f\) - \{"code":"UNAUTHORIZED"/,
     );
+  });
+
+  it('names data.code and errorId even when a long field before them cuts the rest of the data short', async () => {
+    const data = { reason: 'x'.repeat(600), code: 'UNAUTHORIZED', errorId: 'err_7f' };
+    const refusal = { code: -32001, message: 'Unauthorized', data };
+    stubServer(() => JSON.stringify({ jsonrpc: '2.0', id: 0, error: refusal }));
+    const client = McpTestClient.create({ baseUrl: BASE_URL, publicMode: true }).build();
+
+    const thrown: Error = await client.connect().then(
+      () => new Error('connect() resolved'),
+      (error: Error) => error,
+    );
+
+    expect(thrown.message).toMatch(
+      /HTTP 401: Unauthorized \(data\.code: UNAUTHORIZED, errorId: err_7f\) - \{"reason":"x{400,}\.?$/,
+    );
+    expect(thrown.message).not.toContain('"errorId"');
   });
 
   it('rejects an empty token', async () => {
