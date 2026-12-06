@@ -5,7 +5,7 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Client, readGenerationKey, StreamableHTTPClientTransport } from '../compat-client';
-import { ErrorCode, McpError } from '../compat-errors';
+import { ErrorCode, frameworkMcpError, McpError } from '../compat-errors';
 import { Server } from '../compat-server';
 import { CallToolResultSchema, ToolSchema } from '../compat-types';
 import { InMemoryTransport } from '../in-memory';
@@ -36,6 +36,16 @@ describe('McpError', () => {
     expect(error).toBeInstanceOf(ProtocolError);
     expect(new ProtocolError(ProtocolErrorCode.InternalError, 'boom')).toBeInstanceOf(McpError);
     expect(new Error('plain')).not.toBeInstanceOf(McpError);
+  });
+
+  it("marks only the errors FrontMCP raises itself with Symbol.for('frontmcp.protocol-error')", () => {
+    const mark = Symbol.for('frontmcp.protocol-error');
+    const built = frameworkMcpError(ErrorCode.InvalidParams, 'bad input');
+
+    expect(built).toBeInstanceOf(McpError);
+    expect(built.message).toBe('MCP error -32602: bad input');
+    expect((built as unknown as Record<symbol, unknown>)[mark]).toBe(true);
+    expect((new McpError(ErrorCode.InvalidParams, 'raw') as unknown as Record<symbol, unknown>)[mark]).toBeUndefined();
   });
 });
 

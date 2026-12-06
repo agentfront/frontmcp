@@ -34,3 +34,21 @@ export function isFrontMcpError(value: unknown): value is FrontMcpErrorLike {
     typeof (value as { code?: unknown }).code === 'string'
   );
 }
+
+/** The key a JSON-RPC error FrontMCP built carries: `Symbol.for('frontmcp.protocol-error')`. */
+export const FRAMEWORK_PROTOCOL_ERROR_MARK: unique symbol = Symbol.for('frontmcp.protocol-error') as never;
+
+/** Mark a JSON-RPC error FrontMCP itself built, so it is answered with its own message and data. */
+export function markFrameworkProtocolError<T extends Error>(error: T): T {
+  Object.defineProperty(error, FRAMEWORK_PROTOCOL_ERROR_MARK, { value: true });
+  return error;
+}
+
+/** Whether `value` carries the mark of a JSON-RPC error FrontMCP built, from this copy of a package or another one. */
+export function isFrameworkProtocolError(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (value as Record<symbol, unknown>)[FRAMEWORK_PROTOCOL_ERROR_MARK] === true
+  );
+}

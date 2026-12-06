@@ -20,7 +20,13 @@
  */
 
 import type { CallToolResult, InputRequests } from '@frontmcp/protocol';
-import { escapeControlCharacters, isFrontMcpError, isProduction, randomUUID } from '@frontmcp/utils';
+import {
+  escapeControlCharacters,
+  isFrameworkProtocolError,
+  isFrontMcpError,
+  isProduction,
+  randomUUID,
+} from '@frontmcp/utils';
 
 import { FlowControl } from '../common/interfaces/flow.interface';
 import {
@@ -188,7 +194,7 @@ export function entryFailure(error: unknown, wrap: (cause: Error | undefined) =>
   return wrap(error instanceof Error ? error : undefined);
 }
 
-/** A JSON-RPC error already built: a protocol `McpError`, or a stored task outcome replayed by `tasks/result`. */
+/** A JSON-RPC error FrontMCP built: the transport's or dispatcher's own, or a stored task outcome replayed by `tasks/result`. */
 export interface BuiltProtocolError extends Error {
   readonly code: number;
   readonly data?: unknown;
@@ -275,19 +281,14 @@ function isModernProtocol(protocolVersion: string | undefined): boolean {
 }
 
 /**
- * A JSON-RPC error already built, answered with its own code and data: a protocol `McpError` (a remote server's),
- * or an error with a numeric `code` and `toJsonRpcError()` (a task's stored outcome, replayed by `tasks/result`).
+ * A JSON-RPC error FrontMCP itself built, answered with its own code and data: one the transport, the dispatcher or the
+ * compat layer raised, or a task's stored outcome replayed by `tasks/result`. A protocol error anything else throws (a
+ * hook, a plugin, a dependency) carries no mark, and is answered like a plain `Error`: masked in production.
  */
 function isBuiltProtocolError(error: unknown): error is BuiltProtocolError {
-  // Read by shape, so the errors module never loads the protocol package (a browser bundle keeps it out of the
-  // initial chunk): a protocol McpError has a numeric code, as a stored task outcome does
-  if (!(error instanceof Error) || isFrontMcpError(error)) return false;
-  const candidate = error as { code?: unknown; toJsonRpcError?: unknown };
-  return (
-    typeof candidate.code === 'number' &&
-    Number.isSafeInteger(candidate.code) &&
-    (typeof candidate.toJsonRpcError === 'function' || error.name === 'McpError' || error.name === 'ProtocolError')
-  );
+  if (!(error instanceof Error) || isFrontMcpError(error) || !isFrameworkProtocolError(error)) return false;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'number' && Number.isSafeInteger(code);
 }
 
 function protocolAnswerOf(error: BuiltProtocolError, context: McpAnswerContext): McpAnswer {

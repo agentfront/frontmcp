@@ -16,6 +16,7 @@
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { GetTaskPayloadRequestSchema, GetTaskPayloadResultSchema, type AuthInfo } from '@frontmcp/protocol';
+import { markFrameworkProtocolError } from '@frontmcp/utils';
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
 import {
@@ -229,6 +230,7 @@ export class JsonRpcReplayError extends Error {
   ) {
     super(message);
     this.name = 'JsonRpcReplayError';
+    markFrameworkProtocolError(this);
   }
   toJsonRpcError(): { code: number; message: string; data?: unknown } {
     const out: { code: number; message: string; data?: unknown } = {

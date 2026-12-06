@@ -5,7 +5,7 @@
  * @module transport/mcp-handlers/mcp-error.utils
  */
 
-import { McpError } from '@frontmcp/protocol';
+import { frameworkMcpError } from '@frontmcp/protocol';
 
 import {
   toMcpAnswer,
@@ -76,7 +76,7 @@ export function protocolErrorOf(error: unknown, context: McpAnswerContext): Erro
   if (answer.outcome === 'result') {
     // Only `tools/call` answers with a result; its handler turns the answer into one itself
     const text = resultTextOf(answer.result);
-    return new McpError(-32603, text, answer.result._meta);
+    return frameworkMcpError(-32603, text, answer.result._meta);
   }
-  return new McpError(answer.jsonRpc.code, answer.jsonRpc.message, answer.jsonRpc.data);
+  return frameworkMcpError(answer.jsonRpc.code, answer.jsonRpc.message, answer.jsonRpc.data);
 }

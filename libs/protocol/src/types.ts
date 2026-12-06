@@ -31,7 +31,7 @@ export {
 export type { ResourceTemplateType as ResourceTemplate } from '@modelcontextprotocol/server';
 
 // The v1 names and shapes FrontMCP still uses
-export { ErrorCode, McpError } from './compat-errors';
+export { ErrorCode, frameworkMcpError, McpError } from './compat-errors';
 export {
   CallToolResultSchema,
   JSONRPCErrorSchema,
