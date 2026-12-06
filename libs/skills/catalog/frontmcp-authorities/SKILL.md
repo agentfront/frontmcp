@@ -390,22 +390,22 @@ the caller the agent runs for, also with `execution.useToolFlow: false`.
 
 ## Scenario Routing Table
 
-| Scenario                              | Approach                                                          | Reference                          |
-| ------------------------------------- | ----------------------------------------------------------------- | ---------------------------------- |
-| Simple role gate (admin-only tool)    | `authorities: 'admin'` profile                                    | `references/authority-profiles.md` |
-| Gate skill discovery + load           | `@Skill({ authorities: 'admin' })` (role/permission/claims-based) | `references/authority-profiles.md` |
-| Permission-based access               | `authorities: { permissions: { all: ['x'] } }`                    | `references/rbac-abac-rebac.md`    |
-| Tenant isolation                      | ABAC with `{ fromInput: 'tenantId' }`                             | `references/rbac-abac-rebac.md`    |
-| Resource ownership check              | ReBAC with relationship resolver                                  | `references/rbac-abac-rebac.md`    |
-| IP allowlist or custom logic          | Custom evaluator via `custom.*`                                   | `references/custom-evaluators.md`  |
-| Different IdP (Auth0/Keycloak/Okta)   | Configure `claimsMapping`                                         | `references/claims-mapping.md`     |
-| Admin OR (editor AND same-tenant)     | `anyOf` / `allOf` combinators                                     | `references/authority-profiles.md` |
-| Custom pre/post authority logic       | Hook with `Will`/`Did`/`Around` on `checkEntryAuthorities` stage  | `references/custom-evaluators.md`  |
-| Replace built-in check with OPA/Cedar | `Around('checkEntryAuthorities')` hook                            | `references/custom-evaluators.md`  |
-| Audit authority decisions             | `Did('checkEntryAuthorities')` hook for logging/metrics           | `references/custom-evaluators.md`  |
-| Tenant allowlist in Redis/DB          | Async custom evaluator with `custom.*` field                      | `references/custom-evaluators.md`  |
-| Subscription check before tool runs   | Async custom evaluator or `Will('checkEntryAuthorities')` hook    | `references/custom-evaluators.md`  |
-| Feature flag gate on a tool           | Async custom evaluator checking flag service                      | `references/custom-evaluators.md`  |
+| Scenario                              | Approach                                                                                                                            | Reference                          |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Simple role gate (admin-only tool)    | `authorities: 'admin'` profile                                                                                                      | `references/authority-profiles.md` |
+| Gate skill discovery + load           | `@Skill({ authorities: 'admin' })` (role/permission/claims-based)                                                                   | `references/authority-profiles.md` |
+| Permission-based access               | `authorities: { permissions: { all: ['x'] } }`                                                                                      | `references/rbac-abac-rebac.md`    |
+| Tenant isolation                      | ABAC with `{ fromInput: 'tenantId' }`                                                                                               | `references/rbac-abac-rebac.md`    |
+| Resource ownership check              | ReBAC with relationship resolver                                                                                                    | `references/rbac-abac-rebac.md`    |
+| IP allowlist or custom logic          | Custom evaluator via `custom.*`                                                                                                     | `references/custom-evaluators.md`  |
+| Different IdP (Auth0/Keycloak/Okta)   | Configure `claimsMapping`                                                                                                           | `references/claims-mapping.md`     |
+| Admin OR (editor AND same-tenant)     | `anyOf` / `allOf` combinators                                                                                                       | `references/authority-profiles.md` |
+| Custom pre/post authority logic       | Hook with `Will`/`Did`/`Around` on `checkEntryAuthorities` stage                                                                    | `references/custom-evaluators.md`  |
+| Replace built-in check with OPA/Cedar | Custom evaluator or guard that asks OPA/Cedar (an `Around('checkEntryAuthorities')` hook never sees a client call the engine hides) | `references/custom-evaluators.md`  |
+| Audit authority decisions             | `Did('checkEntryAuthorities')` hook for logging/metrics (not for a client call refused as `TOOL_NOT_FOUND` before the flow)         | `references/custom-evaluators.md`  |
+| Tenant allowlist in Redis/DB          | Async custom evaluator with `custom.*` field                                                                                        | `references/custom-evaluators.md`  |
+| Subscription check before tool runs   | Async custom evaluator or `Will('checkEntryAuthorities')` hook                                                                      | `references/custom-evaluators.md`  |
+| Feature flag gate on a tool           | Async custom evaluator checking flag service                                                                                        | `references/custom-evaluators.md`  |
 
 ## Common Patterns
 

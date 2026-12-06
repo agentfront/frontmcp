@@ -146,12 +146,30 @@ const featureFlagGuard: AuthoritiesEvaluator = {
 
 ### When to Use Custom Evaluators vs Guards vs Hooks
 
-| Approach                                 | When to Use                                                                                       |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| **Custom evaluator**                     | Reusable async check across many tools — register once, reference via `custom.<name>` in policies |
-| **`guards: AuthorityGuardFn[]`**         | One-off async check on a single entry — declare inline, no registration required                  |
-| **`Will('checkEntryAuthorities')` hook** | Cross-cutting pre/post logic across the whole flow stage (audit, logging, replacement)            |
-| **Static `authorities` policy**          | Roles, permissions, attributes — no I/O needed                                                    |
+| Approach                                 | When to Use                                                                                         |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **Custom evaluator**                     | Reusable async check across many tools — register once, reference via `custom.<name>` in policies   |
+| **`guards: AuthorityGuardFn[]`**         | One-off async check on a single entry — declare inline, no registration required                    |
+| **`Will('checkEntryAuthorities')` hook** | Cross-cutting pre/post logic for calls that reach the flow (audit, logging, replacement); see below |
+| **Static `authorities` policy**          | Roles, permissions, attributes — no I/O needed                                                      |
+
+### What a `checkEntryAuthorities` hook does not see
+
+A client's `tools/call` is judged before its flow, and so before any hook, runs (#1704): the built-in authorities
+engine, with the registered custom evaluators and the entry's guards, checks whether the tool is in the caller's
+`tools/list`, then evaluates its policy on the call's arguments. A tool it leaves out, when no arguments change that and
+`authorities.scopeMapping` names no scope that would grant it, is refused with JSON-RPC `-32602` `TOOL_NOT_FOUND`, the
+answer an unknown tool gets (development adds why it is hidden to the message; production does not). For those calls:
+
+- an `Around('checkEntryAuthorities')` replacement (OPA, Cedar) does not run: it decides only the calls the built-in
+  engine lets through to the flow, and in-process calls (`this.callTool()`, CodeCall, jobs), which skip this check;
+- a `Did('checkEntryAuthorities')` audit hook does not record the refusal;
+- an `env` value a hook adds to the evaluation context is missing: the check runs without it.
+
+`tools/list` filters with the same engine in its `filterByAuthorities` stage, which `Around('filterByAuthorities')` can
+replace. To let an external engine decide every call, run it inside the built-in engine: a custom evaluator or a guard
+that asks OPA or Cedar, named in the tool's `authorities`. The check before the flow, the listings and
+`checkEntryAuthorities` all evaluate it.
 
 #### Inline `guards` example
 
@@ -233,7 +251,8 @@ export const ipAllowListEvaluator: AuthoritiesEvaluator = {
     // To use this evaluator, populate `env.remoteIp` yourself: register an
     // `Around('checkEntryAuthorities')` hook (or transport adapter middleware) that reads
     // the request's remote IP (e.g., from `X-Forwarded-For`) and merges it into the
-    // evaluation context env before the engine runs.
+    // evaluation context env before the engine runs. A hook's env does not reach the check a
+    // client's tools/call gets before its flow (see above): only middleware does.
     const remoteIp = ctx.env['remoteIp'] as string | undefined;
 
     if (!remoteIp) {
