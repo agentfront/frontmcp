@@ -17,7 +17,7 @@ import {
 import { resultTextOf } from '../../errors/mcp-answer';
 import { supportsElicitation, type ClientCapabilities } from '../../notification/notification.service';
 
-/** Where a 2025-era session's client capabilities are kept, and whether the server enables elicitation (`scope.notifications`). */
+/** Where a 2025-era session's client capabilities are kept, and whether the server enables elicitation. */
 export interface ClientCapabilitiesSource {
   getClientCapabilities(sessionId: string): ClientCapabilities | undefined;
   readonly elicitationEnabled: boolean;

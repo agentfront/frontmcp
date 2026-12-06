@@ -70,7 +70,8 @@ test.describe('CodeCall pause and resume E2E', () => {
   test('keeps a resumed run that needs a credential paused at that call, and resumes it once the user connects', async ({
     mcp,
   }) => {
-    const script = `${scriptOffboarding(1, 'deploy-e2e').replace('return done.offboarded;', '')}return await callTool('deploys-start', {});`;
+    const offboarding = scriptOffboarding(1, 'deploy-e2e').replace('return done.offboarded;', '');
+    const script = `${offboarding}return await callTool('deploys-start', {});`;
     const paused = (await mcp.tools.call('codecall:execute', { script })).json<RunAnswer>();
     expect(paused).toMatchObject({ status: 'needs_approval', paused: { call: { position: 3 } } });
     await mcp.tools.call('approvals-grant', { id: paused.approval?.id });
