@@ -40,6 +40,7 @@
  * ```
  */
 import {
+  applyProductionThrottle,
   assertExplicitAuth,
   assertStaticStartupConfig,
   createDeferredServerBuild,
@@ -366,6 +367,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     // eagerly constructed during scope build and pull in the Node Express host
     // (not worker-safe). The web-fetch handler doesn't need it.
     const base = { ...rest, serve: false } as BaseConfig;
+    applyProductionThrottle(base);
     let frontmcpConfig = base;
 
     if (managed) {

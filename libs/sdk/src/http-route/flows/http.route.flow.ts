@@ -298,7 +298,8 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
 
   /** Count a bearer request its verification refused against a `throttle.global` keyed by a function, without a caller. */
   private async countRefusedBearerRequest(): Promise<void> {
-    if (typeof this.scope.rateLimitManager?.config?.global?.partitionBy !== 'function') return;
+    const partitionBy = this.scope.rateLimitManager?.config?.global?.partitionBy;
+    if (typeof partitionBy !== 'function' && partitionBy !== 'caller') return;
     await enforceGlobalRateLimit(this.scope, this.tryGetContext());
   }
 

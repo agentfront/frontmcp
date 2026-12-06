@@ -210,13 +210,14 @@ Steps:
 What a production server must set, and what it gets without asking.
 
 - [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly
-- [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default (planned)
+- [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default
 - [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default (planned)
 
 Steps:
 
 1. **Auth** ([BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly)): find each `@FrontMcp` (and each `@App` of a `splitByApp` server) without `auth`. Add the mode you mean: `auth: { mode: 'public' }` keeps the server open to anyone, as 1.x served it; `transparent`, `local`, `remote` or `static` require a token.
-2. **Verify:** start the server with `NODE_ENV=production`. It refuses to start with `AUTH_MODE_REQUIRED` while a server or app has no `auth`.
+2. **Rate limit** ([BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default)): a production server now allows each caller 600 requests a minute and 20 calls at once. If one of your callers needs more, set `throttle.global` and `throttle.globalConcurrency`, or `throttle: { enabled: false }`. Behind a load balancer, set `FRONTMCP_TRUST_PROXY=1` so anonymous callers are not counted as one. With several instances, give `throttle.storage` a Redis store.
+3. **Verify:** start the server with `NODE_ENV=production`. It refuses to start with `AUTH_MODE_REQUIRED` while a server or app has no `auth`; its log line `GuardManager initialized` shows `hasGlobalRateLimit: true` and `hasGlobalConcurrency: true`.
 
 ### Authentication
 
@@ -257,7 +258,7 @@ Public, remote and local modes.
 `throttle`, its storage, and how a limit is answered.
 
 - [BC2-016](BREAKING_CHANGES.v2.md#bc2-016-a-throttlestorage-with-keys-it-does-not-read-stops-startup): A throttle.storage with keys it does not read stops startup
-- [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default (planned)
+- [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default
 - [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600
 
 - **BC2-016:** a `throttle.storage` with keys it does not read stops startup with `GUARD_STORAGE_UNKNOWN_KEYS`.

@@ -546,7 +546,10 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
     markEntryServer(parsedConfig);
     const sessionSecretMissing = parsedConfig.serve !== false && checkSessionSecret(parsedConfig, 'legacy');
-    if (parsedConfig.serve !== false) (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
+    if (parsedConfig.serve !== false) {
+      (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
+      (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
+    }
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
     if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();
@@ -625,6 +628,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     const parsedConfig = frontMcpMetadataSchema.parse(options);
     const sessionSecretMissing = checkSessionSecret(parsedConfig, 'legacy');
     (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
+    (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
     // `serve: false` only keeps a server from listening on a port, which a handler never does: build its HTTP host
     // anyway, or the handler would have nothing to serve requests with (#1619)
     const frontMcp = new FrontMcpInstance(
@@ -706,6 +710,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
         const parsedConfig = frontMcpMetadataSchema.parse({ ...options, serve: false });
         sessionSecretMissing = checkSessionSecret(parsedConfig, '2026-07-28');
         (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
+        (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
         frontMcp = new FrontMcpInstance(parsedConfig);
         await frontMcp.ready;
       } catch (err) {

@@ -59,6 +59,10 @@ export function resolvePartitionKey(
       // A user id is its partition as before; one in a tenant is marked (a user id of that form shares its bucket)
       if (ctx.tenant !== undefined) return `${TENANT_USER_MARK}${JSON.stringify([ctx.tenant, ctx.userId])}`;
       return ctx.userId;
+    case 'caller':
+      // A signed-in user keeps one budget whatever address it calls from, and callers behind one NAT keep theirs
+      if (ctx.userId === undefined) return ctx.clientIp ?? UNRESOLVED_IP_PARTITION;
+      return `user:${ctx.tenant === undefined ? ctx.userId : JSON.stringify([ctx.tenant, ctx.userId])}`;
     case 'tenant':
       return ctx.tenant === undefined ? UNRESOLVED_TENANT_PARTITION : `tenant:${ctx.tenant}`;
     default:

@@ -1,5 +1,6 @@
 /**
- * A server that writes `auth: { mode: 'public' }`: it starts in production too.
+ * A server that writes `auth: { mode: 'public' }`: it starts in production too, with the default server-wide throttle
+ * unless `THROTTLE_OFF` turns it off.
  */
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
@@ -13,5 +14,6 @@ const port = parseInt(process.env['PORT'] ?? '50700', 10);
   logging: { level: LogLevel.Warn },
   http: { port },
   auth: { mode: 'public' },
+  ...(process.env['THROTTLE_OFF'] === 'true' && { throttle: { enabled: false } }),
 })
 export default class Server {}
