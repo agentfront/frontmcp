@@ -16,6 +16,7 @@ export interface RequestConfig {
  * Coerce a value to string with type validation.
  * Throws if the value is an object/array that can't be safely stringified: an `InvalidInputError` (`INVALID_INPUT`,
  * public) for an argument of the call, a plain error (masked) for a value the server's own security config supplied.
+ * The message never holds the value: an `inputTransforms` injector may have put a server secret in the input.
  *
  * @param value - Value to coerce
  * @param paramName - Parameter name for error messages
@@ -30,7 +31,7 @@ function coerceToString(value: unknown, paramName: string, location: string, fro
   if (typeof value === 'object') {
     const kind = Array.isArray(value) ? 'an array' : 'an object';
     const problem = `${location} parameter '${paramName}' cannot be ${kind}`;
-    if (fromInput) throw new InvalidInputError(`${problem}. Received: ${JSON.stringify(value)}`);
+    if (fromInput) throw new InvalidInputError(problem);
     throw new Error(problem);
   }
   return String(value);

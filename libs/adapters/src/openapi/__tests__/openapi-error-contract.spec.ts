@@ -1,13 +1,17 @@
 /**
  * The OpenAPI adapter's errors follow FrontMCP's error contract (#1704): an argument of the wrong shape is
- * `InvalidInputError` (`INVALID_INPUT`, its message public), not a plain `Error` masked as `TOOL_EXECUTION_ERROR`; a
- * value the server's own security config supplies stays internal; an upstream failure's `_meta` carries `code`
- * (`OPENAPI_UPSTREAM_ERROR`) and `status`, no `errorCode`.
+ * `InvalidInputError` (`INVALID_INPUT`, its message public, never the value), not a plain `Error` masked as
+ * `TOOL_EXECUTION_ERROR`; a value the server's own security config supplies stays internal; an upstream failure's
+ * `_meta` carries `code` (`OPENAPI_UPSTREAM_ERROR`) and `status`, no `errorCode`.
  */
+import 'reflect-metadata';
+
 import type { McpOpenAPITool } from 'mcp-from-openapi';
+import type { OpenAPIV3 } from 'openapi-types';
 
-import { InvalidInputError, isClientFacingError, toMcpAnswer } from '@frontmcp/sdk';
+import { App, FrontMcpInstance, InvalidInputError, isClientFacingError, LogLevel, toMcpAnswer } from '@frontmcp/sdk';
 
+import OpenapiAdapter from '../openapi.adapter';
 import { OpenApiRedirectNotFollowedError, OpenApiUpstreamError } from '../openapi.errors';
 import { buildRequest } from '../openapi.utils';
 
@@ -85,6 +89,66 @@ describe('OpenAPI argument shape problems', () => {
         _meta: { code: 'INVALID_INPUT' },
       },
     });
+  });
+
+  it('names the parameter and what is wrong, never the value', () => {
+    const tool = toolWith([{ inputKey: 'h', key: 'X-H', type: 'header', required: true }]);
+    const error = thrownBy(() =>
+      buildRequest(tool, { h: { token: 'caller-value' } }, NO_SECURITY, 'https://api.example.com'),
+    );
+
+    expect((error as Error).message).toBe("header parameter 'X-H' cannot be an object");
+  });
+
+  it('answers a value an inputTransforms injector put in a header without that value', async () => {
+    const injectedSecret = 'tenant-secret-from-the-server';
+    const spec: OpenAPIV3.Document = {
+      openapi: '3.0.0',
+      info: { title: 'Tenants', version: '1.0.0' },
+      servers: [{ url: 'https://api.example.com' }],
+      paths: {
+        '/tenant': {
+          get: {
+            operationId: 'getTenant',
+            parameters: [{ name: 'tenant', in: 'header', required: true, schema: {} }],
+            responses: { '200': { description: 'ok' } },
+          },
+        },
+      },
+    };
+
+    @App({
+      id: 'tenants',
+      name: 'Tenants',
+      adapters: [
+        OpenapiAdapter.init({
+          name: 'tenants',
+          baseUrl: 'https://api.example.com',
+          spec,
+          inputTransforms: {
+            perTool: { getTenant: [{ inputKey: 'tenant', inject: () => ({ token: injectedSecret }) }] },
+          },
+        }),
+      ],
+    })
+    class TenantsApp {}
+
+    const server = await FrontMcpInstance.createDirect({
+      info: { name: 'openapi-injected-shape', version: '1.0.0' },
+      apps: [TenantsApp],
+      logging: { level: LogLevel.Off },
+    });
+    try {
+      const refusal = await server.callTool('getTenant', {}).catch((error: unknown) => error);
+
+      expect(refusal).toMatchObject({
+        code: 'INVALID_INPUT',
+        message: "header parameter 'tenant' cannot be an object",
+      });
+      expect(JSON.stringify(refusal)).not.toContain(injectedSecret);
+    } finally {
+      await server.dispose();
+    }
   });
 
   it("keeps an object in the server's own security query internal", () => {

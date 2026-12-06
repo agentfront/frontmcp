@@ -879,7 +879,7 @@ In 1.x the job and workflow tools refused with plain `Error`s, masked in product
 
 **Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
 
-In 1.x a generated OpenAPI tool answered an upstream non-2xx status with `_meta: { status, errorCode: 'OPENAPI_ERROR' }` and no `_meta.code`, so a client keyed on `_meta.code` missed it, and an argument of the wrong shape (an object or array for a path, header or cookie parameter, a missing required parameter, a path parameter left unresolved, an input that is not an object) was a plain `Error`, masked in production as `TOOL_EXECUTION_ERROR` (#1704). In 2.0 an upstream failure is `_meta: { code: 'OPENAPI_UPSTREAM_ERROR', status, errorId, timestamp }` (`OpenApiUpstreamError`) and a refused redirect `_meta: { code: 'OPENAPI_REDIRECT_NOT_FOLLOWED', status, errorId, timestamp }`; `_meta.errorCode` is removed. The result's text is unchanged (`{ status, error, data }` as JSON). Argument shape problems are `InvalidInputError` (`INVALID_INPUT`) with their message, in production too; a value the server's own security config supplies stays internal. To change: read `_meta.code` instead of `_meta.errorCode`, and `OPENAPI_UPSTREAM_ERROR` instead of `OPENAPI_ERROR`.
+In 1.x a generated OpenAPI tool answered an upstream non-2xx status with `_meta: { status, errorCode: 'OPENAPI_ERROR' }` and no `_meta.code`, so a client keyed on `_meta.code` missed it, and an argument of the wrong shape (an object or array for a path, header or cookie parameter, a missing required parameter, a path parameter left unresolved, an input that is not an object) was a plain `Error`, masked in production as `TOOL_EXECUTION_ERROR` (#1704). In 2.0 an upstream failure is `_meta: { code: 'OPENAPI_UPSTREAM_ERROR', status, errorId, timestamp }` (`OpenApiUpstreamError`) and a refused redirect `_meta: { code: 'OPENAPI_REDIRECT_NOT_FOLLOWED', status, errorId, timestamp }`; `_meta.errorCode` is removed. The result's text is unchanged (`{ status, error, data }` as JSON). Argument shape problems are `InvalidInputError` (`INVALID_INPUT`) with their message, in production too; the message names the parameter, never its value, which an `inputTransforms` injector may have filled in; a value the server's own security config supplies stays internal. To change: read `_meta.code` instead of `_meta.errorCode`, and `OPENAPI_UPSTREAM_ERROR` instead of `OPENAPI_ERROR`.
 
 **Before:**
 
@@ -899,7 +899,7 @@ In 1.x a generated OpenAPI tool answered an upstream non-2xx status with `_meta:
 { "isError": true, "content": [{ "type": "text", "text": "{\"status\":404,\"error\":\"HTTP 404 error\",\"data\":{\"error\":\"Product not found\"}}" }],
   "_meta": { "status": 404, "code": "OPENAPI_UPSTREAM_ERROR", "errorId": "err_4c", "timestamp": "2026-12-04T10:00:00.000Z" } }
 // 2.0: listProductReviews({ id: { nested: true } })
-{ "isError": true, "content": [{ "type": "text", "text": "path parameter 'id' cannot be an object. Received: {\"nested\":true}" }],
+{ "isError": true, "content": [{ "type": "text", "text": "path parameter 'id' cannot be an object" }],
   "_meta": { "code": "INVALID_INPUT", "errorId": "err_4d", "timestamp": "..." } }
 ```
 

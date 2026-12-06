@@ -50,6 +50,15 @@ export const ECOMMERCE_OPENAPI_SPEC = {
         responses: { '200': { description: 'Reviews' } },
       },
     },
+    '/store/settings': {
+      get: {
+        operationId: 'getStoreSettings',
+        summary: "Read the store's settings",
+        // The server fills the tenant header in (inputTransforms); no schema, so only the adapter's shape check answers
+        parameters: [{ name: 'tenant', in: 'header', required: true, schema: {} }],
+        responses: { '200': { description: 'Settings' } },
+      },
+    },
     '/auth/register': {
       post: {
         operationId: 'registerUser',

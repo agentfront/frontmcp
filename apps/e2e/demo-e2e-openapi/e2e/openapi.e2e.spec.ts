@@ -118,6 +118,15 @@ describe('OpenAPI Adapter E2E', () => {
 
       expect(result).toBeError('INVALID_INPUT');
       expect(result).toHaveTextContent("path parameter 'id' cannot be an object");
+      expect(result.text()).not.toContain('nested');
+    });
+
+    it('never shows a value the server injected in a shape error', async () => {
+      const result = await client.tools.call('getStoreSettings', {});
+
+      expect(result).toBeError('INVALID_INPUT');
+      expect(result).toHaveTextContent("header parameter 'tenant' cannot be an object");
+      expect(JSON.stringify(result.raw)).not.toContain('e2e-injected-tenant-secret');
     });
   });
 
