@@ -154,14 +154,16 @@ flow runs a credential gate **before** `execute()`:
 
 1. The framework aborts the call BEFORE `execute()` runs with `ToolCredentialsRequiredError`.
 2. The answer depends on the client, so the user always sees what to do:
-   - **The client declared URL-mode elicitation** (`capabilities.elicitation.url`) and the server enables elicitation
-     (`elicitation: { enabled: true }`): it is asked to open the connect page. On a 2025-11-25 session that is JSON-RPC error **`-32042`** (URLElicitationRequiredError), whose
-     `data.elicitations` lists one URL-mode elicitation per provider (`mode: 'url'`, `elicitationId`, `url`,
-     `message`); the client opens the page and retries the call. On protocol 2026-07-28 it is an `input_required`
-     result whose input request `connect-<provider>` is a URL-mode `elicitation/create`; the client's retry carries
-     the answer, and the gate checks the credential again. A retry that still has no credential (the user declined,
-     or accepted without connecting) gets the result below instead of a new question.
-   - **Any other client**: an `isError` result whose text tells the model what to ask the user, and `_meta` with the
+   - **The client declared URL-mode elicitation** (`capabilities.elicitation.url`), the server enables elicitation
+     (`elicitation: { enabled: true }`), the caller is signed in, and every missing provider has a complete absolute
+     `http(s)` connect URL: it is asked to open the connect page. On a 2025-11-25 session that is JSON-RPC error
+     **`-32042`** (URLElicitationRequiredError), whose `data.elicitations` lists one URL-mode elicitation per provider
+     (`mode: 'url'`, `elicitationId`, `url`, `message`); the client opens the page and retries the call. On protocol
+     2026-07-28 it is an `input_required` result whose input request `connect-<provider>` is a URL-mode
+     `elicitation/create`; the client's retry carries the answer, and the gate checks the credential again. A retry
+     that still has no credential (the user declined, or accepted without connecting) gets the result below instead
+     of a new question.
+   - **Any other client, or a caller who isn't signed in, or a provider without such a URL**: an `isError` result whose text tells the model what to ask the user, and `_meta` with the
      same fields:
 
    ```json
