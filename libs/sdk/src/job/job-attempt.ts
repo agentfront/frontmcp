@@ -164,7 +164,7 @@ export function parseJobInput(job: JobEntry, input: unknown): ReturnType<JobEntr
 export function willRetryJobAttempt(error: unknown, attempt: number, maxAttempts: number): boolean {
   if (attempt >= maxAttempts) return false;
   let cause = error instanceof FlowControl ? ((error as { originalError?: unknown }).originalError ?? error) : error;
-  // A tool the job called with `this.callTool()` failed, maybe through tools it called: retried as the innermost would be
+  // A failed `this.callTool()`, maybe through tools calling tools: retried as the innermost tool's error would be
   while (isCalledToolError(cause)) cause = cause.cause;
   if (cause instanceof JobTimeoutError) return true;
   return !(cause instanceof PublicMcpError || cause instanceof InvalidOutputError);

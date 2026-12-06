@@ -122,7 +122,7 @@ async function connectTo(apps: Parameters<typeof FrontMcpInstance.createForGraph
   const client = new Client({ name: 'codecall-direct-call-spec', version: '1.0.0' });
   await client.connect(server.clientTransport);
   return {
-    // An unknown tool, and so a tool CodeCall hides, is a JSON-RPC -32602 error (#1704): read only it as a failed answer
+    // An unknown tool, and so a tool CodeCall hides, is a JSON-RPC -32602 error (#1704): only it reads as failed
     call: async (name: string, args: Record<string, unknown> = {}) =>
       (await client.callTool({ name, arguments: args }).catch((error: { code?: number; message?: string }) => {
         if (error.code !== INVALID_PARAMS) throw error;

@@ -58,14 +58,16 @@ class JsonRpcHandledFlow extends FlowBase<typeof handledFlowName> {
 
 describe('a JSON-RPC flow middleware stopped by handled()', () => {
   let server: TestFetchServer;
-  let middleware: ((request: ServerRequest, response: never, next: () => void) => Promise<void>) | undefined;
+  let middleware: (request: ServerRequest, response: never, next: () => void) => Promise<void>;
 
   beforeAll(async () => {
     server = await createTestFetchServer({ info: { name: 'handled', version: '1.0.0' }, apps: [] });
     const scope = server.instance.getScopes()[0] as Scope;
     const register = jest.spyOn(scope.providers.getActiveServer(), 'registerMiddleware');
     await scope.registryFlows(JsonRpcHandledFlow);
-    middleware = register.mock.calls.find(([path]) => path === '/json-rpc-handled')?.[1] as typeof middleware;
+    const registered = register.mock.calls.find(([path]) => path === '/json-rpc-handled')?.[1];
+    if (!registered) throw new Error('the flow registered no middleware');
+    middleware = registered as typeof middleware;
   });
 
   afterAll(async () => {
@@ -74,13 +76,18 @@ describe('a JSON-RPC flow middleware stopped by handled()', () => {
 
   const requestWith = (headers: Record<string, string>) =>
     ({ method: 'GET', path: '/json-rpc-handled', url: '/json-rpc-handled', headers, query: {} }) as ServerRequest;
-  const responseStub = () => ({ setHeader: jest.fn(), status: jest.fn().mockReturnThis(), write: jest.fn(), end: jest.fn() });
+  const responseStub = () => ({
+    setHeader: jest.fn(),
+    status: jest.fn().mockReturnThis(),
+    write: jest.fn(),
+    end: jest.fn(),
+  });
 
   it('writes nothing more and never calls next()', async () => {
     const response = responseStub();
     const next = jest.fn();
 
-    await middleware?.(requestWith({}), response as never, next);
+    await middleware(requestWith({}), response as never, next);
 
     expect(next).not.toHaveBeenCalled();
     expect(response.status).not.toHaveBeenCalled();
@@ -91,7 +98,7 @@ describe('a JSON-RPC flow middleware stopped by handled()', () => {
     const response = responseStub();
     const next = jest.fn();
 
-    await middleware?.(requestWith({ 'x-pass-on': 'yes' }), response as never, next);
+    await middleware(requestWith({ 'x-pass-on': 'yes' }), response as never, next);
 
     expect(next).toHaveBeenCalledTimes(1);
     expect(response.end).not.toHaveBeenCalled();
