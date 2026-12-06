@@ -67,6 +67,27 @@ test.describe('CodeCall pause and resume E2E', () => {
     expect(await mcp.tools.call('codecall:resume', { runId: paused.runId })).toBeError();
   });
 
+  test('keeps a resumed run that needs a credential paused at that call, and resumes it once the user connects', async ({
+    mcp,
+  }) => {
+    const script = `${scriptOffboarding(1, 'deploy-e2e').replace('return done.offboarded;', '')}return await callTool('deploys-start', {});`;
+    const paused = (await mcp.tools.call('codecall:execute', { script })).json<RunAnswer>();
+    expect(paused).toMatchObject({ status: 'needs_approval', paused: { call: { position: 3 } } });
+    await mcp.tools.call('approvals-grant', { id: paused.approval?.id });
+
+    const stopped = await mcp.tools.call('codecall:resume', { runId: paused.runId });
+
+    expect(stopped).toBeError('TOOL_CREDENTIALS_REQUIRED');
+    expect((await mcp.tools.call('codecall:status', { runId: paused.runId })).json<RunAnswer>()).toMatchObject({
+      status: 'paused',
+      paused: { call: { position: 4, tool: 'deploys-start' } },
+    });
+    await mcp.tools.call('github-connect', {});
+    const resumed = await mcp.tools.call('codecall:resume', { runId: paused.runId });
+
+    expect(resumed.json<RunAnswer>()).toMatchObject({ status: 'ok', result: { deployed: true } });
+  });
+
   test('pauses a parallel() at its third call, which needs approval, and resumes it without running the other four again', async ({
     mcp,
   }) => {

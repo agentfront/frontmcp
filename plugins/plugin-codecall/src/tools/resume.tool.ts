@@ -8,6 +8,7 @@ import { ApprovalServiceViewToken } from '../review/review-approvals';
 import { invocationScriptOf, reviewInvocation } from '../review/review-invocation';
 import type { CodeCallReviewResult } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
+import { argumentsHashOf } from '../runs/run-journal';
 import type { CodeCallPausedRunRecord } from '../runs/run-record.store';
 import { CodeCallRunStoreToken } from '../runs/run-record.types';
 import { checkCodeCallToolAccess, isBlockedSelfReference } from '../security';
@@ -44,7 +45,8 @@ export default class ResumeTool extends CodeCallScriptTool {
     if (run.pause.needsReplayedCalls && !(await this.get(EnclaveService).replaysCallTimes())) {
       throw runNeedsReplayedCallsError(runId);
     }
-    const correctedArguments = sentArguments ?? run.pause.arguments;
+    const resent = sentArguments !== undefined && argumentsHashOf(sentArguments) === run.pause.resentArgumentsHash;
+    const correctedArguments = (resent ? undefined : sentArguments) ?? run.pause.arguments;
     const refusedTool = await this.toolNoLongerAllowed(run);
     if (refusedTool) {
       return {

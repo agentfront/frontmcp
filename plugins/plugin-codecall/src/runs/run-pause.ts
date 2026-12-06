@@ -98,11 +98,25 @@ export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): C
   const { replay } = journal;
   if (!replay || !journal.replayable) return undefined;
   const pending = stoppedAtOf(status, journal, replay);
-  if (!pending) return undefined;
+  return pending && pausableAt(journal, replay, pending) ? pending : undefined;
+}
+
+/**
+ * The call at `position` a client signal (credentials, client input) stopped the run at, when the run can pause there:
+ * unlike a refused call it reached its tool, which runs again when the run is resumed.
+ */
+function signalCallOf(journal: RunJournal, position: number): CodeCallJournalEntry | undefined {
+  const { replay } = journal;
+  if (!replay || !journal.replayable) return undefined;
+  const pending = journal.entriesSoFar().find((entry) => entry.position === position);
+  return pending && pausableAt(journal, replay, pending) ? pending : undefined;
+}
+
+function pausableAt(journal: RunJournal, replay: RunReplay, pending: CodeCallJournalEntry): boolean {
   const beside = journal.entriesSoFar().filter((entry) => entry !== pending);
-  if (!beside.every((entry) => pausableBeside(entry, pending, journal))) return undefined;
+  if (!beside.every((entry) => pausableBeside(entry, pending, journal))) return false;
   const { lastIndex, prefix } = replayExtentOf(journal, pending);
-  return replay.replaysWithinDetectors(lastIndex, prefix) ? pending : undefined;
+  return replay.replaysWithinDetectors(lastIndex, prefix);
 }
 
 /**
@@ -160,7 +174,8 @@ export function retrySourceOf(
 /**
  * The record of a run that stopped before a call that did not run, saved `paused` so `codecall:resume` can run it
  * again from its journal: undefined when it cannot pause, or its lifetime is over. It keeps the results and reads of
- * the calls before the paused one, which no other record keeps.
+ * the calls before the paused one, which no other record keeps. With `signalAt`, it pauses at the call at that position
+ * a client signal stopped the run at (see `signalCallOf`).
  */
 export function pausedRunOf(
   run: CodeCallRunInput,
@@ -169,9 +184,10 @@ export function pausedRunOf(
   script: { script: string; allowedTools?: string[] },
   limits: CodeCallRunsOptions['pause'],
   previous?: RunReplaySource,
+  signalAt?: number,
   now = Date.now(),
 ): PausedRun | undefined {
-  const pending = pendingCallOf(answer, journal);
+  const pending = signalAt === undefined ? pendingCallOf(answer, journal) : signalCallOf(journal, signalAt);
   if (!pending) return undefined;
   const expiresAt = Math.min(
     now + limits.waitSeconds * 1000,

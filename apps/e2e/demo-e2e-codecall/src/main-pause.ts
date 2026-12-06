@@ -5,6 +5,8 @@ import { App, FrontMcp, LogLevel } from '@frontmcp/sdk';
 import ActivitiesListTool from './apps/crm/tools/activities-list.tool';
 import ActivitiesLogTool from './apps/crm/tools/activities-log.tool';
 import ApprovalsGrantTool from './apps/crm/tools/approvals-grant.tool';
+import DeploysStartTool from './apps/crm/tools/deploys-start.tool';
+import GithubConnectTool from './apps/crm/tools/github-connect.tool';
 import UsersGetTool from './apps/crm/tools/users-get.tool';
 import UsersOffboardTool from './apps/crm/tools/users-offboard.tool';
 
@@ -22,7 +24,15 @@ const port = parseInt(process.env['PORT'] ?? '3108', 10);
     }),
     ApprovalPlugin.init({ storage: { type: 'memory' } }),
   ],
-  tools: [ActivitiesLogTool, ActivitiesListTool, UsersGetTool, UsersOffboardTool, ApprovalsGrantTool],
+  tools: [
+    ActivitiesLogTool,
+    ActivitiesListTool,
+    UsersGetTool,
+    UsersOffboardTool,
+    ApprovalsGrantTool,
+    DeploysStartTool,
+    GithubConnectTool,
+  ],
 })
 class CrmWithPausedRunsApp {}
 
