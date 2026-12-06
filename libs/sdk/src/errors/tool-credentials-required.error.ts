@@ -68,7 +68,7 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
     super(params.message || defaultMessageOf(params), 'TOOL_CREDENTIALS_REQUIRED', 401);
     this.toolId = params.toolId;
     this.providers = params.providers;
-    this.authUrls = { ...params.authUrls };
+    this.authUrls = Object.assign(Object.create(null) as Record<string, string>, params.authUrls);
     this.authUrl = params.authUrl ?? params.providers.map((provider) => this.authUrls[provider]).find(Boolean);
     this.signInRequired = params.signInRequired === true;
   }
