@@ -215,7 +215,10 @@ only with `runs.resume: true`, and only while the run's results fit in `runs.max
 signal stopped (credentials, client input, a missing capability) is kept too, as `tool_error` with the calls that ran,
 before `codecall:execute` answers the signal; that answer carries no `runId`. A resumed run such a signal stops is kept
 the same way, never `paused`: a later `codecall:resume` of it is refused with `RUN_NOT_PAUSED`, whose message says to run
-the script again with `codecall:execute` once the client has handled the signal (credentials or input). Once a signal
+the script again with `codecall:execute` once the client has handled the signal (credentials or input). A fresh
+`codecall:execute` does not replay the stopped run's journal: every call runs again, so a write that completed before
+the stop is repeated. Make such writes idempotent, or have the script check whether its work is already done before it
+writes. Once a signal
 stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
 validation): it fails as a call made after the stop, and takes nothing from a budget.
 
