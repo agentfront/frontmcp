@@ -8,8 +8,10 @@
  * paths but missed this handler — so `this.fail(new PublicMcpError(...))` reached
  * the CLI as the sentinel "Flow ended with: fail" rather than the user's message.
  */
+import { McpError } from '@frontmcp/protocol';
+
 import { FlowControl } from '../../../common';
-import { PublicMcpError } from '../../../errors';
+import { PublicMcpError, ToolCredentialsRequiredError } from '../../../errors';
 import callToolRequestHandler from '../call-tool-request.handler';
 import type { McpHandlerOptions } from '../mcp-handlers.types';
 
@@ -77,3 +79,62 @@ describe('callToolRequestHandler — FlowControl unwrap (#369)', () => {
     expect(text).toContain('Flow ended with: abort');
   });
 });
+
+describe('callToolRequestHandler: credentials the user must connect (D4, #1704)', () => {
+  const logger = { child: jest.fn(), info: jest.fn(), error: jest.fn(), warn: jest.fn(), verbose: jest.fn() };
+  logger.child.mockReturnValue(logger);
+  const CONNECT_URL = 'https://server.example/oauth/connect?token=t';
+
+  function handlerFor(error: Error, capabilities: Record<string, unknown> | undefined) {
+    const scope = {
+      logger,
+      runFlowForOutput: jest.fn().mockRejectedValue(error),
+      notifications: { getClientCapabilities: () => capabilities },
+    } as unknown as McpHandlerOptions['scope'];
+    return callToolRequestHandler({ scope } as McpHandlerOptions);
+  }
+
+  const ctx = { authInfo: { sessionId: 'session-1' } } as never;
+  const request = { params: { name: 'deploy', arguments: {} } } as never;
+  const credentials = () =>
+    new ToolCredentialsRequiredError({ toolId: 'deploy', providers: ['github'], authUrl: CONNECT_URL });
+
+  it.each([
+    ['thrown', (error: Error) => error],
+    ['passed to this.fail()', (error: Error) => failedWith(error)],
+  ])('throws -32042 for a 2025 session whose client declared URL-mode elicitation (%s)', async (_how, raise) => {
+    const handler = handlerFor(raise(credentials()) as Error, { elicitation: { url: {} } });
+
+    let thrown: McpError | undefined;
+    try {
+      await handler.handler(request, ctx);
+    } catch (error) {
+      thrown = error as McpError;
+    }
+    expect(thrown).toBeInstanceOf(McpError);
+    expect(thrown?.code).toBe(-32042);
+    expect((thrown as { data?: unknown }).data).toEqual(
+      expect.objectContaining({
+        code: 'TOOL_CREDENTIALS_REQUIRED',
+        elicitations: [expect.objectContaining({ mode: 'url', url: CONNECT_URL })],
+      }),
+    );
+  });
+
+  it('answers an isError result to a session whose client declared only form elicitation', async () => {
+    const handler = handlerFor(credentials(), { elicitation: { form: {} } });
+
+    const result = await handler.handler(request, ctx);
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([{ type: 'text', text: `Connect github to use deploy: ${CONNECT_URL}` }]);
+  });
+});
+
+function failedWith(error: Error): FlowControl {
+  try {
+    FlowControl.fail(error);
+  } catch (signal) {
+    return signal as FlowControl;
+  }
+  throw new Error('FlowControl.fail did not throw');
+}

@@ -1,4 +1,4 @@
-import { Tool, ToolContext, z } from '@frontmcp/sdk';
+import { Tool, ToolContext, ToolCredentialsRequiredError, z } from '@frontmcp/sdk';
 
 /**
  * Tools exercising the TOOL-LEVEL `authProviders` credential gate.
@@ -6,8 +6,9 @@ import { Tool, ToolContext, z } from '@frontmcp/sdk';
  * Neither tool reads a credential inside execute(); each just returns a marker
  * proving execute() RAN. The framework gate (`checkToolCredentials`) must abort
  * BEFORE execute() when a required provider's credential is not connected for
- * the session — so for `globex` (absent at login) the call is rejected with an
- * MCP -32001 error, while for `acme` (persisted by authenticate()) it executes.
+ * the session — so for `globex` (absent at login) the call is answered with
+ * the connect page (a URL-mode elicitation, or an isError result for the model),
+ * while for `acme` (persisted by authenticate()) it executes.
  *
  * Availability is resolved through the per-session credential vault
  * (`this.credentials`), the accessor wired in `auth.mode: 'local'`. No secrets
@@ -57,5 +58,32 @@ export class GatedGlobexTool extends ToolContext {
 export class GatedOptionalTool extends ToolContext {
   async execute(): Promise<Output> {
     return { ok: true, provider: 'optional' };
+  }
+}
+
+/**
+ * Declares no `authProviders`: it checks `globex` itself and passes `ToolCredentialsRequiredError` to `this.fail()`,
+ * which answers as the gate's thrown error does.
+ */
+@Tool({
+  name: 'fail-without-globex',
+  description: 'Fails with ToolCredentialsRequiredError through this.fail() when globex is not connected',
+  inputSchema: {},
+  outputSchema,
+})
+export class FailWithoutGlobexTool extends ToolContext {
+  async execute(): Promise<Output> {
+    const connection = await this.credentials.requireConnect({ key: 'globex' });
+    if (!connection.connected) {
+      this.fail(
+        new ToolCredentialsRequiredError({
+          toolId: this.metadata.name,
+          providers: ['globex'],
+          authUrl: connection.resumeUrl || undefined,
+          signInRequired: connection.signInRequired,
+        }),
+      );
+    }
+    return { ok: true, provider: 'globex' };
   }
 }

@@ -3,13 +3,18 @@
 import { CallToolResultSchema, McpError, type CallToolResult } from '@frontmcp/protocol';
 
 import { FlowControl, type FrontMcpLogger } from '../../common';
-import { InternalMcpError, toMcpAnswer, type McpAnswer } from '../../errors';
+import { InternalMcpError, toMcpAnswer, type AnswerClient, type McpAnswer } from '../../errors';
 
 export interface ToolCallErrorOptions {
   toolName: string;
   logger?: FrontMcpLogger;
   /** The request's protocol revision, when the dispatcher set it. */
   protocolVersion?: string;
+  /**
+   * What the client can take (`answerClientOf`). The task runner passes none: a task's stored outcome never asks the
+   * client for input, so an error the user must act on is stored as its `isError` result.
+   */
+  client?: AnswerClient;
 }
 
 /**
@@ -30,7 +35,7 @@ export function respondedResultOf(error: unknown, options: ToolCallErrorOptions)
 
 /** The answer a `tools/call` flow error gets (see `toMcpAnswer`). */
 export function toolCallAnswer(error: unknown, options: ToolCallErrorOptions): McpAnswer {
-  const { toolName, logger, protocolVersion } = options;
+  const { toolName, logger, protocolVersion, client } = options;
   if (error instanceof FlowControl && error.type !== 'fail') {
     logger?.warn(`FlowControl ended with type: ${error.type}`, { tool: toolName, type: error.type });
   }
@@ -39,6 +44,7 @@ export function toolCallAnswer(error: unknown, options: ToolCallErrorOptions): M
     entryName: toolName,
     ...(protocolVersion ? { protocolVersion } : {}),
     ...(logger ? { logger } : {}),
+    ...(client ? { client } : {}),
     logContext: { toolName },
   });
 }

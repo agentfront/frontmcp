@@ -51,13 +51,15 @@ test.describe("a binding that sends the caller's own credential", () => {
     const result = await carol.tools.call('run_workflow', { script: PLAN_SCRIPT });
 
     expect(result.isError).toBe(true);
-    expect(result.error?.code).toBe(-32001);
-    expect(result.error?.message).toContain(
-      "requires credentials for billing which are not connected for this session. Connect billing to continue: open the link in this error's data (authUrl).",
-    );
-    expect(result.error?.message).not.toContain('/oauth/connect');
-    expect(result.error?.data).toMatchObject({ tool: 'run_workflow', providers: ['billing'] });
-    expect((result.error?.data as { authUrl?: string } | undefined)?.authUrl).toContain('/oauth/connect?token=');
+    // An isError result for the model with the connect page (#1704 D4), never -32001
+    expect(result.raw._meta).toMatchObject({
+      code: 'TOOL_CREDENTIALS_REQUIRED',
+      tool: 'run_workflow',
+      providers: ['billing'],
+    });
+    const authUrl = (result.raw._meta as { authUrl?: string } | undefined)?.authUrl;
+    expect(authUrl).toContain('/oauth/connect?token=');
+    expect(result.text()).toBe(`Connect billing to use run_workflow: ${authUrl}`);
     expect(authorizationsSent()).toEqual([]);
   });
 
@@ -73,10 +75,12 @@ test.describe("a binding that sends the caller's own credential", () => {
 
     expect(plan.raw.structuredContent).toEqual({ plan: 'growth', seats: 5 });
     expect(refused.isError).toBe(true);
-    expect(refused.error?.code).toBe(-32001);
-    expect(refused.error?.message).not.toContain('/oauth/connect');
-    expect(refused.error?.data).toMatchObject({ tool: 'e2e:billing.getAccountPlan', providers: ['billing'] });
-    expect((refused.error?.data as { authUrl?: string } | undefined)?.authUrl).toContain('/oauth/connect?token=');
+    expect(refused.raw._meta).toMatchObject({
+      code: 'TOOL_CREDENTIALS_REQUIRED',
+      tool: 'e2e:billing.getAccountPlan',
+      providers: ['billing'],
+    });
+    expect((refused.raw._meta as { authUrl?: string } | undefined)?.authUrl).toContain('/oauth/connect?token=');
     expect(authorizationsSent()).toEqual([`Bearer ${aliceToken}`]);
   });
 });

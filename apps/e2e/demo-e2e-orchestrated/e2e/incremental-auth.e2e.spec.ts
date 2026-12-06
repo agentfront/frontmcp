@@ -16,7 +16,7 @@
  * `incrementalAuth` mints no `authorized_apps` claim and is unaffected (covered
  * by the existing orchestrated-auth e2e and the unit tests).
  *
- * Step 4 deliberately follows the SERVER-ISSUED `auth_url` from step 3 rather
+ * Step 4 deliberately follows the SERVER-ISSUED `authUrl` from step 3 rather
  * than hand-assembling `mode=incremental&app=`. That URL carries the signed
  * single-use incremental ticket (GHSA-2c4g-9c8x-6m8g) which is what authorizes
  * skipping the login step — an incremental authorize a client assembles for
@@ -76,7 +76,7 @@ async function startAuthorization(
   return { html, pendingAuthId: match![1] };
 }
 
-/** Pull the signed incremental ticket out of a server-issued `auth_url`. */
+/** Pull the signed incremental ticket out of a server-issued `authUrl`. */
 function ticketFromAuthUrl(authUrl: string): string {
   const ticket = new URL(authUrl, 'http://placeholder.invalid').searchParams.get('ticket');
   expect(ticket).toBeTruthy();
@@ -132,7 +132,7 @@ async function authorizeForApps(baseUrl: string, apps: string[]): Promise<string
 }
 
 /**
- * Incremental authorize by following the server-issued `auth_url` from a denied
+ * Incremental authorize by following the server-issued `authUrl` from a denied
  * tool call. The ticket in that URL names the target app and the prior grant, so
  * the client supplies neither.
  */
@@ -248,15 +248,17 @@ describe('Progressive/Incremental Authorization E2E (orchestrated/local)', () =>
     // The error surfaces as a CallToolResult with isError + the AUTHORIZATION_REQUIRED _meta.
     expect(tasksDenied.result?.isError).toBe(true);
     const meta = tasksDenied.result?._meta ?? {};
-    expect(meta['authorization_required']).toBe(true);
     expect(meta['code']).toBe('AUTHORIZATION_REQUIRED');
     expect(meta['app']).toBe(APP_TASKS);
-    expect(typeof meta['auth_url']).toBe('string');
-    expect(meta['supports_incremental']).toBe(true);
+    expect(typeof meta['authUrl']).toBe('string');
+    // One camelCase spelling (#1704 D4), and the model reads the link in the text
+    expect(meta).not.toHaveProperty('auth_url');
+    expect(meta).not.toHaveProperty('authorization_required');
+    expect(tasksDenied.result?.content?.[0]?.text).toContain(meta['authUrl'] as string);
 
     // 4. INCREMENTAL authorize app B (Tasks) by following the server-issued
-    //    auth_url — its signed ticket carries the target app and the prior grant.
-    const tokenB = await incrementalAuthorize(baseUrl, meta['auth_url'] as string);
+    //    authUrl — its signed ticket carries the target app and the prior grant.
+    const tokenB = await incrementalAuthorize(baseUrl, meta['authUrl'] as string);
     expect(new Set(decodeJwtPayload(tokenB)['authorized_apps'] as string[])).toEqual(new Set([APP_NOTES, APP_TASKS]));
 
     const sessionB = await initSession(baseUrl, tokenB);
@@ -276,11 +278,11 @@ describe('Progressive/Incremental Authorization E2E (orchestrated/local)', () =>
   }, 60000);
 
   it('renders the incremental authorization page for a ticketed authorize request', async () => {
-    // Obtain a real ticket the way a client does: get gated, then read auth_url.
+    // Obtain a real ticket the way a client does: get gated, then read authUrl.
     const tokenA = await authorizeForApps(baseUrl, [APP_NOTES]);
     const sessionA = await initSession(baseUrl, tokenA);
     const denied = await callTool(baseUrl, tokenA, sessionA, 'create-task', { title: 'gated' });
-    const authUrl = denied.result?._meta?.['auth_url'] as string;
+    const authUrl = denied.result?._meta?.['authUrl'] as string;
 
     const { challenge } = makePkce();
     const { html } = await startAuthorization(baseUrl, challenge, { ticket: ticketFromAuthUrl(authUrl) });

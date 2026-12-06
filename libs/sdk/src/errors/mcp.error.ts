@@ -70,6 +70,17 @@ export interface ErrorRemedy {
   args?: Record<string, unknown>;
 }
 
+/**
+ * A page the user must open before the request can succeed (connect a provider, authorize an app), asked of a client
+ * that declared URL-mode elicitation: `key` names the input request on protocol 2026-07-28 (stable across the retry),
+ * `url` is the page and `message` tells the user why.
+ */
+export interface UrlElicitation {
+  key: string;
+  url: string;
+  message: string;
+}
+
 /** Error ids issued where random values can't be generated (see `McpError.generateErrorId`). */
 let sequentialErrorIds = 0;
 
@@ -238,6 +249,8 @@ export interface AnswerableError {
   getPublicMessage(): string;
   publicData?(): Record<string, unknown>;
   toJsonRpcError?(): { code: number };
+  /** The pages the user must open, for an error the user must act on (see `toMcpAnswer`). */
+  urlElicitations?(): UrlElicitation[];
 }
 
 /**

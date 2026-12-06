@@ -104,8 +104,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +4,015 and +4,013: the error contract (#1704): outcome and publicData() per class, toMcpAnswer, ToolError
   // Then +219 and +219: every method answered through the error contract (#1704)
   // Then +1,696 and +1,699: the tools/call gate (#1704): a hidden or unknown tool is -32602, a tool-only task -32021
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_386_572 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_393_760 },
+  // Then -1,638 and -1,638: errors the user must act on (#1704): URL elicitation, one camelCase _meta, old schemas removed
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_384_934 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_392_122 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -140,7 +141,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +7,742: the error contract (#1704): outcome and publicData() per class, toMcpAnswer, ToolError
 // Then +217: every method answered through the error contract (#1704)
 // Then +731: the tools/call gate (#1704): a hidden or unknown tool is -32602, a tool-only task -32021
-const VITE_INITIAL_CHUNK_MAX_BYTES = 806_498;
+// Then -398: errors the user must act on (#1704): URL elicitation, one camelCase _meta, old schemas removed
+const VITE_INITIAL_CHUNK_MAX_BYTES = 806_100;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

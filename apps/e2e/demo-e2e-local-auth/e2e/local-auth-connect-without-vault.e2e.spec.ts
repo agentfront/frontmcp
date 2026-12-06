@@ -47,8 +47,9 @@ async function withClient<T>(baseUrl: string, token: string, run: (client: McpTe
 async function connectUrlOfGatedCall(client: McpTestClient, toolName: string): Promise<string> {
   const result = await client.tools.call(toolName, {});
   expect(result.isError).toBe(true);
-  expect(result.error?.code).toBe(-32001);
-  const data = result.error?.data as CredentialGateErrorData | undefined;
+  // An isError result whose _meta names the connect page (#1704 D4), never -32001
+  expect(result.raw.isError).toBe(true);
+  const data = result.raw._meta as CredentialGateErrorData | undefined;
   expect(data?.authUrl).toContain('/oauth/connect?token=');
   return data?.authUrl ?? '';
 }

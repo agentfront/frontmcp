@@ -291,13 +291,12 @@ describe('toMcpAnswer', () => {
       expect(
         jsonRpcOf(toMcpAnswer(raise(new TaskAugmentationRequiredError('t')), { method: 'tools/call' })),
       ).toMatchObject({ code: -32601, data: { code: 'TASK_AUGMENTATION_REQUIRED' } });
+      // D4: credentials the user must connect are an isError result (or URL elicitation), never -32001
       expect(
-        jsonRpcOf(
-          toMcpAnswer(raise(new ToolCredentialsRequiredError({ toolId: 't', providers: ['github'] })), {
-            method: 'tools/call',
-          }),
-        ),
-      ).toMatchObject({ code: -32001, data: { tool: 't', providers: ['github'] } });
+        toMcpAnswer(raise(new ToolCredentialsRequiredError({ toolId: 't', providers: ['github'] })), {
+          method: 'tools/call',
+        }),
+      ).toMatchObject({ outcome: 'result', result: { isError: true, _meta: { tool: 't', providers: ['github'] } } });
       expect(
         toMcpAnswer(raise(new MissingClientCapabilityError({ sampling: {} })), { method: 'tools/call' }),
       ).toMatchObject({ outcome: 'protocol', httpStatus: 400, jsonRpc: { code: -32021 } });
