@@ -496,7 +496,7 @@ class CachedDataResource extends ResourceContext<{ key: string }> {
     const value = await cache.get(params.key);
 
     if (!value) {
-      this.fail(new Error(`Cache key not found: ${params.key}`));
+      this.fail(`Cache key not found: ${params.key}`);
     }
 
     return {

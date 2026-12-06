@@ -91,7 +91,7 @@ export class OptimizedQueryTool extends ToolContext {
     const result = await conn.query('SELECT * FROM records WHERE id = $1', [input.id]);
 
     if (!result.rows[0]) {
-      this.fail(new Error(`Record not found: ${input.id}`));
+      this.fail(`Record not found: ${input.id}`);
     }
 
     return { id: input.id, data: JSON.stringify(result.rows[0]) };

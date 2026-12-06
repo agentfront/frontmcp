@@ -195,7 +195,7 @@ Outside `tools/call`, each is a JSON-RPC error. Its code in `data.code` depends 
 
 `tools/call` answers with an `isError: true` result instead, carrying the same message plus `_meta.code` (`TOOL_ERROR`, `PUBLIC_ERROR`, `TOOL_EXECUTION_ERROR`) and `_meta.errorId`. The error's `data` always carries `code`, `errorId` and `timestamp`. The JSON-RPC code comes from the class's `toJsonRpcError()`, else its `mcpErrorCode`, else its `statusCode`.
 
-`tools/call`, `resources/read`, `prompts/get`, a task's stored outcome and the 2026-07-28 dispatcher answer the same way. In production a plain `Error`'s message is **masked** on each. For anything the client should read, use `this.fail('message')`, `ToolError`, `PublicMcpError` or a subclass.
+Every path answers the same way: `tools/call`, `resources/read`, `prompts/get`, the list and completion methods, `tasks/*`, `skills/*`, `events/*` and the 2026-07-28 dispatcher. In production a plain `Error`'s message is **masked** on all of them. For anything the client should read, use `this.fail('message')`, `ToolError`, `PublicMcpError` or a subclass.
 
 ### A tool that runs as a task
 

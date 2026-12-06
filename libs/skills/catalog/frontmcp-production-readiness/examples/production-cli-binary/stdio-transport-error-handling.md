@@ -107,7 +107,7 @@ export class SafeFileTool extends ToolContext {
     const isInHome = !relToHome.startsWith('..') && !pathMod.isAbsolute(relToHome);
     const isInTmp = !relToTmp.startsWith('..') && !pathMod.isAbsolute(relToTmp);
     if (!isInHome && !isInTmp) {
-      this.fail(new Error('Path must be within home directory or temp directory'));
+      this.fail('Path must be within home directory or temp directory');
     }
 
     return { result: 'processed', path: resolved };

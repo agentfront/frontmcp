@@ -740,10 +740,10 @@ class ProcessOrderTool extends ToolContext {
     const db = this.get(DB_TOKEN);
     const order = await db.findOrder(orderId);
     if (!order) {
-      this.fail(new Error(`Order ${orderId} not found`));
+      this.fail(`Order ${orderId} not found`);
     }
     if (order.status === 'completed') {
-      this.fail(new Error('Order already processed'));
+      this.fail('Order already processed');
     }
     this.mark('validated');
   }

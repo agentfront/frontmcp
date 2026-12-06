@@ -71,3 +71,19 @@ describe('toBeError with tool error codes', () => {
     expect(() => expect(result).toBeError(-32602)).toThrow(/Expected error code -32602, but got undefined/);
   });
 });
+
+describe('toBeError with the data.code of a JSON-RPC error', () => {
+  const failedRead = {
+    isError: true,
+    error: { code: -32603, message: 'Internal FrontMCP error', data: { code: 'RESOURCE_READ_ERROR', errorId: 'err_1' } },
+  } as unknown as ToolResultWrapper;
+
+  it('matches a FrontMCP code against data.code when there is no _meta.code', () => {
+    expect(failedRead).toBeError('RESOURCE_READ_ERROR');
+    expect(failedRead).toBeError(-32603);
+  });
+
+  it('names the received data.code when the expected code differs', () => {
+    expect(() => expect(failedRead).toBeError('RESOURCE_NOT_FOUND')).toThrow(/RESOURCE_READ_ERROR/);
+  });
+});

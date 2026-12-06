@@ -1,5 +1,7 @@
-import type { McpServer } from '@frontmcp/protocol';
+import { McpError as ProtocolMcpError, type McpServer } from '@frontmcp/protocol';
 
+import { type AnswerLogger } from '../../errors';
+import { isInputRequired } from '../../errors/mcp-answer';
 import { servesSkillResources } from '../../skill/sep-2640/sep-2640.serving';
 import callToolRequestHandler from './call-tool-request.handler';
 import completeRequestHandler from './complete-request.handler';
@@ -16,6 +18,7 @@ import listResourceTemplatesRequestHandler from './list-resource-templates-reque
 import listResourcesRequestHandler from './list-resources-request.handler';
 import listToolsRequestHandler from './list-tools-request.handler';
 import loggingSetLevelRequestHandler from './logging-set-level-request.handler';
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import readResourceRequestHandler from './read-resource-request.handler';
 import resourcesDirectoryReadRequestHandler from './resources-directory-read-request.handler';
@@ -147,7 +150,7 @@ export function createMcpHandlers(options: McpHandlerOptions) {
       ]
     : [];
 
-  return [
+  const handlers: McpHandler[] = [
     // initializeRequestHandler reads `composeInstructions` from `options` so
     // the response reflects dynamic skill registrations made after boot.
     initializeRequestHandler(options),
@@ -166,7 +169,29 @@ export function createMcpHandlers(options: McpHandlerOptions) {
     ...eventPollHandler,
     ...eventStreamHandler,
     ...tasksHandler,
-  ];
+  ] as McpHandler[];
+  return handlers.map((handler) => answeringErrors(handler, options.scope?.logger));
+}
+
+/**
+ * Every request handler answers an error through `toMcpAnswer`: one that throws a FrontMCP error or a plain error
+ * itself, outside its own `try`, still answers with the error's JSON-RPC code and `data.code`, masked in production.
+ * A protocol error and a request for client input pass as they are.
+ */
+function answeringErrors(handler: McpHandler, logger?: AnswerLogger): McpHandler {
+  const method = methodOfSchema(handler.requestSchema);
+  if (!method || method.startsWith('notifications/')) return handler;
+  return {
+    ...handler,
+    handler: async (request, ctx) => {
+      try {
+        return await handler.handler(request, ctx);
+      } catch (error) {
+        if (error instanceof ProtocolMcpError || isInputRequired(error)) throw error;
+        throw protocolErrorOf(error, answerContextOf(method, ctx, logger ? { logger } : {}));
+      }
+    },
+  };
 }
 
 // export function hookMcpHandlers(gateway: FrontMcpInterface, handlers: McpHandler[]): McpHandler[] {

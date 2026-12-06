@@ -7,7 +7,7 @@ import {
 import { awaitOutsideRequest } from '@frontmcp/utils';
 
 import { type EventStreamNotification } from '../../event/stream/event-stream';
-import { toSdkMcpError } from './mcp-error.utils';
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
 
@@ -33,7 +33,7 @@ export default function eventsStreamRequestHandler({
           signal: ctx.signal,
         });
       } catch (error) {
-        throw toSdkMcpError(error);
+        throw protocolErrorOf(error, answerContextOf(request.method, ctx, { logger }));
       }
       const notifications: AsyncIterator<EventStreamNotification> = opened.stream[Symbol.asyncIterator]();
       try {

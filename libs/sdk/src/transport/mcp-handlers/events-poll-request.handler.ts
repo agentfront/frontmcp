@@ -1,6 +1,6 @@
 import { PollEventsRequestSchema, type PollEventsRequest, type PollEventsResult } from '@frontmcp/protocol';
 
-import { toSdkMcpError } from './mcp-error.utils';
+import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
 
@@ -17,7 +17,7 @@ export default function eventsPollRequestHandler({
       try {
         return await scope.runFlowForOutput('events:poll', { request, ctx: withMcpSurface(scope, ctx) });
       } catch (error) {
-        throw toSdkMcpError(error);
+        throw protocolErrorOf(error, answerContextOf(request.method, ctx, { logger }));
       }
     },
   };
