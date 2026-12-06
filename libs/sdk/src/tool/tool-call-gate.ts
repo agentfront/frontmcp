@@ -144,7 +144,8 @@ function availabilityHiding(scope: Scope, name: string): string | undefined {
 /**
  * The refusal a client's `tools/call` gets before its flow runs, or `undefined` to run it: a `ToolNotFoundError`
  * (JSON-RPC `-32602`) for a tool the client cannot call, unless the call may come from a list the session was shown
- * before (then the flow answers `STALE_TOOL_LIST` or runs). For a tool that exists, development adds why it is
+ * before: the session's latest list, or the list the call names (`_meta['frontmcp/surface']`), named the tool (then
+ * the flow answers `STALE_TOOL_LIST` or runs). For a tool that exists, development adds why it is
  * hidden to the message; production answers exactly as for an unknown tool.
  */
 export async function toolCallRefusal(scope: Scope, input: ToolCallGateInput): Promise<ToolNotFoundError | undefined> {
@@ -167,8 +168,11 @@ export async function toolCallRefusal(scope: Scope, input: ToolCallGateInput): P
   if (reason === undefined) return undefined;
   const sessionId = (input.ctx as { authInfo?: { sessionId?: unknown } } | undefined)?.authInfo?.sessionId;
   const listedHere = typeof sessionId === 'string' ? scope.surface?.wasListed(sessionId, input.name) : undefined;
-  // A session that was listed this tool before, or a call that names the list it came from: the flow decides
-  if (listedHere === true) return undefined;
-  if (listedHere === undefined && listedSurfaceOf(input.requestMeta) !== undefined) return undefined;
+  const listedSurface = listedSurfaceOf(input.requestMeta);
+  const listedInNamedList =
+    listedSurface === undefined ? undefined : scope.surface?.wasListedIn(listedSurface, input.name);
+  // The session's latest list or the list the call names showed it, or neither is known here: the flow decides
+  if (listedHere === true || listedInNamedList === true) return undefined;
+  if (listedHere === undefined && listedSurface !== undefined) return undefined;
   return new ToolNotFoundError(input.name, tool ? reason : availabilityHiding(scope, input.name));
 }
