@@ -7,7 +7,12 @@
 
 import { StorageConfigError, StorageConnectionError } from '../errors';
 import type { MessageHandler, SetOptions, Unsubscribe, UpstashAdapterOptions } from '../types';
-import { COMPARE_AND_DELETE_SCRIPT, COMPARE_AND_EXPIRE_SCRIPT, EXTEND_TTL_SCRIPT } from '../utils/compare-and-delete';
+import {
+  COMPARE_AND_DELETE_SCRIPT,
+  COMPARE_AND_EXPIRE_SCRIPT,
+  COMPARE_AND_SET_SCRIPT,
+  EXTEND_TTL_SCRIPT,
+} from '../utils/compare-and-delete';
 import { assertValidPattern } from '../utils/pattern';
 import { validateTTL } from '../utils/ttl';
 import { BaseStorageAdapter } from './base';
@@ -248,6 +253,15 @@ export class UpstashStorageAdapter extends BaseStorageAdapter {
       [expectedValue, String(ttlSeconds)],
     );
     return extended === 1;
+  }
+
+  override async setIfEquals(key: string, expectedValue: string, value: string): Promise<boolean> {
+    const stored = await this.getConnectedClient().eval(
+      COMPARE_AND_SET_SCRIPT,
+      [this.prefixKey(key)],
+      [expectedValue, value],
+    );
+    return stored === 1;
   }
 
   async exists(key: string): Promise<boolean> {

@@ -186,24 +186,31 @@ export async function dispatchTasksMethod(options: TasksDispatchOptions): Promis
   // several updates, and the spec says to ignore unknown or already-satisfied
   // keys rather than reject them.
   const merged = { ...(record.inputResponses ?? {}), ...(inputResponses as Record<string, Record<string, unknown>>) };
-  const resumed = await store.update(taskId, owner, {
-    status: 'working',
-    statusMessage: 'The operation is now in progress.',
-    inputResponses: merged,
-    inputRequests: undefined,
-  });
+  // Only a task still waiting for input resumes: a cancel or another tasks/update that landed first wins
+  const resumed = await store.update(
+    taskId,
+    owner,
+    {
+      status: 'working',
+      statusMessage: 'The operation is now in progress.',
+      inputResponses: merged,
+      inputRequests: undefined,
+    },
+    { ifStatus: ['input_required'] },
+  );
+  if (!resumed) {
+    return { kind: 'error', status: 200, error: { code: -32602, message: `Task ${taskId} is not awaiting input` } };
+  }
 
   // Do NOT await execution: `tasks/update` acknowledges immediately and the
   // task resumes in the background. Awaiting would turn the whole point of the
   // extension — non-blocking long-running work — back into a blocking call.
-  if (resumed) {
-    void resume(resumed).catch((error: unknown) => {
-      scope.logger.error('mcp-20260728: resumed task failed', {
-        taskId,
-        error: error instanceof Error ? error.message : String(error),
-      });
+  void resume(resumed).catch((error: unknown) => {
+    scope.logger.error('mcp-20260728: resumed task failed', {
+      taskId,
+      error: error instanceof Error ? error.message : String(error),
     });
-  }
+  });
 
   return { kind: 'result', result: {} };
 }

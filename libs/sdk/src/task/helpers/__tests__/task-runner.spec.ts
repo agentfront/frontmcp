@@ -44,7 +44,7 @@ describe('runTaskInBackground when its own bookkeeping fails', () => {
   it('marks the task failed without the internal message, and frees its concurrency slot', async () => {
     const crashed = newTask('task-crashed');
     await store.createWithinLimit(crashed, 1);
-    jest.spyOn(store, 'get').mockRejectedValueOnce(new Error('task store at 10.0.4.7:6379 is unreachable'));
+    jest.spyOn(store, 'update').mockRejectedValueOnce(new Error('task store at 10.0.4.7:6379 is unreachable'));
 
     await runTaskInBackground({
       record: crashed,
