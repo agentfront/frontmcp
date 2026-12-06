@@ -203,6 +203,12 @@ export {
 
 // Class identity across two copies of a package in one process (`instanceof` by brand)
 export { brandClass, isBrandedInstance } from './class-brand';
+export {
+  brandFrontMcpError,
+  FRONTMCP_ERROR_BRAND,
+  isFrontMcpError,
+  type FrontMcpErrorLike,
+} from './class-brand/error-brand';
 
 // Optional packages a bundle hands over, for runtimes where `require()` cannot reach them
 export { registerOptionalModule, requireOptionalModule } from './optional-module';

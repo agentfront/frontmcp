@@ -1,4 +1,4 @@
-import { McpError as ProtocolMcpError, type CallToolResult } from '@frontmcp/protocol';
+import { type CallToolResult } from '@frontmcp/protocol';
 import { redactJson } from '@frontmcp/utils';
 
 import {
@@ -11,10 +11,8 @@ import {
   type FlowRequestInfo,
   type ProviderType,
 } from '../../common';
-import { ErrorHandler, toMcpError } from '../../errors';
+import { toMcpAnswer } from '../../errors';
 import { headerValueForLog, isCredentialName, isSessionIdName } from '../../scope/flows/request-log.redaction';
-import { toolCallErrorResult } from '../../transport/mcp-handlers/call-tool-error.utils';
-import { toReportedError, toSdkMcpError } from '../../transport/mcp-handlers/mcp-error.utils';
 import { CALL_RECORD_VERSION, type CallRecord, type CallRecordError, type RecordedMethod } from './call-record';
 import { CallRecordWriter } from './call-record.writer';
 import {
@@ -41,7 +39,6 @@ interface OpenCall {
 }
 
 /** Answers a tool error as a production server does, with no stack and no internal message. */
-const productionErrorHandler = new ErrorHandler({ isDevelopment: false });
 
 const REDACTED = '[REDACTED]';
 /** Where `@frontmcp/plugin-result-handles` puts a folded answer's handle, which its encryption keys derive from. */
@@ -69,29 +66,18 @@ function textOf(answer: CallToolResult): string {
   return answer.content.map((block) => (block.type === 'text' ? block.text : '')).join('\n');
 }
 
-/** The JSON-RPC error a client gets: its code, and a public error's message without the `MCP error <code>: ` prefix. */
-function jsonRpcErrorOf(error: unknown): CallRecordError {
-  const { code, message } = toSdkMcpError(error);
-  const reported = toReportedError(error);
-  const isPublic = reported instanceof ProtocolMcpError || reported.isPublic;
-  return isPublic ? { code, message: message.replace(/^MCP error -?\d+: /, '') } : { code };
-}
-
-/** What the client saw: a tool error answer's `_meta.code` and text, or the JSON-RPC error. */
+/**
+ * What the client saw, as production answers it (`toMcpAnswer`): a tool error result's `_meta.code` and text, or the
+ * JSON-RPC error's code, with the message only when the error is public.
+ */
 function recordedErrorOf(method: RecordedMethod, error: Error): CallRecordError {
-  if (method !== 'tools/call') return jsonRpcErrorOf(error);
-  let answer: CallToolResult;
-  try {
-    answer = toolCallErrorResult(error, { errorHandler: productionErrorHandler, toolName: '' });
-  } catch {
-    return jsonRpcErrorOf(error);
+  const answer = toMcpAnswer(error, { method, isDevelopment: false });
+  if (answer.outcome === 'signal') return { code: 'INPUT_REQUIRED' };
+  const isPublic = !('isPublic' in answer.error) || answer.error.isPublic !== false;
+  if (answer.outcome === 'result') {
+    return { code: answer.result._meta.code, ...(isPublic && { message: textOf(answer.result) }) };
   }
-  const reported = toMcpError(error);
-  const code = answer._meta?.['code'];
-  return {
-    code: typeof code === 'string' ? code : reported.code,
-    ...(reported.isPublic && { message: textOf(answer) }),
-  };
+  return { code: answer.jsonRpc.code, ...(isPublic && { message: answer.jsonRpc.message }) };
 }
 
 /** Appends each call a client makes, with the answer or error it received, redacted, to JSONL for `replaySession()`. */

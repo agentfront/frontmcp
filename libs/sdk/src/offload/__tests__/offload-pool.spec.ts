@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { ensureDir, mkdtemp, pathJoin, pathToFileURL, realpath, rm, writeFile } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common/interfaces/logger.interface';
+import { toMcpAnswer } from '../../errors/mcp-answer';
 import { isPublicError, PublicMcpError } from '../../errors/mcp.error';
 import {
   InvalidOffloadCallError,
@@ -11,7 +12,7 @@ import {
   OffloadNotCloneableError,
   OffloadWorkerError,
 } from '../../errors/offload.errors';
-import { toSdkMcpError } from '../../transport/mcp-handlers/mcp-error.utils';
+import { protocolErrorOf } from '../../transport/mcp-handlers/mcp-error.utils';
 import { OffloadPool, tsxApiOf } from '../offload-pool';
 import { workerJobKey, workerResourceKey } from '../offload-worker.globals';
 import type { OffloadRun } from '../offload.types';
@@ -31,12 +32,20 @@ class NotFound extends BrandedMcpError {
     Object.assign(this, { name: 'ResourceNotFoundError', uri, isPublic: true, code: 'RESOURCE_NOT_FOUND', statusCode: 404 });
     this.remedy = { say: 'List the resources first', tool: 'list_reports' };
   }
-  toJsonRpcError() { return { code: -32002, message: this.message, data: { uri: this.uri } }; }
+  publicData() { return { uri: this.uri }; }
+  toJsonRpcError() { return { code: -32002, message: this.message, data: this.publicData() }; }
 }
 export function refuse() { throw new NotFound('report://x'); }
 export function refuseWithRemedy() {
   const error = new BrandedMcpError('Reviews are off');
   throw Object.assign(error, { isPublic: true, code: 'REFUSED', statusCode: 403, remedy: { say: 'Turn on Reviews' } });
+}
+export function needCapability() {
+  const error = new BrandedMcpError('This tool asks the user for input, and this client cannot be asked');
+  throw Object.assign(error, {
+    name: 'MissingClientCapabilityError', isPublic: true, code: 'MISSING_REQUIRED_CLIENT_CAPABILITY', statusCode: 400,
+    mcpErrorCode: -32021, outcome: 'protocol',
+  });
 }
 export function claimPublic() {
   throw Object.assign(new Error('connection string postgres://admin:hunter2@db'), { isPublic: true, statusCode: 400 });
@@ -278,16 +287,26 @@ describe('OffloadPool', () => {
       code: 'RESOURCE_NOT_FOUND',
       statusCode: 404,
     });
-    const answered = toSdkMcpError(await refusal.catch((error: unknown) => error));
+    const answered = answeredAsJsonRpc(await refusal.catch((error: unknown) => error));
     expect(answered.code).toBe(-32002);
     expect(answered.data).toMatchObject({
       uri: 'report://x',
       remedy: { say: 'List the resources first', tool: 'list_reports' },
     });
 
-    const refused = toSdkMcpError(await runExport(offload, 'refuseWithRemedy').catch((error: unknown) => error));
+    const refused = answeredAsJsonRpc(await runExport(offload, 'refuseWithRemedy').catch((error: unknown) => error));
     expect(refused.code).toBe(-32003);
     expect(refused.data).toMatchObject({ code: 'REFUSED', remedy: { say: 'Turn on Reviews' } });
+  });
+
+  it("keeps a protocol error's outcome, so tools/call answers it -32021 as on the main thread", async () => {
+    const offload = pool();
+
+    const failure = await runExport(offload, 'needCapability').catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ code: 'MISSING_REQUIRED_CLIENT_CAPABILITY', outcome: 'protocol' });
+    const answer = toMcpAnswer(failure, { method: 'tools/call', protocolVersion: '2025-11-25' });
+    expect(answer).toMatchObject({ outcome: 'protocol', jsonRpc: { code: -32021 } });
   });
 
   it('keeps an error that only claims isPublic internal, as it is on the main thread', async () => {
@@ -518,3 +537,12 @@ describe('tsxApiOf', () => {
     expect(tsxApiOf(['--enable-source-maps'], process.cwd())).toBeUndefined();
   });
 });
+
+/** The JSON-RPC error a client receives for `error` on a `resources/read`. */
+function answeredAsJsonRpc(error: unknown): { code: number; message: string; data?: unknown } {
+  return protocolErrorOf(error, { method: 'resources/read' }) as unknown as {
+    code: number;
+    message: string;
+    data?: unknown;
+  };
+}

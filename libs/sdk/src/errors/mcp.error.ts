@@ -2,7 +2,15 @@
 import { AuthorityDeniedError } from '@frontmcp/auth';
 import { AuthInternalError } from '@frontmcp/auth/schemas';
 import { GuardError, GuardStorageUnavailableError } from '@frontmcp/guard';
-import { brandClass, bytesToHex, isBrandedInstance, isProduction, randomBytes } from '@frontmcp/utils';
+import {
+  brandClass,
+  brandFrontMcpError,
+  bytesToHex,
+  isBrandedInstance,
+  isFrontMcpError,
+  isProduction,
+  randomBytes,
+} from '@frontmcp/utils';
 
 /**
  * MCP-specific error codes per JSON-RPC specification.
@@ -25,7 +33,30 @@ export const MCP_ERROR_CODES = {
   INTERNAL_ERROR: -32603,
   /** Parse error (-32700) */
   PARSE_ERROR: -32700,
+  /** The request needs a client capability the client did not declare (-32021, MCP 2026-07-28) */
+  MISSING_REQUIRED_CLIENT_CAPABILITY: -32021,
 } as const;
+
+/**
+ * How `tools/call` answers an error, decided by its class: `'result'` is a tool execution error, an `isError: true`
+ * result the model reads; `'protocol'` is a JSON-RPC error (an unknown tool, a malformed request, a missing client
+ * capability). Every other method has no `isError` result and answers every error as a JSON-RPC error.
+ */
+export type ErrorOutcome = 'result' | 'protocol';
+
+/**
+ * The fields an error answer carries, the same in an `isError` result's `_meta` and a JSON-RPC error's `data`:
+ * `code`, `errorId`, `timestamp`, `remedy` when the error has one, the class's {@link McpError.publicData}, and
+ * `stack` in development only.
+ */
+export interface ErrorAnswerData {
+  code: string;
+  errorId: string;
+  timestamp: string;
+  remedy?: ErrorRemedy;
+  stack?: string;
+  [key: string]: unknown;
+}
 
 export type McpErrorCode = (typeof MCP_ERROR_CODES)[keyof typeof MCP_ERROR_CODES];
 
@@ -71,9 +102,18 @@ export abstract class McpError extends Error {
   abstract readonly statusCode: number;
 
   /**
-   * Error code for categorization
+   * Error code for categorization: `_meta.code` in an `isError` result, `data.code` in a JSON-RPC error.
    */
   abstract readonly code: string;
+
+  /** How `tools/call` answers the error: an `isError` result (the default) or a JSON-RPC error. */
+  readonly outcome: ErrorOutcome = 'result';
+
+  /**
+   * For an internal error that wraps a failure of the server's own code: the line development adds to the message,
+   * which production masks.
+   */
+  declare readonly developmentHint?: string;
 
   protected constructor(message: string, errorId?: string) {
     super(message);
@@ -106,44 +146,29 @@ export abstract class McpError extends Error {
   }
 
   /**
-   * Convert to MCP error response format: the text a client reads, the same in development and production for a
-   * public error. Development adds an internal error's own message and `_meta.stack`.
+   * The fields of the error a client may read, added to `_meta` of an `isError` result and to `data` of a JSON-RPC
+   * error. An explicit allow-list per class: never a copy of internal state. None by default.
+   */
+  publicData(): Record<string, unknown> {
+    return {};
+  }
+
+  /**
+   * The `isError: true` result `tools/call` answers the error with: the text a client reads, the same in development
+   * and production for a public error, and the {@link ErrorAnswerData} in `_meta`. Development adds an internal
+   * error's own message and `_meta.stack`.
    */
   toMcpError(isDevelopment = false): {
     content: Array<{ type: 'text'; text: string }>;
     isError: true;
-    _meta?: {
-      errorId: string;
-      code: string;
-      timestamp: string;
-      stack?: string;
-      remedy?: ErrorRemedy;
-      retryable?: boolean;
-    };
+    _meta: ErrorAnswerData;
   } {
-    // The text a resource's or prompt's JSON-RPC error carries too: a public error's public message, and an
-    // internal one's own message only in development. The stack is `_meta.stack`, and the log has the rest.
-    const message = isDevelopment && !this.isPublic ? this.message : this.getPublicMessage();
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: message,
-        },
-      ],
-      isError: true,
-      _meta: {
-        errorId: this.errorId,
-        code: this.code,
-        timestamp: new Date().toISOString(),
-        ...(isDevelopment && { stack: this.stack }),
-      },
-    };
+    return errorResultOf(this, isDevelopment);
   }
 }
 
 brandClass(McpError, '@frontmcp/sdk:McpError');
+brandFrontMcpError(McpError);
 
 /**
  * Public errors - safe to expose to clients
@@ -181,17 +206,6 @@ export class PublicMcpError extends McpError {
   getPublicMessage(): string {
     return this.message;
   }
-
-  override toMcpError(isDevelopment = false): ReturnType<McpError['toMcpError']> {
-    const response = super.toMcpError(isDevelopment);
-    if (!this.remedy || !response._meta) return response;
-    const remedyLine = describeRemedy(this.remedy);
-    return {
-      ...response,
-      content: response.content.map((item) => ({ ...item, text: `${item.text}\n${remedyLine}` })),
-      _meta: { ...response._meta, remedy: this.remedy },
-    };
-  }
 }
 
 brandClass(PublicMcpError, '@frontmcp/sdk:PublicMcpError');
@@ -199,6 +213,86 @@ brandClass(PublicMcpError, '@frontmcp/sdk:PublicMcpError');
 function describeRemedy({ say, tool, args }: ErrorRemedy): string {
   if (!tool) return `To fix: ${say}`;
   return `To fix: ${say} (call ${tool}${args ? ` with ${JSON.stringify(args)}` : ''})`;
+}
+
+// ============================================================================
+// Answer shape: what a client reads, built from the error's own fields
+// ============================================================================
+
+/**
+ * The fields an answer is built from, read off the error itself, so an error made by another copy of the SDK in
+ * the process answers the same as one of this copy.
+ */
+export interface AnswerableError {
+  readonly code: string;
+  readonly errorId: string;
+  readonly isPublic: boolean;
+  readonly statusCode: number;
+  readonly message: string;
+  readonly stack?: string;
+  /** The JSON-RPC code the class declares; without one it comes from `statusCode` (see `jsonRpcCodeForStatus`). */
+  readonly mcpErrorCode?: number;
+  readonly outcome?: ErrorOutcome;
+  readonly remedy?: ErrorRemedy;
+  readonly developmentHint?: string;
+  getPublicMessage(): string;
+  publicData?(): Record<string, unknown>;
+  toJsonRpcError?(): { code: number };
+}
+
+/**
+ * The JSON-RPC code for an HTTP status, for a class that declares none: 401 `-32001` (unauthorized), 403 `-32003`
+ * (forbidden), 413 `-32600` (invalid request), a request the caller got wrong (400, 404, 422) `-32602` (invalid
+ * params), and everything else, a rate limit, timeout or conflict included, `-32603` (internal error).
+ */
+export function jsonRpcCodeForStatus(statusCode: number): number {
+  if (statusCode === 401) return MCP_ERROR_CODES.UNAUTHORIZED;
+  if (statusCode === 403) return MCP_ERROR_CODES.FORBIDDEN;
+  if (statusCode === 413) return MCP_ERROR_CODES.INVALID_REQUEST;
+  if (statusCode === 400 || statusCode === 404 || statusCode === 422) return MCP_ERROR_CODES.INVALID_PARAMS;
+  return MCP_ERROR_CODES.INTERNAL_ERROR;
+}
+
+/** The JSON-RPC code an error answers with: its `toJsonRpcError()` code, else its `mcpErrorCode`, else its status's. */
+export function jsonRpcCodeOf(error: AnswerableError): number {
+  if (typeof error.toJsonRpcError === 'function') {
+    const declared = error.toJsonRpcError().code;
+    if (Number.isSafeInteger(declared)) return declared;
+  }
+  if (typeof error.mcpErrorCode === 'number' && Number.isSafeInteger(error.mcpErrorCode)) return error.mcpErrorCode;
+  return jsonRpcCodeForStatus(error.statusCode);
+}
+
+/**
+ * The message a client reads: a public error's public message; an internal one's masked message in production, and
+ * its own message, with its development hint, in development.
+ */
+export function answerMessageOf(error: AnswerableError, isDevelopment: boolean): string {
+  if (error.isPublic || !isDevelopment) return error.getPublicMessage();
+  return error.developmentHint ? `${error.message}\n${error.developmentHint}` : error.message;
+}
+
+/** The {@link ErrorAnswerData} of an error: `_meta` of its `isError` result and `data` of its JSON-RPC error. */
+export function answerDataOf(error: AnswerableError, isDevelopment: boolean): ErrorAnswerData {
+  const publicData = typeof error.publicData === 'function' ? error.publicData() : {};
+  return {
+    ...publicData,
+    code: error.code,
+    errorId: error.errorId,
+    timestamp: new Date().toISOString(),
+    ...(error.isPublic && error.remedy ? { remedy: error.remedy } : {}),
+    ...(isDevelopment && error.stack ? { stack: error.stack } : {}),
+  };
+}
+
+/** The `isError: true` result of an error: its message (with a public error's `To fix:` line) and its answer data. */
+export function errorResultOf(
+  error: AnswerableError,
+  isDevelopment: boolean,
+): { content: Array<{ type: 'text'; text: string }>; isError: true; _meta: ErrorAnswerData } {
+  const message = answerMessageOf(error, isDevelopment);
+  const text = error.isPublic && error.remedy ? `${message}\n${describeRemedy(error.remedy)}` : message;
+  return { content: [{ type: 'text', text }], isError: true, _meta: answerDataOf(error, isDevelopment) };
 }
 
 export interface RefusalOptions {
@@ -282,6 +376,10 @@ export class ToolNotConsentedError extends PublicMcpError {
     this.toolName = toolName;
   }
 
+  override publicData(): { tool: string } {
+    return { tool: this.toolName };
+  }
+
   toJsonRpcError(): {
     code: number;
     message: string;
@@ -290,7 +388,7 @@ export class ToolNotConsentedError extends PublicMcpError {
     return {
       code: this.mcpErrorCode,
       message: this.getPublicMessage(),
-      data: { tool: this.toolName },
+      data: this.publicData(),
     };
   }
 }
@@ -366,53 +464,30 @@ export class EntryUnavailableError extends PublicMcpError {
   }
 
   /**
-   * Convert to JSON-RPC error format per MCP specification.
-   *
-   * Issue #417 — `data` now exposes `{tool, missingAxes, constraint, context}`
-   * so MCP clients can react structurally without parsing prose. In production
-   * `constraint` and `context` are left out: they describe the server's host.
+   * The axes that blocked the entry, for a client to react to without parsing the message (#417): `_meta` of a
+   * tool's `isError` result, `data` of a JSON-RPC error. In production `constraint` and `context` are left out:
+   * they describe the server's host.
    */
-  toJsonRpcError(): {
-    code: number;
-    message: string;
-    data: {
-      entryType: string;
-      entry: string;
-      missingAxes: string[];
-      constraint?: unknown;
-      context?: unknown;
-    };
+  override publicData(): {
+    entryType: string;
+    entry: string;
+    missingAxes: string[];
+    constraint?: unknown;
+    context?: unknown;
   } {
     const hostDetails = !isProduction();
     return {
-      code: this.mcpErrorCode,
-      message: this.getPublicMessage(),
-      data: {
-        entryType: this.entryType,
-        entry: this.entryName,
-        missingAxes: this.missingAxes,
-        ...(hostDetails && this.availability ? { constraint: this.availability } : {}),
-        ...(hostDetails && this.runtimeContext ? { context: this.runtimeContext } : {}),
-      },
+      entryType: this.entryType,
+      entry: this.entryName,
+      missingAxes: this.missingAxes,
+      ...(hostDetails && this.availability ? { constraint: this.availability } : {}),
+      ...(hostDetails && this.runtimeContext ? { context: this.runtimeContext } : {}),
     };
   }
 
-  /** A tool's error result carries the axes too, in `_meta`, as `data` does for a resource or prompt. */
-  override toMcpError(isDevelopment = false): ReturnType<PublicMcpError['toMcpError']> & {
-    _meta?: { missingAxes: string[]; constraint?: unknown; context?: unknown };
-  } {
-    const response = super.toMcpError(isDevelopment);
-    if (!response._meta) return response as ReturnType<EntryUnavailableError['toMcpError']>;
-    const { missingAxes, constraint, context } = this.toJsonRpcError().data;
-    return {
-      ...response,
-      _meta: {
-        ...response._meta,
-        missingAxes,
-        ...(constraint ? { constraint } : {}),
-        ...(context ? { context } : {}),
-      },
-    };
+  /** The JSON-RPC error: -32003 (FORBIDDEN) with {@link publicData}. */
+  toJsonRpcError(): { code: number; message: string; data: ReturnType<EntryUnavailableError['publicData']> } {
+    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
   }
 }
 
@@ -437,12 +512,12 @@ export class FeatureOffError extends PublicMcpError {
     );
   }
 
+  override publicData(): { entryType: string; entry: string } {
+    return { entryType: this.entryType, entry: this.entryName };
+  }
+
   toJsonRpcError() {
-    return {
-      code: this.mcpErrorCode,
-      message: this.getPublicMessage(),
-      data: { code: this.code, status: this.statusCode, entryType: this.entryType, entry: this.entryName },
-    };
+    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
   }
 }
 
@@ -451,6 +526,8 @@ export class FeatureOffError extends PublicMcpError {
  * The session is sent `notifications/tools/list_changed` along with it.
  */
 export class StaleToolListError extends PublicMcpError {
+  readonly mcpErrorCode = MCP_ERROR_CODES.INVALID_PARAMS;
+
   constructor(readonly toolName: string) {
     super(
       `Tool "${toolName}" is not in the current tool list; this session's tool list is out of date`,
@@ -461,12 +538,12 @@ export class StaleToolListError extends PublicMcpError {
     );
   }
 
+  override publicData(): { tool: string } {
+    return { tool: this.toolName };
+  }
+
   toJsonRpcError() {
-    return {
-      code: MCP_ERROR_CODES.INVALID_PARAMS,
-      message: this.getPublicMessage(),
-      data: { code: this.code, status: this.statusCode, tool: this.toolName },
-    };
+    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
   }
 }
 
@@ -532,16 +609,22 @@ export class ResourceNotFoundError extends PublicMcpError {
     return {
       code: this.mcpErrorCode,
       message: this.getPublicMessage(),
-      data: { uri: this.uri },
+      data: this.publicData(),
     };
+  }
+
+  override publicData(): { uri: string } {
+    return { uri: this.uri };
   }
 }
 
 /**
- * Resource read error (internal)
+ * Resource read error (internal): a resource's own code failed with an error that is not a FrontMCP error, thrown
+ * or passed to `this.fail()`. Masked in production.
  */
 export class ResourceReadError extends InternalMcpError {
   readonly originalError?: Error;
+  override readonly developmentHint = MASKED_ERROR_HINT;
 
   constructor(uri: string, originalError?: Error) {
     super(`Resource "${uri}" read failed: ${originalError?.message || 'Unknown error'}`, 'RESOURCE_READ_ERROR');
@@ -731,6 +814,7 @@ export class PayloadTooLargeError extends PublicMcpError {
   readonly limit?: number;
   readonly length?: number;
   readonly mcpErrorCode = MCP_ERROR_CODES.INVALID_REQUEST;
+  override readonly outcome = 'protocol';
 
   constructor(limit?: number, length?: number) {
     super('Payload Too Large', 'PAYLOAD_TOO_LARGE', 413);
@@ -743,19 +827,61 @@ export class PayloadTooLargeError extends PublicMcpError {
     message: string;
     data: { limit?: number; length?: number };
   } {
+    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
+  }
+
+  override publicData(): { limit?: number; length?: number } {
     return {
-      code: this.mcpErrorCode,
-      message: this.getPublicMessage(),
-      data: { limit: this.limit, length: this.length },
+      ...(this.limit !== undefined ? { limit: this.limit } : {}),
+      ...(this.length !== undefined ? { length: this.length } : {}),
     };
   }
 }
 
 /**
- * Tool execution error (internal)
+ * The line development adds to a masked error of an entry's own code: production shows only the error ID, so a
+ * message meant for the model or the user goes in a `ToolError` or `this.fail('...')`.
+ */
+export const MASKED_ERROR_HINT =
+  "(Development only: production masks this message. To show a message in production, throw a ToolError or call this.fail('<message>').)";
+
+/**
+ * A public error with the message the model (or the user) should read, from a tool, resource or prompt:
+ * `throw new ToolError('City "Pariss" not found; did you mean Paris?')`. `this.fail('message')` fails with one.
+ *
+ * `tools/call` answers it with an `isError: true` result; a resource or prompt with JSON-RPC `-32603` and the
+ * same message. `data` is added to `_meta` (or `data`) as it is: put only what the client may read in it.
+ */
+export class ToolError extends PublicMcpError {
+  readonly mcpErrorCode = MCP_ERROR_CODES.INTERNAL_ERROR;
+  readonly data?: Record<string, unknown>;
+
+  constructor(message: string, options: ToolErrorOptions = {}) {
+    super(message, options.code ?? 'TOOL_ERROR', 400, undefined, options.remedy);
+    this.data = options.data;
+  }
+
+  override publicData(): Record<string, unknown> {
+    return { ...(this.data ?? {}) };
+  }
+}
+
+export interface ToolErrorOptions {
+  /** `_meta.code` / `data.code`. Defaults to `'TOOL_ERROR'`. */
+  code?: string;
+  /** Fields for the client, added to `_meta` / `data`. */
+  data?: Record<string, unknown>;
+  /** What the caller can do about it: a `To fix:` line and `_meta.remedy`. */
+  remedy?: ErrorRemedy;
+}
+
+/**
+ * Tool execution error (internal): a tool's own code failed with an error that is not a FrontMCP error, thrown or
+ * passed to `this.fail()`. Masked in production.
  */
 export class ToolExecutionError extends InternalMcpError {
   readonly originalError?: Error;
+  override readonly developmentHint = MASKED_ERROR_HINT;
 
   constructor(toolName: string, originalError?: Error) {
     super(`Tool "${toolName}" execution failed: ${originalError?.message || 'Unknown error'}`, 'TOOL_EXECUTION_ERROR');
@@ -774,9 +900,18 @@ export class ToolExecutionError extends InternalMcpError {
  * Rate limit error
  */
 export class RateLimitError extends PublicMcpError {
+  /** How long to wait before retrying, in milliseconds, when the limit says. */
+  readonly retryAfterMs?: number;
+
+  /** @param retryAfter Seconds to wait before retrying. */
   constructor(retryAfter?: number) {
     const message = retryAfter ? `Rate limit exceeded. Retry after ${retryAfter} seconds` : 'Rate limit exceeded';
     super(message, 'RATE_LIMIT_EXCEEDED', 429);
+    if (retryAfter) this.retryAfterMs = Math.ceil(retryAfter * 1000);
+  }
+
+  override publicData(): { retryAfterMs?: number } {
+    return this.retryAfterMs !== undefined ? { retryAfterMs: this.retryAfterMs } : {};
   }
 }
 
@@ -918,6 +1053,7 @@ export class PromptNotFoundError extends PublicMcpError {
 export class PromptExecutionError extends InternalMcpError {
   readonly promptName: string;
   readonly originalError?: Error;
+  override readonly developmentHint = MASKED_ERROR_HINT;
 
   constructor(promptName: string, cause?: Error) {
     super(
@@ -957,6 +1093,7 @@ export class SessionMissingError extends PublicMcpError {
  * an unsupported protocol version.
  */
 export class UnsupportedClientVersionError extends PublicMcpError {
+  override readonly outcome = 'protocol';
   readonly clientVersion: string;
 
   constructor(version: string) {
@@ -1021,21 +1158,13 @@ export class AuthorityDeniedMcpError extends PublicMcpError {
     this.denialData = denied.toJsonRpcError().data;
   }
 
-  toJsonRpcError(): { code: number; message: string; data?: Record<string, unknown> } {
-    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.denialData };
+  /** The denial's own data: the entry, the policy that denied it and the scopes `authorities.scopeMapping` says grant it. */
+  override publicData(): Record<string, unknown> {
+    return { ...(this.denialData ?? {}) };
   }
 
-  /**
-   * A refused `tools/call` answers with a result, not a JSON-RPC error: its `_meta` carries the scopes
-   * `authorities.scopeMapping` says would grant the call, as a refused read or prompt carries them in `data`.
-   */
-  override toMcpError(
-    isDevelopment = false,
-  ): ReturnType<PublicMcpError['toMcpError']> & { _meta?: { requiredScopes?: string[] } } {
-    const response = super.toMcpError(isDevelopment);
-    const requiredScopes = this.denialData?.['requiredScopes'] as string[] | undefined;
-    if (!requiredScopes || !response._meta) return response;
-    return { ...response, _meta: { ...response._meta, requiredScopes } };
+  toJsonRpcError(): { code: number; message: string; data?: Record<string, unknown> } {
+    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
   }
 }
 
@@ -1046,10 +1175,22 @@ export class AuthorityDeniedMcpError extends PublicMcpError {
 export class GuardLimitMcpError extends PublicMcpError {
   /** The guard's own message — what the server logs. */
   private readonly detail: string;
+  /** The limit the call hit, from the guard error's own fields. */
+  private readonly limit: { timeoutMs?: number; maxConcurrent?: number; queueTimeoutMs?: number };
 
   constructor(error: GuardError) {
     super(publicGuardMessage(error), error.code, error.statusCode);
     this.detail = error.message;
+    const fields = error as GuardError & { timeoutMs?: unknown; maxConcurrent?: unknown; queueTimeoutMs?: unknown };
+    this.limit = {
+      ...(typeof fields.timeoutMs === 'number' ? { timeoutMs: fields.timeoutMs } : {}),
+      ...(typeof fields.maxConcurrent === 'number' ? { maxConcurrent: fields.maxConcurrent } : {}),
+      ...(typeof fields.queueTimeoutMs === 'number' ? { queueTimeoutMs: fields.queueTimeoutMs } : {}),
+    };
+  }
+
+  override publicData(): { timeoutMs?: number; maxConcurrent?: number; queueTimeoutMs?: number } {
+    return { ...this.limit };
   }
 
   override getInternalMessage(): string {
@@ -1070,12 +1211,19 @@ function publicGuardMessage(error: GuardError): string {
 }
 
 /**
- * Whether an error thrown inside an entry already says what the client should see
- * (a public error, an authorities refusal, or an `@frontmcp/auth` error with its own code),
- * so a flow passes it on unwrapped.
+ * Whether an error already says what the client should see, so a flow passes it on unwrapped: any FrontMCP error
+ * (`Symbol.for('frontmcp.error')` with a string `code`, from this copy of a package or another one): the SDK's
+ * errors, public or internal, guard errors, authorities refusals and `@frontmcp/auth` errors. Each keeps its own code;
+ * only an error that is not FrontMCP's is wrapped in its entry's execution error.
  */
 export function isClientFacingError(error: unknown): boolean {
-  return isPublicError(error) || error instanceof AuthorityDeniedError || error instanceof AuthInternalError;
+  return (
+    isFrontMcpError(error) ||
+    isPublicError(error) ||
+    error instanceof AuthorityDeniedError ||
+    error instanceof AuthInternalError ||
+    error instanceof GuardError
+  );
 }
 
 /** An `@frontmcp/auth` error keeps its code and error ID; its message reaches the client only when it is public. */

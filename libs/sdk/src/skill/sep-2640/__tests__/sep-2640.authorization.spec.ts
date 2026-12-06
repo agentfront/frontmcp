@@ -173,7 +173,11 @@ describe('SEP-2640 surfaces gate skills as the listing does', () => {
       const missing = await viewer.request('resources/read', { uri: `skill://no-such-skill/${file}` });
       const shown = (reply: RawJsonRpcReply) => {
         const error = errorOf(reply);
-        return JSON.stringify({ ...error, data: { ...(error.data as object), errorId: undefined } });
+        // The id, time and (development only) stack differ for every answer; the rest must not
+        return JSON.stringify({
+          ...error,
+          data: { ...(error.data as object), errorId: undefined, timestamp: undefined, stack: undefined },
+        });
       };
       expect(shown(hidden)).toBe(shown(missing).split('no-such-skill').join('secret-ops'));
       expect((await admin.request('resources/read', { uri: `skill://secret-ops/${file}` })).error).toBeUndefined();

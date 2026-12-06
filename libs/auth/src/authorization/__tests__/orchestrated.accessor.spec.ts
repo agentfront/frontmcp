@@ -13,6 +13,8 @@ import {
  */
 
 jest.mock('@frontmcp/utils', () => ({
+  // The rest of the package as it is: auth's errors brand their classes with its brandClass at load
+  ...jest.requireActual('@frontmcp/utils'),
   randomBytes: jest.fn(() => new Uint8Array(8)),
   bytesToHex: jest.fn(() => 'deadbeef01234567'),
 }));

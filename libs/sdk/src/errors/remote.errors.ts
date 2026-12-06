@@ -78,7 +78,8 @@ export class RemoteTimeoutError extends PublicMcpError {
 export class RemoteToolNotFoundError extends PublicMcpError {
   readonly appId: string;
   readonly toolName: string;
-  readonly mcpErrorCode = MCP_ERROR_CODES.METHOD_NOT_FOUND;
+  /** -32602, as the MCP spec answers an unknown tool (not -32601, which means an unknown method). */
+  readonly mcpErrorCode = MCP_ERROR_CODES.INVALID_PARAMS;
 
   constructor(appId: string, toolName: string) {
     super(`Tool "${toolName}" not found on remote server "${appId}"`, 'REMOTE_TOOL_NOT_FOUND', 404);
@@ -108,7 +109,8 @@ export class RemoteResourceNotFoundError extends PublicMcpError {
 export class RemotePromptNotFoundError extends PublicMcpError {
   readonly appId: string;
   readonly promptName: string;
-  readonly mcpErrorCode = MCP_ERROR_CODES.METHOD_NOT_FOUND;
+  /** -32602, as the MCP spec answers an unknown prompt (not -32601, which means an unknown method). */
+  readonly mcpErrorCode = MCP_ERROR_CODES.INVALID_PARAMS;
 
   constructor(appId: string, promptName: string) {
     super(`Prompt "${promptName}" not found on remote server "${appId}"`, 'REMOTE_PROMPT_NOT_FOUND', 404);

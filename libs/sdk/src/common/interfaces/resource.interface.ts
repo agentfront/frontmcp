@@ -2,6 +2,7 @@
 
 import { type Type } from '@frontmcp/di';
 
+import { ToolError } from '../../errors/mcp.error';
 import { type ResourceMetadata, type ResourceTemplateMetadata } from '../metadata';
 import { type ResourceEsmTargetRecord, type ResourceRemoteRecord } from '../records/resource.record';
 import { ExecutionContextBase, type ExecutionContextBaseArgs } from './execution-context.interface';
@@ -174,6 +175,11 @@ export abstract class ResourceContext<
   notifyUpdated(uri?: string): void {
     const targetUri = uri ?? this.uri;
     this.scope.resources.notifyContentChanged(targetUri);
+  }
+
+  /** The public error `this.fail(message)` fails with: a `ToolError` whose code is `RESOURCE_ERROR`. */
+  protected override failureFor(message: string): Error {
+    return new ToolError(message, { code: 'RESOURCE_ERROR' });
   }
 
   respond(value: Out): never {

@@ -25,11 +25,11 @@ export class LazyAppLoadError extends PublicMcpError {
     });
   }
 
+  override publicData(): { app: string; retryable: boolean } {
+    return { app: this.appName, retryable: this.retryable };
+  }
+
   toJsonRpcError() {
-    return {
-      code: this.mcpErrorCode,
-      message: this.getPublicMessage(),
-      data: { code: this.code, status: this.statusCode, app: this.appName, retryable: this.retryable },
-    };
+    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
   }
 }

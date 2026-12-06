@@ -1,6 +1,6 @@
 import { EVENTS_ERROR_CODES, EVENTS_SKETCH_ERROR_CODES } from '@frontmcp/protocol';
 
-import { toSdkMcpError } from '../../transport/mcp-handlers/mcp-error.utils';
+import { protocolErrorOf } from '../../transport/mcp-handlers/mcp-error.utils';
 import {
   EventCallbackEndpointError,
   EventForbiddenError,
@@ -104,7 +104,7 @@ describe('events protocol errors', () => {
   });
 
   it('reach a client with their code and data', () => {
-    const sent = toSdkMcpError(new EventForbiddenError(EVENTS_SKETCH_ERROR_CODES, 'audit.logged', 'policy denied'));
+    const sent = answeredAsJsonRpc(new EventForbiddenError(EVENTS_SKETCH_ERROR_CODES, 'audit.logged', 'policy denied'));
 
     expect(sent.code).toBe(-32012);
     expect(sent.data).toMatchObject({ reason: 'policy denied' });
@@ -126,3 +126,12 @@ describe('events protocol errors', () => {
     expect(error.message).toBe('Event subscription store: the sqlite store cannot be opened: no such directory');
   });
 });
+
+/** The JSON-RPC error a client receives for `error` on a `resources/read`. */
+function answeredAsJsonRpc(error: unknown): { code: number; message: string; data?: unknown } {
+  return protocolErrorOf(error, { method: 'resources/read' }) as unknown as {
+    code: number;
+    message: string;
+    data?: unknown;
+  };
+}

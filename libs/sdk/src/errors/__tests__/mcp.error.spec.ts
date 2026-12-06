@@ -327,9 +327,14 @@ describe('toMcpError with an authorities refusal', () => {
       expect(isClientFacingError(denied)).toBe(true);
     });
 
-    it('is false for an internal or plain error', () => {
-      expect(isClientFacingError(new ToolExecutionError('my_tool'))).toBe(false);
+    it('is true for every FrontMCP error, internal ones and guard errors included, so each keeps its code', () => {
+      expect(isClientFacingError(new ToolExecutionError('my_tool'))).toBe(true);
+      expect(isClientFacingError(new ConcurrencyLimitError('deploy', 1))).toBe(true);
+    });
+
+    it('is false for an error that is not a FrontMCP error', () => {
       expect(isClientFacingError(new Error('boom'))).toBe(false);
+      expect(isClientFacingError(Object.assign(new Error('look-alike'), { code: 'TOOL_NOT_FOUND' }))).toBe(false);
     });
   });
 

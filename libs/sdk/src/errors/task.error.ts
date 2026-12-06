@@ -45,6 +45,7 @@ export class TaskAlreadyTerminalError extends PublicMcpError {
 
 export class TaskAugmentationNotSupportedError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.METHOD_NOT_FOUND;
+  override readonly outcome = 'protocol';
   constructor(toolName: string) {
     super(`Tool "${toolName}" does not support task-augmented invocation`, 'TASK_AUGMENTATION_NOT_SUPPORTED', 404);
   }
@@ -57,6 +58,7 @@ export class TaskAugmentationRequiredError extends PublicMcpError {
   // Per MCP 2025-11-25 §Tool-Level Negotiation: tool-level `taskSupport: "required"`
   // without task augmentation MUST return -32601 (Method not found).
   readonly mcpErrorCode = MCP_ERROR_CODES.METHOD_NOT_FOUND;
+  override readonly outcome = 'protocol';
   constructor(toolName: string) {
     super(`Tool "${toolName}" requires task-augmented invocation`, 'TASK_AUGMENTATION_REQUIRED', 404);
   }
@@ -65,7 +67,7 @@ export class TaskAugmentationRequiredError extends PublicMcpError {
   }
 }
 
-/** The caller is at `tasks.maxConcurrentPerSession`; answered like the guard's `CONCURRENCY_LIMIT`. */
+/** At `tasks.maxConcurrentPerSession`: `CONCURRENCY_LIMIT`, as the guard answers, with `maxConcurrent` in the data. */
 export class TaskConcurrencyLimitError extends PublicMcpError {
   readonly maxConcurrent: number;
   constructor(maxConcurrent: number) {
@@ -75,6 +77,10 @@ export class TaskConcurrencyLimitError extends PublicMcpError {
       429,
     );
     this.maxConcurrent = maxConcurrent;
+  }
+
+  override publicData(): { maxConcurrent: number } {
+    return { maxConcurrent: this.maxConcurrent };
   }
 }
 

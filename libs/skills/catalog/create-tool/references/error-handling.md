@@ -1,6 +1,6 @@
 ---
 name: error-handling
-description: this.fail, MCP error classes, refused() and remedies, error flow — when to throw vs fail.
+description: this.fail('message'), ToolError, MCP error classes, refused() and remedies, the one error contract — when to throw vs fail.
 ---
 
 # Error handling
@@ -26,9 +26,30 @@ async execute(input: Input) {
 }
 ```
 
-## Business-logic errors → `this.fail`
+## Business-logic errors → `this.fail('message')`, `ToolError` or a FrontMCP error class
 
-For errors the user / agent should see (not-found, permission-denied, invalid-input, conflict, etc.), use `this.fail(new SomeMcpError(…))`:
+For a message the model or the user should read, pass it to `this.fail()` as a string, or throw a `ToolError`. Both are
+public: the client reads the message as it is, in production too.
+
+```typescript
+import { ToolError } from '@frontmcp/sdk';
+
+async execute(input: { city: string }) {
+  const city = await this.findCity(input.city);
+  if (!city) this.fail(`City "${input.city}" not found; did you mean ${this.closest(input.city)}?`);
+  if (city.quotaUsed) {
+    throw new ToolError('Quota for this city is used up', { code: 'CITY_QUOTA', data: { city: city.name } });
+  }
+  // …
+}
+```
+
+`this.fail('message')` fails a tool with `_meta.code: 'TOOL_ERROR'` (`RESOURCE_ERROR` in a resource, `PROMPT_ERROR` in
+a prompt). `new ToolError(message, { code, data, remedy })` sets its own code, adds `data` to `_meta` (or JSON-RPC
+`data`) as it is, and a remedy. Put only what the client may read in `data`.
+
+For the cases FrontMCP has a class for (not-found, permission-denied, invalid-input, conflict, etc.), use
+`this.fail(new SomeMcpError(…))`:
 
 ```typescript
 async execute(input: { id: string }) {
@@ -45,31 +66,61 @@ async execute(input: { id: string }) {
 
 ## Infrastructure errors → propagate
 
-For errors the framework should handle uniformly (network failure, DB unavailable, timeout), just let them throw. The framework wraps them in an `InternalMcpError` with the message redacted before reaching the client, and logs it once, with the same `errorId` the client sees. The logged message includes the original error's message and stack in every environment; the wrapper's own stack is logged in development only. A `PublicMcpError` (or subclass) thrown from `execute()` is not wrapped: tools, resources and prompts pass it on with its own message and code. An `@frontmcp/auth` error (`AuthProvidersNotConfiguredError`, `VaultLoadError`, …) isn't wrapped either: it keeps its own code, such as `AUTH_PROVIDERS_NOT_CONFIGURED` or `VAULT_LOAD_ERROR`, and its message is redacted unless the error is public, as `AuthProvidersNotConfiguredError` is.
+For errors the framework should handle uniformly (network failure, DB unavailable, timeout), just let them throw. A
+plain `Error` (any error that is not FrontMCP's) is answered as the entry's execution error, `TOOL_EXECUTION_ERROR`,
+`RESOURCE_READ_ERROR` or `PROMPT_EXECUTION_FAILED`, the same whether it is thrown or passed to `this.fail()`. Its
+message is masked in production, because it can carry a database URL or a secret: the client reads `Internal FrontMCP
+error. Please contact support with error ID: err_…`. In development the client reads the message itself, with a line
+saying production masks it and to use `ToolError` or `this.fail('message')`. The error is logged once, with the same
+`errorId` the client sees. A plain error from a hook or a framework stage is `SERVER_ERROR`.
 
-Code that catches errors around entries, such as a hook, can apply the same rules with two predicates from `@frontmcp/sdk`. `isClientFacingError(error)` is true for a public error, an authorities refusal or an `@frontmcp/auth` error, which pass through unwrapped. `isMrtrSignal(error)` is true for an `InputRequiredSignal` or a `MissingClientCapabilityError`, which the 2026-07-28 dispatcher answers itself, so rethrow them.
+Every FrontMCP error keeps its own code, thrown or passed to `this.fail()`: a `PublicMcpError` (or subclass), an
+`InternalMcpError` subclass (masked), a guard error (`CONCURRENCY_LIMIT`, `EXECUTION_TIMEOUT`, ...), an authorities
+refusal and an `@frontmcp/auth` error (`AUTH_PROVIDERS_NOT_CONFIGURED`, `VAULT_LOAD_ERROR`, ...; its message is masked
+unless the error is public).
+
+A FrontMCP error is recognised by its brand, `Symbol.for('frontmcp.error')` with a string `code`, not by
+`instanceof`: an error made by another copy of the SDK (its ESM and CommonJS builds loaded together, or two installed
+versions) answers the same. Code that catches errors around entries, such as a hook, can apply the same rules with
+predicates from `@frontmcp/sdk`. `isClientFacingError(error)` is true for every FrontMCP error, which passes through
+unwrapped. `isMrtrSignal(error)` is true for an `InputRequiredSignal` or a `MissingClientCapabilityError`, so rethrow
+them. `toMcpAnswer(error, { method, protocolVersion, stage })` returns the answer a client receives for an error.
+A test or a custom transport can read it without a server:
+
+```typescript
+import { toMcpAnswer, ToolError } from '@frontmcp/sdk';
+
+const answer = toMcpAnswer(new ToolError('Quota for this city is used up', { code: 'CITY_QUOTA' }), {
+  method: 'tools/call',
+});
+// answer.outcome === 'result'
+// answer.result: { isError: true, content: [{ type: 'text', text: 'Quota for this city is used up' }],
+//                  _meta: { code: 'CITY_QUOTA', errorId: 'err_…', timestamp: '…' } }
+// outside tools/call: { outcome: 'protocol', jsonRpc: { code, message, data }, httpStatus }
+```
 
 ## MCP error classes
 
-All from `@frontmcp/sdk`. The two roots: `PublicMcpError` (message reaches the client verbatim) and `InternalMcpError` (message is redacted; full details go to logs).
+All from `@frontmcp/sdk`. The two roots: `PublicMcpError` (message reaches the client verbatim) and `InternalMcpError` (message is redacted; full details go to logs). `ToolError` is the public error for a message the model should read.
 
-| Class                   | Error code                               | HTTP | When                                                              |
-| ----------------------- | ---------------------------------------- | ---- | ----------------------------------------------------------------- |
-| `PublicMcpError`        | —                                        | —    | Base for public errors. Subclass for domain-specific cases.       |
-| `InternalMcpError`      | —                                        | —    | Base for redacted infra errors                                    |
-| `ResourceNotFoundError` | `'RESOURCE_NOT_FOUND'` (-32002 JSON-RPC) | 404  | A specific resource doesn't exist                                 |
-| `ToolNotFoundError`     | `'TOOL_NOT_FOUND'`                       | 404  | Tool name not registered                                          |
-| `InvalidInputError`     | `'INVALID_INPUT'`                        | 400  | Cross-field / business-rule input invalid (Zod handles per-field) |
-| `InvalidMethodError`    | `'INVALID_METHOD'`                       | 400  | Wrong protocol method called                                      |
-| `UnauthorizedError`     | `'UNAUTHORIZED'` (-32001 JSON-RPC)       | 401  | Missing credentials                                               |
-| `EntryUnavailableError` | `'ENTRY_UNAVAILABLE'` (-32003 JSON-RPC)  | 403  | `availableWhen` mismatch at call time                             |
-| `FeatureOffError`       | `'FEATURE_OFF'` (-32003 JSON-RPC)        | 403  | The tool, resource or prompt's `enabled` is off                   |
-| `StaleToolListError`    | `'STALE_TOOL_LIST'`                      | 409  | A call to a tool not in the current list, made from an older list |
-| `RateLimitError`        | `'RATE_LIMIT_EXCEEDED'`                  | 429  | Rate-limit fired                                                  |
-| `QuotaExceededError`    | `'QUOTA_EXCEEDED'`                       | 429  | Quota-style limit fired                                           |
-| `PayloadTooLargeError`  | `'PAYLOAD_TOO_LARGE'`                    | 413  | Body limit exceeded                                               |
+| Class                   | Error code                                       | HTTP | When                                                              |
+| ----------------------- | ------------------------------------------------ | ---- | ----------------------------------------------------------------- |
+| `PublicMcpError`        | —                                                | —    | Base for public errors. Subclass for domain-specific cases.       |
+| `ToolError`             | `'TOOL_ERROR'` or its own (-32603)               | 400  | A message for the model; `this.fail('message')` makes one         |
+| `InternalMcpError`      | —                                                | —    | Base for redacted infra errors                                    |
+| `ResourceNotFoundError` | `'RESOURCE_NOT_FOUND'` (-32002 JSON-RPC)         | 404  | A specific resource doesn't exist                                 |
+| `ToolNotFoundError`     | `'TOOL_NOT_FOUND'`                               | 404  | Tool name not registered                                          |
+| `InvalidInputError`     | `'INVALID_INPUT'`                                | 400  | Cross-field / business-rule input invalid (Zod handles per-field) |
+| `InvalidMethodError`    | `'INVALID_METHOD'`                               | 400  | Wrong protocol method called                                      |
+| `UnauthorizedError`     | `'UNAUTHORIZED'` (-32001 JSON-RPC)               | 401  | Missing credentials                                               |
+| `EntryUnavailableError` | `'ENTRY_UNAVAILABLE'` (-32003 JSON-RPC)          | 403  | `availableWhen` mismatch at call time                             |
+| `FeatureOffError`       | `'FEATURE_OFF'` (-32003 JSON-RPC)                | 403  | The tool, resource or prompt's `enabled` is off                   |
+| `StaleToolListError`    | `'STALE_TOOL_LIST'`                              | 409  | A call to a tool not in the current list, made from an older list |
+| `RateLimitError`        | `'RATE_LIMIT_EXCEEDED'` (-32603), `retryAfterMs` | 429  | Rate-limit fired                                                  |
+| `QuotaExceededError`    | `'QUOTA_EXCEEDED'`                               | 429  | Quota-style limit fired                                           |
+| `PayloadTooLargeError`  | `'PAYLOAD_TOO_LARGE'`                            | 413  | Body limit exceeded                                               |
 
-`MCP_ERROR_CODES` is the JSON-RPC numeric-code constant map (`UNAUTHORIZED: -32001`, `RESOURCE_NOT_FOUND: -32002`, `FORBIDDEN: -32003`, `INVALID_PARAMS: -32602`, `INTERNAL_ERROR: -32603`, etc.). The classes use string error codes; the numeric codes appear on the JSON-RPC wire response of a request such as `resources/read` or `prompts/get`. `tools/call` answers each of these errors with an `isError: true` result instead, its string code in `_meta.code`.
+`MCP_ERROR_CODES` is the JSON-RPC numeric-code constant map (`UNAUTHORIZED: -32001`, `RESOURCE_NOT_FOUND: -32002`, `FORBIDDEN: -32003`, `INVALID_PARAMS: -32602`, `INTERNAL_ERROR: -32603`, `MISSING_REQUIRED_CLIENT_CAPABILITY: -32021`, etc.). The classes use string error codes; the numeric codes appear on the JSON-RPC wire response of a request such as `resources/read` or `prompts/get`. `tools/call` answers each of these errors with an `isError: true` result instead, its string code in `_meta.code`, except a class whose `outcome` is `'protocol'` (a missing client capability, `TaskAugmentation*Error`, `PayloadTooLargeError`): those are JSON-RPC errors in `tools/call` too. On protocol 2026-07-28 a missing resource is `-32602`, not `-32002`.
 
 ```typescript
 import { InvalidInputError, MCP_ERROR_CODES, PublicMcpError, ResourceNotFoundError } from '@frontmcp/sdk';
@@ -80,22 +131,21 @@ this.fail(new InvalidInputError('start must be before end'));
 
 ## Custom error classes
 
-Subclass `PublicMcpError` for domain-specific errors:
+Subclass `PublicMcpError` for domain-specific errors. The class decides its answer: `code` (`_meta.code` /
+`data.code`), `mcpErrorCode` (the JSON-RPC code; without one it comes from the status: 401 `-32001`, 403 `-32003`,
+400/404/422 `-32602`, 413 `-32600`, anything else `-32603`), `outcome` (`'result'`, the default, is an `isError`
+result in `tools/call`; `'protocol'` a JSON-RPC error) and `publicData()`, the fields the client may read:
 
 ```typescript
 class QuotaExceededError extends PublicMcpError {
-  readonly mcpErrorCode = -32100; // any custom code outside the reserved JSON-RPC ranges
+  readonly mcpErrorCode = MCP_ERROR_CODES.INTERNAL_ERROR;
 
   constructor(public readonly remaining: number) {
-    super(`Quota exceeded — ${remaining} requests left in window`);
+    super(`Quota exceeded — ${remaining} requests left in window`, 'QUOTA_EXCEEDED', 429);
   }
 
-  toJsonRpcError() {
-    return {
-      code: this.mcpErrorCode,
-      message: this.getPublicMessage(),
-      data: { remaining: this.remaining },
-    };
+  override publicData() {
+    return { remaining: this.remaining };
   }
 }
 
@@ -103,7 +153,9 @@ class QuotaExceededError extends PublicMcpError {
 this.fail(new QuotaExceededError(0));
 ```
 
-The `data` payload lets you surface structured info to the client (rate-limit remaining, validation field errors, etc.) without leaking internals.
+`publicData()` is an explicit allow-list: an `isError` result's `_meta` and a JSON-RPC error's `data` carry the same
+fields, `code`, `errorId`, `timestamp`, `remedy` when set, plus `publicData()`, and `stack` in development only.
+Don't emit a code in `-32020..-32099`: protocol 2026-07-28 reserves it for the MCP specification.
 
 ## Refusals that carry a remedy
 
@@ -131,16 +183,28 @@ A subclass passes its remedy as the fifth argument of `PublicMcpError`: `super(m
 
 ## `PublicMcpError` vs raw `Error`
 
-| Throw                                  | `resources/read` / `prompts/get` error                                    |
-| -------------------------------------- | ------------------------------------------------------------------------- |
-| `new PublicMcpError('Quota exceeded')` | `{ code: -32602, message: 'Quota exceeded' }`                             |
-| `new Error('Quota exceeded')`          | `{ code: -32603, message: 'Internal FrontMCP error. … error ID: err_…' }` |
+Outside `tools/call`, each is a JSON-RPC error. Its code in `data.code` depends on the method:
 
-`tools/call` answers with an `isError: true` result instead, carrying the same message plus `_meta.code` and `_meta.errorId`. The error's `data` always carries the `errorId`. A public error's JSON-RPC code comes from its `toJsonRpcError()`, else its `statusCode`: 401 → -32001, 403 → -32003, other 4xx → -32602.
+| Throw or `this.fail()`                 | Method           | JSON-RPC error (production)                                                                                             |
+| -------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `'Report is archived'` (to `fail`)     | `resources/read` | `{ code: -32603, message: 'Report is archived', data: { code: 'RESOURCE_ERROR', … } }`                                  |
+| `'Report is archived'` (to `fail`)     | `prompts/get`    | `{ code: -32603, message: 'Report is archived', data: { code: 'PROMPT_ERROR', … } }`                                    |
+| `new PublicMcpError('Quota exceeded')` | either           | `{ code: -32602, message: 'Quota exceeded', data: { code: 'PUBLIC_ERROR', … } }`                                        |
+| `new Error('Quota exceeded')`          | `resources/read` | `{ code: -32603, message: 'Internal FrontMCP error. … error ID: err_…', data: { code: 'RESOURCE_READ_ERROR', … } }`     |
+| `new Error('Quota exceeded')`          | `prompts/get`    | `{ code: -32603, message: 'Internal FrontMCP error. … error ID: err_…', data: { code: 'PROMPT_EXECUTION_FAILED', … } }` |
 
-In production, raw `Error`s have their messages **redacted** before reaching the client — the framework treats them as potentially-sensitive infrastructure errors. For anything the client should read, use `PublicMcpError` or a subclass.
+`tools/call` answers with an `isError: true` result instead, carrying the same message plus `_meta.code` (`TOOL_ERROR`, `PUBLIC_ERROR`, `TOOL_EXECUTION_ERROR`) and `_meta.errorId`. The error's `data` always carries `code`, `errorId` and `timestamp`. The JSON-RPC code comes from the class's `toJsonRpcError()`, else its `mcpErrorCode`, else its `statusCode`.
 
-The same holds for a tool that runs as a task (`execution.taskSupport`): `tasks/get` / `tasks/result` carry exactly the result an inline call returns, so `this.fail()` and a thrown `PublicMcpError` keep their message and code, and a raw `Error` is redacted in the task too.
+`tools/call`, `resources/read`, `prompts/get`, a task's stored outcome and the 2026-07-28 dispatcher answer the same way. In production a plain `Error`'s message is **masked** on each. For anything the client should read, use `this.fail('message')`, `ToolError`, `PublicMcpError` or a subclass.
+
+### A tool that runs as a task
+
+A tool that runs as a task (`execution.taskSupport`) stores exactly the answer an inline call gets, so `this.fail()` and a thrown `PublicMcpError` keep their message and code, a raw `Error` is masked in the task too, and a missing client capability is stored as `-32021`. Where a client reads that answer depends on the protocol:
+
+| Protocol     | The task's status                                                               | The answer                                                                                                |
+| ------------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `2025-11-25` | `tasks/get`: `failed` for an `isError` result or a JSON-RPC error               | `tasks/result`: the `isError` result, or the JSON-RPC error                                               |
+| `2026-07-28` | `tasks/get`: `completed` for an `isError` result, `failed` for a JSON-RPC error | `tasks/get` too: `result` holds the `isError` result, `error` the JSON-RPC error (`tasks/result` is gone) |
 
 ## A failure the caller reads as structured content
 

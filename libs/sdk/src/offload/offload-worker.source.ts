@@ -16,6 +16,9 @@ function registerTsx() {
 const loaderReady = workerData.tsxApi ? registerTsx() : Promise.resolve();
 
 function isFrontMcpError(error) {
+  if (error[Symbol.for('frontmcp.error')] === true && typeof error.code === 'string' && typeof error.publicData === 'function') {
+    return true;
+  }
   const brand = Symbol.for('@frontmcp/class-brand');
   for (let proto = Object.getPrototypeOf(error); proto !== null; proto = Object.getPrototypeOf(proto)) {
     const owner = Object.getOwnPropertyDescriptor(proto, 'constructor');
@@ -47,6 +50,9 @@ function describeError(error) {
     statusCode: typeof error.statusCode === 'number' ? error.statusCode : undefined,
     remedy: isPublic ? plainData(() => error.remedy) : undefined,
     jsonRpc: isPublic && typeof error.toJsonRpcError === 'function' ? plainData(() => error.toJsonRpcError()) : undefined,
+    publicData: isPublic && typeof error.publicData === 'function' ? plainData(() => error.publicData()) : undefined,
+    mcpErrorCode: isPublic && Number.isSafeInteger(error.mcpErrorCode) ? error.mcpErrorCode : undefined,
+    outcome: isPublic && (error.outcome === 'protocol' || error.outcome === 'result') ? error.outcome : undefined,
   };
 }
 

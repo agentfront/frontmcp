@@ -128,21 +128,21 @@ export class SkillValidationError extends PublicMcpError {
     return this.message;
   }
 
-  toJsonRpcError() {
+  override publicData(): Record<string, unknown> {
     return {
-      code: this.mcpErrorCode,
-      message: this.getPublicMessage(),
-      data: {
-        failedSkills: this.failedSkills.map((s) => ({
-          skillId: s.skillId,
-          skillName: s.skillName,
-          missingTools: s.missingTools,
-          hiddenTools: s.hiddenTools,
-        })),
-        totalSkills: this.report.totalSkills,
-        failedCount: this.report.failedCount,
-        warningCount: this.report.warningCount,
-      },
+      failedSkills: this.failedSkills.map((s) => ({
+        skillId: s.skillId,
+        skillName: s.skillName,
+        missingTools: s.missingTools,
+        hiddenTools: s.hiddenTools,
+      })),
+      totalSkills: this.report.totalSkills,
+      failedCount: this.report.failedCount,
+      warningCount: this.report.warningCount,
     };
+  }
+
+  toJsonRpcError() {
+    return { code: this.mcpErrorCode, message: this.getPublicMessage(), data: this.publicData() };
   }
 }

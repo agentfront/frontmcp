@@ -83,4 +83,22 @@ test.describe('worker offload', () => {
       data: { uri: 'report://missing/7' },
     });
   });
+
+  test('answers a protocol error thrown in the worker as a JSON-RPC error in tools/call, as on the main thread', async ({
+    mcp,
+  }) => {
+    const refused = await mcp.raw.request({
+      jsonrpc: '2.0',
+      id: 'need-sampling',
+      method: 'tools/call',
+      params: { name: 'crunch', arguments: { ms: 1, needSampling: true } },
+    });
+
+    expect(refused.result).toBeUndefined();
+    expect(refused.error).toMatchObject({
+      code: -32021,
+      message: expect.stringContaining('Crunching asks the client to sample'),
+      data: { code: 'MISSING_REQUIRED_CLIENT_CAPABILITY', requiredCapabilities: { sampling: {} } },
+    });
+  });
 });

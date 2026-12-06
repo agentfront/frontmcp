@@ -143,4 +143,28 @@ describe('get_workflow_status step results', () => {
       expect(step.completedAt).toBeGreaterThanOrEqual(step.startedAt);
     }
   });
+
+  it('answers an unknown run with a public message, the same in production, so no error id tells runs apart', async () => {
+    const originalNodeEnv = process.env['NODE_ENV'];
+    process.env['NODE_ENV'] = 'production';
+    try {
+      const failure = (await server
+        .callTool('get_workflow_status', { runId: 'no-such-run' })
+        .catch((e: unknown) => e)) as {
+        message?: string;
+        getPublicMessage?: () => string;
+      };
+      const second = (await server
+        .callTool('get_workflow_status', { runId: 'no-such-run' })
+        .catch((e: unknown) => e)) as {
+        getPublicMessage?: () => string;
+      };
+
+      expect(failure.getPublicMessage?.()).toBe('Run "no-such-run" not found');
+      expect(second.getPublicMessage?.()).toBe(failure.getPublicMessage?.());
+    } finally {
+      if (originalNodeEnv === undefined) delete process.env['NODE_ENV'];
+      else process.env['NODE_ENV'] = originalNodeEnv;
+    }
+  });
 });
