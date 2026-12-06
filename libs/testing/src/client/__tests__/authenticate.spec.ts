@@ -96,6 +96,16 @@ describe('McpTestClient.authenticate', () => {
     expect(seen.filter((s) => s.method === 'initialize')).toHaveLength(1);
   });
 
+  it("names a structured refusal's data.code and errorId in the error connect() throws", async () => {
+    const refusal = { code: -32001, message: 'Unauthorized', data: { code: 'UNAUTHORIZED', errorId: 'err_7f' } };
+    stubServer(() => JSON.stringify({ jsonrpc: '2.0', id: 0, error: refusal }));
+    const client = McpTestClient.create({ baseUrl: BASE_URL, publicMode: true }).build();
+
+    await expect(client.connect()).rejects.toThrow(
+      /HTTP 401: Unauthorized - .*"code":"UNAUTHORIZED".*"errorId":"err_7f"/,
+    );
+  });
+
   it('rejects an empty token', async () => {
     stubServer(() => undefined);
     const client = McpTestClient.create({ baseUrl: BASE_URL, publicMode: true }).build();

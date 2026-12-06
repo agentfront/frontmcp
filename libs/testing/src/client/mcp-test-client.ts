@@ -108,12 +108,18 @@ function isAuthFailure(error: McpErrorInfo | undefined): boolean {
   return typeof error?.message === 'string' && /^HTTP (401|403)\b/.test(error.message);
 }
 
-/** Message plus the server's response text, so `toThrow('expired')` can match the reason. */
+/** Message plus the server's response text or structured data, so `toThrow('expired')` can match the reason. */
 function describeInitializeError(error: McpErrorInfo | undefined): string {
   const message = error?.message ?? 'Unknown error';
-  const data = error?.data;
-  const detail = typeof data === 'string' ? data.trim() : '';
+  const detail = refusalDetailOf(error?.data);
   return detail ? `${message} - ${detail.slice(0, 500)}` : message;
+}
+
+/** What a refusal's `data` adds to its message: a response body as text, or structured data (`code`, `errorId`) as JSON. */
+function refusalDetailOf(data: unknown): string {
+  if (typeof data === 'string') return data.trim();
+  if (typeof data === 'object' && data !== null) return JSON.stringify(data);
+  return '';
 }
 
 /** What `initialize` would have told a 2025 client, from a 2026-07-28 `server/discover` result. */
