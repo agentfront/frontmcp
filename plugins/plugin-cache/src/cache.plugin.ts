@@ -270,8 +270,14 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       options.type === 'redis' ||
       options.type === 'redis-client' ||
       (options.type === 'global-store' && server.redis !== undefined && !isVercelKvProvider(server.redis));
+    const inMemory = (options.type ?? 'memory') === 'memory';
     return [
-      { plugin: 'CachePlugin', option: onRedis ? `type: '${options.type}'` : undefined, memory: "type: 'memory'" },
+      {
+        plugin: 'CachePlugin',
+        option: onRedis ? `type: '${options.type}'` : undefined,
+        memory: "type: 'memory'",
+        ...(inMemory && { inMemory: { store: 'CachePlugin entries', option: "CachePlugin type: 'redis'" } }),
+      },
     ];
   };
 

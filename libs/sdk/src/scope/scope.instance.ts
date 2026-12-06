@@ -18,8 +18,10 @@ import { normalizeChannel } from '../channel/channel.utils';
 import { type ChannelEventBus } from '../channel/sources/app-event.source';
 import {
   EventPublisher,
+  expandProtocolConfig,
   FrontMcpLogger,
   FrontMcpServer,
+  isOrchestratedMode,
   ProviderScope,
   ScopeEntry,
   type AppJobEntries,
@@ -108,10 +110,16 @@ import type { SessionRelayHandle } from '../transport/relay/relay-scope.helper';
 import { warnIfSessionModeIgnored } from '../transport/session-mode.check';
 import type { TransportService } from '../transport/transport.registry';
 import type WorkflowRegistry from '../workflow/workflow.registry';
-import { guardStorageInBrowser, refuseServerStoresInBrowser, refuseStoresInBrowser } from './browser-stores';
+import {
+  guardStorageInBrowser,
+  pluginStoresInMemory,
+  refuseServerStoresInBrowser,
+  refuseStoresInBrowser,
+} from './browser-stores';
 import { devEventsObservabilityConfig, listsObservabilityPlugin } from './dev-events-observability';
 import { eventPublisherProviders } from './event-publisher.providers';
 import { warnIfUnknownFutureFlags } from './future-flags.check';
+import { type InMemoryStore } from './memory-state';
 import { registerServerEntries } from './server-entries.helper';
 import { reportStartup } from './startup-report.helper';
 
@@ -253,6 +261,8 @@ export class Scope extends ScopeEntry {
 
   /** EventStore for SSE resumability support (optional) */
   private _eventStore?: EventStore;
+  private eventStoreInMemory = false;
+  private jobsInMemory = false;
 
   /** Job/workflow registries and execution (optional) */
   private _scopeJobs?: JobRegistry;
@@ -478,6 +488,7 @@ export class Scope extends ScopeEntry {
       const { createEventStore } = await import('../transport/event-stores/index.js');
       const { eventStore } = createEventStore(effectiveEventStoreConfig, this.logger);
       this._eventStore = eventStore;
+      this.eventStoreInMemory = (effectiveEventStoreConfig.provider ?? 'memory') === 'memory';
       this.logger.info('EventStore initialized for SSE resumability', {
         provider: effectiveEventStoreConfig.provider ?? 'memory',
         autoEnabled: !transportConfig?.eventStore && isDistributed,
@@ -1712,7 +1723,9 @@ export class Scope extends ScopeEntry {
     };
 
     const { registerJobCapabilities, resolveJobsStore, jobsServerStore } = await import('../job/job-scope.helper.js');
-    refuseServerStoresInBrowser({ jobs: jobsServerStore(jobsConfig?.store, this.metadata) });
+    const jobsServer = jobsServerStore(jobsConfig?.store, this.metadata);
+    refuseServerStoresInBrowser({ jobs: jobsServer });
+    this.jobsInMemory = jobsServer === undefined;
     const jobsStore = resolveJobsStore(jobsConfig?.store, {
       redis: this.metadata.redis,
       sqlite: topLevelSqlite,
@@ -1974,6 +1987,34 @@ export class Scope extends ScopeEntry {
 
   get publicAccessGuard(): GuardManager | undefined {
     return this._rateLimitManager ?? this._publicAccessGuard;
+  }
+
+  /** The state this scope keeps in memory, lost on restart and not shared between instances. */
+  async inMemoryState(): Promise<InMemoryStore[]> {
+    const guardStorage = this.publicAccessGuard?.config.storage;
+    const tokenStorage = this.auth.tokenStorageAdapter;
+    const vault = this.metadata.authProvidersVault;
+    const vaultEnabled = vault?.enabled ?? (vault?.providers?.length ?? 0) > 0;
+    const vaultStorage = vault?.storage as { type?: string } | 'memory' | undefined;
+    const { inMemoryStoresOf, servesSessions } = await import('./memory-state.js');
+    return inMemoryStoresOf({
+      sessions:
+        this.transportService !== undefined &&
+        this.transportService.getBackendKind() === undefined &&
+        servesSessions(expandProtocolConfig(this.metadata.transport?.protocol)),
+      signIns: isOrchestratedMode(this.auth.options) && tokenStorage === undefined,
+      rateLimits: this.publicAccessGuard !== undefined && (!guardStorage || guardStorage.type === 'memory'),
+      tasks: this._taskStore !== undefined && this.taskBackendType === 'memory',
+      elicitation: this._elicitationStore !== undefined && this.elicitationBackendType === 'memory' && !this.cliMode,
+      eventStore: this._eventStore !== undefined && this.eventStoreInMemory,
+      jobs: this._jobStateStore !== undefined && this.jobsInMemory,
+      credentials:
+        vaultEnabled &&
+        (vaultStorage === 'memory' ||
+          (typeof vaultStorage === 'object' && vaultStorage.type === 'memory') ||
+          (vaultStorage === undefined && (tokenStorage === undefined || vault?.useSharedStorage === false))),
+      plugins: pluginStoresInMemory(this.metadata),
+    });
   }
 
   /** The HTTP routes this scope registered (`http.routes`, channel webhooks), guards included. */

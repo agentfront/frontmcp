@@ -165,3 +165,18 @@ describe('RememberPlugin on Node', () => {
     expect(redisClient).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('RememberPlugin in the production memory list (#1624)', () => {
+  const server = { redis: undefined };
+
+  it('names memories kept in memory', () => {
+    expect(RememberPlugin.browserStores({ type: 'memory' }, server)[0].inMemory).toEqual({
+      store: 'RememberPlugin memories',
+      option: "RememberPlugin type: 'redis'",
+    });
+  });
+
+  it('leaves out memories on redis', () => {
+    expect(RememberPlugin.browserStores({ type: 'redis', config: redis }, server)[0].inMemory).toBeUndefined();
+  });
+});

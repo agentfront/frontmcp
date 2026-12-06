@@ -124,8 +124,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,011 and +1,023: the Standard Schema entries on the dotted names of #1706, measured together
   // Then +800 and +800: a production server that serves HTTP sets auth explicitly (#1633)
   // Then +350 and +349: a production server gets a server-wide rate and concurrency limit per caller (#1633)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_401_531 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_408_720 },
+  // Then +2,437 and +2,437: a production server lists the state it keeps in memory at startup (#1624)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_403_968 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_411_157 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -179,7 +180,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +416: the Standard Schema entries on the dotted names of #1706, measured together
 // Then +889: a production server that serves HTTP sets auth explicitly (#1633)
 // Then +136: a production server gets a server-wide rate and concurrency limit per caller (#1633)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 811_527;
+// Then +288: a production server lists the state it keeps in memory at startup (#1624)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 811_815;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

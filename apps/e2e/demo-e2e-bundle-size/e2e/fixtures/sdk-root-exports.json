@@ -23,6 +23,7 @@
   "AgentVisibilityError": "class",
   "EntrySchemaError": "class",
   "AuthModeRequiredError": "class",
+  "InMemoryStateError": "class",
   "PRODUCTION_THROTTLE_DEFAULTS": "object",
   "answerDataOf": "function",
   "AnthropicAdapter": "class",

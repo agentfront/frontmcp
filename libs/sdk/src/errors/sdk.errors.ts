@@ -77,6 +77,15 @@ export class AuthModeRequiredError extends InternalMcpError {
 }
 
 /**
+ * Thrown at startup by a production server with `storage: { memory: 'error' }` that keeps state in memory.
+ */
+export class InMemoryStateError extends InternalMcpError {
+  constructor(description: string) {
+    super(description, 'IN_MEMORY_STATE');
+  }
+}
+
+/**
  * Thrown when HA (High Availability) configuration is invalid or missing.
  */
 export class HaConfigurationError extends InternalMcpError {
