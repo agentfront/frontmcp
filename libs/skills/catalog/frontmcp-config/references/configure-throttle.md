@@ -29,6 +29,17 @@ Protect your FrontMCP server with rate limiting, concurrency control, execution 
 
 > **Decision:** Use this skill when your server needs protection against abuse, rate limiting, concurrency control, IP filtering, or execution timeouts at either the server or per-tool level.
 
+## Production Default (since 2.0)
+
+A production server (`NODE_ENV=production`) that serves HTTP gets a server-wide limit per caller unless `throttle` sets one: `PRODUCTION_THROTTLE_DEFAULTS` from `@frontmcp/sdk`.
+
+| Limit               | Default                                                           |
+| ------------------- | ----------------------------------------------------------------- |
+| `global`            | `{ maxRequests: 600, windowMs: 60_000, partitionBy: 'caller' }`   |
+| `globalConcurrency` | `{ maxConcurrent: 20, queueTimeoutMs: 0, partitionBy: 'caller' }` |
+
+A `throttle` with `enabled: true` keeps its own limits and gets the default `global` and `globalConcurrency` it leaves out. `throttle: { enabled: false }` turns every limit off. Development, tests, stdio, `createDirect()` and the CLI get no default. Counts live in memory unless `throttle.storage` (or `REDIS_URL`) names a shared store, so each instance counts on its own. Behind a load balancer, set `FRONTMCP_TRUST_PROXY=1`, or every anonymous caller shares the proxy's budget.
+
 ## Server-Level Throttle (GuardConfig)
 
 ```typescript
@@ -196,19 +207,19 @@ is what takes callers out of it.
 
 ### RateLimitConfig
 
-| Field         | Type                            | Default    | Description               |
-| ------------- | ------------------------------- | ---------- | ------------------------- |
-| `maxRequests` | `number`                        | —          | Max requests per window   |
-| `windowMs`    | `number`                        | `60000`    | Window duration in ms     |
-| `partitionBy` | `'global' \| 'ip' \| 'session'` | `'global'` | How to partition counters |
+| Field         | Type                                                                | Default    | Description               |
+| ------------- | ------------------------------------------------------------------- | ---------- | ------------------------- |
+| `maxRequests` | `number`                                                            | —          | Max requests per window   |
+| `windowMs`    | `number`                                                            | `60000`    | Window duration in ms     |
+| `partitionBy` | `'global' \| 'ip' \| 'session' \| 'userId' \| 'tenant' \| 'caller'` | `'global'` | How to partition counters |
 
 ### ConcurrencyConfig
 
-| Field            | Type                            | Default    | Description                                        |
-| ---------------- | ------------------------------- | ---------- | -------------------------------------------------- |
-| `maxConcurrent`  | `number`                        | —          | Max simultaneous executions                        |
-| `queueTimeoutMs` | `number`                        | `0`        | How long to wait for a slot (0 = fail immediately) |
-| `partitionBy`    | `'global' \| 'ip' \| 'session'` | `'global'` | How to partition counters                          |
+| Field            | Type                                                                | Default    | Description                                        |
+| ---------------- | ------------------------------------------------------------------- | ---------- | -------------------------------------------------- |
+| `maxConcurrent`  | `number`                                                            | —          | Max simultaneous executions                        |
+| `queueTimeoutMs` | `number`                                                            | `0`        | How long to wait for a slot (0 = fail immediately) |
+| `partitionBy`    | `'global' \| 'ip' \| 'session' \| 'userId' \| 'tenant' \| 'caller'` | `'global'` | How to partition counters                          |
 
 ### TimeoutConfig
 
@@ -232,6 +243,7 @@ is what takes callers out of it.
 - **`'ip'`** — Separate counter per client IP. Use for per-client rate limiting.
 - **`'session'`** — Separate counter per MCP session the server verified; a `mcp-session-id` it does not accept is ignored. Use for per-session fairness. A request without a verified session (every MCP 2026-07-28 request, stateless HTTP, or a rejected session id) falls back to the signed-in user; anonymous callers share one `anonymous` counter. A `throttle.global` partitioned by session, user or a function is checked right after authentication; one partitioned by `'ip'` or `'global'` is checked before it.
 - **`'userId'`** — Separate counter per signed-in user. Anonymous callers fall back to the session, as above.
+- **`'caller'`** — Separate counter per signed-in user (with the tenant), else per client IP: a user keeps one budget from any address, and anonymous callers are told apart by address, never by a session id they chose. Checked right after authentication, like `'userId'`; the OAuth and discovery routes count it by IP.
 
 ## Distributed Rate Limiting
 

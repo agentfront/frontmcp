@@ -65,7 +65,7 @@ These checks apply to ALL deployment targets. Run them first, then proceed to yo
 
 - [ ] Rate limiting is configured for public-facing endpoints
 - [ ] Per-client/per-IP limits are set
-- [ ] Throttle configuration uses `@FrontMcp({ throttle: {...} })`
+- [ ] The default server-wide limit (since 2.0: 600 requests a minute and 20 calls at once per caller) fits your callers; set `throttle.global` / `throttle.globalConcurrency`, or `throttle: { enabled: false }`, if not, and `FRONTMCP_TRUST_PROXY=1` behind a load balancer
 - [ ] Multi-instance: `throttle.storage` uses the storage shape `{ type: 'redis', redis: { config: { host, port } } }` (not the top-level `redis` shape, which silently falls back to auto-detection)
 - [ ] Decided what happens when the throttle Redis is down, at startup or mid-run: the default fails closed (`GuardStorageUnavailableError`); `throttle.storage.fallback: 'memory'` uses per-instance counters instead
 - [ ] Large payload limits are set to prevent memory exhaustion

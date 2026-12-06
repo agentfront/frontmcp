@@ -624,9 +624,35 @@ In 1.x a server with no `auth` serves in public mode: anyone who reaches it can 
 
 ## BC2-027: A production server has a server-wide rate limit by default
 
-**Package:** `@frontmcp/guard` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-Production servers get a default server-wide `throttle` (rate and concurrency per caller); `throttle: { enabled: false }` opts out (#1633).
+In 1.x a server without `throttle` has no server-wide limit: one caller can send any number of requests and run any number of tool calls at once (#1633). In 2.0 a production server (`NODE_ENV=production`) that serves HTTP gets `throttle: { enabled: true }` with two server-wide limits per caller unless it sets them: `global` allows 600 requests a minute and `globalConcurrency` 20 tool and agent calls at once, with no queue (`PRODUCTION_THROTTLE_DEFAULTS`). A request over the rate is answered HTTP 429 with `Retry-After` (`RATE_LIMIT_EXCEEDED`), a call over the concurrency is an `isError` result with `CONCURRENCY_LIMIT`. Both are keyed on the new partition `'caller'`: the signed-in user (with the tenant), else the client IP, so callers behind one proxy share a budget unless `FRONTMCP_TRUST_PROXY` lets the server read their own address. A `throttle` that sets `enabled: true` keeps its limits and gets the default `global` and `globalConcurrency` it leaves out; `throttle: { enabled: false }` turns every limit off, as before. The counts are kept in memory unless `throttle.storage` or `REDIS_URL` names a shared store, so each instance counts on its own. Unchanged: development and tests, the in-process entries (`runStdio()`, `createDirect()`, `connect()`, the CLI, `runUnixSocket()`), per-tool `rateLimit` and `concurrency`, and the 1.x behaviour of an explicit `throttle`. To prepare: if a single caller of yours sends more than 600 requests a minute or 20 calls at once, set `throttle.global` and `throttle.globalConcurrency` to the limits you want, or `throttle: { enabled: false }`; behind a load balancer, set `FRONTMCP_TRUST_PROXY=1` (and `FRONTMCP_TRUSTED_PROXY_DEPTH`) so anonymous callers are told apart; with more than one instance, give `throttle.storage` a Redis store.
+
+**Before:**
+
+```typescript
+// 1.x: no throttle means no server-wide limit
+@FrontMcp({ info, apps: [CrmApp], auth })
+```
+
+**After:**
+
+```typescript
+// 2.0 in production, unless set: 600 requests a minute and 20 calls at once per caller
+@FrontMcp({ info, apps: [CrmApp], auth })
+// Your own limits, on a store every instance shares
+@FrontMcp({
+  info, apps: [CrmApp], auth,
+  throttle: {
+    enabled: true,
+    storage: { type: 'redis', redis: { config: { host: 'redis', port: 6379 } } },
+    global: { maxRequests: 3_000, windowMs: 60_000, partitionBy: 'caller' },
+    globalConcurrency: { maxConcurrent: 50, partitionBy: 'caller' },
+  },
+})
+// Or no limits, as in 1.x
+@FrontMcp({ info, apps: [CrmApp], auth, throttle: { enabled: false } })
+```
 
 **Automatic fix:** no
 
