@@ -13,6 +13,13 @@ export interface CodeCallPausedAnswer {
   expiresAt: string;
 }
 
+/** The client signal (credentials, client input) that stopped a resumed run, at the call at position `at`. */
+export interface PauseSignal {
+  at: number;
+  /** SHA-256 of the arguments the stopped resume was sent: its retry sends them again, and they correct no call. */
+  resentArgumentsHash?: string;
+}
+
 /** A run record saved `paused`, and how long it is kept. */
 export interface PausedRun {
   run: CodeCallRunInput;
@@ -174,8 +181,8 @@ export function retrySourceOf(
 /**
  * The record of a run that stopped before a call that did not run, saved `paused` so `codecall:resume` can run it
  * again from its journal: undefined when it cannot pause, or its lifetime is over. It keeps the results and reads of
- * the calls before the paused one, which no other record keeps. With `signalAt`, it pauses at the call at that position
- * a client signal stopped the run at (see `signalCallOf`).
+ * the calls before the paused one, which no other record keeps. With `signal`, it pauses at the call a client signal
+ * stopped the run at (see `signalCallOf`).
  */
 export function pausedRunOf(
   run: CodeCallRunInput,
@@ -184,10 +191,10 @@ export function pausedRunOf(
   script: { script: string; allowedTools?: string[] },
   limits: CodeCallRunsOptions['pause'],
   previous?: RunReplaySource,
-  signalAt?: number,
+  signal?: PauseSignal,
   now = Date.now(),
 ): PausedRun | undefined {
-  const pending = signalAt === undefined ? pendingCallOf(answer, journal) : signalCallOf(journal, signalAt);
+  const pending = signal === undefined ? pendingCallOf(answer, journal) : signalCallOf(journal, signal.at);
   if (!pending) return undefined;
   const expiresAt = Math.min(
     now + limits.waitSeconds * 1000,
@@ -203,6 +210,7 @@ export function pausedRunOf(
     script: script.script,
     ...(script.allowedTools && { allowedTools: script.allowedTools }),
     ...(resumed.arguments && { arguments: resumed.arguments }),
+    ...(signal?.resentArgumentsHash && { resentArgumentsHash: signal.resentArgumentsHash }),
     ...(needsReplayedCalls(journal, pending) && { needsReplayedCalls: true }),
   };
   return {

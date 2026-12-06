@@ -71,22 +71,31 @@ test.describe('CodeCall pause and resume E2E', () => {
     mcp,
   }) => {
     const offboarding = scriptOffboarding(1, 'deploy-e2e').replace('return done.offboarded;', '');
-    const script = `${offboarding}return await callTool('deploys-start', {});`;
+    // The script catches the deploy's failure and logs an activity, which the stop keeps from its tool
+    const script =
+      `${offboarding}let deploy = 'failed';\n` +
+      "try { deploy = await callTool('deploys-start', { env: 'prod' }); } catch {}\n" +
+      "const after = await callTool('activities-log', { userId: 'user-1', type: 'note', description: 'deploy-e2e after' });\n" +
+      'return { deploy, after: after.activity.description };';
     const paused = (await mcp.tools.call('codecall:execute', { script })).json<RunAnswer>();
     expect(paused).toMatchObject({ status: 'needs_approval', paused: { call: { position: 3 } } });
     await mcp.tools.call('approvals-grant', { id: paused.approval?.id });
+    // Each retry is the same request: it sends again the arguments the first resume sent for the offboarding
+    const resume = () => mcp.tools.call('codecall:resume', { runId: paused.runId, arguments: { id: 'user-1' } });
 
-    const stopped = await mcp.tools.call('codecall:resume', { runId: paused.runId });
-
-    expect(stopped).toBeError('TOOL_CREDENTIALS_REQUIRED');
+    expect(await resume()).toBeError('TOOL_CREDENTIALS_REQUIRED');
+    expect(await resume()).toBeError('TOOL_CREDENTIALS_REQUIRED');
     expect((await mcp.tools.call('codecall:status', { runId: paused.runId })).json<RunAnswer>()).toMatchObject({
       status: 'paused',
       paused: { call: { position: 4, tool: 'deploys-start' } },
     });
     await mcp.tools.call('github-connect', {});
-    const resumed = await mcp.tools.call('codecall:resume', { runId: paused.runId });
+    const resumed = await resume();
 
-    expect(resumed.json<RunAnswer>()).toMatchObject({ status: 'ok', result: { deployed: true } });
+    expect(resumed.json<RunAnswer>()).toMatchObject({
+      status: 'ok',
+      result: { deploy: { deployed: 'prod' }, after: 'deploy-e2e after' },
+    });
   });
 
   test('pauses a parallel() at its third call, which needs approval, and resumes it without running the other four again', async ({

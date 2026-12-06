@@ -214,6 +214,19 @@ describe('budget counts', () => {
     expect(call.refusal?.decision).toMatchObject({ decision: 'denied' });
   });
 
+  it('takes a call called off after it was admitted, before its tool started, back off the count', async () => {
+    const store = new CodeCallBudgetStore(storage, [{ ...CALLS_PER_MINUTE, limit: 1 }], clock);
+    const ada = meterFor(store, 'subject:ada');
+    const calledOff = ada.startCall(ARCHIVE);
+    await calledOff.dispatch.beforeExecute();
+
+    await calledOff.cancel();
+    await calledOff.end();
+
+    await expect(useCalls(ada, 0)).resolves.toBeUndefined();
+    expect(await decisionOf(ada)).toMatchObject({ decision: 'denied' });
+  });
+
   it('counts the records a call reported once when it ends, and a report after it ended as it comes', async () => {
     const store = new CodeCallBudgetStore(storage, [RECORDS_PER_HOUR], clock);
     const ada = meterFor(store, 'subject:ada');
@@ -460,6 +473,18 @@ describe('budget approvals', () => {
 
     expect(grantedByPerson.size).toBe(0);
     expect(await decisionOf(ada)).toMatchObject({ decision: 'needs_approval' });
+  });
+
+  it('gives back the grant a call spent when it is called off before its tool starts', async () => {
+    const grantedByPerson = new Set([recordsReference().id]);
+    const ada = meterFor(store, 'subject:ada', { grantedByPerson });
+    const calledOff = ada.startCall(ARCHIVE);
+    await calledOff.dispatch.beforeExecute();
+
+    await calledOff.cancel();
+
+    expect(grantedByPerson.size).toBe(1);
+    expect(await decisionOf(ada)).toEqual({ decision: 'allow' });
   });
 
   it('spends an Approval plugin grant once, never in a later run, and takes a new grant as new', async () => {

@@ -1,6 +1,7 @@
 /**
  * A call that passed CodeCall's entry check and still waits in its flow when another call stops the run (a signal
- * the client must handle) never reaches its tool: it fails with the error the entry check gives.
+ * the client must handle) never reaches its tool: it fails with the error the entry check gives, and counts against
+ * no budget.
  */
 import 'reflect-metadata';
 
@@ -55,17 +56,29 @@ class SlowCheckPlugin {
   id: 'ops',
   name: 'Ops',
   tools: [DeployTool, SlowWriteTool],
-  plugins: [CodeCallPlugin.init({ mode: 'codecall_only' }), SlowCheckPlugin],
+  plugins: [
+    CodeCallPlugin.init({
+      mode: 'codecall_only',
+      budgets: {
+        limits: [{ name: 'calls-per-hour', counts: 'toolCalls', limit: 2, windowSeconds: 3600, onExceeded: 'denied' }],
+        storage: { type: 'memory' },
+      },
+    }),
+    SlowCheckPlugin,
+  ],
 })
 class OpsApp {}
 
 describe('CodeCall: a call waiting in its flow when the run stops', () => {
   it('never reaches its tool, and the client gets the signal', async () => {
-    const client = await connect({
-      info: { name: 'codecall-stop-before-tool', version: '1.0.0' },
-      apps: [OpsApp],
-      logging: { level: LogLevel.Off },
-    });
+    const client = await connect(
+      {
+        info: { name: 'codecall-stop-before-tool', version: '1.0.0' },
+        apps: [OpsApp],
+        logging: { level: LogLevel.Off },
+      },
+      { session: { id: 'stop-before-tool-session', user: { sub: 'ada' } } },
+    );
     try {
       const answer = await client
         .callTool('codecall:execute', {
@@ -82,6 +95,13 @@ describe('CodeCall: a call waiting in its flow when the run stops', () => {
 
       expect(answer).toBe('TOOL_CREDENTIALS_REQUIRED');
       expect(slowWrites).toBe(0);
+
+      // Of two calls an hour, the deploy took one: the call the stop kept from its tool took none
+      const next = await client.callTool('codecall:execute', {
+        script: "return await callTool('notes.slow_write', {});",
+      });
+      expect((next as CallToolResult).structuredContent).toMatchObject({ status: 'ok', result: { written: true } });
+      expect(slowWrites).toBe(1);
     } finally {
       await client.close();
     }

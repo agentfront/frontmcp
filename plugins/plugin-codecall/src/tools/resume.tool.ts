@@ -63,7 +63,7 @@ export default class ResumeTool extends CodeCallScriptTool {
     const pending = { call: pause.call, arguments: correctedArguments };
     return this.runAndKeep(
       { script: pause.script, allowedTools: pause.allowedTools },
-      { startedAt, source: { journal, clock, random, outputs, pending }, keepPaused, pause },
+      { startedAt, source: { journal, clock, random, outputs, pending }, keepPaused, pause, sentArguments },
     );
   }
 

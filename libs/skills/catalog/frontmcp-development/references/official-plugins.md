@@ -216,8 +216,9 @@ signal stopped (credentials, client input, a missing capability) is kept too, as
 before `codecall:execute` answers the signal; that answer carries no `runId`. A resumed run such a signal stops is kept `paused` at that call
 instead, when it can pause there, so the client's retry of `codecall:resume` (the same request, its `arguments`
 included) runs that call again with the calls before it answered from the record; the arguments that corrected an
-earlier call are not applied to it. Once a signal stops the run no later call reaches its tool,
-also one that was already waiting in its call flow (a hook, input validation): it fails as a call made after the stop.
+earlier call are not applied to it, however often the signal comes back. Once a signal stops the run no later call
+reaches its tool, also one that was already waiting in its call flow (a hook, input validation): it fails as a call made
+after the stop, takes nothing from a budget, and the retry runs it rather than answering it from the record.
 
 Records live in the result-handle store (`ResultHandleStore` from `@frontmcp/plugin-result-handles`): encrypted under
 keys derived from the run id, the owner and a server secret, so only the owner reads one, until `runs.ttlSeconds`. A
