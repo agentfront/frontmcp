@@ -7,6 +7,7 @@
  */
 import { expect, test } from '@frontmcp/testing';
 
+import { LISTING_NEEDS_AUTHORIZATION_META } from '../src/apps/proto/plugins/listing-authorization.plugin';
 import { INVALID_PARAMS, mcpStatelessFetch, METHOD_NOT_FOUND, PROTOCOL_20260728 } from './helpers/mcp-stateless-client';
 
 /** GET and DELETE under 2026-07-28: a JSON-RPC refusal with data.code, as every refusal on the MCP endpoint (#1704). */
@@ -156,6 +157,28 @@ test.describe('protocol 2026-07-28 — removals and error codes', () => {
         errorId: expect.any(String),
         timestamp: expect.any(String),
         issues: [{ path: 'params.cursor', message: expect.any(String) }],
+      },
+    });
+  });
+
+  test('a tools/list error the user must act on answers -32003 with its data, even to a URL-mode client', async ({
+    server,
+  }) => {
+    const res = await mcpStatelessFetch(server.info.baseUrl, {
+      method: 'tools/list',
+      id: 704,
+      clientCapabilities: { elicitation: { url: {} } },
+      meta: { [LISTING_NEEDS_AUTHORIZATION_META]: true },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.json().error).toMatchObject({
+      code: -32003,
+      data: {
+        code: 'AUTHORIZATION_REQUIRED',
+        app: 'reports',
+        authUrl: 'https://proto.example.com/oauth/authorize?app=reports',
+        errorId: expect.any(String),
       },
     });
   });

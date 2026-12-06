@@ -44,6 +44,14 @@ import {
 /** JSON-RPC `-32042` (URLElicitationRequiredError): defined by protocol 2025-11-25, retired in 2026-07-28. */
 export const URL_ELICITATION_REQUIRED = -32042;
 
+/**
+ * Requests that MAY return an `InputRequiredResult`.
+ *
+ * The spec enumerates these three and adds "Servers MUST NOT send
+ * `InputRequiredResult` responses on any other client requests."
+ */
+export const MRTR_CAPABLE_METHODS = ['tools/call', 'prompts/get', 'resources/read'] as const;
+
 /** The first protocol revision that answers a missing resource with `-32602` instead of `-32002`. */
 const FIRST_MODERN_PROTOCOL_VERSION = '2026-07-28';
 
@@ -347,8 +355,9 @@ export function toMcpAnswer(error: unknown, context: McpAnswerContext): McpAnswe
  * client declared URL-mode elicitation: on 2026-07-28 an `input_required` result asking it to open each page, and
  * before that a `-32042` URLElicitationRequiredError listing them. `undefined` otherwise, so the error answers as its
  * class says (an `isError` result in `tools/call`): when the client did not declare URL mode, when the error names no
- * page, and on a 2026-07-28 retry that already carries the client's answer to a page (declined, or accepted while the
- * credential is still missing), so the model is told what to ask the user instead of the client being asked again.
+ * page, on a 2026-07-28 method that can't answer `input_required` (any but `MRTR_CAPABLE_METHODS`), and on a
+ * 2026-07-28 retry that already carries the client's answer to a page (declined, or accepted while the credential is
+ * still missing), so the model is told what to ask the user instead of the client being asked again.
  */
 function urlElicitationAnswerOf(
   error: AnswerableError,
@@ -360,6 +369,7 @@ function urlElicitationAnswerOf(
 
   const exchange = context.client.inputExchange;
   if (exchange) {
+    if (!(MRTR_CAPABLE_METHODS as readonly string[]).includes(context.method)) return undefined;
     let signal: InputRequiredLike | undefined;
     for (const page of pages) {
       try {

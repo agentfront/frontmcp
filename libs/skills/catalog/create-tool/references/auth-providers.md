@@ -196,7 +196,8 @@ flow runs a credential gate **before** `execute()`:
 
 A tool that throws `ToolCredentialsRequiredError` itself, or passes it to `this.fail()`, gets the same answer. A
 resource or prompt that raises it is asked the same way with URL-mode elicitation, and otherwise answers JSON-RPC
-`-32003` with the same `data`. A task stores the `isError` result: a stored outcome can't ask the client.
+`-32003` with the same `data`. Any other method (a list hook, `completion/complete`) answers `-32003` on 2026-07-28,
+which has no `input_required` there, and `-32042` to a URL-mode client on a 2025-11-25 session. A task stores the `isError` result: a stored outcome can't ask the client.
 FrontMCP never answers it with `-32001`.
 
 This is handled by the framework — you don't write any of this in `execute()`.

@@ -22,7 +22,7 @@ import { issuerSubjectKey, resolveIssuer } from '../../common/utils/issuer-subje
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
 import { type FrontMcpContext } from '../../context';
 import { InvalidRequestParamsError, toMcpAnswer, type AnswerLogger } from '../../errors';
-import { isInputRequired, resultTextOf } from '../../errors/mcp-answer';
+import { isInputRequired, MRTR_CAPABLE_METHODS, resultTextOf } from '../../errors/mcp-answer';
 import { type Scope } from '../../scope';
 import { type TaskRecord } from '../../task/task.types';
 import { isToolHiddenFrom } from '../../tool/tool-call-gate';
@@ -82,13 +82,7 @@ export type DispatchResult =
   | { kind: 'result'; result: Record<string, unknown> }
   | { kind: 'error'; status: number; error: JsonRpcErrorPayload };
 
-/**
- * Requests that MAY return an `InputRequiredResult`.
- *
- * The spec enumerates these three and adds "Servers MUST NOT send
- * `InputRequiredResult` responses on any other client requests."
- */
-export const MRTR_CAPABLE_METHODS = ['tools/call', 'prompts/get', 'resources/read'] as const;
+export { MRTR_CAPABLE_METHODS };
 
 /**
  * Identify the caller for `requestState` binding.

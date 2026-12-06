@@ -1,5 +1,6 @@
 import { App } from '@frontmcp/sdk';
 
+import { ListingAuthorizationPlugin } from './plugins/listing-authorization.plugin';
 import GreetingPrompt from './prompts/greeting.prompt';
 import ConfigResource from './resources/config.resource';
 import ChattyTool from './tools/chatty.tool';
@@ -24,5 +25,6 @@ import SummarizeTool from './tools/summarize.tool';
   tools: [EchoTool, RegionQueryTool, ConfirmTool, SummarizeTool, ListWorkspacesTool, ChattyTool, RelayCallTool],
   resources: [ConfigResource],
   prompts: [GreetingPrompt],
+  plugins: [ListingAuthorizationPlugin],
 })
 export class ProtoApp {}
