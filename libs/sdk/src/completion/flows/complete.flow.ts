@@ -1,6 +1,6 @@
 // file: libs/sdk/src/completion/flows/complete.flow.ts
 
-import { AuthorityDeniedError, resolveRequiredScopes, type AuthoritiesMetadata } from '@frontmcp/auth';
+import { type AuthoritiesMetadata } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { CompleteRequestSchema, CompleteResultSchema, type AuthInfo } from '@frontmcp/protocol';
 import { namespacedName } from '@frontmcp/utils';
@@ -271,11 +271,13 @@ export default class CompleteFlow extends FlowBase<typeof name> {
     );
   }
 
-  /** The referenced prompt's or resource's `authorities`, checked as `prompts/get` and `resources/read` check them. */
+  /**
+   * The referenced prompt's or resource's `authorities`, checked as `prompts/get` and `resources/read` check them. One
+   * they refuse completes nothing, like a hidden one, so the answer carries no policy, values or scopes; the server log
+   * says why.
+   */
   @Stage('checkEntryAuthorities')
   async checkEntryAuthorities() {
-    const engine = this.scope.authoritiesEngine;
-    const ctxBuilder = this.scope.authoritiesContextBuilder;
     const { prompt, resource } = this.state;
     const entry = prompt ?? resource;
     if (!entry) return;
@@ -284,27 +286,27 @@ export default class CompleteFlow extends FlowBase<typeof name> {
       | AuthoritiesMetadata
       | undefined;
     if (!authorities) return;
-    if (!engine || !ctxBuilder) {
-      throw new AuthorityDeniedError({
-        entryType: prompt ? 'Prompt' : 'Resource',
-        entryName: entry.fullName || entry.name,
-        deniedBy: AUTHORITIES_NOT_CONFIGURED,
-      });
-    }
+    const deniedBy = await this.authoritiesRefusalOf(authorities);
+    if (deniedBy === undefined) return;
 
-    const evaluationContext = ctxBuilder.build((this.authInfo ?? {}) as Record<string, unknown>);
-    const result = await engine.evaluate(authorities, evaluationContext);
-    if (result.granted) return;
+    this.logger.debug(
+      `complete: ${prompt ? 'prompt' : 'resource'} "${entry.fullName || entry.name}" completes nothing: ${deniedBy}`,
+    );
+    if (prompt) this.state.set('prompt', undefined);
+    else this.state.set({ resource: undefined, referenceOff: true });
+  }
 
-    const scopeMapping = this.scope.authoritiesScopeMapping;
-    throw new AuthorityDeniedError({
-      entryType: prompt ? 'Prompt' : 'Resource',
-      entryName: prompt ? prompt.fullName || prompt.name : resource ? resource.fullName || resource.name : '',
-      deniedBy: result.deniedBy ?? 'policy denied',
-      denial: result.denial,
-      requiredScopes:
-        scopeMapping && result.denial ? resolveRequiredScopes(result.denial, scopeMapping, authorities) : undefined,
-    });
+  /** Why `authorities` refuse the caller, or `undefined` when they grant it. */
+  private async authoritiesRefusalOf(authorities: AuthoritiesMetadata): Promise<string | undefined> {
+    const engine = this.scope.authoritiesEngine;
+    const ctxBuilder = this.scope.authoritiesContextBuilder;
+    if (!engine || !ctxBuilder) return AUTHORITIES_NOT_CONFIGURED;
+    const result = await engine.evaluate(
+      authorities,
+      ctxBuilder.build((this.authInfo ?? {}) as Record<string, unknown>),
+    );
+    if (result.granted) return undefined;
+    return result.deniedBy ?? 'policy denied';
   }
 
   /** For a `ui://widget/` `toolName` completion, the UI tools the caller's `tools:list-tools` flow lists. */

@@ -1,10 +1,8 @@
 /**
- * Completing an argument of a prompt or resource that declares `authorities` is refused while no
- * authorities engine is configured to check them, as reading or getting it is.
+ * A prompt or resource that declares `authorities` completes nothing while no authorities engine is configured to
+ * check them, as one they refuse.
  */
 import 'reflect-metadata';
-
-import { AuthorityDeniedError } from '@frontmcp/auth';
 
 import { createMockScopeEntry } from '../../../__test-utils__';
 import CompleteFlow from '../complete.flow';
@@ -28,26 +26,32 @@ function makeFlow(state: Record<string, unknown>): CompleteFlow {
 const ADMIN_ONLY = { roles: { any: ['admin'] } };
 
 describe('completion with no authorities engine configured', () => {
-  it('refuses to complete for a prompt that declares authorities', async () => {
+  it('completes nothing for a prompt that declares authorities', async () => {
     const prompt = { name: 'audit-brief', fullName: 'books:audit-brief', metadata: { authorities: ADMIN_ONLY } };
+    const flow = makeFlow({ prompt });
 
-    const check = makeFlow({ prompt }).checkEntryAuthorities();
+    await flow.checkEntryAuthorities();
 
-    await expect(check).rejects.toBeInstanceOf(AuthorityDeniedError);
-    await expect(check).rejects.toThrow('Prompt "books:audit-brief": no authorities engine is configured');
+    expect(flow.state.prompt).toBeUndefined();
   });
 
-  it('refuses to complete for a resource template that declares authorities', async () => {
+  it('completes nothing for a resource template that declares authorities, a widget tool name included', async () => {
     const resource = { name: 'ledger', fullName: 'books:ledger', metadata: { authorities: ADMIN_ONLY } };
+    const flow = makeFlow({ resource });
 
-    await expect(makeFlow({ resource }).checkEntryAuthorities()).rejects.toThrow(
-      'Resource "books:ledger": no authorities engine is configured',
-    );
+    await flow.checkEntryAuthorities();
+
+    expect(flow.state.resource).toBeUndefined();
+    expect(flow.state.referenceOff).toBe(true);
   });
 
   it('completes for a prompt that declares no authorities', async () => {
     const prompt = { name: 'summary', fullName: 'books:summary', metadata: {} };
 
-    await expect(makeFlow({ prompt }).checkEntryAuthorities()).resolves.toBeUndefined();
+    const flow = makeFlow({ prompt });
+
+    await flow.checkEntryAuthorities();
+
+    expect(flow.state.prompt).toBe(prompt);
   });
 });
