@@ -180,6 +180,10 @@ export class AuthorizationRequiredError extends PublicMcpError {
     return this.authUrl ? withLink(this.message, this.authUrl) : this.message;
   }
 
+  override getTelemetryMessage(): string {
+    return this.message;
+  }
+
   override publicData(): Omit<AuthorizationRequiredMeta, 'code' | 'errorId' | 'timestamp'> {
     return {
       app: this.appId,

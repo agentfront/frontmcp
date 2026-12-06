@@ -156,6 +156,11 @@ export abstract class McpError extends Error {
     return this.message;
   }
 
+  /** The public message without what only its user may read (a connect link): what spans and request logs record. */
+  getTelemetryMessage(): string {
+    return this.getPublicMessage();
+  }
+
   /**
    * The fields of the error a client may read, added to `_meta` of an `isError` result and to `data` of a JSON-RPC
    * error. An explicit allow-list per class: never a copy of internal state. None by default.

@@ -78,6 +78,10 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
     return this.authUrl && !this.signInRequired ? withLink(this.message, this.authUrl) : this.message;
   }
 
+  override getTelemetryMessage(): string {
+    return this.message;
+  }
+
   override publicData(): ToolCredentialsRequiredData {
     return {
       tool: this.toolId,
