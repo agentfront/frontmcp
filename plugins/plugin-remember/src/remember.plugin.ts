@@ -134,7 +134,14 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
       type === 'redis' ||
       type === 'redis-client' ||
       (type === 'global-store' && server.redis !== undefined && !isVercelKvProvider(server.redis));
-    return [{ plugin: 'RememberPlugin', option: onRedis ? `type: '${type}'` : undefined, memory: "type: 'memory'" }];
+    return [
+      {
+        plugin: 'RememberPlugin',
+        option: onRedis ? `type: '${type}'` : undefined,
+        memory: "type: 'memory'",
+        ...(type === 'memory' && { inMemory: { store: 'RememberPlugin memories', option: "RememberPlugin type: 'redis'" } }),
+      },
+    ];
   };
 
   /**

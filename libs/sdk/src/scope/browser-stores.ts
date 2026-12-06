@@ -223,6 +223,20 @@ function refusal(
   );
 }
 
+/** The stores the plugins of the server and of its class apps declare. */
+function declaredServerPluginStores(options: BrowserStoreOptions): readonly PluginStoreInBrowser[] {
+  const listed = [
+    ...(options.plugins ?? []),
+    ...(declaredOnApps(options, FrontMcpLocalAppTokens.plugins) as PluginType[]),
+  ];
+  return listed.flatMap((item) => listedPluginStores(item, options));
+}
+
+/** The stores the plugins of the server and of its class apps keep in memory, each with the option to set. */
+export function pluginStoresInMemory(options: BrowserStoreOptions): Array<{ store: string; option: string }> {
+  return declaredServerPluginStores(options).flatMap(({ inMemory }) => (inMemory ? [inMemory] : []));
+}
+
 /**
  * In a browser, refuse at startup, in one error, every store the server would open on Redis or SQLite: its own and the
  * ones the plugins of the server and of its class apps declare.
@@ -232,11 +246,7 @@ export async function refuseStoresInBrowser(
   runtime = getRuntimeContext().runtime,
 ): Promise<void> {
   if (runtime !== 'browser') return;
-  const listed = [
-    ...(options.plugins ?? []),
-    ...(declaredOnApps(options, FrontMcpLocalAppTokens.plugins) as PluginType[]),
-  ];
-  const plugins = listed.flatMap((item) => listedPluginStores(item, options));
+  const plugins = declaredServerPluginStores(options);
   const error = refusal(
     [
       ['tasks', tasksServerStore(options)],

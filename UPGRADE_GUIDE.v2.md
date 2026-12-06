@@ -218,6 +218,7 @@ Steps:
 1. **Auth** ([BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly)): find each `@FrontMcp` (and each `@App` of a `splitByApp` server) without `auth`. Add the mode you mean: `auth: { mode: 'public' }` keeps the server open to anyone, as 1.x served it; `transparent`, `local`, `remote` or `static` require a token.
 2. **Rate limit** ([BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default)): a production server now allows each caller 600 requests a minute and 20 calls at once. If one of your callers needs more, set `throttle.global` and `throttle.globalConcurrency`, or `throttle: { enabled: false }`. Behind a load balancer, set `FRONTMCP_TRUST_PROXY=1` so anonymous callers are not counted as one. With several instances, give `throttle.storage` a Redis store.
 3. **Verify:** start the server with `NODE_ENV=production`. It refuses to start with `AUTH_MODE_REQUIRED` while a server or app has no `auth`; its log line `GuardManager initialized` shows `hasGlobalRateLimit: true` and `hasGlobalConcurrency: true`.
+4. **State kept in memory** (not breaking): a production server now logs once, at startup, each store it keeps in memory (sessions, sign-ins, rate-limit counts, tasks and others) with the option that moves it to a shared store. Set those stores, or `storage: { memory: 'acknowledged' }` to keep memory on purpose; `storage: { memory: 'error' }` refuses to start instead (`IN_MEMORY_STATE`).
 
 ### Authentication
 

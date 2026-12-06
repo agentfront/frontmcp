@@ -99,6 +99,11 @@ These checks apply to ALL deployment targets. Run them first, then proceed to yo
 
 ## Reliability
 
+### State Kept in Memory
+
+- [ ] The startup warning `This production server keeps this state in memory` is gone: each store it lists (sessions, sign-ins and refresh tokens, rate-limit counts, background tasks, elicitation, SSE events, job runs, `authProviders` credentials, CachePlugin, RememberPlugin) is set to a shared store with the option it names, or memory is a deliberate choice for a single instance
+- [ ] `storage: { memory: 'acknowledged' }` only on a server meant to keep memory; `storage: { memory: 'error' }` makes startup fail with the same list (`IN_MEMORY_STATE`) where every store must be shared
+
 ### Error Handling
 
 - [ ] All tools use `this.fail()` with specific MCP error classes

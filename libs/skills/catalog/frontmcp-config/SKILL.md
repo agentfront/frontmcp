@@ -152,6 +152,7 @@ Server (@FrontMcp)     ← Global defaults
 
 - [ ] Redis or SQLite configured and connectable
 - [ ] Storage persists across server restarts (not memory in production)
+- [ ] No `This production server keeps this state in memory` warning at startup, or `storage: { memory: 'acknowledged' }` set on purpose (`'error'` refuses to start instead)
 
 ## Troubleshooting
 

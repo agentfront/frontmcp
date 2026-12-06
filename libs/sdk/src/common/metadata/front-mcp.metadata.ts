@@ -283,6 +283,14 @@ export interface FrontMcpBaseMetadata {
   fetch?: OutboundFetchOptionsInput;
 
   /**
+   * What a production server that serves HTTP does about the state it keeps in memory (sessions, sign-ins, rate-limit
+   * counts, tasks, credentials, plugin stores), which a restart loses and a second instance does not see: `'warn'`
+   * lists the stores once at startup, `'acknowledged'` keeps memory without the warning, `'error'` refuses to start.
+   * @default { memory: 'warn' }
+   */
+  storage?: { memory?: 'warn' | 'acknowledged' | 'error' };
+
+  /**
    * Elicitation configuration.
    * Controls whether tools can request interactive user input during execution.
    * When enabled, tool output schemas are extended to include elicitation fallback response type.
@@ -867,6 +875,7 @@ export const frontMcpBaseSchema = z.object({
   logging: loggingOptionsSchema.optional(),
   pagination: paginationOptionsSchema.optional(),
   fetch: outboundFetchOptionsSchema.optional(),
+  storage: z.object({ memory: z.enum(['warn', 'acknowledged', 'error']).optional() }).optional(),
   elicitation: elicitationOptionsSchema.optional(),
   skillsConfig: skillsConfigOptionsSchema.optional(),
   extApps: extAppsOptionsSchema.optional(),

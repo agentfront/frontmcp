@@ -48,6 +48,7 @@ export const FrontMcpTokens: RawMetadataShape<FrontMcpMetadata> = {
   pagination: tokenFactory.meta('pagination'),
   // outbound this.fetch() configuration
   fetch: tokenFactory.meta('fetch'),
+  storage: tokenFactory.meta('storage'),
   // elicitation configuration
   elicitation: tokenFactory.meta('elicitation'),
   // skills HTTP configuration
