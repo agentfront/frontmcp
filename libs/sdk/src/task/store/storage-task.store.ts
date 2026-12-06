@@ -21,6 +21,7 @@ import {
   base64urlDecode,
   base64urlEncode,
   expiresAtToTTL,
+  StorageNotSupportedError,
   TypedStorage,
   type NamespacedStorage,
   type Unsubscribe,
@@ -30,7 +31,14 @@ import { type FrontMcpLogger } from '../../common';
 import { isAlive, isLocalWorker } from '../helpers/process-liveness';
 import { isTerminal, TASK_DEFAULTS, type TaskListSource, type TaskRecord } from '../task.types';
 import type { TaskSessionIndex } from './task-session-index';
-import type { TaskCancelCallback, TaskListPage, TaskStore, TaskTerminalCallback, TaskUnsubscribe } from './task.store';
+import type {
+  TaskCancelCallback,
+  TaskListPage,
+  TaskStore,
+  TaskTerminalCallback,
+  TaskUnsubscribe,
+  TaskUpdateCondition,
+} from './task.store';
 
 const TERMINAL_CHANNEL_PREFIX = 'terminal:';
 const CANCEL_CHANNEL_PREFIX = 'cancel:';
@@ -38,6 +46,7 @@ const RECORDS_NAMESPACE = 'records';
 const SLOTS_NAMESPACE = 'slots';
 
 const DEFAULT_PAGE_SIZE = 50;
+const MAX_UPDATE_ATTEMPTS = 8;
 
 function recordKey(sessionId: string, taskId: string): string {
   return `${sessionId}:${taskId}`;
@@ -47,9 +56,17 @@ function slotKey(sessionId: string, slot: number): string {
   return `${sessionId}:${slot}`;
 }
 
+/** Whether a record may change: a terminal task never does, and `ifStatus` names the statuses it may change from. */
+function isUpdatable(record: TaskRecord, condition: TaskUpdateCondition): boolean {
+  if (isTerminal(record.status)) return false;
+  return condition.ifStatus === undefined || condition.ifStatus.includes(record.status);
+}
+
 export class StorageTaskStore implements TaskStore {
   private readonly storage: NamespacedStorage;
   private readonly records: TypedStorage<TaskRecord>;
+  /** The records as the strings stored, which a compare-and-set compares. */
+  private readonly rawRecords: NamespacedStorage;
   private readonly slots: NamespacedStorage;
   /** Loaded with the first task write or index list, so a server that never runs a task does not carry it. */
   private sessionIndex?: Promise<TaskSessionIndex>;
@@ -71,7 +88,8 @@ export class StorageTaskStore implements TaskStore {
     this.logger = logger;
     this.listFrom = options.listFrom ?? 'index';
     this.maxTtlMs = options.maxTtlMs ?? TASK_DEFAULTS.maxTtlMs;
-    this.records = new TypedStorage(storage.namespace(RECORDS_NAMESPACE));
+    this.rawRecords = storage.namespace(RECORDS_NAMESPACE);
+    this.records = new TypedStorage(this.rawRecords);
     this.slots = storage.namespace(SLOTS_NAMESPACE);
   }
 
@@ -125,28 +143,63 @@ export class StorageTaskStore implements TaskStore {
     return record;
   }
 
-  async update(taskId: string, sessionId: string, patch: Partial<TaskRecord>): Promise<TaskRecord | null> {
-    const existing = await this.get(taskId, sessionId);
-    if (!existing) return null;
-    const merged: TaskRecord = {
-      ...existing,
-      ...patch,
-      // Identity fields are never overwritten via patch.
-      taskId: existing.taskId,
-      sessionId: existing.sessionId,
-      createdAt: existing.createdAt,
-      lastUpdatedAt: new Date().toISOString(),
-    };
-    const ttlSeconds = expiresAtToTTL(merged.expiresAt);
-    if (ttlSeconds <= 0) {
-      await this.delete(taskId, sessionId);
-      return null;
+  /**
+   * Writes the patch only over the record it read (compare-and-set), so a concurrent change, such as a `tasks/cancel`,
+   * is never overwritten: the patch is checked again against what that change stored. A store without compare-and-set
+   * (Cloudflare KV) writes after the check.
+   */
+  async update(
+    taskId: string,
+    sessionId: string,
+    patch: Partial<TaskRecord>,
+    condition: TaskUpdateCondition = {},
+  ): Promise<TaskRecord | null> {
+    const key = recordKey(sessionId, taskId);
+    for (let attempt = 0; attempt < MAX_UPDATE_ATTEMPTS; attempt++) {
+      const stored = await this.rawRecords.get(key);
+      if (stored === null) return null;
+      const existing = JSON.parse(stored) as TaskRecord;
+      if (existing.sessionId !== sessionId) return null;
+      if (existing.expiresAt && Date.now() > existing.expiresAt) {
+        await this.delete(taskId, sessionId);
+        return null;
+      }
+      if (!isUpdatable(existing, condition)) return null;
+      const merged: TaskRecord = {
+        ...existing,
+        ...patch,
+        // Identity fields are never overwritten via patch.
+        taskId: existing.taskId,
+        sessionId: existing.sessionId,
+        createdAt: existing.createdAt,
+        lastUpdatedAt: new Date().toISOString(),
+      };
+      const ttlSeconds = expiresAtToTTL(merged.expiresAt);
+      if (ttlSeconds <= 0) {
+        await this.delete(taskId, sessionId);
+        return null;
+      }
+      if (!(await this.writeOver(key, stored, merged, ttlSeconds))) continue;
+      // Asked for an expiry: the index takes it, never shortening, also when a retry finds the record already saved
+      if (patch.expiresAt !== undefined) await (await this.loadSessionIndex()).extend(merged, ttlSeconds);
+      if (isTerminal(merged.status)) await this.releaseSlot(merged);
+      return merged;
     }
-    await this.records.set(recordKey(sessionId, taskId), merged, { ttlSeconds });
-    // Asked for an expiry: the index takes it, never shortening, also when a retry finds the record already saved
-    if (patch.expiresAt !== undefined) await (await this.loadSessionIndex()).extend(merged, ttlSeconds);
-    if (isTerminal(merged.status)) await this.releaseSlot(merged);
-    return merged;
+    throw new Error(`Task ${taskId} kept changing while it was being updated`);
+  }
+
+  /** Stores `record` in place of `stored`; false when another write replaced `stored` first. */
+  private async writeOver(key: string, stored: string, record: TaskRecord, ttlSeconds: number): Promise<boolean> {
+    const serialized = JSON.stringify(record);
+    try {
+      if (!(await this.rawRecords.setIfEquals(key, stored, serialized))) return false;
+    } catch (error) {
+      if (!(error instanceof StorageNotSupportedError)) throw error;
+      await this.rawRecords.set(key, serialized, { ttlSeconds });
+      return true;
+    }
+    await this.rawRecords.expireIfEquals(key, serialized, ttlSeconds);
+    return true;
   }
 
   async delete(taskId: string, sessionId: string): Promise<void> {

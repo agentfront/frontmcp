@@ -101,12 +101,16 @@ export default class TasksCancelFlow extends FlowBase<typeof name> {
     if (!existing) throw new TaskNotFoundError(taskId);
     if (isTerminal(existing.status)) throw new TaskAlreadyTerminalError(existing.status);
 
-    // Transition to cancelled FIRST, then signal executors.
+    // Transition to cancelled FIRST, then signal executors. The store refuses it when the task settled meanwhile.
     const updated = await store.update(taskId, sessionId, {
       status: 'cancelled',
       statusMessage: 'The task was cancelled by request.',
     });
-    if (!updated) throw new TaskNotFoundError(taskId);
+    if (!updated) {
+      const settled = await store.get(taskId, sessionId);
+      if (settled && isTerminal(settled.status)) throw new TaskAlreadyTerminalError(settled.status);
+      throw new TaskNotFoundError(taskId);
+    }
 
     // Delegate to the active runner so it can signal its executor (in-process
     // AbortController for Node servers; SIGTERM to the worker PID for CLI).
