@@ -108,8 +108,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,276 and +1,276: CalledToolError for a failed this.callTool() (#1704)
   // Then +1,575 and +1,577: HTTP refusals as JSON-RPC envelopes from the error contract (#1704)
   // Then +60 and +60: the review fixes (#1704): a call from an older list that showed the tool, handled() stays terminal
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_387_845 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_395_035 },
+  // Then +2,683 and +2,681: the second review round (#1704): direct calls pass the tools/call gate, URL elicitation
+  // only where the server enables it and the method can ask, telemetry without connect links
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_390_528 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_397_716 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -149,7 +151,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +24: HTTP refusals as JSON-RPC envelopes from the error contract (#1704)
 // Then +469: the job and workflow tools' error classes (#1704)
 // Then +14: the review fixes (#1704): a call from an older list that showed the tool, handled() stays terminal
-const VITE_INITIAL_CHUNK_MAX_BYTES = 807_940;
+// Then +411: the second review round (#1704): direct calls pass the tools/call gate, URL elicitation checks
+const VITE_INITIAL_CHUNK_MAX_BYTES = 808_351;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
