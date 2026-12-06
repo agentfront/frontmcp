@@ -155,7 +155,7 @@ test.describe('The startup line at the default level', () => {
 
   test('is logged as an INFO record', async ({ server }) => {
     const line = linesOf(server.getLogs()).find((entry) => entry.includes('MCP HTTP ('));
-    expect(line).toMatch(/INFO .*MCP HTTP \(Express\) on 127\.0\.0\.1:\d+/);
+    expect(line).toMatch(/INFO .*MCP HTTP \(node:http\) on 127\.0\.0\.1:\d+/);
   });
 });
 

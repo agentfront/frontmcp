@@ -1,39 +1,28 @@
-// The 1.x notices of the node:http host and its native mode (`future.builtInHost`, or no Express installed) (#1539).
-import { gzipSync } from 'node:zlib';
+// The built-in node:http host, which serves every Node server without Express (#1582).
+import * as http from 'node:http';
 
 import type { ServerRequest, ServerResponse } from '../../../common';
 import { HttpHostFeatureError } from '../../../errors/transport.errors';
 import { sdkHttpHandler } from '../../sdk-http-handler';
 import { createBuiltInHost } from '../host-kit';
-import { HostNotices } from '../host-notices';
 import { NodeHttpHostAdapter } from '../node-http.host.adapter';
-import { send, type Exchange } from './node-http.host.parity';
+import { send } from './node-http.host.parity';
 
 const portOf = (host: NodeHttpHostAdapter): number =>
   (
-    (host as unknown as { listener: { server: import('node:http').Server } }).listener.server.address() as {
+    (host as unknown as { listener: { server: http.Server } }).listener.server.address() as {
       port: number;
     }
   ).port;
-const expressBuilt = (host: NodeHttpHostAdapter): boolean =>
-  (host as unknown as { express?: unknown }).express !== undefined;
 
 const echo = (req: ServerRequest, res: ServerResponse) =>
   res.json({ body: req.body ?? null, bytes: req.bodyBytes?.length ?? null, query: req.query ?? null });
 
 describe('the node:http host', () => {
   const hosts: NodeHttpHostAdapter[] = [];
-  let log: { warn: jest.Mock; info: jest.Mock };
-  let notices: HostNotices;
 
   beforeAll(() => {
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
-  });
-
-  beforeEach(() => {
-    log = { warn: jest.fn(), info: jest.fn() };
-    notices = new HostNotices(true);
-    notices.attach(log);
   });
 
   afterEach(async () => {
@@ -51,67 +40,7 @@ describe('the node:http host', () => {
     return host;
   }
 
-  const warnings = () => log.warn.mock.calls.map(([message]) => String(message));
-
-  describe('in 1.x, on the installed Express 4', () => {
-    const host = () => new NodeHttpHostAdapter(undefined, { major: 4 }, { notices });
-
-    it('says once that a route of its own makes Express serve every request', async () => {
-      await started(host(), (h) => {
-        h.registerRoute('GET', '/a', echo as never);
-        h.registerRoute('GET', '/b', echo as never);
-      });
-
-      expect(warnings()).toEqual([
-        expect.stringMatching(
-          /^GET \/a is the server's own, so Express serves every request\. .*future: \{ builtInHost: true \}/,
-        ),
-      ]);
-    });
-
-    it.each<[string, Exchange, RegExp]>([
-      ['a query string', { method: 'GET', path: '/mcp?a[b]=1' }, /^A query string is parsed by Express 4/],
-      [
-        'a form body',
-        { method: 'POST', path: '/mcp', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'a=1' },
-        /^A form body .* flat fields/,
-      ],
-      [
-        'JSON in another charset',
-        {
-          method: 'POST',
-          path: '/mcp',
-          headers: { 'content-type': 'application/json; charset=utf-16le' },
-          body: Buffer.from('{}', 'utf16le'),
-        },
-        /^A JSON body in a charset other than UTF-8 .* 415 .*builtInHost/,
-      ],
-    ])('says once that Express parses %s', async (_name, exchange, notice) => {
-      const served = await started(host(), (h) => h.registerRoute('GET', '/mcp', sdkHttpHandler(echo) as never));
-      served.registerRoute('POST', '/mcp', sdkHttpHandler(echo) as never);
-
-      await send(portOf(served), exchange);
-      await send(portOf(served), exchange);
-
-      expect(warnings()).toEqual([expect.stringMatching(notice)]);
-    });
-
-    it('hands a compressed body to Express and says nothing, since 2.0 decodes it too', async () => {
-      const served = await started(host(), (h) => h.registerRoute('POST', '/mcp', sdkHttpHandler(echo) as never));
-
-      await send(portOf(served), {
-        method: 'POST',
-        path: '/mcp',
-        headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' },
-        body: gzipSync('{}'),
-      });
-
-      expect(warnings()).toEqual([]);
-      expect(expressBuilt(served)).toBe(true);
-    });
-  });
-
-  describe('native: the built-in host as 2.0 runs it', () => {
+  describe('serving without Express', () => {
     const native = () => createBuiltInHost() as NodeHttpHostAdapter;
 
     it("serves a route of the server's own itself, with flat form fields", async () => {
@@ -129,7 +58,6 @@ describe('the node:http host', () => {
         bytes: 14,
         query: { 'a[b]': '1' },
       });
-      expect(expressBuilt(host)).toBe(false);
     });
 
     it('keeps form fields named like the members of an object', async () => {
@@ -202,7 +130,44 @@ describe('the node:http host', () => {
       const host = native();
 
       expect(host.getHandler()).toBe(host.getRequestListener());
-      expect(expressBuilt(host)).toBe(false);
+      expect(typeof host.getHandler()).toBe('function');
     });
+  });
+
+  it('answers a request and response a serverless adapter builds without a socket', async () => {
+    const host = createBuiltInHost();
+    host.registerRoute('POST', '/echo', echo as never);
+    const body = Buffer.from('{"a":1}');
+    const request = new http.IncomingMessage({ encrypted: true, readable: true, destroy() {} } as never);
+    Object.assign(request, { method: 'POST', url: '/echo', complete: true, body });
+    request.headers = { host: 'localhost', 'content-type': 'application/json', 'content-length': String(body.length) };
+    request._read = () => {
+      request.push(body);
+      request.push(null);
+    };
+    const response = new http.ServerResponse(request);
+    const written: Buffer[] = [];
+    const finished = new Promise<void>((resolve) => response.on('finish', () => resolve()));
+    response.assignSocket({
+      _writableState: {},
+      writable: true,
+      on() {},
+      removeListener() {},
+      destroy() {},
+      cork() {},
+      uncork() {},
+      write(chunk: Buffer | string, encoding?: unknown, done?: () => void) {
+        written.push(Buffer.from(chunk));
+        (typeof encoding === 'function' ? encoding : done)?.();
+        return true;
+      },
+    } as never);
+
+    host.getRequestListener()!(request, response);
+    await finished;
+
+    const raw = Buffer.concat(written).toString('utf8');
+    expect(raw).toMatch(/^HTTP\/1\.1 200 /);
+    expect(JSON.parse(raw.slice(raw.indexOf('\r\n\r\n') + 4))).toEqual({ body: { a: 1 }, bytes: 7, query: {} });
   });
 });

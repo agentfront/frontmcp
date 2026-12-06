@@ -1024,7 +1024,7 @@
               "features": [
                 "Registering custom HTTP endpoints with `http.routes` — no tool/resource/prompt needed",
                 "A POST endpoint that validates a user-entered secret server-side (the `/connect-env` pattern)",
-                "Overriding the default `application/json` Content-Type for binary/HTML delivery",
+                "Web-standard `fetch` routes, the default style in 2.0, with their own Content-Type for binary delivery",
                 "Gating a route behind the MCP `session:verify` flow with `auth: true`",
                 "Avoiding reserved paths (`/sse`, `/message`, `/oauth/*`, `/.well-known/*`, `/health`, `/metrics`)"
               ]

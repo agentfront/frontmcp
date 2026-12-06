@@ -172,7 +172,16 @@ The built-in host, Express through `@frontmcp/host-express`, and `fetch` routes.
 - **BC2-021:** with `health.enabled: false`, `GET /health` answers `{ status: 'ok' }`. Check a probe that expects 404
   there; set `health.keepLegacyRoute: false` to keep it.
 
-<!-- TODO: what to check, what to change, how to verify -->
+Steps for the host:
+
+1. **Find what uses Express** ([BC2-001](BREAKING_CHANGES.v2.md#bc2-001-the-built-in-host-serves-every-node-server)): on 1.15, set `future: { builtInHost: true }` and run your tests. A route that calls `res.sendFile()`, `res.cookie()`, `res.type()`, `res.set()`, `req.ip` or another Express member throws `HttpHostFeatureError`, naming it. A route path such as `/files/*rest` is refused at startup.
+2. **Port or keep Express** ([BC2-005](BREAKING_CHANGES.v2.md#bc2-005-web-standard-routes-are-the-default-style-of-httproutes)): rewrite such a route as a `fetch` route (`fetch: (request, { params }) => Response`), or set headers with `res.setHeader()`. To keep Express, install `@frontmcp/host-express`, `express` and `cors`, and set `http: { hostFactory: expressHost() }`. Installing the package alone does not switch the host.
+3. **Handlers you export** ([BC2-003](BREAKING_CHANGES.v2.md#bc2-003-gethandler-returns-a-node-request-listener)): `createHandler()` and `getHandler()` return a `(req, res)` listener. Code that calls `app.use()` on the result serves on `expressHost()` instead. The `frontmcp build` entries for Lambda and Vercel need no change.
+4. **Bodies and query strings** ([BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8)): read nested form and query keys as flat keys (`req.body['b[c]']`), and have clients send JSON as UTF-8.
+5. **Remove the flag:** delete `future.builtInHost` from your config. 2.0 logs one warning while it is there.
+6. **Verify:** the server's startup line reads `MCP HTTP (node:http) on ...` (or `(Express)` on `expressHost()`), and your route tests pass.
+
+<!-- TODO: what to check, what to change, how to verify (other entries) -->
 
 ### Configuration and ports
 

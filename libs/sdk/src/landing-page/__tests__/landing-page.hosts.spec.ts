@@ -8,14 +8,8 @@ import 'reflect-metadata';
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
+import { hostKit } from '../../server/adapters/base.host.adapter';
 import { createWebFetchHandler } from '../../transport/web-fetch-handler';
-
-const mockHostExpress = { hidden: false };
-
-jest.mock('../../server/adapters/express-host-package', () => {
-  const actual = jest.requireActual('../../server/adapters/express-host-package');
-  return { installedExpressHost: () => (mockHostExpress.hidden ? undefined : actual.installedExpressHost()) };
-});
 
 @Tool({ name: 'echo', title: 'Echo', description: 'Says <script>alert("x")</script> back', inputSchema: {} })
 class EchoTool extends ToolContext {
@@ -141,31 +135,24 @@ function fetchTarget(handler: (request: Request) => Promise<Response>): Target {
   };
 }
 
-const HOST_NAMES = [
-  'the node:http host',
-  'the Express app',
-  'the fetch handler',
-  'the built-in host under future.builtInHost',
-  'the Express host of @frontmcp/host-express',
-];
+const HOST_NAMES = ['the built-in host', 'the fetch handler', 'the Express host of @frontmcp/host-express'];
+
+/** The Express host, as `expressHost()` of `@frontmcp/host-express` builds it. */
+const expressHost = (_config: unknown, options?: object) =>
+  new (hostKit().loadExpressHost().ExpressHostAdapter)(options);
 
 async function targetsFor(config: FrontMcpConfigInput) {
-  const native = nodeTarget(await FrontMcpInstance.createRequestListener(config));
-  const express = nodeTarget((await FrontMcpInstance.createHandler(config)) as http.RequestListener);
+  const builtIn = nodeTarget(await FrontMcpInstance.createRequestListener(config));
+  const hostExpress = nodeTarget(
+    await FrontMcpInstance.createRequestListener({ ...config, http: { ...config.http, hostFactory: expressHost } }),
+  );
   const fetchHandler = await FrontMcpInstance.createFetchHandler(config);
-  const future = { ...config, future: { builtInHost: true } } as FrontMcpConfigInput;
-  const hostExpress = nodeTarget(await FrontMcpInstance.createRequestListener(future));
-  mockHostExpress.hidden = true;
-  const builtIn = nodeTarget(await FrontMcpInstance.createRequestListener(future));
-  mockHostExpress.hidden = false;
   const targets = new Map<string, Target>([
-    [HOST_NAMES[0], native.send],
-    [HOST_NAMES[1], express.send],
-    [HOST_NAMES[2], fetchTarget(fetchHandler)],
-    [HOST_NAMES[3], builtIn.send],
-    [HOST_NAMES[4], hostExpress.send],
+    [HOST_NAMES[0], builtIn.send],
+    [HOST_NAMES[1], fetchTarget(fetchHandler)],
+    [HOST_NAMES[2], hostExpress.send],
   ]);
-  const listeners = [native, express, builtIn, hostExpress];
+  const listeners = [builtIn, hostExpress];
   return { targets, close: () => Promise.all(listeners.map((listener) => listener.close())) };
 }
 

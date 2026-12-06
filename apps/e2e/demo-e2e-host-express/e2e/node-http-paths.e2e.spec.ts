@@ -77,9 +77,7 @@ function guardOnePath(host: HostServerAdapter): void {
 const OPTIONS = { security: { dnsRebindingProtection: { allowedHosts: ['127.0.0.1'] } } };
 
 const HOSTS: Array<[string, () => HostServerAdapter]> = [
-  ['the 1.x node:http host on Express 4', () => new NodeHttpHostAdapter(OPTIONS, { major: 4 })],
-  ['the 1.x node:http host on Express 5', () => new NodeHttpHostAdapter(OPTIONS, { major: 5 })],
-  ['the native node:http host', () => new NodeHttpHostAdapter(OPTIONS, { major: 5 }, { native: true })],
+  ['the built-in node:http host', () => new NodeHttpHostAdapter(OPTIONS)],
   ['the Express host, for reference', () => new ExpressHostAdapter(OPTIONS)],
 ];
 

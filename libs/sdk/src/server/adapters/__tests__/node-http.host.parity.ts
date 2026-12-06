@@ -1,14 +1,14 @@
 // Runs the same handlers on ExpressHostAdapter and NodeHttpHostAdapter and compares every response (#948).
-// Shared by the parity specs of Express 4 and Express 5; the host conformance kit of @frontmcp/testing states the
-// answers each host must give, these runs that the 1.x node:http host gives Express's own.
+// The host conformance kit of @frontmcp/testing states the answers each host must give; these runs that the built-in
+// host gives Express 5's own, but for its listed differences (#1582).
 import * as http from 'node:http';
 import { gzipSync } from 'node:zlib';
 
 import type { ServerRequest, ServerRequestHandler, ServerResponse } from '../../../common';
 import { sdkHttpHandler } from '../../sdk-http-handler';
 import { ExpressHostAdapter } from '../express.host.adapter';
-import type { ExpressHostAdapterOptions } from '../host-adapter.shared';
-import { NodeHttpHostAdapter, type ExpressFlavor, type NodeHttpHostSettings } from '../node-http.host.adapter';
+import { isJson, isUrlencoded, isUtf8Json, type ExpressHostAdapterOptions } from '../host-adapter.shared';
+import { NodeHttpHostAdapter } from '../node-http.host.adapter';
 
 export interface Exchange {
   method: string;
@@ -355,14 +355,9 @@ export interface HostPair {
 }
 
 /** Starts an Express host and a node:http host with the same options and handlers. */
-export async function startPair(
-  flavor: ExpressFlavor,
-  options: ExpressHostAdapterOptions | undefined,
-  register: Register,
-  settings?: NodeHttpHostSettings,
-): Promise<HostPair> {
+export async function startPair(options: ExpressHostAdapterOptions | undefined, register: Register): Promise<HostPair> {
   const expressHost = new ExpressHostAdapter(options);
-  const nativeHost = new NodeHttpHostAdapter(options, flavor, settings);
+  const nativeHost = new NodeHttpHostAdapter(options);
   register(expressHost);
   register(nativeHost);
   try {
@@ -397,21 +392,50 @@ function withoutStackFrames(answer: Answer): Answer {
   return { ...answer, headers, body };
 }
 
+const contentTypeOf = (exchange: Exchange) =>
+  ({ headers: { 'content-type': exchange.headers?.['content-type'] ?? '' } }) as never;
+
+/**
+ * Where the built-in host answers differently on purpose: a form body gets flat fields and JSON in another charset
+ * 415 (only the status compares), and a redirect has a plain-text body without Express's negotiation (the status and
+ * Location compare).
+ */
+function expectSameAnswer(
+  exchange: Exchange,
+  viaNative: Answer,
+  viaExpress: Answer,
+  compare = (answer: Answer) => answer,
+) {
+  const request = contentTypeOf(exchange);
+  if (viaExpress.status >= 300 && viaExpress.status < 400) {
+    expect([viaNative.status, viaNative.headers['location']]).toEqual([
+      viaExpress.status,
+      viaExpress.headers['location'],
+    ]);
+  } else if (exchange.body !== undefined && isUrlencoded(request)) {
+    expect(viaNative.status).toBe(viaExpress.status);
+  } else if (exchange.body !== undefined && isJson(request) && !isUtf8Json(request)) {
+    expect([415, viaExpress.status]).toContain(viaNative.status);
+  } else {
+    expect(compare(viaNative)).toEqual(compare(viaExpress));
+  }
+}
+
 const exchangeLabel = (exchange: Exchange) =>
   `${exchange.method} ${exchange.path} ${JSON.stringify(exchange.headers ?? {})}`;
 
-/** Every exchange answers the same on the node:http host and the Express host of the installed Express `major`. */
-export function describeParityWithExpress(major: ExpressFlavor['major']): void {
+/** Every exchange answers the same on the node:http host and the Express 5 host, but for its listed differences. */
+export function describeParityWithExpress(): void {
   describe.each([
     ['default options', undefined],
     ['CORS on and a 1kb body limit', { cors: { origin: ['http://127.0.0.1'], credentials: true }, bodyLimit: '1kb' }],
     ['explicit allowed hosts', { security: { dnsRebindingProtection: { allowedHosts: ['127.0.0.1'] } } }],
-  ])(`the node:http host and the Express ${major} host, with %s`, (_name, options) => {
+  ])('the node:http host and the Express host, with %s', (_name, options) => {
     let pair: HostPair;
 
     beforeAll(async () => {
       jest.spyOn(console, 'log').mockImplementation(() => undefined);
-      pair = await startPair({ major }, options as never, sdkLikeRoutes);
+      pair = await startPair(options as never, sdkLikeRoutes);
     });
 
     afterAll(async () => {
@@ -424,12 +448,12 @@ export function describeParityWithExpress(major: ExpressFlavor['major']): void {
       async (_label, exchange) => {
         const viaExpress = normalized(await send(pair.express, exchange), pair.express);
         const viaNative = normalized(await send(pair.native, exchange), pair.native);
-        expect(withoutStackFrames(viaNative)).toEqual(withoutStackFrames(viaExpress));
+        expectSameAnswer(exchange, viaNative, viaExpress, withoutStackFrames);
       },
     );
   });
 
-  describe(`the node:http host and the Express ${major} host in production`, () => {
+  describe('the node:http host and the Express host in production', () => {
     let pair: HostPair;
     const env = process.env['NODE_ENV'];
 
@@ -437,7 +461,7 @@ export function describeParityWithExpress(major: ExpressFlavor['major']): void {
       process.env['NODE_ENV'] = 'production';
       jest.spyOn(console, 'log').mockImplementation(() => undefined);
       jest.spyOn(console, 'error').mockImplementation(() => undefined);
-      pair = await startPair({ major }, undefined, sdkLikeRoutes);
+      pair = await startPair(undefined, sdkLikeRoutes);
     });
 
     afterAll(async () => {
@@ -451,7 +475,7 @@ export function describeParityWithExpress(major: ExpressFlavor['major']): void {
       async (_label, exchange) => {
         const viaExpress = normalized(await send(pair.express, exchange), pair.express);
         const viaNative = normalized(await send(pair.native, exchange), pair.native);
-        expect(viaNative).toEqual(viaExpress);
+        expectSameAnswer(exchange, viaNative, viaExpress);
       },
     );
   });

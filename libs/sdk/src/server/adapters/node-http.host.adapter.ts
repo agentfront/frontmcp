@@ -1,10 +1,7 @@
 // server/adapters/node-http.host.adapter.ts
 //
-// The HTTP host of a server whose routes are all FrontMCP's own (#948): an Express app's request pipeline on
-// node:http, without loading Express. A server that adds a route or middleware of its own, a request only Express
-// parses the same way (a form body, a JSON body in another charset or compressed, a query string under Express 4),
-// and the serverless handler all get the Express app as before, built the first time one needs it, and say so once.
-// Without Express installed, or with `future.builtInHost`, the host is `native`: it serves everything itself (#1539).
+// The built-in HTTP host of every Node server (#1582): an Express 5 app's request pipeline on node:http, without
+// Express. `hostFactory: expressHost()` from `@frontmcp/host-express` is the opt-in to Express.
 import * as http from 'node:http';
 import * as querystring from 'node:querystring';
 
@@ -12,16 +9,13 @@ import { type HttpMethod, type ServerRequestHandler } from '../../common';
 import { HttpHostFeatureError } from '../../errors/transport.errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
 import { resolveSecurityHeaders } from '../middleware/csp.middleware';
-import { isSdkHttpHandler } from '../sdk-http-handler';
 import { HostServerAdapter } from './base.host.adapter';
-import type { ExpressHostAdapter } from './express.host.adapter';
 import {
   answerRequestError,
   DEFAULT_EXPRESS_BODY_LIMIT,
   HttpListener,
   isJson,
   isUrlencoded,
-  isUtf8Json,
   planHostValidation,
   requestTimeouts,
   SERVER_DRAIN_MS,
@@ -30,7 +24,6 @@ import {
   type ExpressHostAdapterOptions,
   type HostValidation,
 } from './host-adapter.shared';
-import { ENTRIES_IN_2, EXPRESS_ROUTES_IN_2, HostNotices } from './host-notices';
 import {
   bodyParserLimit,
   finalHandler,
@@ -41,12 +34,11 @@ import {
   send,
   sendOptions,
   status,
-  type ExpressFlavor,
 } from './node-http/express-compat';
+import { BUILT_IN_FLAVOR } from './node-http/flavor';
 import { bodyStream, clientError, readBody, type BodyError } from './node-http/read-body';
 import { parseRequestUrl } from './node-http/request-url';
 import {
-  compileExpress4Path,
   compileExpress5Path,
   isSupportedPath,
   Router,
@@ -58,17 +50,6 @@ import {
 } from './node-http/router';
 import { optionalPackage } from './optional-package';
 import { keepBodyBytes, utf8JsonParserWith, type BodyReader } from './utf8-json.body';
-
-export type { ExpressFlavor } from './node-http/express-compat';
-
-type Registration =
-  | { kind: 'route'; method: HttpMethod; path: string; handler: ServerRequestHandler }
-  | { kind: 'middleware'; path: string; handler: ServerRequestHandler };
-
-/** Whether this host answers a registration itself: FrontMCP's own handler, on a path its router matches as Express does. */
-function servesNatively(registration: Registration): boolean {
-  return isSdkHttpHandler(registration.handler) && isSupportedPath(registration.path);
-}
 
 /** type-is's `hasBody`: a request with a Transfer-Encoding or a numeric Content-Length. */
 function hasBody(req: http.IncomingMessage): boolean {
@@ -95,7 +76,7 @@ function charsetOf(req: http.IncomingMessage): string {
 
 /**
  * body-parser 2's `raw()` read, for the bodies this host parses (`matches`), with body-parser's limit, errors,
- * draining and decoding of gzip, deflate and br; the others go to Express, or get 415 on a native host.
+ * draining and decoding of gzip, deflate and br.
  */
 function readBodyOf(limit: number | string, matches: (req: http.IncomingMessage) => boolean): BodyReader {
   const byteLimit = bodyParserLimit(limit);
@@ -149,8 +130,8 @@ function readBodyOf(limit: number | string, matches: (req: http.IncomingMessage)
 /** body-parser's urlencoded parameter limit. */
 const FORM_PARAMETER_LIMIT = 1000;
 
-/** The native host's form parser: flat fields (`a[b]=1` stays the key `a[b]`), a repeated field as an array. */
-function nativeFormParser(limit: number | string): BodyReader {
+/** The form parser: flat fields (`a[b]=1` stays the key `a[b]`), a repeated field as an array. */
+function formParser(limit: number | string): BodyReader {
   const read = readBodyOf(limit, (req) => isUrlencoded(req));
   return (req, res, next) => {
     const request = req as NativeRequest;
@@ -176,8 +157,8 @@ function nativeFormParser(limit: number | string): BodyReader {
   };
 }
 
-/** The native host's answer to a body in a charset other than UTF-8: 415. */
-const nativeBodyGate: RequestHandler = (req, _res, next) => {
+/** The answer to a body in a charset other than UTF-8: 415. */
+const charsetGate: RequestHandler = (req, _res, next) => {
   if (isRequestFinished(req) || !hasBody(req) || !(isJson(req) || isUrlencoded(req))) return next();
   const charset = charsetOf(req);
   if (charset !== 'utf-8') {
@@ -241,31 +222,12 @@ function refuseExpressMembers(prototype: object, owner: 'req' | 'res', names: st
       get() {
         throw new HttpHostFeatureError(
           `${owner}.${name}`,
-          'it is an Express member; install @frontmcp/host-express (npm i @frontmcp/host-express express cors)',
+          'it is an Express member; serve on the Express host: npm i @frontmcp/host-express express cors, then http.hostFactory: expressHost()',
         );
       },
     });
   }
 }
-
-/** What the server tells the host: whether it is native, and where its one-time notices go. */
-export interface NodeHttpHostSettings {
-  /** Serve every request without Express: no Express installed, or `future.builtInHost`. */
-  native?: boolean;
-  notices?: HostNotices;
-}
-
-/** Why a request goes to Express on a host that is not native: the notice key and what it says. */
-const EXPRESS_REQUESTS = {
-  query:
-    'A query string is parsed by Express 4 (qs). In 2.0 the built-in host parses it as flat fields (a[b]=1 stays the key "a[b]").',
-  form: 'A form body (application/x-www-form-urlencoded) is parsed by Express (qs). In 2.0 the built-in host parses it as flat fields (a[b]=1 stays the key "a[b]").',
-  charset:
-    'A JSON body in a charset other than UTF-8 is decoded by Express. In 2.0 the built-in host answers it 415 Unsupported Media Type.',
-} as const;
-
-/** Why a request goes to Express; `quiet` for one 2.0 serves the same way (a compressed body is decoded then, #1584). */
-type ExpressRequestReason = keyof typeof EXPRESS_REQUESTS | 'routes' | 'quiet';
 
 /** body-parser 2's `read()` for a request one of its parsers does not parse: `req.body` exists from then on. */
 const markBodyUnparsed: RequestHandler = (req, _res, next) => {
@@ -273,12 +235,63 @@ const markBodyUnparsed: RequestHandler = (req, _res, next) => {
   next();
 };
 
-/**
- * The node:http host. Construct it as `ExpressHostAdapter`; the installed Express decides what an Express app
- * would do (`flavor`).
- */
+/** The path, when this host's router matches it as Express 5 does; a path only Express's router reads is refused. */
+function assertSupportedPath(path: string): string {
+  if (!isSupportedPath(path)) {
+    throw new HttpHostFeatureError(
+      `The path ${path}`,
+      "its syntax needs Express's router; use literal and :name segments, or serve on expressHost() of @frontmcp/host-express",
+    );
+  }
+  return path;
+}
+
+/** The handler in the three-argument form the Express host wraps each handler in (enhancedHandler). */
+function asRequestHandler(handler: ServerRequestHandler): RequestHandler {
+  const run = handler as unknown as RequestHandler;
+  return (req, res, next) => run(req, res, next);
+}
+
+/** The request and response classes: an Express 5 request's `path` and `query`, and `res.status/send/json/redirect`. */
+function messageClasses(): { requestClass: typeof http.IncomingMessage; responseClass: typeof http.ServerResponse } {
+  const flavor = BUILT_IN_FLAVOR;
+  class NodeHttpRequest extends http.IncomingMessage {
+    get path(): string {
+      return parseRequestUrl(this)?.pathname as string;
+    }
+  }
+  Object.defineProperty(NodeHttpRequest.prototype, 'query', {
+    configurable: true,
+    enumerable: true,
+    get(this: NativeRequest) {
+      return querystring.parse(parseRequestUrl(this)?.query ?? '');
+    },
+  });
+  class NodeHttpResponse extends http.ServerResponse<NodeHttpRequest> {
+    status(code: number): this {
+      status(this, code, flavor);
+      return this;
+    }
+    send(body?: unknown): this {
+      send(this.req as unknown as NativeRequest, this as unknown as NativeResponse, body, flavor);
+      return this;
+    }
+    json(body?: unknown): this {
+      json(this.req as unknown as NativeRequest, this as unknown as NativeResponse, body, flavor);
+      return this;
+    }
+    redirect(statusOrUrl: number | string, url?: string): void {
+      const args = (url === undefined ? [statusOrUrl] : [statusOrUrl, url]) as [number | string, string?];
+      redirect(this.req as unknown as NativeRequest, this as unknown as NativeResponse, args);
+    }
+  }
+  refuseExpressMembers(NodeHttpRequest.prototype, 'req', EXPRESS_ONLY_REQUEST);
+  refuseExpressMembers(NodeHttpResponse.prototype, 'res', EXPRESS_ONLY_RESPONSE);
+  return { requestClass: NodeHttpRequest, responseClass: NodeHttpResponse as typeof http.ServerResponse };
+}
+
+/** The built-in node:http host: the host of every Node server without a `hostFactory`. */
 export class NodeHttpHostAdapter extends HostServerAdapter {
-  private readonly registrations: Registration[] = [];
   private readonly app: Router;
   private readonly router: Router;
   private readonly requestClass: typeof http.IncomingMessage;
@@ -286,33 +299,22 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
   /** The app's environment, as Express reads it when the app is created. */
   private readonly env = process.env['NODE_ENV'] || 'development';
   private prepared = false;
-  private serveAll = true;
-  private express?: ExpressHostAdapter;
-  private readonly native: boolean;
-  private readonly notices: HostNotices;
   private readonly listener: HttpListener;
-  private listening = false;
   /** Active host-validation middleware, or undefined while nothing is enforced. */
   private hostValidation?: HostValidation;
   /** Builds the derived allow-list, once this process commits to listening. */
   private deriveHostValidation?: DeriveHostValidation;
 
-  constructor(
-    private readonly options: ExpressHostAdapterOptions | undefined,
-    private readonly flavor: ExpressFlavor,
-    settings: NodeHttpHostSettings = {},
-  ) {
+  constructor(options?: ExpressHostAdapterOptions) {
     super();
-    this.native = settings.native ?? false;
-    this.notices = settings.notices ?? new HostNotices();
     const hooks = {
-      compilePath: flavor.major >= 5 ? compileExpress5Path : compileExpress4Path,
-      dotEndsMountPath: flavor.major < 5,
-      sendOptions: (res: NativeResponse, methods: string[]) => sendOptions(res.req, res, methods, flavor),
+      compilePath: compileExpress5Path,
+      dotEndsMountPath: false,
+      sendOptions: (res: NativeResponse, methods: string[]) => sendOptions(res.req, res, methods, BUILT_IN_FLAVOR),
     };
     this.app = new Router(hooks);
     this.router = new Router(hooks);
-    ({ requestClass: this.requestClass, responseClass: this.responseClass } = this.messageClasses());
+    ({ requestClass: this.requestClass, responseClass: this.responseClass } = messageClasses());
     const timeouts = requestTimeouts(options);
     const createServer = () =>
       withRequestTimeouts(
@@ -322,16 +324,8 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
         ),
         timeouts,
       );
-    // The same line as the Express host's, which deployments read to know the server is up
-    this.listener = new HttpListener(createServer, 'Express');
+    this.listener = new HttpListener(createServer, 'node:http');
 
-    if (flavor.major < 5) {
-      // Express 4's query middleware: an empty query string parses to {} (a non-empty one goes to Express)
-      this.app.use('/', (req, _res, next) => {
-        if (!req.query) req.query = {};
-        next();
-      });
-    }
     // expressInit: link the request and response, and give the response its locals
     this.app.use('/', (req, res, next) => {
       req.res = res;
@@ -376,14 +370,9 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
     }
 
     const jsonLimit = options?.bodyLimit ?? DEFAULT_EXPRESS_BODY_LIMIT;
-    if (this.native) {
-      this.app.use('/', nativeBodyGate);
-      this.app.use('/', nativeFormParser(options?.urlencodedLimit ?? jsonLimit) as unknown as RequestHandler);
-    } else {
-      this.app.use('/', markBodyUnparsed);
-    }
-    const jsonBody = readBodyOf(jsonLimit, this.native ? isJson : isUtf8Json);
-    this.app.use('/', utf8JsonParserWith(jsonBody) as unknown as RequestHandler);
+    this.app.use('/', charsetGate);
+    this.app.use('/', formParser(options?.urlencodedLimit ?? jsonLimit) as unknown as RequestHandler);
+    this.app.use('/', utf8JsonParserWith(readBodyOf(jsonLimit, isJson)) as unknown as RequestHandler);
     this.app.use('/', markBodyUnparsed);
     // A body the parsers refuse is answered by `answerRequestError`, which `prepare()` adds after the routes.
 
@@ -397,109 +386,12 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
     });
   }
 
-  /** The request and response classes of the server: an Express request's `path` (and Express 5's `query`), and `res.status/send/json/redirect`. */
-  private messageClasses(): { requestClass: typeof http.IncomingMessage; responseClass: typeof http.ServerResponse } {
-    const flavor = this.flavor;
-    class NodeHttpRequest extends http.IncomingMessage {
-      get path(): string {
-        return parseRequestUrl(this)?.pathname as string;
-      }
-    }
-    if (flavor.major >= 5) {
-      Object.defineProperty(NodeHttpRequest.prototype, 'query', {
-        configurable: true,
-        enumerable: true,
-        get(this: NativeRequest) {
-          return querystring.parse(parseRequestUrl(this)?.query ?? '');
-        },
-      });
-    }
-    const native = this.native;
-    class NodeHttpResponse extends http.ServerResponse<NodeHttpRequest> {
-      status(code: number): this {
-        status(this, code, flavor);
-        return this;
-      }
-      send(body?: unknown): this {
-        send(this.req as unknown as NativeRequest, this as unknown as NativeResponse, body, flavor);
-        return this;
-      }
-      json(body?: unknown): this {
-        json(this.req as unknown as NativeRequest, this as unknown as NativeResponse, body, flavor);
-        return this;
-      }
-      redirect(statusOrUrl: number | string, url?: string): void {
-        const args = (url === undefined ? [statusOrUrl] : [statusOrUrl, url]) as [number | string, string?];
-        redirect(this.req as unknown as NativeRequest, this as unknown as NativeResponse, args, native);
-      }
-    }
-    if (native) {
-      refuseExpressMembers(NodeHttpRequest.prototype, 'req', EXPRESS_ONLY_REQUEST);
-      refuseExpressMembers(NodeHttpResponse.prototype, 'res', EXPRESS_ONLY_RESPONSE);
-    }
-    return { requestClass: NodeHttpRequest, responseClass: NodeHttpResponse as typeof http.ServerResponse };
-  }
-
   registerRoute(method: HttpMethod, path: string, handler: ServerRequestHandler) {
-    this.record({ kind: 'route', method, path, handler });
+    this.router.route(method, assertSupportedPath(path), asRequestHandler(handler));
   }
 
   registerMiddleware(entryPath: string, handler: ServerRequestHandler) {
-    this.record({ kind: 'middleware', path: entryPath, handler });
-  }
-
-  /** Records a registration once Express accepts it: a path Express refuses throws here, as it does on Express. */
-  private record(registration: Registration): void {
-    if (this.native && !isSupportedPath(registration.path)) {
-      throw new HttpHostFeatureError(
-        `The path ${registration.path}`,
-        "its syntax needs Express's router; use literal and :name segments, or install @frontmcp/host-express",
-      );
-    }
-    const servedHere = this.serveAll && (this.native || servesNatively(registration));
-    if (this.express) replay(this.express, registration);
-    else if (!servedHere) this.express = this.createExpressHost([...this.registrations, registration]);
-    this.registrations.push(registration);
-    if (!servedHere) {
-      if (this.serveAll) this.noticeExpressServesAll(registration);
-      this.serveAll = false;
-      return;
-    }
-    const handler = registration.handler as unknown as RequestHandler;
-    // The Express host wraps each handler in a three-argument one (enhancedHandler)
-    const enhanced: RequestHandler = (req, res, next) => handler(req, res, next);
-    if (registration.kind === 'route') this.router.route(registration.method, registration.path, enhanced);
-    else this.router.use(registration.path, enhanced);
-  }
-
-  private noticeExpressServesAll(registration: Registration): void {
-    const what =
-      registration.kind === 'route'
-        ? `${registration.method} ${registration.path}`
-        : `Middleware on ${registration.path || '/'}`;
-    const why = isSupportedPath(registration.path)
-      ? "is the server's own"
-      : "has a path syntax only Express's router matches";
-    this.notices.deprecated(
-      'express-routes',
-      `${what} ${why}, so Express serves every request. ${EXPRESS_ROUTES_IN_2}`,
-      ENTRIES_IN_2.builtInHost,
-    );
-  }
-
-  /** The Express host serving what this one does not, built on first use with every registration so far. */
-  private expressHost(): ExpressHostAdapter {
-    this.express ??= this.createExpressHost(this.registrations);
-    return this.express;
-  }
-
-  private createExpressHost(registrations: readonly Registration[]): ExpressHostAdapter {
-    const { ExpressHostAdapter } = require('#express-host') as typeof import('#express-host');
-    const host = new ExpressHostAdapter(this.options);
-    for (const registration of registrations) replay(host, registration);
-    if (this.listening) host.adoptHostValidation(this.hostValidation);
-    if (this.prepared) host.prepare();
-    return host;
+    this.router.use(assertSupportedPath(entryPath), asRequestHandler(handler));
   }
 
   prepare(): void {
@@ -507,37 +399,17 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
     this.prepared = true;
     this.app.use('/', this.router.asHandler);
     this.app.use('/', answerRequestError as ErrorHandler);
-    this.express?.prepare();
   }
 
-  /** The Express app for serverless exports, or the request listener on a native host. */
-  getHandler(): unknown {
-    this.prepare();
-    return this.native ? this.handleRequest : this.expressHost().getHandler();
+  /** This host's Node request listener: what `getRequestListener()` returns. */
+  getHandler(): http.RequestListener {
+    return this.getRequestListener();
   }
 
   /** This host's Node request listener, for `http.createServer()` or a serverless platform. */
   override getRequestListener(): http.RequestListener {
     this.prepare();
     return this.handleRequest;
-  }
-
-  /** Why a request goes to the Express app: a route of the server's own, or a body or query Express parses. */
-  private expressReason(req: http.IncomingMessage): ExpressRequestReason | undefined {
-    if (this.native) return undefined;
-    if (!this.serveAll) return 'routes';
-    if (this.flavor.major < 5) {
-      const query = queryOf(req);
-      // A target the URL parser can't read goes to this host's router, which answers 404 as Express does
-      if (query === undefined) return undefined;
-      if (typeof query === 'string' && query.length > 0) return 'query';
-    }
-    if (!hasBody(req)) return undefined;
-    if (isUrlencoded(req)) return 'form';
-    if (!isJson(req)) return undefined;
-    if ((req.headers['content-encoding'] || 'identity').toLowerCase() !== 'identity') return 'quiet';
-    if (!isUtf8Json(req)) return charsetOf(req) === 'utf-8' ? 'quiet' : 'charset';
-    return undefined;
   }
 
   private readonly handleRequest = (req: http.IncomingMessage, res: http.ServerResponse): void => {
@@ -547,15 +419,6 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
     const request = req as NativeRequest;
     const response = res as NativeResponse;
     try {
-      const reason = this.expressReason(req);
-      if (reason) {
-        if (reason in EXPRESS_REQUESTS) {
-          const key = reason as keyof typeof EXPRESS_REQUESTS;
-          this.notices.deprecated(key, EXPRESS_REQUESTS[key], ENTRIES_IN_2.requestBodies);
-        }
-        (this.expressHost().getHandler() as http.RequestListener)(req, res);
-        return;
-      }
       this.app.handle(request, response, finalHandler(request, response, this.env));
     } catch (error) {
       answerRequestError(error, request, response, () => response.destroy());
@@ -572,8 +435,6 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
           this.hostValidation =
             this.deriveHostValidation(boundPortOrSocketPath, boundAddress, loopbackNames) ?? this.hostValidation;
         }
-        this.listening = true;
-        this.express?.adoptHostValidation(this.hostValidation);
       },
       this.startupLog,
     );
@@ -588,20 +449,6 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
   override async stop(drainMs = SERVER_DRAIN_MS): Promise<void> {
     await this.listener.close(drainMs);
   }
-}
-
-/** The request's query string, null without one, or undefined when the URL parser can't read its target. */
-function queryOf(req: http.IncomingMessage): string | null | undefined {
-  try {
-    return parseRequestUrl(req)?.query ?? null;
-  } catch {
-    return undefined;
-  }
-}
-
-function replay(host: ExpressHostAdapter, registration: Registration): void {
-  if (registration.kind === 'route') host.registerRoute(registration.method, registration.path, registration.handler);
-  else host.registerMiddleware(registration.path, registration.handler);
 }
 
 export type { NextFunction };
