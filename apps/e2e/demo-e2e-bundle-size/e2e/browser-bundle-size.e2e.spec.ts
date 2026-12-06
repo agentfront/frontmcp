@@ -163,7 +163,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +22: an app's list hooks run on its own app's slice (#1706)
 // Then +197: servingMode 'hybrid' served as 'static' (#1706)
 // Then +63: namespaced names joined through NAMESPACED_NAME_SEPARATOR, and the 128-character check (#1706)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 809_540;
+// Then +37: tool names an LLM provider accepts, mapped back to the server's names (#1706)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 809_577;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
