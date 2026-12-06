@@ -213,7 +213,8 @@ its tool ran; `review` for a call a call-phase decision of the review or a budge
 `durationMs` and `resultBytes`. A call's result is kept
 only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`. A run a call's client
 signal stopped (credentials, client input, a missing capability) is kept too, as `tool_error` with the calls that ran,
-before `codecall:execute` answers the signal; that answer carries no `runId`.
+before `codecall:execute` answers the signal; that answer carries no `runId`. Once a signal stops the run no later call reaches its tool,
+also one that was already waiting in its call flow (a hook, input validation): it fails as a call made after the stop.
 
 Records live in the result-handle store (`ResultHandleStore` from `@frontmcp/plugin-result-handles`): encrypted under
 keys derived from the run id, the owner and a server secret, so only the owner reads one, until `runs.ttlSeconds`. A
