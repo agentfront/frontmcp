@@ -13,6 +13,7 @@
  */
 
 import { resolveRequiredScopes, type AuthoritiesMetadata } from '@frontmcp/auth';
+import { escapeControlCharacters } from '@frontmcp/utils';
 
 import { loadRemoteAppCapabilities } from '../app/remote-capabilities.utils';
 import { argumentsAsParsed } from '../builtin/authorities/authorities-input';
@@ -161,7 +162,7 @@ export async function toolCallRefusal(scope: Scope, input: ToolCallGateInput): P
   } catch (error) {
     // The flow checks the same again, and answers what failed here
     scope.logger.verbose?.(
-      `tools/call gate: could not judge "${input.name}", leaving it to the flow: ${String(error)}`,
+      `tools/call gate: could not judge "${escapeControlCharacters(input.name)}", leaving it to the flow: ${String(error)}`,
     );
     return undefined;
   }
@@ -174,5 +175,6 @@ export async function toolCallRefusal(scope: Scope, input: ToolCallGateInput): P
   // The session's latest list or the list the call names showed it, or neither is known here: the flow decides
   if (listedHere === true || listedInNamedList === true) return undefined;
   if (listedHere === undefined && listedSurface !== undefined) return undefined;
+  if (!tool) scope.logger.warn(`findTool: tool "${escapeControlCharacters(input.name)}" not found`);
   return new ToolNotFoundError(input.name, tool ? reason : availabilityHiding(scope, input.name));
 }
