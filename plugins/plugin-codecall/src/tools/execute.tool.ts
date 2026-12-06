@@ -1,8 +1,9 @@
 // file: libs/plugins/src/codecall/tools/execute.tool.ts
 
 import {
-  FlowControl,
+  failureOf,
   getCallSurface,
+  passesThroughCallTool,
   toMcpError,
   Tool,
   ToolContext,
@@ -132,12 +133,6 @@ function getErrorCode(error: unknown, clientError: McpError): ToolCallErrorCode 
       return TOOL_CALL_ERROR_CODES.RATE_LIMITED;
   }
   return clientError.statusCode === 429 ? TOOL_CALL_ERROR_CODES.RATE_LIMITED : TOOL_CALL_ERROR_CODES.EXECUTION;
-}
-
-/** The error a failed call stands for: the one the tool passed to `this.fail()`, not the signal that carried it. */
-function failureOf(error: unknown): unknown {
-  if (!(error instanceof FlowControl) || error.type !== 'fail') return error;
-  return (error as { originalError?: unknown }).originalError ?? error;
 }
 
 /** The failed call as the script sees it: the message an MCP client would be told, or the code's generic one for an internal error. */
@@ -423,6 +418,10 @@ export abstract class CodeCallScriptTool extends ToolContext {
     // namespaced bindings delegate to this same closure rather than nesting.
     const callDepth = 1;
     let toolCallCount = 0;
+    // A signal the client or the user must handle (input required, credentials, a missing capability, ...) that a
+    // call failed with. It stops the run, whatever the script catches, and fails this tool with it unwrapped, as
+    // `this.callTool()` passes it through, so the client still sees it.
+    let stoppedFor: unknown;
 
     // Set up the VM environment with tool integration
     const allowedToolSet = allowedTools ? new Set(allowedTools) : null;
@@ -437,6 +436,13 @@ export abstract class CodeCallScriptTool extends ToolContext {
         call?: ScriptToolCall,
       ): Promise<TResult | ToolCallResult<TResult>> => {
         const throwOnError = options?.throwOnError !== false; // Default: true
+
+        // The run waits for the client: no further call reaches a tool
+        if (stoppedFor !== undefined) {
+          const error = toolCallErrorOf(stoppedFor, name);
+          if (throwOnError) throw error;
+          return { success: false, error };
+        }
 
         // ============================================================
         // SECURITY LAYER 1: Self-reference blocking (FIRST CHECK)
@@ -559,7 +565,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
           // Error sanitization - NEVER expose internal details
           // ============================================================
 
-          const sanitizedError = toolCallErrorOf(error, name);
+          const failure = failureOf(error);
+          if (passesThroughCallTool(failure)) stoppedFor ??= failure;
+          const sanitizedError = toolCallErrorOf(failure, name);
           if (failedInputValidation() || budgetedCall?.refusal) markRefusedBeforeTool(sanitizedError);
           else if (enteredTool) markReachedTool(sanitizedError);
 
@@ -676,6 +684,10 @@ export abstract class CodeCallScriptTool extends ToolContext {
         hooks && { hooks, context: reviewContextOf(this, callerSurface) },
       );
       const durationMs = elapsed(executionResult.stats?.duration);
+      if (stoppedFor !== undefined) {
+        audit?.logExecutionFailure(executionId, script, durationMs, 'stopped for the client');
+        throw stoppedFor;
+      }
 
       const reviewOutcome =
         executionResult.review && executionResult.error?.code !== RUN_DIVERGED
@@ -772,6 +784,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         logs: executionResult.logs.length > 0 ? executionResult.logs : undefined,
       };
     } catch (error: unknown) {
+      if (stoppedFor !== undefined) throw stoppedFor;
       // Type-safe error handling
       const errorName = error instanceof Error ? error.name : 'Error';
       const errorMessage = error instanceof Error ? error.message : String(error);

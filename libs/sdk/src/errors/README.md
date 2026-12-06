@@ -19,6 +19,7 @@ const response = formatMcpErrorResponse(error);
 
 ```
 McpError (abstract base)
+├── CalledToolError (a failed this.callTool(); public when the called tool's error is)
 ├── PublicMcpError (safe to expose to clients)
 │   ├── ToolError (a message for the model; this.fail('message') makes one)
 │   ├── ToolNotFoundError
@@ -169,6 +170,9 @@ task runner (which stores exactly what it returns), `skills/*`, `events/*` and t
   plain `Error`'s message is masked in production on every path; development shows it with `MASKED_ERROR_HINT`.
 - **Recognised by brand.** A FrontMCP error carries `Symbol.for('frontmcp.error')` and a string `code`
   (`isFrontMcpError` in `@frontmcp/utils`), so another copy of the SDK's error answers the same.
+- **A failed `this.callTool()`** rejects with `CalledToolError` (`CALLED_TOOL_FAILED`, `cause`, `innerCode`,
+  `innerTool`), so uncaught it answers as the caller's failure, naming the called tool. The signals the client or
+  the user must handle pass through unwrapped (`passesThroughCallTool`, codes in `CALL_TOOL_PASS_THROUGH_CODES`).
 - **Logged once**, with the `errorId` the client sees.
 - On protocol 2026-07-28 `-32002` is `-32602`; a missing client capability is `-32021` with HTTP 400. Nothing
   else in `-32020..-32099` is emitted.

@@ -72,6 +72,8 @@ export {
 // One error contract: the answer every error gets on every path
 export {
   toMcpAnswer,
+  // The error a failed flow stands for: what this.fail() passed, for a plugin that catches a flow's failure
+  failureOf,
   type McpAnswer,
   type McpAnswerContext,
   type ErrorStage,
@@ -96,6 +98,12 @@ export type { AuthorizationRequiredParams, AuthorizationRequiredMeta } from './a
 // Export tool-level credential gate error (checkToolCredentials stage)
 export { ToolCredentialsRequiredError } from './tool-credentials-required.error';
 export { ToolCallError } from './tool-call.error';
+export {
+  CalledToolError,
+  CALL_TOOL_PASS_THROUGH_CODES,
+  passesThroughCallTool,
+  isCalledToolError,
+} from './called-tool.error';
 export { describeConfigIssues } from './misconfiguration';
 export { SessionIdentityRequiredError } from './session-identity-required.error';
 export type { ToolCredentialsRequiredData } from './tool-credentials-required.error';
