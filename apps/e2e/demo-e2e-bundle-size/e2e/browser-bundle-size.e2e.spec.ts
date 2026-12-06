@@ -110,8 +110,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +60 and +60: the review fixes (#1704): a call from an older list that showed the tool, handled() stays terminal
   // Then +2,683 and +2,681: the second review round (#1704): direct calls pass the tools/call gate, URL elicitation
   // only where the server enables it and the method can ask, telemetry without connect links
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_390_528 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_397_716 },
+  // Then +302 and +302: the third review round (#1704): the lists each session was given, a direct call's own request
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_390_830 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_398_018 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -152,7 +153,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +469: the job and workflow tools' error classes (#1704)
 // Then +14: the review fixes (#1704): a call from an older list that showed the tool, handled() stays terminal
 // Then +411: the second review round (#1704): direct calls pass the tools/call gate, URL elicitation checks
-const VITE_INITIAL_CHUNK_MAX_BYTES = 808_351;
+// Then +107: the third review round (#1704): the lists each session was given, a direct call's own request
+const VITE_INITIAL_CHUNK_MAX_BYTES = 808_458;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
