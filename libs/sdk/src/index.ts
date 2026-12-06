@@ -28,6 +28,7 @@ export type {
   SharedServerTransport,
 } from './shared/shared-server.options';
 export { assertStaticStartupConfig } from './front-mcp/static-startup.check';
+export { assertExplicitAuth } from './front-mcp/explicit-auth.check';
 export { registerOptionalModule } from './scope/optional-dependency.util';
 export { refusePluginStoreInBrowser, type PluginStoreInBrowser } from './scope/browser-stores';
 export {

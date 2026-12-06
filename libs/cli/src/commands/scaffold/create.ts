@@ -228,6 +228,7 @@ import { CalcApp } from './calc.app';
 @FrontMcp({
   info: { name: 'Demo 🚀', version: '0.1.0' },
   apps: [CalcApp],
+  auth: { mode: 'public' },
 })
 export default class Server {}
 `;

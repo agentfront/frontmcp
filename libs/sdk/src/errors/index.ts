@@ -397,6 +397,7 @@ export {
   SessionVerificationFailedError,
   ContextExtensionNotAvailableError,
   ScopeConfigurationError,
+  AuthModeRequiredError,
   HaConfigurationError,
   InvokeStateMissingKeyError,
   SkillSessionError,

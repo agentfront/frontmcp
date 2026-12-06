@@ -61,6 +61,22 @@ export class ScopeConfigurationError extends InternalMcpError {
 }
 
 /**
+ * Thrown at startup when a production server that serves HTTP sets no `auth`: it would be open to anyone without
+ * anyone choosing that. `auth: { mode: 'public' }` written in the config keeps an open server.
+ */
+export class AuthModeRequiredError extends InternalMcpError {
+  constructor(scopes: readonly string[] = []) {
+    const where = scopes.length > 0 ? ` (the splitByApp apps ${scopes.join(', ')} set none)` : '';
+    super(
+      `A production server must set auth explicitly${where}. Set auth in @FrontMcp: ` +
+        "{ mode: 'transparent' }, 'local', 'remote' or 'static' to require a token, or { mode: 'public' } to keep " +
+        'the server open to anyone.',
+      'AUTH_MODE_REQUIRED',
+    );
+  }
+}
+
+/**
  * Thrown when HA (High Availability) configuration is invalid or missing.
  */
 export class HaConfigurationError extends InternalMcpError {

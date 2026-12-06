@@ -600,9 +600,25 @@ auth: { mode: 'remote', provider: 'https://login.example.com/tenant', clientId: 
 
 ## BC2-026: A production server sets auth explicitly
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high
 
-A production server with no `auth` set (implicit `public` mode) fails startup with a message naming the setting; `mode: 'public'` stays available when written (#1633). Development and tests are unchanged.
+In 1.x a server with no `auth` serves in public mode: anyone who reaches it can call every tool, in production too (#1633). In 2.0 a production server (`NODE_ENV=production`) that serves HTTP and sets no `auth` refuses to start with `AuthModeRequiredError` (`AUTH_MODE_REQUIRED`), whose message names `auth` and the modes; on Workers and other deferred builds, requests are answered 500 `server_misconfigured` with that code until it is set. A `splitByApp` server starts when every app sets its own `auth`, and the error names the apps that set none. `auth: { mode: 'public' }` written in the config keeps an open server, as before. Unchanged: development and tests (any other `NODE_ENV`), and the entries that serve in process (`runStdio()`, `createDirect()`, `connect()`, the CLI, `runUnixSocket()`), which are not checked. To prepare: add `auth` to `@FrontMcp`, either `{ mode: 'public' }` to keep the server open or the mode that fits (`transparent` to verify your identity provider's tokens, `local` or `remote` for FrontMCP's own OAuth server, `static` for fixed keys). `frontmcp create` and the Nx generators write `auth: { mode: 'public' }`.
+
+**Before:**
+
+```typescript
+// 1.x: no auth means public mode, in production too
+@FrontMcp({ info, apps: [CrmApp] })
+```
+
+**After:**
+
+```typescript
+// 2.0: production refuses to start without auth (AUTH_MODE_REQUIRED); write the mode you mean
+@FrontMcp({ info, apps: [CrmApp], auth: { mode: 'public' } })
+// or require a token
+@FrontMcp({ info, apps: [CrmApp], auth: { mode: 'transparent', provider: 'https://auth.example.com' } })
+```
 
 **Automatic fix:** no
 

@@ -19,6 +19,7 @@ FrontMcp({
   apps: [MemoryApp],
   logging: { level: LogLevel.Warn },
   http: { port: Number(port) },
+  auth: { mode: 'public' },
 })(Server);
 
 process.on('message', (message) => {
