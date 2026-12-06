@@ -310,6 +310,21 @@ describe('job execution', () => {
     expect(willRetryJobAttempt(crashed, 1, 3)).toBe(true);
   });
 
+  it("judges a tool's failed call to another tool by the innermost tool's error", () => {
+    const refusedTwoDeep = new CalledToolError(
+      'summarize_ticket',
+      new CalledToolError('get_ticket', new InvalidInputError('bad')),
+    );
+    const crashedTwoDeep = new CalledToolError(
+      'summarize_ticket',
+      new CalledToolError('get_ticket', new ToolExecutionError('get_ticket', new Error('db down'))),
+    );
+
+    expect(willRetryJobAttempt(refusedTwoDeep, 1, 3)).toBe(false);
+    expect(willRetryJobAttempt(crashedTwoDeep, 1, 3)).toBe(true);
+    expect(willRetryJobAttempt(crashedTwoDeep, 3, 3)).toBe(false);
+  });
+
   it('does not retry a job that fails with a PublicMcpError', async () => {
     refusalRuns = 0;
 

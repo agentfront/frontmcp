@@ -1,7 +1,7 @@
 import { z } from '@frontmcp/lazy-zod';
 
 import { Tool, ToolContext } from '../../common';
-import { GenericServerError, JobRunNotFoundError } from '../../errors';
+import { JobRunNotFoundError, JobsDisabledError } from '../../errors';
 import { jobExecutionManagerOf, mayAccessRun } from '../job-run-access';
 
 @Tool({
@@ -21,7 +21,7 @@ export default class CancelJobTool extends ToolContext {
   async execute(input: { runId: string }) {
     const executionManager = jobExecutionManagerOf(this.scope);
     if (!executionManager) {
-      return this.fail(new GenericServerError('Jobs system is not enabled'));
+      return this.fail(new JobsDisabledError('job'));
     }
 
     // A run the caller may not cancel reads like an unknown one (GHSA-58v2-gpcc-jmqv)

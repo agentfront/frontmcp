@@ -41,6 +41,24 @@ export const ECOMMERCE_OPENAPI_SPEC = {
         },
       },
     },
+    '/products/{id}/reviews': {
+      get: {
+        operationId: 'listProductReviews',
+        summary: 'List the reviews of a product',
+        // No schema: any value passes the argument check, so the adapter's own shape check answers
+        parameters: [{ name: 'id', in: 'path', required: true, schema: {} }],
+        responses: { '200': { description: 'Reviews' } },
+      },
+    },
+    '/store/settings': {
+      get: {
+        operationId: 'getStoreSettings',
+        summary: "Read the store's settings",
+        // The server fills the tenant header in (inputTransforms); no schema, so only the adapter's shape check answers
+        parameters: [{ name: 'tenant', in: 'header', required: true, schema: {} }],
+        responses: { '200': { description: 'Settings' } },
+      },
+    },
     '/auth/register': {
       post: {
         operationId: 'registerUser',

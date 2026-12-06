@@ -56,6 +56,30 @@ class FlakyJob extends JobContext {
   }
 }
 
+@Tool({ name: 'ticket-lookup', description: 'Looks a ticket up by its id', inputSchema: { id: z.string() } })
+class TicketLookupTool extends ToolContext {
+  async execute({ id }: { id: string }) {
+    return { id };
+  }
+}
+
+/** Calls `ticket-lookup` with an id it refuses, a failure no retry can fix. */
+@Tool({ name: 'ticket-summary', description: 'Summarizes a ticket through ticket-lookup', inputSchema: {} })
+class TicketSummaryTool extends ToolContext {
+  async execute() {
+    return this.callTool('ticket-lookup', { id: 7 });
+  }
+}
+
+@Job({ name: 'ticket-digest', inputSchema: {}, outputSchema: {}, retry: { maxAttempts: 3, backoffMs: 0 } })
+class TicketDigestJob extends JobContext {
+  async execute() {
+    this.log(`attempt ${this.attempt}`);
+    await this.callTool('ticket-summary', {});
+    return {};
+  }
+}
+
 @Job({ name: 'gated', inputSchema: {}, outputSchema: {} })
 class GatedJob extends JobContext {
   async execute() {
@@ -174,7 +198,19 @@ class OpenGateTool extends ToolContext {
 @App({
   name: 'RunRecord',
   description: 'Jobs and workflows whose runs keep their logs, progress and step results',
-  jobs: [ReportJob, WhoAmIJob, HalfwayJob, FailsJob, FlakyJob, GatedJob, QuickJob, BrokenStepJob, SleepyJob, FollowJob],
+  jobs: [
+    ReportJob,
+    WhoAmIJob,
+    HalfwayJob,
+    FailsJob,
+    FlakyJob,
+    TicketDigestJob,
+    GatedJob,
+    QuickJob,
+    BrokenStepJob,
+    SleepyJob,
+    FollowJob,
+  ],
   workflows: [
     NightlyWorkflow,
     BreaksWorkflow,
@@ -185,6 +221,6 @@ class OpenGateTool extends ToolContext {
     EagerWorkflow,
     DanglingWorkflow,
   ],
-  tools: [RunEventsTool, OpenGateTool],
+  tools: [RunEventsTool, OpenGateTool, TicketLookupTool, TicketSummaryTool],
 })
 export class RunRecordApp {}

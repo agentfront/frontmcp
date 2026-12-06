@@ -152,6 +152,17 @@ test.describe('Job and workflow run records E2E', () => {
       expect(lines((await jobStatus(mcp, runId)).logs)).toEqual(['attempt 1', 'attempt 2']);
     });
 
+    test('does not retry a run whose tool failed on a tool it called with input it refuses', async ({ mcp }) => {
+      const runId = await startInBackground(mcp, 'execute_job', 'ticket-digest');
+
+      const status = await until(
+        () => jobStatus(mcp, runId),
+        (s) => FINISHED.includes(s.state),
+      );
+      expect(status.state).toBe('failed');
+      expect(lines(status.logs)).toEqual(['attempt 1']);
+    });
+
     test('shows the logs of a run while it runs', async ({ mcp }) => {
       const runId = await startInBackground(mcp, 'execute_job', 'gated');
       try {

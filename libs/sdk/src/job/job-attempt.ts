@@ -159,14 +159,13 @@ export function parseJobInput(job: JobEntry, input: unknown): ReturnType<JobEntr
  * is not retried, because the job ran to completion and running it again would repeat its side
  * effects; nor is a `PublicMcpError` (bad input, a denial, a cancel, a shutdown, an admission refusal,
  * or a failure the job chose to report), which another attempt would only repeat. A timeout is. A failed
- * `this.callTool()` (`CalledToolError`) is judged by the called tool's error.
+ * `this.callTool()` (`CalledToolError`) is judged by the error of the innermost tool that failed.
  */
 export function willRetryJobAttempt(error: unknown, attempt: number, maxAttempts: number): boolean {
   if (attempt >= maxAttempts) return false;
-  const failure =
-    error instanceof FlowControl ? ((error as { originalError?: unknown }).originalError ?? error) : error;
-  // A tool the job called with `this.callTool()` failed: retried as that tool's error would be
-  const cause = isCalledToolError(failure) ? failure.cause : failure;
+  let cause = error instanceof FlowControl ? ((error as { originalError?: unknown }).originalError ?? error) : error;
+  // A failed `this.callTool()`, maybe through tools calling tools: retried as the innermost tool's error would be
+  while (isCalledToolError(cause)) cause = cause.cause;
   if (cause instanceof JobTimeoutError) return true;
   return !(cause instanceof PublicMcpError || cause instanceof InvalidOutputError);
 }

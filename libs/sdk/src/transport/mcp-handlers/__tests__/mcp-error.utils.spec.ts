@@ -181,8 +181,9 @@ describe('protocolErrorOf remedies', () => {
 });
 
 describe('answerClientOf', () => {
-  const sessions = (capabilities: Record<string, unknown> | undefined) => ({
+  const sessions = (capabilities: Record<string, unknown> | undefined, elicitationEnabled = true) => ({
     getClientCapabilities: () => capabilities,
+    elicitationEnabled,
   });
 
   it("reads a 2025-era session's declared URL-mode elicitation", () => {
@@ -201,10 +202,22 @@ describe('answerClientOf', () => {
   it("reads the 2026-07-28 request's capabilities from the MRTR exchange on ctx, which also asks for input", () => {
     const mrtrExchange = { supportsElicitation: (mode: string) => mode === 'url', resolveElicitation: jest.fn() };
 
-    expect(answerClientOf({ mrtrExchange })).toEqual({ urlElicitation: true, inputExchange: mrtrExchange });
-    expect(answerContextOf('tools/call', { mrtrExchange, protocolVersion: '2026-07-28' }).client).toEqual({
+    expect(answerClientOf({ mrtrExchange }, sessions(undefined))).toEqual({
       urlElicitation: true,
       inputExchange: mrtrExchange,
     });
+    expect(
+      answerContextOf('tools/call', { mrtrExchange, protocolVersion: '2026-07-28' }, { sessions: sessions(undefined) })
+        .client,
+    ).toEqual({ urlElicitation: true, inputExchange: mrtrExchange });
+  });
+
+  it('knows nothing when the server does not enable elicitation, whatever the client declared', () => {
+    const mrtrExchange = { supportsElicitation: () => true, resolveElicitation: jest.fn() };
+    const disabled = sessions({ elicitation: { url: {} } }, false);
+
+    expect(answerClientOf({ authInfo: { sessionId: 's1' } }, disabled)).toBeUndefined();
+    expect(answerClientOf({ mrtrExchange }, disabled)).toBeUndefined();
+    expect(answerClientOf({ mrtrExchange })).toBeUndefined();
   });
 });

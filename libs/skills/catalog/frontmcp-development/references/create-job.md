@@ -141,7 +141,7 @@ class GenerateReportJob extends JobContext {
 
 Configure automatic retries with exponential backoff using the `retry` field.
 
-**What is retried.** A failed attempt is retried while `maxAttempts` leaves attempts, unless it failed with a `PublicMcpError` (or a subclass), which another attempt would only repeat: input that doesn't match the `inputSchema` (`INVALID_INPUT`, with the issues and no stack, before `execute()` runs), a permission denial, a cancel, a shutdown, an admission refusal, or an error the job throws on purpose (`this.fail(new PublicMcpError(...))`). A result that fails `outputSchema` (`INVALID_OUTPUT`) is not retried either. A timeout (`JOB_TIMEOUT`) and any other error are. A workflow step follows the same rules. Up to 1.11.2 bad input failed with `TOOL_EXECUTION_ERROR` and the raw `ZodError` with its stack, and was retried, as was a `PublicMcpError`.
+**What is retried.** A failed attempt is retried while `maxAttempts` leaves attempts, unless it failed with a `PublicMcpError` (or a subclass), which another attempt would only repeat: input that doesn't match the `inputSchema` (`INVALID_INPUT`, with the issues and no stack, before `execute()` runs), a permission denial, a cancel, a shutdown, an admission refusal, or an error the job throws on purpose (`this.fail(new PublicMcpError(...))`). A result that fails `outputSchema` (`INVALID_OUTPUT`) is not retried either. A timeout (`JOB_TIMEOUT`) and any other error are. A failed `this.callTool()` (`CALLED_TOOL_FAILED`) is judged by the error of the innermost tool that failed, through tools calling tools. A workflow step follows the same rules. Up to 1.11.2 bad input failed with `TOOL_EXECUTION_ERROR` and the raw `ZodError` with its stack, and was retried, as was a `PublicMcpError`.
 
 ### RetryPolicy Fields
 
@@ -676,6 +676,20 @@ Workflows expose a parallel set: `list_workflows`, `execute_workflow`, `get_work
 Leave it off unless an agent is genuinely meant to author jobs — with it on, any caller who reaches the tool list can author and run code on the server.
 
 `get_job_status` / `get_workflow_status` (and `job://runs/{runId}`) return runs started by the calling subject, and another caller's runs only when the job or workflow declares a `read` rule the caller passes; a run record carries the job's inputs and results, so any other `runId` reads as "not found".
+
+The management tools answer each refusal as an `isError` result with its own `_meta.code` and a message the caller reads in production too:
+
+| Code                 | When                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------- |
+| `JOB_RUN_NOT_FOUND`  | `get_job_status`, `get_workflow_status` or `cancel_job` with an unknown run (`_meta.runId`) |
+| `JOBS_DISABLED`      | A job or workflow tool imported by hand while jobs are off (`JobsDisabledError`)            |
+| `JOB_ALREADY_EXISTS` | `register_job` / `register_workflow` with a name already taken                              |
+| `JOB_NOT_AUTHORIZED` | A job or workflow that doesn't exist, or that the caller may not touch                      |
+| `INVALID_INPUT`      | `update_*` or `remove_*` of an entry declared in code                                       |
+
+With `jobs.enabled` off the server registers none of these tools, so a call to one is an unknown tool (`-32602`, `TOOL_NOT_FOUND`).
+
+In 1.x an unknown run was `INVALID_INPUT` from `get_job_status` and a masked `SERVER_ERROR` from `get_workflow_status`, and a disabled jobs system, a taken name or removing an entry declared in code were plain errors, masked as `SERVER_ERROR` in production (#1704).
 
 For finer-grained control, opt out of auto-registration by importing the tool classes manually:
 

@@ -11,6 +11,7 @@ import type { InterceptorChain } from '../interceptor';
 import { errorMessage, isAbortError, markInterceptedError } from './error-utils';
 import {
   acknowledgedFilterIn,
+  httpRefusalIn,
   isStatelessRequest,
   jsonRpcErrorIn,
   revisionHeaders,
@@ -235,10 +236,8 @@ export class StreamableHttpTransport implements McpTransport {
         this.log(`HTTP Error ${response.status}: ${errorText}`);
 
         // A FrontMCP 2.0 server answers every refusal on the MCP endpoint with an HTTP error carrying the JSON-RPC
-        // error (`data.code` says which), on every protocol revision; 401/403 stay `HTTP 401` / `HTTP 403`, which
-        // the client's authentication handling reads
-        const rpcError = !isAuthStatus(response.status) ? jsonRpcErrorIn(errorText) : undefined;
-        jsonResponse = rpcError ?? {
+        // error (`data.code` says which), on every protocol revision
+        jsonResponse = httpRefusalIn(response.status, errorText) ?? {
           jsonrpc: '2.0',
           id: message.id ?? null,
           error: {
@@ -1066,8 +1065,4 @@ function parsedJsonRpc(data: string): Record<string, unknown> | undefined {
   } catch {
     return undefined;
   }
-}
-
-function isAuthStatus(status: number): boolean {
-  return status === 401 || status === 403;
 }

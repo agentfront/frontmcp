@@ -266,6 +266,18 @@ describe('SseTransport (legacy HTTP+SSE)', () => {
     expect(response).toEqual({ jsonrpc: '2.0', id: 9, error: refusal.error });
   });
 
+  it('keeps the JSON-RPC error of a 401, data.code included, its message starting HTTP 401', async () => {
+    stubSseServer();
+    const transport = new SseTransport({ baseUrl: BASE_URL, publicMode: true });
+    await transport.connect();
+    const error = { code: -32001, message: 'Unauthorized', data: { code: 'UNAUTHORIZED', errorId: 'err_3' } };
+    stubSseServer({ postStatus: 401, postBody: JSON.stringify({ jsonrpc: '2.0', id: 9, error }) });
+
+    const response = await transport.request({ jsonrpc: '2.0', id: 9, method: 'tools/list' });
+
+    expect(response.error).toEqual({ ...error, message: 'HTTP 401: Unauthorized' });
+  });
+
   it('times out a request the stream never answers', async () => {
     stubSseServer({ answer: () => undefined });
     const transport = new SseTransport({ baseUrl: BASE_URL, publicMode: true, timeout: 100 });

@@ -21,15 +21,15 @@ import { sha256Hex } from '@frontmcp/utils';
 import { issuerSubjectKey, resolveIssuer } from '../../common/utils/issuer-subject.utils';
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
 import { type FrontMcpContext } from '../../context';
-import { toMcpAnswer, type AnswerLogger } from '../../errors';
-import { isInputRequired, resultTextOf } from '../../errors/mcp-answer';
+import { InvalidRequestParamsError, toMcpAnswer, type AnswerLogger } from '../../errors';
+import { isInputRequired, MRTR_CAPABLE_METHODS, resultTextOf } from '../../errors/mcp-answer';
 import { type Scope } from '../../scope';
 import { type TaskRecord } from '../../task/task.types';
 import { isToolHiddenFrom } from '../../tool/tool-call-gate';
 import { buildScopedServerOptions } from '../build-scoped-server-options';
 import { createMcpHandlers, methodOfSchema } from '../mcp-handlers';
-import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
 import { type McpHandler, type McpHandlerOptions } from '../mcp-handlers/mcp-handlers.types';
+import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
 import { buildDiscoverResult } from './discover';
 import { buildInputRequiredResult, MrtrExchange } from './mrtr';
 import { type RequestNotificationSink } from './request-notifications';
@@ -82,13 +82,7 @@ export type DispatchResult =
   | { kind: 'result'; result: Record<string, unknown> }
   | { kind: 'error'; status: number; error: JsonRpcErrorPayload };
 
-/**
- * Requests that MAY return an `InputRequiredResult`.
- *
- * The spec enumerates these three and adds "Servers MUST NOT send
- * `InputRequiredResult` responses on any other client requests."
- */
-export const MRTR_CAPABLE_METHODS = ['tools/call', 'prompts/get', 'resources/read'] as const;
+export { MRTR_CAPABLE_METHODS };
 
 /**
  * Identify the caller for `requestState` binding.
@@ -238,14 +232,17 @@ const MRTR_PARAMS_SCHEMA = z.object({
   params: z.object({ inputResponses: z.record(z.string(), z.record(z.string(), z.unknown())).optional() }).optional(),
 });
 
-/** Name what a request gets wrong for its method, or `undefined` when it fits the handler's request schema. */
-function describeInvalidParams(schema: McpHandler['requestSchema'], body: Record<string, unknown>): string | undefined {
+/** What a request gets wrong for its method, or `undefined` when it fits the handler's request schema. */
+function invalidParamsOf(
+  schema: McpHandler['requestSchema'],
+  body: Record<string, unknown>,
+): InvalidRequestParamsError | undefined {
   const issues = [schema.safeParse(body), MRTR_PARAMS_SCHEMA.safeParse(body)].flatMap((parsed) =>
     parsed.success ? [] : parsed.error.issues,
   );
   if (issues.length === 0) return undefined;
   const problems = issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
-  return `Invalid params: ${problems.join('; ')}`;
+  return new InvalidRequestParamsError(`Invalid params: ${problems.join('; ')}`, issues);
 }
 
 /**
@@ -367,9 +364,9 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     return { kind: 'error', status: 404, error: { code: -32601, message: `Method not found: ${method}` } };
   }
 
-  const invalidParams = describeInvalidParams(handler.requestSchema, body);
+  const invalidParams = invalidParamsOf(handler.requestSchema, body);
   if (invalidParams) {
-    return { kind: 'error', status: 200, error: { code: -32602, message: invalidParams } };
+    return { kind: 'error', ...toJsonRpcError(invalidParams, method, scope.logger) };
   }
 
   // Every request carries its own MRTR exchange: capabilities are per-request in

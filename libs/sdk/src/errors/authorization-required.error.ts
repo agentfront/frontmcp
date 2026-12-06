@@ -173,11 +173,14 @@ export class AuthorizationRequiredError extends PublicMcpError {
   }
 
   /**
-   * What the model reads and tells the user: the message, with the authorization page when there is one. The page
-   * is bound to the signed-in browser, so passing it through the model is safe.
+   * What the model reads and tells the user: the message, with the authorization page when there is one.
    */
   override getPublicMessage(): string {
     return this.authUrl ? withLink(this.message, this.authUrl) : this.message;
+  }
+
+  override getTelemetryMessage(): string {
+    return this.message;
   }
 
   override publicData(): Omit<AuthorizationRequiredMeta, 'code' | 'errorId' | 'timestamp'> {
@@ -231,7 +234,12 @@ export function withLink(message: string, url: string): string {
   return `${message.slice(0, end)}: ${url}`;
 }
 
-/** Whether a URL is absolute http(s): a URL-mode elicitation can't name a path-only page. */
+/** Whether a URL is a complete absolute http(s) URL with a host: a URL-mode elicitation can't name anything less. */
 export function isAbsoluteHttpUrl(url: string): boolean {
-  return /^https?:\/\//i.test(url);
+  try {
+    const parsed = new URL(url);
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname !== '';
+  } catch {
+    return false;
+  }
 }

@@ -1,6 +1,7 @@
 import { App } from '@frontmcp/sdk';
 
 import { DevOpsPlugin } from './plugins/devops-plugin';
+import { BuildStatusResource } from './resources/build-status.resource';
 import {
   AdminGatedSkill,
   DeploySkill,
@@ -21,6 +22,7 @@ import { SlackNotifyTool } from './tools/slack-notify.tool';
 @App({
   name: 'skills-e2e',
   tools: [GitHubGetPRTool, GitHubAddCommentTool, SlackNotifyTool, AdminActionTool],
+  resources: [BuildStatusResource],
   skills: [
     ReviewPRSkill,
     NotifyTeamSkill,

@@ -1205,6 +1205,11 @@ export class NotificationService {
     return this.servers.get(sessionId)?.clientCapabilities;
   }
 
+  /** Whether the server enables elicitation (`elicitation.enabled`): only then is a client asked to open a page. */
+  get elicitationEnabled(): boolean {
+    return this.scope.metadata.elicitation?.enabled === true;
+  }
+
   /**
    * Set client info for a session and auto-detect the AI platform type.
    * Called during initialization to store who the client is.

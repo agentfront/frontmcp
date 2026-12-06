@@ -211,7 +211,16 @@ runtimes), `tool`, `argumentsHash` (SHA-256 of the arguments' canonical JSON), `
 `review`; `execute` once the call flow entered the tool, whatever its error's code; `result` for a result refused after
 its tool ran; `review` for a call a call-phase decision of the review or a budget refused before it reached its tool),
 `durationMs` and `resultBytes`. A call's result is kept
-only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`.
+only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`. A run a call's client
+signal stopped (credentials, client input, a missing capability) is kept too, as `tool_error` with the calls that ran,
+before `codecall:execute` answers the signal; that answer carries no `runId`. A resumed run such a signal stops is kept
+the same way, never `paused`: a later `codecall:resume` of it is refused with `RUN_NOT_PAUSED`, whose message says to run
+the script again with `codecall:execute` once the client has handled the signal (credentials or input). A fresh
+`codecall:execute` does not replay the stopped run's journal: every call runs again, so a write that completed before
+the stop is repeated. Make such writes idempotent, or have the script check whether its work is already done before it
+writes. Once a signal
+stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
+validation): it fails as a call made after the stop, and takes nothing from a budget.
 
 Records live in the result-handle store (`ResultHandleStore` from `@frontmcp/plugin-result-handles`): encrypted under
 keys derived from the run id, the owner and a server secret, so only the owner reads one, until `runs.ttlSeconds`. A
@@ -396,6 +405,7 @@ CodeCallPlugin.init({
 - Namespace bindings (`mail.send({...})` for a tool named `mail.send`) are AgentScript wrappers over `callTool()` inside the sandbox: they count toward `vm.maxToolCalls` and pass the rate limit and suspicious-sequence checks exactly like `callTool('mail.send', {...})`. A binding with no argument sends `{}`.
 - The sandbox's rate checks: more than `vm.rapidEnumerationThreshold` calls (default 30; per tool with `vm.rapidEnumerationOverrides`) to one tool within about 2 seconds stop the script with `Suspicious pattern detected: … [RAPID_ENUMERATION]`, and all tool calls together are capped at 100 per second. Calls made through `parallel()` count, so a `parallel()` of 31 calls to one tool is stopped by default; batch it, or raise the threshold. The sandbox's message says "in 5s", but it keeps only the last 2 seconds of calls. The `codecall:execute` description names the effective limit.
 - A failed `callTool()` carries one of these codes (`error.code` with `{ throwOnError: false }`, the thrown error's `code`, and `tool_error.code` when the script doesn't catch it): `NOT_FOUND`, `VALIDATION` (the input fails the tool's schema), `EXECUTION`, `TIMEOUT` (the tool ran past its `timeout.executeMs`), `ACCESS_DENIED`, `RATE_LIMITED` (a rate limit, quota or concurrency limit refused the call), `RESULT_TOO_LARGE` (the result holds more values than `vm.maxSanitizeProperties`). Up to 1.9.4 schema and rate-limit refusals came back as `EXECUTION`.
+- CodeCall's exported error classes are FrontMCP errors: `SelfReferenceError` (`SELF_REFERENCE`, 403), `ToolAccessDeniedError` (`ACCESS_DENIED`, 403; the client reads `Access denied for tool "<name>"`, the reason stays in the server's log) and `ToolNotFoundError` (the SDK's `ToolNotFoundError`, `TOOL_NOT_FOUND`, the answer an unknown tool gets). Thrown from a hook or tool of your own, each answers with its code and message; in 1.x they were plain errors, masked as `TOOL_EXECUTION_ERROR` in production (#1704).
 - `vm.maxSanitizeProperties` (`secure`: 2,000) counts every array item and object key of a value, at every depth, and applies to each tool result and to the script's return value. A tool result over it fails that call with `RESULT_TOO_LARGE`, and the message names the tool and the count (`The result of "list_items" holds 5,549 values ...`); a return value over it is a `runtime_error` that says so. A page of about 400 rows of four fields reaches 2,000. Up to 1.12.2 both ended the script with `Tool handler return value exceeds maximum properties (2000).`, naming neither.
 - AgentScript has `Set`, `Map`, `Error`, `TypeError` and `RangeError` (Enclave 2.21). A script that returns a `Set` gives its values as an array, a `Map` its `[key, value]` pairs, and an `Error` `{ name, message }`; their entries count toward `vm.maxSanitizeProperties`. It has no `WeakMap`, `WeakSet`, `Symbol`, `RegExp` (or regex literals), `Promise` or `structuredClone`. The `codecall:execute` description lists those with what to use instead (`Map`, `Set`, plain objects and arrays, `parallel(items, fn)`), and a script that uses one is refused before it runs with the name it wrote and its line (`DISALLOWED_IDENTIFIER (line 2): WeakSet is not available in AgentScript; use a Set`). An undeclared name is refused as written, with the globals a script can use. Up to 1.12.2 the refusal named `__safe_Set`, and with `vm.runtime: 'interpreter'` it named no issue at all.
 - The code comes from the error's type, never from the words of its message, and the message is what an MCP client calling the tool would be told, without stack frames or server paths: a tool's `PublicMcpError` or `this.fail(...)` message reaches the script as written, and an internal error (a plain `Error`) reads `Tool "<name>" execution failed`. Up to 1.11.2 the code was guessed from the message's words, so `User u9 not found` became `NOT_FOUND` with `Tool "<name>" was not found`, and only `VALIDATION` kept the tool's message.
@@ -844,7 +854,11 @@ instead.
 A refused call throws `ApprovalRequiredError`; the client receives an error result whose text is
 exactly the tool's `approvalMessage` (or the default `Tool "<full name>" requires approval to
 execute. Allow?`, or `Tool "<full name>" execution denied.` for a denial) and whose `_meta.code` is
-`APPROVAL_REQUIRED`. The approval errors extend `PublicMcpError`, so this holds in production too:
+`APPROVAL_REQUIRED`, with the approval in `_meta.approval`: `{ tool, state, options? }`, where `state` is
+`'pending'`, `'denied'` or `'expired'` and `options` holds the grant a UI may offer (`allowedScopes`,
+`defaultScope`, `maxTtlMs`; the tool's `category` and `riskLevel` stay on the server). Up to 1.x that data was only in `toJsonRpcError()`, which a tool caller never
+saw; outside `tools/call` the approval errors now answer `-32003` (403) or `-32602` (400), no longer `-32600`
+(#1704). The approval errors extend `PublicMcpError`, so this holds in production too:
 the message is never replaced by `Internal FrontMCP error` and never carries a stack trace (releases
 up to 1.8.5 wrapped refusals as internal server errors).
 

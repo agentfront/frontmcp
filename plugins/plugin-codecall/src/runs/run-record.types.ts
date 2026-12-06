@@ -121,6 +121,8 @@ export interface CodeCallRunRecord {
   outputs?: number;
   /** Set while the run is `paused`: the journal holds the calls before `pause.call`. */
   pause?: CodeCallRunPause;
+  /** Set when a client signal (credentials, client input) a call failed with stopped the run: it is not resumed. */
+  stoppedForClient?: true;
 }
 
 /** The store of run records: `this.get(CodeCallRunStoreToken)`, registered while `runs.enabled` is true. */

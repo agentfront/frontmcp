@@ -1,6 +1,6 @@
 import type { McpOpenAPITool, ParameterMapper, SecurityResolver } from 'mcp-from-openapi';
 
-import { PublicMcpError } from '@frontmcp/sdk';
+import { InvalidInputError, PublicMcpError } from '@frontmcp/sdk';
 import { readTextWithLimit, ResponseTooLargeError, trimTrailing, validateBaseUrl } from '@frontmcp/utils';
 
 /**
@@ -14,22 +14,25 @@ export interface RequestConfig {
 
 /**
  * Coerce a value to string with type validation.
- * Throws if the value is an object/array that can't be safely stringified.
+ * Throws if the value is an object/array that can't be safely stringified: an `InvalidInputError` (`INVALID_INPUT`,
+ * public) for an argument of the call, a plain error (masked) for a value the server's own security config supplied.
+ * The message never holds the value: an `inputTransforms` injector may have put a server secret in the input.
  *
  * @param value - Value to coerce
  * @param paramName - Parameter name for error messages
  * @param location - Parameter location (path/query/header)
+ * @param fromInput - Whether the value is an argument of the call
  * @returns String representation of the value
  */
-function coerceToString(value: unknown, paramName: string, location: string): string {
+function coerceToString(value: unknown, paramName: string, location: string, fromInput = true): string {
   if (value === null || value === undefined) {
     return '';
   }
   if (typeof value === 'object') {
-    if (Array.isArray(value)) {
-      throw new Error(`${location} parameter '${paramName}' cannot be an array. Received: ${JSON.stringify(value)}`);
-    }
-    throw new Error(`${location} parameter '${paramName}' cannot be an object. Received: ${JSON.stringify(value)}`);
+    const kind = Array.isArray(value) ? 'an array' : 'an object';
+    const problem = `${location} parameter '${paramName}' cannot be ${kind}`;
+    if (fromInput) throw new InvalidInputError(problem);
+    throw new Error(problem);
   }
   return String(value);
 }
@@ -76,14 +79,14 @@ function serializeQueryParameter(mapper: ParameterMapper, value: unknown): Query
  * @param name - Cookie name
  * @param value - Cookie value (will be URI encoded)
  */
-function appendCookie(headers: Headers, name: string, value: unknown): void {
+function appendCookie(headers: Headers, name: string, value: unknown, fromInput = true): void {
   // RFC 6265 cookie-name validation (simplified)
   if (!/^[\w!#$%&'*+\-.^`|~]+$/.test(name)) {
     throw new Error(`Invalid cookie name: '${name}'. Cookie names must be valid tokens.`);
   }
 
   const existing = headers.get('Cookie') || '';
-  const cookiePair = `${name}=${encodeURIComponent(coerceToString(value, name, 'cookie'))}`;
+  const cookiePair = `${name}=${encodeURIComponent(coerceToString(value, name, 'cookie', fromInput))}`;
   const combined = existing ? `${existing}; ${cookiePair}` : cookiePair;
   headers.set('Cookie', combined);
 }
@@ -187,7 +190,7 @@ export function buildRequest(
     // Check required parameters
     if (value === undefined || (value === null && !jsonContent)) {
       if (mapper.required) {
-        throw new Error(
+        throw new InvalidInputError(
           `Required ${mapper.type} parameter '${mapper.key}' (input: '${mapper.inputKey}') is missing for operation '${tool.name}'`,
         );
       }
@@ -276,19 +279,19 @@ export function buildRequest(
           `This could indicate a security misconfiguration in operation '${tool.name}'.`,
       );
     }
-    queryParams.set(key, coerceToString(value, key, 'security query'));
+    queryParams.set(key, coerceToString(value, key, 'security query', false));
   });
 
   // Add cookies from a security context
   if (security.cookies && Object.keys(security.cookies).length > 0) {
     Object.entries(security.cookies).forEach(([key, value]) => {
-      appendCookie(headers, key, value);
+      appendCookie(headers, key, value, false);
     });
   }
 
-  // Ensure all path parameters are resolved
+  // Ensure all path parameters are resolved: an argument's value is encoded, so a brace left is a parameter not sent
   if (path.includes('{')) {
-    throw new Error(`Failed to resolve all path parameters in ${path} for operation ${tool.name}`);
+    throw new InvalidInputError(`Failed to resolve all path parameters in ${path} for operation ${tool.name}`);
   }
 
   // Build final URL

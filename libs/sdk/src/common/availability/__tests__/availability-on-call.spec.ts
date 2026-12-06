@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 
-import { type GetPromptResult, type ReadResourceResult } from '@frontmcp/protocol';
+import { type CallToolResult, type GetPromptResult, type ReadResourceResult } from '@frontmcp/protocol';
 
 import {
   createTestFetchServer,
@@ -358,18 +358,18 @@ describe('availableWhen on the MCP call paths', () => {
   });
 });
 
-/** A direct client's tools/call answer, with the tool's own name taken out. */
 /** What a connect() client's call settled with, the tool's name redacted, without the development-only line. */
-async function toolAnswer(call: Promise<unknown>, name: string): Promise<Record<string, unknown>> {
+async function toolAnswer(call: Promise<CallToolResult>, name: string): Promise<Record<string, unknown>> {
   const redact = (text: string | undefined) => text?.split('\n(Development only:')[0].split(name).join('<entry>');
   try {
-    const answer = (await call) as {
-      isError?: boolean;
-      content?: Array<{ text?: string }>;
-      _meta?: Record<string, unknown>;
-    };
+    const answer = await call;
     if (answer.isError !== true) return { result: 'served' };
-    return { isError: true, code: answer._meta?.['code'], text: redact(answer.content?.[0]?.text) };
+    const [first] = answer.content;
+    return {
+      isError: true,
+      code: answer._meta?.['code'],
+      text: redact(first?.type === 'text' ? first.text : undefined),
+    };
   } catch (error) {
     const refusal = error as { code?: number; message?: string; data?: Record<string, unknown> };
     return { error: refusal.code, code: refusal.data?.['code'], text: redact(refusal.message) };
@@ -386,8 +386,10 @@ describe('availableWhen.surface for the in-process CLI client', () => {
     try {
       const listed = JSON.stringify(await client.listTools());
       const cliOnly = JSON.stringify(await client.callTool('cli_only_tool', {}));
-      const agentOnly = await toolAnswer(client.callTool('agent_only_tool', {}), 'agent_only_tool');
-      const unknown = await toolAnswer(client.callTool('no_such_tool', {}), 'no_such_tool');
+      // An MCP client's callTool() answers a CallToolResult; DirectClient types it for every LLM platform
+      const callTool = (name: string) => client.callTool(name, {}) as Promise<CallToolResult>;
+      const agentOnly = await toolAnswer(callTool('agent_only_tool'), 'agent_only_tool');
+      const unknown = await toolAnswer(callTool('no_such_tool'), 'no_such_tool');
 
       expect({
         listsCliOnly: listed.includes('"cli_only_tool"'),

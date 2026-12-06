@@ -107,5 +107,35 @@ describe('ToolCredentialsRequiredError', () => {
         [],
       );
     });
+
+    it('names none for a connect URL without a host', () => {
+      expect(
+        new ToolCredentialsRequiredError({
+          toolId: 'deploy',
+          providers: ['github'],
+          authUrl: 'https://',
+        }).urlElicitations(),
+      ).toEqual([]);
+    });
+
+    it('reads only the pages given, never an inherited property, for a provider named constructor', () => {
+      const unmapped = new ToolCredentialsRequiredError({
+        toolId: 'deploy',
+        providers: ['constructor', 'github'],
+        authUrls: { github: CONNECT_URL },
+      });
+      const mapped = new ToolCredentialsRequiredError({
+        toolId: 'deploy',
+        providers: ['constructor'],
+        authUrls: { constructor: CONNECT_URL },
+      });
+
+      expect(unmapped.authUrl).toBe(CONNECT_URL);
+      expect(unmapped.getPublicMessage()).toBe(`Connect constructor and github to use deploy: ${CONNECT_URL}`);
+      expect(unmapped.urlElicitations()).toEqual([]);
+      expect(mapped.urlElicitations()).toEqual([
+        expect.objectContaining({ key: 'connect-constructor', url: CONNECT_URL }),
+      ]);
+    });
   });
 });

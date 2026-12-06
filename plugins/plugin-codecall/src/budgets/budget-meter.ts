@@ -143,6 +143,8 @@ export interface BudgetedCall {
   refusal?: BudgetVerdict;
   /** Counts the records the call reported, once. */
   end(): Promise<void>;
+  /** Gives back what admitting the call took (its count, the grants it spent) when it stops before its tool starts. */
+  cancel(): Promise<void>;
 }
 
 /** The budgets of one caller for one run: looked at before each call, spent and counted as it enters its tool. */
@@ -185,6 +187,7 @@ export class BudgetMeter {
   startCall(call: BudgetCall): BudgetedCall {
     let recordsChanged = 0;
     let ended = false;
+    const admission: Release[] = [];
     const budgetedCall: BudgetedCall = {
       dispatch: {
         onRecordsChanged: (count) => {
@@ -195,7 +198,7 @@ export class BudgetMeter {
           else recordsChanged += count;
         },
         beforeExecute: async () => {
-          const verdict = await this.admit(call);
+          const verdict = await this.admit(call, admission);
           const { decision } = verdict;
           if (decision.decision === 'allow') return;
           budgetedCall.refusal = verdict;
@@ -207,12 +210,16 @@ export class BudgetMeter {
         ended = true;
         if (recordsChanged > 0) await this.countRecords(recordsChanged);
       },
+      cancel: () => this.giveBack(admission.splice(0)),
     };
     return budgetedCall;
   }
 
-  /** As the call enters its tool: counted at once, then kept only with grants for every budget that leaves it over. */
-  private async admit(call: BudgetCall): Promise<BudgetVerdict> {
+  /**
+   * As the call enters its tool: counted at once, then kept only with grants for every budget that leaves it over. What
+   * an admitted call took goes into `admission`, to give back if it stops before its tool starts.
+   */
+  private async admit(call: BudgetCall, admission: Release[]): Promise<BudgetVerdict> {
     if (this.countLost) return this.unavailable(call, true);
     const claimed: Release[] = [];
     let reservation: CallReservation | undefined;
@@ -228,7 +235,9 @@ export class BudgetMeter {
       this.warn('codecall: could not admit a call against the budgets', error);
       return this.unavailable(call, true);
     } finally {
-      if (!admitted) await this.giveBack([...claimed, () => reservation?.release() ?? Promise.resolve()]);
+      const taken = [...claimed, () => reservation?.release() ?? Promise.resolve()];
+      if (admitted) admission.push(...taken);
+      else await this.giveBack(taken);
     }
   }
 

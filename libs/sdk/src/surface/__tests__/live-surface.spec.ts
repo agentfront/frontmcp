@@ -309,6 +309,20 @@ describe('LiveSurface', () => {
       expect(surface.wasListedIn(surfaceHash(['elsewhere']), 'echo')).toBeUndefined();
     });
 
+    it("remembers which of the latest lists each session was given, and not another session's", () => {
+      const surface = surfaceOf(testScope());
+      const older = surface.recordToolList('session-1', ['a', 'b']);
+      const latest = surface.recordToolList('session-1', ['a']);
+      const others = surface.recordToolList('session-2', ['a', 'b', 'c']);
+
+      expect([surface.wasGiven('session-1', older), surface.wasGiven('session-1', latest)]).toEqual([true, true]);
+      expect(surface.wasGiven('session-1', others)).toBe(false);
+      expect(surface.wasGiven(undefined, latest)).toBe(false);
+      expect(surface.wasListed('session-1', 'b')).toBe(false);
+      for (let extra = 0; extra < 8; extra++) surface.recordToolList('session-1', [`y${extra}`]);
+      expect(surface.wasGiven('session-1', older)).toBe(false);
+    });
+
     it('remembers a bounded number of distinct lists, dropping the one listed least recently', () => {
       const scope = testScope();
       const surface = surfaceOf(scope, { maxLists: 1 });

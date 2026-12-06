@@ -7,6 +7,7 @@
  */
 import { expect, test } from '@frontmcp/testing';
 
+import { LISTING_NEEDS_AUTHORIZATION_META } from '../src/apps/proto/plugins/listing-authorization.plugin';
 import { INVALID_PARAMS, mcpStatelessFetch, METHOD_NOT_FOUND, PROTOCOL_20260728 } from './helpers/mcp-stateless-client';
 
 /** GET and DELETE under 2026-07-28: a JSON-RPC refusal with data.code, as every refusal on the MCP endpoint (#1704). */
@@ -140,6 +141,46 @@ test.describe('protocol 2026-07-28 — removals and error codes', () => {
 
     expect(res.status).toBe(202);
     expect((await res.text()).trim()).toBe('');
+  });
+
+  test('a request its method schema refuses answers -32602 with data.code, data.errorId and the issues', async ({
+    server,
+  }) => {
+    const res = await mcpStatelessFetch(server.info.baseUrl, { method: 'tools/list', id: 703, params: { cursor: 42 } });
+
+    expect(res.status).toBe(200);
+    expect(res.json().error).toMatchObject({
+      code: INVALID_PARAMS,
+      message: expect.stringMatching(/^Invalid params: params.cursor: /),
+      data: {
+        code: 'INVALID_REQUEST_PARAMS',
+        errorId: expect.any(String),
+        timestamp: expect.any(String),
+        issues: [{ path: 'params.cursor', message: expect.any(String) }],
+      },
+    });
+  });
+
+  test('a tools/list error the user must act on answers -32003 with its data, even to a URL-mode client', async ({
+    server,
+  }) => {
+    const res = await mcpStatelessFetch(server.info.baseUrl, {
+      method: 'tools/list',
+      id: 704,
+      clientCapabilities: { elicitation: { url: {} } },
+      meta: { [LISTING_NEEDS_AUTHORIZATION_META]: true },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.json().error).toMatchObject({
+      code: -32003,
+      data: {
+        code: 'AUTHORIZATION_REQUIRED',
+        app: 'reports',
+        authUrl: 'https://proto.example.com/oauth/authorize?app=reports',
+        errorId: expect.any(String),
+      },
+    });
   });
 
   test('does not emit notifications/message when no logLevel was requested', async ({ server }) => {

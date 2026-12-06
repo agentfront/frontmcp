@@ -19,8 +19,8 @@
  *   (`Connect github to use deploy_app: <authUrl>`, or a sign-in sentence for a caller that isn't signed in), and
  *   other methods `-32003`; both carry `{ tool, providers, authUrl?, signInRequired? }` next to the contract's fields.
  *
- * The connect link is bound to the signed-in browser, so passing it through the model is safe. It stays out of the
- * error's `message`, which reaches logs, workflow errors and audit trails: only the public message adds it.
+ * The connect link is not yet bound to the browser that received it (#1694), so it is a secret until then. It stays
+ * out of the error's `message`, which reaches logs, workflow errors and audit trails: only the public message adds it.
  */
 import { isAbsoluteHttpUrl, withLink } from './authorization-required.error';
 import { MCP_ERROR_CODES, PublicMcpError, type UrlElicitation } from './mcp.error';
@@ -68,7 +68,7 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
     super(params.message || defaultMessageOf(params), 'TOOL_CREDENTIALS_REQUIRED', 401);
     this.toolId = params.toolId;
     this.providers = params.providers;
-    this.authUrls = { ...params.authUrls };
+    this.authUrls = Object.assign(Object.create(null) as Record<string, string>, params.authUrls);
     this.authUrl = params.authUrl ?? params.providers.map((provider) => this.authUrls[provider]).find(Boolean);
     this.signInRequired = params.signInRequired === true;
   }
@@ -76,6 +76,10 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
   /** What the model reads and tells the user: the message, with the connect page when there is one. */
   override getPublicMessage(): string {
     return this.authUrl && !this.signInRequired ? withLink(this.message, this.authUrl) : this.message;
+  }
+
+  override getTelemetryMessage(): string {
+    return this.message;
   }
 
   override publicData(): ToolCredentialsRequiredData {

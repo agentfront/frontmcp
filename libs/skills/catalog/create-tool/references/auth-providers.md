@@ -154,15 +154,17 @@ flow runs a credential gate **before** `execute()`:
 
 1. The framework aborts the call BEFORE `execute()` runs with `ToolCredentialsRequiredError`.
 2. The answer depends on the client, so the user always sees what to do:
-   - **The client declared URL-mode elicitation** (`capabilities.elicitation.url`): it is asked to open the connect
-     page. On a 2025-11-25 session that is JSON-RPC error **`-32042`** (URLElicitationRequiredError), whose
-     `data.elicitations` lists one URL-mode elicitation per provider (`mode: 'url'`, `elicitationId`, `url`,
-     `message`); the client opens the page and retries the call. On protocol 2026-07-28 it is an `input_required`
-     result whose input request `connect-<provider>` is a URL-mode `elicitation/create`; the client's retry carries
-     the answer, and the gate checks the credential again. A retry that still has no credential (the user declined,
-     or accepted without connecting) gets the result below instead of a new question.
-   - **Any other client**: an `isError` result whose text tells the model what to ask the user, and `_meta` with the
-     same fields:
+   - **The client declared URL-mode elicitation** (`capabilities.elicitation.url`), the server enables elicitation
+     (`elicitation: { enabled: true }`), the caller is signed in, and every missing provider has a complete absolute
+     `http(s)` connect URL: it is asked to open the connect page. On a 2025-11-25 session that is JSON-RPC error
+     **`-32042`** (URLElicitationRequiredError), whose `data.elicitations` lists one URL-mode elicitation per provider
+     (`mode: 'url'`, `elicitationId`, `url`, `message`); the client opens the page and retries the call. On protocol
+     2026-07-28 it is an `input_required` result whose input request `connect-<provider>` is a URL-mode
+     `elicitation/create`; the client's retry carries the answer, and the gate checks the credential again. A retry
+     that still has no credential (the user declined, or accepted without connecting) gets the result below instead
+     of a new question.
+   - **Any other client, or a caller who isn't signed in, or a provider without such a URL**: an `isError` result
+     whose text tells the model what to ask the user, and `_meta` with the same fields:
 
    ```json
    {
@@ -187,8 +189,9 @@ flow runs a credential gate **before** `execute()`:
    - `signInRequired: true` — set instead of `authUrl` when the caller isn't signed in: no connect URL works before
      sign-in, so none is given, and the text says `Sign in to this server, then connect github to use deploy_app.`
 
-   The connect link is bound to the signed-in browser (the link's holder still has to be that user), so passing it
-   through the model is safe. It stays out of the error's own `message`, which reaches logs.
+   The connect link is not yet bound to the browser that received it: until #1694 (in 2.0, before release) binds it,
+   anyone who obtains an unused link can submit a credential through it, so treat a link that passes through the model
+   as a secret. It stays out of the error's own `message`, which reaches logs, spans and request logs.
 
 3. The user opens the URL and connects the credential. A signed-in caller who has no credential vault yet gets one
    created there.
@@ -196,7 +199,8 @@ flow runs a credential gate **before** `execute()`:
 
 A tool that throws `ToolCredentialsRequiredError` itself, or passes it to `this.fail()`, gets the same answer. A
 resource or prompt that raises it is asked the same way with URL-mode elicitation, and otherwise answers JSON-RPC
-`-32003` with the same `data`. A task stores the `isError` result: a stored outcome can't ask the client.
+`-32003` with the same `data`. Any other method (a list hook, `completion/complete`) answers `-32003` on 2026-07-28,
+which has no `input_required` there, and `-32042` to a URL-mode client on a 2025-11-25 session. A task stores the `isError` result: a stored outcome can't ask the client.
 FrontMCP never answers it with `-32001`.
 
 This is handled by the framework — you don't write any of this in `execute()`.

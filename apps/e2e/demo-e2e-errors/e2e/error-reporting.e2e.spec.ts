@@ -8,7 +8,9 @@
  *   no stack of the error it wraps.
  * - A resource error with its own JSON-RPC code names the error in `data.code` too.
  */
-import { expect, test } from '@frontmcp/testing';
+import { expect, McpTestClient, test } from '@frontmcp/testing';
+
+import { CONNECT_PAGE } from '../src/apps/errors/tools/report-failure.tool';
 
 const ELICITATION_OFF = 'Elicitation is disabled on this server.';
 
@@ -89,6 +91,21 @@ test.describe('Error reporting E2E', () => {
     expect(result.text().split('\n')[0]).toBe('Tool "lookup-orders" execution failed: the orders backend is down');
     expect(result.text()).toContain('throw a ToolError');
     expect(result.text()).not.toContain('Original error');
+  });
+
+  test('never asks a URL-mode client to open a connect page on a server without elicitation', async ({ server }) => {
+    const client = await McpTestClient.create({ baseUrl: server.info.baseUrl, transport: 'streamable-http' })
+      .withCapabilities({ elicitation: { form: {}, url: {} } })
+      .buildAndConnect();
+    try {
+      const result = await client.tools.call('report-failure', { how: 'need-connect-page' });
+
+      expect(result).toBeError('TOOL_CREDENTIALS_REQUIRED');
+      expect(result.raw._meta).toMatchObject({ authUrl: CONNECT_PAGE });
+      expect(result.text()).toContain(CONNECT_PAGE);
+    } finally {
+      await client.disconnect();
+    }
   });
 
   test('names a resource error with its own JSON-RPC code in data.code', async ({ mcp }) => {

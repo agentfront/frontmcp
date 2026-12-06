@@ -13,8 +13,12 @@ import {
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, FlowHooksOf, LogLevel, Plugin, Tool, ToolContext } from '../../common';
 import { type EnabledSource } from '../../common/metadata/enabled.metadata';
+import { registerRuntimeTool } from '../../direct/runtime-tools';
+import { ToolNotFoundError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import type { Scope } from '../../scope/scope.instance';
+import { SURFACE_META_KEY } from '../../surface';
+import { toolCallRefusal } from '../tool-call-gate';
 
 /** An `enabled` source a test turns on and off. */
 class Switch implements EnabledSource {
@@ -200,11 +204,109 @@ describe('the tools/call gate on a 2025-11-25 session', () => {
     expect(await refusalOf('no_such_tool')).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND' } });
   });
 
-  it('answers a malformed tools/call with -32602', async () => {
+  it("answers a malformed tools/call with the MCP SDK's -32602, without data", async () => {
     const refusal = await refusalOf('echo', 'not an object');
 
-    expect(refusal?.code).toBe(-32602);
+    expect(refusal).toMatchObject({ code: -32602, message: expect.stringContaining('Invalid tools/call request: ') });
+    expect(refusal?.data).toBeUndefined();
     expect(hookRuns).toEqual([]);
+  });
+});
+
+describe('the tools/call gate for a call from an older tool list', () => {
+  let scope: Scope;
+
+  beforeAll(async () => {
+    [scope] = (await FrontMcpInstance.createForGraph({
+      info: { name: 'tool-call-gate-older-list', version: '1.0.0' },
+      apps: [DeskApp],
+      logging: { level: LogLevel.Off },
+    }).then((instance) => instance.getScopes())) as Scope[];
+  });
+
+  afterAll(async () => {
+    await scope.dispose();
+  });
+
+  /** A session connected here, which is told of each tool list change. */
+  function connectSession(sessionId: string): void {
+    const server = { notification: () => undefined };
+    scope.notifications.registerServer(
+      sessionId,
+      server as unknown as Parameters<typeof scope.notifications.registerServer>[1],
+    );
+  }
+
+  async function listFor(sessionId: string): Promise<string> {
+    const listing = await scope.runFlowForOutput('tools:list-tools', {
+      request: { method: 'tools/list', params: {} },
+      ctx: { authInfo: { sessionId } },
+    });
+    return listing._meta?.[SURFACE_META_KEY] as string;
+  }
+
+  it('leaves to the flow, which answers STALE_TOOL_LIST, a tool the list the call names showed and the latest omits', async () => {
+    const sessionId = 'relisted';
+    connectSession(sessionId);
+    const unregister = await registerRuntimeTool(scope, {
+      name: 'nightly_digest',
+      execute: () => ({ content: [{ type: 'text', text: 'digest' }] }),
+    });
+    const olderList = await listFor(sessionId);
+    unregister();
+    const latestList = await listFor(sessionId);
+    const gateFor = (requestMeta?: Record<string, unknown>) =>
+      toolCallRefusal(scope, { name: 'nightly_digest', args: {}, requestMeta, ctx: { authInfo: { sessionId } } });
+
+    expect(latestList).not.toBe(olderList);
+    expect(await gateFor({ [SURFACE_META_KEY]: olderList })).toBeUndefined();
+    expect(await gateFor({ [SURFACE_META_KEY]: latestList })).toBeInstanceOf(ToolNotFoundError);
+    expect(await gateFor()).toBeInstanceOf(ToolNotFoundError);
+    const flowAnswer = scope.runFlowForOutput('tools:call-tool', {
+      request: {
+        method: 'tools/call',
+        params: { name: 'nightly_digest', arguments: {}, _meta: { [SURFACE_META_KEY]: olderList } },
+      },
+      ctx: { authInfo: { sessionId } },
+    });
+    await expect(flowAnswer).rejects.toMatchObject({ code: 'STALE_TOOL_LIST', toolName: 'nightly_digest' });
+  });
+
+  it('refuses a tool hidden from the session that names a list another session was given, as an unknown tool', async () => {
+    const [viewer, caller] = ['shown-the-tool', 'tool-hidden'];
+    connectSession(viewer);
+    connectSession(caller);
+    const unregister = await registerRuntimeTool(scope, {
+      name: 'payroll_export',
+      execute: () => ({ content: [{ type: 'text', text: 'exported' }] }),
+    });
+    const viewersList = await listFor(viewer);
+    unregister();
+    await listFor(caller);
+
+    expect(
+      await toolCallRefusal(scope, {
+        name: 'payroll_export',
+        args: {},
+        requestMeta: { [SURFACE_META_KEY]: viewersList },
+        ctx: { authInfo: { sessionId: caller } },
+      }),
+    ).toBeInstanceOf(ToolNotFoundError);
+  });
+
+  it('refuses a name neither list showed', async () => {
+    const sessionId = 'never-listed-it';
+    connectSession(sessionId);
+    const latestList = await listFor(sessionId);
+
+    expect(
+      await toolCallRefusal(scope, {
+        name: 'no_such_tool',
+        args: {},
+        requestMeta: { [SURFACE_META_KEY]: latestList },
+        ctx: { authInfo: { sessionId } },
+      }),
+    ).toBeInstanceOf(ToolNotFoundError);
   });
 });
 

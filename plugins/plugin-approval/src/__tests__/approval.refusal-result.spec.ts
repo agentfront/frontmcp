@@ -11,7 +11,7 @@ import { type CallToolResult } from '@frontmcp/protocol';
 import { Client } from '@frontmcp/protocol/client';
 import { App, createInMemoryServer, FrontMcpInstance, LogLevel, Tool, ToolContext } from '@frontmcp/sdk';
 
-import { ApprovalPlugin } from '../index';
+import { ApprovalPlugin, ApprovalRequiredError, ApprovalScope } from '../index';
 
 const APPROVAL_MESSAGE = 'Deploying to production needs a human OK.';
 
@@ -102,6 +102,16 @@ describe.each([
 
     expect(result._meta?.['code']).toBe('APPROVAL_REQUIRED');
   });
+
+  it('carries the approval state and options in _meta.approval (#1704)', async () => {
+    const result = await refusal(connected);
+
+    expect(result._meta?.['approval']).toEqual({
+      tool: 'ops:deploy_service',
+      state: 'pending',
+      options: { defaultScope: 'session' },
+    });
+  });
 });
 
 describe('approval refusal result in production (#647)', () => {
@@ -122,5 +132,35 @@ describe('approval refusal result in production (#647)', () => {
     } finally {
       await connected.close();
     }
+  });
+});
+
+describe('ApprovalRequiredError.publicData', () => {
+  const approvalOptions = {
+    allowedScopes: [ApprovalScope.SESSION],
+    defaultScope: ApprovalScope.SESSION,
+    maxTtlMs: 60_000,
+  };
+
+  it('never offers grant options with a denial', () => {
+    const denial = new ApprovalRequiredError({
+      toolId: 'deploy_service',
+      state: 'denied',
+      message: 'Denied',
+      approvalOptions,
+    });
+
+    expect(denial.publicData()).toEqual({ approval: { tool: 'deploy_service', state: 'denied' } });
+  });
+
+  it('offers them while the approval is pending', () => {
+    const pending = new ApprovalRequiredError({
+      toolId: 'deploy_service',
+      state: 'pending',
+      message: 'Ask',
+      approvalOptions,
+    });
+
+    expect(pending.publicData().approval.options).toEqual(approvalOptions);
   });
 });

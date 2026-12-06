@@ -201,6 +201,34 @@ describe('toMcpAnswer: errors the user must act on', () => {
         ).toBe('signal');
       });
     });
+
+    describe.each([['tools/list'], ['resources/list'], ['completion/complete']])(
+      'a 2026-07-28 method that cannot answer input_required (%s)',
+      (method) => {
+        it('answers the class error even to a client that declared URL-mode elicitation', () => {
+          const answer = toMcpAnswer(failed(errors[kind]()), {
+            method,
+            protocolVersion: '2026-07-28',
+            client: { urlElicitation: true, inputExchange: exchangeOf(URL_MODE) },
+          });
+
+          expect(answer).toMatchObject({
+            outcome: 'protocol',
+            jsonRpc: { code: -32003, message: expected[kind].text, data: expected[kind].meta },
+          });
+        });
+
+        it('still asks with -32042 on a 2025-11-25 session', () => {
+          const answer = toMcpAnswer(errors[kind](), {
+            method,
+            protocolVersion: '2025-11-25',
+            client: { urlElicitation: true },
+          });
+
+          expect(answer).toMatchObject({ outcome: 'protocol', jsonRpc: { code: URL_ELICITATION_REQUIRED } });
+        });
+      },
+    );
   });
 
   it('asks every provider at once', () => {

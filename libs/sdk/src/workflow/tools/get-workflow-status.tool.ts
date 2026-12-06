@@ -1,6 +1,7 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Tool, ToolContext } from '../../common';
+import { JobRunNotFoundError, JobsDisabledError } from '../../errors';
 import type { JobExecutionManager } from '../../job/execution/job-execution.manager';
 import { mayAccessRun } from '../../job/job-run-access';
 import type { WorkflowRunRecord } from '../../job/store/job-state.interface';
@@ -35,16 +36,14 @@ export default class GetWorkflowStatusTool extends ToolContext {
     const executionManager = scope._jobExecutionManager;
 
     if (!executionManager) {
-      return this.fail(new Error('Jobs system is not enabled'));
+      return this.fail(new JobsDisabledError('workflow'));
     }
 
     const record = await executionManager.getStatus(input.runId);
     // Scoped to the caller who started the run — step results carry the
     // workflow's inputs and outputs (GHSA-58v2-gpcc-jmqv).
     if (!record || !(await mayAccessRun(this.scope, record, 'read', this.authInfo))) {
-      // A public message, the same for another caller's run as for an unknown id: a plain Error is masked with a
-      // new error id each time, which tells the two apart
-      return this.fail(`Run "${input.runId}" not found`);
+      return this.fail(new JobRunNotFoundError(input.runId, 'execute_workflow'));
     }
 
     const workflowRecord = record as WorkflowRunRecord;

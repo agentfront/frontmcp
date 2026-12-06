@@ -16,6 +16,7 @@ import { createInMemoryServer, DirectMcpServer, FrontMcpInstance, InternalMcpErr
 import { McpClient } from '@frontmcp/testing';
 
 import { notesStore } from '../src/apps/notes/data/notes.store';
+import { auditedToolCalls } from '../src/apps/notes/plugins/call-audit.plugin';
 import { serverConfig } from '../src/main';
 
 describe('Direct Usage E2E', () => {
@@ -82,6 +83,18 @@ describe('Direct Usage E2E', () => {
 
         expect(listResult).toBeDefined();
         expect(listResult.content).toBeDefined();
+      });
+
+      it('refuses an internal tool with -32602 TOOL_NOT_FOUND before any app hook runs', async () => {
+        auditedToolCalls.length = 0;
+        notesStore.add({ id: 'kept', title: 'Kept', content: 'Still here', createdAt: new Date().toISOString() });
+
+        await expect(server.callTool('purge-notes', {})).rejects.toMatchObject({
+          code: -32602,
+          data: { code: 'TOOL_NOT_FOUND' },
+        });
+        expect(auditedToolCalls).toEqual([]);
+        expect(notesStore.getAll()).toHaveLength(1);
       });
     });
 

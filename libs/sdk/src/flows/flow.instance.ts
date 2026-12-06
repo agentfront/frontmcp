@@ -270,6 +270,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
           } catch (e) {
             // The MCP endpoint answers every refusal as a JSON-RPC error envelope (the error contract)
             if ((this.FlowClass as typeof FlowBase).answersAsJsonRpc === true) {
+              if (e instanceof FlowControl && e.type === 'handled') return;
               const output = mcpFlowErrorOutput(e, { body: request.body, logger: this.logger });
               return output ? writeHttpResponse(response, output) : next();
             }

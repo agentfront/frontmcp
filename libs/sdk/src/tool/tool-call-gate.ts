@@ -13,6 +13,7 @@
  */
 
 import { resolveRequiredScopes, type AuthoritiesMetadata } from '@frontmcp/auth';
+import { escapeControlCharacters } from '@frontmcp/utils';
 
 import { loadRemoteAppCapabilities } from '../app/remote-capabilities.utils';
 import { argumentsAsParsed } from '../builtin/authorities/authorities-input';
@@ -22,6 +23,7 @@ import { resolveToolVisibility } from '../common/metadata/tool.metadata';
 import { lookupTool } from '../common/utils/tool-lookup.utils';
 import { type FrontMcpContext } from '../context';
 import { FrontMcpContextStorage } from '../context/frontmcp-context-storage';
+import { startsOwnRequest } from '../context/metadata.utils';
 import { ToolNotFoundError } from '../errors';
 import { type Scope } from '../scope';
 import { isSkillsOnlyRequest } from '../skill/skill-mode.utils';
@@ -48,7 +50,9 @@ export function listedSurfaceOf(requestMeta: unknown): string | undefined {
   return typeof listed === 'string' && /^[0-9a-f]{16}$/.test(listed) ? listed : undefined;
 }
 
-function requestContextOf(scope: Scope): FrontMcpContext | undefined {
+/** The request context the call's flow runs in: none yet for a call that starts its own request (`ownRequest`). */
+function requestContextOf(scope: Scope, handlerCtx: unknown): FrontMcpContext | undefined {
+  if (startsOwnRequest(handlerCtx)) return undefined;
   try {
     return scope.providers.get(FrontMcpContextStorage).getStore();
   } catch {
@@ -104,7 +108,7 @@ export async function hiddenToolReason(
 ): Promise<string | undefined> {
   if (!tool) return 'no such tool';
   const authInfo = ((input.ctx as { authInfo?: AuthInfoLike } | undefined)?.authInfo ?? {}) as AuthInfoLike;
-  const context = requestContextOf(scope);
+  const context = requestContextOf(scope, input.ctx);
   if (isSkillsOnlyRequest(authInfo as never, context)) return 'the request is in skills-only mode';
   if (resolveToolVisibility(tool.metadata) === 'internal') return "it is an internal tool (visibility: 'internal')";
   const surface = callSurfaceOf(input.ctx);
@@ -144,8 +148,10 @@ function availabilityHiding(scope: Scope, name: string): string | undefined {
 /**
  * The refusal a client's `tools/call` gets before its flow runs, or `undefined` to run it: a `ToolNotFoundError`
  * (JSON-RPC `-32602`) for a tool the client cannot call, unless the call may come from a list the session was shown
- * before (then the flow answers `STALE_TOOL_LIST` or runs). For a tool that exists, development adds why it is
- * hidden to the message; production answers exactly as for an unknown tool.
+ * before: the session's latest list, or the list the call names (`_meta['frontmcp/surface']`) when this session was
+ * given it, named the tool (then the flow answers `STALE_TOOL_LIST` or runs). A session this process has no list for
+ * is left to the flow when the call names a list. For a tool that exists, development adds why it is hidden to the
+ * message; production answers exactly as for an unknown tool.
  */
 export async function toolCallRefusal(scope: Scope, input: ToolCallGateInput): Promise<ToolNotFoundError | undefined> {
   let tool: ToolEntry | undefined;
@@ -160,15 +166,24 @@ export async function toolCallRefusal(scope: Scope, input: ToolCallGateInput): P
   } catch (error) {
     // The flow checks the same again, and answers what failed here
     scope.logger.verbose?.(
-      `tools/call gate: could not judge "${input.name}", leaving it to the flow: ${String(error)}`,
+      `tools/call gate: could not judge "${escapeControlCharacters(input.name)}", leaving it to the flow: ${String(error)}`,
     );
     return undefined;
   }
   if (reason === undefined) return undefined;
-  const sessionId = (input.ctx as { authInfo?: { sessionId?: unknown } } | undefined)?.authInfo?.sessionId;
-  const listedHere = typeof sessionId === 'string' ? scope.surface?.wasListed(sessionId, input.name) : undefined;
-  // A session that was listed this tool before, or a call that names the list it came from: the flow decides
-  if (listedHere === true) return undefined;
-  if (listedHere === undefined && listedSurfaceOf(input.requestMeta) !== undefined) return undefined;
+  const rawSessionId = (input.ctx as { authInfo?: { sessionId?: unknown } } | undefined)?.authInfo?.sessionId;
+  const sessionId = typeof rawSessionId === 'string' ? rawSessionId : undefined;
+  const listedHere = sessionId !== undefined ? scope.surface?.wasListed(sessionId, input.name) : undefined;
+  const listedSurface = listedSurfaceOf(input.requestMeta);
+  // A list another session was given says nothing of what this one may call
+  const listedInNamedList =
+    listedSurface !== undefined && scope.surface?.wasGiven(sessionId, listedSurface)
+      ? scope.surface.wasListedIn(listedSurface, input.name)
+      : undefined;
+  // The session's latest list or a list it was given that the call names showed it, or no list of the session is
+  // known here: the flow decides
+  if (listedHere === true || listedInNamedList === true) return undefined;
+  if (listedHere === undefined && listedSurface !== undefined) return undefined;
+  if (!tool) scope.logger.warn(`findTool: tool "${escapeControlCharacters(input.name)}" not found`);
   return new ToolNotFoundError(input.name, tool ? reason : availabilityHiding(scope, input.name));
 }

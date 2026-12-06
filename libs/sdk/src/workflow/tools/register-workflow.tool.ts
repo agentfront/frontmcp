@@ -3,7 +3,12 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { Tool, ToolContext } from '../../common';
 import { type WorkflowTriggerType } from '../../common/metadata/workflow.metadata';
 import { WorkflowKind } from '../../common/records/workflow.record';
-import { DynamicJobRegistrationDisabledError, InvalidInputError } from '../../errors';
+import {
+  DynamicJobRegistrationDisabledError,
+  InvalidInputError,
+  JobAlreadyExistsError,
+  JobsDisabledError,
+} from '../../errors';
 import { registrantOf } from '../../job/job-run-access';
 import { MAX_RUNTIME_WORKFLOW_STEPS } from './runtime-workflow.limits';
 
@@ -63,7 +68,7 @@ export default class RegisterWorkflowTool extends ToolContext {
     const workflowRegistry = this.scope.workflows;
 
     if (!workflowRegistry) {
-      return this.fail(new Error('Workflows system is not enabled'));
+      return this.fail(new JobsDisabledError('workflow'));
     }
 
     // Defense in depth: the tool is normally not registered at all unless
@@ -85,7 +90,7 @@ export default class RegisterWorkflowTool extends ToolContext {
 
     const existing = workflowRegistry.findByName(input.name);
     if (existing) {
-      return this.fail(new Error(`Workflow "${input.name}" already exists`));
+      return this.fail(new JobAlreadyExistsError(input.name, 'workflow'));
     }
 
     const workflowId = input.name;

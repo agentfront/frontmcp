@@ -31,7 +31,9 @@ test.describe('tools/call protocol errors E2E', () => {
     expect(result.error?.data).toMatchObject({ tool: 'purge-cache' });
   });
 
-  test('answers a malformed tools/call with -32602', async ({ mcp }) => {
+  test("answers a malformed tools/call on a 2025-era session with the MCP SDK's -32602, without data", async ({
+    mcp,
+  }) => {
     const response = await mcp.raw.request({
       jsonrpc: '2.0',
       id: 'malformed-1',
@@ -39,7 +41,10 @@ test.describe('tools/call protocol errors E2E', () => {
       params: { name: 'successful-tool', arguments: 'not an object' },
     });
 
-    expect((response as { error?: { code: number } }).error?.code).toBe(-32602);
+    const error = (response as { error?: { code: number; message: string; data?: unknown } }).error;
+    expect(error?.code).toBe(-32602);
+    expect(error?.message).toContain('Invalid tools/call request: ');
+    expect(error?.data).toBeUndefined();
   });
 
   test("keeps arguments that fail a tool's input schema an isError result", async ({ mcp }) => {

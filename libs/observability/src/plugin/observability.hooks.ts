@@ -199,7 +199,7 @@ export function flowFailureOf(flowError: unknown): FlowFailure {
   return {
     error,
     type: reported.name,
-    message: reported.getPublicMessage(),
+    message: reported.getTelemetryMessage(),
     code: reported.code,
     errorId: reported.errorId,
   };

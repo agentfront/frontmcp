@@ -75,6 +75,13 @@ describe('AuthorizationRequiredError', () => {
       expect(pathOnly.publicData().authUrl).toBe('/oauth/authorize?x=1');
     });
 
+    it.each(['https://', 'http://', 'https:', 'ftp://files.example.com/connect'])(
+      'names no page for %s, which is not a complete http(s) URL with a host',
+      (authUrl) => {
+        expect(new AuthorizationRequiredError({ appId: 'slack', toolId: 't', authUrl }).urlElicitations()).toEqual([]);
+      },
+    );
+
     it('keeps a custom message and adds the page to it', () => {
       const custom = new AuthorizationRequiredError({
         appId: 'slack',

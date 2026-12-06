@@ -108,12 +108,30 @@ function isAuthFailure(error: McpErrorInfo | undefined): boolean {
   return typeof error?.message === 'string' && /^HTTP (401|403)\b/.test(error.message);
 }
 
-/** Message plus the server's response text, so `toThrow('expired')` can match the reason. */
+/** Message plus the server's response text or structured data, so `toThrow('expired')` can match the reason. */
 function describeInitializeError(error: McpErrorInfo | undefined): string {
   const message = error?.message ?? 'Unknown error';
-  const data = error?.data;
-  const detail = typeof data === 'string' ? data.trim() : '';
-  return detail ? `${message} - ${detail.slice(0, 500)}` : message;
+  const named = namedRefusalOf(error?.data);
+  const headline = named ? `${message} (${named})` : message;
+  const detail = refusalDetailOf(error?.data);
+  return detail ? `${headline} - ${detail.slice(0, 500)}` : headline;
+}
+
+/** A structured refusal's `data.code` and `errorId`, named before the rest of its data, which may be cut short. */
+function namedRefusalOf(data: unknown): string {
+  if (typeof data !== 'object' || data === null) return '';
+  const { code, errorId } = data as Record<string, unknown>;
+  const names: string[] = [];
+  if (typeof code === 'string') names.push(`data.code: ${code}`);
+  if (typeof errorId === 'string') names.push(`errorId: ${errorId}`);
+  return names.join(', ');
+}
+
+/** What a refusal's `data` adds to its message: a response body as text, or structured data (`code`, `errorId`) as JSON. */
+function refusalDetailOf(data: unknown): string {
+  if (typeof data === 'string') return data.trim();
+  if (typeof data === 'object' && data !== null) return JSON.stringify(data);
+  return '';
 }
 
 /** What `initialize` would have told a 2025 client, from a 2026-07-28 `server/discover` result. */
