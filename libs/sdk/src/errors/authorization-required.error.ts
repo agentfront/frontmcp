@@ -173,8 +173,7 @@ export class AuthorizationRequiredError extends PublicMcpError {
   }
 
   /**
-   * What the model reads and tells the user: the message, with the authorization page when there is one. The page
-   * is bound to the signed-in browser, so passing it through the model is safe.
+   * What the model reads and tells the user: the message, with the authorization page when there is one.
    */
   override getPublicMessage(): string {
     return this.authUrl ? withLink(this.message, this.authUrl) : this.message;

@@ -88,7 +88,7 @@ describe('connectedCredentialOf', () => {
 
     await expect(call).rejects.toThrow('Connect billing to use run_workflow.');
     await expect(call).rejects.not.toThrow(CONNECT_URL);
-    // The model reads the link in the answer (the public message), bound to the signed-in browser
+    // The model reads the link in the answer (the public message)
     const error = (await call.catch((caught: unknown) => caught)) as ToolCredentialsRequiredError;
     expect(error.getPublicMessage()).toBe(`Connect billing to use run_workflow: ${CONNECT_URL}`);
   });

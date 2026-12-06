@@ -163,8 +163,8 @@ flow runs a credential gate **before** `execute()`:
      `elicitation/create`; the client's retry carries the answer, and the gate checks the credential again. A retry
      that still has no credential (the user declined, or accepted without connecting) gets the result below instead
      of a new question.
-   - **Any other client, or a caller who isn't signed in, or a provider without such a URL**: an `isError` result whose text tells the model what to ask the user, and `_meta` with the
-     same fields:
+   - **Any other client, or a caller who isn't signed in, or a provider without such a URL**: an `isError` result
+     whose text tells the model what to ask the user, and `_meta` with the same fields:
 
    ```json
    {
@@ -189,8 +189,9 @@ flow runs a credential gate **before** `execute()`:
    - `signInRequired: true` — set instead of `authUrl` when the caller isn't signed in: no connect URL works before
      sign-in, so none is given, and the text says `Sign in to this server, then connect github to use deploy_app.`
 
-   The connect link is bound to the signed-in browser (the link's holder still has to be that user), so passing it
-   through the model is safe. It stays out of the error's own `message`, which reaches logs.
+   The connect link is not yet bound to the browser that received it: until #1694 (in 2.0, before release) binds it,
+   anyone who obtains an unused link can submit a credential through it, so treat a link that passes through the model
+   as a secret. It stays out of the error's own `message`, which reaches logs, spans and request logs.
 
 3. The user opens the URL and connects the credential. A signed-in caller who has no credential vault yet gets one
    created there.
