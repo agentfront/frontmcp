@@ -3013,9 +3013,11 @@ __metadata:
     "@types/better-sqlite3": "npm:^7.6.13"
     "@types/jest": "npm:^30.0.0"
     "@types/node": "npm:^24.0.0"
+    "@valibot/to-json-schema": "npm:^1.8.1"
     "@vercel/kv": "npm:^3.0.0"
     "@vitejs/plugin-react": "npm:^6.0.2"
     "@xyflow/react": "npm:^12.11.0"
+    arktype: "npm:^3.0.4"
     autoprefixer: "npm:^10.5.0"
     better-sqlite3: "npm:^12.10.0"
     content-type: "npm:^1.0.5"
@@ -3071,6 +3073,7 @@ __metadata:
     tslib: "npm:^2.8.1"
     typescript: "npm:~5.9.2"
     typescript-eslint: "npm:^8.61.0"
+    valibot: "npm:^1.6.0"
     vectoriadb: "npm:^2.3.4"
     verdaccio: "npm:6.7.2"
     vite: "npm:^8.0.16"
@@ -8429,6 +8432,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@valibot/to-json-schema@npm:^1.8.1":
+  version: 1.8.1
+  resolution: "@valibot/to-json-schema@npm:1.8.1"
+  peerDependencies:
+    valibot: ^1.5.0
+  checksum: 10c0/f9d00112116d3ec2af52b23332bada9de49d48cd5af40ca56f1abf81b692d69f0240e9e325880f9cfdf0258cb019e623647bbd876c56b3a19e67cf1b52b68775
+  languageName: node
+  linkType: hard
+
 "@vercel/kv@npm:^3.0.0":
   version: 3.0.0
   resolution: "@vercel/kv@npm:3.0.0"
@@ -9353,6 +9365,15 @@ __metadata:
   dependencies:
     dequal: "npm:^2.0.3"
   checksum: 10c0/2bff0d4eba5852a9dd578ecf47eaef0e82cc52569b48469b0aac2db5145db0b17b7a58d9e01237706d1e14b7a1b0ac9b78e9c97027ad97679dd8f91b85da1469
+  languageName: node
+  linkType: hard
+
+"arktype@npm:^3.0.4":
+  version: 3.0.4
+  resolution: "arktype@npm:3.0.4"
+  bin:
+    ark: out/cli.js
+  checksum: 10c0/0cbb062a7a555346a9b357dbbc27ace09ebff6fb2e8d38e9deb84b835af553511fe10b1e54a99b659fa6ccbb15724341eec61195be79287ca4b61f48e693a2e9
   languageName: node
   linkType: hard
 
@@ -23614,6 +23635,18 @@ __metadata:
     "@types/istanbul-lib-coverage": "npm:^2.0.1"
     convert-source-map: "npm:^2.0.0"
   checksum: 10c0/968bcf1c7c88c04df1ffb463c179558a2ec17aa49e49376120504958239d9e9dad5281aa05f2a78542b8557f2be0b0b4c325710262f3b838b40d703d5ed30c23
+  languageName: node
+  linkType: hard
+
+"valibot@npm:^1.6.0":
+  version: 1.6.0
+  resolution: "valibot@npm:1.6.0"
+  peerDependencies:
+    typescript: ">=5"
+  peerDependenciesMeta:
+    typescript:
+      optional: true
+  checksum: 10c0/2b20c7a955c10c95b4b821b03788889c649ce01e8d8f0b416c76a4f3e8a39e8ffc15654b8519156403c410206ebf906d5c8b1f8da7c75628cbe6af8df1b5794d
   languageName: node
   linkType: hard
 

@@ -88,6 +88,7 @@ import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { UNKNOWN_ENTRY_OWNER } from '../../hooks/hook.registry';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
+import { declaredShapeOf } from '../../schema/entry-schema';
 import { type Scope } from '../../scope';
 import { isSkillsOnlyRequest } from '../../skill/skill-mode.utils';
 import { assertEntryEnabled, isEntryEnabled, SURFACE_META_KEY, switchesOf } from '../../surface';
@@ -1051,7 +1052,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       unknown
     >;
     // Rules on `input.*` decide on the arguments the tool receives; sent ones that do not parse fail validateInput
-    const input = argumentsAsParsed(() => tool.parseInput(stateInput as never), sent);
+    const input = await argumentsAsParsed(() => tool.parseInput(stateInput as never), sent);
 
     const evalCtx = ctxBuilder.build(authInfo as Record<string, unknown>, input);
     const result = await engine.evaluate(authorities as import('@frontmcp/auth').AuthoritiesMetadata, evalCtx);
@@ -1308,7 +1309,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     toolContext.mark('validateInput');
 
     try {
-      toolContext.input = tool.parseInput(input);
+      toolContext.input = await tool.parseInput(input);
     } catch (err) {
       if (err instanceof z.ZodError) {
         throw new InvalidInputError('Invalid tool input', err.issues);
@@ -1325,10 +1326,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   private async applyInputPolicy(tool: CallToolEntry, sent: unknown, parsed: unknown): Promise<void> {
     const policy = resolveInputUndeclaredKeysPolicy(...toolInputPolicies(tool, this.scope));
     if (policy === 'strip') return;
-    const keyPaths = findUndeclaredArguments(tool.inputSchema ?? {}, sent, parsed);
+    const shape = declaredShapeOf(tool.inputSchema);
+    const keyPaths = findUndeclaredArguments(shape, sent, parsed);
     if (keyPaths.length === 0) return;
     const messages = await import('../undeclared-arguments-message.js');
-    const shape = tool.inputSchema ?? {};
     if (policy === 'fail') throw new InvalidInputError(messages.undeclaredArgumentsRefusal(keyPaths, shape));
     this.state.set('undeclaredArgumentsNote', messages.undeclaredArgumentsNote(keyPaths, shape));
     const newKeyPaths = unreportedKeyPaths(reportedUndeclaredArguments, tool, keyPaths.map(formatKeyPath));

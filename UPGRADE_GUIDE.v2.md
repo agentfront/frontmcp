@@ -291,6 +291,10 @@ What a hook's answer means, flow names, entries that clash, and calls between to
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602
 - [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError
 - [BC2-042](BREAKING_CHANGES.v2.md#bc2-042-an-apps-plugin-hooks-see-only-that-apps-entries): An app's plugin hooks see only that app's entries
+- [BC2-057](BREAKING_CHANGES.v2.md#bc2-057-a-tools-schemas-take-any-standard-schema-or-json-schema-and-parseinput-is-async): A tool's schemas take any Standard Schema or JSON Schema, and parseInput() is async
+
+Tools declared with Zod need no change. Code that calls `tool.parseInput()` awaits it. Code that reads
+`tool.inputSchema` as a Zod raw shape checks what it is first, or reads `tool.getInputJsonSchema()`.
 
 **App plugin hooks (BC2-042).**
 
@@ -485,8 +489,23 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
 
 ## New in 2.0, nothing to change
 
-<!-- TODO: additive 2.0.0 work, e.g. #1707 (flows config, run tokens, embedding search, remote DCR, ...), #1627
-(Standard Schema), #1632 (Cloudflare-native storage), #1614 (agent auth) -->
+<!-- TODO: additive 2.0.0 work, e.g. #1707 (flows config, run tokens, embedding search, remote DCR, ...),
+#1632 (Cloudflare-native storage), #1614 (agent auth) -->
+
+### Schemas from any library (#1627)
+
+A tool's `inputSchema` and `outputSchema` take a Zod raw shape or schema as before, any Standard Schema (Valibot,
+ArkType, Effect Schema, ...) or a plain JSON Schema object. Zod stays the default and needs no new package.
+
+- Validation runs through the library's own `~standard.validate`, sync or async. Invalid arguments answer the same
+  `INVALID_INPUT` result for every library, each issue with its `path` and `message`.
+- `tools/list` lists the library's Standard JSON Schema. Valibot gives one through `toStandardJsonSchema()` from
+  `@valibot/to-json-schema`. For a schema with none, set `inputJsonSchema` / `outputJsonSchema`; without it the server
+  does not start (`ENTRY_SCHEMA_INVALID`).
+- `execute()` is typed from the schema (`StandardSchemaV1.InferOutput`). A plain JSON Schema gives a record; wrap it in
+  `jsonSchema<T>()` to type it.
+- An output schema that is not Zod validates synchronously, and its undeclared keys follow the library, not
+  `output.undeclaredKeys`.
 
 ## After you upgrade
 

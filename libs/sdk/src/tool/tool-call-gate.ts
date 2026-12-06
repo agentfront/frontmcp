@@ -82,7 +82,7 @@ async function authoritiesHiding(
   const name = tool.fullName || tool.name;
   if (await isListedByAuthorities(engine, contextBuilder, authorities, authInfo, name, scope.logger)) return undefined;
   try {
-    const input = argumentsAsParsed(() => tool.parseInput({ name, arguments: args } as never), args);
+    const input = await argumentsAsParsed(() => tool.parseInput({ name, arguments: args } as never), args);
     const result = await engine.evaluate(authorities, contextBuilder.build(authInfo, input));
     if (result.granted) return undefined;
     const scopeMapping = scope.authoritiesScopeMapping;

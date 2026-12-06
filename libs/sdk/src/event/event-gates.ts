@@ -93,7 +93,7 @@ export async function assertEventAuthorities(
   const contextBuilder = scope.authoritiesContextBuilder;
   const authorities = event.getAuthorities();
   if (!engine || !contextBuilder || !authorities) return;
-  const input = argumentsAsParsed(() => event.parseArguments(args), args);
+  const input = await argumentsAsParsed(() => event.parseArguments(args), args);
   const result = await engine.evaluate(authorities, contextBuilder.build(authInfo as never, input));
   if (!result.granted) throw new EventForbiddenError(codes, event.name, result.deniedBy ?? 'policy denied');
 }

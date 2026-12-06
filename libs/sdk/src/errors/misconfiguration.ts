@@ -33,6 +33,10 @@ export const MISCONFIGURATION_REMEDIES: Record<string, string> = {
     'The auth or authorities configuration is invalid (for example, entries declare authorities and the server ' +
     'has no authorities option, or a rule checks nothing), so the server refuses to start. The server log names ' +
     'the entries.',
+  ENTRY_SCHEMA_INVALID:
+    "An entry's input or output schema is not one FrontMCP takes (a Zod schema or raw shape, a Standard Schema or a " +
+    'JSON Schema object), or gives no JSON Schema to list, so the server refuses to start. The server log names the ' +
+    'entry and the schema; give a schema with JSON Schema support or set `inputJsonSchema` / `outputJsonSchema`.',
   TOOL_ALIAS_CONFLICT:
     'A tool alias (`@Tool({ aliases })`) is also the name of a tool or the alias of another tool, so the server ' +
     'refuses to start. Give each alias to one tool; the server log names the conflicts.',
