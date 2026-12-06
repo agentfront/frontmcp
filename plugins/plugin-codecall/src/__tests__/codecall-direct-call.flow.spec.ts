@@ -18,6 +18,9 @@ import { App, createInMemoryServer, FrontMcpInstance, LogLevel, Tool, ToolContex
 import CodeCallPlugin from '../codecall.plugin';
 import type { CodeCallPluginOptionsInput } from '../codecall.types';
 
+/** The JSON-RPC code of the refusal an unknown or hidden tool gets. */
+const INVALID_PARAMS = -32602;
+
 const executedTools: string[] = [];
 
 function ran(name: string): { ran: string } {
@@ -119,12 +122,12 @@ async function connectTo(apps: Parameters<typeof FrontMcpInstance.createForGraph
   const client = new Client({ name: 'codecall-direct-call-spec', version: '1.0.0' });
   await client.connect(server.clientTransport);
   return {
-    // An unknown tool, and so a tool CodeCall hides, is a JSON-RPC -32602 error (#1704): read it as a failed answer
+    // An unknown tool, and so a tool CodeCall hides, is a JSON-RPC -32602 error (#1704): read only it as a failed answer
     call: async (name: string, args: Record<string, unknown> = {}) =>
-      (await client.callTool({ name, arguments: args }).catch((error: { code?: number; message?: string }) => ({
-        isError: true,
-        content: [{ type: 'text', text: `${error.code} ${error.message}` }],
-      }))) as CallToolResult,
+      (await client.callTool({ name, arguments: args }).catch((error: { code?: number; message?: string }) => {
+        if (error.code !== INVALID_PARAMS) throw error;
+        return { isError: true, content: [{ type: 'text', text: `${error.code} ${error.message}` }] };
+      })) as CallToolResult,
     listed: async () => (await client.listTools()).tools.map((tool) => tool.name).sort(),
     close: async () => {
       await client.close();
