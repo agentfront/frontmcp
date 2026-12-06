@@ -50,6 +50,17 @@ describe('breaking-changes catalog', () => {
     );
   });
 
+  it('marks the same 2.0 entries planned in both files, with no code yet', () => {
+    const markdown = fs.readFileSync(path.join(REPO_ROOT, 'BREAKING_CHANGES.v2.md'), 'utf8');
+    const sections = markdown.split(/^## /m).slice(1);
+    expect(
+      sections.map((section) => `${section.slice(0, section.indexOf(':'))} ${/\*\*Status:\*\* planned/.test(section)}`),
+    ).toEqual(entriesInTwo.map((entry) => `${entry.id} ${entry.status === 'planned'}`));
+    for (const entry of entriesInTwo.filter((planned) => planned.status === 'planned')) {
+      expect({ id: entry.id, old: entry.old, new: entry.new }).toEqual({ id: entry.id, old: '', new: '' });
+    }
+  });
+
   it('points each 2.0 notice of the SDK and auth at an entry of BREAKING_CHANGES.v2.md', () => {
     const anchors = new Set(entriesInTwo.map(entryAnchor));
     const noticeFiles = [

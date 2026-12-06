@@ -7,6 +7,18 @@ there is one (the notice links to the entry), the option that turns the 2.0 beha
 and what to change before 2.0. An entry with **Automatic fix: yes** is one `frontmcp upgrade` changes in your code for
 you.
 
+1.x gets no new options or notices for 2.0: 1.15.x takes no more fixes for now, so an entry without a 1.15 notice or
+option is changed in 2.0 alone. The 1.15 `future` flags (`builtInHost`, `reservedClaims`, `finalizeHookAnswers`,
+`uniqueFlowNames`, `finalizeAfterStream`, `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage`) become
+the 2.0 behaviour, and the 2.0 config no longer accepts them: an unknown key under `future` logs one warning naming
+its entry.
+
+Entries are numbered `BC2-001` onward, apart from the 1.x catalog's `BC-001` to `BC-091` in
+`BREAKING_CHANGES.v1.md`, so an id names one entry in both catalogs. Ids are never reused or renumbered: 1.x notices
+link to their entry's anchor. An entry with **Status: planned** (`"status": "planned"` in the JSON) is a stub: it names
+the change, its issue, and the 1.x notice or opt-in where there is one; the change's own pull request writes the full
+entry and removes the status. The title of a planned entry can still change until a notice links to it.
+
 ---
 
 ## BC2-001: The built-in host serves every Node server
@@ -226,7 +238,7 @@ const accessor: AuthProvidersAccessor = { ...accessorOf115, set, rotate, revoke,
 
 **Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
 
-In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's credential to any URL the tool passes, unless the provider lists `origins` in `authProvidersVault`; with `origins`, a request to any other origin, or to a loopback, private or link-local address it does not list, is refused. At startup, 1.15 logs one notice per provider without `origins`. In 2.0 a provider without `origins` sends its credential nowhere through `this.fetch()`. To prepare: give each provider the origins its credential is meant for (`https://api.example.com`, or `https://*.example.com` for every subdomain).
+In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's credential to any URL the tool passes, unless the provider lists `origins` in `authProvidersVault`; with `origins`, a request to any other origin, or to a loopback, private or link-local address it does not list, is refused. At startup, 1.15 logs one notice per provider without `origins`. In 2.0 (#1693) a provider without `origins` sends its credential nowhere through `this.fetch()`. To prepare: give each provider the origins its credential is meant for (`https://api.example.com`, or `https://*.example.com` for every subdomain).
 
 **Before:**
 
@@ -373,5 +385,317 @@ throttle: { enabled: true, storage: { provider: 'redis', host: 'redis.internal' 
 // 2.0, or future: { strictThrottleStorage: true } in 1.15: the StorageConfig shape
 throttle: { enabled: true, storage: { type: 'redis', redis: { config: { host: 'redis.internal' } } } }
 ```
+
+**Automatic fix:** no
+
+## BC2-017: FrontMCP runs on the MCP SDK v2
+
+**Package:** `@frontmcp/protocol` | **Category:** change | **Severity:** medium | **Status:** planned
+
+`@frontmcp/protocol` moves from `@modelcontextprotocol/sdk` 1.x to the MCP SDK v2 (`@modelcontextprotocol/core`, `server` and `client`, with `node`) through a compatibility layer (#1475). Code that imports `@modelcontextprotocol/sdk` through FrontMCP's dependency stops finding it.
+
+**Automatic fix:** no
+
+## BC2-018: Capability values are typed as JSON objects
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+
+With the MCP SDK v2 types (#1475), the values in `ServerCapabilities` and `ClientCapabilities` are JSON objects, so assigning an interface or a `Record<string, unknown>` fails to compile. Types only.
+
+**Automatic fix:** no
+
+## BC2-019: A tool's input-schema properties are typed as JSON values
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+
+With the MCP SDK v2 types (#1475), `inputSchema.properties` values are JSON values, not `object`. Types only.
+
+**Automatic fix:** no
+
+## BC2-020: A request without a session id is answered 400
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+
+A JSON-RPC request other than `initialize` with no session id, on a server that needs one, is answered HTTP 400 instead of 200, as the MCP spec recommends: the 1.15.2 option `transport.sessions.missingSessionStatus: 400` becomes the default (#1704).
+
+**Automatic fix:** no
+
+## BC2-021: health.enabled: false keeps GET /health
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+
+With `health.enabled: false`, `GET /health` answers `{ status: 'ok' }` instead of 404: the 1.15.2 option `health.keepLegacyRoute: true` becomes the default.
+
+**Automatic fix:** no
+
+## BC2-022: One port precedence, with the process environment first
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+
+The port is chosen in one order, most important first: `--port`, the process `PORT`, a `.env` `PORT`, `@FrontMcp({ http: { port } })`, the CLI config `port`, then the default. It replaces the 1.15.2 options `transport.http.preferEnvPort` (`frontmcp dev`), ConfigPlugin `applyPort` and, for `PORT`, ConfigPlugin `envPrecedence`, whose default becomes `'process'`.
+
+**Automatic fix:** no
+
+## BC2-023: A token from another issuer is anonymous only where anonymous callers are admitted
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium | **Status:** planned
+
+`auth.foreignTokens` goes from `'reject'` to a new default, `'auto'`: a JWT the server does not verify is served as an anonymous caller when the server admits anonymous callers, and otherwise answered 401 with `WWW-Authenticate`, so an MCP client starts its OAuth flow.
+
+**Automatic fix:** no
+
+## BC2-024: Remote mode reads its provider's endpoints from the provider's metadata
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium | **Status:** planned
+
+Remote mode takes the endpoints it is not given from the provider's RFC 8414 or OpenID metadata, and startup fails without such a document: the 1.15.2 option `providerConfig.discoveryEnabled: true` becomes the default.
+
+**Automatic fix:** no
+
+## BC2-025: The authProviders vault requires VAULT_SECRET
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+
+`authProvidersVault` stops deriving its encryption key from `JWT_SECRET` when `VAULT_SECRET` is not set; 1.x already warns once (`libs/sdk/src/auth/vault/auth-providers.providers.ts`). Set `VAULT_SECRET` to the value of `JWT_SECRET` to keep reading stored credentials.
+
+**Automatic fix:** no
+
+## BC2-026: A production server sets auth explicitly
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high | **Status:** planned
+
+A production server with no `auth` set (implicit `public` mode) fails startup with a message naming the setting; `mode: 'public'` stays available when written (#1633). Development and tests are unchanged.
+
+**Automatic fix:** no
+
+## BC2-027: A production server has a server-wide rate limit by default
+
+**Package:** `@frontmcp/guard` | **Category:** change | **Severity:** medium | **Status:** planned
+
+Production servers get a default server-wide `throttle` (rate and concurrency per caller); `throttle: { enabled: false }` opts out (#1633).
+
+**Automatic fix:** no
+
+## BC2-028: this.fetch refuses private, loopback and metadata addresses by default
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high | **Status:** planned
+
+Without an allow rule, `this.fetch` refuses loopback, private, link-local and cloud metadata destinations, checked after DNS and on each redirect (#1645).
+
+**Automatic fix:** no
+
+## BC2-029: One error contract: the error class decides the answer
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high | **Status:** planned
+
+One function, `toMcpAnswer()`, answers every error on every path (tools, resources, prompts, lists, completion, tasks, skills, events, the 2026-07-28 dispatcher), with the code the class declares, thrown or passed to `this.fail()`. `this.fail('message')` and `ToolError` are public; a plain `Error` is masked in production on every path. A required task tool called without the tasks extension answers `-32021` (#1704).
+
+**Automatic fix:** no
+
+## BC2-030: An unknown tool is answered with -32602
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+
+An unknown tool, a hidden one or a malformed `tools/call` is a JSON-RPC `-32602` error, answered before any app hook runs, not an `isError` result; a tool removed since the session's list answers `StaleToolListError` as an `isError` result (#1704).
+
+**Automatic fix:** no
+
+## BC2-031: Credentials and authorization the user must give use URL elicitation or an isError result
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+
+`ToolCredentialsRequiredError` and `AuthorizationRequiredError` become URL elicitation when the client declares it, and otherwise an `isError` result that names the link; never the JSON-RPC `-32001` error (#1704).
+
+**Automatic fix:** no
+
+## BC2-032: -32029 is removed, and a session not found answers -32600
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+
+Only standard codes, with `data.code` / `_meta.code` as the contract: a rate limit is an `isError` result in `tools/call` and `-32603` with `data.code: RATE_LIMIT_EXCEEDED` elsewhere; a session not found is `-32600` with `data.code: SESSION_NOT_FOUND`; an IP refusal is `-32003` (#1704).
+
+**Automatic fix:** no
+
+## BC2-033: this.callTool() rejects with CalledToolError
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+
+A failed `this.callTool()` rejects with `CalledToolError` (`CALLED_TOOL_FAILED`, with `cause`, `innerCode` and `innerTool`); input-required, elicitation, credential, capability and task signals still pass through unwrapped (#1704).
+
+**Automatic fix:** no
+
+## BC2-034: HTTP refusals on the MCP endpoint are JSON-RPC errors
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+
+Every refusal on the MCP endpoint is a JSON-RPC envelope with `data.code` (`id: null` when the request did not parse), with `WWW-Authenticate` on every 401; OAuth endpoints, health and custom routes keep their formats (#1704).
+
+**Automatic fix:** no
+
+## BC2-035: Job and workflow errors have their own classes
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+
+`JobsDisabledError` and `JobRunNotFoundError` replace the plain `Error`s of the job and workflow tools, with public messages; `get_workflow_status`, `get_job_status` and `cancel_job` answer `JOB_RUN_NOT_FOUND` (#1704).
+
+**Automatic fix:** no
+
+## BC2-036: OpenAPI adapter errors carry `_meta.code`
+
+**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low | **Status:** planned
+
+An upstream failure is `_meta.code: OPENAPI_UPSTREAM_ERROR` with `status`, and `_meta.errorCode` is removed; argument shape problems are `INVALID_INPUT`, not a masked `TOOL_EXECUTION_ERROR` (#1704).
+
+**Automatic fix:** no
+
+## BC2-037: TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+
+`TaskConcurrencyLimitError` answers with `data.code: TASK_CONCURRENCY_LIMIT` (#1704).
+
+**Automatic fix:** no
+
+## BC2-038: create(), createDirect() and connect() see the HTTP authInfo
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+
+In-process clients get the same `authInfo` keys as an HTTP client, and an explicit anonymous identity instead of the signed-in user `direct` when no `authContext` is given (#1705).
+
+**Automatic fix:** no
+
+## BC2-039: DirectMcpServer.callTool() returns isError results
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+
+`DirectMcpServer.callTool()` returns tool errors as `isError` results, as `connect()` and MCP clients get them, instead of throwing `ToolNotFoundError`, `InvalidInputError` or `PublicMcpError` (#1705).
+
+**Automatic fix:** no
+
+## BC2-040: The LLM adapters return tool results in one shape
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+
+The OpenAI, LangChain and Vercel adapters return every tool result in one documented shape, where 1.x returns an object for `{ a: 1 }` and a JSON string for `{ text }` (#1705).
+
+**Automatic fix:** no
+
+## BC2-041: Server providers are one instance per server
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+
+A `@FrontMcp({ providers })` provider is built once per server, before the scopes, instead of once per endpoint; `perEndpoint: true` keeps one per endpoint, and a server provider that injects a scope-level token fails startup. Per-request providers are unchanged (#1706).
+
+**Automatic fix:** no
+
+## BC2-042: An app's plugin hooks see only that app's entries
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+
+An app's plugin hooks run on that app's entries only, list flows included; `'all-apps'` hooks and server plugins run on the joined list, and a call to a name no app has never reaches app hooks (#1706).
+
+**Automatic fix:** no
+
+## BC2-043: servingMode 'hybrid' is removed
+
+**Package:** `@frontmcp/ui` | **Category:** removal | **Severity:** medium | **Status:** planned
+
+`'hybrid'` leaves the type; a JS or JSON config that still says it is served as `'static'` with a one-time warning, and `_meta['ui/component']`, `ui/type` and `ui/mimeType` are no longer sent (#1706). `frontmcp upgrade` rewrites it to `'static'`.
+
+**Automatic fix:** no
+
+## BC2-044: An ESM app's default namespace is its unscoped package name
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+
+An ESM app's default namespace is its unscoped package name, limited to the spec's characters (`@acme/status-tools` → `status-tools`); two apps with the same default stop startup with `DuplicateAppIdError` (#1706).
+
+**Automatic fix:** no
+
+## BC2-045: Namespaced names use . instead of :
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high | **Status:** planned
+
+Every namespaced name a client sees (ESM, remote apps, owner-prefixed names) uses `.` instead of `:`, which the MCP tool-name rule does not allow (`status-tools.get_status`), capped at 128 characters. Every namespaced tool is renamed, with no opt-out (#1706).
+
+**Automatic fix:** no
+
+## BC2-046: Concurrent identical cache misses run once
+
+**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low | **Status:** planned
+
+Concurrent identical calls that miss the cache wait for one execution (single-flight), in the memory and Redis stores: the 1.15.x option `singleFlight: true` becomes the default (#1643).
+
+**Automatic fix:** no
+
+## BC2-047: The cache key holds the tenant and granted permissions
+
+**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** medium | **Status:** planned
+
+The default identity key adds the caller's tenant and a hash of the granted scopes and authorities, so 1.x entries are missed once: the 1.15.x `keyBy: keyByGrants` becomes the default (#1644).
+
+**Automatic fix:** no
+
+## BC2-048: OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+
+When `OTEL_EXPORTER_OTLP_ENDPOINT` (or the traces variable) is set and no TracerProvider is registered, startup registers one that exports to it: the 1.15.2 option `observability.tracing.exportFromEnv: true` becomes the default.
+
+**Automatic fix:** no
+
+## BC2-049: The Anthropic adapter keeps a thinking model's thinking blocks
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+
+The Anthropic adapter keeps `thinking` and `redacted_thinking` blocks and sends them back with the tool results, and retries without `temperature` when a model refuses it: the 1.15.2 option `keepThinking: true` becomes the default.
+
+**Automatic fix:** no
+
+## BC2-050: Ready workflow steps start without waiting for their batch
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+
+A workflow step starts as soon as its dependencies are done instead of waiting for the other steps started with it: the 1.15.2 option `startStepsWhenReady: true` becomes the default.
+
+**Automatic fix:** no
+
+## BC2-051: Optional parts of @frontmcp/sdk are optional peer dependencies
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high | **Status:** planned
+
+Plugins, UI and widget tooling, storage drivers, the managed-mode package and OpenAPI tooling become optional peers, loaded on demand with an install hint (#1646). Code that relies on them being installed through the SDK adds them itself.
+
+**Automatic fix:** no
+
+## BC2-052: Vercel KV storage is removed
+
+**Package:** `@frontmcp/utils` | **Category:** removal | **Severity:** medium | **Status:** planned
+
+The `vercelKv` storage and its `@vercel/kv` adapter are removed; use the `upstash` storage, which keeps a migrated store's REST URL and token. 1.x already warns once (`VERCEL_KV_DEPRECATION`).
+
+**Automatic fix:** no
+
+## BC2-053: The pre-1.0 session options and transport.sessionMode are removed
+
+**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low | **Status:** planned
+
+`@FrontMcp({ session })` and `transport.sessionMode`, ignored since 1.0, are removed from the options and fail validation. 1.x already warns at startup for each.
+
+**Automatic fix:** no
+
+## BC2-054: Error classes nothing throws are removed
+
+**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low | **Status:** planned
+
+`InvalidResourceUriError`, `SessionMissingError`, `RemoteDisconnectError`, `RemoteAuthorizationError`, `RemoteTransportError`, `RemoteUnsupportedTransportError`, `RemoteCapabilityNotSupportedError` and `RemoteConfigurationError` are removed; they are `@deprecated` in 1.x.
+
+**Automatic fix:** no
+
+## BC2-055: The Orchestrated auth option aliases are removed
+
+**Package:** `@frontmcp/auth` | **Category:** removal | **Severity:** low | **Status:** planned
+
+`orchestratedLocalSchema`, `orchestratedRemoteSchema` and the `Orchestrated*Options` types, aliases of the `local`/`remote` ones, are removed; they are `@deprecated` in 1.x.
 
 **Automatic fix:** no
