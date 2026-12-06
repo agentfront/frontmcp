@@ -74,7 +74,7 @@ reviews:
       instructions: >
         Core SDK. Strict rules per CLAUDE.md:
         - MUST import all MCP protocol types/schemas/`McpError` from
-          `@frontmcp/protocol`, never from `@modelcontextprotocol/sdk`
+          `@frontmcp/protocol`, never from `@modelcontextprotocol/*`
           directly. Flag any direct upstream import.
         - MUST use `@frontmcp/utils` for filesystem (`readFile`, `stat`,
           `readJSON`, etc.) and crypto (`sha256`, `randomUUID`,
@@ -89,7 +89,7 @@ reviews:
 
     - path: "libs/protocol/**"
       instructions: >
-        ONLY library allowed to import from `@modelcontextprotocol/sdk`.
+        ONLY library allowed to import from `@modelcontextprotocol/*`.
         This is the boundary that lets us swap or upgrade the upstream
         package in one place. If a needed type isn't reachable, re-export
         it here rather than reaching around the boundary in callers.
