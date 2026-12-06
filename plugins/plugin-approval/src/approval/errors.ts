@@ -61,11 +61,12 @@ export class ApprovalRequiredError extends ApprovalError {
 
   /**
    * What a client reads as `_meta.approval` (a JSON-RPC error's `data.approval`): the tool, the state of its
-   * approval, and the grant a UI may offer the user (scopes and the longest TTL). An explicit allow-list of
-   * `details`: the tool's `category` and `riskLevel` stay on the server.
+   * approval, and, unless it was denied, the grant a UI may offer the user (scopes and the longest TTL). An explicit
+   * allow-list of `details`: the tool's `category` and `riskLevel` stay on the server.
    */
   override publicData(): { approval: ApprovalRequiredData } {
-    const { toolId, state, approvalOptions } = this.details;
+    const { toolId, state } = this.details;
+    const approvalOptions = state === 'denied' ? undefined : this.details.approvalOptions;
     const options = approvalOptions && {
       ...(approvalOptions.allowedScopes !== undefined && { allowedScopes: approvalOptions.allowedScopes }),
       ...(approvalOptions.defaultScope !== undefined && { defaultScope: approvalOptions.defaultScope }),
