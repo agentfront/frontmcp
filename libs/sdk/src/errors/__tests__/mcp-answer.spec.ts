@@ -4,7 +4,7 @@
  */
 import { AuthorityDeniedError } from '@frontmcp/auth';
 import { ConcurrencyLimitError } from '@frontmcp/guard';
-import { McpError as ProtocolMcpError } from '@frontmcp/protocol';
+import { frameworkMcpError, McpError as ProtocolMcpError } from '@frontmcp/protocol';
 import { FRONTMCP_ERROR_BRAND, isFrontMcpError } from '@frontmcp/utils';
 
 import { FlowControl } from '../../common/interfaces/flow.interface';
@@ -311,11 +311,34 @@ describe('toMcpAnswer', () => {
   });
 
   describe('JSON-RPC errors already built', () => {
-    it("keep a protocol McpError's code and data, without the message prefix", () => {
-      expect(jsonRpcOf(toMcpAnswer(new ProtocolMcpError(-32601, 'nope', { x: 1 }), { method: 'tools/call' }))).toEqual({
+    it('keep the code and data of a protocol error FrontMCP built, without the message prefix', () => {
+      expect(jsonRpcOf(toMcpAnswer(frameworkMcpError(-32601, 'nope', { x: 1 }), { method: 'tools/call' }))).toEqual({
         code: -32601,
         message: 'nope',
         data: { x: 1 },
+      });
+    });
+
+    it('answer a raw protocol error a hook or a dependency throws like a plain Error: masked in production', () => {
+      const raw = new ProtocolMcpError(-32602, 'db password rejected for admin', { connection: 'postgres://admin' });
+
+      const answer = jsonRpcOf(toMcpAnswer(raw, { method: 'prompts/get', isDevelopment: false }));
+
+      expect(answer.code).toBe(-32603);
+      expect(answer.message).not.toContain('db password');
+      expect(JSON.stringify(answer.data)).not.toContain('postgres://');
+      expect(answer.data).toMatchObject({ code: 'SERVER_ERROR' });
+    });
+
+    it('mask an error that only has the shape of a stored task outcome', () => {
+      const lookalike = Object.assign(new Error('internal detail'), {
+        code: -32021,
+        toJsonRpcError: () => ({ code: -32021, message: 'internal detail' }),
+      });
+
+      expect(jsonRpcOf(toMcpAnswer(lookalike, { method: 'tasks/result', isDevelopment: false }))).toMatchObject({
+        code: -32603,
+        data: { code: 'SERVER_ERROR' },
       });
     });
 

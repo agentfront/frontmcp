@@ -1,4 +1,11 @@
-import { brandFrontMcpError, FRONTMCP_ERROR_BRAND, isFrontMcpError } from './error-brand';
+import {
+  brandFrontMcpError,
+  FRAMEWORK_PROTOCOL_ERROR_MARK,
+  FRONTMCP_ERROR_BRAND,
+  isFrameworkProtocolError,
+  isFrontMcpError,
+  markFrameworkProtocolError,
+} from './error-brand';
 
 describe('the FrontMCP error brand', () => {
   class BrandedError extends Error {
@@ -37,5 +44,29 @@ describe('the FrontMCP error brand', () => {
       'use strict';
       delete (BrandedError.prototype as unknown as Record<symbol, unknown>)[FRONTMCP_ERROR_BRAND];
     }).toThrow(TypeError);
+  });
+});
+
+describe('the mark of a JSON-RPC error FrontMCP built', () => {
+  it("is Symbol.for('frontmcp.protocol-error'), so another copy of a package reads it", () => {
+    expect(FRAMEWORK_PROTOCOL_ERROR_MARK).toBe(Symbol.for('frontmcp.protocol-error'));
+  });
+
+  it('is on the errors marked, and on no other error of the same shape', () => {
+    const marked = markFrameworkProtocolError(Object.assign(new Error('built'), { code: -32602 }));
+
+    expect(isFrameworkProtocolError(marked)).toBe(true);
+    expect(isFrameworkProtocolError(Object.assign(new Error('raw'), { code: -32602 }))).toBe(false);
+    expect(isFrameworkProtocolError(null)).toBe(false);
+  });
+
+  it('cannot be removed or copied by spreading the error', () => {
+    const marked = markFrameworkProtocolError(new Error('built'));
+
+    expect(() => {
+      'use strict';
+      delete (marked as unknown as Record<symbol, unknown>)[FRAMEWORK_PROTOCOL_ERROR_MARK];
+    }).toThrow(TypeError);
+    expect(isFrameworkProtocolError({ ...marked })).toBe(false);
   });
 });

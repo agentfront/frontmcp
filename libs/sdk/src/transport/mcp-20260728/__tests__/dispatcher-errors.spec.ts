@@ -1,4 +1,4 @@
-import { McpError } from '@frontmcp/protocol';
+import { frameworkMcpError } from '@frontmcp/protocol';
 
 import { InternalMcpError, MissingClientCapabilityError, ResourceNotFoundError } from '../../../errors';
 import { toJsonRpcError } from '../dispatcher';
@@ -12,7 +12,7 @@ describe('toJsonRpcError (2026-07-28)', () => {
   });
 
   it('answers resource-not-found with -32602 and a message without the retired code', () => {
-    const { error } = toJsonRpcError(new McpError(-32002, 'Resource not found: nothing://here'));
+    const { error } = toJsonRpcError(frameworkMcpError(-32002, 'Resource not found: nothing://here'));
 
     expect(error).toMatchObject({ code: -32602, message: 'Resource not found: nothing://here' });
   });

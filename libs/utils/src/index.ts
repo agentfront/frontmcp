@@ -212,8 +212,11 @@ export {
 export { brandClass, isBrandedInstance } from './class-brand';
 export {
   brandFrontMcpError,
+  FRAMEWORK_PROTOCOL_ERROR_MARK,
   FRONTMCP_ERROR_BRAND,
+  isFrameworkProtocolError,
   isFrontMcpError,
+  markFrameworkProtocolError,
   type FrontMcpErrorLike,
 } from './class-brand/error-brand';
 

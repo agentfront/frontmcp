@@ -38,6 +38,20 @@ export class McpError extends ProtocolError {
   }
 }
 
+/** The mark of a JSON-RPC error FrontMCP built, through the global symbol registry so every package copy reads it. */
+const FRAMEWORK_PROTOCOL_ERROR = Symbol.for('frontmcp.protocol-error');
+
+/**
+ * A protocol error FrontMCP itself raises (a malformed request, the transport's own failures): the SDK answers it with
+ * its own message and data. A raw `McpError` that a hook or a dependency throws is not marked, so it is masked in
+ * production like any internal error.
+ */
+export function frameworkMcpError(code: number, message: string, data?: unknown): McpError {
+  const error = new McpError(code, message, data);
+  Object.defineProperty(error, FRAMEWORK_PROTOCOL_ERROR, { value: true });
+  return error;
+}
+
 /**
  * v1 failed a request that timed out or whose connection closed with `McpError(-32001)` or `McpError(-32000)`; v2
  * fails it with an `SdkError` whose code is a string. FrontMCP checks for v1's codes (an elicitation that times out
@@ -52,7 +66,7 @@ export function toV1RequestError(error: unknown): unknown {
         ? ErrorCode.ConnectionClosed
         : undefined;
   if (code === undefined) return error;
-  const v1Error = new McpError(code, error.message, error.data);
+  const v1Error = frameworkMcpError(code, error.message, error.data);
   v1Error.cause = error;
   return v1Error;
 }

@@ -1,5 +1,5 @@
 import { AuthorityDeniedError } from '@frontmcp/auth';
-import { McpError } from '@frontmcp/protocol';
+import { frameworkMcpError, McpError } from '@frontmcp/protocol';
 
 import { FlowControl } from '../../../common';
 import {
@@ -43,12 +43,24 @@ describe('protocolErrorOf', () => {
     else process.env['NODE_ENV'] = originalNodeEnv;
   });
 
-  it('keeps the code, message and data of a protocol McpError', () => {
-    const error = protocolError(new McpError(-32601, 'Method not found', { method: 'x' }));
+  it('keeps the code, message and data of a protocol error FrontMCP built', () => {
+    const error = protocolError(frameworkMcpError(-32601, 'Method not found', { method: 'x' }));
 
     expect(error.code).toBe(-32601);
     expect(error.message).toBe('MCP error -32601: Method not found');
     expect(error.data).toEqual({ method: 'x' });
+  });
+
+  it('answers a raw protocol McpError from a hook as an internal error, and marks the error it builds', () => {
+    const error = protocolErrorOf(new McpError(-32602, 'secret detail', { token: 'abc' }), {
+      method: 'resources/read',
+      isDevelopment: false,
+    }) as McpError;
+
+    expect(error.code).toBe(-32603);
+    expect(error.message).not.toContain('secret detail');
+    expect(error.data).not.toHaveProperty('token');
+    expect(protocolErrorOf(error, { method: 'resources/read' })).toMatchObject({ code: -32603, data: error.data });
   });
 
   it('answers a missing resource -32002 on a 2025-era session and -32602 on 2026-07-28', () => {
