@@ -11,6 +11,7 @@ import { MCP_20260728_META, PROTOCOL_2026_07_28, type CallToolResult } from '@fr
 import { Client } from '@frontmcp/protocol/client';
 import {
   App,
+  connect,
   createInMemoryServer,
   createWebFetchHandler,
   FrontMcpInstance,
@@ -22,6 +23,7 @@ import {
 } from '@frontmcp/sdk';
 
 import CodeCallPlugin from '../codecall.plugin';
+import { CodeCallRunStore } from '../runs/run-record.store';
 
 let notesWritten = 0;
 
@@ -178,5 +180,46 @@ describe('CodeCall and the signals a call passes through', () => {
 
     expect(message.result?.resultType).toBe('input_required');
     expect(Object.keys(message.result?.inputRequests ?? {})).toHaveLength(1);
+  });
+});
+
+describe('CodeCall run storage and a signal that stops the run', () => {
+  @App({
+    id: 'ops-kept',
+    name: 'Ops kept',
+    tools: [DeployTool, WriteNoteTool],
+    plugins: [CodeCallPlugin.init({ mode: 'codecall_only', runs: { storage: { type: 'memory' }, ttlSeconds: 60 } })],
+  })
+  class KeptOpsApp {}
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('keeps the run and its completed calls, then answers the signal unchanged', async () => {
+    const keep = jest.spyOn(CodeCallRunStore.prototype, 'keep');
+    const client = await connect(
+      { info: { name: 'codecall-kept-stop', version: '1.0.0' }, apps: [KeptOpsApp], logging: { level: LogLevel.Off } },
+      { session: { id: 'kept-stop-session' } },
+    );
+    try {
+      const code = await answeredCodeOf(
+        client.callTool('codecall:execute', {
+          script: `await callTool('notes.write', {}); await callTool('github.deploy', {}); return 'done';`,
+        }),
+      );
+
+      expect(code).toBe('TOOL_CREDENTIALS_REQUIRED');
+      expect(keep).toHaveBeenCalledTimes(1);
+      const [, run] = keep.mock.calls[0];
+      expect(run).toMatchObject({
+        status: 'tool_error',
+        journal: [
+          { tool: 'notes.write', outcome: 'success' },
+          { tool: 'github.deploy', outcome: 'failure' },
+        ],
+      });
+      await expect(keep.mock.results[0].value).resolves.toEqual(expect.any(String));
+    } finally {
+      await client.close();
+    }
   });
 });

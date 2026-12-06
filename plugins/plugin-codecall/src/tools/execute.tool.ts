@@ -100,6 +100,18 @@ interface ReviewedAttempt {
   effectsSoFar: () => readonly string[];
   /** The calls that reached the host in the attempts before this one, after a person approved. */
   callsBefore?: number;
+  /** The signal a call failed with that the client must handle: the run is kept, then it goes out unchanged. */
+  stoppedFor?: unknown;
+}
+
+/** Thrown by a run a client signal stopped: `result` is what its record keeps, `signal` what the client gets. */
+class RunStoppedForClient extends Error {
+  constructor(
+    readonly signal: unknown,
+    readonly result: CodeCallExecuteResult,
+  ) {
+    super('the run stopped for its client');
+  }
 }
 
 /** The approval a stopped run waits for: the one its result names, from its budgets or its review. */
@@ -206,6 +218,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
       const paused = runs && this.pausedRunOf(runs, runOf(ended), ended.status, journal, input, resumed?.source);
       run = paused?.run ?? runOf(unpaused);
       runId = runs ? await this.keepRun(runs, run, paused?.ttlSeconds, !resumed) : undefined;
+      if (attempt.stoppedFor !== undefined) throw attempt.stoppedFor;
       const result = paused && runId ? ended : unpaused;
       const traceLines = traceOf(result.status, journal, trace);
       if ((review || budgets) && 'findings' in result && result.findings) spans?.recordFindings(result.findings);
@@ -329,8 +342,14 @@ export abstract class CodeCallScriptTool extends ToolContext {
         this.checkToolPolicy(toolName, caller.surface).allowed && (caller.allowedTools?.has(toolName) ?? true),
     };
     const budgets = budgetMeterOf(this.tryGet(CodeCallBudgetStoreToken), this, approval, this.logger);
-    const result = await this.runScript(input, journal, review, budgets);
-    return { result, journal, review, budgets, effectsSoFar: () => approval.effectsSoFar() };
+    const effectsSoFar = () => approval.effectsSoFar();
+    try {
+      const result = await this.runScript(input, journal, review, budgets);
+      return { result, journal, review, budgets, effectsSoFar };
+    } catch (error: unknown) {
+      if (!(error instanceof RunStoppedForClient)) throw error;
+      return { result: error.result, journal, review, budgets, effectsSoFar, stoppedFor: error.signal };
+    }
   }
 
   /** The run's spans while observability traces requests, else none. */
@@ -419,9 +438,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
     const callDepth = 1;
     let toolCallCount = 0;
     // A signal the client or the user must handle (input required, credentials, a missing capability, ...) that a
-    // call failed with. It stops the run, whatever the script catches, and fails this tool with it unwrapped, as
-    // `this.callTool()` passes it through, so the client still sees it.
-    let stoppedFor: unknown;
+    // call failed with. It stops the run, whatever the script catches; the run is kept, and this tool fails with the
+    // signal unwrapped, as `this.callTool()` passes it through, so the client still sees it.
+    let stoppedFor: { signal: unknown; error: ToolCallError } | undefined;
 
     // Set up the VM environment with tool integration
     const allowedToolSet = allowedTools ? new Set(allowedTools) : null;
@@ -439,7 +458,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
         // The run waits for the client: no further call reaches a tool
         if (stoppedFor !== undefined) {
-          const error = toolCallErrorOf(stoppedFor, name);
+          const error = toolCallErrorOf(stoppedFor.signal, name);
           if (throwOnError) throw error;
           return { success: false, error };
         }
@@ -566,8 +585,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
           // ============================================================
 
           const failure = failureOf(error);
-          if (passesThroughCallTool(failure)) stoppedFor ??= failure;
           const sanitizedError = toolCallErrorOf(failure, name);
+          if (passesThroughCallTool(failure)) stoppedFor ??= { signal: failure, error: sanitizedError };
           if (failedInputValidation() || budgetedCall?.refusal) markRefusedBeforeTool(sanitizedError);
           else if (enteredTool) markReachedTool(sanitizedError);
 
@@ -686,7 +705,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
       const durationMs = elapsed(executionResult.stats?.duration);
       if (stoppedFor !== undefined) {
         audit?.logExecutionFailure(executionId, script, durationMs, 'stopped for the client');
-        throw stoppedFor;
+        throw stoppedFor.signal;
       }
 
       const reviewOutcome =
@@ -784,7 +803,13 @@ export abstract class CodeCallScriptTool extends ToolContext {
         logs: executionResult.logs.length > 0 ? executionResult.logs : undefined,
       };
     } catch (error: unknown) {
-      if (stoppedFor !== undefined) throw stoppedFor;
+      if (stoppedFor !== undefined) {
+        const { toolName, message, code } = stoppedFor.error;
+        throw new RunStoppedForClient(stoppedFor.signal, {
+          status: 'tool_error',
+          error: { source: 'tool', toolName, message, code },
+        });
+      }
       // Type-safe error handling
       const errorName = error instanceof Error ? error.name : 'Error';
       const errorMessage = error instanceof Error ? error.message : String(error);

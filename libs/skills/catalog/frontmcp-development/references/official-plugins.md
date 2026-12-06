@@ -211,7 +211,9 @@ runtimes), `tool`, `argumentsHash` (SHA-256 of the arguments' canonical JSON), `
 `review`; `execute` once the call flow entered the tool, whatever its error's code; `result` for a result refused after
 its tool ran; `review` for a call a call-phase decision of the review or a budget refused before it reached its tool),
 `durationMs` and `resultBytes`. A call's result is kept
-only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`.
+only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`. A run a call's client
+signal stopped (credentials, client input, a missing capability) is kept too, as `tool_error` with the calls that ran,
+before `codecall:execute` answers the signal; that answer carries no `runId`.
 
 Records live in the result-handle store (`ResultHandleStore` from `@frontmcp/plugin-result-handles`): encrypted under
 keys derived from the run id, the owner and a server secret, so only the owner reads one, until `runs.ttlSeconds`. A
