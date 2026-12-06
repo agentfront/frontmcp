@@ -101,12 +101,12 @@ import { isTaskRunContext } from '../../task/helpers/task-run-context';
 import { TASK_DEFAULTS, toWireShape, type TaskRecord } from '../../task/task.types';
 import { linkedAbortController } from '../../utils/abort.utils';
 import { appOwnerIdOf, hookOwnerIdOf, isServerEntryOwner } from '../../utils/lineage.utils';
+import { listedSurfaceOf } from '../tool-call-gate';
 import { resolveStructuredContentValidation, toolInputPolicies, toolOutputPolicies } from '../tool-output-policy';
 import { asElicitationFallback, isReturnedCallToolResult } from '../tool.utils';
 import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from '../ui/app-only-tools';
 import { toolServingMode } from '../ui/serving-mode-default';
 import { hasUIConfig, WIDGET_CALL_META_KEY } from '../ui/ui-shared';
-import { listedSurfaceOf } from '../tool-call-gate';
 import { findUndeclaredArguments, formatKeyPath, shortenedKeyPath } from '../undeclared-arguments';
 import { credentialsRequiredErrorOf, evaluateToolCredentialGate } from './tool-credentials.gate';
 
