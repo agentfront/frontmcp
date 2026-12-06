@@ -34,4 +34,19 @@ describe('dispatch20260728 — a request its method schema refuses', () => {
       },
     });
   });
+
+  it('answers a malformed tools/call the same way, before the tool flow', async () => {
+    const server = await createTestFetchServer({
+      info: { name: 'invalid-tools-call', version: '1.0.0' },
+      apps: [EchoesApp],
+    });
+
+    const { message } = await rpc20260728(server.handler, 'tools/call', { name: 'echo', arguments: 'not an object' });
+
+    expect(message.error).toMatchObject({
+      code: -32602,
+      message: expect.stringMatching(/^Invalid params: params.arguments: /),
+      data: { code: 'INVALID_REQUEST_PARAMS', errorId: expect.any(String), issues: [{ path: 'params.arguments' }] },
+    });
+  });
 });

@@ -204,10 +204,11 @@ describe('the tools/call gate on a 2025-11-25 session', () => {
     expect(await refusalOf('no_such_tool')).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND' } });
   });
 
-  it('answers a malformed tools/call with -32602', async () => {
+  it("answers a malformed tools/call with the MCP SDK's -32602, without data", async () => {
     const refusal = await refusalOf('echo', 'not an object');
 
-    expect(refusal?.code).toBe(-32602);
+    expect(refusal).toMatchObject({ code: -32602, message: expect.stringContaining('Invalid tools/call request: ') });
+    expect(refusal?.data).toBeUndefined();
     expect(hookRuns).toEqual([]);
   });
 });
