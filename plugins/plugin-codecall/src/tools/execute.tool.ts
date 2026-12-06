@@ -50,15 +50,8 @@ import CodeCallReviewService from '../review/review.service';
 import { reviewOutcomeOf, type PendingApproval, type RunReview } from '../review/run-review';
 import { withCallIdempotencyKey, type ScriptToolCall } from '../runs/call-idempotency-key';
 import { markReachedTool, markRefusedBeforeTool, trackCallStage } from '../runs/call-stage';
-import { argumentsHashOf, journalMetadataOf, jsonBytes, RunJournal } from '../runs/run-journal';
-import {
-  pausableSoFar,
-  pausedAnswerOf,
-  pausedRunOf,
-  retrySourceOf,
-  type PausedRun,
-  type PauseSignal,
-} from '../runs/run-pause';
+import { journalMetadataOf, jsonBytes, RunJournal } from '../runs/run-journal';
+import { pausableSoFar, pausedAnswerOf, pausedRunOf, retrySourceOf, type PausedRun } from '../runs/run-pause';
 import type { CodeCallRunInput, CodeCallRunStore } from '../runs/run-record.store';
 import { CodeCallRunStoreToken, type CodeCallRunPause } from '../runs/run-record.types';
 import { RUN_DIVERGED, RunReplay, type RunReplaySource } from '../runs/run-replay';
@@ -93,8 +86,6 @@ export interface ResumedRun {
   source: RunReplaySource;
   /** The pause it resumes, kept again by {@link keepPaused}. */
   pause: CodeCallRunPause;
-  /** The arguments the client sent with this resume, applied or not: its retry sends them again. */
-  sentArguments?: Record<string, unknown>;
   /** Keeps the run paused and releases its claim, for a resumed run that ended before any call; false once expired. */
   keepPaused: () => Promise<boolean>;
 }
@@ -111,15 +102,6 @@ interface ReviewedAttempt {
   callsBefore?: number;
   /** The signal a call failed with that the client must handle: the run is kept, then it goes out unchanged. */
   stoppedFor?: unknown;
-  /** The position of the call that failed with `stoppedFor`. */
-  stoppedAt?: number;
-}
-
-/** A resumed run a client signal stopped pauses at that call, so the client's retry of codecall:resume runs it. */
-function pauseSignalOf(attempt: ReviewedAttempt, resumed: ResumedRun | undefined): PauseSignal | undefined {
-  if (!resumed || attempt.stoppedAt === undefined) return undefined;
-  const { sentArguments } = resumed;
-  return { at: attempt.stoppedAt, ...(sentArguments && { resentArgumentsHash: argumentsHashOf(sentArguments) }) };
 }
 
 /** Thrown by a run a client signal stopped: `result` is what its record keeps, `signal` what the client gets. */
@@ -127,7 +109,6 @@ class RunStoppedForClient extends Error {
   constructor(
     readonly signal: unknown,
     readonly result: CodeCallExecuteResult,
-    readonly stoppedAt: number | undefined,
   ) {
     super('the run stopped for its client');
   }
@@ -234,10 +215,12 @@ export abstract class CodeCallScriptTool extends ToolContext {
         journal: journalMetadataOf(journal.close()),
       });
       const unpaused = unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar());
-      const signal = pauseSignalOf(attempt, resumed);
+      const stoppedForClient = attempt.stoppedFor !== undefined;
       const paused =
-        runs && this.pausedRunOf(runs, runOf(ended), ended.status, journal, input, resumed?.source, signal);
-      run = paused?.run ?? runOf(unpaused);
+        runs && !stoppedForClient
+          ? this.pausedRunOf(runs, runOf(ended), ended.status, journal, input, resumed?.source)
+          : undefined;
+      run = paused?.run ?? { ...runOf(unpaused), ...(stoppedForClient && { stoppedForClient: true as const }) };
       runId = runs ? await this.keepRun(runs, run, paused?.ttlSeconds, !resumed) : undefined;
       if (attempt.stoppedFor !== undefined) throw attempt.stoppedFor;
       const result = paused && runId ? ended : unpaused;
@@ -369,15 +352,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
       return { result, journal, review, budgets, effectsSoFar };
     } catch (error: unknown) {
       if (!(error instanceof RunStoppedForClient)) throw error;
-      return {
-        result: error.result,
-        journal,
-        review,
-        budgets,
-        effectsSoFar,
-        stoppedFor: error.signal,
-        stoppedAt: error.stoppedAt,
-      };
+      return { result: error.result, journal, review, budgets, effectsSoFar, stoppedFor: error.signal };
     }
   }
 
@@ -409,11 +384,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
     journal: RunJournal,
     input: ExecuteToolInput,
     previous: RunReplaySource | undefined,
-    signal?: PauseSignal,
   ): PausedRun | undefined {
     if (!journal.replay) return undefined;
-    const limits = this.get(CodeCallConfig).getAll().runs.pause;
-    const paused = pausedRunOf(run, answer, journal, input, limits, previous, signal);
+    const paused = pausedRunOf(run, answer, journal, input, this.get(CodeCallConfig).getAll().runs.pause, previous);
     return paused && runs.fitsWhole(this, paused.run) ? paused : undefined;
   }
 
@@ -471,7 +444,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
     // A signal the client or the user must handle (input required, credentials, a missing capability, ...) that a
     // call failed with. It stops the run, whatever the script catches; the run is kept, and this tool fails with the
     // signal unwrapped, as `this.callTool()` passes it through, so the client still sees it.
-    let stoppedFor: { signal: unknown; error: ToolCallError; position?: number } | undefined;
+    let stoppedFor: { signal: unknown; error: ToolCallError } | undefined;
     // A call the stop kept from its tool never ran: a resume asks it again rather than answering it from the record
     const markStopped = (call: ScriptToolCall | undefined): void => {
       if (call) journal.markMoot(call.callIndex + 1);
@@ -628,9 +601,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
           const failure = failureOf(error);
           const sanitizedError = toolCallErrorOf(failure, name);
-          if (passesThroughCallTool(failure)) {
-            stoppedFor ??= { signal: failure, error: sanitizedError, position: call && call.callIndex + 1 };
-          }
+          if (passesThroughCallTool(failure)) stoppedFor ??= { signal: failure, error: sanitizedError };
           if (failedInputValidation() || budgetedCall?.refusal) markRefusedBeforeTool(sanitizedError);
           else if (enteredTool) markReachedTool(sanitizedError);
 
@@ -849,11 +820,10 @@ export abstract class CodeCallScriptTool extends ToolContext {
     } catch (error: unknown) {
       if (stoppedFor !== undefined) {
         const { toolName, message, code } = stoppedFor.error;
-        throw new RunStoppedForClient(
-          stoppedFor.signal,
-          { status: 'tool_error', error: { source: 'tool', toolName, message, code } },
-          stoppedFor.position,
-        );
+        throw new RunStoppedForClient(stoppedFor.signal, {
+          status: 'tool_error',
+          error: { source: 'tool', toolName, message, code },
+        });
       }
       // Type-safe error handling
       const errorName = error instanceof Error ? error.name : 'Error';

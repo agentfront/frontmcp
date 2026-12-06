@@ -212,12 +212,21 @@ describe('CodeCall run storage and a signal that stops the run', () => {
       const [, run] = keep.mock.calls[0];
       expect(run).toMatchObject({
         status: 'tool_error',
+        stoppedForClient: true,
         journal: [
           { tool: 'notes.write', outcome: 'success' },
           { tool: 'github.deploy', outcome: 'failure' },
         ],
       });
-      await expect(keep.mock.results[0].value).resolves.toEqual(expect.any(String));
+      const runId = await keep.mock.results[0].value;
+      expect(runId).toEqual(expect.any(String));
+
+      const resumed = (await client.callTool('codecall:resume', { runId })) as CallToolResult;
+
+      expect(resumed).toMatchObject({ isError: true, _meta: { code: 'RUN_NOT_PAUSED' } });
+      expect(JSON.stringify(resumed.content)).toMatch(
+        /needed the client .* run the script again with codecall:execute/,
+      );
     } finally {
       await client.close();
     }

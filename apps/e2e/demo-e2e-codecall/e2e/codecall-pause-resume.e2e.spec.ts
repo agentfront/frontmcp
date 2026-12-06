@@ -12,6 +12,7 @@ interface RunAnswer {
   result?: unknown;
   approval?: { id: string; toolName?: string };
   paused?: { call: { position: number; tool: string }; expiresAt: string };
+  calls?: number;
 }
 
 interface ActivitiesAnswer {
@@ -67,35 +68,25 @@ test.describe('CodeCall pause and resume E2E', () => {
     expect(await mcp.tools.call('codecall:resume', { runId: paused.runId })).toBeError();
   });
 
-  test('keeps a resumed run that needs a credential paused at that call, and resumes it once the user connects', async ({
+  test('keeps a resumed run that needs a credential as tool_error, and a later resume says to run the script again', async ({
     mcp,
   }) => {
     const offboarding = scriptOffboarding(1, 'deploy-e2e').replace('return done.offboarded;', '');
-    // The script catches the deploy's failure and logs an activity, which the stop keeps from its tool
-    const script =
-      `${offboarding}let deploy = 'failed';\n` +
-      "try { deploy = await callTool('deploys-start', { env: 'prod' }); } catch {}\n" +
-      "const after = await callTool('activities-log', { userId: 'user-1', type: 'note', description: 'deploy-e2e after' });\n" +
-      'return { deploy, after: after.activity.description };';
+    const script = `${offboarding}return await callTool('deploys-start', {});`;
     const paused = (await mcp.tools.call('codecall:execute', { script })).json<RunAnswer>();
     expect(paused).toMatchObject({ status: 'needs_approval', paused: { call: { position: 3 } } });
     await mcp.tools.call('approvals-grant', { id: paused.approval?.id });
-    // Each retry is the same request: it sends again the arguments the first resume sent for the offboarding
-    const resume = () => mcp.tools.call('codecall:resume', { runId: paused.runId, arguments: { id: 'user-1' } });
 
-    expect(await resume()).toBeError('TOOL_CREDENTIALS_REQUIRED');
-    expect(await resume()).toBeError('TOOL_CREDENTIALS_REQUIRED');
+    expect(await mcp.tools.call('codecall:resume', { runId: paused.runId })).toBeError('TOOL_CREDENTIALS_REQUIRED');
     expect((await mcp.tools.call('codecall:status', { runId: paused.runId })).json<RunAnswer>()).toMatchObject({
-      status: 'paused',
-      paused: { call: { position: 4, tool: 'deploys-start' } },
+      status: 'tool_error',
+      calls: 4,
     });
-    await mcp.tools.call('github-connect', {});
-    const resumed = await resume();
+    const resumedAgain = await mcp.tools.call('codecall:resume', { runId: paused.runId });
 
-    expect(resumed.json<RunAnswer>()).toMatchObject({
-      status: 'ok',
-      result: { deploy: { deployed: 'prod' }, after: 'deploy-e2e after' },
-    });
+    expect(resumedAgain).toBeError('RUN_NOT_PAUSED');
+    expect(resumedAgain.text()).toContain('needed the client (credentials or input)');
+    expect(resumedAgain.text()).toContain('run the script again with codecall:execute');
   });
 
   test('pauses a parallel() at its third call, which needs approval, and resumes it without running the other four again', async ({

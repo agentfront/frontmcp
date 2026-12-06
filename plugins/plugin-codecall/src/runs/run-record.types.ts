@@ -90,11 +90,6 @@ export interface CodeCallRunPause {
   allowedTools?: string[];
   /** The corrected arguments a resume sent for the paused call, when the run paused at that same call again. */
   arguments?: Record<string, unknown>;
-  /**
-   * SHA-256 of the arguments the resume a client signal stopped was sent, which corrected an earlier call: its retry
-   * sends them again, and they do not correct this call.
-   */
-  resentArgumentsHash?: string;
   /** Its replay needs an Enclave that judges replayed calls by their recorded times (2.21.1 and later). */
   needsReplayedCalls?: boolean;
 }
@@ -126,6 +121,8 @@ export interface CodeCallRunRecord {
   outputs?: number;
   /** Set while the run is `paused`: the journal holds the calls before `pause.call`. */
   pause?: CodeCallRunPause;
+  /** Set when a client signal (credentials, client input) a call failed with stopped the run: it is not resumed. */
+  stoppedForClient?: true;
 }
 
 /** The store of run records: `this.get(CodeCallRunStoreToken)`, registered while `runs.enabled` is true. */

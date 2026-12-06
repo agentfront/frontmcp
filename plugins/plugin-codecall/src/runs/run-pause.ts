@@ -13,13 +13,6 @@ export interface CodeCallPausedAnswer {
   expiresAt: string;
 }
 
-/** The client signal (credentials, client input) that stopped a resumed run, at the call at position `at`. */
-export interface PauseSignal {
-  at: number;
-  /** SHA-256 of the arguments the stopped resume was sent: its retry sends them again, and they correct no call. */
-  resentArgumentsHash?: string;
-}
-
 /** A run record saved `paused`, and how long it is kept. */
 export interface PausedRun {
   run: CodeCallRunInput;
@@ -105,25 +98,11 @@ export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): C
   const { replay } = journal;
   if (!replay || !journal.replayable) return undefined;
   const pending = stoppedAtOf(status, journal, replay);
-  return pending && pausableAt(journal, replay, pending) ? pending : undefined;
-}
-
-/**
- * The call at `position` a client signal (credentials, client input) stopped the run at, when the run can pause there:
- * unlike a refused call it reached its tool, which runs again when the run is resumed.
- */
-function signalCallOf(journal: RunJournal, position: number): CodeCallJournalEntry | undefined {
-  const { replay } = journal;
-  if (!replay || !journal.replayable) return undefined;
-  const pending = journal.entriesSoFar().find((entry) => entry.position === position);
-  return pending && pausableAt(journal, replay, pending) ? pending : undefined;
-}
-
-function pausableAt(journal: RunJournal, replay: RunReplay, pending: CodeCallJournalEntry): boolean {
+  if (!pending) return undefined;
   const beside = journal.entriesSoFar().filter((entry) => entry !== pending);
-  if (!beside.every((entry) => pausableBeside(entry, pending, journal))) return false;
+  if (!beside.every((entry) => pausableBeside(entry, pending, journal))) return undefined;
   const { lastIndex, prefix } = replayExtentOf(journal, pending);
-  return replay.replaysWithinDetectors(lastIndex, prefix);
+  return replay.replaysWithinDetectors(lastIndex, prefix) ? pending : undefined;
 }
 
 /**
@@ -181,8 +160,7 @@ export function retrySourceOf(
 /**
  * The record of a run that stopped before a call that did not run, saved `paused` so `codecall:resume` can run it
  * again from its journal: undefined when it cannot pause, or its lifetime is over. It keeps the results and reads of
- * the calls before the paused one, which no other record keeps. With `signal`, it pauses at the call a client signal
- * stopped the run at (see `signalCallOf`).
+ * the calls before the paused one, which no other record keeps.
  */
 export function pausedRunOf(
   run: CodeCallRunInput,
@@ -191,10 +169,9 @@ export function pausedRunOf(
   script: { script: string; allowedTools?: string[] },
   limits: CodeCallRunsOptions['pause'],
   previous?: RunReplaySource,
-  signal?: PauseSignal,
   now = Date.now(),
 ): PausedRun | undefined {
-  const pending = signal === undefined ? pendingCallOf(answer, journal) : signalCallOf(journal, signal.at);
+  const pending = pendingCallOf(answer, journal);
   if (!pending) return undefined;
   const expiresAt = Math.min(
     now + limits.waitSeconds * 1000,
@@ -210,7 +187,6 @@ export function pausedRunOf(
     script: script.script,
     ...(script.allowedTools && { allowedTools: script.allowedTools }),
     ...(resumed.arguments && { arguments: resumed.arguments }),
-    ...(signal?.resentArgumentsHash && { resentArgumentsHash: signal.resentArgumentsHash }),
     ...(needsReplayedCalls(journal, pending) && { needsReplayedCalls: true }),
   };
   return {

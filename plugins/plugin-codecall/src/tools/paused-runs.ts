@@ -17,6 +17,16 @@ export function runNotPausedError(runId: string, status: string): PublicMcpError
   return new PublicMcpError(`Run "${runId}" is not paused: it is ${status}`, 'RUN_NOT_PAUSED', 409);
 }
 
+/** A run a client signal stopped: it is not resumed, the script runs again once the client has handled the signal. */
+export function runStoppedForClientError(runId: string): PublicMcpError {
+  return new PublicMcpError(
+    `Run "${runId}" is not paused: it ended as tool_error because a tool needed the client (credentials or input), ` +
+      'and such a run is not resumed. Once that is done, run the script again with codecall:execute.',
+    'RUN_NOT_PAUSED',
+    409,
+  );
+}
+
 /** A paused run whose replay needs an Enclave this server does not have: it stays paused for one that has it. */
 export function runNeedsReplayedCallsError(runId: string): PublicMcpError {
   return new PublicMcpError(
@@ -37,6 +47,7 @@ export async function readPausedRun(
   if (paused) return paused;
   const record = await runs.read(runId, caller);
   if (!record || record.status === 'paused') throw runNotFoundError(runId);
+  if (record.stoppedForClient) throw runStoppedForClientError(runId);
   throw runNotPausedError(runId, record.status);
 }
 

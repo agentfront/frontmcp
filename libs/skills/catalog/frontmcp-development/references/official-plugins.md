@@ -213,12 +213,11 @@ its tool ran; `review` for a call a call-phase decision of the review or a budge
 `durationMs` and `resultBytes`. A call's result is kept
 only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`. A run a call's client
 signal stopped (credentials, client input, a missing capability) is kept too, as `tool_error` with the calls that ran,
-before `codecall:execute` answers the signal; that answer carries no `runId`. A resumed run such a signal stops is kept `paused` at that call
-instead, when it can pause there, so the client's retry of `codecall:resume` (the same request, its `arguments`
-included) runs that call again with the calls before it answered from the record; the arguments that corrected an
-earlier call are not applied to it, however often the signal comes back. Once a signal stops the run no later call
-reaches its tool, also one that was already waiting in its call flow (a hook, input validation): it fails as a call made
-after the stop, takes nothing from a budget, and the retry runs it rather than answering it from the record.
+before `codecall:execute` answers the signal; that answer carries no `runId`. A resumed run such a signal stops is kept
+the same way, never `paused`: a later `codecall:resume` of it is refused with `RUN_NOT_PAUSED`, whose message says to run
+the script again with `codecall:execute` once the client has handled the signal (credentials or input). Once a signal
+stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
+validation): it fails as a call made after the stop, and takes nothing from a budget.
 
 Records live in the result-handle store (`ResultHandleStore` from `@frontmcp/plugin-result-handles`): encrypted under
 keys derived from the run id, the owner and a server secret, so only the owner reads one, until `runs.ttlSeconds`. A
