@@ -97,6 +97,16 @@ export function jsonRpcErrorIn(body: string): JsonRpcResponse | undefined {
   }
 }
 
+/**
+ * The JSON-RPC error a refused request's body carries, as `jsonRpcErrorIn` reads it. A 401 or 403 keeps its code and
+ * `data`, and its message starts `HTTP 401` / `HTTP 403`, which the client's authentication handling reads.
+ */
+export function httpRefusalIn(status: number, body: string): JsonRpcResponse | undefined {
+  const refusal = jsonRpcErrorIn(body);
+  if (!refusal?.error || (status !== 401 && status !== 403)) return refusal;
+  return { ...refusal, error: { ...refusal.error, message: `HTTP ${status}: ${refusal.error.message}` } };
+}
+
 /** The filter a `notifications/subscriptions/acknowledged` event acknowledges, or undefined for any other event. */
 export function acknowledgedFilterIn(eventData: string): SubscriptionFilter | undefined {
   try {
