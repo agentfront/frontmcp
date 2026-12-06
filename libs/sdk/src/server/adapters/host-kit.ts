@@ -5,7 +5,6 @@ import type { UserContentOptions } from '../../common';
 import type { HostServerAdapter } from './base.host.adapter';
 import { type ExpressHostAdapterOptions } from './host-adapter.shared';
 import { NodeHttpHostAdapter } from './node-http.host.adapter';
-import { BUILT_IN_FLAVOR } from './node-http/flavor';
 
 export { applyMachineIdHeader } from '../../ha/ha-headers';
 export { UserContentConfigurationError } from '../../errors/transport.errors';
@@ -35,9 +34,9 @@ export {
 } from './host-adapter.shared';
 export { keepBodyBytes, utf8JsonParserWith } from './utf8-json.body';
 
-/** The built-in node:http host as 2.0 runs it: every request served without Express (`future.builtInHost`). */
+/** The built-in node:http host: every request served without Express. */
 export function createBuiltInHost(options?: ExpressHostAdapterOptions): HostServerAdapter {
-  return new NodeHttpHostAdapter(options, BUILT_IN_FLAVOR, { native: true });
+  return new NodeHttpHostAdapter(options);
 }
 
 /** The `http.userContent` listener: static files beside the MCP listener. */

@@ -8,10 +8,10 @@ and what to change before 2.0. An entry with **Automatic fix: yes** is one `fron
 you.
 
 1.x gets no new options or notices for 2.0: 1.15.x takes no more fixes for now, so an entry without a 1.15 notice or
-option is changed in 2.0 alone. The 1.15 `future` flags `reservedClaims`, `finalizeHookAnswers`, `uniqueFlowNames`,
-`finalizeAfterStream`, `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage` become the 2.0
-behaviour, and the 2.0 config no longer accepts them: an unknown key under `future` logs one warning naming its
-entry. `builtInHost` stays a `future` flag until #1582 moves the Express host into `@frontmcp/host-express` (BC2-001).
+option is changed in 2.0 alone. The 1.15 `future` flags `builtInHost`, `reservedClaims`, `finalizeHookAnswers`,
+`uniqueFlowNames`, `finalizeAfterStream`, `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage`
+become the 2.0 behaviour, and the 2.0 config no longer accepts them: a key under `future` logs one warning naming its
+entry.
 
 Entries are numbered `BC2-001` onward, apart from the 1.x catalog's `BC-001` to `BC-091` in
 `BREAKING_CHANGES.v1.md`, so an id names one entry in both catalogs. Ids are never reused or renumbered: 1.x notices
@@ -25,19 +25,19 @@ entry and removes the status. The title of a planned entry can still change unti
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high
 
-In 2.0 the built-in `node:http` host serves every Node server, and the fallback to Express that 1.x keeps is removed (#1582). In 1.15 the built-in host serves a server whose routes and middleware are all FrontMCP's own (#1536), and Express serves the server when it has a route or middleware of its own (a `handler` route in `http.routes`, for example), or a path syntax only Express's router matches, or when the installed Express is one the built-in host cannot stand in for (Express 4 with body-parser 1, or `raw-body` or `content-type` not installed). Each case logs a one-time notice that names it and `future: { builtInHost: true }`. In 2.0, installing `@frontmcp/host-express` is the opt-in to Express: when it is installed the server uses it and logs that it did, and `hostFactory: expressHost(overrides?)` passes Express options explicitly. On the built-in host, an Express-only request or response member (`res.sendFile()`, `res.cookie()`, `res.type()`, `res.set()`, `req.ip`, `req.app`, ...) throws `HttpHostFeatureError`, naming the member and `npm i @frontmcp/host-express express cors`, and a route path whose syntax only Express's router matches is refused when the route is registered (use literal and `:name` segments). The Express host's code moves into `@frontmcp/host-express`; in 1.x the package re-exports the SDK's. `http.userContent` serves files through Express and needs `express` installed. To prepare in 1.15: set `future: { builtInHost: true }` in `@FrontMcp`, which turns on the 2.0 host now, and run your tests. Port a route that uses Express members to a web-standard `fetch` route (BC2-005), or set response headers with `res.setHeader()`; or install `@frontmcp/host-express` with `express` and `cors` and keep the Express host: `hostFactory: expressHost()` serves the server on it in 1.15 already, with no notice.
+In 1.x the built-in `node:http` host serves a server whose routes and middleware are all FrontMCP's own, and Express serves the server when it has a route or middleware of its own (a `handler` route in `http.routes`, for example), a path syntax only Express's router matches, or an installed Express the built-in host cannot stand in for (Express 4 with body-parser 1, or `raw-body` or `content-type` missing); 1.15 says so once and names `future: { builtInHost: true }`. In 2.0 the built-in host serves every Node server that sets no `http.hostFactory`, with no fallback to Express (#1582), and its startup line reads `MCP HTTP (node:http) on <host>:<port>`. Express is an explicit choice: `hostFactory: expressHost(overrides?)` from `@frontmcp/host-express` serves the server on the Express host, with the options the built-in host would get; installing the package alone changes nothing, so a package that arrives through another dependency never switches the host. On the built-in host an Express-only request or response member (`res.sendFile()`, `res.cookie()`, `res.type()`, `res.set()`, `req.ip`, `req.app`, ...) throws `HttpHostFeatureError`, naming the member and the Express host, and a route path whose syntax only Express's router matches is refused when it is registered (use literal and `:name` segments). `future.builtInHost` is no longer an option: a config that still sets it logs one warning naming this entry. Unchanged: FrontMCP's own routes and `fetch` routes answer as before, behind the same Host check, CORS, security headers, body limit and timeouts, and a `hostFactory` of your own works as in 1.x. To prepare: set `future: { builtInHost: true }` in 1.15 and run your tests. Port a route that uses Express members to a `fetch` route (BC2-005), or set headers with `res.setHeader()`; or keep Express with `hostFactory: expressHost()` (`npm i @frontmcp/host-express express cors`), which 1.15 serves with no notice.
 
 **Before:**
 
 ```typescript
-// 1.x: a handler route, Express middleware or Express 4 makes Express serve the server, with a one-time notice
+// 1.x: a handler route makes Express serve every request, with a one-time notice
 @FrontMcp({ http: { routes: [{ method: 'GET', path: '/report', handler: (req, res) => res.sendFile(reportPath) }] } })
 ```
 
 **After:**
 
 ```typescript
-// 2.0: the built-in host serves it, and res.sendFile() throws HttpHostFeatureError without @frontmcp/host-express
+// 2.0: the built-in host serves it, and res.sendFile() throws HttpHostFeatureError; Express is an explicit choice
 import { expressHost } from '@frontmcp/host-express'; // npm i @frontmcp/host-express express cors
 @FrontMcp({ http: { hostFactory: expressHost(), routes: [{ method: 'GET', path: '/report', handler: (req, res) => res.sendFile(reportPath) }] } })
 ```
@@ -71,19 +71,21 @@ npm i @frontmcp/sdk @frontmcp/host-express express cors
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x `getHandler()` and `FrontMcpInstance.createHandler(config)` return the Express app, and in 1.15 they log a one-time notice that says so. In 2.0 they return a Node request listener `(req, res)` (#1582). `getRequestListener()` (on the server and on every host) and `FrontMcpInstance.createRequestListener(config)` return that listener now, with no notice; the listener from `createRequestListener()` has `close()`, which shuts the server down as `shutdown()` does. Use them where the handler is called as `(req, res)`, as `http.createServer()` and a Vercel function call it. Code that needs the Express app itself (`app.use()`, a wrapper that takes an Express app) installs `@frontmcp/host-express`: the server then runs on the Express host and `getHandler()` returns its app, as it does in 1.15 under `future: { builtInHost: true }`. Under that flag, without `@frontmcp/host-express`, `getHandler()` already returns the listener; with `hostFactory: expressHost()`, it returns the Express app with no notice. The entries `frontmcp build` generates for Vercel and Lambda get their handler from `createHandler()`, so those builds give the notice too.
+In 1.x `getHandler()` and `FrontMcpInstance.createHandler(config)` return the Express app, and 1.15 logs a one-time notice that says so. In 2.0, on the built-in host, they return the Node request listener `(req, res)` that `getRequestListener()` and `FrontMcpInstance.createRequestListener(config)` return (#1582). On the Express host (`hostFactory: expressHost()`) they return the Express app, as before. The entries `frontmcp build` generates need no change: the Lambda entry passes the handler to `@codegenie/serverless-express`, which calls a function as `(req, res)` (checked with 5.0.0: the MCP endpoint, routes and form bodies answer), and Vercel calls the handler as `(req, res)`. `createRequestListener()` is unchanged: its listener has `close()`, which shuts the server down as `shutdown()` does. To prepare: where code calls `app.use()` on the handler, or hands it to a wrapper that takes an Express app, serve the server on `hostFactory: expressHost()`; where the handler is called as `(req, res)`, nothing changes.
 
 **Before:**
 
 ```typescript
 const app = await FrontMcpInstance.createHandler(config); // 1.x: the Express app, with a one-time notice in 1.15
+app.use(myMiddleware);
 ```
 
 **After:**
 
 ```typescript
-const listener = await FrontMcpInstance.createRequestListener(config); // (req, res), with close(); no notice
+const listener = await FrontMcpInstance.createHandler(config); // 2.0: (req, res) on the built-in host
 http.createServer(listener).listen(3000);
+// the Express app, for app.use(): @FrontMcp({ http: { hostFactory: expressHost() } })
 ```
 
 **Automatic fix:** no
@@ -92,7 +94,7 @@ http.createServer(listener).listen(3000);
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x, Express (`qs`) parses a form body (`application/x-www-form-urlencoded`), and under Express 4 a query string, into nested objects, and decodes JSON in a charset other than UTF-8. In 1.15 each of these requests is handed to Express and logs a one-time notice. In 2.0 the built-in host parses form fields and query strings as flat fields (`a[b]=1` stays the key `"a[b]"`), and answers JSON in another charset with `415 Unsupported Media Type` (#1582). A gzip, deflate or br body is decoded with `http.bodyLimit` applied to its decoded size (413 past it, 400 for data that does not decode, 415 for an unknown encoding), as Express decodes it in 1.x, so a compressed body gives no notice. To prepare: read nested form or query keys yourself (`"b[c]"`), and send JSON as UTF-8. `future: { builtInHost: true }` turns this on in 1.15.
+In 1.x Express (`qs`) parses a form body (`application/x-www-form-urlencoded`), and under Express 4 a query string, into nested objects, and decodes JSON in a charset other than UTF-8; 1.15 hands each such request to Express with a one-time notice. In 2.0 the built-in host parses form fields and query strings as flat fields (`a[b]=1` stays the key `"a[b]"`, and a repeated field is an array), and answers JSON in another charset with `415 Unsupported Media Type` (#1582). A gzip, deflate or br body is decoded with `http.bodyLimit` applied to its decoded size (413 past it, 400 for data that does not decode, 415 for an unknown encoding), as Express decodes it in 1.x. The Express host (`hostFactory: expressHost()`) parses bodies and query strings as before. To prepare: read nested form or query keys yourself (`"b[c]"`), and send JSON as UTF-8.
 
 **Before:**
 
@@ -114,7 +116,7 @@ In 1.x, Express (`qs`) parses a form body (`application/x-www-form-urlencoded`),
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-1.15 adds web-standard routes to `http.routes` (#1593): `fetch: (request, { params, authSession }) => Response`. A `fetch` route answers the same on the built-in host, the Express host, `@frontmcp/host-express`, `createFetchHandler()` and the serverless builds, behind the same Host check, CORS, security headers, body limit, IP filter and auth as a `handler` route, and no host falls back to Express for it. In 2.0 web-standard routes become the default style, and the `ServerRequest`/`ServerResponse` style (`handler: (req, res, next)`) moves into `@frontmcp/host-express` (#1582). In 1.15 a `handler` route makes Express serve the server, with the notice `<method> <path> is the server's own, so Express serves every request`; a server whose own routes are all `fetch` routes stays on the built-in host. To prepare: write new routes with `fetch`, and port `handler` routes to it; a `handler` route that uses an Express member needs `@frontmcp/host-express` (BC2-001).
+1.15 adds web-standard routes to `http.routes` (#1593): `fetch: (request, { params, authSession }) => Response`, which answer the same on the built-in host, the Express host, `createFetchHandler()` and the serverless builds, behind the same Host check, CORS, security headers, body limit, IP filter and auth as a `handler` route. In 1.x a `handler` route makes Express serve the server, with a one-time notice in 1.15. In 2.0 `fetch` is the default style (#1582): the JSDoc, the skills catalog and the examples write `fetch` routes. A `handler: (req, res, next)` route still runs on the built-in host with FrontMCP's `ServerRequest` and `ServerResponse` (`status()`, `json()`, `send()`, `redirect()`, and Node's `setHeader()`, `write()` and `end()`), and no longer makes Express serve the server; an Express member on it throws `HttpHostFeatureError` (BC2-001), and Express's own `req` and `res` come with the Express host. To prepare: write new routes with `fetch`, and port `handler` routes to it; keep a `handler` route that needs Express members on `hostFactory: expressHost()`.
 
 **Before:**
 

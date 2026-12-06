@@ -1,4 +1,4 @@
-// A server with FrontMCP's own routes serves when express and cors are missing, as 2.0 runs without them (#1539).
+// A server serves when express and cors are missing: the built-in host needs neither (#1582).
 import * as http from 'node:http';
 
 import { HttpHostFeatureError } from '../../errors/transport.errors';
@@ -11,11 +11,6 @@ jest.mock('express', () => {
 jest.mock('cors', () => {
   throw Object.assign(new Error("Cannot find module 'cors'"), { code: 'MODULE_NOT_FOUND' });
 });
-jest.mock('../adapters/express-host-package', () => ({ installedExpressHost: () => undefined }));
-jest.mock('../adapters/node-http/flavor', () => ({
-  ...jest.requireActual('../adapters/node-http/flavor'),
-  detectExpressFlavor: () => null,
-}));
 
 describe('a server without the HTTP packages installed', () => {
   it('serves its routes and JSON bodies on the built-in host', async () => {

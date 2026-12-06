@@ -125,7 +125,6 @@ describe('breaking-changes catalog', () => {
   it('points each 2.0 notice of the SDK and auth at an entry of BREAKING_CHANGES.v2.md', () => {
     const anchors = new Set(entriesInTwo.map(entryAnchor));
     const noticeFiles = [
-      'libs/sdk/src/server/adapters/host-notices.ts',
       'libs/sdk/src/scope/future-flags.check.ts',
       'libs/sdk/src/skill/sep-2640/sep-2640.deprecations.ts',
       'libs/sdk/src/auth/vault/auth-providers.providers.ts',

@@ -577,7 +577,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /**
    * Creates and initializes a FrontMCP instance without starting the HTTP server.
-   * Returns the underlying HTTP handler for serverless deployments (Vercel, Lambda), also with `serve: false`.
+   * Returns the host's handler for serverless deployments (Vercel, Lambda), also with `serve: false`: the built-in
+   * host's Node request listener `(req, res)`, or the Express app on `expressHost()`.
    *
    * @example
    * // In index.ts for Vercel
@@ -597,8 +598,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
   }
 
   /**
-   * Like {@link createHandler}, but returns a Node request listener `(req, res)` on any host, with no notice: what
-   * `getHandler()` returns in 2.0. Its `close()` shuts the server down, as `shutdown()` does. `serve: false` makes no
+   * Like {@link createHandler}, but returns a Node request listener `(req, res)` on any host. Its `close()` shuts
+   * the server down, as `shutdown()` does. `serve: false` makes no
    * difference here: the listener never listens on a port of its own.
    *
    * @example

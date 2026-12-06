@@ -1,14 +1,12 @@
-// The node:http host serves FrontMCP's own handlers without Express, and hands the rest to an Express app (#948).
+// The node:http host serves every request without Express (#948, #1582).
 import { gzipSync } from 'node:zlib';
 
+import { HttpHostFeatureError } from '../../../errors/transport.errors';
 import { sdkHttpHandler } from '../../sdk-http-handler';
 import { NodeHttpHostAdapter } from '../node-http.host.adapter';
-import { detectExpressFlavor } from '../node-http/flavor';
 import { createNodeHttpHost } from '../polyfills/node-http-host';
 import { send } from './node-http.host.parity';
 
-const expressBuilt = (host: NodeHttpHostAdapter): boolean =>
-  (host as unknown as { express?: unknown }).express !== undefined;
 const serverOf = (host: NodeHttpHostAdapter): import('node:http').Server =>
   (host as unknown as { listener: { server: import('node:http').Server } }).listener.server;
 const portOf = (host: NodeHttpHostAdapter): number => (serverOf(host).address() as { port: number }).port;
@@ -34,17 +32,16 @@ describe('NodeHttpHostAdapter', () => {
 
   async function started(
     register: (host: NodeHttpHostAdapter) => void,
-    major: 4 | 5 = 4,
     options?: ConstructorParameters<typeof NodeHttpHostAdapter>[0],
   ): Promise<NodeHttpHostAdapter> {
-    const host = new NodeHttpHostAdapter(options, { major });
+    const host = new NodeHttpHostAdapter(options);
     register(host);
     await host.start(0, '127.0.0.1');
     hosts.push(host);
     return host;
   }
 
-  it('serves FrontMCP handlers and JSON bodies without building the Express app', async () => {
+  it('serves FrontMCP handlers and JSON bodies', async () => {
     const host = await started((h) => h.registerRoute('POST', '/mcp', echo as never));
 
     const answer = await send(portOf(host), {
@@ -57,12 +54,10 @@ describe('NodeHttpHostAdapter', () => {
 
     expect(JSON.parse(answer.body)).toEqual({ body: { jsonrpc: '2.0' }, query: {} });
     expect(missing.status).toBe(404);
-    expect(expressBuilt(host)).toBe(false);
   });
 
   it.each([
     ['a form body', 200, { headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'a=1' }],
-    // body-parser reads JSON in the UTF charsets only
     [
       'a JSON body in another charset',
       415,
@@ -73,54 +68,38 @@ describe('NodeHttpHostAdapter', () => {
       200,
       { headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' }, body: gzipSync('{"a":1}') },
     ],
-    ['a query string under Express 4', 200, { path: '/mcp?a[b]=1' }],
-  ])('hands %s to the Express app', async (_name, status, exchange) => {
+    ['a query string', 200, { path: '/mcp?a[b]=1' }],
+  ])('answers %s itself', async (_name, status, exchange) => {
     const host = await started((h) => h.registerRoute('POST', '/mcp', echo as never));
 
     const answer = await send(portOf(host), { method: 'POST', path: '/mcp', ...exchange });
 
     expect(answer.status).toBe(status);
-    expect(expressBuilt(host)).toBe(true);
   });
 
-  it('parses a query string itself under Express 5', async () => {
-    const host = await started((h) => h.registerRoute('POST', '/mcp', echo as never), 5);
+  it('parses a query string as flat fields', async () => {
+    const host = await started((h) => h.registerRoute('POST', '/mcp', echo as never));
 
     const answer = await send(portOf(host), { method: 'POST', path: '/mcp?a=1&a=2' });
 
     expect(JSON.parse(answer.body).query).toEqual({ a: ['1', '2'] });
-    expect(expressBuilt(host)).toBe(false);
   });
 
-  it('builds the Express app once a handler of its own is registered', async () => {
-    const host = await started((h) => {
-      h.registerRoute('POST', '/mcp', echo as never);
-      h.registerRoute('GET', '/custom', ((_req: unknown, res: { json(body: unknown): void }) =>
-        res.json({ own: true })) as never);
-    });
+  it('serves a handler of its own, added before or after start', async () => {
+    const own = (body: unknown) => ((_req: unknown, res: { json(body: unknown): void }) => res.json(body)) as never;
+    const host = await started((h) => h.registerRoute('GET', '/before', own({ before: true })));
+    host.registerRoute('GET', '/after', own({ after: true }));
 
-    expect(expressBuilt(host)).toBe(true);
-    expect(JSON.parse((await send(portOf(host), { method: 'GET', path: '/custom' })).body)).toEqual({ own: true });
+    const before = await send(portOf(host), { method: 'GET', path: '/before' });
+    const after = await send(portOf(host), { method: 'GET', path: '/after' });
+
+    expect([JSON.parse(before.body), JSON.parse(after.body)]).toEqual([{ before: true }, { after: true }]);
   });
 
-  it('hands every request to the Express app once a handler of its own is added after start', async () => {
-    const host = await started((h) => h.registerRoute('POST', '/mcp', echo as never));
-    host.registerMiddleware('', ((_req: unknown, _res: unknown, next: () => void) => next()) as never);
-
-    await send(portOf(host), {
-      method: 'POST',
-      path: '/mcp',
-      headers: { 'content-type': 'application/json' },
-      body: '{}',
-    });
-
-    expect(expressBuilt(host)).toBe(true);
-  });
-
-  it('refuses a path Express refuses when it is registered after start, and keeps serving', async () => {
+  it('refuses a path its router cannot read when it is registered after start, and keeps serving', async () => {
     const host = await started((h) => h.registerRoute('POST', '/mcp', echo as never));
 
-    expect(() => host.registerRoute('GET', '/items/(', echo as never)).toThrow(SyntaxError);
+    expect(() => host.registerRoute('GET', '/items/(', echo as never)).toThrow(HttpHostFeatureError);
     const answer = await send(portOf(host), {
       method: 'POST',
       path: '/mcp',
@@ -129,26 +108,19 @@ describe('NodeHttpHostAdapter', () => {
     });
 
     expect(answer.status).toBe(200);
-    expect(expressBuilt(host)).toBe(false);
   });
 
-  it.each(['/files/*', '/items/:9', '/items/:a$b'])(
-    'hands a path its router does not match as Express does (%s) to the Express app',
-    async (path) => {
-      const host = await started((h) => h.registerRoute('GET', path, echo as never));
+  it.each(['/files/*', '/items/:9', '/items/:a$b'])("refuses a path only Express's router matches (%s)", (path) => {
+    expect(() => new NodeHttpHostAdapter().registerRoute('GET', path, echo as never)).toThrow(
+      /needs Express's router.*@frontmcp\/host-express/,
+    );
+  });
 
-      expect(expressBuilt(host)).toBe(true);
-    },
-  );
-
-  it('gives the Express app to a serverless platform', () => {
-    const host = new NodeHttpHostAdapter(undefined, { major: 4 });
+  it('gives its request listener to a serverless platform', () => {
+    const host = new NodeHttpHostAdapter();
     host.registerRoute('POST', '/mcp', echo as never);
 
-    const handler = host.getHandler() as { handle?: unknown; listen?: unknown };
-
-    expect(typeof handler.handle).toBe('function');
-    expect(typeof handler.listen).toBe('function');
+    expect(host.getHandler()).toBe(host.getRequestListener());
   });
 
   it('refuses a Host its listener does not answer to', async () => {
@@ -159,41 +131,17 @@ describe('NodeHttpHostAdapter', () => {
     expect(answer.status).toBe(403);
   });
 
-  it.each([4, 5] as const)(
-    'answers 404 to a target the URL parser cannot read, and keeps serving (Express %s)',
-    async (major) => {
-      const host = await started((h) => h.registerRoute('GET', '/mcp', echo as never), major);
+  it('answers 404 to a target the URL parser cannot read, and keeps serving', async () => {
+    const host = await started((h) => h.registerRoute('GET', '/mcp', echo as never));
 
-      const unreadable = await send(portOf(host), { method: 'GET', path: 'http://[/mcp?a=1' });
-      const next = await send(portOf(host), { method: 'GET', path: '/mcp' });
+    const unreadable = await send(portOf(host), { method: 'GET', path: 'http://[/mcp?a=1' });
+    const next = await send(portOf(host), { method: 'GET', path: '/mcp' });
 
-      expect(unreadable.status).toBe(404);
-      expect(next.status).toBe(200);
-    },
-  );
-
-  it('answers 500 when it cannot hand a request on, and keeps serving', async () => {
-    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    const host = await started((h) => h.registerRoute('POST', '/mcp', echo as never));
-    jest.spyOn(host as unknown as { expressHost(): never }, 'expressHost').mockImplementation(() => {
-      throw new Error('no Express app');
-    });
-
-    const failed = await send(portOf(host), {
-      method: 'POST',
-      path: '/mcp',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: 'a=1',
-    });
-    const next = await send(portOf(host), { method: 'GET', path: '/nowhere' });
-
-    expect({ status: failed.status, body: failed.body }).toEqual({ status: 500, body: 'Internal Server Error' });
-    expect(errorLog).toHaveBeenCalledWith('[frontmcp] HTTP request failed:', expect.any(Error));
-    expect(next.status).toBe(404);
-    errorLog.mockRestore();
+    expect(unreadable.status).toBe(404);
+    expect(next.status).toBe(200);
   });
 
-  it.each([4, 5] as const)('answers 500 to a handler that rejects, and keeps serving (Express %s)', async (major) => {
+  it('answers 500 to a handler that rejects, and keeps serving', async () => {
     const errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const rejects = sdkHttpHandler(async () => {
       throw new Error('the handler failed');
@@ -201,7 +149,7 @@ describe('NodeHttpHostAdapter', () => {
     const host = await started((h) => {
       h.registerRoute('GET', '/route', rejects as never);
       h.registerMiddleware('/middleware', rejects as never);
-    }, major);
+    });
 
     const route = await send(portOf(host), { method: 'GET', path: '/route' });
     const middleware = await send(portOf(host), { method: 'GET', path: '/middleware' });
@@ -264,7 +212,7 @@ describe('NodeHttpHostAdapter', () => {
   });
 
   it('takes headersTimeout and requestTimeout from its options', async () => {
-    const host = await started((h) => h.registerRoute('GET', '/mcp', echo as never), 4, {
+    const host = await started((h) => h.registerRoute('GET', '/mcp', echo as never), {
       headersTimeout: 10_000,
       requestTimeout: 0,
     });
@@ -300,12 +248,8 @@ describe('NodeHttpHostAdapter', () => {
   });
 });
 
-describe('the Express the node:http host stands in for', () => {
-  it('is the workspace Express 4 with body-parser 2', () => {
-    expect(detectExpressFlavor()).toEqual({ major: 4 });
-  });
-
-  it('gives a node:http host for it', () => {
+describe('createNodeHttpHost', () => {
+  it('gives the built-in node:http host', () => {
     expect(createNodeHttpHost({})).toBeInstanceOf(NodeHttpHostAdapter);
   });
 });

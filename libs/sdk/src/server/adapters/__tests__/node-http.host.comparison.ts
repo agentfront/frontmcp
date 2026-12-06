@@ -246,7 +246,7 @@ export function flatFormFields(exchange: Exchange): Record<string, string | stri
 }
 
 /**
- * What the native host (`future.builtInHost`, 2.0) does differently from the Express 5 host, on purpose. Each entry
+ * What the built-in host does differently from the Express 5 host, on purpose. Each entry
  * names the requests it covers and the answer it allows for them besides Express's own.
  */
 export const NATIVE_HOST_DIFFERENCES: Array<{

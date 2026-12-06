@@ -47,6 +47,6 @@ describe('the server startup line', () => {
   });
 
   it('is logged at info level otherwise', async () => {
-    expect(await printedWhileServing(LogLevel.Info)).toMatch(/INFO.*MCP HTTP \(Express\) on 127\.0\.0\.1:\d+/);
+    expect(await printedWhileServing(LogLevel.Info)).toMatch(/INFO.*MCP HTTP \(node:http\) on 127\.0\.0\.1:\d+/);
   });
 });

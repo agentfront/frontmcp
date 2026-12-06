@@ -206,7 +206,7 @@ export interface FrontMcpBaseMetadata {
   lifecycle?: LifecycleOptionsInput;
 
   /**
-   * 2.0 behaviours to turn on now. The 1.15 flags that 2.0 made the behaviour (`reservedClaims`,
+   * 2.0 behaviours to turn on now. The 1.15 flags that 2.0 made the behaviour (`builtInHost`, `reservedClaims`,
    * `finalizeHookAnswers`, `uniqueFlowNames`, `finalizeAfterStream`, `strictAvailableWhen`, `uniqueEntryNames`,
    * `strictThrottleStorage`) are no longer accepted: a key FrontMCP does not know logs one warning naming its entry
    * in `BREAKING_CHANGES.v2.md`.
@@ -824,24 +824,15 @@ function jobsStoreError(issue: { code?: string; errors?: Array<Array<{ path: Pro
   return 'jobs.store must be false (runs kept in memory) or an object with redis or sqlite';
 }
 
-/** 2.0 behaviours to turn on now; see `FrontMcpBaseMetadata.future`. */
-export interface FutureOptions {
-  /**
-   * The 2.0 HTTP host (#1582). The built-in node:http host serves every request, with no fallback to Express:
-   * installing `@frontmcp/host-express` is the opt-in to Express. A JSON body in a charset other than UTF-8 gets
-   * 415, a gzip, deflate or br body is decoded with the body limit on its decoded size, a form body is parsed as flat
-   * fields, `getHandler()` returns a Node request listener, and an Express-only request or response member
-   * (`res.sendFile()`, `req.ip`, ...) throws, naming the member.
-   * @default false
-   */
-  builtInHost?: boolean;
-}
+/**
+ * 2.0 behaviours to turn on now; see `FrontMcpBaseMetadata.future`. 2.0 has none: the 1.15 flags and `builtInHost`
+ * are its behaviour, and a config that still sets one gets a warning naming its entry.
+ */
+export interface FutureOptions {}
 
 // Loose: a 1.15 flag 2.0 made the behaviour (or a typo) is kept, so the server can name its entry in one warning
 // (`warnIfUnknownFutureFlags`) instead of failing validation.
-const futureOptionsSchema = z.looseObject({
-  builtInHost: z.boolean().optional(),
-});
+const futureOptionsSchema = z.looseObject({});
 
 export const frontMcpBaseSchema = z.object({
   info: serverInfoOptionsSchema,

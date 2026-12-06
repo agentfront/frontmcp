@@ -17,4 +17,4 @@ it('runs the Express host on Express 5', () => {
   expect((jest.requireMock('express') as { query?: unknown }).query).toBeUndefined();
 });
 
-describeParityWithExpress(5);
+describeParityWithExpress();
