@@ -11,7 +11,7 @@ import {
   type ServerRequest,
 } from '../common';
 import { FrontMcpContextStorage } from '../context';
-import { inProcessRequestContext, type InProcessRequestMetadata } from '../context/metadata.utils';
+import { inProcessRequestContext, startsOwnRequest, type InProcessRequestMetadata } from '../context/metadata.utils';
 import { FlowNameConflictError, FlowNotRegisteredError, RegistryDependencyNotRegisteredError } from '../errors';
 import type ProviderRegistry from '../provider/provider.registry';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
@@ -139,7 +139,7 @@ export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName
     // `ctx.platformEnv` (#706); such a call is its own request, as is any marked `ownRequest`
     const inProcessMetadata: InProcessRequestMetadata | undefined = mcpCtx?.metadata;
     const inProcessPlatformEnv: unknown = mcpCtx?.platformEnv;
-    const ownRequest = mcpCtx?.ownRequest === true || Boolean(inProcessMetadata) || inProcessPlatformEnv !== undefined;
+    const ownRequest = startsOwnRequest(mcpCtx);
 
     // Check if we're already in a context (e.g., HTTP middleware flow)
     const existingContext = contextStorage.getStore();

@@ -82,6 +82,23 @@ test.describe('MCP Skills-Only Mode E2E', () => {
       }
     });
 
+    test('a direct call a resource makes is its own request, not in skills-only mode', async ({ server }) => {
+      const client = await server
+        .createClientBuilder()
+        .withTransport('streamable-http')
+        .withQueryParams({ mode: 'skills_only' })
+        .buildAndConnect();
+
+      try {
+        const status = await client.resources.read('status://build');
+
+        expect(status).toBeSuccessful();
+        expect(status.text()).toContain('green');
+      } finally {
+        await client.disconnect();
+      }
+    });
+
     test('should still allow skills/search in skills-only mode', async ({ server }) => {
       const builder = server.createClientBuilder();
       const client = await builder

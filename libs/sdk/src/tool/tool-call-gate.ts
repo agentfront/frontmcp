@@ -23,6 +23,7 @@ import { resolveToolVisibility } from '../common/metadata/tool.metadata';
 import { lookupTool } from '../common/utils/tool-lookup.utils';
 import { type FrontMcpContext } from '../context';
 import { FrontMcpContextStorage } from '../context/frontmcp-context-storage';
+import { startsOwnRequest } from '../context/metadata.utils';
 import { ToolNotFoundError } from '../errors';
 import { type Scope } from '../scope';
 import { isSkillsOnlyRequest } from '../skill/skill-mode.utils';
@@ -49,7 +50,9 @@ export function listedSurfaceOf(requestMeta: unknown): string | undefined {
   return typeof listed === 'string' && /^[0-9a-f]{16}$/.test(listed) ? listed : undefined;
 }
 
-function requestContextOf(scope: Scope): FrontMcpContext | undefined {
+/** The request context the call's flow runs in: none yet for a call that starts its own request (`ownRequest`). */
+function requestContextOf(scope: Scope, handlerCtx: unknown): FrontMcpContext | undefined {
+  if (startsOwnRequest(handlerCtx)) return undefined;
   try {
     return scope.providers.get(FrontMcpContextStorage).getStore();
   } catch {
@@ -105,7 +108,7 @@ export async function hiddenToolReason(
 ): Promise<string | undefined> {
   if (!tool) return 'no such tool';
   const authInfo = ((input.ctx as { authInfo?: AuthInfoLike } | undefined)?.authInfo ?? {}) as AuthInfoLike;
-  const context = requestContextOf(scope);
+  const context = requestContextOf(scope, input.ctx);
   if (isSkillsOnlyRequest(authInfo as never, context)) return 'the request is in skills-only mode';
   if (resolveToolVisibility(tool.metadata) === 'internal') return "it is an internal tool (visibility: 'internal')";
   const surface = callSurfaceOf(input.ctx);
