@@ -108,6 +108,16 @@ describe('ToolCredentialsRequiredError', () => {
       );
     });
 
+    it('names none for a connect URL without a host', () => {
+      expect(
+        new ToolCredentialsRequiredError({
+          toolId: 'deploy',
+          providers: ['github'],
+          authUrl: 'https://',
+        }).urlElicitations(),
+      ).toEqual([]);
+    });
+
     it('reads only the pages given, never an inherited property, for a provider named constructor', () => {
       const unmapped = new ToolCredentialsRequiredError({
         toolId: 'deploy',

@@ -235,7 +235,12 @@ export function withLink(message: string, url: string): string {
   return `${message.slice(0, end)}: ${url}`;
 }
 
-/** Whether a URL is absolute http(s): a URL-mode elicitation can't name a path-only page. */
+/** Whether a URL is a complete absolute http(s) URL with a host: a URL-mode elicitation can't name anything less. */
 export function isAbsoluteHttpUrl(url: string): boolean {
-  return /^https?:\/\//i.test(url);
+  try {
+    const parsed = new URL(url);
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname !== '';
+  } catch {
+    return false;
+  }
 }
