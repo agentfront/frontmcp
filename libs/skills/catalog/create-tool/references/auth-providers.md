@@ -154,8 +154,8 @@ flow runs a credential gate **before** `execute()`:
 
 1. The framework aborts the call BEFORE `execute()` runs with `ToolCredentialsRequiredError`.
 2. The answer depends on the client, so the user always sees what to do:
-   - **The client declared URL-mode elicitation** (`capabilities.elicitation.url`): it is asked to open the connect
-     page. On a 2025-11-25 session that is JSON-RPC error **`-32042`** (URLElicitationRequiredError), whose
+   - **The client declared URL-mode elicitation** (`capabilities.elicitation.url`) and the server enables elicitation
+     (`elicitation: { enabled: true }`): it is asked to open the connect page. On a 2025-11-25 session that is JSON-RPC error **`-32042`** (URLElicitationRequiredError), whose
      `data.elicitations` lists one URL-mode elicitation per provider (`mode: 'url'`, `elicitationId`, `url`,
      `message`); the client opens the page and retries the call. On protocol 2026-07-28 it is an `input_required`
      result whose input request `connect-<provider>` is a URL-mode `elicitation/create`; the client's retry carries

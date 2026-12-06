@@ -17,9 +17,10 @@ import {
 import { resultTextOf } from '../../errors/mcp-answer';
 import { supportsElicitation, type ClientCapabilities } from '../../notification/notification.service';
 
-/** Where a 2025-era session's client capabilities are kept (`scope.notifications`). */
+/** Where a 2025-era session's client capabilities are kept, and whether the server enables elicitation (`scope.notifications`). */
 export interface ClientCapabilitiesSource {
   getClientCapabilities(sessionId: string): ClientCapabilities | undefined;
+  readonly elicitationEnabled: boolean;
 }
 
 /** The 2026-07-28 dispatcher's MRTR exchange, as the dispatcher puts it on a handler's `ctx`. */
@@ -30,15 +31,17 @@ interface InputExchangeOnCtx extends UrlInputExchange {
 /**
  * What the client that sent a request can take, from the handler's `ctx`: on 2026-07-28 the request's own
  * `clientCapabilities` (through the MRTR exchange the dispatcher put on `ctx`, which also asks for input), and on a
- * 2025-era session the capabilities its client declared at `initialize`. The same checks `this.elicit()` makes.
+ * 2025-era session the capabilities its client declared at `initialize`. Nothing unless the server enables
+ * elicitation (`elicitation.enabled`). The same checks `this.elicit()` makes.
  */
 export function answerClientOf(ctx: unknown, sessions?: ClientCapabilitiesSource): AnswerClient | undefined {
+  if (sessions?.elicitationEnabled !== true) return undefined;
   const exchange = (ctx as { mrtrExchange?: InputExchangeOnCtx } | undefined)?.mrtrExchange;
   if (exchange && typeof exchange.resolveElicitation === 'function') {
     return { urlElicitation: exchange.supportsElicitation('url') === true, inputExchange: exchange };
   }
   const sessionId = (ctx as { authInfo?: { sessionId?: unknown } } | undefined)?.authInfo?.sessionId;
-  if (typeof sessionId !== 'string' || !sessions) return undefined;
+  if (typeof sessionId !== 'string') return undefined;
   return { urlElicitation: supportsElicitation(sessions.getClientCapabilities(sessionId), 'url') };
 }
 

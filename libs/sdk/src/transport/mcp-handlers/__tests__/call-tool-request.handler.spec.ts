@@ -89,7 +89,7 @@ describe('callToolRequestHandler: credentials the user must connect (D4, #1704)'
     const scope = {
       logger,
       runFlowForOutput: jest.fn().mockRejectedValue(error),
-      notifications: { getClientCapabilities: () => capabilities },
+      notifications: { getClientCapabilities: () => capabilities, elicitationEnabled: true },
     } as unknown as McpHandlerOptions['scope'];
     return callToolRequestHandler({ scope } as McpHandlerOptions);
   }

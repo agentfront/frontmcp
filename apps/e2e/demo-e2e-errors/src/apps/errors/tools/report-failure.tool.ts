@@ -1,6 +1,9 @@
 import { z } from '@frontmcp/lazy-zod';
 import { ConcurrencyLimitError, Tool, ToolContext, ToolCredentialsRequiredError, ToolError } from '@frontmcp/sdk';
 
+/** The connect page `need-connect-page` names. */
+export const CONNECT_PAGE = 'https://errors.example.com/oauth/connect?token=t';
+
 /** Fails the way its `how` says, so a client can compare the answers (#1704). */
 const inputSchema = {
   how: z.enum([
@@ -11,6 +14,7 @@ const inputSchema = {
     'throw-guard',
     'fail-guard',
     'need-credentials',
+    'need-connect-page',
   ]),
 };
 
@@ -42,6 +46,12 @@ export default class ReportFailureTool extends ToolContext {
         break;
       case 'need-credentials':
         throw new ToolCredentialsRequiredError({ toolId: 'report-failure', providers: ['github'] });
+      case 'need-connect-page':
+        throw new ToolCredentialsRequiredError({
+          toolId: 'report-failure',
+          providers: ['github'],
+          authUrl: CONNECT_PAGE,
+        });
     }
     return { ok: true };
   }
