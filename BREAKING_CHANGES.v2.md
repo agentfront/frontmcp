@@ -842,7 +842,7 @@ Session not found
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x the job and workflow tools refused with plain `Error`s, masked in production as `SERVER_ERROR`, and an unknown run got a different code from each tool: `INVALID_INPUT` from `get_job_status`, a masked `SERVER_ERROR` from `get_workflow_status`, `JOB_RUN_NOT_FOUND` from `cancel_job` (#1704). In 2.0 each refusal is a FrontMCP error class with a public message and a remedy: a server whose jobs system is off answers `JobsDisabledError` (`JOBS_DISABLED`, `Jobs system is not enabled` or `Workflows system is not enabled`) from every job and workflow tool; `get_job_status`, `get_workflow_status` and `cancel_job` all answer an unknown run, or one the caller may not see, with `JobRunNotFoundError` (`JOB_RUN_NOT_FOUND`, with `_meta.runId`); `register_job` and `register_workflow` answer a taken name with `JobAlreadyExistsError` (`JOB_ALREADY_EXISTS`, 409); `remove_job` and `remove_workflow` answer an entry declared in code with `INVALID_INPUT`, as `update_job` and `update_workflow` already did. To change: a client that reads `INVALID_INPUT` or `SERVER_ERROR` for an unknown run reads `JOB_RUN_NOT_FOUND`; a client that matched these refusals by their text, or treated them as server errors, reads `_meta.code`.
+In 1.x the job and workflow tools refused with plain `Error`s, masked in production as `SERVER_ERROR`, and an unknown run got a different code from each tool: `INVALID_INPUT` from `get_job_status`, a masked `SERVER_ERROR` from `get_workflow_status`, `JOB_RUN_NOT_FOUND` from `cancel_job` (#1704). In 2.0 each refusal is a FrontMCP error class with a public message and a remedy: a job or workflow tool an app imports by hand answers `JobsDisabledError` (`JOBS_DISABLED`, `Jobs system is not enabled` or `Workflows system is not enabled`) while jobs are off (a server with `jobs.enabled` off registers none of these tools itself); `get_job_status`, `get_workflow_status` and `cancel_job` all answer an unknown run, or one the caller may not see, with `JobRunNotFoundError` (`JOB_RUN_NOT_FOUND`, with `_meta.runId`); `register_job` and `register_workflow` answer a taken name with `JobAlreadyExistsError` (`JOB_ALREADY_EXISTS`, 409); `remove_job` and `remove_workflow` answer an entry declared in code with `INVALID_INPUT`, as `update_job` and `update_workflow` already did. To change: a client that reads `INVALID_INPUT` or `SERVER_ERROR` for an unknown run reads `JOB_RUN_NOT_FOUND`; a client that matched these refusals by their text, or treated them as server errors, reads `_meta.code`.
 
 **Before:**
 
@@ -868,7 +868,7 @@ In 1.x the job and workflow tools refused with plain `Error`s, masked in product
 // 2.0: register_job({ name: 'greet', script }) for a name taken
 { "isError": true, "content": [{ "type": "text", "text": "Job \"greet\" already exists\nTo fix: Register the job under another name" }],
   "_meta": { "code": "JOB_ALREADY_EXISTS", "errorId": "err_2b", "timestamp": "...", "remedy": { "say": "Register the job under another name" } } }
-// 2.0: a job tool on a server whose jobs system is off
+// 2.0: a job tool an app imports by hand, on a server whose jobs system is off
 { "isError": true, "content": [{ "type": "text", "text": "Jobs system is not enabled\nTo fix: Ask the server's operator to enable jobs with jobs: { enabled: true }" }],
   "_meta": { "code": "JOBS_DISABLED", "errorId": "err_3c", "timestamp": "...", "remedy": { "say": "..." } } }
 ```

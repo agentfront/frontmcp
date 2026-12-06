@@ -682,10 +682,12 @@ The management tools answer each refusal as an `isError` result with its own `_m
 | Code                 | When                                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------- |
 | `JOB_RUN_NOT_FOUND`  | `get_job_status`, `get_workflow_status` or `cancel_job` with an unknown run (`_meta.runId`) |
-| `JOBS_DISABLED`      | A job or workflow tool on a server whose jobs system is off (`JobsDisabledError`)           |
+| `JOBS_DISABLED`      | A job or workflow tool imported by hand while jobs are off (`JobsDisabledError`)            |
 | `JOB_ALREADY_EXISTS` | `register_job` / `register_workflow` with a name already taken                              |
 | `JOB_NOT_AUTHORIZED` | A job or workflow that doesn't exist, or that the caller may not touch                      |
 | `INVALID_INPUT`      | `update_*` or `remove_*` of an entry declared in code                                       |
+
+With `jobs.enabled` off the server registers none of these tools, so a call to one is an unknown tool (`-32602`, `TOOL_NOT_FOUND`).
 
 In 1.x an unknown run was `INVALID_INPUT` from `get_job_status` and a masked `SERVER_ERROR` from `get_workflow_status`, and a disabled jobs system, a taken name or removing an entry declared in code were plain errors, masked as `SERVER_ERROR` in production (#1704).
 
