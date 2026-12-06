@@ -1,7 +1,7 @@
 /**
- * E2E: an entry `availableWhen` excludes names the axes it misses in fields a client reads, not only in the text.
- * A tool's error result carries them in `_meta`; a resource's JSON-RPC error carries them in `data`, with
- * `data.code`.
+ * E2E: an entry `availableWhen` excludes names the axes it misses in fields a client reads, not only in the text:
+ * a resource's JSON-RPC error carries them in `data`, with `data.code`. A tool is answered as an unknown tool
+ * instead (#1704), so a client cannot tell it exists.
  */
 import { expect, test } from '@frontmcp/testing';
 
@@ -12,16 +12,14 @@ test.describe('Environment Awareness error fields E2E', () => {
     publicMode: true,
   });
 
-  test('gives a tool unavailable in this env the axes it misses in _meta', async ({ mcp }) => {
+  test('answers a tool unavailable in this env as an unknown tool, so its axes do not leak (#1704)', async ({
+    mcp,
+  }) => {
     const result = await mcp.tools.call('production_only_tool', { msg: 'hi' });
 
-    expect(result).toBeError();
-    expect(result.raw._meta).toMatchObject({
-      code: 'ENTRY_UNAVAILABLE',
-      missingAxes: ['env'],
-      constraint: { env: ['production'] },
-      context: expect.objectContaining({ env: 'test' }),
-    });
+    expect(result).toBeError(-32602);
+    expect(result).toBeError('TOOL_NOT_FOUND');
+    expect(result.error?.data).not.toHaveProperty('missingAxes');
   });
 
   test('names a resource unavailable on this runtime with data.code', async ({ mcp }) => {

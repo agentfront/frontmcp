@@ -53,6 +53,8 @@ export interface LiveSurfaceOptions {
   windowMs?: number;
   /** How many sessions' last tool listing are remembered. Defaults to 10 000. */
   maxSessions?: number;
+  /** How many distinct tool lists' names are remembered, shared by the sessions listed them. Defaults to 256. */
+  maxLists?: number;
 }
 
 function messageOf(error: unknown): string {
@@ -106,6 +108,14 @@ export class LiveSurface {
   private toolsVersion = 0;
   /** The tool list version each session last listed, least recently listed first. */
   private readonly listedVersions = new Map<string, number>();
+  /** The surface hash of the tool list each session last listed. */
+  private readonly listedHashes = new Map<string, string>();
+  /**
+   * The names of each tool list sessions were listed, by surface hash, least recently listed first. Sessions shown
+   * the same list share one set, so remembering what each session saw costs one hash per session.
+   */
+  private readonly listedNames = new Map<string, ReadonlySet<string>>();
+  private readonly maxLists: number;
   /** What the server's `enabled` answered for each entry, asked once per entry. */
   private readonly serverSwitches = new WeakMap<object, EnabledOption | undefined>();
   private running = false;
@@ -116,6 +126,7 @@ export class LiveSurface {
   ) {
     this.windowMs = options.windowMs ?? 100;
     this.maxSessions = options.maxSessions ?? 10_000;
+    this.maxLists = options.maxLists ?? 256;
   }
 
   start(): void {
@@ -173,15 +184,38 @@ export class LiveSurface {
 
   /** Remember that `sessionId`, when connected here, was just listed the tools `names`; returns their surface hash. */
   recordToolList(sessionId: string | undefined, names: readonly string[]): string {
+    const hash = surfaceHash(names);
+    this.listedNames.delete(hash);
+    this.listedNames.set(hash, new Set(names));
+    if (this.listedNames.size > this.maxLists) {
+      const [leastRecent] = this.listedNames.keys();
+      this.listedNames.delete(leastRecent);
+    }
     if (this.isConnectedSession(sessionId)) {
       this.listedVersions.delete(sessionId);
       this.listedVersions.set(sessionId, this.toolsVersion);
+      this.listedHashes.set(sessionId, hash);
       if (this.listedVersions.size > this.maxSessions) {
         const [leastRecent] = this.listedVersions.keys();
         this.listedVersions.delete(leastRecent);
+        this.listedHashes.delete(leastRecent);
       }
     }
-    return surfaceHash(names);
+    return hash;
+  }
+
+  /**
+   * Whether the tool list `sessionId` was last listed here named `name`: `undefined` when this process doesn't know
+   * (the session never listed here, or its list is no longer remembered).
+   */
+  wasListed(sessionId: string | undefined, name: string): boolean | undefined {
+    const hash = sessionId === undefined ? undefined : this.listedHashes.get(sessionId);
+    return hash === undefined ? undefined : this.wasListedIn(hash, name);
+  }
+
+  /** Whether the tool list with surface hash `hash` named `name`: `undefined` when this process doesn't know it. */
+  wasListedIn(hash: string, name: string): boolean | undefined {
+    return this.listedNames.get(hash)?.has(name);
   }
 
   /** Whether the tool list changed since `sessionId` last listed it. */

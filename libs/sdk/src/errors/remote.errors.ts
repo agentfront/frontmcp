@@ -80,6 +80,8 @@ export class RemoteToolNotFoundError extends PublicMcpError {
   readonly toolName: string;
   /** -32602, as the MCP spec answers an unknown tool (not -32601, which means an unknown method). */
   readonly mcpErrorCode = MCP_ERROR_CODES.INVALID_PARAMS;
+  /** A protocol error in `tools/call`, as an unknown local tool is. */
+  override readonly outcome = 'protocol';
 
   constructor(appId: string, toolName: string) {
     super(`Tool "${toolName}" not found on remote server "${appId}"`, 'REMOTE_TOOL_NOT_FOUND', 404);

@@ -301,18 +301,20 @@ describe('CallRecorderPlugin', () => {
 
   it('records a failing tool with the error code and message its client sees, and no answer', async () => {
     const file = path.join(dir, 'calls.jsonl');
+    let unknown: unknown;
     await session({ path: file }, async (client) => {
       await client.callTool('crash', {});
       await client.callTool('refused', {});
-      await client.callTool('missing', {});
+      unknown = await client.callTool('missing', {}).catch((error: unknown) => error);
     });
 
     const records = recordsIn(file);
     expect(records.map(({ name, error, answer }) => ({ name, error, answer }))).toEqual([
       { name: 'crash', error: { code: 'LEDGER_OFFLINE', message: 'ledger offline' }, answer: undefined },
       { name: 'refused', error: { code: 'INVALID_OUTPUT' }, answer: undefined },
-      { name: 'missing', error: { code: 'TOOL_NOT_FOUND', message: expect.any(String) }, answer: undefined },
     ]);
+    // An unknown tool is a protocol error answered before any flow runs, so there is no tool call to record (#1704)
+    expect(unknown).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND' } });
   });
 
   it("records a public error's text as its client reads it, and no message for an internal error", async () => {

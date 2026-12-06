@@ -103,11 +103,11 @@ describe('tools/call tool names', () => {
 
   it('still answers an internal tool called owner.name like an unknown tool', async () => {
     const client = await connect(serverConfig);
-    const result = (await client.callTool('desk.purge_tickets', {})) as { isError?: boolean; content?: unknown };
+    const refusal = await client.callTool('desk.purge_tickets', {}).catch((error: unknown) => error);
     await client.close();
 
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain('not found');
+    expect(refusal).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND' } });
+    expect(String((refusal as Error).message)).toContain('not found');
   });
 });
 
@@ -214,28 +214,18 @@ describe('tool aliases', () => {
     expect(aliasLines[0].line).toContain('"review_list"');
   });
 
-  it('answers an alias of an unavailable tool as unavailable, with a remedy', async () => {
-    const result = (await client.callTool('ship', {})) as {
-      isError?: boolean;
-      content?: Array<{ text?: string }>;
-      _meta?: Record<string, unknown>;
-    };
+  it('answers an alias of a tool availableWhen keeps from this environment as an unknown tool (#1704)', async () => {
+    const refusal = await client.callTool('ship', {}).catch((error: unknown) => error);
 
-    expect(result.isError).toBe(true);
-    expect(result._meta?.['code']).toBe('ENTRY_UNAVAILABLE');
-    expect(result._meta?.['remedy']).toEqual({ say: 'Run the server where env is production to use this tool.' });
-    expect(result.content?.[0]?.text).toContain('Run the server where env is production');
+    // A client is never listed the tool, so it cannot tell it from one that does not exist
+    expect(refusal).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND', tool: 'ship' } });
   });
 
-  it("carries the axes an unavailable tool misses in _meta, as a resource's or prompt's data does", async () => {
-    const result = (await client.callTool('deploy', {})) as { _meta?: Record<string, unknown> };
+  it('answers the unavailable tool itself the same way', async () => {
+    const refusal = await client.callTool('deploy', {}).catch((error: unknown) => error);
 
-    expect(result._meta).toMatchObject({
-      code: 'ENTRY_UNAVAILABLE',
-      missingAxes: ['env'],
-      constraint: { env: ['production'] },
-      context: expect.objectContaining({ env: expect.any(String) }),
-    });
+    expect(refusal).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND', tool: 'deploy' } });
+    expect((refusal as { data?: Record<string, unknown> }).data).not.toHaveProperty('missingAxes');
   });
 });
 

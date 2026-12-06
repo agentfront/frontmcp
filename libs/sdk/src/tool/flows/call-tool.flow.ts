@@ -74,6 +74,7 @@ import {
   InvalidInputError,
   InvalidMethodError,
   InvalidOutputError,
+  InvalidRequestParamsError,
   isClientFacingError,
   MissingClientCapabilityError,
   RateLimitError,
@@ -105,6 +106,7 @@ import { asElicitationFallback, isReturnedCallToolResult } from '../tool.utils';
 import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from '../ui/app-only-tools';
 import { toolServingMode } from '../ui/serving-mode-default';
 import { hasUIConfig, WIDGET_CALL_META_KEY } from '../ui/ui-shared';
+import { listedSurfaceOf } from '../tool-call-gate';
 import { findUndeclaredArguments, formatKeyPath, shortenedKeyPath } from '../undeclared-arguments';
 import { askToOpenConnectPages, credentialsRequiredErrorOf, evaluateToolCredentialGate } from './tool-credentials.gate';
 
@@ -162,13 +164,6 @@ function isWidgetCall(requestMeta: unknown): boolean {
   return (
     typeof requestMeta === 'object' && requestMeta !== null && Reflect.get(requestMeta, WIDGET_CALL_META_KEY) === true
   );
-}
-
-/** The surface hash a call says it was made from (`_meta['frontmcp/surface']`), when it sends one. */
-function listedSurfaceOf(requestMeta: unknown): string | undefined {
-  if (typeof requestMeta !== 'object' || requestMeta === null) return undefined;
-  const listed = Reflect.get(requestMeta, SURFACE_META_KEY);
-  return typeof listed === 'string' && /^[0-9a-f]{16}$/.test(listed) ? listed : undefined;
 }
 
 const inputSchema = z.object({
@@ -370,7 +365,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       params = inputData.request.params;
       ctx = inputData.ctx;
     } catch (e) {
-      throw new InvalidInputError('Invalid Input', e instanceof z.ZodError ? e.issues : undefined);
+      // A malformed tools/call is a protocol error (-32602), not a tool execution error
+      throw new InvalidRequestParamsError(
+        'Invalid tools/call request',
+        e instanceof z.ZodError ? (e.issues as ReadonlyArray<{ path?: PropertyKey[]; message?: string }>) : undefined,
+      );
     }
 
     if (method !== 'tools/call') {
@@ -444,6 +443,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const staleHere = Boolean(surface && sessionId && surface.isStale(sessionId));
     if (listedSurface === undefined && !staleHere) return;
     const { name } = this.state.required.input;
+    // Stale only for a tool the list the caller used named; a name it never saw is answered as unknown (#1704)
+    const listedName =
+      listedSurface !== undefined ? surface?.wasListedIn(listedSurface, name) : surface?.wasListed(sessionId, name);
+    if (listedName === false) return;
     const tool = resolvedTools.peek(this.rawInput, name) ?? lookupTool(this.scope, name);
     // A tool the client could not call (internal, or not offered on its surface) is answered as one that does not exist
     const callable =
@@ -511,7 +514,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       const unavailable = allUnfiltered.find(
         (t) => exactNames.includes(t.fullName) || exactNames.includes(t.name) || toolAliasesOf(t).includes(name),
       );
-      if (unavailable && isOfferedOnSurface(unavailable.metadata.availableWhen, callSurface)) {
+      // A client is answered as for an unknown tool, so a tool hidden from it does not leak (#1704)
+      if (unavailable && isOfferedOnSurface(unavailable.metadata.availableWhen, callSurface) && !this.isClientCall()) {
         // Issue #417 — the structured error names the axes that blocked the call, judged for the
         // call's own surface (none for in-process dispatch), as the prompt and resource flows do.
         const error = entryUnavailableError('Tool', name, unavailable.metadata.availableWhen, callSurface);

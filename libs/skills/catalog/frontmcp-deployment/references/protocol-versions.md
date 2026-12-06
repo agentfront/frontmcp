@@ -233,7 +233,12 @@ still works, through the same hookable `tasks:cancel` flow a 2025-11-25 cancel
 runs: it aborts an in-process task and sends a CLI-runner worker `SIGTERM`. A
 worker records the host it runs on, and only that host signals it or checks
 whether it died; a cancel that lands on another host still marks the task
-`cancelled`. `tasks/list` and `tasks/result` were removed.
+`cancelled`. `tasks/list` and `tasks/result` were removed. A tool with
+`taskSupport: 'required'` called by a client that did not declare the tasks
+extension is answered `-32021` with HTTP 400 and
+`data.requiredCapabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } }`,
+as the spec requires for a missing client capability (up to 1.15 it was `-32602`).
+A `MissingClientCapabilityError` inside a task is stored as `-32021` too.
 
 A task's outcome is exactly what the same call returns inline. A tool that throws
 or calls `this.fail()` ends its task with the inline `isError` result: the public

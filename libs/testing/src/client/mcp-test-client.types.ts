@@ -272,9 +272,9 @@ export interface ToolResultWrapper {
    * For regular responses: parses text content as JSON
    */
   json<T = unknown>(): T;
-  /** Get first text content */
+  /** The first text content; for a call answered with a JSON-RPC error (an unknown tool), the error's message */
   text(): string | undefined;
-  /** Check if response has text content */
+  /** Whether the result has text content, or is a JSON-RPC error with a message */
   hasTextContent(): boolean;
   /** Check if response has image content */
   hasImageContent(): boolean;

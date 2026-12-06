@@ -50,14 +50,14 @@ describe('a tools/call an authorities rule refuses', () => {
     expect(result._meta).toMatchObject({ code: 'AUTHORITY_DENIED', requiredScopes: ['tickets:admin'] });
   });
 
-  it('carries none when scopeMapping maps nothing for the refusal', async () => {
+  it('answers a refusal scopeMapping maps nothing for as an unknown tool: the caller cannot act on it (#1704)', async () => {
     const server = await createTestFetchServer(config);
     servers.push(server);
 
     const { message } = await rpc20260728(server.handler, 'tools/call', { name: 'archive_ticket', arguments: {} });
-    const result = message.result as { isError?: boolean; _meta?: Record<string, unknown> };
 
-    expect(result.isError).toBe(true);
-    expect(result._meta).not.toHaveProperty('requiredScopes');
+    expect(message.result).toBeUndefined();
+    expect(message.error).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND' } });
+    expect(message.error?.['data']).not.toHaveProperty('requiredScopes');
   });
 });

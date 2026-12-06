@@ -200,7 +200,10 @@ const serverConfig = { info: { name: 'availability-on-call', version: '1.0.0' },
 
 /** What a caller learns from an answer, with the entry's own name taken out. */
 function answerShape(message: JsonRpcMessage, name: string): Record<string, unknown> {
-  const redact = (value: unknown) => (typeof value === 'string' ? value.split(name).join('<entry>') : value);
+  // Outside production a hidden tool's answer adds a line saying why (#1704); production answers it as unknown
+  const withoutDevelopmentLine = (value: string) => value.split('\n(Development only:')[0];
+  const redact = (value: unknown) =>
+    typeof value === 'string' ? withoutDevelopmentLine(value).split(name).join('<entry>') : value;
   if (message.error) return { error: message.error.code, message: redact(message.error.message) };
   const result = message.result ?? {};
   if (result['isError'] === true) {
@@ -356,10 +359,21 @@ describe('availableWhen on the MCP call paths', () => {
 });
 
 /** A direct client's tools/call answer, with the tool's own name taken out. */
-function toolAnswer(result: unknown, name: string): Record<string, unknown> {
-  const answer = result as { isError?: boolean; content?: Array<{ text?: string }>; _meta?: Record<string, unknown> };
-  if (answer.isError !== true) return { result: 'served' };
-  return { isError: true, code: answer._meta?.['code'], text: answer.content?.[0]?.text?.split(name).join('<entry>') };
+/** What a connect() client's call settled with, the tool's name redacted, without the development-only line. */
+async function toolAnswer(call: Promise<unknown>, name: string): Promise<Record<string, unknown>> {
+  const redact = (text: string | undefined) => text?.split('\n(Development only:')[0].split(name).join('<entry>');
+  try {
+    const answer = (await call) as {
+      isError?: boolean;
+      content?: Array<{ text?: string }>;
+      _meta?: Record<string, unknown>;
+    };
+    if (answer.isError !== true) return { result: 'served' };
+    return { isError: true, code: answer._meta?.['code'], text: redact(answer.content?.[0]?.text) };
+  } catch (error) {
+    const refusal = error as { code?: number; message?: string; data?: Record<string, unknown> };
+    return { error: refusal.code, code: refusal.data?.['code'], text: redact(refusal.message) };
+  }
 }
 
 describe('availableWhen.surface for the in-process CLI client', () => {
@@ -372,8 +386,8 @@ describe('availableWhen.surface for the in-process CLI client', () => {
     try {
       const listed = JSON.stringify(await client.listTools());
       const cliOnly = JSON.stringify(await client.callTool('cli_only_tool', {}));
-      const agentOnly = toolAnswer(await client.callTool('agent_only_tool', {}), 'agent_only_tool');
-      const unknown = toolAnswer(await client.callTool('no_such_tool', {}), 'no_such_tool');
+      const agentOnly = await toolAnswer(client.callTool('agent_only_tool', {}), 'agent_only_tool');
+      const unknown = await toolAnswer(client.callTool('no_such_tool', {}), 'no_such_tool');
 
       expect({
         listsCliOnly: listed.includes('"cli_only_tool"'),
