@@ -12,7 +12,7 @@ These checks apply to ALL deployment targets. Run them first, then proceed to yo
 ### Authentication & Authorization
 
 - [ ] JWT_SECRET is set to a strong random value (not the default)
-- [ ] Authentication is enabled (`auth` config in `@FrontMcp` or `@frontmcp/auth`)
+- [ ] `auth` is set in `@FrontMcp` (on every app of a `splitByApp` server): since 2.0 a production server without it refuses to start (`AUTH_MODE_REQUIRED`); `{ mode: 'public' }` keeps it open on purpose
 - [ ] API keys/tokens are loaded from environment variables, never hardcoded
 - [ ] Session storage uses Redis or platform-native store (not in-memory) for multi-instance
 - [ ] `MCP_SESSION_SECRET` is the same on every instance — a session id minted under another secret is answered 404 (the client re-initializes), in every auth mode including `public`

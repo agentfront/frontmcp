@@ -47,6 +47,7 @@ async function startServer(options: DashboardPluginOptionsInput): Promise<Runnin
     info: { name: 'inventory', version: '1.0.0' },
     apps: [LabApp, DashboardApp],
     plugins: [DashboardPlugin.init(options)],
+    auth: { mode: 'public' },
     logging: { level: LogLevel.Off, enableConsole: false },
   })) as http.RequestListener;
   const server = http.createServer(app);

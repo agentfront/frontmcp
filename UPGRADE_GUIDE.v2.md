@@ -209,11 +209,14 @@ Steps:
 
 What a production server must set, and what it gets without asking.
 
-- [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly (planned)
+- [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly
 - [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default (planned)
 - [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default (planned)
 
-<!-- TODO: what to check, what to change, how to verify -->
+Steps:
+
+1. **Auth** ([BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly)): find each `@FrontMcp` (and each `@App` of a `splitByApp` server) without `auth`. Add the mode you mean: `auth: { mode: 'public' }` keeps the server open to anyone, as 1.x served it; `transparent`, `local`, `remote` or `static` require a token.
+2. **Verify:** start the server with `NODE_ENV=production`. It refuses to start with `AUTH_MODE_REQUIRED` while a server or app has no `auth`.
 
 ### Authentication
 
@@ -222,7 +225,7 @@ Public, remote and local modes.
 - [BC2-007](BREAKING_CHANGES.v2.md#bc2-007-frontmcp-alone-sets-the-claims-that-tell-a-person-from-a-machine): FrontMCP alone sets the claims that tell a person from a machine
 - [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted
 - [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata
-- [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly (planned)
+- [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly
 
 - **BC2-007:** a local `authenticate()` verifier's `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` claims are
   dropped. Check: your 1.15 server logs `auth.authenticate returned the claim ...` once when a verifier returns one.

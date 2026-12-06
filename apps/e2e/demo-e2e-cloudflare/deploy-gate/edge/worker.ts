@@ -12,6 +12,7 @@ const mcp = createEdgeMcp({
   info: { name: 'cf-deploy-gate-edge', version: '1.0.0' },
   apps: [app({ id: 'deploy-gate', name: 'Deploy gate', tools: [echo] })],
   http: { entryPath: '/mcp' },
+  auth: { mode: 'public' },
   tasks: { enabled: false },
   sessions: {},
 });

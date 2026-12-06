@@ -25,6 +25,7 @@ function serverConfig(extra: Partial<FrontMcpConfigInput> = {}): FrontMcpConfigI
     info: { name: 'session-secret', version: '1.0.0' },
     apps: [DeskApp],
     logging: { level: LogLevel.Off, enableConsole: false },
+    auth: { mode: 'public' },
     ...extra,
   };
 }

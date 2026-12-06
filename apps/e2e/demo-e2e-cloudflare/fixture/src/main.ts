@@ -19,6 +19,7 @@ class CfWorkerApp {}
 @FrontMcp({
   info: { name: 'cf-worker-fixture', version: '1.0.0' },
   apps: [CfWorkerApp],
+  auth: { mode: 'public' },
   // Config-driven worker endpoint: serve MCP at /mcp (default is the worker
   // root `/`). The same `http` block drives the Express host and the worker.
   // A web-standard route (#1583) runs on the worker as it does on the Node host.
