@@ -271,6 +271,28 @@ describe('the tools/call gate for a call from an older tool list', () => {
     await expect(flowAnswer).rejects.toMatchObject({ code: 'STALE_TOOL_LIST', toolName: 'nightly_digest' });
   });
 
+  it('refuses a tool hidden from the session that names a list another session was given, as an unknown tool', async () => {
+    const [viewer, caller] = ['shown-the-tool', 'tool-hidden'];
+    connectSession(viewer);
+    connectSession(caller);
+    const unregister = await registerRuntimeTool(scope, {
+      name: 'payroll_export',
+      execute: () => ({ content: [{ type: 'text', text: 'exported' }] }),
+    });
+    const viewersList = await listFor(viewer);
+    unregister();
+    await listFor(caller);
+
+    expect(
+      await toolCallRefusal(scope, {
+        name: 'payroll_export',
+        args: {},
+        requestMeta: { [SURFACE_META_KEY]: viewersList },
+        ctx: { authInfo: { sessionId: caller } },
+      }),
+    ).toBeInstanceOf(ToolNotFoundError);
+  });
+
   it('refuses a name neither list showed', async () => {
     const sessionId = 'never-listed-it';
     connectSession(sessionId);

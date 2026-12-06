@@ -18,6 +18,9 @@ export const SURFACE_META_KEY = 'frontmcp/surface';
 
 const LIST_KINDS: readonly ListChangedKind[] = ['tools', 'resources', 'prompts'];
 
+/** How many of the tool lists a session was given are remembered for it, latest last. */
+const LISTS_REMEMBERED_PER_SESSION = 8;
+
 /** An entry of a list, as the server's `enabled` resolver is told of it. */
 export interface SurfaceEntry extends SwitchedEntry {
   readonly name?: string;
@@ -108,8 +111,8 @@ export class LiveSurface {
   private toolsVersion = 0;
   /** The tool list version each session last listed, least recently listed first. */
   private readonly listedVersions = new Map<string, number>();
-  /** The surface hash of the tool list each session last listed. */
-  private readonly listedHashes = new Map<string, string>();
+  /** The surface hashes of the tool lists each session was given, latest last. */
+  private readonly listedHashes = new Map<string, string[]>();
   /**
    * The names of each tool list sessions were listed, by surface hash, least recently listed first. Sessions shown
    * the same list share one set, so remembering what each session saw costs one hash per session.
@@ -194,7 +197,8 @@ export class LiveSurface {
     if (this.isConnectedSession(sessionId)) {
       this.listedVersions.delete(sessionId);
       this.listedVersions.set(sessionId, this.toolsVersion);
-      this.listedHashes.set(sessionId, hash);
+      const given = (this.listedHashes.get(sessionId) ?? []).filter((givenHash) => givenHash !== hash);
+      this.listedHashes.set(sessionId, [...given, hash].slice(-LISTS_REMEMBERED_PER_SESSION));
       if (this.listedVersions.size > this.maxSessions) {
         const [leastRecent] = this.listedVersions.keys();
         this.listedVersions.delete(leastRecent);
@@ -209,8 +213,13 @@ export class LiveSurface {
    * (the session never listed here, or its list is no longer remembered).
    */
   wasListed(sessionId: string | undefined, name: string): boolean | undefined {
-    const hash = sessionId === undefined ? undefined : this.listedHashes.get(sessionId);
+    const hash = sessionId === undefined ? undefined : this.listedHashes.get(sessionId)?.at(-1);
     return hash === undefined ? undefined : this.wasListedIn(hash, name);
+  }
+
+  /** Whether `sessionId` was given the tool list with surface hash `hash` here (one of its latest lists). */
+  wasGiven(sessionId: string | undefined, hash: string): boolean {
+    return sessionId !== undefined && this.listedHashes.get(sessionId)?.includes(hash) === true;
   }
 
   /** Whether the tool list with surface hash `hash` named `name`: `undefined` when this process doesn't know it. */

@@ -3,7 +3,8 @@
  * flips, connected sessions get `notifications/tools/list_changed`, a call to it while it is off is refused with
  * FEATURE_OFF and a remedy, and a call made from a stale list gets STALE_TOOL_LIST. The server's `enabled` maps
  * `invoice_list` to a feature in one place, and a call that sends back the surface hash of the list it was made
- * from gets STALE_TOOL_LIST from a session that never listed.
+ * from gets STALE_TOOL_LIST from a session that never listed, but never past a session's own latest list with a list
+ * another session was given.
  */
 import * as os from 'node:os';
 
@@ -173,6 +174,35 @@ test.describe('Live tool surface E2E', () => {
     await flipInvoices(mcp, true);
     expect(await toolNames(mcp)).toContain('invoice_list');
     expect(await mcp.tools.call('invoice_list', {})).toBeSuccessful();
+  });
+
+  test('a call naming the list another session was given is refused before any app hook for a tool hidden from this one', async ({
+    mcp,
+    server,
+  }) => {
+    const pageHost = await server
+      .createClientBuilder()
+      .withTransport('streamable-http')
+      .withPlatform('ext-apps')
+      .buildAndConnect();
+    try {
+      expect(await toolNames(pageHost)).toContain('settings_panel_save');
+      const pageHostsList = await listedSurface(pageHost);
+      expect(await toolNames(mcp)).not.toContain('settings_panel_save');
+
+      const response = await mcp.raw.request({
+        jsonrpc: '2.0',
+        id: 'call-from-another-list',
+        method: 'tools/call',
+        params: { name: 'settings_panel_save', arguments: {}, _meta: { 'frontmcp/surface': pageHostsList } },
+      });
+
+      expect(response).toMatchObject({ error: { code: -32602, data: { code: 'TOOL_NOT_FOUND' } } });
+      const audited = (await mcp.tools.call('audit_calls', {})).json<{ calls: string[] }>().calls;
+      expect(audited).not.toContain('settings_panel_save');
+    } finally {
+      await pageHost.disconnect();
+    }
   });
 
   test('a session that never listed gets STALE_TOOL_LIST for a call that sends back an older list', async ({
