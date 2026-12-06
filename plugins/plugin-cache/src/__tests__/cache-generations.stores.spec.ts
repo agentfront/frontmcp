@@ -112,9 +112,9 @@ describe('cache generation keys', () => {
     ]);
   });
 
-  it('builds the same call key whatever the order of the arguments', () => {
+  it('builds the same call key whatever the order of the arguments', async () => {
     const [, , first] = generationKeysOfCall({ ...call, input: { b: [1, { d: 1, c: 2 }], a: 2 } });
-    const target = generationKeysOfTarget(
+    const target = await generationKeysOfTarget(
       { tool: 't', input: { a: 2, b: [1, { c: 2, d: 1 }] } },
       { ...noApp, callingApp: 'crm' },
     );
@@ -122,21 +122,23 @@ describe('cache generation keys', () => {
     expect(target).toEqual([first]);
   });
 
-  it("names the calling app's tool, the app a target names, or the tool in every app", () => {
+  it("names the calling app's tool, the app a target names, or the tool in every app", async () => {
     const [inApp, inAnyApp] = generationKeysOfCall({ ...call, input: {} });
 
-    expect(generationKeysOfTarget('t', { ...noApp, callingApp: 'crm' })).toEqual([inApp]);
-    expect(generationKeysOfTarget({ tool: 't', app: 'crm' }, { ...noApp, callingApp: 'billing' })).toEqual([inApp]);
-    expect(generationKeysOfTarget({ tool: 't', allApps: true }, { ...noApp, callingApp: 'billing' })).toEqual([
-      inAnyApp,
-    ]);
-    expect(generationKeysOfTarget('t', noApp)).toEqual([inAnyApp]);
+    await expect(generationKeysOfTarget('t', { ...noApp, callingApp: 'crm' })).resolves.toEqual([inApp]);
+    await expect(
+      generationKeysOfTarget({ tool: 't', app: 'crm' }, { ...noApp, callingApp: 'billing' }),
+    ).resolves.toEqual([inApp]);
+    await expect(
+      generationKeysOfTarget({ tool: 't', allApps: true }, { ...noApp, callingApp: 'billing' }),
+    ).resolves.toEqual([inAnyApp]);
+    await expect(generationKeysOfTarget('t', noApp)).resolves.toEqual([inAnyApp]);
   });
 
-  it('renews each validated call in the app whose tool validated it', () => {
+  it('renews each validated call in the app whose tool validated it', async () => {
     const source = {
       ...noApp,
-      validatedInputs: () => [
+      validatedInputs: async () => [
         { toolFullName: 'crm.t', input: { id: 'a' } },
         { toolFullName: 'shop.t', input: { id: 'b' } },
       ],
@@ -144,7 +146,7 @@ describe('cache generation keys', () => {
     const [, , crmCall] = generationKeysOfCall({ ...call, input: { id: 'a' } });
     const [, , shopCall] = generationKeysOfCall({ ...call, toolFullName: 'shop.t', input: { id: 'b' } });
 
-    expect(generationKeysOfTarget({ tool: 't', input: { id: 'x' }, allApps: true }, source)).toEqual([
+    await expect(generationKeysOfTarget({ tool: 't', input: { id: 'x' }, allApps: true }, source)).resolves.toEqual([
       crmCall,
       shopCall,
     ]);
@@ -158,7 +160,7 @@ describe('cache generation keys', () => {
       {},
       {
         generationTtl: () => undefined,
-        validatedInputs: (tool, _app, input) => [{ toolFullName: `crm:${tool}`, input }],
+        validatedInputs: async (tool, _app, input) => [{ toolFullName: `crm:${tool}`, input }],
       },
     ).invalidate({ caller: 'current' });
 
@@ -172,7 +174,10 @@ describe('cache generation keys', () => {
       new CacheAccessor(
         store,
         { authInfo: { clientId: 'a' } },
-        { generationTtl: () => 60, validatedInputs: (tool, _app, input) => [{ toolFullName: `crm:${tool}`, input }] },
+        {
+          generationTtl: () => 60,
+          validatedInputs: async (tool, _app, input) => [{ toolFullName: `crm:${tool}`, input }],
+        },
       ).invalidate('t'),
     ).resolves.toBeUndefined();
   });

@@ -333,7 +333,7 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
       unknown
     >;
     // Rules on `input.*` decide on the arguments the agent receives; sent ones that do not parse fail validateInput
-    const input = argumentsAsParsed(() => agent.parseInput(stateInput as never), sent);
+    const input = await argumentsAsParsed(() => agent.parseInput(stateInput as never), sent);
 
     const evalCtx = ctxBuilder.build(authInfo as Record<string, unknown>, input);
     const result = await engine.evaluate(authorities as import('@frontmcp/auth').AuthoritiesMetadata, evalCtx);

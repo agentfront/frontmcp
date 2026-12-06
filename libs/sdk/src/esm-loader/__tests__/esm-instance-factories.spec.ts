@@ -30,7 +30,7 @@ describe('esm-instance-factories', () => {
 
       await instance.ready;
 
-      const parsed = instance.parseInput({
+      const parsed = await instance.parseInput({
         name: 'esm:echo',
         arguments: { message: 'hello' },
       });
@@ -61,7 +61,7 @@ describe('esm-instance-factories', () => {
 
       await instance.ready;
 
-      const parsed = instance.parseInput({
+      const parsed = await instance.parseInput({
         name: 'esm:strict-echo',
         arguments: { message: 'hello', extra: 'ignored' },
       });
