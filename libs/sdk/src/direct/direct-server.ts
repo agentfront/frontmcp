@@ -22,6 +22,7 @@ import { type CallSurface } from '../common/availability';
 import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { ErrorHandler, EventsNotEnabledError, InternalMcpError, toMcpError } from '../errors';
 import { type Scope } from '../scope/scope.instance';
+import { toolCallRefusal } from '../tool/tool-call-gate';
 import { protocolErrorOf } from '../transport/mcp-handlers/mcp-error.utils';
 import { withMcpSurface } from '../transport/mcp-handlers/mcp-surface';
 import { type ConnectOptions, type DirectClient } from './client.types';
@@ -153,6 +154,7 @@ export class DirectMcpServerImpl implements DirectMcpServer {
     flowName: string,
     request: { method: string; params?: unknown },
     options?: DirectCallOptions,
+    refusalOf?: (ctx: ReturnType<DirectMcpServerImpl['buildHandlerContext']>) => Promise<Error | undefined>,
   ): Promise<T> {
     if (this._isDisposed) {
       throw new InternalMcpError('DirectMcpServer has been disposed');
@@ -167,7 +169,11 @@ export class DirectMcpServerImpl implements DirectMcpServer {
 
       // Each call is its own request: in a browser build without AsyncContext, calls take turns so
       // an overlapping call never reads this one's request context (a no-op on Node).
-      return await runRequestExclusive(() => this.servedScope.runFlowForOutput(flowName as any, { request, ctx }));
+      return await runRequestExclusive(async () => {
+        const refusal = await refusalOf?.(ctx);
+        if (refusal) throw refusal;
+        return this.servedScope.runFlowForOutput(flowName as any, { request, ctx });
+      });
     } catch (e) {
       if (e instanceof FlowControl && e.type === 'respond') {
         return e.output as T;
@@ -214,11 +220,13 @@ export class DirectMcpServerImpl implements DirectMcpServer {
   }
 
   async callTool(name: string, args?: Record<string, unknown>, options?: DirectCallOptions): Promise<CallToolResult> {
+    const toolArguments = args ?? {};
     try {
       return await this.runFlow<CallToolResult>(
         'tools:call-tool',
-        { method: 'tools/call', params: { name, arguments: args ?? {} } },
+        { method: 'tools/call', params: { name, arguments: toolArguments } },
         options,
+        (ctx) => toolCallRefusal(this.servedScope, { name, args: toolArguments, ctx }),
       );
     } catch (error) {
       throw protocolFailureOf(error);
