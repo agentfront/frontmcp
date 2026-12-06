@@ -8,6 +8,13 @@ import { TransportStreamableHttpAdapter } from './adapters/transport.streamable-
 import { mcpRefusal, requestIdOf } from './mcp-refusal';
 import { type Transporter, type TransportKey, type TransportType } from './transport.types';
 
+/** Answer a request the transport failed with its refusal, headers first (a 401 keeps its `WWW-Authenticate`). */
+function sendRefusal(error: unknown, req: AuthenticatedServerRequest, res: ServerResponse): void {
+  const refusal = mcpRefusal(error, { id: requestIdOf(req.body) });
+  for (const [name, value] of Object.entries(refusal.headers ?? {})) res.setHeader(name, value);
+  res.status(refusal.status).json(refusal.body);
+}
+
 export class LocalTransporter implements Transporter {
   readonly type: TransportType;
   readonly tokenHash: string;
@@ -53,8 +60,7 @@ export class LocalTransporter implements Transporter {
     } catch (err) {
       // Use safe logging to avoid Node.js 24 util.inspect bug with Zod errors
       console.error('MCP POST error:', err instanceof Error ? err.message : 'Unknown error');
-      const refusal = mcpRefusal(err, { id: requestIdOf(req.body) });
-      res.status(refusal.status).json(refusal.body);
+      sendRefusal(err, req, res);
     }
   }
 
@@ -69,8 +75,7 @@ export class LocalTransporter implements Transporter {
     } catch (err) {
       // Use safe logging to avoid Node.js 24 util.inspect bug with Zod errors
       console.error('MCP POST error:', err instanceof Error ? err.message : 'Unknown error');
-      const refusal = mcpRefusal(err, { id: requestIdOf(req.body) });
-      res.status(refusal.status).json(refusal.body);
+      sendRefusal(err, req, res);
     }
   }
 
