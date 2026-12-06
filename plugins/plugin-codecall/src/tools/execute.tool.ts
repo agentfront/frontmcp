@@ -538,6 +538,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
               // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
               beforeExecute: async () => {
                 await budgetedCall?.dispatch.beforeExecute();
+                // Another call stopped the run while this one waited in its flow: it fails as the entry check fails
+                if (stoppedFor !== undefined) throw stoppedFor.signal;
                 enteredTool = true;
               },
             }),
