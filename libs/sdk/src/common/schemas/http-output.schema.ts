@@ -2,13 +2,7 @@
 // Use lazy-zod: this module defines many top-level discriminated-union
 // and object schemas. Lazy construction defers the cost to first `.parse()`.
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import {
-  JSONRPCErrorSchema,
-  JSONRPCResponseSchema,
-  type JSONRPCError,
-  type JSONRPCMessage,
-  type RequestId,
-} from '@frontmcp/protocol';
+import { JSONRPCErrorSchema, JSONRPCResponseSchema, type JSONRPCMessage, type RequestId } from '@frontmcp/protocol';
 import { randomUUID } from '@frontmcp/utils';
 
 /**
@@ -374,55 +368,6 @@ export const httpRespond = {
     status: 404,
     body: message,
     contentType: 'text/plain; charset=utf-8',
-  }),
-
-  noValidSessionError: (): JSONRPCError => ({
-    jsonrpc: JSON_RPC,
-    error: { code: -32000, message: 'Bad Request: No valid session ID provided' },
-    id: randomUUID(),
-  }),
-
-  rpcError: (message: string, requestId?: RequestId | null): z.infer<typeof HttpJsonSchema> => ({
-    kind: 'json',
-    status: 400,
-    contentType: 'application/json; charset=utf-8',
-    body: {
-      jsonrpc: JSON_RPC,
-      error: { code: -32000, message },
-      id: requestId ?? randomUUID(),
-    },
-  }),
-
-  /**
-   * Session expired error (HTTP 404).
-   * Per MCP Spec 2025-11-25: When server terminates session, respond with HTTP 404.
-   * This signals to clients that they should start a new session with InitializeRequest.
-   */
-  sessionExpired: (message: string, requestId?: RequestId | null): z.infer<typeof HttpJsonSchema> => ({
-    kind: 'json',
-    status: 404,
-    contentType: 'application/json; charset=utf-8',
-    body: {
-      jsonrpc: JSON_RPC,
-      error: { code: -32001, message },
-      id: requestId ?? randomUUID(),
-    },
-  }),
-
-  /**
-   * Session not found/not initialized error (HTTP 404).
-   * Per user requirement: Invalid or missing session should return HTTP 404 (not 400).
-   * This signals to clients that they should start a new session with InitializeRequest.
-   */
-  sessionNotFound: (message: string, requestId?: RequestId | null): z.infer<typeof HttpJsonSchema> => ({
-    kind: 'json',
-    status: 404,
-    contentType: 'application/json; charset=utf-8',
-    body: {
-      jsonrpc: JSON_RPC,
-      error: { code: -32000, message },
-      id: requestId ?? randomUUID(),
-    },
   }),
 
   rpcRequest: (requestId: RequestId, method: string, params?: Record<string, unknown>): JSONRPCMessage => ({

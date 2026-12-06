@@ -225,7 +225,11 @@ describe('web-fetch handler: the Content-Type of an MCP POST', () => {
       expect(await response.json()).toEqual({
         jsonrpc: '2.0',
         id: null,
-        error: { code: -32000, message: 'Unsupported Media Type: Content-Type must be application/json' },
+        error: {
+          code: -32600,
+          message: 'Unsupported Media Type: Content-Type must be application/json',
+          data: expect.objectContaining({ code: 'UNSUPPORTED_MEDIA_TYPE', errorId: expect.any(String) }),
+        },
       });
       expect(calls).toEqual([]);
     },

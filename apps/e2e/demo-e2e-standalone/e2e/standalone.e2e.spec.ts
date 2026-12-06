@@ -265,7 +265,7 @@ test.describe('Standalone App E2E', () => {
       //
       // After #380, JSON-RPC POSTs without a session no longer fall through
       // to Express's HTML 404 — the router returns a structured envelope:
-      //   HTTP 200, body { jsonrpc:"2.0", id, error:{ code:-32600, … } }
+      //   HTTP 400 (2.0, #1704), body { jsonrpc:"2.0", id, error:{ code:-32600, data:{ code:"SESSION_NOT_INITIALIZED" } } }
       // We assert on that envelope (presence of `error.code === -32600`)
       // because that's what proves the scope IS listening — a path that
       // wasn't mounted would still produce Express's HTML 404.
@@ -278,7 +278,7 @@ test.describe('Standalone App E2E', () => {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
       });
 
-      expect(rootResponse.status).toBe(200);
+      expect(rootResponse.status).toBe(400);
       const rootBody = (await rootResponse.json()) as {
         jsonrpc?: string;
         error?: { code?: number; message?: string };
@@ -286,6 +286,7 @@ test.describe('Standalone App E2E', () => {
       expect(rootBody.jsonrpc).toBe('2.0');
       expect(rootBody.error?.code).toBe(-32600);
       expect(rootBody.error?.message).toMatch(/Session not initialized/i);
+      expect((rootBody.error as { data?: { code?: string } } | undefined)?.data?.code).toBe('SESSION_NOT_INITIALIZED');
 
       const isolatedResponse = await fetch(`${server.info.baseUrl}/isolated/message`, {
         method: 'POST',
@@ -296,7 +297,7 @@ test.describe('Standalone App E2E', () => {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
       });
 
-      expect(isolatedResponse.status).toBe(200);
+      expect(isolatedResponse.status).toBe(400);
       const isolatedBody = (await isolatedResponse.json()) as {
         jsonrpc?: string;
         error?: { code?: number; message?: string };

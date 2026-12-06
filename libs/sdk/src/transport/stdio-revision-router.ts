@@ -15,12 +15,12 @@ import {
 import { servesClaudeCodeChannels } from '../channel/channel.utils';
 import { ServerRequestTokens, type HttpOutput, type HttpReadableLike, type StdioRequestOrigin } from '../common';
 import { type Scope } from '../scope';
-import { flowErrorToHttpOutput } from './flow-error-output';
 import {
   INITIALIZE_PROTOCOL_VERSIONS,
   isProtocol20260728Request,
   unsupportedProtocolVersionError,
 } from './mcp-20260728';
+import { mcpFlowErrorOutput } from './mcp-refusal';
 
 type SendOptions = Parameters<Transport['send']>[1];
 type MessageExtra = Parameters<NonNullable<Transport['onmessage']>>[1];
@@ -234,7 +234,7 @@ export class StdioRevisionRouter implements Transport {
     try {
       return await this.options.scope.runFlow('handle:mcp-202607280728', { request, response: {} });
     } catch (error) {
-      return flowErrorToHttpOutput(error);
+      return mcpFlowErrorOutput(error, { body: message, logger: this.options.scope.logger });
     }
   }
 

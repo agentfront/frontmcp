@@ -19,10 +19,12 @@
 import { WebStandardStreamableHTTPServerTransport, type AuthInfo, type McpServer } from '@frontmcp/protocol';
 import { randomUUID } from '@frontmcp/utils';
 
+import { HttpMethodNotAllowedError } from '../errors';
 import { type Scope } from '../scope/scope.instance';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { mcpTransportBodyLimit } from './body-limit';
 import { buildScopedServerOptions, type ScopedServerOptions } from './build-scoped-server-options';
+import { mcpRefusal } from './mcp-refusal';
 import { createMcpServer } from './mcp-server.factory';
 import { type PersistentSessionOwnerStore } from './persistent-session-owner';
 import { streamHeartbeatMs } from './stream-keep-alive';
@@ -158,7 +160,6 @@ export async function runWebStandardMcp(
 }
 
 function methodNotAllowed(): Response {
-  const error = { code: -32000, message: 'Method not allowed.' };
-  const headers = { allow: STATELESS_METHODS.join(', ') };
-  return Response.json({ jsonrpc: '2.0', error, id: null }, { status: 405, headers });
+  const refusal = mcpRefusal(new HttpMethodNotAllowedError(), { headers: { allow: STATELESS_METHODS.join(', ') } });
+  return Response.json(refusal.body, { status: refusal.status, headers: refusal.headers });
 }

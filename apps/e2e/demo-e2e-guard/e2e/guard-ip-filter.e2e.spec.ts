@@ -38,7 +38,7 @@ test.describe('Guard IP Filter', () => {
 
   test('should block denied IPs', async ({ server }) => {
     const mcp = await initializeAs(server.info.baseUrl, '203.0.113.7');
-    const mcpBody = (await mcp.json()) as { error?: { code?: number } };
+    const mcpBody = (await mcp.json()) as { id?: unknown; error?: { code?: number; data?: { code?: string } } };
     const discovery = await getAs(server.info.baseUrl, '/.well-known/oauth-protected-resource', '203.0.113.7');
     const token = await fetch(`${server.info.baseUrl}/oauth/token`, {
       method: 'POST',
@@ -46,7 +46,13 @@ test.describe('Guard IP Filter', () => {
       body: 'grant_type=anonymous',
     });
 
-    expect({ status: mcp.status, code: mcpBody.error?.code }).toEqual({ status: 403, code: -32001 });
+    // The MCP endpoint answers JSON-RPC -32003 (forbidden) with data.code; other routes keep their own body (#1704)
+    expect({
+      status: mcp.status,
+      id: mcpBody.id,
+      code: mcpBody.error?.code,
+      dataCode: mcpBody.error?.data?.code,
+    }).toEqual({ status: 403, id: 1, code: -32003, dataCode: 'IP_REJECTED' });
     expect({ status: discovery.status, body: await discovery.json() }).toEqual({
       status: 403,
       body: IP_FILTER_REJECTION,

@@ -33,6 +33,8 @@ interface FakeServerOptions {
   answer?: (message: RpcMessage, server: FakeServer) => unknown;
   /** Status of every POST (default 202) */
   postStatus?: number;
+  /** Body of a POST answered with `postStatus` (default `rejected`) */
+  postBody?: string;
   /** Close the stream before sending the endpoint event */
   noEndpoint?: boolean;
   /** The data of the endpoint event (default `/message?sessionId=sse-session-1`) */
@@ -122,7 +124,7 @@ function stubSseServer(options: FakeServerOptions = {}): FakeServer {
     }
     server.posts.push({ url, headers: headersOf(init), message });
     if (options.postStatus && options.postStatus !== 202) {
-      return new Response('rejected', { status: options.postStatus, statusText: 'Bad Request' });
+      return new Response(options.postBody ?? 'rejected', { status: options.postStatus, statusText: 'Bad Request' });
     }
     const answer = (options.answer ?? defaultAnswer)(message, server);
     // The response travels on the stream, after the POST is accepted
@@ -248,6 +250,20 @@ describe('SseTransport (legacy HTTP+SSE)', () => {
     const response = await transport.request({ jsonrpc: '2.0', id: 9, method: 'tools/list' });
     expect(response.error).toEqual(expect.objectContaining({ code: -32000, message: 'HTTP 400: Bad Request' }));
     await transport.close();
+  });
+
+  it('surfaces the JSON-RPC error a FrontMCP 2.0 server refuses a POST with, data.code included', async () => {
+    stubSseServer();
+    const transport = new SseTransport({ baseUrl: BASE_URL, publicMode: true });
+    await transport.connect();
+    const refusal = {
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32600, message: 'Session not found', data: { code: 'SESSION_NOT_FOUND', errorId: 'err_1' } },
+    };
+    stubSseServer({ postStatus: 404, postBody: JSON.stringify(refusal) });
+    const response = await transport.request({ jsonrpc: '2.0', id: 9, method: 'tools/list' });
+    expect(response).toEqual({ jsonrpc: '2.0', id: 9, error: refusal.error });
   });
 
   it('times out a request the stream never answers', async () => {

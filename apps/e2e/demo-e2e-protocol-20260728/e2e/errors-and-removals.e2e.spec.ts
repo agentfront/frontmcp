@@ -9,6 +9,13 @@ import { expect, test } from '@frontmcp/testing';
 
 import { INVALID_PARAMS, mcpStatelessFetch, METHOD_NOT_FOUND, PROTOCOL_20260728 } from './helpers/mcp-stateless-client';
 
+/** GET and DELETE under 2026-07-28: a JSON-RPC refusal with data.code, as every refusal on the MCP endpoint (#1704). */
+const METHOD_NOT_ALLOWED = {
+  jsonrpc: '2.0',
+  id: null,
+  error: { code: -32600, data: { code: 'METHOD_NOT_ALLOWED' } },
+};
+
 const REMOVED_METHODS = [
   'ping',
   'logging/setLevel',
@@ -71,6 +78,8 @@ test.describe('protocol 2026-07-28 — removals and error codes', () => {
     });
 
     expect(res.status).toBe(405);
+    expect(res.headers.get('allow')).toBe('POST');
+    expect(await res.json()).toMatchObject(METHOD_NOT_ALLOWED);
   });
 
   test('HTTP DELETE on the MCP endpoint returns 405', async ({ server }) => {
@@ -83,6 +92,27 @@ test.describe('protocol 2026-07-28 — removals and error codes', () => {
     });
 
     expect(res.status).toBe(405);
+    expect(await res.json()).toMatchObject(METHOD_NOT_ALLOWED);
+  });
+
+  test('a POST that is not JSON is refused 415 with a JSON-RPC error and id null', async ({ server }) => {
+    const res = await fetch(server.info.baseUrl, {
+      method: 'POST',
+      headers: {
+        'content-type': 'text/plain',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': PROTOCOL_20260728,
+        'mcp-method': 'tools/list',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 702, method: 'tools/list', params: {} }),
+    });
+
+    expect(res.status).toBe(415);
+    expect(await res.json()).toMatchObject({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32600, data: { code: 'UNSUPPORTED_MEDIA_TYPE', errorId: expect.any(String) } },
+    });
   });
 
   test('an unknown method still returns 404 + -32601', async ({ server }) => {

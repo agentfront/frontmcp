@@ -142,6 +142,12 @@ export abstract class FlowBase<N extends FlowName = FlowName> {
    */
   static readonly closesAfterStreamedAnswer?: boolean;
 
+  /**
+   * The flow serves the MCP endpoint: an error out of a run is answered as a JSON-RPC error envelope with
+   * `data.code` (the error contract), not as `{ error }` JSON or a plain-text 500.
+   */
+  static readonly answersAsJsonRpc?: boolean;
+
   protected input: FlowInputOf<N>;
   state: FlowStateOf<N> = FlowState.create({});
   scopeLogger: FrontMcpLogger;
