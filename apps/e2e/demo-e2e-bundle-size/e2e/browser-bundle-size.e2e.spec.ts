@@ -118,8 +118,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then -61 and -62: owner-prefixed names are owner.name, through one helper (#1706)
   // Then -2,259 and -2,255: the 1.15 future flags are the 2.0 behaviour, their 1.x paths and warnings removed
   // Then +7 and +7: the 1.15.2 opt-ins are the 2.0 defaults
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_393_530 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_400_716 },
+  // Then +139 and +136: one port precedence for the server and the CLI
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_393_669 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_400_852 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
