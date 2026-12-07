@@ -218,7 +218,10 @@ the same way, never `paused`: a later `codecall.resume` of it is refused with `R
 the script again with `codecall.execute` once the client has handled the signal (credentials or input). A fresh
 `codecall.execute` does not replay the stopped run's journal: every call runs again, so a write that completed before
 the stop is repeated. Make such writes idempotent, or have the script check whether its work is already done before it
-writes. Once a signal
+writes. A request for client input on protocol 2026-07-28 (`INPUT_REQUIRED`), which the client answers by retrying the
+request, goes out only from a `codecall.execute` run in which no call with effects (a tool without `readOnlyHint`)
+besides the stopped one reached its tool. Otherwise, and always in a resumed run, the run ends `tool_error`, whose
+message says to call the tool on its own with `codecall.invoke`, and the request does not go out. Once a signal
 stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
 validation): it fails as a call made after the stop, and takes nothing from a budget.
 

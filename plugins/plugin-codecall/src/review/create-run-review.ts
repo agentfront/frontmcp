@@ -141,6 +141,14 @@ export function effectsSoFarOf(
   };
 }
 
+/** The tools without `readOnlyHint` that calls other than the one at `position` reached in the run so far. */
+export function effectsBesidesOf(caller: RunReviewCaller, position?: number): string[] {
+  const ranTools = entriesBefore(caller.journal)
+    .filter((entry) => entry.kind === undefined && entry.position !== position && reachedTool(entry))
+    .map((entry) => entry.tool);
+  return [...new Set(ranTools)].filter((name) => !isReadOnlyTool(caller, name));
+}
+
 /** The review of one script for this caller: its rules, the server's reviewers and the approvals people granted. */
 export async function createRunReview(
   service: CodeCallReviewService,
