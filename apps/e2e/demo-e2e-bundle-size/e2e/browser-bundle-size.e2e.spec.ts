@@ -130,8 +130,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1 and +1: the secure defaults of #1633, #1624, #1645 and #1693 on the joined stack, measured together
   // Then +892 and +892: the 2.0 host (#1582), with the warning for a removed or unknown future flag
   // Then -55 and -47: schemas the SDK and @frontmcp/guard define at load are built on first use (#1623)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_405_295 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_412_491 },
+  // Then -955 and -955: the 2.0 host, optional peers and lazy schemas on the joined stack, measured together
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_404_340 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_411_536 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -190,7 +191,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +174: a provider without origins sends its credential nowhere through this.fetch (#1693)
 // Then -18: the secure defaults of #1633, #1624, #1645 and #1693 on the joined stack, measured together
 // Then +158: MissingPackageError, the error a missing optional peer raises (#1646)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 812_625;
+// Then +10: the 2.0 host, optional peers and lazy schemas on the joined stack, measured together
+const VITE_INITIAL_CHUNK_MAX_BYTES = 812_635;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
