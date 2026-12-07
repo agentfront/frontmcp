@@ -196,7 +196,7 @@ export class JobRunNotCancellableError extends PublicMcpError {
   }
 }
 
-/** `jobs.store.redis` names a backend the job stores cannot open, such as Vercel KV; the server refuses to start. */
+/** `jobs.store.redis` names a backend the job stores cannot open, such as Upstash; the server refuses to start. */
 export class JobStoreNotSupportedError extends InternalMcpError {
   constructor(message: string) {
     super(message, 'JOB_STORE_NOT_SUPPORTED');

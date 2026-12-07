@@ -16,7 +16,7 @@ interface Flight {
 
 /**
  * Concurrent identical cache misses run the tool once (`singleFlight`): the first leads, and the others wait for the
- * entry it stores. On a store that takes locks (Redis, Vercel KV) the lead holds one, so calls on other instances wait
+ * entry it stores. On a store that takes locks (Redis, Upstash) the lead holds one, so calls on other instances wait
  * too, reading the store until the entry appears or the lock goes. A wait, store calls included, ends after `waitMs`,
  * and the call then runs the tool itself.
  */

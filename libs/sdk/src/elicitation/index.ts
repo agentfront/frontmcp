@@ -9,7 +9,7 @@
  * - Redis: For distributed/multi-node production deployments
  * - Upstash: For edge deployments with pub/sub support
  *
- * Note: Vercel KV is NOT supported (no pub/sub capability).
+ * Note: the `redis` option's Upstash store is NOT supported (it runs without pub/sub).
  */
 
 // Types

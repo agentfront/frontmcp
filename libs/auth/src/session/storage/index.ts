@@ -2,7 +2,7 @@
  * Storage Module
  *
  * Storage-adapter-backed implementations of TokenStore and AuthorizationVault.
- * Uses @frontmcp/utils/storage for unified backend support (Memory, Redis, Vercel KV, Upstash).
+ * Uses @frontmcp/utils/storage for unified backend support (Memory, Redis, Upstash).
  */
 
 // Re-export TypedStorage from @frontmcp/utils for backwards compatibility

@@ -152,7 +152,7 @@ export interface BaseCachePluginOptions extends CacheKeyOptions {
   /**
    * Turn on invalidation: `this.cache.invalidate()`, a tool's `cache.tags` and a write tool's `cache.invalidates`.
    * Each lookup then reads the generations of its tool, call, caller and tags first, one more round trip to Redis or
-   * Vercel KV. Off, a lookup makes the same store calls as in 1.15.0, and the invalidation APIs throw
+   * Upstash. Off, a lookup makes the same store calls as in 1.15.0, and the invalidation APIs throw
    * `CachePluginConfigurationError`.
    * @default false
    */
@@ -160,7 +160,7 @@ export interface BaseCachePluginOptions extends CacheKeyOptions {
 
   /**
    * Run concurrent identical cache misses once: the first call runs the tool and the others wait for the entry it
-   * stores. On Redis and Vercel KV the first call takes a lock, so calls on other instances wait too. A wait ends
+   * stores. On Redis and Upstash the first call takes a lock, so calls on other instances wait too. A wait ends
    * after `waitMs` (default 10 seconds), and the call then runs the tool itself.
    *
    * Off by default in 1.x; on by default from 2.0 (#1643).
@@ -218,7 +218,7 @@ export type MemoryCachePluginOptions = BaseCachePluginOptions & {
 /**
  * Use global store configuration from @FrontMcp decorator.
  * Requires `redis` to be configured in the main FrontMcp options.
- * Supports both Redis and Vercel KV global configurations.
+ * Supports both Redis and Upstash global configurations.
  *
  * @example
  * ```typescript

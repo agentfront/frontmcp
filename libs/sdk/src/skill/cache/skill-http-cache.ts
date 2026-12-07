@@ -208,7 +208,7 @@ export class RedisSkillHttpCache implements SkillHttpCache {
 
   /**
    * @param options.listKeys how to find the keys matching a pattern; by default the client's `keys()`
-   *   (Vercel KV). A Redis server or cluster is scanned instead (the factory passes SCAN over every master).
+   *   (Upstash). A Redis server or cluster is scanned instead (the factory passes SCAN over every master).
    * @param options.deleteKeys how to delete several keys; by default one `del(...keys)` (one DEL per
    *   key on a cluster, whose keys span hash slots).
    */
@@ -325,9 +325,9 @@ export class RedisSkillHttpCache implements SkillHttpCache {
 
 /**
  * Minimal Redis client interface used by the cache.
- * Compatible with ioredis, node-redis (through FrontMCP's adapter) and @vercel/kv.
+ * Compatible with ioredis, node-redis (through FrontMCP's adapter) and @upstash/redis.
  *
- * `keys` is only needed by the default key listing (Vercel KV); a Redis server or cluster is
+ * `keys` is only needed by the default key listing (Upstash); a Redis server or cluster is
  * scanned with SCAN instead.
  */
 export interface RedisClient {

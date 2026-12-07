@@ -15,7 +15,7 @@ export function hasRedisClusterNodes(cluster: unknown): boolean {
 
 /**
  * Whether `value` names a Redis connection in any form: a `host`, a `url`, cluster seed nodes, or a
- * `client`. False for Vercel KV (`provider: 'vercel-kv'`) and for a config naming no server.
+ * `client`. False for Upstash (`provider: 'upstash'`) and for a config naming no server.
  */
 export function isRedisConnection(value: unknown): value is RedisConnectionConfig {
   if (!isRecord(value)) return false;

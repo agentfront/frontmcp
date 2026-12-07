@@ -700,7 +700,7 @@ Outputs:
 // `compatibility_flags`; `name`, `compatibility_date`, `[vars]`, bindings and
 // comments below are preserved. The values here match the adapter's defaults:
 // an ES Module Worker at dist/cloudflare/index.js, `nodejs_compat` (without the
-// flag the Worker fails to load) with a date Vercel KV / Upstash run on (#710), and
+// flag the Worker fails to load) with a date Upstash runs on (#710), and
 // `nodejs_compat_populate_process_env` so `[vars]` and secrets are readable as
 // `process.env.*` (#536).
 const TEMPLATE_WRANGLER_TOML = (projectName: string) => `

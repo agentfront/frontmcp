@@ -6,7 +6,7 @@
  * to approximate a true sliding window with O(1) storage per check.
  *
  * Built entirely on StorageAdapter interface (incr, decr, mget, expire) —
- * works with Memory, Redis, Vercel KV, Upstash backends.
+ * works with Memory, Redis, Upstash backends.
  */
 
 import type { StorageAdapter } from '@frontmcp/utils';

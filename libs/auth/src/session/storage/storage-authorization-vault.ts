@@ -2,7 +2,7 @@
  * StorageAuthorizationVault
  *
  * AuthorizationVault implementation backed by @frontmcp/utils/storage adapters.
- * Supports Memory, Redis, Vercel KV, and Upstash backends.
+ * Supports Memory, Redis, and Upstash backends.
  *
  * @example
  * ```typescript

@@ -139,9 +139,7 @@ describe('StorageAuthorizationStore', () => {
       await store.storeAuthorizationCode(record);
       Object.assign(adapter, { deleteIfEquals: undefined });
 
-      await expect(store.markCodeUsed(record.code)).rejects.toThrow(
-        'Use the memory, Redis, Upstash, Vercel KV or SQLite',
-      );
+      await expect(store.markCodeUsed(record.code)).rejects.toThrow('Use the memory, Redis, Upstash or SQLite');
       expect((await store.getAuthorizationCode(record.code))?.used).toBe(false);
     });
 

@@ -118,7 +118,7 @@ export interface ProtocolConfig {
 /**
  * Transport persistence configuration.
  *
- * Enables session persistence to Redis/Vercel KV for transport recreation
+ * Enables session persistence to Redis/Upstash for transport recreation
  * after server restart. This is essential for serverless deployments.
  *
  * **Auto-enable contract** (issue #401):
@@ -166,7 +166,7 @@ export interface ProtocolConfig {
  */
 export interface PersistenceConfig {
   /**
-   * Redis/Vercel KV configuration for session storage.
+   * Redis/Upstash configuration for session storage.
    *
    * If omitted, uses the top-level `redis` configuration from `@FrontMcp`.
    * Mutually exclusive with `sqlite`.
@@ -389,7 +389,7 @@ export interface EventStoreConfig {
  *
  * @example Serverless deployment
  * ```typescript
- * redis: { provider: 'vercel-kv' },
+ * redis: { provider: 'upstash' },
  * transport: {
  *   protocol: 'stateless-api',
  *   distributedMode: 'auto',
@@ -482,7 +482,7 @@ export interface TransportOptionsInterface {
   /**
    * Transport persistence configuration.
    *
-   * When enabled, sessions are persisted to Redis/Vercel KV and transports
+   * When enabled, sessions are persisted to Redis/Upstash and transports
    * can be recreated after server restart.
    *
    * **Auto-enable behavior**: Automatically enabled when top-level `redis`

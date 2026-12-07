@@ -3,9 +3,9 @@
  * for when the build cannot evaluate the entry to read its metadata.
  *
  * The Cloudflare build refuses a `redis` it cannot prove is the HTTP-only
- * `vercel-kv` provider (the TCP client cannot run on Workers). When the entry
+ * `upstash` provider (the TCP client cannot run on Workers). When the entry
  * could not be evaluated, the only thing it had to go on was that a `redis` key
- * exists — so it refused `redis: { provider: 'vercel-kv' }` with an error that
+ * exists — so it refused `redis: { provider: 'vercel-kv' }` (now `upstash`) with an error that
  * told the user to write exactly that (#680). A literal in the source settles
  * it without evaluating anything.
  *
@@ -101,7 +101,7 @@ function literalString(tokens: Token[], index: number): string | undefined {
 
 /**
  * The string literal at `path` inside the first `@FrontMcp({...})` argument,
- * e.g. `['redis', 'provider']` for `@FrontMcp({ redis: { provider: 'vercel-kv' } })`.
+ * e.g. `['redis', 'provider']` for `@FrontMcp({ redis: { provider: 'upstash' } })`.
  * Every step but the last must be an object literal.
  */
 export function readDecoratorStringLiteral(source: string, path: readonly string[]): string | undefined {

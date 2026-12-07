@@ -3,7 +3,7 @@ import { createStorage, MemoryStorageAdapter, type StorageConfig } from '@frontm
 import { ResultHandleStore, type ResultHandleRetention } from './result-handle.store';
 
 export interface ResultHandleStoreOptions extends ResultHandleRetention {
-  /** Passed to `createStorage()`: memory, Redis, Vercel KV, Upstash or SQLite. */
+  /** Passed to `createStorage()`: memory, Redis, Upstash or SQLite. */
   storage: StorageConfig;
   /** The key prefix of folded answers. */
   namespace: string;

@@ -13,7 +13,7 @@ import type { PubsubOptions, RedisClientProviderOptions, RedisOptions, RedisProv
 /** A parsed `redis` option that names a Redis server: host/url/cluster, or a client. */
 export type RedisConnectionOptions = RedisProviderOptions | RedisClientProviderOptions;
 
-/** Whether a parsed `redis` option names a Redis server (not Vercel KV): host, url, cluster, or a client. */
+/** Whether a parsed `redis` option names a Redis server (not Upstash): host, url, cluster, or a client. */
 export function isRedisConnectionOptions(options: RedisOptions | PubsubOptions): options is RedisConnectionOptions {
   return options.provider === 'redis';
 }

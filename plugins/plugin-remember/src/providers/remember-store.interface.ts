@@ -24,7 +24,7 @@ export interface RememberStoreInterface {
    *
    * Optional. A store whose backend has no conditional write simply omits it, and callers that
    * need the guarantee fall back to read-then-write and say what that costs. Implement it
-   * wherever the backend has a native primitive (Redis `SET ... NX`, Vercel KV `{ nx: true }`).
+   * wherever the backend has a native primitive (Redis `SET ... NX`, Upstash `{ nx: true }`).
    *
    * @param key - Storage key
    * @param value - Value to store (will be JSON serialized)

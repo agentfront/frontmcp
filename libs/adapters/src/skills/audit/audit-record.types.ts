@@ -4,7 +4,7 @@
 // Each record signs the entire chain prefix (via prevHash) so any retroactive
 // edit to a single record breaks the chain at that point. Designed to be
 // scaling-aware: the `sequence` field is monotonically allocated by the
-// underlying StorageAdapter (`incr`), which gives Redis/SQLite/Vercel KV a
+// underlying StorageAdapter (`incr`), which gives Redis/SQLite/Upstash a
 // pod-safe linearization point.
 
 /**
