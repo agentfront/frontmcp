@@ -21,18 +21,18 @@ describe('readDecoratorStringLiteral (#680)', () => {
       @FrontMcp({
         info: { name: 'x', version: '1.0.0' },
         apps: [App],
-        redis: { provider: 'vercel-kv', url: process.env.KV_URL },
+        redis: { provider: 'upstash', url: process.env.KV_URL },
       })
       export default class Server {}
     `;
-    expect(readDecoratorStringLiteral(source, PATH)).toBe('vercel-kv');
+    expect(readDecoratorStringLiteral(source, PATH)).toBe('upstash');
   });
 
   it('accepts quoted keys, double quotes, `as const` and a plain template literal', () => {
-    expect(readDecoratorStringLiteral(`@FrontMcp({ 'redis': { "provider": "vercel-kv" as const } })`, PATH)).toBe(
-      'vercel-kv',
+    expect(readDecoratorStringLiteral(`@FrontMcp({ 'redis': { "provider": "upstash" as const } })`, PATH)).toBe(
+      'upstash',
     );
-    expect(readDecoratorStringLiteral('@FrontMcp({ redis: { provider: `vercel-kv` } })', PATH)).toBe('vercel-kv');
+    expect(readDecoratorStringLiteral('@FrontMcp({ redis: { provider: `upstash` } })', PATH)).toBe('upstash');
   });
 
   it('reads the provider after other nested values', () => {
@@ -42,22 +42,22 @@ describe('readDecoratorStringLiteral (#680)', () => {
 
   it.each([
     ['a variable', `@FrontMcp({ redis: redisConfig })`],
-    ['a ternary', `@FrontMcp({ redis: process.env.X ? { provider: 'vercel-kv' } : undefined })`],
+    ['a ternary', `@FrontMcp({ redis: process.env.X ? { provider: 'upstash' } : undefined })`],
     ['a computed provider', `@FrontMcp({ redis: { provider: process.env.PROVIDER } })`],
-    ['a provider followed by an expression', `@FrontMcp({ redis: { provider: 'vercel-kv' + suffix } })`],
+    ['a provider followed by an expression', `@FrontMcp({ redis: { provider: 'upstash' + suffix } })`],
     ['an interpolated template', '@FrontMcp({ redis: { provider: `${kind}` } })'],
     ['no redis', `@FrontMcp({ info: { name: 'x', version: '1' } })`],
-    ['a nested provider only', `@FrontMcp({ tasks: { redis: { provider: 'vercel-kv' } } })`],
-    ['no decorator', `export const config = { redis: { provider: 'vercel-kv' } };`],
+    ['a nested provider only', `@FrontMcp({ tasks: { redis: { provider: 'upstash' } } })`],
+    ['no decorator', `export const config = { redis: { provider: 'upstash' } };`],
   ])('answers undefined for %s', (_label, source) => {
     expect(readDecoratorStringLiteral(source, PATH)).toBeUndefined();
   });
 
   it('ignores commented-out and string look-alikes', () => {
     const source = `
-      // @FrontMcp({ redis: { provider: 'vercel-kv' } })
-      /* redis: { provider: 'vercel-kv' } */
-      const note = "redis: { provider: 'vercel-kv' }";
+      // @FrontMcp({ redis: { provider: 'upstash' } })
+      /* redis: { provider: 'upstash' } */
+      const note = "redis: { provider: 'upstash' }";
       @FrontMcp({ redis: { host: 'localhost' } })
       class S {}
     `;
@@ -72,8 +72,8 @@ describe('readDecoratorStringLiteral (#680)', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'decorator-scan-'));
     try {
       const entry = path.join(dir, 'main.ts');
-      fs.writeFileSync(entry, `@FrontMcp({ redis: { provider: 'vercel-kv' } }) class S {}`);
-      await expect(readEntryDecoratorStringLiteral(entry, PATH)).resolves.toBe('vercel-kv');
+      fs.writeFileSync(entry, `@FrontMcp({ redis: { provider: 'upstash' } }) class S {}`);
+      await expect(readEntryDecoratorStringLiteral(entry, PATH)).resolves.toBe('upstash');
       await expect(readEntryDecoratorStringLiteral(path.join(dir, 'missing.ts'), PATH)).resolves.toBeUndefined();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -81,9 +81,9 @@ describe('readDecoratorStringLiteral (#680)', () => {
   });
 
   it('reads the entry through the @frontmcp/utils filesystem helpers', async () => {
-    jest.mocked(readFile).mockResolvedValueOnce(`@FrontMcp({ redis: { provider: 'vercel-kv' } }) class S {}`);
+    jest.mocked(readFile).mockResolvedValueOnce(`@FrontMcp({ redis: { provider: 'upstash' } }) class S {}`);
 
-    await expect(readEntryDecoratorStringLiteral('/virtual/main.ts', PATH)).resolves.toBe('vercel-kv');
+    await expect(readEntryDecoratorStringLiteral('/virtual/main.ts', PATH)).resolves.toBe('upstash');
     expect(readFile).toHaveBeenCalledWith('/virtual/main.ts', 'utf8');
   });
 });

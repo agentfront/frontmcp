@@ -69,12 +69,12 @@ export async function getSkillHttpCache(scope: ScopeEntry): Promise<SkillHttpCac
 /**
  * Cache configuration type from SkillsConfigOptions.
  *
- * Supports 'redis' (uses ioredis under the hood) and 'vercel-kv' providers.
+ * Supports 'redis' (uses ioredis under the hood) and 'upstash' providers.
  */
 interface CacheConfig {
   enabled?: boolean;
   redis?: {
-    provider: 'redis' | 'vercel-kv' | '@vercel/kv';
+    provider: 'redis' | 'upstash';
     host?: string;
     port?: number;
     password?: string;

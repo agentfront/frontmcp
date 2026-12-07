@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { StorageConfigError } from '../errors';
+import { StorageConfigError, VercelKvRemovedError } from '../errors';
 import { createMemoryStorage, createStorage, getDetectedStorageType } from '../factory';
 
 jest.mock('../adapters/redis', () => ({
@@ -248,13 +248,6 @@ describe('Storage Factory', () => {
       expect(getDetectedStorageType()).toBe('upstash');
     });
 
-    it('should detect vercel-kv when env vars set', () => {
-      process.env['KV_REST_API_URL'] = 'https://kv.example.com';
-      process.env['KV_REST_API_TOKEN'] = 'token';
-
-      expect(getDetectedStorageType()).toBe('vercel-kv');
-    });
-
     it('should detect redis when REDIS_URL set', () => {
       process.env['REDIS_URL'] = 'redis://localhost:6379';
 
@@ -267,21 +260,46 @@ describe('Storage Factory', () => {
       expect(getDetectedStorageType()).toBe('redis');
     });
 
-    it('should prioritize upstash over vercel-kv', () => {
+    it('no longer detects Vercel KV, and says once that its variables are not read (BC2-052)', () => {
+      process.env['KV_REST_API_URL'] = 'https://kv.example.com';
+      process.env['KV_REST_API_TOKEN'] = 'token';
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const factory = freshFactory();
+
+      expect(factory.getDetectedStorageType()).toBe('memory');
+      process.env['REDIS_URL'] = 'redis://localhost:6379';
+      expect(factory.getDetectedStorageType()).toBe('redis');
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toMatch(/KV_REST_API_URL and KV_REST_API_TOKEN are no longer read \(BC2-052\)/);
+      warn.mockRestore();
+    });
+
+    it('detects upstash before the Vercel KV variables, without a warning', () => {
       process.env['UPSTASH_REDIS_REST_URL'] = 'https://upstash.example.com';
       process.env['UPSTASH_REDIS_REST_TOKEN'] = 'token';
       process.env['KV_REST_API_URL'] = 'https://kv.example.com';
       process.env['KV_REST_API_TOKEN'] = 'token';
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 
-      expect(getDetectedStorageType()).toBe('upstash');
+      expect(freshFactory().getDetectedStorageType()).toBe('upstash');
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
     });
+  });
 
-    it('should prioritize vercel-kv over redis', () => {
-      process.env['KV_REST_API_URL'] = 'https://kv.example.com';
-      process.env['KV_REST_API_TOKEN'] = 'token';
-      process.env['REDIS_URL'] = 'redis://localhost:6379';
+  describe('a config that names Vercel KV (BC2-052)', () => {
+    it.each([
+      [{ type: 'vercel-kv', fallback: 'memory' }, /storage type 'vercel-kv' is removed \(BC2-052\).*type: 'upstash'/],
+      [
+        { type: 'upstash', vercelKv: { url: 'https://kv' } },
+        /storage vercelKv is removed \(BC2-052\).*upstash: \{ url, token \}/,
+      ],
+    ])('refuses %j, whatever its fallback', async (config, message) => {
+      const created = createStorage(config as never);
 
-      expect(getDetectedStorageType()).toBe('vercel-kv');
+      await expect(created).rejects.toBeInstanceOf(VercelKvRemovedError);
+      await expect(created).rejects.toThrow(message);
     });
   });
 

@@ -38,7 +38,6 @@ const STORAGE_CONFIG_KEYS: ReadonlySet<string> = new Set([
   'type',
   'memory',
   'redis',
-  'vercelKv',
   'cloudflareKv',
   'upstash',
   'sqlite',

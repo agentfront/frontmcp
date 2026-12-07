@@ -209,8 +209,8 @@ describe('Build Adapters', () => {
       expect(config).not.toContain('"nodejs_compat_populate_process_env"');
     });
 
-    // #710 — 2024-09-23 turns on nodejs_compat_v2, but Vercel KV / Upstash need 2024-11-11
-    it('defaults compatibility_date to the first date Vercel KV and Upstash run on', () => {
+    // #710 — 2024-09-23 turns on nodejs_compat_v2, but Upstash needs 2024-11-11
+    it('defaults compatibility_date to the first date Upstash runs on', () => {
       const config = cloudflareAdapter.getConfig?.('/test');
       expect(config).toContain('compatibility_date = "2024-11-11"');
     });
@@ -333,10 +333,10 @@ describe('Build Adapters', () => {
       );
     });
 
-    it('accepts redis with the HTTP-based vercel-kv provider (#642)', () => {
+    it('accepts redis with the HTTP-based upstash provider (#642)', () => {
       expect(() =>
         cloudflareAdapter.validate?.(
-          { redis: { provider: 'vercel-kv', url: 'https://kv.example.com', token: 't' } },
+          { redis: { provider: 'upstash', url: 'https://kv.example.com', token: 't' } },
           { keysSeenInSource: ['redis'] },
         ),
       ).not.toThrow();
@@ -348,9 +348,9 @@ describe('Build Adapters', () => {
       );
     });
 
-    it('accepts a literal vercel-kv redis in the source when the entry could not be evaluated (#680)', () => {
+    it('accepts a literal upstash redis in the source when the entry could not be evaluated (#680)', () => {
       expect(() =>
-        cloudflareAdapter.validate?.(undefined, { keysSeenInSource: ['redis'], redisProviderInSource: 'vercel-kv' }),
+        cloudflareAdapter.validate?.(undefined, { keysSeenInSource: ['redis'], redisProviderInSource: 'upstash' }),
       ).not.toThrow();
     });
 
@@ -375,35 +375,35 @@ describe('Build Adapters', () => {
       expect(() =>
         cloudflareAdapter.validate?.(
           { redis: { provider: 'redis', host: 'h' } },
-          { keysSeenInSource: ['redis'], redisProviderInSource: 'vercel-kv' },
+          { keysSeenInSource: ['redis'], redisProviderInSource: 'upstash' },
         ),
       ).toThrow(/ioredis-style/);
       // An evaluated config without `redis` (env-gated away) still ships the branch.
       expect(() =>
-        cloudflareAdapter.validate?.({}, { keysSeenInSource: ['redis'], redisProviderInSource: 'vercel-kv' }),
+        cloudflareAdapter.validate?.({}, { keysSeenInSource: ['redis'], redisProviderInSource: 'upstash' }),
       ).toThrow(/ioredis-style/);
     });
 
     // #710 — a Worker on an earlier date builds cleanly, then fails its first storage call
-    describe('vercel-kv compatibility date', () => {
-      const vercelKv = { redis: { provider: 'vercel-kv' } };
+    describe('upstash compatibility date', () => {
+      const upstash = { redis: { provider: 'upstash' } };
       const pinned = (date: string) => `name = "w"\nmain = "dist/cloudflare/index.js"\ncompatibility_date = "${date}"\n`;
 
       it('warns when wrangler.toml pins a date earlier than 2024-11-11', () => {
         expect(
-          cloudflareAdapter.validate?.(vercelKv, { keysSeenInSource: ['redis'], existingConfig: pinned('2024-09-23') }),
+          cloudflareAdapter.validate?.(upstash, { keysSeenInSource: ['redis'], existingConfig: pinned('2024-09-23') }),
         ).toEqual([expect.stringContaining('needs compatibility_date 2024-11-11 or later on Workers')]);
       });
 
       it('reads the date frontmcp.config sets when wrangler.toml has none', () => {
         const deployment = { target: 'cloudflare' as const, wrangler: { compatibilityDate: '2024-10-01' } };
-        expect(cloudflareAdapter.validate?.(vercelKv, { keysSeenInSource: ['redis'], deployment })).toHaveLength(1);
+        expect(cloudflareAdapter.validate?.(upstash, { keysSeenInSource: ['redis'], deployment })).toHaveLength(1);
       });
 
-      it('stays quiet on the default date, a later pinned date, or without vercel-kv', () => {
-        expect(cloudflareAdapter.validate?.(vercelKv, { keysSeenInSource: ['redis'] })).toEqual([]);
+      it('stays quiet on the default date, a later pinned date, or without upstash', () => {
+        expect(cloudflareAdapter.validate?.(upstash, { keysSeenInSource: ['redis'] })).toEqual([]);
         expect(
-          cloudflareAdapter.validate?.(vercelKv, { keysSeenInSource: ['redis'], existingConfig: pinned('2025-03-01') }),
+          cloudflareAdapter.validate?.(upstash, { keysSeenInSource: ['redis'], existingConfig: pinned('2025-03-01') }),
         ).toEqual([]);
         expect(cloudflareAdapter.validate?.({}, { keysSeenInSource: [], existingConfig: pinned('2024-09-23') })).toEqual(
           [],
@@ -411,8 +411,17 @@ describe('Build Adapters', () => {
       });
     });
 
-    it('points at the vercel-kv provider in the redis error (#642)', () => {
-      expect(() => cloudflareAdapter.validate?.({ redis: { host: 'localhost' } })).toThrow(/provider: 'vercel-kv'/);
+    it.each([
+      [{ redis: { provider: 'vercel-kv' } }, undefined],
+      [undefined, { keysSeenInSource: ['redis'], redisProviderInSource: 'vercel-kv' }],
+    ])('refuses the removed vercel-kv provider, naming BC2-052 (config %j, source %j)', (config, info) => {
+      expect(() => cloudflareAdapter.validate?.(config, info)).toThrow(
+        /redis\.provider 'vercel-kv' is removed \(BC2-052\).*redis: \{ provider: 'upstash' \}/,
+      );
+    });
+
+    it('points at the upstash provider in the redis error (#642)', () => {
+      expect(() => cloudflareAdapter.validate?.({ redis: { host: 'localhost' } })).toThrow(/provider: 'upstash'/);
     });
 
     it('passes when neither sqlite nor redis is declared', () => {

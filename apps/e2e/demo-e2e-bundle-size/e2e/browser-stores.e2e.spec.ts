@@ -105,7 +105,7 @@ describe('stores in the browser build of create()', () => {
     await expectNoStoreOpened();
   });
 
-  it('refuses the stores a config names on Redis or SQLite, Vercel KV aside', async () => {
+  it('refuses the stores a config names on Redis or SQLite, Upstash aside', async () => {
     const startup = await start({
       tasks: { store: false },
       throttle: { enabled: true, storage: { type: 'redis', redis: { config: redis }, fallback: 'error' } },
@@ -120,11 +120,11 @@ describe('stores in the browser build of create()', () => {
     );
     await expectNoStoreOpened();
 
-    const onVercelKv = await start({
+    const onUpstash = await start({
       tasks: { store: false },
-      skillsConfig: { cache: { enabled: true, redis: { provider: 'vercel-kv' } } },
+      skillsConfig: { cache: { enabled: true, redis: { provider: 'upstash' } } },
     });
-    expect(onVercelKv.error).toBeUndefined();
+    expect(onUpstash.error).toBeUndefined();
   });
 
   it('refuses a secure store that a local auth keeps on SQLite', async () => {

@@ -1,10 +1,4 @@
-import {
-  MemoryStorageAdapter,
-  RedisStorageAdapter,
-  UpstashStorageAdapter,
-  VercelKvStorageAdapter,
-  type StorageAdapter,
-} from '@frontmcp/utils';
+import { MemoryStorageAdapter, RedisStorageAdapter, UpstashStorageAdapter, type StorageAdapter } from '@frontmcp/utils';
 
 import { authProvidersVaultStorageSchema, connectAuthProvidersVaultStorage } from '../auth-providers.storage';
 import { authProvidersVaultOptionsSchema } from '../auth-providers.types';
@@ -13,7 +7,6 @@ describe('connectAuthProvidersVaultStorage', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it.each([
-    ['vercelKv', VercelKvStorageAdapter, { vercelKv: { url: 'https://kv.example', token: 'kv-token' } }],
     ['upstash', UpstashStorageAdapter, { upstash: { url: 'https://upstash.example', token: 'up-token' } }],
     ['redis', RedisStorageAdapter, { redis: { host: 'cache.internal', port: 6379 } }],
   ] as const)('connects a %s store, which the server closes', async (_name, adapterClass, config) => {
@@ -48,7 +41,6 @@ describe('authProvidersVault.storage schema', () => {
   it.each([
     ['memory', 'memory'],
     ['redis', { redis: { host: 'cache.internal' } }],
-    ['vercelKv', { vercelKv: {} }],
     ['upstash', { upstash: { url: 'https://upstash.example', token: 't', enablePubSub: false } }],
     ['sqlite', { sqlite: { path: '/var/lib/app/vault.sqlite' } }],
     ['adapter', { adapter: new MemoryStorageAdapter({ enableSweeper: false }) }],
@@ -70,6 +62,14 @@ describe('authProvidersVault.storage schema', () => {
     ['an object that is no StorageAdapter', { adapter: { get: () => null } }],
   ])('refuses %s', (_name, storage) => {
     expect(authProvidersVaultStorageSchema.safeParse(storage).success).toBe(false);
+  });
+
+  it('refuses a Vercel KV store, naming BC2-052 and the Upstash store to use instead', () => {
+    const result = authProvidersVaultStorageSchema.safeParse({ vercelKv: { url: 'https://kv.example', token: 't' } });
+
+    expect(result.error?.issues[0]?.message).toMatch(
+      /authProvidersVault\.storage\.vercelKv is removed \(BC2-052\).*\{ upstash: \{ url, token \} \}/,
+    );
   });
 
   it.each([
