@@ -49,6 +49,21 @@ describe('CacheStorageProvider', () => {
     expect(await store.exists('tool:k')).toBe(false);
   });
 
+  it('reads back a string that looks like JSON as the string it stored', async () => {
+    const store = new CacheStorageProvider({ storage: { type: 'memory' } });
+
+    await store.setValue('numeric', '123');
+    await store.setValue('truthy', 'true');
+    await store.setValue('object', '{"a":1}');
+    await store.setValue('null', null);
+
+    expect(await store.getValue('numeric')).toBe('123');
+    expect(await store.getValue('truthy')).toBe('true');
+    expect(await store.getValue('object')).toBe('{"a":1}');
+    expect(await store.getValue('null', 'fallback')).toBeNull();
+    await store.close();
+  });
+
   it('takes no lock on KV, which has no conditional write', () => {
     const store = new CacheStorageProvider({ storage: { type: 'cloudflare-kv' } });
 

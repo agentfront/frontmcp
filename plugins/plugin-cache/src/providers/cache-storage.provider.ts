@@ -51,7 +51,7 @@ export default class CacheStorageProvider implements CacheStoreInterface {
 
   async setValue(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
     const ttl = ttlSeconds ?? this.options.defaultTTL;
-    const serialized = typeof value === 'string' ? value : JSON.stringify(value);
+    const serialized = JSON.stringify(value);
     await (await this.store()).set(this.keyOf(key), serialized, ttl && ttl > 0 ? { ttlSeconds: ttl } : undefined);
   }
 
@@ -80,7 +80,9 @@ export default class CacheStorageProvider implements CacheStoreInterface {
   async renewGenerations(generationKeys: readonly string[], ttlSeconds?: number): Promise<void> {
     const store = await this.store();
     const options = ttlSeconds === undefined ? undefined : { ttlSeconds };
-    await Promise.all(generationKeys.map((generationKey) => store.set(this.keyOf(generationKey), randomUUID(), options)));
+    await Promise.all(
+      generationKeys.map((generationKey) => store.set(this.keyOf(generationKey), randomUUID(), options)),
+    );
   }
 
   async close(): Promise<void> {
