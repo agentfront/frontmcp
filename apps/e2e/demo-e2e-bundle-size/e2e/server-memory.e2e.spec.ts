@@ -15,16 +15,19 @@ import { workspaceRoot } from './helpers/browser-bundle';
 
 // 31.8 MB on the node:http host (34.3 MB on Express), plus 2 MB of headroom. Then +1.2 MB: the MCP SDK v2 (#1475),
 // which keeps both protocol eras' codecs and schemas in memory. Then -150 KB: startup schemas built on first use (#1623)
-const LIVE_HEAP_MAX_BYTES = 34_850_000;
+// Then -1.4 MB: a public-mode server leaves @frontmcp/auth unread (#948)
+// Then -2.13 MB: the MCP SDK runs from ASCII bundles that load Ajv on demand (#948)
+const LIVE_HEAP_MAX_BYTES = 31_316_000;
 // 32 MiB: still twice the official SDK's 16 MiB (#948), but another doubling fails
 const NEW_SPACE_MAX_BYTES = 33_554_432;
 // require('@frontmcp/sdk') alone: 22.9 MB, its cold chunks and @frontmcp/auth unread (#948), plus 1.5 MB of headroom.
 // Then +1.3 MB: the MCP SDK v2 (#1475). New space doubles to 32 MiB while it runs. Then -254 KB: schemas built on first
 // use (#1623)
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 25_446_000;
+// Then -2.02 MB: the MCP SDK from ASCII bundles, Ajv on demand, the events and skills clients in a cold chunk (#948)
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 23_422_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623)
-const REQUIRE_MODULES_MAX = 132;
-const SERVER_MODULES_MAX = 140;
+const REQUIRE_MODULES_MAX = 120;
+const SERVER_MODULES_MAX = 127;
 // About 300 ms on a laptop: these catch a startup that got several times slower, not noise (#1623)
 const REQUIRE_MAX_MS = 1_500;
 const FIRST_CALL_MAX_MS = 3_000;
@@ -176,6 +179,8 @@ describe('a one-tool server after its first tools/call', () => {
     // A server whose routes are all FrontMCP's own runs on the node:http host
     expect(measured.packages).not.toContain('express');
     expect(measured.packages).not.toContain('body-parser');
+    // and the MCP SDK from @frontmcp/protocol's bundles (#948)
+    expect(measured.packages.filter((name) => name.startsWith('@modelcontextprotocol/'))).toEqual([]);
   });
 
   it('serves on the built-in host with express, cors, raw-body and content-type missing (#1539)', async () => {

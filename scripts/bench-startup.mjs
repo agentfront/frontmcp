@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 // Startup benchmark of a one-tool server on FrontMCP and the official MCP SDK (#1623): node scripts/bench-startup.mjs [--runs 5] [--out <file>]
+// The JSON holds, per subject, the median of each field over the runs (bytes, milliseconds, counts):
+// - require: processMs (the whole `node -e`), requireMs, modules loaded, liveHeap (heapUsed after a full GC);
+// - oneToolServer, read over IPC 1 s after its first tools/call: listenMs and firstCallMs from fork, liveHeap after a
+//   full GC, newSpace (V8's committed young generation: 16 MiB is its default, 32 MiB means startup doubled it, #948),
+//   rss, modules and loadedBytes (the size of their files).
 import { execFileSync, fork } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
