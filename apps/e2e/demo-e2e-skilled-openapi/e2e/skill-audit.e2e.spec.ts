@@ -53,3 +53,21 @@ test('records which skills search_skill showed and load_skill read, with the que
   ]);
   expect(JSON.stringify(records)).not.toContain(query);
 });
+
+test('records one load per skill a load_skill returned, and none for a call that failed', async ({ mcp, server }) => {
+  const search = await mcp.tools.call('search_skill', { query: 'list the invoices of a customer' });
+  const [skillId] = search.json<{ skills: Array<{ skillId: string }> }>().skills.map((skill) => skill.skillId);
+  const before = (await auditRecords(server.info.baseUrl, 0)).length;
+
+  expect(await mcp.tools.call('load_skill', { skillIds: [skillId, 'no-such-skill'] })).toBeError();
+  expect(await mcp.tools.call('load_skill', { skillIds: [skillId, skillId] })).toBeSuccessful();
+
+  const records = (await auditRecords(server.info.baseUrl, before + 1)).slice(before);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const settled = (await auditRecords(server.info.baseUrl, 0)).slice(before);
+
+  expect(settled).toEqual(records);
+  expect(settled.map(({ phase, skillId: loaded }) => ({ phase, skillId: loaded }))).toEqual([
+    { phase: 'skill-load', skillId },
+  ]);
+});

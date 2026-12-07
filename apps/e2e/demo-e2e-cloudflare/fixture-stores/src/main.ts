@@ -59,10 +59,37 @@ class RaceTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'expiring_set',
+  description: 'A compare-and-set that gives the new value a TTL in the same step; answers the TTL left',
+  inputSchema: { type: z.enum(['cloudflare-d1', 'cloudflare-durable-object']), key: z.string() },
+})
+class ExpiringSetTool extends ToolContext {
+  async execute(input: { type: 'cloudflare-d1' | 'cloudflare-durable-object'; key: string }) {
+    const storage = await createStorage({ type: input.type, fallback: 'error' });
+    await storage.set(input.key, 'working');
+    const stored = await storage.setIfEquals(input.key, 'working', 'cancelled', { ttlSeconds: 120 });
+    return text(JSON.stringify({ stored, ttl: await storage.ttl(input.key) }));
+  }
+}
+
+@Tool({
+  name: 'keyword_table',
+  description: 'Keeps a key in a D1 table named by an SQL keyword',
+  inputSchema: {},
+})
+class KeywordTableTool extends ToolContext {
+  async execute() {
+    const storage = await createStorage({ type: 'cloudflare-d1', cloudflareD1: { table: 'order' }, fallback: 'error' });
+    await storage.set('ticket', 'open', { ttlSeconds: 600 });
+    return text(JSON.stringify({ value: await storage.get('ticket'), keys: await storage.keys('tick*') }));
+  }
+}
+
 @App({
   id: 'cf-stores-app',
   name: 'cf-stores-app',
-  tools: [LimitedTool, NoteSetTool, NoteGetTool, StampTool, RaceTool],
+  tools: [LimitedTool, NoteSetTool, NoteGetTool, StampTool, RaceTool, ExpiringSetTool, KeywordTableTool],
 })
 class CfStoresApp {}
 
