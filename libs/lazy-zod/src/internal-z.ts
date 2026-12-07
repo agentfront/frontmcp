@@ -17,7 +17,8 @@ abstract class InternalLazySchema extends LazyZodSchema {
 
   protected constructor(args: readonly unknown[], builtWithParent: boolean) {
     super(InternalLazySchema.buildOnce);
-    this.args = args;
+    // Most calls pass nothing (`z.string()`, `.optional()`): they share one empty list
+    this.args = args.length === 0 ? NO_ARGS : args;
     this[BUILT_WITH_PARENT] = builtWithParent;
   }
 
@@ -38,10 +39,10 @@ abstract class InternalLazySchema extends LazyZodSchema {
   }
 }
 
+/** A factory of zod's own namespace, which every internalZ factory is, called with zod as `this`. */
 class FactoryStandIn extends InternalLazySchema {
   constructor(
     private readonly factory: SchemaFactory,
-    private readonly namespace: object,
     args: readonly unknown[],
     builtWithParent: boolean,
   ) {
@@ -49,7 +50,7 @@ class FactoryStandIn extends InternalLazySchema {
   }
 
   protected buildWith(args: readonly unknown[]): ZodTypeAny {
-    return this.factory.apply(this.namespace, args.map(withBuiltChildren));
+    return this.factory.apply(realZ, args.map(withBuiltChildren));
   }
 }
 
@@ -137,11 +138,10 @@ function instanceOfPassingStandIns(this: object, ...args: unknown[]): ZodTypeAny
   return schema;
 }
 
-const deferEveryFactory: StandInFactory = (name, args, factory, namespace) =>
+const deferEveryFactory: StandInFactory = (name, args, factory) =>
   wrapLazy(
     new FactoryStandIn(
       name === 'instanceof' ? instanceOfPassingStandIns : factory,
-      namespace,
       args,
       LEAF_FACTORIES.has(name) && args.every(holdsOnlyLeaves),
     ),

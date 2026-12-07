@@ -29,12 +29,6 @@ export class LazyZodSchema {
 
   constructor(materialize: () => ZodTypeAny) {
     this._materialize = materialize;
-    Object.defineProperty(this, LAZY_BRAND, {
-      value: true,
-      enumerable: false,
-      writable: false,
-      configurable: false,
-    });
   }
 
   /** Materialize (and memoize) the underlying real zod schema, then drop the factory and what it captured. */
@@ -66,6 +60,14 @@ export class LazyZodSchema {
     );
   }
 }
+
+// The brand sits on the prototype: a field per schema would cost a slot on each of the thousands a process defines (#948)
+Object.defineProperty(LazyZodSchema.prototype, LAZY_BRAND, {
+  value: true,
+  enumerable: false,
+  writable: false,
+  configurable: false,
+});
 
 /**
  * Wrap a `LazyZodSchema` in a Proxy that presents the full zod API surface:
