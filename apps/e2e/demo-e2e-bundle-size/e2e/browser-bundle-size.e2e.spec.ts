@@ -155,8 +155,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +30 and +30: an agent's tools reach the tools its model may call (#1707)
   // Then +278 and +278: skillsConfig.embeddings, skill search by embeddings (#1707)
   // Then +135 and +135: remote mode's dcr policy and its per-IP registration limit (#1707)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_412_888 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_420_080 },
+  // Then +1,458 and +1,458: the built-in request, session, tool call and auth counters (#1707)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_414_346 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_421_538 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -236,7 +237,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +569: flows registered from @FrontMcp({ flows }) and @App({ flows }) (#1707)
 // Then +30: an agent's tools reach the tools its model may call (#1707)
 // Then +134: remote mode's dcr policy and its per-IP registration limit (#1707)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 820_174;
+// Then +14: the built-in request, session, tool call and auth counters (#1707)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 820_188;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
