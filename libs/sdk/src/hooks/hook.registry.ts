@@ -252,8 +252,10 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     const own = this.getOwnFlowHooksForOwner(flow, ownerId);
     if (!this.inherited) return own;
 
+    // A call for a name no entry has runs no app's hooks, here or in the parent
+    const inheritedOwner = ownerId === UNKNOWN_ENTRY_OWNER ? UNKNOWN_ENTRY_OWNER : this.inherited.ownerId;
     const inherited = this.inherited.registry
-      .getFlowHooksForOwner(flow, this.inherited.ownerId)
+      .getFlowHooksForOwner(flow, inheritedOwner)
       .filter((hook) => !own.some((ownHook) => isSameHook(ownHook, hook)));
     if (inherited.length === 0) return own;
 

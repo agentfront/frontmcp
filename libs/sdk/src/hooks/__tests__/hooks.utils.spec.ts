@@ -7,7 +7,7 @@ import { ProviderScope, type HookContextRun, type HookMetadata } from '../../com
 import { HookKind, type HookRecord } from '../../common/records';
 import { ToolHook } from '../../index';
 import ProviderRegistry from '../../provider/provider.registry';
-import HookRegistry from '../hook.registry';
+import HookRegistry, { UNKNOWN_ENTRY_OWNER } from '../hook.registry';
 import { bindContextHookTargets, normalizeHooksFromProviders, serverProviderHooks } from '../hooks.utils';
 
 @Provider({ name: 'context-audit', scope: ProviderScope.CONTEXT })
@@ -214,6 +214,27 @@ describe('HookRegistry order', () => {
       'parent-0',
       'parent-10',
       'own-20',
+    ]);
+  });
+
+  it("serves the parent's server hooks, not its app hooks, for a name no entry has", async () => {
+    const parent = hookRegistry();
+    const owner = { kind: 'app' as const, id: 'desk', ref: Symbol('desk') };
+    await parent.registerHooks(false, record('parent-app', 0, { owner }), record('parent-server', 1));
+    const child = hookRegistry();
+    const agentOwner = { kind: 'agent' as const, id: 'agent', ref: Symbol('agent') };
+    await child.registerHooks(false, record('own-agent', 0, { owner: agentOwner }), record('own-server', 2));
+    child.inheritFrom(parent, 'desk');
+
+    expect(methods(child.getFlowHooksForOwner('tools:call-tool', UNKNOWN_ENTRY_OWNER))).toEqual([
+      'parent-server',
+      'own-server',
+    ]);
+    expect(methods(child.getFlowHooksForOwner('tools:call-tool', 'agent'))).toEqual([
+      'own-agent',
+      'parent-app',
+      'parent-server',
+      'own-server',
     ]);
   });
 });
