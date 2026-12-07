@@ -27,12 +27,13 @@ export interface CacheKeyOptions {
   keyBy?: CacheKeyBy;
 
   /**
-   * `'token'` keys entries by a hash of the caller's bearer token instead of the caller, so each token gets its own
-   * entries: the strictest isolation. A call without a token is not cached. A tool's `partition` wins over the
-   * plugin's.
-   * @default 'caller'
+   * `'grants'` keys entries by the caller and a hash of their granted scopes, roles and permissions, so a result
+   * computed under broader access is not served under narrower access. `'caller'` keys them by the caller alone (the
+   * 1.x key). `'token'` keys them by a hash of the caller's bearer token instead: the strictest isolation, and a call
+   * without a token is not cached. A tool's `partition` wins over the plugin's.
+   * @default 'grants'
    */
-  partition?: 'caller' | 'token';
+  partition?: 'grants' | 'caller' | 'token';
 }
 
 export interface CachePluginToolOptions extends CacheKeyOptions {

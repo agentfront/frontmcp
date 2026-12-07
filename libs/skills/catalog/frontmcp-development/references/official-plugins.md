@@ -993,6 +993,10 @@ gives every request, the fresh per-request id of a request without `mcp-session-
 `mcp-session-id` the server did not accept are not. A call with no identity at all skips the
 cache: the tool runs, and the plugin neither reads nor stores an entry for it.
 
+The key also holds a hash of the caller's granted scopes, roles and permissions (`partition: 'grants'`, the 2.0
+default, #1644), so one user signed in with narrower and broader access gets an entry for each. `partition: 'caller'`
+keeps the 1.x key, the caller alone; `partition: 'token'` keys by the bearer token.
+
 Set `keyByIdentity: false` **only** when every caller would get byte-identical output: public
 reference data, a currency table, a static document.
 
