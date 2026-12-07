@@ -134,7 +134,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +409 and +407: the redis option's Upstash provider in place of Vercel KV, and the refusal naming BC2-052
   // Then +601 and +602: storage configs and the skills cache refuse Vercel KV (BC2-052), KV_REST_API_* not read
   // Then -33 and -33: refusal messages no longer list Vercel KV
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_405_317 },
+  // Then +1 and 0: the Vercel KV removal on the joined stack, measured together
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_405_318 },
   { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_412_512 },
 ];
 
@@ -198,7 +199,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +458: the redis option's Upstash provider in place of Vercel KV, and the refusal naming BC2-052
 // Then +387: storage configs and the skills cache refuse Vercel KV (BC2-052), KV_REST_API_* not read
 // Then -33: refusal messages no longer list Vercel KV
-const VITE_INITIAL_CHUNK_MAX_BYTES = 813_447;
+// Then +6: the Vercel KV removal on the joined stack, measured together
+const VITE_INITIAL_CHUNK_MAX_BYTES = 813_453;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
