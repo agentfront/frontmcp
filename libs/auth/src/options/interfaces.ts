@@ -14,6 +14,7 @@ import type { TenantResolver } from '../authorities/authorities.context';
 import type { CimdConfigInput } from '../cimd';
 import type { AuthLogger } from '../common';
 import { type JSONWebKeySet, type JWK } from '../common/jwt.types';
+import type { DpopSigningAlgorithm } from '../dpop/dpop.constants';
 import type { IdJagOptions, JWT_BEARER_GRANT_TYPE } from '../id-jag/id-jag';
 import type { RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
@@ -932,6 +933,25 @@ export type AuthExtraHandler = (
 export type AuthExtrasMap = Record<string, AuthExtraHandler>;
 
 // ============================================
+// DPOP
+// ============================================
+
+/**
+ * DPoP-bound access tokens (RFC 9449), as the MCP DPoP extension (SEP-1932, a draft) profiles them. With this option the
+ * server verifies the `DPoP` proof of every request that presents a token bound to a key (`cnf.jkt`), and advertises
+ * `dpop_signing_alg_values_supported`; in local and remote mode its token endpoint binds the tokens it issues to the
+ * key of a request that sends a proof.
+ */
+export interface DpopOptions {
+  /** Refuse every token that is not DPoP-bound (`dpop_bound_access_tokens_required`). @default false */
+  required?: boolean;
+  /** The algorithms a proof may use. @default every asymmetric algorithm FrontMCP verifies */
+  algorithms?: DpopSigningAlgorithm[];
+  /** How far a proof's `iat` may be from now, at most 300. @default 300 */
+  proofMaxAgeSeconds?: number;
+}
+
+// ============================================
 // STDIO IDENTITY
 // ============================================
 
@@ -1091,6 +1111,11 @@ export interface TransparentAuthOptionsInterface {
    * @default none: stdio callers are anonymous
    */
   stdio?: StdioIdentityOptions;
+  /**
+   * DPoP-bound access tokens (RFC 9449, SEP-1932): verify the `DPoP` proof of a request whose token is bound to a key.
+   * @default none: a DPoP-bound token is refused
+   */
+  dpop?: DpopOptions;
 }
 
 /** The sign-in details a transparent-mode server publishes in its protected resource metadata. */
@@ -1293,6 +1318,11 @@ export interface LocalAuthOptionsInterface {
    * @default none: the jwt-bearer grant is refused
    */
   idJag?: IdJagOptions;
+  /**
+   * DPoP-bound access tokens (RFC 9449, SEP-1932): verify the `DPoP` proof of a request whose token is bound to a key.
+   * @default none: a DPoP-bound token is refused
+   */
+  dpop?: DpopOptions;
 }
 
 export interface RemoteAuthOptionsInterface {
@@ -1364,6 +1394,11 @@ export interface RemoteAuthOptionsInterface {
    * @default none: the jwt-bearer grant is refused
    */
   idJag?: IdJagOptions;
+  /**
+   * DPoP-bound access tokens (RFC 9449, SEP-1932): verify the `DPoP` proof of a request whose token is bound to a key.
+   * @default none: a DPoP-bound token is refused
+   */
+  dpop?: DpopOptions;
 }
 
 // ============================================

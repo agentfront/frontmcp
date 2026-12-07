@@ -7,11 +7,13 @@ import type { StorageAdapter } from '@frontmcp/utils';
 import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import type { RawZodShape } from '../common/zod-utils';
+import { DPOP_PROOF_MAX_AGE_SECONDS, DPOP_SIGNING_ALGORITHMS } from '../dpop/dpop.constants';
 import type { IdJagIssuerConfig, IdJagOptions } from '../id-jag/id-jag';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
 import type {
   ConnectLinkConfig,
+  DpopOptions,
   SecureStoreCustomBackend,
   StdioIdentityOptions,
   StdioIdentityResolver,
@@ -945,3 +947,10 @@ export const idJagConfigSchema = z.object({
     )
     .min(1),
 } satisfies RawZodShape<IdJagOptions>);
+
+/** `auth.dpop`: DPoP-bound access tokens (RFC 9449, SEP-1932). */
+export const dpopConfigSchema = z.object({
+  required: z.boolean().optional(),
+  algorithms: z.array(z.enum(DPOP_SIGNING_ALGORITHMS)).min(1).optional(),
+  proofMaxAgeSeconds: z.number().int().min(1).max(DPOP_PROOF_MAX_AGE_SECONDS).optional(),
+} satisfies RawZodShape<DpopOptions>);

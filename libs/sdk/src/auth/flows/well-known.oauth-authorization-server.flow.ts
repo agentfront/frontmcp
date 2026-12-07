@@ -33,6 +33,7 @@ import {
 } from '../../common';
 import { FlowInputMissingError } from '../../errors/sdk.errors';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { dpopAlgorithmsOf, dpopOptionsOf } from '../dpop-binding';
 
 /**
  * Resolve whether the local-AS Dynamic Client Registration endpoint is active
@@ -240,6 +241,8 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
     } = this.state.required;
     // Orchestrated => gateway is the AS
     if (isOrchestrated) {
+      // RFC 9449 §5.1: the token endpoint binds tokens to a DPoP key with `auth.dpop`
+      const dpop = dpopOptionsOf(this.scope.auth?.options);
       const baseIssuer = issuer ?? baseUrl;
       // OAuth endpoints live at the ROOT origin (oauthBaseUrl), not under the
       // entryPath-carrying issuer base — their flows register literal
@@ -273,6 +276,7 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
           response_types_supported: ['code'],
           grant_types_supported: grantTypes,
           ...(idJagEnabled ? { authorization_grant_profiles_supported: [ID_JAG_GRANT_PROFILE] } : {}),
+          ...(dpop ? { dpop_signing_alg_values_supported: [...dpopAlgorithmsOf(dpop)] } : {}),
           scopes_supported: scopesSupported,
           code_challenge_methods_supported: ['S256'],
           // Every authorization response, error responses included, carries `iss` (RFC 9207 §2, §3).

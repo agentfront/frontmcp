@@ -86,6 +86,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { dpopRequestUrl } from '../dpop-binding';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 const inputSchema = httpInputSchema;
@@ -258,12 +259,14 @@ const stateSchema = z.object({
   tokenResponse: z
     .object({
       access_token: z.string(),
-      token_type: z.literal('Bearer'),
+      token_type: z.enum(['Bearer', 'DPoP']),
       expires_in: z.number(),
       refresh_token: z.string().optional(),
       scope: z.string().optional(),
     })
     .optional(),
+  // The thumbprint of the DPoP key the request proved (RFC 9449 §5): the issued token is bound to it
+  dpopJkt: z.string().optional(),
   // Error data
   error: z.string().optional(),
   errorDescription: z.string().optional(),
@@ -272,7 +275,7 @@ const stateSchema = z.object({
 const outputSchema = HttpJsonSchema;
 
 const plan = {
-  pre: ['checkIpFilter', 'acquireQuota', 'parseInput', 'validateInput'],
+  pre: ['checkIpFilter', 'acquireQuota', 'parseInput', 'validateInput', 'checkDpopProof'],
   execute: [
     'handleAuthorizationCodeGrant',
     'handleRefreshTokenGrant',
@@ -404,6 +407,28 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     }
   }
 
+  /**
+   * A request with a `DPoP` header to a server with `auth.dpop` proves its key (RFC 9449 §5), and gets a token bound
+   * to it. Without `auth.dpop` the header is ignored and the token is a bearer token.
+   */
+  @Stage('checkDpopProof')
+  async checkDpopProof() {
+    const { request } = this.rawInput;
+    const proof = request.headers?.['dpop'];
+    const localAuth = this.scope.auth as LocalPrimaryAuth | undefined;
+    if (proof === undefined || !localAuth?.dpopOptions) return;
+    if (typeof proof !== 'string' || proof.includes(',')) {
+      this.respondWithTokenError('invalid_dpop_proof', 'Send exactly one DPoP proof');
+      return;
+    }
+    const result = await localAuth.verifyTokenRequestProof(proof, dpopRequestUrl(request));
+    if ('refusal' in result) {
+      this.respondWithTokenError('invalid_dpop_proof', `The DPoP proof was refused: ${result.refusal}`);
+      return;
+    }
+    this.state.set('dpopJkt', result.jkt);
+  }
+
   @Stage('handleAuthorizationCodeGrant', {
     filter: ({ state }) => state.grantType === 'authorization_code',
   })
@@ -443,6 +468,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       this.canonicalResource(),
       localAuth.issuerFor(this.rawInput.request),
       this.clientAssertion(body, localAuth),
+      this.state.dpopJkt,
     );
 
     if ('error' in result) {
@@ -515,6 +541,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       this.canonicalResource(),
       localAuth.issuerFor(this.rawInput.request),
       this.clientAssertion(body, localAuth),
+      this.state.dpopJkt,
     );
 
     if ('error' in result) {
@@ -635,6 +662,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       requestedScopes: body.scope ? body.scope.split(' ').filter(Boolean) : [],
       audience: canonicalResource,
       issuer: localAuth.issuerFor(this.rawInput.request),
+      dpopJkt: this.state.dpopJkt,
     });
     if ('error' in result) {
       this.respondWithTokenError(result.error, result.error_description);
@@ -672,6 +700,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       audience: canonicalResource,
       issuer: localAuth.issuerFor(this.rawInput.request),
       isThisResource: (resource) => resourceUriMatches(resource, canonicalResource),
+      dpopJkt: this.state.dpopJkt,
     });
     if ('error' in result) {
       this.respondWithTokenError(result.error, result.error_description);

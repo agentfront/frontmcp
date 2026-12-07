@@ -6,6 +6,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { RawZodShape } from '../common/zod-utils';
 import type { TransparentAuthOptionsInterface, TransparentResourceMetadataOptions } from './interfaces';
 import {
+  dpopConfigSchema,
   flatRemoteProviderFields,
   principalResolverSchema,
   publicAccessConfigSchema,
@@ -90,6 +91,7 @@ export const transparentAuthOptionsSchema = z.object({
    */
   publicAccess: publicAccessConfigSchema.optional(),
   stdio: stdioIdentitySchema.optional(),
+  dpop: dpopConfigSchema.optional(),
 } satisfies RawZodShape<TransparentAuthOptionsInterface>);
 
 // ============================================

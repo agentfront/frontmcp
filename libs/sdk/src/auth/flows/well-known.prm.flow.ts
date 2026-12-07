@@ -22,6 +22,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { FlowInputMissingError } from '../../errors/sdk.errors';
+import { dpopAlgorithmsOf, dpopOptionsOf } from '../dpop-binding';
 import { transparentTokenAudiences } from '../transparent-audience';
 
 const inputSchema = httpInputSchema;
@@ -150,6 +151,14 @@ export default class WellKnownPrmFlow extends FlowBase<typeof name> {
     // scopes, or has no authorization server (public and static mode), leaves them out.
     const scopes = scopesSupported.length > 0 ? { scopes_supported: scopesSupported } : {};
     const authorizationServers = authorizationServer ? { authorization_servers: [authorizationServer] } : {};
+    const dpop = dpopOptionsOf(this.scope.auth?.options);
+    // SEP-1932: the algorithms a DPoP proof may use, and whether bearer tokens are refused
+    const dpopMetadata = dpop
+      ? {
+          dpop_signing_alg_values_supported: [...dpopAlgorithmsOf(dpop)],
+          ...(dpop.required ? { dpop_bound_access_tokens_required: true } : {}),
+        }
+      : {};
 
     if (isOrchestrated) {
       this.respond({
@@ -165,6 +174,7 @@ export default class WellKnownPrmFlow extends FlowBase<typeof name> {
           ...authorizationServers,
           ...scopes,
           bearer_methods_supported: ['header'],
+          ...dpopMetadata,
         },
       });
       return;
@@ -186,6 +196,7 @@ export default class WellKnownPrmFlow extends FlowBase<typeof name> {
         ...authorizationServers,
         ...scopes,
         bearer_methods_supported: ['header'],
+        ...dpopMetadata,
         ...signIn,
       },
     });

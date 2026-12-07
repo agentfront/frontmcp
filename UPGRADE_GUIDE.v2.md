@@ -233,6 +233,7 @@ What a production server must set, and what it gets without asking.
 - [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly
 - [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default
 - [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default
+- [BC2-080](BREAKING_CHANGES.v2.md#bc2-080-a-dpop-bound-access-token-is-never-accepted-as-a-bearer-token): A DPoP-bound access token is never accepted as a bearer token. Check whether your identity provider puts `cnf.jkt` in the tokens it issues for this server; if it does, set `auth.dpop` and send proofs from your clients.
 
 Steps:
 

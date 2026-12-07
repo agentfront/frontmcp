@@ -1820,3 +1820,31 @@ const keysOverHttp = await createKeyPersistence({ type: 'indexeddb', encryptionK
 ```
 
 **Automatic fix:** no
+
+## BC2-080: A DPoP-bound access token is never accepted as a bearer token
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a verified access token was served whatever its claims, so a token an identity provider had bound to a client's key (`cnf.jkt`, RFC 9449) was accepted with `Authorization: Bearer`, by anyone holding it. In 2.0 such a token is sender-constrained (#1614): it is accepted only with the `DPoP` scheme and a `DPoP` proof signed by the bound key for that request, and only by a server with `auth.dpop` (transparent, local and remote mode). Sent as a bearer token it is refused with 401 `invalid_token`, also on a server without `auth.dpop`, which can't check the proof; a token sent with the `DPoP` scheme that is not bound is refused the same way. Tokens without `cnf.jkt` are unchanged, and so is a server whose identity provider issues none. To change: if your identity provider issues DPoP-bound tokens, set `auth: { ..., dpop: {} }` and have your clients send proofs (`dpopFetch()` from `@frontmcp/auth`); otherwise configure the provider to issue bearer tokens for this server.
+
+**Before:**
+
+```typescript
+// 1.x: transparent mode, a provider token carrying cnf.jkt, sent as a bearer token
+POST /mcp  Authorization: Bearer eyJ...  (payload: { "sub": "u1", "cnf": { "jkt": "0ZcOCORZ..." } })
+HTTP/1.1 200 OK
+```
+
+**After:**
+
+```typescript
+// 2.0: the same request
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", error="invalid_token",
+  error_description="A DPoP-bound access token must be sent with the DPoP scheme"
+// 2.0, with auth.dpop: the token with the DPoP scheme and a proof by its key
+POST /mcp  Authorization: DPoP eyJ...  DPoP: eyJ0eXAiOiJkcG9wK2p3dCIs...
+HTTP/1.1 200 OK
+```
+
+**Automatic fix:** no

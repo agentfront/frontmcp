@@ -16,6 +16,7 @@ export * from './options/orchestrated.schema';
 export * from './common/session.types';
 export * from './common/jwt.types';
 export * from './cimd/cimd.types';
+export * from './dpop/dpop.constants';
 export * from './session/transport-session.types';
 export * from './vault/auth-providers.types';
 export * from './vault/credential-connection';

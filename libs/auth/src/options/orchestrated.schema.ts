@@ -15,6 +15,7 @@ import {
   cimdConfigSchema,
   connectLinkConfigSchema,
   consentConfigSchema,
+  dpopConfigSchema,
   federatedAuthConfigSchema,
   flatRemoteProviderFields,
   idJagConfigSchema,
@@ -113,6 +114,8 @@ const sharedAuthFields = {
   stdio: stdioIdentitySchema.optional(),
   // Redeem enterprise ID-JAGs at the token endpoint (SEP-990)
   idJag: idJagConfigSchema.optional(),
+  // Verify DPoP proofs, and bind issued tokens to the client's key (RFC 9449, SEP-1932)
+  dpop: dpopConfigSchema.optional(),
 };
 
 // ============================================

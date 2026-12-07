@@ -57,6 +57,7 @@ export type {
   StdioIdentityClaims,
   StdioIdentityResolver,
   StdioIdentityOptions,
+  DpopOptions,
 } from './interfaces';
 
 // ============================================
@@ -86,6 +87,7 @@ export {
   localDcrConfigSchema,
   stdioIdentitySchema,
   idJagConfigSchema,
+  dpopConfigSchema,
 } from './shared.schemas';
 
 export type {
