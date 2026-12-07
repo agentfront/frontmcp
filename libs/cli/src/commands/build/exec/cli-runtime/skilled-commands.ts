@@ -38,14 +38,11 @@ interface ResourceReadResult {
   contents?: Array<{ text?: string }>;
 }
 
-/** A `skills/list` entry: the fields it has always had, and its SEP-2640 `uri` and files. */
+/** A `skills/list` entry (SEP-2640): the skill's `SKILL.md` URI, its frontmatter and its files. */
 export interface ListedSkill {
-  id: string;
-  name: string;
-  description?: string;
-  uri?: string;
-  frontmatter?: Record<string, unknown>;
-  resources?: unknown;
+  uri: string;
+  frontmatter: Record<string, unknown>;
+  resources: unknown;
 }
 
 /** The calls these commands make, which the CLI's in-process and daemon clients both serve. */
@@ -101,20 +98,6 @@ interface LoadSkillResult {
 }
 
 type LoadSkillOutput = Partial<LoadSkillResult> & { skills?: LoadSkillResult[] };
-
-/** An entry of `skill://index.json`, as 1.15.0 printed it. */
-interface SkillIndexEntry {
-  type?: string;
-  name?: string;
-  description?: string;
-  url?: string;
-}
-
-/** What `skills list --output json` prints: the 1.15.0 index, each skill's entry with its `skills/list` fields added. */
-export interface SkillsListJson {
-  $schema?: string;
-  skills?: Array<SkillIndexEntry & Partial<Pick<ListedSkill, 'id' | 'uri' | 'frontmatter' | 'resources'>>>;
-}
 
 /** Where a command is added: its name, the names it also answers to, and whether it takes the 1.11.0 flags. */
 interface Placement {
@@ -263,7 +246,7 @@ function addRunCommand(parent: Command, placement: Placement, context: CommandCo
 }
 
 /** Every skill `skills/list` lists, every page walked. */
-async function listAllSkills(client: SkilledClient): Promise<ListedSkill[]> {
+export async function listAllSkills(client: Pick<SkilledClient, 'listSkills'>): Promise<ListedSkill[]> {
   const skills: ListedSkill[] = [];
   let cursor: string | undefined;
   do {
@@ -274,34 +257,24 @@ async function listAllSkills(client: SkilledClient): Promise<ListedSkill[]> {
   return skills;
 }
 
-/**
- * The `skill://index.json` document `skills list --output json` printed in 1.15.0, unchanged, with each skill's
- * `skills/list` entry (`id`, `uri`, `frontmatter`, `resources`) added to its own index entry. 2.0 prints the
- * `skills/list` entries instead.
- */
-async function indexWithEntries(client: SkilledClient, skills: ListedSkill[]): Promise<SkillsListJson> {
-  const index = JSON.parse(resourceText(await client.readResource('skill://index.json'))) as SkillsListJson;
-  const byName = new Map(skills.map((skill) => [skill.name, skill]));
-  return {
-    ...index,
-    skills: (index.skills ?? []).map((entry) => {
-      const listed = entry.type === 'skill-md' && entry.name !== undefined ? byName.get(entry.name) : undefined;
-      if (!listed) return entry;
-      const { id, uri, frontmatter, resources } = listed;
-      return { id, uri, frontmatter, resources, ...entry };
-    }),
-  };
+/** The `SKILL.md` URI of the skill named `skill`: the one its `skills/list` entry gives, else the one its path gives. */
+async function skillMdUriOf(client: SkilledClient, skill: string): Promise<string> {
+  const skillPath = skill.split('/').map(encodeURIComponent).join('/');
+  const published = `skill://${skillPath}/SKILL.md`;
+  const listed = (await listAllSkills(client)).find(
+    (entry) => entry.frontmatter['name'] === skill || entry.uri === published,
+  );
+  return listed?.uri ?? published;
 }
 
 function addReadCommand(group: Command, context: CommandContext): void {
   group
     .command('read <skill>')
-    .description("Show a skill's SKILL.md, by its name or id")
+    .description("Show a skill's SKILL.md, by its name or path")
     .action((skill: string) =>
       runCommand(async () => {
-        // The URI 1.15.0 read, whose SKILL.md keeps the skill's own name in 1.x; 2.0 reads the published one
-        const skillPath = skill.split('/').map(encodeURIComponent).join('/');
-        const result = await (await context.options.getClient()).readResource(`skill://${skillPath}/SKILL.md`);
+        const client = await context.options.getClient();
+        const result = await client.readResource(await skillMdUriOf(client, skill));
         if (outputMode(context.program) === 'json') console.log(JSON.stringify(result, null, 2));
         else console.log(resourceText(result));
       }),
@@ -317,14 +290,18 @@ function addListCommand(group: Command, context: CommandContext): void {
         const client = await context.options.getClient();
         const skills = await listAllSkills(client);
         if (outputMode(context.program) === 'json') {
-          console.log(JSON.stringify(await indexWithEntries(client, skills), null, 2));
+          console.log(JSON.stringify({ skills }, null, 2));
           return;
         }
         if (skills.length === 0) {
           console.log('No skills found.');
           return;
         }
-        console.log(skills.map((skill) => `${skill.name}\n  ${skill.description ?? ''}`).join('\n\n'));
+        console.log(
+          skills
+            .map(({ frontmatter }) => `${String(frontmatter['name'])}\n  ${String(frontmatter['description'] ?? '')}`)
+            .join('\n\n'),
+        );
         console.log(`\nLoad one: ${context.commandLine('load')} <name>`);
       }),
     );

@@ -25,7 +25,7 @@ const spec = {
 const PET_SHOP: SkillOpenApiRef[] = [
   {
     id: 'pet-catalog',
-    name: 'Pet catalog',
+    name: 'pet-catalog',
     description: 'Find dogs, cats and birds.',
     instructions: '# Pet catalog',
     operationIds: ['findPets'],
@@ -33,7 +33,7 @@ const PET_SHOP: SkillOpenApiRef[] = [
   },
   {
     id: 'store',
-    name: 'Store',
+    name: 'store',
     description: 'Count the pets in stock, and read an order.',
     instructions: '# Store\n\nUse getInventory for the inventory.',
     operationIds: ['getInventory'],
@@ -127,9 +127,9 @@ describe('words in every script (#1065)', () => {
   beforeAll(async () => {
     multilingual = await petShop([
       PET_SHOP[0],
-      { ...PET_SHOP[0], id: 'katalog', name: 'Katalog', description: 'Hunde, Katzen und Vögel finden.', tags: [] },
-      { ...PET_SHOP[0], id: 'katalog-he', name: 'קטלוג', description: 'מציאת כלבים, חתולים וציפורים.', tags: [] },
-      { ...PET_SHOP[0], id: 'mulu', name: '目录', description: '查找狗、猫和鸟。', tags: [] },
+      { ...PET_SHOP[0], id: 'katalog', name: 'katalog', description: 'Hunde, Katzen und Vögel finden.', tags: [] },
+      { ...PET_SHOP[0], id: 'katalog-he', name: 'katalog-he', description: 'מציאת כלבים, חתולים וציפורים.', tags: [] },
+      { ...PET_SHOP[0], id: 'mulu', name: 'mulu', description: '查找狗、猫和鸟。', tags: [] },
       PET_SHOP[1],
     ]);
   });

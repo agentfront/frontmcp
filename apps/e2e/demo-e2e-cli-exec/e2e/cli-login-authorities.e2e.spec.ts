@@ -72,8 +72,8 @@ describeWithFileCredentials('a logged-in CLI caller is the caller authorization 
 
     const { stdout, exitCode } = run(['skills', 'list']);
     expect(exitCode).toBe(0);
-    expect(stdout).toContain('Invoices');
-    expect(stdout).toContain('Admin');
+    expect(stdout).toContain('invoices\n  Look up invoices.');
+    expect(stdout).toContain('admin\n  Billing administration.');
   });
 
   it("leaves the admin skill out for a viewer's token", async () => {
@@ -81,8 +81,8 @@ describeWithFileCredentials('a logged-in CLI caller is the caller authorization 
 
     const { stdout, exitCode } = run(['skills', 'list']);
     expect(exitCode).toBe(0);
-    expect(stdout).toContain('Invoices');
-    expect(stdout).not.toContain('Admin');
+    expect(stdout).toContain('invoices\n  Look up invoices.');
+    expect(stdout).not.toContain('Billing administration.');
   });
 
   it('installs the bundle skills the logged-in caller may use, and a refresh as another caller follows them', async () => {
@@ -125,15 +125,15 @@ describeWithFileCredentials('a logged-in CLI caller is the caller authorization 
 
     it('sends the stored token, so the daemon sees the same caller', async () => {
       await logInAs(['admin']);
-      expect(run(['skills', 'list']).stdout).toContain('Admin');
+      expect(run(['skills', 'list']).stdout).toContain('admin\n  Billing administration.');
       // Only the daemon still has the bundle: the commands below are its answers
       await rename(project.bundlePath, movedBundlePath());
 
-      expect(run(['skills', 'list']).stdout).toContain('Admin');
+      expect(run(['skills', 'list']).stdout).toContain('admin\n  Billing administration.');
       await logInAs(['viewer']);
       const viewerList = run(['skills', 'list']).stdout;
-      expect(viewerList).toContain('Invoices');
-      expect(viewerList).not.toContain('Admin');
+      expect(viewerList).toContain('invoices\n  Look up invoices.');
+      expect(viewerList).not.toContain('Billing administration.');
     });
   });
 });

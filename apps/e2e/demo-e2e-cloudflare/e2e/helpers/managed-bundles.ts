@@ -121,7 +121,7 @@ export type BillingSkillId = 'invoices' | 'reports' | 'refunds';
 const billingSkills: Record<BillingSkillId, ResolvedBundle['skills'][number]> = {
   invoices: {
     id: 'invoices',
-    name: 'Invoices',
+    name: 'invoices',
     description: 'Create and void billing invoices for customers.',
     instructions: '# Invoices\n\nCreate an invoice with createInvoice, and void one with voidInvoice.',
     tags: ['billing'],
@@ -129,7 +129,7 @@ const billingSkills: Record<BillingSkillId, ResolvedBundle['skills'][number]> = 
   },
   reports: {
     id: 'reports',
-    name: 'Billing reports',
+    name: 'billing-reports',
     description: 'Read billing reports about revenue.',
     instructions: '# Billing reports\n\nAsk finance for the monthly billing report.',
     tags: ['billing'],
@@ -137,7 +137,7 @@ const billingSkills: Record<BillingSkillId, ResolvedBundle['skills'][number]> = 
   },
   refunds: {
     id: 'refunds',
-    name: 'Billing refunds',
+    name: 'billing-refunds',
     description: 'Refund billing charges to customers.',
     instructions: '# Billing refunds\n\nRefund a charge from the billing console.',
     tags: ['billing'],

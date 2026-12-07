@@ -32,7 +32,7 @@ const voidInvoice = {
   outputSchema: {},
 };
 
-/** Two skills: `Invoices` for everyone, `Admin` only for callers with the `admin` role. */
+/** Two skills: `invoices` for everyone, `admin` only for callers with the `admin` role. */
 export const SKILLED_BUNDLE = {
   schemaVersion: 1,
   bundleId: 'acme:billing',
@@ -44,14 +44,14 @@ export const SKILLED_BUNDLE = {
   skills: [
     {
       id: 'invoices',
-      name: 'Invoices',
+      name: 'invoices',
       description: 'Look up invoices.',
       instructions: '# Invoices\n\nFind an invoice by its id.',
       operationIds: ['getInvoice', 'voidInvoice'],
     },
     {
       id: 'admin',
-      name: 'Admin',
+      name: 'admin',
       description: 'Billing administration.',
       instructions: '# Admin',
       operationIds: ['getInvoice'],

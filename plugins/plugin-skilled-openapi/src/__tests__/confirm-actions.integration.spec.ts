@@ -46,7 +46,7 @@ const bundle = {
   skills: [
     {
       id: 'invoices',
-      name: 'Invoices',
+      name: 'invoices',
       description: 'Look up, void and refund invoices.',
       instructions: '# Invoices',
       tags: ['billing'],
@@ -54,7 +54,7 @@ const bundle = {
     },
     {
       id: 'cleanup',
-      name: 'Cleanup',
+      name: 'cleanup',
       description: 'Remove draft invoices.',
       instructions: '# Cleanup',
       tags: ['destructive'],

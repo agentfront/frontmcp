@@ -47,14 +47,14 @@ const bundle = {
   skills: [
     {
       id: 'invoices',
-      name: 'Invoices',
+      name: 'invoices',
       description: 'Look up and refund invoices.',
       instructions: '# Invoices',
       operationIds: ['getInvoice', 'refundInvoice', 'getStatus', 'exportInvoices', 'echoRequest'],
     },
     {
       id: 'admin',
-      name: 'Admin',
+      name: 'admin',
       description: 'Billing administration.',
       instructions: '# Admin',
       operationIds: ['purgeInvoices'],

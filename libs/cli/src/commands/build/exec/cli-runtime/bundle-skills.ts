@@ -6,8 +6,8 @@
 import { renderFrontmatter } from './skill-md-compose';
 import {
   actionCommandLine,
+  listAllSkills,
   optionalInputNames,
-  resourceText,
   SKILLED_OPENAPI_TOOLS,
   skilledCommandLine,
   shellQuoted,
@@ -21,8 +21,8 @@ import {
 const SKILLS_PER_LOAD = 10;
 
 
-/** The calls `readBundleSkills` makes: the plugin's meta-tools and `skill://index.json`. */
-export type BundleSkillsClient = Pick<SkilledClient, 'callTool' | 'readResource'>;
+/** The calls `readBundleSkills` makes: the plugin's meta-tools and `skills/list`. */
+export type BundleSkillsClient = Pick<SkilledClient, 'callTool' | 'listSkills'>;
 export interface BundleSkillAction extends SkillAction {
   description?: string;
 }
@@ -59,10 +59,6 @@ export interface BundleSkillFile {
   skillMd: string;
 }
 
-interface SkillIndex {
-  skills?: Array<{ type?: string; name?: string }>;
-}
-
 interface LoadSkillsOutput {
   skills?: Array<{
     skill: Omit<BundleSkill, 'bundleVersion' | 'actions'> & { bundleVersion?: string; actions?: BundleSkillAction[] };
@@ -71,15 +67,14 @@ interface LoadSkillsOutput {
 
 /**
  * The skills of the bundle the server has loaded that the caller may use, sorted by id, with the actions the caller
- * may run: the skills `skill://index.json` lists for the caller, loaded with `load_skill`. A skill with no bundle
+ * may run: the skills `skills/list` lists for the caller, loaded by name with `load_skill`. A skill with no bundle
  * version, such as the server's own `@Skill`, is left out. Throws when no bundle is loaded.
  */
 export async function readBundleSkills(client: BundleSkillsClient): Promise<BundleSkill[]> {
   // Fails when no bundle is loaded, so a missing bundle is never taken for one with no skills
   const probe = await client.callTool(SKILLED_OPENAPI_TOOLS.search, { query: 'skills', limit: 1 });
   if (probe.isError) throw new Error(toolErrorText(probe));
-  const index = JSON.parse(resourceText(await client.readResource('skill://index.json'))) as SkillIndex;
-  const names = (index.skills ?? []).flatMap((entry) => (entry.type === 'skill-md' && entry.name ? [entry.name] : []));
+  const names = (await listAllSkills(client)).map((entry) => String(entry.frontmatter['name']));
   const skills: BundleSkill[] = [];
   for (let start = 0; start < names.length; start += SKILLS_PER_LOAD) {
     const skillIds = names.slice(start, start + SKILLS_PER_LOAD);

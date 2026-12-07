@@ -35,7 +35,7 @@ const bundle = {
   skills: [
     {
       id: 'reports',
-      name: 'Reports',
+      name: 'reports',
       description: 'Build billing reports.',
       instructions: '# Reports',
       operationIds: ['createReport', 'getLatestReport'],

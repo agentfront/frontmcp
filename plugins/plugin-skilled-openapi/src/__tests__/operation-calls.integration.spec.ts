@@ -53,7 +53,7 @@ const bundle = {
   skills: [
     {
       id: 'invoices',
-      name: 'Invoices',
+      name: 'invoices',
       description: 'Create and look up invoices.',
       instructions: '# Invoices',
       operationIds: ['createInvoice', 'getInvoice', 'getProfile', 'getAccountProfile'],
