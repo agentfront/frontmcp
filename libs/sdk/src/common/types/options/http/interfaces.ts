@@ -312,9 +312,9 @@ export interface HttpOptionsInterface {
    * The page runs no scripts: it is sent with `Content-Security-Policy: default-src 'none'` and a hash for its one
    * style sheet, and every value from the server's metadata is escaped. `render` replaces the page.
    *
-   * Off in 1.x, where a browser `GET` on the MCP path gets an error; on by default in 2.0, where `false` turns it off.
+   * On by default since 2.0; `false` turns it off, and a browser `GET` on the MCP path then gets an error, as in 1.x.
    *
-   * @default false
+   * @default true
    */
   landingPage?: boolean | LandingPageOptions;
 

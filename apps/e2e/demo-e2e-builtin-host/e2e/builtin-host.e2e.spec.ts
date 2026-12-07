@@ -53,4 +53,13 @@ test.describe('a server on the built-in host', () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain('#bc2-001-the-built-in-host-serves-every-node-server');
   });
+
+  test('answers a browser opening the MCP URL with the landing page, on by default (BC2-006)', async ({ server }) => {
+    const browser = await fetch(`${server.info.baseUrl}/`, { headers: { accept: 'text/html,application/xhtml+xml' } });
+    const page = await browser.text();
+
+    expect(browser.status).toBe(200);
+    expect(browser.headers.get('content-type')).toContain('text/html');
+    expect(page).toContain('Demo E2E Built-in Host');
+  });
 });

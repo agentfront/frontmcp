@@ -23,19 +23,20 @@ describe('isLandingPageRequest', () => {
     expect(isLandingPageRequest(scopeWith(true), { method, path, accept })).toBe(expected);
   });
 
-  it('is false while http.landingPage is off', () => {
+  it('is on by default and off with http.landingPage false (BC2-006)', () => {
     const request = { method: 'GET', path: '/mcp', accept: BROWSER_ACCEPT };
 
     expect([undefined, false].map((landingPage) => isLandingPageRequest(scopeWith(landingPage), request))).toEqual([
-      false,
+      true,
       false,
     ]);
   });
 
-  it('reads true as the built-in page and an object as its options', () => {
+  it('reads true or unset as the built-in page and an object as its options', () => {
     const render = () => '';
 
-    expect([landingPageOptionsOf(scopeWith(true)), landingPageOptionsOf(scopeWith({ render }))]).toEqual([
+    expect([true, undefined, { render }].map((landingPage) => landingPageOptionsOf(scopeWith(landingPage)))).toEqual([
+      {},
       {},
       { render },
     ]);
