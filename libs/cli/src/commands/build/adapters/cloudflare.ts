@@ -8,6 +8,7 @@ import type { AdapterBuildContext, AdapterTemplate } from '../types';
 import { securityHeadersEnvSetupLines } from '../../../config/security-headers-env';
 import { entryPathEnvLine } from './http-entry-path';
 import { addDurableObjectBindings, type DurableObjectClassBinding } from './wrangler-durable-objects';
+import { addStorageBindings, type StorageBinding } from './wrangler-storage-bindings';
 import {
   mergeWranglerToml,
   readWranglerCompatibilityDate,
@@ -58,6 +59,16 @@ const DEFAULT_AUTH_STORE_BINDING = 'FRONTMCP_AUTH_STORE';
 
 const DEFAULT_AUTH_STORE_CLASS = 'FrontMcpAuthStore';
 
+const DEFAULT_STORE_BINDING = 'FRONTMCP_STORE';
+
+const DEFAULT_STORE_CLASS = 'FrontMcpStore';
+
+const DEFAULT_KV_BINDING = 'FRONTMCP_KV';
+
+const DEFAULT_D1_BINDING = 'FRONTMCP_DB';
+
+const DEFAULT_D1_DATABASE_NAME = 'frontmcp';
+
 /** The sessions Durable Object of a deployment that turns `sessions` on. */
 function sessionsDurableObject(deployment?: DeploymentTarget): DurableObjectClassBinding | undefined {
   const sessions = (deployment as CloudflareDeployment | undefined)?.sessions;
@@ -78,10 +89,57 @@ function authStoreDurableObject(deployment?: DeploymentTarget): DurableObjectCla
   };
 }
 
+/** The store Durable Object of a deployment whose `storage` names one. */
+function storeDurableObject(deployment?: DeploymentTarget): DurableObjectClassBinding | undefined {
+  const durableObject = (deployment as CloudflareDeployment | undefined)?.storage?.durableObject;
+  if (!durableObject) return undefined;
+  return {
+    binding: durableObject.binding ?? DEFAULT_STORE_BINDING,
+    className: durableObject.className ?? DEFAULT_STORE_CLASS,
+  };
+}
+
 function durableObjectsOf(deployment?: DeploymentTarget): DurableObjectClassBinding[] {
-  return [sessionsDurableObject(deployment), authStoreDurableObject(deployment)].filter(
+  return [sessionsDurableObject(deployment), authStoreDurableObject(deployment), storeDurableObject(deployment)].filter(
     (durableObject): durableObject is DurableObjectClassBinding => durableObject !== undefined,
   );
+}
+
+/** The KV namespace and D1 database bindings of a deployment's `storage`. */
+function storageBindingsOf(deployment?: DeploymentTarget): StorageBinding[] {
+  const storage = (deployment as CloudflareDeployment | undefined)?.storage;
+  const bindings: StorageBinding[] = [];
+  if (storage?.kv) {
+    bindings.push({
+      section: 'kv_namespaces',
+      binding: storage.kv.binding ?? DEFAULT_KV_BINDING,
+      fields: [['id', storage.kv.id]],
+    });
+  }
+  if (storage?.d1) {
+    bindings.push({
+      section: 'd1_databases',
+      binding: storage.d1.binding ?? DEFAULT_D1_BINDING,
+      fields: [
+        ['database_name', storage.d1.databaseName ?? DEFAULT_D1_DATABASE_NAME],
+        ['database_id', storage.d1.databaseId],
+      ],
+    });
+  }
+  return bindings;
+}
+
+/** `content` with the Durable Object, KV namespace and D1 database bindings the deployment needs. */
+function withWorkerBindings(content: string, deployment?: DeploymentTarget): string {
+  return addStorageBindings(
+    addDurableObjectBindings(content, durableObjectsOf(deployment)),
+    storageBindingsOf(deployment),
+  );
+}
+
+/** Whether the deployment uses `@frontmcp/edge`: sessions, the auth store, or Cloudflare stores. */
+function usesEdge(deployment?: DeploymentTarget): boolean {
+  return durableObjectsOf(deployment).length > 0 || storageBindingsOf(deployment).length > 0;
 }
 
 function isEdgeInstalled(cwd: string): boolean {
@@ -130,10 +188,11 @@ function resolveManagedFields(main: string, deployment?: CloudflareDeployment): 
  * SDK's web-fetch handler (`getServerlessHandlerAsync` in worker mode) — no
  * Express, no Node `req`/`res` shim.
  *
- * NOTE: this decorator-build path emits no KV / R2 / D1 bindings or `[triggers]
- * crontabs`, and since #535 it no longer deletes ones you add by hand. It writes
- * Durable Object bindings and a migration only for `deployments[].sessions` and
- * `deployments[].authStore` (#1620).
+ * It writes Durable Object bindings and a migration for `deployments[].sessions`,
+ * `deployments[].authStore` (#1620) and `deployments[].storage.durableObject`, and
+ * the KV namespace and D1 database bindings of `deployments[].storage` (#1632). It
+ * writes no R2 bindings or `[triggers] crons`, and since #535 it never deletes
+ * bindings you add by hand.
  * Workers needing the managed auto-update Cron (`scheduled`) should use
  * `@frontmcp/edge` `createEdgeMcp`.
  * See https://frontmcp.dev/reference/deployment/cloudflare-workers.
@@ -227,7 +286,9 @@ function bridgeEnvToProcess(env) {
 
     const sessions = sessionsDurableObject(deployment);
     const authStore = authStoreDurableObject(deployment);
-    if (sessions || authStore) {
+    const store = storeDurableObject(deployment);
+    const storageBindings = storageBindingsOf(deployment);
+    if (sessions || authStore || store || storageBindings.length > 0) {
       const sdkImport = optionalPeers.length ? "import { registerOptionalModule } from '@frontmcp/sdk';\n" : '';
       const workerOptions = [
         sessions && `sessions: { binding: '${sessions.binding}' }`,
@@ -241,11 +302,19 @@ function bridgeEnvToProcess(env) {
         authStore &&
           `// The auth store is on (deployments[].authStore): local and remote auth keep\n` +
             `// pending sign-ins and refresh tokens in the Durable Object bound as ${authStore.binding}.\n`,
-      ].join('');
+        (store || storageBindings.length > 0) &&
+          `// Cloudflare stores are on (deployments[].storage): the server's cloudflare-kv,\n` +
+            `// cloudflare-d1 and cloudflare-durable-object stores read their bindings from env.\n`,
+      ]
+        .filter(Boolean)
+        .join('');
       const classExports = [
         sessions && `export const ${sessions.className} = worker.SessionDurableObject;\n`,
         authStore && `export const ${authStore.className} = worker.AuthStoreDurableObject;\n`,
-      ].join('');
+        store && `export const ${store.className} = worker.StorageDurableObject;\n`,
+      ]
+        .filter(Boolean)
+        .join('');
       return `// Auto-generated Cloudflare Workers entry point (ES Module / Module Worker).
 // Generated by: frontmcp build --target cloudflare
 //
@@ -371,26 +440,32 @@ ${bridgeCall}    if (!handlerPromise) {
     const tasksExplicitlyEnabled =
       typeof tasks === 'object' && tasks !== null && (tasks as Record<string, unknown>)['enabled'] === true;
     if (tasksExplicitlyEnabled) {
+      const taskStorage = (tasks as Record<string, unknown>)['storage'] as { type?: unknown } | undefined;
       const taskRedis = (tasks as Record<string, unknown>)['redis'] ?? decoratorConfig?.['redis'];
-      if (!taskRedis) {
+      if (taskStorage?.type === 'cloudflare-kv') {
+        errors.push(
+          "`tasks.storage: { type: 'cloudflare-kv' }` can't keep tasks: KV is eventually consistent and has no " +
+            "compare-and-set. Use { type: 'cloudflare-d1' } or { type: 'cloudflare-durable-object' }.",
+        );
+      } else if (!taskRedis && (!taskStorage || taskStorage.type === 'memory')) {
         errors.push(
           '`tasks: { enabled: true }` requires a distributed task store on --target cloudflare — the ' +
             'in-process runner cannot outlive the response on a Worker, and an in-memory store is not ' +
-            'shared between isolates. Configure `tasks.redis` (Upstash Redis over HTTP works on Workers), ' +
+            "shared between isolates. Configure `tasks.storage: { type: 'cloudflare-d1' }` or " +
+            "`{ type: 'cloudflare-durable-object' }`, or `tasks.redis` (Upstash Redis over HTTP), " +
             'or drop `tasks.enabled` to let the build disable tasks for this target.',
         );
       }
     }
 
-    const durableObjects = durableObjectsOf(info?.deployment);
-    if (durableObjects.length > 0) {
+    if (usesEdge(info?.deployment)) {
       if (!isEdgeInstalled(info?.cwd ?? process.cwd())) {
         errors.push(
-          `deployments[].sessions and deployments[].authStore use @frontmcp/edge's Durable Objects, but ${EDGE_PACKAGE} ` +
+          `deployments[].sessions, deployments[].authStore and deployments[].storage use @frontmcp/edge, but ${EDGE_PACKAGE} ` +
             `is not installed. Install it: npm install ${EDGE_PACKAGE}`,
         );
       }
-      if (info?.existingConfig !== undefined) addDurableObjectBindings(info.existingConfig, durableObjects);
+      if (info?.existingConfig !== undefined) withWorkerBindings(info.existingConfig, info.deployment);
     }
 
     const authMode = (decoratorConfig?.['auth'] as Record<string, unknown> | undefined)?.['mode'];
@@ -439,9 +514,9 @@ ${bridgeCall}    if (!handlerPromise) {
   // declared in the user's config actually reach `wrangler deploy`. Defaults
   // preserved when the field is absent or no deployment was matched.
   getConfig: (cwd, deployment, outDir) =>
-    addDurableObjectBindings(
+    withWorkerBindings(
       renderWranglerToml(resolveManagedFields(resolveWorkerMain(cwd, outDir), deployment as CloudflareDeployment)),
-      durableObjectsOf(deployment),
+      deployment,
     ),
 
   mergeConfig: (existing, cwd, deployment, outDir) => {
@@ -450,7 +525,7 @@ ${bridgeCall}    if (!handlerPromise) {
       resolveManagedFields(resolveWorkerMain(cwd, outDir), deployment as CloudflareDeployment),
       resolveCompatibilityFlags,
     );
-    return { ...merged, content: addDurableObjectBindings(merged.content, durableObjectsOf(deployment)) };
+    return { ...merged, content: withWorkerBindings(merged.content, deployment) };
   },
 
   configFileName: 'wrangler.toml',

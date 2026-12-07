@@ -51,7 +51,7 @@ export class WranglerBindingError extends Error {
   }
 }
 
-interface TomlTable {
+export interface TomlTable {
   /** Header without brackets, e.g. `durable_objects.bindings`. */
   name: string;
   arrayOfTables: boolean;
@@ -66,7 +66,7 @@ function headerOf(line: string): { name: string; arrayOfTables: boolean } {
 }
 
 /** Top-level keys of the preamble and every table, with their raw values (multi-line arrays joined). */
-function readTables(content: string): { preambleKeys: string[]; tables: TomlTable[] } {
+export function readTables(content: string): { preambleKeys: string[]; tables: TomlTable[] } {
   const preambleKeys: string[] = [];
   const tables: TomlTable[] = [];
   let current: TomlTable | undefined;
@@ -96,7 +96,7 @@ function readTables(content: string): { preambleKeys: string[]; tables: TomlTabl
   return { preambleKeys, tables };
 }
 
-function stringValue(raw: string | undefined): string | undefined {
+export function stringValue(raw: string | undefined): string | undefined {
   return raw === undefined ? undefined : parseTomlStringArray(raw)[0];
 }
 

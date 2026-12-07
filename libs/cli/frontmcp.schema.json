@@ -775,6 +775,69 @@
                   }
                 },
                 "additionalProperties": false
+              },
+              "storage": {
+                "description": "The KV namespace, D1 database and Durable Object the server's cloudflare-kv, cloudflare-d1 and cloudflare-durable-object stores use (needs @frontmcp/edge). The build writes their bindings into wrangler.toml and exports the Durable Object class.",
+                "type": "object",
+                "properties": {
+                  "kv": {
+                    "description": "A KV namespace for { type: 'cloudflare-kv' } stores: Remember and the cache (eventually consistent).",
+                    "type": "object",
+                    "properties": {
+                      "binding": {
+                        "description": "KV namespace binding name in wrangler.toml. Defaults to FRONTMCP_KV.",
+                        "type": "string",
+                        "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                      },
+                      "id": {
+                        "description": "The KV namespace id. Leave it out for wrangler to create one.",
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "d1": {
+                    "description": "A D1 database for { type: 'cloudflare-d1' } stores: tasks, credentials, Remember (strongly consistent).",
+                    "type": "object",
+                    "properties": {
+                      "binding": {
+                        "description": "D1 database binding name in wrangler.toml. Defaults to FRONTMCP_DB.",
+                        "type": "string",
+                        "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                      },
+                      "databaseName": {
+                        "description": "The D1 database name. Defaults to frontmcp.",
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "databaseId": {
+                        "description": "The D1 database id. Leave it out for wrangler to create one.",
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "durableObject": {
+                    "description": "A Durable Object for { type: 'cloudflare-durable-object' } stores: rate limits, tasks, credentials (strongly consistent).",
+                    "type": "object",
+                    "properties": {
+                      "binding": {
+                        "description": "Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_STORE.",
+                        "type": "string",
+                        "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                      },
+                      "className": {
+                        "description": "Name the entry exports the Durable Object class under. Defaults to FrontMcpStore.",
+                        "type": "string",
+                        "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "required": ["target"],
