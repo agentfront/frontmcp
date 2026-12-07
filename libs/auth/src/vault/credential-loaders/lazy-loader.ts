@@ -14,9 +14,12 @@ import type { CredentialFactoryContext, ResolvedCredential } from '../auth-provi
 import { credentialFailureOf } from '../credential-failure';
 import { extractCredentialExpiry, factoryContextFor } from '../credential-helpers';
 
-/** What tells one load apart: the provider, and the session and user the factory loads it for (none when global). */
+/**
+ * What tells one load apart: the provider and connection, and the session and user the factory loads it for (none when
+ * global).
+ */
 function inFlightKey(providerName: string, context: CredentialFactoryContext): string {
-  return JSON.stringify([providerName, context.sessionId ?? null, context.userSub ?? null]);
+  return JSON.stringify([providerName, context.connection ?? null, context.sessionId ?? null, context.userSub ?? null]);
 }
 
 /**
@@ -81,6 +84,7 @@ export class LazyCredentialLoader {
       const resolved: ResolvedCredential<T> = {
         credential,
         providerId: config.name,
+        ...(context.connection !== undefined && { connection: context.connection }),
         acquiredAt: Date.now(),
         expiresAt: extractCredentialExpiry(credential),
         isValid: true,
@@ -126,6 +130,7 @@ export class LazyCredentialLoader {
       const resolved: ResolvedCredential<T> = {
         credential,
         providerId: config.name,
+        ...(context.connection !== undefined && { connection: context.connection }),
         acquiredAt: Date.now(),
         expiresAt: extractCredentialExpiry(credential),
         isValid: true,

@@ -34,7 +34,20 @@ class UseAllTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [UseAllTool] })
+@Tool({ name: 'use_work_mail', inputSchema: {} })
+class UseWorkMailTool extends ToolContext {
+  async execute() {
+    await this.authProviders.set(
+      'mail',
+      { type: 'api_key', key: SET_KEY, headerName: 'X-Api-Key' },
+      { connection: 'work' },
+    );
+    await this.authProviders.revoke('mail', { connection: 'work' });
+    return { done: true };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [UseAllTool, UseWorkMailTool] })
 class DeskApp {}
 
 const records: LogRecord[] = [];
@@ -63,6 +76,7 @@ const providers: CredentialProviderConfig[] = [
       throw new Error(`revocation endpoint refused ${credential.type === 'api_key' ? credential.key : ''}`);
     },
   },
+  { name: 'mail', scope: 'user', loading: 'lazy', connections: true, factory: async () => null },
   {
     name: 'broken',
     scope: 'user',
@@ -144,6 +158,15 @@ describe('authProvidersVault.audit: true', () => {
     });
     expect(first.subject).toMatch(/^[0-9a-f]{32}$/);
     expect(JSON.stringify(auditRecords())).not.toContain('alice');
+  });
+
+  it('logs the named connection of a change to it as it is (#1678)', async () => {
+    await server.callTool('use_work_mail', {}, ALICE);
+
+    expect(auditRecords().map(({ type, providers, connection }) => ({ type, providers, connection }))).toEqual([
+      { type: 'set', providers: ['mail'], connection: 'work' },
+      { type: 'revoked', providers: ['mail'], connection: 'work' },
+    ]);
   });
 
   it('gives a factory error the error ID the error log shows', async () => {

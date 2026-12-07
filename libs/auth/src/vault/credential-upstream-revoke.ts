@@ -17,19 +17,28 @@ export function createUpstreamRevoker(
 ): CredentialUpstreamRevoker {
   return {
     revokes: (provider) => typeof registry.get(provider)?.onRevoke === 'function',
-    revoke: async ({ provider, scope, credential, caller, reason }: CredentialRevokeRequest) => {
+    revoke: async ({ provider, connection, scope, credential, caller, reason }: CredentialRevokeRequest) => {
       const config = registry.get(provider);
       const onRevoke = config?.onRevoke;
       if (!onRevoke) return;
       try {
         await withinTimeout((signal) =>
-          onRevoke(credential, { provider, scope, reason, caller, metadata: config.metadata, signal }),
+          onRevoke(credential, {
+            provider,
+            ...(connection !== undefined && { connection }),
+            scope,
+            reason,
+            caller,
+            metadata: config.metadata,
+            signal,
+          }),
         );
       } catch (error) {
         const failure = credentialFailureOf(error, provider, 'revoke', logger, [credential]);
         onUse?.({
           type: 'revoke-error',
           providers: [provider],
+          ...(connection !== undefined && { connection }),
           caller,
           at: Date.now(),
           reason,

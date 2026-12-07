@@ -278,6 +278,7 @@ Public, remote and local modes.
 - [BC2-072](BREAKING_CHANGES.v2.md#bc2-072-credentials-stay-out-of-tool-results-and-serialize-redacted): Credentials stay out of tool results, and serialize redacted
 - [BC2-073](BREAKING_CHANGES.v2.md#bc2-073-credential-factory-refresh-and-source-errors-are-logged-and-answered-without-their-message): Credential factory, refresh and source errors are logged and answered without their message
 - [BC2-074](BREAKING_CHANGES.v2.md#bc2-074-revokeall-and-deleteuser-find-credentials-through-a-per-caller-index): revokeAll() and deleteUser() find credentials through a per-caller index
+- [BC2-075](BREAKING_CHANGES.v2.md#bc2-075-authproviders-provider-names-cant-hold-): authProviders provider names can't hold ":"
 
 Connect links in `local` and `remote` mode (BC2-070):
 
@@ -345,6 +346,17 @@ How `revokeAll()` and `deleteUser()` find credentials (BC2-074):
   `authproviders:user:<hash>#index` lists the user's providers while they keep credentials, and is gone after.
 - Optional: give providers whose tokens can be revoked an `onRevoke` that calls the provider's revocation endpoint
   (RFC 7009). It runs before the copies are deleted; with `strictRevoke: true` a failure keeps them and throws.
+
+Several accounts per provider, and provider names (BC2-075):
+
+- What to check: provider names in `authProvidersVault.providers` that hold `:`, and the tools that list them in
+  `authProviders`.
+- What to change: rename such a provider (`crm:eu` to `crm-eu`) everywhere it is named; its users connect it again.
+  Where the names stood for several accounts of one service, use one provider with `connections: true` and name the
+  account: `this.authProviders.get('crm', { connection: 'eu' })`, `authProviders: [{ name: 'crm', connection: 'eu' }]`.
+  Credentials already kept need nothing: a call without `connection` reads the default connection, under the same key.
+- How to verify: the server starts; a name with `:` stops it with `a provider name cannot hold ":"`. Connect two
+  connections of one provider, revoke one with `revoke('crm', { connection: 'eu' })`, and the other still answers.
 
 The vault's own secret (BC2-025):
 

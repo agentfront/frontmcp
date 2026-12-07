@@ -11,6 +11,7 @@ import type { StorageAdapter, UpstashAdapterOptions } from '@frontmcp/utils';
 import type { TokenStorageSqliteConfig } from '../options/interfaces';
 import type { AuthorizationVault, Credential } from '../session';
 import type { RedisConfig } from '../session/transport-session.types';
+import { CREDENTIAL_CONNECTION_PATTERN } from './credential-connection';
 
 // ============================================
 // Credential Scope
@@ -57,6 +58,16 @@ export interface GetCredentialOptions {
   scopes?: string[];
   /** Timeout for credential acquisition in ms. Accepted but not applied yet: acquisition is not cut short. */
   timeout?: number;
+  /**
+   * The caller's connection with the provider, on a provider with `connections: true`: one of several accounts, such as
+   * `'work'` (1 to 64 letters, digits, `_` or `-`). Unset or `'default'`, the default connection.
+   */
+  connection?: string;
+}
+
+/** Which of the caller's connections with a provider a call is about (see {@link GetCredentialOptions.connection}). */
+export interface CredentialConnectionOptions {
+  connection?: string;
 }
 
 export const getCredentialOptionsSchema = z
@@ -64,6 +75,7 @@ export const getCredentialOptionsSchema = z
     forceRefresh: z.boolean().optional(),
     scopes: z.array(z.string()).optional(),
     timeout: z.number().positive().optional(),
+    connection: z.string().optional(),
   })
   .strict();
 
@@ -87,6 +99,8 @@ export interface ResolvedCredential<T extends Credential = Credential> {
   isValid: boolean;
   /** Scope the credential was resolved at */
   scope: CredentialScope;
+  /** The named connection it is the caller's credential for; absent for the default connection */
+  connection?: string;
 }
 
 // ============================================
@@ -118,6 +132,8 @@ export interface CredentialFactoryContext {
   appId?: string;
   /** Tool ID requesting the credential (if available); absent for a `global` provider */
   toolId?: string;
+  /** The named connection the credential is for, on a provider with `connections: true`; absent for the default one */
+  connection?: string;
   /** Existing credential (for refresh operations) */
   existingCredential?: Credential;
   /** Authorization vault for storage operations */
@@ -158,6 +174,8 @@ export type CredentialRevokeReason = 'revoke' | 'revoke-all' | 'user-deleted';
 /** What a provider's `onRevoke` is told beside the credential. */
 export interface CredentialRevokeContext {
   provider: string;
+  /** The named connection revoked; absent for the default one. */
+  connection?: string;
   scope: CredentialScope;
   reason: CredentialRevokeReason;
   /** Whose credential it is. */
@@ -180,6 +198,7 @@ export type CredentialRevokeFn<T extends Credential = Credential> = (
 /** A credential to revoke upstream, as the vault asks for it. */
 export interface CredentialRevokeRequest {
   provider: string;
+  connection?: string;
   scope: CredentialScope;
   credential: Credential;
   caller: CredentialChangeCaller;
@@ -220,7 +239,7 @@ export interface CredentialConnectConfig<T extends Credential = Credential> {
  * Configuration for registering a credential provider
  */
 export interface CredentialProviderConfig<T extends Credential = Credential> {
-  /** Unique provider name (e.g., 'github', 'openai', 'aws') */
+  /** Unique provider name (e.g., 'github', 'openai', 'aws'); never holds `:` */
   name: string;
 
   /** Human-readable description */
@@ -231,6 +250,15 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
 
   /** Loading strategy - when to acquire credentials */
   loading: LoadingStrategy;
+
+  /**
+   * Let a caller keep several credentials of this `user` or `session` provider, one per named connection, such as a
+   * personal and a work account (default: false): `get(name, { connection: 'work' })`, and `set()`, `rotate()`,
+   * `revoke()`, `headers()`, `this.fetch({ credentials: { provider, connection } })` and the connect page for each. The
+   * default connection keeps the credential a call without `connection` reads. The factory, refresh and `onRevoke` are
+   * told the `connection`. Not for a `global` provider, whose credential is the server's.
+   */
+  connections?: boolean;
 
   /** TTL in milliseconds for cached credentials (0 = no TTL, use credential expiry) */
   cacheTtl?: number;
@@ -311,6 +339,7 @@ export const credentialProviderConfigSchema = z
     description: z.string().optional(),
     scope: credentialScopeSchema,
     loading: loadingStrategySchema,
+    connections: z.boolean().optional(),
     cacheTtl: z.number().nonnegative().optional(),
     storedTtl: z.number().positive().optional(),
     // Functions validated at runtime, not via Zod (Zod 4 compatibility)
@@ -345,6 +374,8 @@ export interface AuthProviderMapping {
   scopes?: string[];
   /** Alias to use when injecting (for multiple providers) */
   alias?: string;
+  /** The caller's named connection the tool needs, on a provider with `connections: true` */
+  connection?: string;
 }
 
 export const authProviderMappingSchema = z.union([
@@ -355,6 +386,7 @@ export const authProviderMappingSchema = z.union([
       required: z.boolean().optional().default(true),
       scopes: z.array(z.string()).optional(),
       alias: z.string().optional(),
+      connection: z.string().regex(CREDENTIAL_CONNECTION_PATTERN).optional(),
     })
     .strict(),
 ]);
@@ -416,6 +448,10 @@ export type AuthProvidersVaultStorage =
 /** Whose credential a {@link CredentialSource} is asked about. */
 export interface CredentialSourceRequest {
   provider: string;
+  /** The named connection, on a provider with `connections: true`; absent for the default one. */
+  connection?: string;
+  /** Set on a `delete()` of `revokeAll()` for a provider with `connections: true`: delete every connection of it. */
+  allConnections?: true;
   scope: CredentialScope;
   /** The signed-in user; undefined for a caller who isn't signed in. */
   user?: CredentialPrincipal;
@@ -611,8 +647,10 @@ export type CredentialChangeType = 'set' | 'rotated' | 'revoked' | 'user-deleted
 /** A change to a caller's kept credentials. It names the providers, never a credential. */
 export interface CredentialChangeEvent {
   type: CredentialChangeType;
-  /** The providers whose credential changed. */
+  /** The providers whose credential changed: every connection of each, unless `connection` names one. */
   providers: string[];
+  /** The named connection of a change to one provider's credential for it. */
+  connection?: string;
   caller: CredentialChangeCaller;
   /** When it changed, in epoch milliseconds. */
   at: number;
@@ -661,6 +699,8 @@ export type ConnectRefusalReason =
 export interface CredentialUseEvent {
   type: CredentialUseType;
   providers: string[];
+  /** The named connection of a use of one provider's credential for it. */
+  connection?: string;
   /** The caller; for a connect page, the user its link was made for. */
   caller: CredentialChangeCaller;
   /** When it happened, in epoch milliseconds. */

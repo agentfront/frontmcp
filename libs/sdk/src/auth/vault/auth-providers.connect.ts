@@ -4,9 +4,12 @@ import {
   connectAccountOf,
   connectConfirmationCode,
   ConnectLinkGuard,
+  credentialNameOf,
   credentialSchema,
   credentialUserOwner,
   isAnonymousSubject,
+  isCredentialConnection,
+  namedConnectionOf,
   storageConnectLinkClaims,
   tenantOf,
   type AuthProvidersRegistry,
@@ -36,10 +39,15 @@ import type { NotificationService } from '../../notification/notification.servic
 const CONNECT_LINK_TTL_MS = 600_000;
 const LINK_KIND = 'authproviders-connect';
 
-/** What a connect link is signed over: the provider, the signed-in user it was made for, and its single-use id. */
+/**
+ * What a connect link is signed over: the provider and connection, the signed-in user it was made for, and its
+ * single-use id.
+ */
 export interface AuthProvidersConnectLink {
   kind: typeof LINK_KIND;
   provider: string;
+  /** The named connection the page keeps the credential for; absent for the default one (#1678). */
+  connection?: string;
   user: CredentialPrincipal;
   /** Who the page says it connects the credential for: the user's email, else name, else subject. */
   account: string;
@@ -81,21 +89,26 @@ export class AuthProvidersConnect {
 
   /**
    * The connect page of a provider for the caller of a request: its link, or `signInRequired` for a caller who isn't
-   * signed in. Undefined when the provider has no connect page. With `confirmationCode`, a link the client is asked to
-   * open by URL elicitation comes with its confirmation code, which only that elicitation shows.
+   * signed in. Undefined when the provider has no connect page, or a named `connection` and no `connections: true`.
+   * With `confirmationCode`, a link the client is asked to open by URL elicitation comes with its confirmation code,
+   * which only that elicitation shows.
    */
   linkFor(
     providerName: string,
     ctx: FrontMcpContext | undefined,
+    connection?: string,
   ): { url: string; confirmationCode?: string } | { signInRequired: true } | undefined {
     const config = this.options.registry.get(providerName);
     if (!config?.connect || config.scope !== 'user') return undefined;
+    const named = namedConnectionOf(connection);
+    if (named !== undefined && !config.connections) return undefined;
     const user = ctx?.authInfo?.user;
     if (!ctx || !user || isAnonymousSubject(user.sub)) return { signInRequired: true };
 
     const link: AuthProvidersConnectLink = {
       kind: LINK_KIND,
       provider: providerName,
+      ...(named !== undefined && { connection: named }),
       user: principalOf(user.sub, ctx),
       account: connectAccountOf(user),
       jti: randomUUID(),
@@ -121,6 +134,7 @@ export class AuthProvidersConnect {
     if (link?.kind !== LINK_KIND || typeof link.provider !== 'string' || typeof link.jti !== 'string') return undefined;
     if (typeof link.user?.sub !== 'string' || typeof link.account !== 'string') return undefined;
     if (link.confirm !== undefined && link.confirm !== true) return undefined;
+    if (link.connection !== undefined && !isCredentialConnection(link.connection)) return undefined;
     if (!Number.isFinite(link.exp) || Date.now() >= link.exp) return undefined;
     return link;
   }
@@ -142,7 +156,8 @@ export class AuthProvidersConnect {
     confirmationCode = '',
   ): Promise<{ ok: true } | { ok: false; message: string; reason: ConnectRefusalReason }> {
     const config = this.options.registry.get(link.provider);
-    if (!config?.connect || config.scope !== 'user') {
+    const connection = namedConnectionOf(link.connection);
+    if (!config?.connect || config.scope !== 'user' || (connection !== undefined && !config.connections)) {
       return { ok: false, message: 'This provider has no connect page.', reason: 'no_connect_page' };
     }
     const refused = await this.linkGuard.admit(link);
@@ -164,7 +179,7 @@ export class AuthProvidersConnect {
 
     await this.options.vault.replaceCredential(
       '',
-      link.provider,
+      credentialNameOf(link.provider, connection),
       result.credential,
       'user',
       credentialUserOwner(link.user),

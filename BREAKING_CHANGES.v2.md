@@ -1695,3 +1695,30 @@ authProvidersVault: { legacyKeyScan: true, providers: [/* ... */] }
 ```
 
 **Automatic fix:** no
+
+## BC2-075: authProviders provider names can't hold ":"
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x a provider in `authProvidersVault.providers` could have any non-empty name. 2.0 lets a caller keep several credentials of one `user` or `session` provider, one per named connection, such as a personal and a work account (#1678): set `connections: true` on the provider and pass `{ connection: 'work' }` to `this.authProviders.get()`, `headers()`, `set()`, `revoke()` and the others, `this.fetch({ credentials: { provider, connection } })`, or a tool's `authProviders: [{ name, connection }]`. A named connection is kept under `<vault key>:<provider>:<connection>`, so `:` separates the provider from the connection, and a provider name that holds `:` stops the server from starting with `AuthInvalidInputError` (`a provider name cannot hold ":"`). `connections: true` on a `global` provider is refused the same way. Unchanged: a call without `connection` (or with `'default'`) reads and writes the default connection, under the key a credential always had, so credentials kept before read as they did; a provider without `connections` behaves as in 1.x. New, not breaking: `ResolvedCredential`, the factory context, the `onRevoke` context, `CredentialSourceRequest` and the change and use events carry `connection` for a named one, a `delete()` of `revokeAll()` carries `allConnections: true` for a provider with connections, the audit line logs `connection`, and a refused call names a missing connection `<provider>:<connection>` in `providers`. To change: rename a provider whose name holds `:` (for example `crm:eu` to `crm-eu`) in `authProvidersVault.providers` and in every tool's `authProviders`; its kept credentials are under the old name, so its users acquire or connect them again.
+
+**Before:**
+
+```typescript
+// 1.x: any non-empty name
+authProvidersVault: {
+  providers: [{ name: 'crm:eu', scope: 'user', loading: 'lazy', factory }];
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: no ":" in a provider name; several accounts are connections of one provider
+authProvidersVault: {
+  providers: [{ name: 'crm', scope: 'user', loading: 'lazy', connections: true, factory }];
+}
+const eu = await this.authProviders.get('crm', { connection: 'eu' });
+```
+
+**Automatic fix:** no

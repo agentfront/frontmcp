@@ -148,12 +148,13 @@ class DeployAppTool extends ToolContext {
 
 ### Fields
 
-| Field      | Type       | Default  | Meaning                                                                                                                                                                                                                                             |
-| ---------- | ---------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`     | `string`   | —        | A provider in `@FrontMcp({ authProvidersVault })`, or a key of the session credential vault (`this.credentials`)                                                                                                                                    |
-| `required` | `boolean`  | `true`   | If `true`, the tool fails before `execute()` runs when no credentials are available (call-time gate). If `false`, the call proceeds; `this.authProviders.headers(name)` returns `{}` (empty) when absent — check with `Object.keys(...).length > 0` |
-| `scopes`   | `string[]` | —        | Required OAuth scopes. Advertised in the server's Protected Resource Metadata (`scopes_supported`, RFC 9728) so clients know to request them                                                                                                        |
-| `alias`    | `string`   | = `name` | Local name for the provider — useful when two tools want the same provider under different labels                                                                                                                                                   |
+| Field        | Type       | Default  | Meaning                                                                                                                                                                                                                                             |
+| ------------ | ---------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`       | `string`   | —        | A provider in `@FrontMcp({ authProvidersVault })`, or a key of the session credential vault (`this.credentials`)                                                                                                                                    |
+| `required`   | `boolean`  | `true`   | If `true`, the tool fails before `execute()` runs when no credentials are available (call-time gate). If `false`, the call proceeds; `this.authProviders.headers(name)` returns `{}` (empty) when absent — check with `Object.keys(...).length > 0` |
+| `scopes`     | `string[]` | —        | Required OAuth scopes. Advertised in the server's Protected Resource Metadata (`scopes_supported`, RFC 9728) so clients know to request them                                                                                                        |
+| `alias`      | `string`   | = `name` | Local name for the provider — useful when two tools want the same provider under different labels                                                                                                                                                   |
+| `connection` | `string`   | —        | One of the caller's named connections with a provider that has `connections: true`, such as `'work'` (see [Several accounts per provider](#several-accounts-per-provider)). The gate checks that connection and links its connect page              |
 
 `required` and `scopes` are independent axes: **`required` gates at call time** (a missing credential aborts the call before `execute()`), while **`scopes` feed PRM advertising** so the OAuth client knows which scopes the server's tools need.
 
@@ -464,6 +465,42 @@ Two guards decide who can use a link (#1694):
   page is the one the MCP client asked. Turn it on where links can't be bound to a browser and your users' clients
   declare URL-mode elicitation (it needs `elicitation: { enabled: true }`). The link an `isError` result gives the
   model, for a client without URL-mode elicitation, asks for no code.
+
+## Several accounts per provider
+
+A user can connect more than one account with the same service, such as a personal and a work one (#1678). Set
+`connections: true` on a `user` or `session` provider, then name the connection:
+
+```typescript
+{ name: 'github', scope: 'user', loading: 'lazy', connections: true, factory: async () => null, connect: { verify } }
+
+@Tool({ name: 'work_repos', inputSchema: {}, authProviders: [{ name: 'github', connection: 'work' }] })
+class WorkReposTool extends ToolContext {
+  async execute() {
+    const work = await this.authProviders.get('github', { connection: 'work' });
+    const personal = await this.authProviders.headers('github', { connection: 'personal' });
+    await this.fetch('https://api.github.com/user/repos', { credentials: { provider: 'github', connection: 'work' } });
+    // ...
+  }
+}
+```
+
+- `get()`, `headers()`, `has()`, `refresh()`, `invalidate()`, `set()`, `rotate()`, `revoke()` and
+  `this.fetch({ credentials: { provider, connection } })` take the connection. Without one (or with `'default'`) they
+  use the default connection, which keeps the credential and the key a provider had before: nothing changes for
+  credentials already kept.
+- A connection id is 1 to 64 letters, digits, `_` or `-`, starting with a letter or a digit (`CREDENTIAL_CONNECTION_PATTERN`
+  from `@frontmcp/sdk`, for a tool input that names one). Another value throws `AuthInvalidInputError`; a named
+  connection on a provider without `connections: true` throws `CredentialChangeRefusedError`.
+- Each named connection is kept under `<vault key>:<provider>:<connection>` and revoked on its own: `revoke('github',
+{ connection: 'work' })` leaves the personal one. `revokeAll()` and `deleteUser()` delete every connection.
+- A tool's `authProviders: [{ name, connection }]` refuses the call until that connection is connected. The answer
+  names it `github:work` in `providers`, and its connect page keeps what the user enters for that connection
+  (`Connect github (work)`).
+- The factory, refresh, `onRevoke`, `authProvidersVault.source` and the change and use events (and audit lines) are
+  given the `connection`. A `delete()` of `revokeAll()` for such a provider has `allConnections: true`.
+- A `global` provider can't take connections (the server refuses to start): its credential is the server's.
+- Provider names can't hold `:` (BC2-075), which separates the provider from its connection in keys.
 
 ## Audit log
 

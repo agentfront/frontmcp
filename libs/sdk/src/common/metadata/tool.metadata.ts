@@ -1,4 +1,9 @@
 import {
+  CREDENTIAL_CONNECTION_PATTERN,
+  DEFAULT_CREDENTIAL_CONNECTION,
+  isCredentialConnection,
+} from '@frontmcp/auth/schemas';
+import {
   concurrencyConfigSchema,
   rateLimitConfigSchema,
   timeoutConfigSchema,
@@ -42,6 +47,11 @@ export interface ToolAuthProviderMapping {
   scopes?: string[];
   /** Alias to use when injecting (for multiple providers) */
   alias?: string;
+  /**
+   * The caller's named connection the tool needs, on a provider with `connections: true` (#1678): the call is refused
+   * with that connection's connect page until the caller connected it. Unset, the default connection.
+   */
+  connection?: string;
 }
 
 /**
@@ -57,6 +67,7 @@ const toolAuthProviderMappingSchema = z.union([
       required: z.boolean().optional().default(true),
       scopes: z.array(z.string()).optional(),
       alias: z.string().optional(),
+      connection: z.string().regex(CREDENTIAL_CONNECTION_PATTERN).optional(),
     })
     .strict(),
 ]);
@@ -74,6 +85,8 @@ export interface NormalizedToolAuthProvider {
   scopes?: string[];
   /** Local alias used when injecting (defaults to `name`). */
   alias: string;
+  /** The named connection the tool needs; absent for the default one. */
+  connection?: string;
 }
 
 /**
@@ -106,7 +119,14 @@ export function normalizeToolAuthProviders(refs: unknown): NormalizedToolAuthPro
         ? (obj['scopes'] as unknown[]).filter((s): s is string => typeof s === 'string')
         : undefined;
       const alias = typeof obj['alias'] === 'string' && obj['alias'].length > 0 ? (obj['alias'] as string) : name;
-      out.push({ name, required, alias, ...(scopes && scopes.length > 0 ? { scopes } : {}) });
+      const connection = obj['connection'];
+      out.push({
+        name,
+        required,
+        alias,
+        ...(scopes && scopes.length > 0 ? { scopes } : {}),
+        ...(isCredentialConnection(connection) && connection !== DEFAULT_CREDENTIAL_CONNECTION && { connection }),
+      });
     }
   }
   return out;
@@ -430,6 +450,11 @@ export interface ToolMetadata<InSchema = ToolInputType, OutSchema extends ToolOu
    *   name: 'sync-data',
    *   authProviders: ['github', 'jira']
    * })
+   * ```
+   *
+   * @example One of the caller's connections (`connections: true` on the provider)
+   * ```typescript
+   * @Tool({ name: 'work-repos', authProviders: [{ name: 'github', connection: 'work' }] })
    * ```
    *
    * @example Multiple providers with options

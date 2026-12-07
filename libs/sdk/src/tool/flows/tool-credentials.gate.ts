@@ -29,7 +29,7 @@
  * elicitation is asked to open each missing provider's connect page, and any
  * other client gets an `isError` result telling the model what to ask the user.
  */
-import { AUTH_PROVIDERS_ACCESSOR, CREDENTIALS_ACCESSOR } from '@frontmcp/auth';
+import { AUTH_PROVIDERS_ACCESSOR, credentialNameOf, CREDENTIALS_ACCESSOR } from '@frontmcp/auth';
 import type { Token } from '@frontmcp/di';
 
 import { AUTH_PROVIDERS_CONNECT, type AuthProvidersConnect } from '../../auth/vault/auth-providers.connect';
@@ -39,7 +39,7 @@ import { ToolCredentialsRequiredError } from '../../errors';
 
 /** Outcome for a single required provider whose credential is unavailable. */
 export interface MissingProvider {
-  /** Provider id (the credential key / registered provider name). */
+  /** Provider id (the credential key / registered provider name), as `<provider>:<connection>` for a named connection. */
   name: string;
   /** Best-effort connect/authorize URL to (re)authorize, if resolvable. */
   authUrl?: string;
@@ -62,8 +62,11 @@ export interface CredentialGateResult {
 
 /** Minimal shape of the documented `this.authProviders` accessor we depend on. */
 interface AuthProvidersLike {
-  get(name: string): Promise<unknown | null>;
+  get(name: string, options?: { connection?: string }): Promise<unknown | null>;
 }
+
+/** The connect page of a provider's connection for the caller. */
+type ConnectPageOf = (name: string, connection?: string) => ReturnType<AuthProvidersConnect['linkFor']>;
 
 /** Minimal shape of the wired `this.credentials` accessor we depend on. */
 interface CredentialsLike {
@@ -110,7 +113,7 @@ export async function evaluateToolCredentialGate(
   const connectPages = connectPagesOf(tryGet);
   const missing: MissingProvider[] = [];
   for (const provider of required) {
-    const missingProvider = await missingProviderOf(provider.name, authProviders, credentials, connectPages);
+    const missingProvider = await missingProviderOf(provider, authProviders, credentials, connectPages);
     if (missingProvider) missing.push(missingProvider);
   }
 
@@ -118,13 +121,11 @@ export async function evaluateToolCredentialGate(
 }
 
 /** The connect page of a provider for the caller, when a provider declares `connect`. */
-function connectPagesOf(
-  tryGet: <T>(token: Token<T>) => T | undefined,
-): ((name: string) => ReturnType<AuthProvidersConnect['linkFor']>) | undefined {
+function connectPagesOf(tryGet: <T>(token: Token<T>) => T | undefined): ConnectPageOf | undefined {
   const connect = tryGet(AUTH_PROVIDERS_CONNECT);
   if (!connect) return undefined;
   const context = tryGet(FRONTMCP_CONTEXT);
-  return (name) => connect.linkFor(name, context);
+  return (name, connection) => connect.linkFor(name, context, connection);
 }
 
 /**
@@ -144,18 +145,20 @@ function resolveAccessor<T>(
 /**
  * The provider when its credential is unavailable (undefined when available), preferring the documented
  * `this.authProviders` vault and falling back to the `this.credentials` vault (which also yields a connect URL, or
- * says the caller has to sign in, when absent).
+ * says the caller has to sign in, when absent). A named connection is looked for in `this.authProviders` only.
  */
 async function missingProviderOf(
-  name: string,
+  provider: Pick<NormalizedToolAuthProvider, 'name' | 'connection'>,
   authProviders: AuthProvidersLike | undefined,
   credentials: CredentialsLike | undefined,
-  connectPages: ((name: string) => ReturnType<AuthProvidersConnect['linkFor']>) | undefined,
+  connectPages: ConnectPageOf | undefined,
 ): Promise<MissingProvider | undefined> {
+  const { connection } = provider;
+  const name = credentialNameOf(provider.name, connection);
   // 1. authProviders vault — get() triggers load; non-null ⇒ available.
   if (authProviders) {
     try {
-      const resolved = await authProviders.get(name);
+      const resolved = await authProviders.get(provider.name, connection === undefined ? undefined : { connection });
       if (resolved) {
         return undefined;
       }
@@ -166,7 +169,7 @@ async function missingProviderOf(
 
   // 2. credentials vault — requireConnect reports connectivity + a resume URL.
   let viaCredentials: MissingProvider | undefined;
-  if (credentials) {
+  if (credentials && connection === undefined) {
     try {
       const res = await credentials.requireConnect({ key: name });
       if (res.connected) {
@@ -184,7 +187,7 @@ async function missingProviderOf(
   }
 
   // 3. The provider's connect page, for a caller connected by neither
-  const connectPage = connectPages?.(name);
+  const connectPage = connectPages?.(provider.name, connection);
   if (connectPage && 'url' in connectPage) {
     const { url, confirmationCode } = connectPage;
     return { name, authUrl: url, ...(confirmationCode !== undefined && { confirmationCode }) };

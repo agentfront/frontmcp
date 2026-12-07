@@ -9,6 +9,7 @@ export type {
   CredentialScope,
   LoadingStrategy,
   GetCredentialOptions,
+  CredentialConnectionOptions,
   ResolvedCredential,
   CredentialFactoryContext,
   CredentialFactory,
@@ -97,6 +98,16 @@ export {
   type AuthProvidersVaultStorageOptions,
   type CredentialVaultLock,
 } from './auth-providers.vault';
+
+// Connections: several credentials of one caller and provider
+export {
+  CREDENTIAL_CONNECTION_PATTERN,
+  DEFAULT_CREDENTIAL_CONNECTION,
+  credentialNameOf,
+  isCredentialConnection,
+  namedConnectionOf,
+  parseCredentialName,
+} from './credential-connection';
 
 // Upstream revocation (the providers' onRevoke)
 export { createUpstreamRevoker, UPSTREAM_REVOKE_TIMEOUT_MS } from './credential-upstream-revoke';
