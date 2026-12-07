@@ -10,6 +10,7 @@ import * as path from 'path';
 
 import { z } from '@frontmcp/lazy-zod';
 
+import { rejectOnToolError } from '../../../__test-utils__/helpers/direct-call.helpers';
 import {
   App,
   Job,
@@ -272,11 +273,13 @@ describe('startup and registration of scheduled workflows', () => {
     });
     try {
       await expect(
-        server.callTool('register_workflow', {
-          name: 'nightly',
-          trigger: 'schedule',
-          steps: [{ id: 'send', jobName: 'send-digest' }],
-        }),
+        rejectOnToolError(
+          server.callTool('register_workflow', {
+            name: 'nightly',
+            trigger: 'schedule',
+            steps: [{ id: 'send', jobName: 'send-digest' }],
+          }),
+        ),
       ).rejects.toThrow("A workflow registered at runtime can't have trigger: 'schedule'");
     } finally {
       await server.dispose();

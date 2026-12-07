@@ -8,6 +8,7 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { App, FlowControl, Job, JobContext, LogLevel, Plugin, Workflow, type FlowCtxOf } from '../../common';
 import { FrontMcpContextStorage } from '../../context';
 import { type DirectMcpServer } from '../../direct/direct.types';
@@ -380,7 +381,7 @@ describe('jobs:execute-job flow (#700)', () => {
   }
 
   async function runJob(name: string, input: Record<string, unknown> = {}): Promise<RunResult> {
-    const response = await server.callTool('execute_job', { name, input });
+    const response = await rejectOnToolError(server.callTool('execute_job', { name, input }));
     return response.structuredContent as unknown as RunResult;
   }
 
@@ -671,7 +672,7 @@ describe('jobs:execute-job flow (#700)', () => {
       'hooked_job:instance:execute:attempt=1',
     ]);
 
-    await expect(runJob('hooked_job', { who: 'mallory' })).rejects.toBeInstanceOf(JobNotAuthorizedError);
+    await expect(runJob('hooked_job', { who: 'mallory' })).rejects.toMatchObject({ code: 'JOB_NOT_AUTHORIZED' });
   });
 
   it("does not run an app's job hooks for another app's jobs", async () => {

@@ -428,7 +428,10 @@ describe('Dashboard tools without the HTTP gate', () => {
   it('refuses when the dashboard is disabled', async () => {
     const server = await directServer({ enabled: false });
     try {
-      await expect(server.callTool('dashboard.graph', {})).rejects.toMatchObject({ code: 'DASHBOARD_DISABLED' });
+      await expect(server.callTool('dashboard.graph', {})).resolves.toMatchObject({
+        isError: true,
+        _meta: { code: 'DASHBOARD_DISABLED' },
+      });
     } finally {
       await server.dispose();
     }
@@ -437,7 +440,10 @@ describe('Dashboard tools without the HTTP gate', () => {
   it('refuses without the token when auth is on', async () => {
     const server = await directServer({ enabled: true, auth: { enabled: true, token: TOKEN } });
     try {
-      await expect(server.callTool('dashboard.graph', {})).rejects.toMatchObject({ code: 'DASHBOARD_UNAUTHORIZED' });
+      await expect(server.callTool('dashboard.graph', {})).resolves.toMatchObject({
+        isError: true,
+        _meta: { code: 'DASHBOARD_UNAUTHORIZED' },
+      });
     } finally {
       await server.dispose();
     }

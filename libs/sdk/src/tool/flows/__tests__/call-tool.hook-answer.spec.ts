@@ -6,6 +6,7 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 
+import { rejectOnToolError } from '../../../__test-utils__/helpers/direct-call.helpers';
 import {
   App,
   FlowHooksOf,
@@ -19,7 +20,6 @@ import {
   type LogRecord,
 } from '../../../common';
 import { type DirectMcpServer } from '../../../direct/direct.types';
-import { InvalidOutputError } from '../../../errors';
 import { FrontMcpInstance } from '../../../front-mcp/front-mcp';
 
 const ToolHook = FlowHooksOf('tools:call-tool');
@@ -95,7 +95,9 @@ describe('ctx.respond() in a tools:call-tool hook', () => {
   });
 
   it('fails the call with INVALID_OUTPUT when the value does not match outputSchema', async () => {
-    await expect(server.callTool('get_ticket', { id: 'T-3' })).rejects.toBeInstanceOf(InvalidOutputError);
+    await expect(rejectOnToolError(server.callTool('get_ticket', { id: 'T-3' }))).rejects.toMatchObject({
+      code: 'INVALID_OUTPUT',
+    });
   });
 
   it('leaves a call no hook answers to the tool', async () => {

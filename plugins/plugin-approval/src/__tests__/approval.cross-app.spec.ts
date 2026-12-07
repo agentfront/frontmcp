@@ -22,6 +22,7 @@ import {
 import { createMemoryStorage, type RootStorage } from '@frontmcp/utils';
 
 import { ApprovalPlugin, ApprovalRequiredError } from '../index';
+import { throwingOnToolError } from './helpers/direct-call';
 
 const executed: string[] = [];
 
@@ -89,11 +90,13 @@ describe('ApprovalPlugin installed on one app of a server with several apps', ()
     @App({ id: 'billing', name: 'Billing', tools: [RefundTool, InvoiceTool] })
     class BillingApp {}
 
-    server = await FrontMcpInstance.createDirect({
-      info: { name: 'approval-cross-app', version: '1.0.0' },
-      apps: [ReposApp, BillingApp],
-      logging: { level: LogLevel.Off },
-    });
+    server = throwingOnToolError(
+      await FrontMcpInstance.createDirect({
+        info: { name: 'approval-cross-app', version: '1.0.0' },
+        apps: [ReposApp, BillingApp],
+        logging: { level: LogLevel.Off },
+      }),
+    );
   });
 
   afterEach(async () => {

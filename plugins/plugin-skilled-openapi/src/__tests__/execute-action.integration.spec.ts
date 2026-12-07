@@ -24,6 +24,7 @@ import { executeActionDescription } from '../tools/execute-action.schema';
 import { loadSkillDescription } from '../tools/load-skill.schema';
 import { runWorkflowDescription } from '../tools/run-workflow.schema';
 import { searchSkillDescription } from '../tools/search-skill.schema';
+import { rejectOnToolError } from './direct-call.fixture';
 
 const SERVICE_URL = 'https://203.0.113.10/v1';
 const BILLING_TOKEN = 'sk_live_billing_0123456789';
@@ -433,7 +434,15 @@ describe('execute_action with exposeOperationsAsInternalTools: false', () => {
   });
 
   it('leaves no operation tool for server code to call', async () => {
-    await expect(callOperation('getInvoice', { id: 'inv_1' }, withoutOperationTools)).rejects.toThrow(/not found/i);
+    await expect(
+      rejectOnToolError(
+        withoutOperationTools.callTool(
+          'call_operation',
+          { operationId: 'getInvoice', input: { id: 'inv_1' } },
+          { authContext: ANONYMOUS },
+        ),
+      ),
+    ).rejects.toThrow(/not found/i);
     expect(sent).toEqual([]);
   });
 });

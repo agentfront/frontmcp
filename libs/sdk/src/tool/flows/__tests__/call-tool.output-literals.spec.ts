@@ -7,10 +7,10 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 
+import { rejectOnToolError } from '../../../__test-utils__/helpers/direct-call.helpers';
 import { App, LogLevel, Tool, ToolContext } from '../../../common';
 import { connect } from '../../../direct/connect';
 import { type DirectMcpServer } from '../../../direct/direct.types';
-import { InvalidOutputError } from '../../../errors';
 import { FrontMcpInstance } from '../../../front-mcp/front-mcp';
 
 const RELEASE_DATE = new Date(Date.UTC(2026, 10, 9, 12, 30));
@@ -101,7 +101,7 @@ describe('outputSchema literals', () => {
       'render_chart_by_id',
       'summarize_chart',
     ])('fails %s, whose value is not what its literal declares, with INVALID_OUTPUT', async (name) => {
-      await expect(server.callTool(name, {})).rejects.toBeInstanceOf(InvalidOutputError);
+      await expect(rejectOnToolError(server.callTool(name, {}))).rejects.toMatchObject({ code: 'INVALID_OUTPUT' });
     });
 
     it('sends a matching number as text and structuredContent', async () => {

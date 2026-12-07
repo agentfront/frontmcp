@@ -4,6 +4,7 @@
  */
 import 'reflect-metadata';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import {
   App,
   FlowHooksOf,
@@ -360,6 +361,8 @@ describe('App.esm() plain-object tools', () => {
   it('checks the arguments against the JSON Schema inputSchema', async () => {
     const srv = await createGateway();
 
-    await expect(srv.callTool('acme.get_status', { service: 42 })).rejects.toThrow('Invalid tool input');
+    await expect(rejectOnToolError(srv.callTool('acme.get_status', { service: 42 }))).rejects.toThrow(
+      'Invalid tool input',
+    );
   });
 });

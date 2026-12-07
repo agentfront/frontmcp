@@ -420,6 +420,33 @@ describe('DirectMcpServerImpl', () => {
       );
     });
 
+    it('runs a call without authContext as an anonymous caller with the HTTP authInfo keys (#1705)', async () => {
+      const mockScope = createMockScope();
+      mockScope.runFlowForOutput.mockResolvedValue({ tools: [] });
+
+      const server = new DirectMcpServerImpl(mockScope as unknown as Scope);
+      await server.listTools();
+      await server.listTools();
+
+      const [first, second] = mockScope.runFlowForOutput.mock.calls.map(
+        ([, input]: [string, { ctx: { authInfo: Record<string, any> } }]) => input.ctx.authInfo,
+      );
+      expect(Object.keys(first).sort()).toEqual(
+        ['clientId', 'expiresAt', 'extra', 'scopes', 'sessionId', 'token', 'user'].sort(),
+      );
+      expect(Object.keys(first['extra']).sort()).toEqual(
+        ['principal', 'principalIssuer', 'sessionId', 'sessionPayload', 'user'].sort(),
+      );
+      expect(first).toMatchObject({
+        token: '',
+        scopes: ['anonymous'],
+        user: { sub: expect.stringMatching(/^anon:[0-9a-f]{32}$/), name: 'Anonymous' },
+        extra: { principal: { kind: 'anonymous' }, sessionId: first['sessionId'] },
+      });
+      expect(first['clientId']).toBe(first['user'].sub);
+      expect(second['user'].sub).toBe(first['user'].sub);
+    });
+
     it('should build auth info with user claims', async () => {
       const mockScope = createMockScope();
       mockScope.runFlowForOutput.mockResolvedValue({ tools: [] });
@@ -446,7 +473,7 @@ describe('DirectMcpServerImpl', () => {
       );
     });
 
-    it('should include extra data in auth info', async () => {
+    it('merges extra data into the auth info extra FrontMCP sets', async () => {
       const mockScope = createMockScope();
       mockScope.runFlowForOutput.mockResolvedValue({ tools: [] });
 
@@ -462,7 +489,7 @@ describe('DirectMcpServerImpl', () => {
         expect.objectContaining({
           ctx: expect.objectContaining({
             authInfo: expect.objectContaining({
-              extra: { customField: 'customValue' },
+              extra: expect.objectContaining({ customField: 'customValue', principal: expect.anything() }),
             }),
           }),
         }),

@@ -18,6 +18,7 @@ import {
 import { createMemoryStorage, type RootStorage } from '@frontmcp/utils';
 
 import { ApprovalPlugin, ApprovalRequiredError } from '../index';
+import { throwingOnToolError } from './helpers/direct-call';
 
 /** The gate keys approvals by the tool's full name, which includes its app id. */
 const AGENT_TOOL_ID = 'ops.invoke_release';
@@ -77,11 +78,13 @@ describe('ApprovalPlugin on an @Agent', () => {
     })
     class OpsApp {}
 
-    server = await FrontMcpInstance.createDirect({
-      info: { name: 'approval-agents', version: '1.0.0' },
-      apps: [OpsApp],
-      logging: { level: LogLevel.Off },
-    });
+    server = throwingOnToolError(
+      await FrontMcpInstance.createDirect({
+        info: { name: 'approval-agents', version: '1.0.0' },
+        apps: [OpsApp],
+        logging: { level: LogLevel.Off },
+      }),
+    );
   });
 
   afterEach(async () => {

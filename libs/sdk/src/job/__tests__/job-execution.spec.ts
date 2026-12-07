@@ -3,6 +3,7 @@ import 'reflect-metadata';
 import { z } from '@frontmcp/lazy-zod';
 import { type CallToolResult } from '@frontmcp/protocol';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { createTestFetchServer, rpc20260728 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, Job, JobContext, LogLevel, Provider } from '../../common';
 import { type DirectMcpServer } from '../../direct/direct.types';
@@ -10,7 +11,6 @@ import {
   CalledToolError,
   InvalidInputError,
   InvalidOutputError,
-  JobTimeoutError,
   PublicMcpError,
   ToolExecutionError,
 } from '../../errors';
@@ -174,7 +174,7 @@ describe('job execution', () => {
   });
 
   async function runJob(name: string) {
-    return server.callTool('execute_job', { name, input: {} });
+    return rejectOnToolError(server.callTool('execute_job', { name, input: {} }));
   }
 
   it('gives a job the providers of its app', async () => {
@@ -203,12 +203,12 @@ describe('job execution', () => {
   it("fails a run whose result does not match the job's outputSchema", async () => {
     const run = runJob('wrong_shape');
 
-    await expect(run).rejects.toBeInstanceOf(InvalidOutputError);
+    await expect(run).rejects.toMatchObject({ code: 'INVALID_OUTPUT' });
     await expect(run).rejects.toThrow('output does not match outputSchema at count');
   });
 
   it('does not run a job again when its result fails outputSchema, so its side effects happen once', async () => {
-    await expect(runJob('charge_card')).rejects.toBeInstanceOf(InvalidOutputError);
+    await expect(runJob('charge_card')).rejects.toMatchObject({ code: 'INVALID_OUTPUT' });
 
     expect(chargeRuns).toBe(1);
   });
@@ -335,7 +335,7 @@ describe('job execution', () => {
   it('still retries an attempt that timed out', async () => {
     slowRuns = 0;
 
-    await expect(runJob('slow_sync')).rejects.toBeInstanceOf(JobTimeoutError);
+    await expect(runJob('slow_sync')).rejects.toMatchObject({ code: 'JOB_TIMEOUT' });
     expect(slowRuns).toBe(2);
   });
 });

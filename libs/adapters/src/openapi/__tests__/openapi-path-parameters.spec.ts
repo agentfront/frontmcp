@@ -158,18 +158,17 @@ describe('an OpenAPI tool with a dot-segment path parameter', () => {
   });
 
   it.each(['..', '.'])('sends nothing for an id of %j', async (id) => {
-    const outcome = await server.callTool('replyToTicket', { id }).catch((error: unknown) => error);
+    const outcome = await server.callTool('replyToTicket', { id });
 
     expect(requestedUrls).toEqual([]);
-    expect(outcome).toBeInstanceOf(PublicMcpError);
-    expect((outcome as PublicMcpError).code).toBe('INVALID_PATH_PARAMETER');
+    expect(outcome).toMatchObject({ isError: true, _meta: { code: 'INVALID_PATH_PARAMETER' } });
   });
 
   it('sends nothing for an empty id', async () => {
-    const outcome = await server.callTool('replyToTicket', { id: '' }).catch((error: unknown) => error);
+    const outcome = await server.callTool('replyToTicket', { id: '' });
 
     expect(requestedUrls).toEqual([]);
-    expect((outcome as PublicMcpError).code).toBe('INVALID_PATH_PARAMETER');
+    expect(outcome).toMatchObject({ isError: true, _meta: { code: 'INVALID_PATH_PARAMETER' } });
   });
 
   it.each([

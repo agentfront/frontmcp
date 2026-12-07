@@ -7,6 +7,7 @@ import 'reflect-metadata';
 
 import type { OpenAPIV3 } from 'openapi-types';
 
+import type { CallToolResult } from '@frontmcp/protocol';
 import { App, FrontMcpInstance, LogLevel, type DirectMcpServer } from '@frontmcp/sdk';
 
 import OpenapiAdapter from '../openapi.adapter';
@@ -107,6 +108,13 @@ const spec: OpenAPIV3.Document = {
   },
 };
 
+/** The text of a call's isError result; fails the test when the call succeeded. */
+async function refusalTextOf(call: Promise<CallToolResult>): Promise<string> {
+  const result = await call;
+  expect(result).toMatchObject({ isError: true, _meta: { code: 'INVALID_INPUT' } });
+  return result.content.map((block) => (block.type === 'text' ? block.text : '')).join('\n');
+}
+
 describe('OpenAPI tool arguments', () => {
   const requestedUrls: string[] = [];
   const requestedBodies: unknown[] = [];
@@ -152,7 +160,7 @@ describe('OpenAPI tool arguments', () => {
   });
 
   it('refuses a value the spec does not allow, and sends nothing', async () => {
-    await expect(server.callTool('listTickets', { status: 'bogus' })).rejects.toThrow(
+    expect(await refusalTextOf(server.callTool('listTickets', { status: 'bogus' }))).toMatch(
       /Invalid arguments for tool 'listTickets': status:/,
     );
     expect(requestedUrls).toEqual([]);
@@ -184,7 +192,7 @@ describe('OpenAPI tool arguments', () => {
   });
 
   it('refuses a value that does not match the pattern of its parameter', async () => {
-    await expect(server.callTool('getCode', { code: 'aaa', region: 'EUROPE' })).rejects.toThrow(
+    expect(await refusalTextOf(server.callTool('getCode', { code: 'aaa', region: 'EUROPE' }))).toMatch(
       /Invalid arguments for tool 'getCode': region:/,
     );
     expect(requestedUrls).toEqual([]);
@@ -209,10 +217,10 @@ describe('OpenAPI tool arguments', () => {
   });
 
   it('keeps a pattern whose quantifiers overlap only with the i flag, and checks it without flags', async () => {
-    await expect(server.callTool('getSession', { name: 'ADA' })).rejects.toThrow(
+    expect(await refusalTextOf(server.callTool('getSession', { name: 'ADA' }))).toMatch(
       /Invalid arguments for tool 'getSession': name:/,
     );
-    await expect(server.callTool('getSession', { name: 'ada' })).rejects.toThrow(/name:/);
+    expect(await refusalTextOf(server.callTool('getSession', { name: 'ada' }))).toMatch(/name:/);
     expect(requestedUrls).toEqual([]);
     expect((await server.callTool('getSession', { name: 'Ada' })).isError).toBeFalsy();
   });

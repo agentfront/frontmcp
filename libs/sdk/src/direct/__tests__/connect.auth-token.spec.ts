@@ -131,7 +131,7 @@ describe('connect() with an authToken', () => {
     const client = await connect(config({ mode: 'public' }), { authToken: 'opaque-token' });
     try {
       expect(structured(await client.callTool('who_is_calling', {}))).toEqual({
-        sub: null,
+        sub: expect.stringMatching(/^anon:/),
         token: 'opaque-token',
         roles: [],
       });
@@ -144,7 +144,7 @@ describe('connect() with an authToken', () => {
     const client = await connect(config(undefined), { authToken: 'opaque-token' });
     try {
       expect(structured(await client.callTool('who_is_calling', {}))).toEqual({
-        sub: null,
+        sub: expect.stringMatching(/^anon:/),
         token: 'opaque-token',
         roles: [],
       });
@@ -157,7 +157,11 @@ describe('connect() with an authToken', () => {
     const token = await issuer.sign({ aud: AUDIENCE, realm: { roles: ['admin'] } }, 'alice');
     const client = await connect(config(undefined), { authToken: token });
     try {
-      expect(structured(await client.callTool('who_is_calling', {}))).toEqual({ sub: null, token, roles: [] });
+      expect(structured(await client.callTool('who_is_calling', {}))).toEqual({
+        sub: expect.stringMatching(/^anon:/),
+        token,
+        roles: [],
+      });
       await expect(client.callTool('refund_order', {})).rejects.toMatchObject({ data: { code: 'TOOL_NOT_FOUND' } });
     } finally {
       await client.close();
@@ -170,7 +174,7 @@ describe('connect() with an authToken', () => {
       const client = await server.connect({ authToken: 'opaque-token' });
       try {
         expect(structured(await client.callTool('who_is_calling', {}))).toEqual({
-          sub: null,
+          sub: expect.stringMatching(/^anon:/),
           token: 'opaque-token',
           roles: [],
         });

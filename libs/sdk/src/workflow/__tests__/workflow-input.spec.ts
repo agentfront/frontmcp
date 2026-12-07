@@ -6,6 +6,7 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { App, Job, JobContext, LogLevel, Workflow } from '../../common';
 import { type DirectMcpServer } from '../../direct/direct.types';
 import { InvalidInputError, JobNotAuthorizedError } from '../../errors';
@@ -115,11 +116,13 @@ describe('workflow input', () => {
   it('refuses input that does not match the inputSchema with INVALID_INPUT, before the run exists', async () => {
     const runsBefore = (await scopeRuns()).length;
 
-    const refusal = await server.callTool('execute_workflow', { name: 'greet', input: { name: 7 } }).catch((e) => e);
+    const refusal = await rejectOnToolError(
+      server.callTool('execute_workflow', { name: 'greet', input: { name: 7 } }),
+    ).catch((e) => e);
 
-    expect(refusal).toBeInstanceOf(InvalidInputError);
-    expect(refusal.getPublicMessage()).toMatch(/^Invalid input for workflow "greet"\nDetails: /);
-    expect(refusal.getPublicMessage()).toContain('"name"');
+    expect(refusal).toMatchObject({ code: 'INVALID_INPUT' });
+    expect(refusal.message).toMatch(/^Invalid input for workflow "greet"\nDetails: /);
+    expect(refusal.message).toContain('"name"');
     expect(await scopeRuns()).toHaveLength(runsBefore);
   });
 

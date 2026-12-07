@@ -14,6 +14,7 @@ import * as path from 'path';
 import { z } from '@frontmcp/lazy-zod';
 import { resetRuntimeContext } from '@frontmcp/utils';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { completionEventsOf } from '../../channel/sources/completion-events';
 import { type JobCompletionEvent } from '../../channel/sources/job-completion.source';
 import {
@@ -338,9 +339,11 @@ describe('a detached run', () => {
   it('is refused by an in-process server, which has no entry a runner can run again', async () => {
     const server = await open();
 
-    const refusal = server.callTool('execute_job', { name: 'count_job', input: { to: 1 } }, { authContext: alice });
+    const refusal = rejectOnToolError(
+      server.callTool('execute_job', { name: 'count_job', input: { to: 1 } }, { authContext: alice }),
+    );
 
-    await expect(refusal).rejects.toBeInstanceOf(JobRunnerUnavailableError);
+    await expect(refusal).rejects.toMatchObject({ code: 'JOB_RUNNER_UNAVAILABLE' });
     await expect(refusal).rejects.toHaveProperty('remedy.say', expect.stringMatching(/entry/));
   });
 

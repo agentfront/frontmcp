@@ -68,6 +68,7 @@ import type {
   WorkflowExecutionResult,
   WorkflowStatusResult,
 } from './client.types';
+import { directAuthInfo, type DirectAuthInfo } from './direct-auth-info';
 import { directEventsTransport } from './direct-events-transport';
 import {
   detectPlatform,
@@ -168,29 +169,12 @@ export class DirectClientImpl implements DirectClient {
     const sessionId = options?.session?.id ?? `direct:${randomUUID()}`;
     const clientInfo = options?.clientInfo ?? { name: 'mcp-client', version: '1.0.0' };
 
-    // Build auth info from options
-    const authInfo: Record<string, unknown> = {};
-    if (options?.authToken) {
-      authInfo['token'] = options.authToken;
-    }
-    if (options?.session?.user) {
-      authInfo['user'] = {
-        iss: 'direct',
-        ...options.session.user,
-        sub: options.session.user?.sub ?? 'direct',
-      };
-    }
-    if (options?.session?.scopes) {
-      authInfo['scopes'] = options.session.scopes;
-    }
-    if (options?.authToken) {
-      Object.assign(authInfo, await authInfoForToken(scope, options.authToken));
-    }
+    const authInfo = await connectAuthInfo(scope, options, sessionId);
 
     // Create in-memory server with auth context
     const { clientTransport, close } = await createInMemoryServer(scope, {
       sessionId,
-      authInfo: Object.keys(authInfo).length > 0 ? authInfo : undefined,
+      authInfo,
       workerEnv: options?.workerEnv,
     });
 
@@ -339,16 +323,16 @@ export class DirectClientImpl implements DirectClient {
     args?: Record<string, unknown>,
     options?: CallToolOptions,
   ): Promise<FormattedToolResult> {
+    // A model calls a tool by the name listTools() gave it
+    const toolName = this.providerToolNames?.toMcp(name) ?? name;
     // The MCP client sends a progress token with the call when it has a progress callback
     const result = await this.mcpClient.callTool(
-      { name: this.providerToolNames?.toMcp(name) ?? name, arguments: args ?? {} },
+      { name: toolName, arguments: args ?? {} },
       undefined,
       options?.onProgress && { onprogress: options.onProgress },
     );
     // An LLM platform's format has no place for isError, so a failed call rejects with the raw result
-    if (result.isError && this.platform !== 'raw') throw new ToolCallError(name, result as CallToolResult);
-    // The result type may vary depending on MCP SDK version
-    // formatResultForPlatform handles both content-based and toolResult-based responses
+    if (result.isError && this.platform !== 'raw') throw new ToolCallError(toolName, result as CallToolResult);
     return formatResultForPlatform(result, this.platform);
   }
 
@@ -899,4 +883,25 @@ function walkForFile(
 function isToolNotFound(error: unknown): boolean {
   const data = (error as { data?: unknown } | null)?.data;
   return typeof data === 'object' && data !== null && (data as { code?: unknown }).code === 'TOOL_NOT_FOUND';
+}
+
+/**
+ * The `AuthInfo` a `connect()` client's requests run with: the caller its `authToken` verifies to, else the user and
+ * scopes `session` names (or an anonymous caller), with the token, in the client's session.
+ */
+async function connectAuthInfo(
+  scope: Scope,
+  options: ConnectOptions | undefined,
+  sessionId: string,
+): Promise<DirectAuthInfo> {
+  const token = options?.authToken;
+  const verified = token ? await authInfoForToken(scope, token) : {};
+  if (verified.user && verified.extra) {
+    return { ...(verified as DirectAuthInfo), extra: { ...verified.extra, sessionId }, sessionId };
+  }
+  return directAuthInfo(
+    scope,
+    { ...(token ? { token } : {}), user: options?.session?.user, scopes: options?.session?.scopes },
+    sessionId,
+  );
 }

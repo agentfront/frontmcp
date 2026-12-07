@@ -95,9 +95,11 @@ const server = await create({
   cacheKey: 'my-service', // Reuse same instance on repeated calls
 });
 
-// Call tools directly
+// Call tools directly. A tool error is an isError result with _meta.code, as an MCP client gets it;
+// an unknown tool rejects with McpError -32602 (data.code TOOL_NOT_FOUND)
 const result = await server.callTool('calculate', { a: 2, b: 2, operation: 'add' });
-// Name the caller of one call: user claims, token, sessionId, extra, and the OAuth scopes it holds
+// Without authContext.user the call runs as an anonymous caller (anon:<id>, one per session), as an HTTP
+// request without a token. Name the caller of one call: user claims, token, sessionId, extra, and its OAuth scopes
 await server.callTool('calculate', { a: 1, b: 1, operation: 'add' }, { authContext: { scopes: ['math:use'] } });
 // Request metadata reaches this.context.metadata: userAgent, clientIp (an IP address) and
 // x-frontmcp-* customHeaders (other keys are dropped); x-frontmcp-trace-id continues a trace
@@ -182,6 +184,8 @@ const tools = await client.listTools();
 // Returns OpenAI format: [{ type: 'function', function: { name, description, parameters, strict } }]
 // strict is true when every argument is required, as OpenAI's strict mode needs; false with an optional argument
 
+// A string: the tool's text as it sent it (a JSON text stays a string), what an OpenAI tool message takes.
+// A namespaced tool (status-tools.get_status) is listed as status-tools_get_status, and callTool() takes that name.
 const result = await client.callTool('my-tool', { arg: 'value' });
 await client.close();
 ```
@@ -204,6 +208,8 @@ import { connectLangChain } from '@frontmcp/sdk';
 const client = await connectLangChain(MyServerConfig);
 const tools = await client.listTools();
 // Returns LangChain tool schema format
+const result = await client.callTool('my-tool', { arg: 'value' });
+// A string: the tool's text, as for OpenAI
 ```
 
 ### Vercel AI SDK
@@ -214,6 +220,8 @@ import { connectVercelAI } from '@frontmcp/sdk';
 const client = await connectVercelAI(MyServerConfig);
 const tools = await client.listTools();
 // Returns Vercel AI SDK format
+const result = await client.callTool('my-tool', { arg: 'value' });
+// One JSON value: the result's structuredContent, else its text parsed when it is JSON, else the text
 ```
 
 ### ConnectOptions

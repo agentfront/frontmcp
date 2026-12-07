@@ -11,6 +11,7 @@ import * as path from 'path';
 
 import { z } from '@frontmcp/lazy-zod';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { completionEventsOf } from '../../channel/sources/completion-events';
 import { type JobCompletionEvent } from '../../channel/sources/job-completion.source';
 import {
@@ -25,14 +26,7 @@ import {
   type LogRecord,
 } from '../../common';
 import { type DirectAuthContext, type DirectMcpServer } from '../../direct/direct.types';
-import {
-  JobAdmissionTimeoutError,
-  JobCancelledError,
-  JobRunFinishedError,
-  JobRunNotFoundError,
-  JobTimeoutError,
-  ResourceNotFoundError,
-} from '../../errors';
+import { JobCancelledError, JobTimeoutError, ResourceNotFoundError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
 import { JobExecutionManager } from '../execution/job-execution.manager';
@@ -553,9 +547,8 @@ describe('durable jobs', () => {
       );
       const { runId } = response.structuredContent as unknown as StartedRun;
 
-      const refusal = server.callTool('cancel_job', { runId }, { authContext: alice });
+      const refusal = rejectOnToolError(server.callTool('cancel_job', { runId }, { authContext: alice }));
 
-      await expect(refusal).rejects.toBeInstanceOf(JobRunFinishedError);
       await expect(refusal).rejects.toMatchObject({
         code: 'JOB_RUN_FINISHED',
         remedy: { tool: 'get_job_status', args: { runId } },
@@ -563,9 +556,10 @@ describe('durable jobs', () => {
     });
 
     it('refuses an unknown run with a remedy', async () => {
-      const refusal = server.callTool('cancel_job', { runId: 'no-such-run' }, { authContext: alice });
+      const refusal = rejectOnToolError(
+        server.callTool('cancel_job', { runId: 'no-such-run' }, { authContext: alice }),
+      );
 
-      await expect(refusal).rejects.toBeInstanceOf(JobRunNotFoundError);
       await expect(refusal).rejects.toMatchObject({ code: 'JOB_RUN_NOT_FOUND', remedy: { say: expect.any(String) } });
     });
 
@@ -574,8 +568,8 @@ describe('durable jobs', () => {
       await waitFor(() => entered.includes('c2'), 'the job to start');
 
       await expect(
-        server.callTool('cancel_job', { runId: started.runId }, { authContext: bob }),
-      ).rejects.toBeInstanceOf(JobRunNotFoundError);
+        rejectOnToolError(server.callTool('cancel_job', { runId: started.runId }, { authContext: bob })),
+      ).rejects.toMatchObject({ code: 'JOB_RUN_NOT_FOUND' });
       expect((await managerOf(server).getStatus(started.runId))?.state).toBe('running');
 
       await server.callTool('cancel_job', { runId: started.runId }, { authContext: alice });
@@ -593,13 +587,15 @@ describe('durable jobs', () => {
     });
 
     it('fails an inline run that is cancelled with JobCancelledError', async () => {
-      const inline = server.callTool('execute_job', { name: 'hang_job', input: { tag: 'c4' } }, { authContext: alice });
+      const inline = rejectOnToolError(
+        server.callTool('execute_job', { name: 'hang_job', input: { tag: 'c4' } }, { authContext: alice }),
+      );
       await waitFor(() => entered.includes('c4'), 'the job to start');
       const [run] = await managerOf(server).listRuns({ sessionId: 'alice-session', state: 'running' });
 
       await server.callTool('cancel_job', { runId: run.runId }, { authContext: alice });
 
-      await expect(inline).rejects.toBeInstanceOf(JobCancelledError);
+      await expect(inline).rejects.toMatchObject({ code: 'JOB_CANCELLED' });
     });
 
     it('cancels a run on a store that keeps no cancel requests of its own', async () => {
@@ -852,9 +848,11 @@ describe('durable jobs', () => {
     });
 
     it('applies jobs.defaultTimeoutMs to a job that sets no timeout', async () => {
-      const inline = server.callTool('execute_job', { name: 'default_timeout_job', input: { tag: 't2' } });
+      const inline = rejectOnToolError(
+        server.callTool('execute_job', { name: 'default_timeout_job', input: { tag: 't2' } }),
+      );
 
-      await expect(inline).rejects.toBeInstanceOf(JobTimeoutError);
+      await expect(inline).rejects.toMatchObject({ code: 'JOB_TIMEOUT' });
       expect(cleanups).toEqual(['t2:timeout']);
     });
 
@@ -1043,13 +1041,10 @@ describe('admission', () => {
       const busy = await startRun(server, 'hang_job', { tag: 'a1' });
       await waitFor(() => entered.includes('a1'), 'the first job to start');
 
-      const refusal = server.callTool(
-        'execute_job',
-        { name: 'quick_job', input: { tag: 'a2' } },
-        { authContext: alice },
+      const refusal = rejectOnToolError(
+        server.callTool('execute_job', { name: 'quick_job', input: { tag: 'a2' } }, { authContext: alice }),
       );
 
-      await expect(refusal).rejects.toBeInstanceOf(JobAdmissionTimeoutError);
       await expect(refusal).rejects.toMatchObject({
         code: 'JOB_ADMISSION_TIMEOUT',
         remedy: { say: expect.any(String) },
@@ -1076,7 +1071,7 @@ describe('admission', () => {
       jobs: { enabled: true, admission: { concurrency: 1, maxWaitMs: 200 } },
     });
     const call = (name: string, tag: string) =>
-      server.callTool('execute_job', { name, input: { tag } }, { authContext: alice });
+      rejectOnToolError(server.callTool('execute_job', { name, input: { tag } }, { authContext: alice }));
     const expectSlotFree = async () =>
       expect((await call('quick_job', 'next')).structuredContent).toEqual(
         expect.objectContaining({ state: 'completed' }),
@@ -1085,7 +1080,7 @@ describe('admission', () => {
       await expect(call('boom_job', 'l1')).rejects.toThrow('boom');
       await expectSlotFree();
 
-      await expect(call('retry_timeout_job', 'l2')).rejects.toBeInstanceOf(JobTimeoutError);
+      await expect(call('retry_timeout_job', 'l2')).rejects.toMatchObject({ code: 'JOB_TIMEOUT' });
       await expectSlotFree();
 
       const cancelled = await startRun(server, 'hang_job', { tag: 'l3' });
@@ -1143,8 +1138,10 @@ describe('admission', () => {
     });
     try {
       await expect(
-        server.callTool('execute_job', { name: 'quick_job', input: { tag: 'm1' } }, { authContext: alice }),
-      ).rejects.toBeInstanceOf(JobAdmissionTimeoutError);
+        rejectOnToolError(
+          server.callTool('execute_job', { name: 'quick_job', input: { tag: 'm1' } }, { authContext: alice }),
+        ),
+      ).rejects.toMatchObject({ code: 'JOB_ADMISSION_TIMEOUT' });
     } finally {
       await server.dispose();
     }
@@ -1262,10 +1259,8 @@ describe('jobs on the top-level sqlite store', () => {
     const first = await open();
     const second = await open();
     try {
-      const inline = first.callTool(
-        'execute_job',
-        { name: 'gated_fail_job', input: { tag: 'x2' } },
-        { authContext: alice },
+      const inline = rejectOnToolError(
+        first.callTool('execute_job', { name: 'gated_fail_job', input: { tag: 'x2' } }, { authContext: alice }),
       );
       await waitFor(() => entered.includes('x2'), 'the job to start');
       const [run] = await managerOf(first).listRuns({ jobId: 'gated_fail_job', state: 'running' });

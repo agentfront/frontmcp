@@ -24,6 +24,7 @@ import { createMemoryStorage, type RootStorage } from '@frontmcp/utils';
 
 import { ApprovalCheckPlugin, ApprovalPlugin, ApprovalRequiredError, ApprovalScope, ApprovalState } from '../index';
 import { ApprovalStorageStore } from '../stores';
+import { throwingOnToolError } from './helpers/direct-call';
 
 const PRE_APPROVED_CONTEXT = { type: 'deployment', identifier: 'prod-eu-blue' };
 
@@ -64,7 +65,7 @@ async function createServer(plugins: PluginType[]): Promise<DirectMcpServer> {
     info: { name: 'approval-enforcement', version: '1.0.0' },
     apps: [OpsApp],
     logging: { level: LogLevel.Off },
-  });
+  }).then(throwingOnToolError);
 }
 
 async function callTool(

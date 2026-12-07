@@ -206,18 +206,11 @@ async function whileBalanceRuns(server: DirectMcpServer, during: () => Promise<u
   await running;
 }
 
-/** The CachePluginConfigurationError a call failed with, the error itself or the one it wraps. */
-async function configurationErrorOf(work: Promise<unknown>): Promise<Error> {
-  const failure = await work.then(
-    () => undefined,
-    (error: unknown) => error,
-  );
-  const wrapped = failure as { originalError?: unknown; cause?: unknown } | undefined;
-  const error = [failure, wrapped?.originalError, wrapped?.cause].find(
-    (candidate) => candidate instanceof CachePluginConfigurationError,
-  );
-  expect(error).toBeInstanceOf(CachePluginConfigurationError);
-  return error as Error;
+/** The message of the CachePluginConfigurationError a call was refused with, from the `isError` answer it gets. */
+async function configurationErrorOf(work: Promise<CallToolResult>): Promise<Error> {
+  const result = await work;
+  expect(result.isError).toBe(true);
+  return new Error(result.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n'));
 }
 
 describe.each<[string, () => CachePluginOptions]>([

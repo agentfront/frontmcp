@@ -84,6 +84,7 @@ export type {
   VercelAITool,
   VercelAITools,
   FormattedToolResult,
+  JsonToolResult,
   FormattedTools,
 } from './llm-platform';
 
