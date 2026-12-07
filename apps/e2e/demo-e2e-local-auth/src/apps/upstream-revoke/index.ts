@@ -5,6 +5,8 @@ import { App, Tool, ToolContext } from '@frontmcp/sdk';
 export const CRM_REFRESH_TOKEN = 'crm-e2e-refresh-placeholder';
 export const LEDGER_TOKEN = 'ledger-e2e-strict-placeholder';
 export const WIKI_TOKEN = 'wiki-e2e-failing-placeholder';
+/** Kept only by the server's credential source, never by the vault. */
+export const NOTES_SOURCE_TOKEN = 'notes-e2e-source-placeholder';
 
 /** Keeps a credential for each provider, and one for `retired`, a provider no longer registered: only the index finds it. */
 @Tool({ name: 'connect-all', description: 'Keeps a credential for every provider', inputSchema: {} })

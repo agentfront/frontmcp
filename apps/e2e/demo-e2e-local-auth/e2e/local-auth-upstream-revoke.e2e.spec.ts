@@ -1,7 +1,8 @@
 /**
  * A provider's `onRevoke` on a real local-mode server with a SQLite vault (#1674): `revoke()`, `revokeAll()` and
  * `deleteUser()` call a fake RFC 7009 revocation endpoint before the vault deletes its copy, a failure is reported and
- * the copy deleted unless `strictRevoke` is set, and `revokeAll()` finds a credential only the vault's index lists.
+ * the copy deleted unless `strictRevoke` is set, `revokeAll()` finds a credential only the vault's index lists, and a
+ * credential only the credential source keeps is revoked upstream too.
  */
 import * as fs from 'fs';
 import { createServer, type Server } from 'http';
@@ -11,7 +12,7 @@ import * as path from 'path';
 
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
 
-import { CRM_REFRESH_TOKEN, LEDGER_TOKEN, WIKI_TOKEN } from '../src/apps/upstream-revoke';
+import { CRM_REFRESH_TOKEN, LEDGER_TOKEN, NOTES_SOURCE_TOKEN, WIKI_TOKEN } from '../src/apps/upstream-revoke';
 import { signInWithApiKey } from './sign-in';
 
 const SERVER_ENTRY = 'apps/e2e/demo-e2e-local-auth/src/main.upstream-revoke.ts';
@@ -91,6 +92,15 @@ describe('onRevoke and the vault index on a real server', () => {
 
   beforeEach(() => {
     endpoint.received.length = 0;
+  });
+
+  it('revokes upstream a credential only the credential source keeps', async () => {
+    const result = await client.tools.call('revoke-one', { provider: 'notes' });
+
+    expect(structured(result)).toEqual({ revoked: 'notes', stillKept: false });
+    expect(endpoint.received).toEqual([
+      { token: NOTES_SOURCE_TOKEN, token_type_hint: 'refresh_token', provider: 'notes', reason: 'revoke' },
+    ]);
   });
 
   it('revokes one credential upstream, then deletes it', async () => {

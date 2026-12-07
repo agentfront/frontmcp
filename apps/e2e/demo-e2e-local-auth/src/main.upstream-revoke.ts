@@ -1,9 +1,9 @@
-// A local-mode server whose providers revoke upstream with onRevoke, on a SQLite vault
-// (e2e/local-auth-upstream-revoke.e2e.spec.ts). REVOCATION_URL is the spec's fake RFC 7009 endpoint.
-import type { Credential, CredentialRevokeContext } from '@frontmcp/auth';
+// A local-mode server whose providers revoke upstream with onRevoke, on a SQLite vault and a credential source that
+// keeps one credential (e2e/local-auth-upstream-revoke.e2e.spec.ts). REVOCATION_URL is the spec's fake RFC 7009 endpoint.
+import type { Credential, CredentialRevokeContext, CredentialSource } from '@frontmcp/auth';
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
-import { UpstreamRevokeApp } from './apps/upstream-revoke';
+import { NOTES_SOURCE_TOKEN, UpstreamRevokeApp } from './apps/upstream-revoke';
 
 const port = parseInt(process.env['PORT'] ?? '3163', 10);
 const revocationUrl = process.env['REVOCATION_URL'] ?? 'http://127.0.0.1:9/revoke';
@@ -25,6 +25,15 @@ async function revokeAt(credential: Credential, { provider, reason, signal }: Cr
   });
   if (!response.ok) throw Object.assign(new Error(`revocation refused ${token}`), { status: response.status });
 }
+
+const keptBySource = new Map([['notes', NOTES_SOURCE_TOKEN]]);
+const source: CredentialSource = {
+  get: async ({ provider: name }) => {
+    const token = keptBySource.get(name);
+    return token ? { type: 'bearer', token } : null;
+  },
+  delete: async ({ provider: name }) => void keptBySource.delete(name),
+};
 
 const provider = (name: string) => ({
   name,
@@ -55,11 +64,13 @@ const provider = (name: string) => ({
   authProvidersVault: {
     audit: true,
     storage: { sqlite: { path: process.env['VAULT_SQLITE_PATH'] ?? '.frontmcp/upstream-revoke-e2e.sqlite' } },
+    source,
     providers: [
       { ...provider('crm'), onRevoke: revokeAt },
       provider('jira'),
       { ...provider('ledger'), onRevoke: revokeAt, strictRevoke: true },
       { ...provider('wiki'), onRevoke: revokeAt },
+      { ...provider('notes'), onRevoke: revokeAt },
     ],
   },
   transport: {
