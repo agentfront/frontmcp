@@ -1,9 +1,11 @@
 /**
  * A credential a tool resolved through `this.authProviders` never reaches the client (#1673, BC2-072): its value is
- * replaced with `[REDACTED]` in the result text, `structuredContent` and the error, and the server logs one warning
- * per request naming the provider, never the value.
+ * replaced with `[REDACTED]` in the result text (escaped JSON text included), `structuredContent` and the error, also
+ * on a cache hit, and the server logs one warning per request naming the provider, never the value.
  */
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
+
+import { SIGNER_KEY } from '../src/apps/credential-redaction';
 
 const TOKEN = 'github-e2e-redaction-placeholder';
 const WARNING = 'replaced with [REDACTED]';
@@ -81,5 +83,27 @@ describe('credential values in tool results', () => {
     expect(result).toHaveTextContent('[REDACTED]');
     expect(JSON.stringify(result.raw)).not.toContain(TOKEN);
     expect(logged).toEqual([]);
+  });
+
+  it('replaces a multiline key in JSON text, where its newlines are escaped', async () => {
+    const { result, logged } = await call('answer-signing-key');
+
+    expect(result).toBeSuccessful();
+    expect(result).toHaveTextContent('{"key":"[REDACTED]"}');
+    expect(JSON.stringify(result.raw)).not.toContain('signer-e2e-key-placeholder');
+    expect(JSON.stringify(result.raw)).not.toContain(JSON.stringify(SIGNER_KEY).slice(1, -1));
+    expect(logged).toHaveLength(1);
+  });
+
+  it('keeps the token out of a cached answer, on the call that caches it and on the hit', async () => {
+    const first = await call('cached-credential');
+    const hit = await call('cached-credential');
+
+    for (const { result } of [first, hit]) {
+      expect(result).toBeSuccessful();
+      expect(result).toHaveTextContent('[REDACTED]');
+      expect(JSON.stringify(result.raw)).not.toContain(TOKEN);
+    }
+    expect(hit.result).toHaveTextContent('"runs":1');
   });
 });

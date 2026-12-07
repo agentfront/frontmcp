@@ -1,5 +1,10 @@
 import { z } from '@frontmcp/lazy-zod';
+import { CachePlugin } from '@frontmcp/plugins';
 import { App, Tool, ToolContext, ToolError } from '@frontmcp/sdk';
+
+/** A multiline private key: a JSON text answer carries it with its newlines escaped. */
+export const SIGNER_KEY = '-----BEGIN PRIVATE KEY-----\nsigner-e2e-key-placeholder\n-----END PRIVATE KEY-----';
+const cachedRuns = { count: 0 };
 
 async function githubTokenOf(tool: ToolContext): Promise<string> {
   const resolved = await tool.authProviders.get('github');
@@ -47,9 +52,38 @@ class SerializeCredentialTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'answer-signing-key', description: 'Answers with the signer private key as JSON', inputSchema: {} })
+class AnswerSigningKeyTool extends ToolContext {
+  async execute() {
+    const resolved = await this.authProviders.get('signer');
+    return { key: resolved?.credential.type === 'private_key' ? resolved.credential.keyData : '' };
+  }
+}
+
+@Tool({
+  name: 'cached-credential',
+  description: 'Answers with the GitHub token, cached between calls',
+  inputSchema: {},
+  cache: { ttl: 60 },
+})
+class CachedCredentialTool extends ToolContext {
+  async execute() {
+    cachedRuns.count += 1;
+    return { token: await githubTokenOf(this), runs: cachedRuns.count };
+  }
+}
+
 @App({
   name: 'credential-redaction',
   description: 'Tools that answer with a credential they resolved (#1673)',
-  tools: [AnswerCredentialTextTool, AnswerCredentialStructuredTool, FailWithCredentialTool, SerializeCredentialTool],
+  plugins: [CachePlugin.init({ type: 'memory', defaultTTL: 60 })],
+  tools: [
+    AnswerCredentialTextTool,
+    AnswerCredentialStructuredTool,
+    FailWithCredentialTool,
+    SerializeCredentialTool,
+    AnswerSigningKeyTool,
+    CachedCredentialTool,
+  ],
 })
 export class CredentialRedactionApp {}
