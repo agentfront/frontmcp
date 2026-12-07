@@ -128,6 +128,7 @@ export const CHAIN_METHODS: ReadonlySet<string> = new Set([
   'deepPartial',
   'required',
   'passthrough',
+  'loose',
   'strict',
   'strip',
   'catchall',

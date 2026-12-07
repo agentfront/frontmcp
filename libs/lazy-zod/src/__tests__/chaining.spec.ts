@@ -147,6 +147,11 @@ describe('chain methods on lazy schemas', () => {
       expect(base().strict().safeParse({ a: 'x', b: 1, extra: 1 }).success).toBe(false);
       expect(base().strip().parse({ a: 'x', b: 1, extra: 1 })).toEqual({ a: 'x', b: 1 });
     });
+    it('.loose, deferred like .passthrough', () => {
+      const loose = base().loose();
+      expect(isLazy(loose)).toBe(true);
+      expect(loose.parse({ a: 'x', b: 1, extra: 1 })).toEqual({ a: 'x', b: 1, extra: 1 });
+    });
     it('.keyof', () => {
       const keys = base().keyof();
       expect(keys.parse('a')).toBe('a');

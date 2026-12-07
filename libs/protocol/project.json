@@ -94,12 +94,18 @@
     "build": {
       "executor": "nx:run-commands",
       "dependsOn": ["build-cjs", "build-esm"],
+      "inputs": [
+        "production",
+        "^production",
+        "{workspaceRoot}/scripts/cjs-interop-in-place.mjs",
+        "{workspaceRoot}/scripts/escape-non-ascii.mjs"
+      ],
       "options": {
         "commands": [
           "node scripts/strip-dist-from-pkg.js libs/protocol/dist/package.json && node scripts/fix-protocol-esm-reexports.js",
           "node scripts/inject-esm-require-banner.js libs/protocol/dist/esm",
           "node libs/protocol/esbuild.mcp-sdk.js libs/protocol/dist/mcp",
-          "node scripts/cjs-interop-in-place.mjs libs/protocol/dist/index.js",
+          "node scripts/cjs-interop-in-place.mjs libs/protocol/dist/index.js libs/protocol/dist/mcp/core.js libs/protocol/dist/mcp/server.js libs/protocol/dist/mcp/server-ajv.js libs/protocol/dist/mcp/client.js",
           "node scripts/escape-non-ascii.mjs libs/protocol/dist"
         ],
         "parallel": false

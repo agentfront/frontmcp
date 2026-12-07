@@ -3,18 +3,29 @@
 // bundles are written as ASCII, so V8 keeps their source one byte per character. Browser and workerd builds keep
 // importing the SDK's packages (see the #mcp-sdk/* imports of package.json).
 const path = require('node:path');
-const { copyFileSync, mkdirSync } = require('node:fs');
+const { copyFileSync, mkdirSync, readFileSync } = require('node:fs');
 const esbuild = require('esbuild');
 
 const NAMESPACE = 'mcp-sdk';
+// What the core bundle's zod reads a schema deferred by DEFERRED from
+const DEFERRED_SCHEMA = '__frontmcpDeferredSchema';
 // The SDK's zod is the one FrontMCP's schemas use, so a server loads a single copy (#951)
 const BUNDLED_ZOD = new Set(['zod', 'zod/v4']);
 // The protocol's schemas, of which a server uses a few, are built with FrontMCP's lazy factories on first use (#948)
 const LAZY_SCHEMA_BUNDLES = new Set(['core']);
-const LAZY_ZOD = `const zod=require("@frontmcp/lazy-zod/zod");const{internalZ}=require("@frontmcp/lazy-zod");
+const LAZY_ZOD = `const zod=require("@frontmcp/lazy-zod/zod");const{internalZ,lazyZ}=require("@frontmcp/lazy-zod");
 const lazy={};for(const name of Object.keys(zod))lazy[name]=typeof internalZ[name]==="function"?internalZ[name]:zod[name];
-module.exports=lazy;`;
+module.exports=lazy;Object.defineProperty(lazy,${JSON.stringify(DEFERRED_SCHEMA)},{value:lazyZ});`;
 const SDK_PACKAGE = /^@modelcontextprotocol\/(core|server|client|node)(\/.*)?$/;
+// Module-level values of the SDK that build protocol schemas when it loads, each built on first use instead (#948):
+// a core schema that spreads other schemas' shapes, and the elicitation key sets that read five schemas' shapes.
+const DEFERRED = [
+  { file: /[\\/]@modelcontextprotocol[\\/]core[\\/]dist[\\/](?:auth|schemas)-[\w-]+\.cjs$/, shapeReaders: true },
+  {
+    file: /[\\/]@modelcontextprotocol[\\/]server[\\/]dist[\\/]src-[\w-]+\.cjs$/,
+    values: ['ROOT_KEYS', 'PROPERTY_KEYS_BY_TYPE', 'SUPPORTED_STRING_FORMATS'],
+  },
+];
 
 const OWN_SOURCES = path.join(__dirname, 'src', 'mcp-sdk');
 // The SDK's Responses and Headers: plain ones inside a request the Node transport handles (src/mcp-sdk/node-web.ts)
@@ -68,6 +79,67 @@ function entrySource({ from, lazy = {} }) {
   return `Object.defineProperties(exports,Object.getOwnPropertyDescriptors(require(${literal(from)})));${lazyExports.join('')}`;
 }
 
+/** Where `const <name> = <init>;` starts at the start of a line, and where its initializer starts and ends. */
+function constDeclaration(source, name) {
+  const declaration = `const ${name} = `;
+  const start = source.startsWith(declaration) ? 0 : source.indexOf(`\n${declaration}`) + 1;
+  if (start === 0 && !source.startsWith(declaration)) {
+    throw new Error(
+      `The MCP SDK no longer declares ${name} at the top of a module: update DEFERRED in esbuild.mcp-sdk.js`,
+    );
+  }
+  const from = start + declaration.length;
+  let depth = 0;
+  let quote;
+  for (let index = from; index < source.length; index++) {
+    const char = source[index];
+    if (quote) {
+      if (char === '\\') index++;
+      else if (char === quote) quote = undefined;
+    } else if (char === '`') {
+      throw new Error(`${name} is initialized with a template literal, which DEFERRED doesn't read`);
+    } else if (char === '"' || char === "'") quote = char;
+    else if ('([{'.includes(char)) depth++;
+    else if (')]}'.includes(char)) depth--;
+    else if (char === ';' && depth === 0) return { start, from, end: index };
+  }
+  throw new Error(`${name}'s declaration doesn't end`);
+}
+
+/** The module-level `const <name>Schema = ...;` of a module whose initializer reads another schema's `.shape`. */
+function schemasReadingShapes(source) {
+  const names = [...source.matchAll(/^const (\w+Schema) = /gm)].map((match) => match[1]);
+  const readers = names.filter((name) => {
+    const { from, end } = constDeclaration(source, name);
+    return source.slice(from, end).includes('.shape');
+  });
+  if (names.length > 0 && readers.length === 0)
+    throw new Error('No MCP SDK schema reads a shape any more: drop shapeReaders');
+  return readers;
+}
+
+/**
+ * The source of an SDK module with the module-level values DEFERRED names built on first use: a schema becomes a
+ * lazy-zod stand-in, and a value becomes a function that builds it once, called where the value was read.
+ */
+function withDeferredValues(source, { schemas = [], values = [], shapeReaders = false }) {
+  let result = source;
+  if (shapeReaders) schemas = [...schemas, ...schemasReadingShapes(source)];
+  for (const name of schemas) {
+    const { from, end } = constDeclaration(result, name);
+    const init = result.slice(from, end);
+    result = `${result.slice(0, from)}require("zod/v4").${DEFERRED_SCHEMA}(() => ${init})${result.slice(end)}`;
+  }
+  for (const name of values) {
+    const { start, from, end } = constDeclaration(result, name);
+    const init = result.slice(from, end);
+    const rest = result.slice(end + 1).replace(new RegExp(`\\b${name}\\b`, 'g'), `${name}$()`);
+    if (!rest.includes(`${name}$()`)) throw new Error(`${name} is declared but never read`);
+    result = `${result.slice(0, start)}let ${name}$value;\nconst ${name}$ = () => (${name}$value ??= ${init});${rest}`;
+  }
+  return result;
+}
+
 /** Points `@modelcontextprotocol/*` imports of FrontMCP's own build at `#mcp-sdk/<bundle>`. */
 const mcpSdkImports = {
   name: 'mcp-sdk-imports',
@@ -100,6 +172,12 @@ function vendorPlugin(name, owner) {
             : { path: '@frontmcp/lazy-zod/zod', external: true };
         }
         return { path: args.path, namespace: NAMESPACE, pluginData: 'dependency' };
+      });
+      build.onLoad({ filter: /\.cjs$/ }, (args) => {
+        const deferred = DEFERRED.find(({ file }) => file.test(args.path));
+        return deferred
+          ? { contents: withDeferredValues(readFileSync(args.path, 'utf8'), deferred), loader: 'js' }
+          : undefined;
       });
       build.onLoad({ filter: /.*/, namespace: NAMESPACE }, (args) => ({
         contents:
@@ -147,7 +225,7 @@ async function buildMcpSdk(outdir) {
   copyFileSync(path.join(serverPackage, 'LICENSE'), path.join(outdir, 'LICENSE'));
 }
 
-module.exports = { BUNDLE_OF, buildMcpSdk, mcpSdkImports };
+module.exports = { BUNDLE_OF, buildMcpSdk, mcpSdkImports, withDeferredValues };
 
 if (require.main === module) {
   buildMcpSdk(path.resolve(process.argv[2] ?? 'libs/protocol/dist/mcp')).catch((error) => {

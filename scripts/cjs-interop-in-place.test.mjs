@@ -53,3 +53,21 @@ test('builds one view per required module, with the values and default esbuild g
   assert.equal(shared.first.default, cjs);
   assert.equal(shared.second, original.second);
 });
+
+test('hands back a module flagged __esModule itself, with the values esbuild reads through its view', () => {
+  const entry = `import * as a from 'esm'; import def from 'esm'; export const first = a; export const second = def;`;
+  const { code } = transformSync(entry, { format: 'cjs', minifyWhitespace: true });
+  const rewritten = shareInteropViews(code);
+  const esm = Object.defineProperty({ value: 1, default: 'd' }, '__esModule', { value: true });
+  const loadWith = (source) => {
+    const module = { exports: {} };
+    vm.runInNewContext(`(function (module, exports, require) {${source}\n})`)(module, module.exports, () => esm);
+    return module.exports;
+  };
+  const original = loadWith(code);
+  const shared = loadWith(rewritten);
+  assert.equal(shared.first, esm);
+  assert.equal(shared.first.value, original.first.value);
+  assert.equal(shared.second, original.second);
+  assert.equal(shared.second, 'd');
+});

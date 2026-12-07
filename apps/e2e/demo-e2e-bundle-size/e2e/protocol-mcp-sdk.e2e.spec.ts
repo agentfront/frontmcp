@@ -74,6 +74,29 @@ describe("@frontmcp/protocol's MCP SDK bundles", () => {
     expect(result).toEqual({ lazy: true, valid: true, invalidPath: ['params', 'name'], shapeMethod: 'tools/call' });
   });
 
+  it('build no protocol schema when they load, and the OpenID discovery schema parses as the SDK package’s (#948)', () => {
+    const result = run([
+      `let built = 0;`,
+      `const Module = require('node:module');`,
+      `const compile = Module.prototype._compile;`,
+      `Module.prototype._compile = function (code, file) {`,
+      `  if (file.endsWith('lazy-zod/dist/zod.js')) code = code.replace('function init(inst,def){if(!inst._zod){', 'function init(inst,def){if(!inst._zod){globalThis.__built = (globalThis.__built || 0) + 1;');`,
+      `  return compile.call(this, code, file);`,
+      `};`,
+      `require('./libs/protocol/dist/mcp/server.js');`,
+      `const core = require('./libs/protocol/dist/mcp/core.js');`,
+      `const atLoad = globalThis.__built || 0;`,
+      `const upstream = require('@modelcontextprotocol/core/internal');`,
+      `const discovery = { issuer: 'https://id.example.com', authorization_endpoint: 'https://id.example.com/a', token_endpoint: 'https://id.example.com/t', jwks_uri: 'https://id.example.com/j', response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'], code_challenge_methods_supported: ['S256'] };`,
+      `const parsed = core.OpenIdProviderDiscoveryMetadataSchema.parse(discovery);`,
+      `const refused = core.OpenIdProviderDiscoveryMetadataSchema.safeParse({ issuer: 1 }).error.issues;`,
+      `process.stdout.write(JSON.stringify({ atLoad, same: JSON.stringify(parsed) === JSON.stringify(upstream.OpenIdProviderDiscoveryMetadataSchema.parse(discovery)), sameRefusal: JSON.stringify(refused) === JSON.stringify(upstream.OpenIdProviderDiscoveryMetadataSchema.safeParse({ issuer: 1 }).error.issues), keys: Object.keys(core.OpenIdProviderDiscoveryMetadataSchema.shape).length === Object.keys(upstream.OpenIdProviderDiscoveryMetadataSchema.shape).length }));`,
+    ]);
+
+    // The four built at load are z.iso.datetime() and z.coerce.number(), which internalZ leaves as zod's own
+    expect(result).toEqual({ atLoad: 4, same: true, sameRefusal: true, keys: true });
+  });
+
   it('serve the client from its own bundle, and its stdio transport loads cross-spawn when first read', () => {
     const result = run([
       `const client = require('@frontmcp/protocol/client');`,
