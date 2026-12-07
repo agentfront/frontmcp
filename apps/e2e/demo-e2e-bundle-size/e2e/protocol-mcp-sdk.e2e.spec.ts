@@ -1,0 +1,79 @@
+/**
+ * A CommonJS process runs the MCP SDK from @frontmcp/protocol's own bundles (dist/mcp), which are ASCII and load Ajv
+ * only for a server or client built without a JSON Schema validator (#948).
+ *
+ * Needs the packages built: `nx run-many -t build -p sdk plugin-webmcp`.
+ */
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+import { workspaceRoot } from './helpers/browser-bundle';
+
+const MCP_SDK_BUNDLES = resolve(workspaceRoot, 'libs/protocol/dist/mcp');
+
+function run(lines: string[]): Record<string, unknown> {
+  const script = [
+    `const loaded = (pattern) => Object.keys(require.cache).filter((file) => pattern.test(file)).map((file) => require('node:path').basename(file)).sort();`,
+    ...lines,
+  ].join('\n');
+  return JSON.parse(execFileSync(process.execPath, ['-e', script], { cwd: workspaceRoot, encoding: 'utf8' }));
+}
+
+describe("@frontmcp/protocol's MCP SDK bundles", () => {
+  it('are ASCII, so V8 keeps their source one byte per character', () => {
+    const bundles = readdirSync(MCP_SDK_BUNDLES).filter((file) => file.endsWith('.js'));
+
+    expect(bundles.sort()).toEqual(['client.js', 'core.js', 'node.js', 'server-ajv.js', 'server.js']);
+    for (const bundle of bundles) {
+      expect(readFileSync(join(MCP_SDK_BUNDLES, bundle), 'latin1')).not.toMatch(/[^\x00-\x7f]/);
+    }
+  });
+
+  it('serve the server under require(), without Ajv or the SDK packages', () => {
+    const result = run([
+      `const protocol = require('@frontmcp/protocol');`,
+      `const atLoad = { bundles: loaded(/[\\\\/]protocol[\\\\/]dist[\\\\/]mcp[\\\\/]/), packages: loaded(/node_modules[\\\\/]@modelcontextprotocol[\\\\/]/) };`,
+      `new protocol.McpServer({ name: 'bundled', version: '1.0.0' }, { capabilities: {}, jsonSchemaValidator: { getValidator: () => () => ({ valid: true }) } });`,
+      `const withValidator = loaded(/server-ajv\\.js$/);`,
+      `new protocol.McpServer({ name: 'bundled', version: '1.0.0' }, { capabilities: {} });`,
+      `const zodCopies = loaded(/[\\\\/]zod[\\\\/]v4[\\\\/]classic[\\\\/]external\\.cjs$/).length;`,
+      `process.stdout.write(JSON.stringify({ atLoad, withValidator, withoutValidator: loaded(/server-ajv\\.js$/), zodCopies }));`,
+    ]);
+
+    expect(result).toEqual({
+      atLoad: { bundles: ['core.js', 'server.js'], packages: [] },
+      withValidator: [],
+      withoutValidator: ['server-ajv.js'],
+      zodCopies: 1,
+    });
+  });
+
+  it('build the SDK validator the first time FrontMCP builds one, and it checks values', () => {
+    const result = run([
+      `const { AjvJsonSchemaValidator } = require('@frontmcp/protocol');`,
+      `const before = loaded(/server-ajv\\.js$/);`,
+      `const validate = new AjvJsonSchemaValidator().getValidator({ type: 'object', properties: { a: { type: 'number' } }, required: ['a'] });`,
+      `process.stdout.write(JSON.stringify({ before, after: loaded(/server-ajv\\.js$/), ok: validate({ a: 1 }).valid, refused: validate({ a: 'one' }).valid }));`,
+    ]);
+
+    expect(result).toEqual({ before: [], after: ['server-ajv.js'], ok: true, refused: false });
+  });
+
+  it('serve the client from its own bundle, and its stdio transport loads cross-spawn when first read', () => {
+    const result = run([
+      `const client = require('@frontmcp/protocol/client');`,
+      `void client.Client;`,
+      `const withClient = { bundles: loaded(/[\\\\/]protocol[\\\\/]dist[\\\\/]mcp[\\\\/]/), crossSpawn: loaded(/[\\\\/]cross-spawn[\\\\/]index\\.js$/) };`,
+      `const isClass = typeof client.StdioClientTransport === 'function';`,
+      `process.stdout.write(JSON.stringify({ withClient, isClass, crossSpawn: loaded(/[\\\\/]cross-spawn[\\\\/]index\\.js$/), packages: loaded(/node_modules[\\\\/]@modelcontextprotocol[\\\\/]/) }));`,
+    ]);
+
+    expect(result).toEqual({
+      withClient: { bundles: ['client.js', 'core.js', 'server.js'], crossSpawn: [] },
+      isClass: true,
+      crossSpawn: ['index.js'],
+      packages: [],
+    });
+  });
+});

@@ -32,28 +32,11 @@
           "libs/protocol/src/client.ts",
           "libs/protocol/src/lazy-client.ts",
           "libs/protocol/src/lazy-mcp-streamable-http.ts",
+          "libs/protocol/src/lazy-mcp-server.ts",
           "libs/protocol/src/clients.ts"
         ],
         "assets": ["libs/protocol/README.md", "libs/protocol/CHANGELOG.md", "LICENSE", "libs/protocol/package.json"],
-        "esbuildOptions": {
-          "minifyWhitespace": true,
-          "outExtension": {
-            ".js": ".js"
-          },
-          "external": [
-            "@frontmcp/lazy-zod",
-            "@modelcontextprotocol/client",
-            "@modelcontextprotocol/core",
-            "@modelcontextprotocol/node",
-            "@modelcontextprotocol/server",
-            "#mcp-streamable-http",
-            "#mcp-server",
-            "#server-types",
-            "#stdio-client",
-            "#stdio-server",
-            "#client"
-          ]
-        }
+        "esbuildConfig": "libs/protocol/esbuild.cjs.config.js"
       },
       "dependsOn": ["^build"]
     },
@@ -84,6 +67,7 @@
           "libs/protocol/src/client.ts",
           "libs/protocol/src/lazy-client.ts",
           "libs/protocol/src/lazy-mcp-streamable-http.ts",
+          "libs/protocol/src/lazy-mcp-server.ts",
           "libs/protocol/src/clients.ts"
         ],
         "esbuildOptions": {
@@ -114,6 +98,7 @@
         "commands": [
           "node scripts/strip-dist-from-pkg.js libs/protocol/dist/package.json && node scripts/fix-protocol-esm-reexports.js",
           "node scripts/inject-esm-require-banner.js libs/protocol/dist/esm",
+          "node libs/protocol/esbuild.mcp-sdk.js libs/protocol/dist/mcp",
           "node scripts/escape-non-ascii.mjs libs/protocol/dist"
         ],
         "parallel": false

@@ -46,6 +46,7 @@
     "#mcp-server": {
       "workerd": "./src/node-mcp-server.ts",
       "browser": "./src/browser-mcp-server.ts",
+      "require": "./src/lazy-mcp-server.ts",
       "import": "./src/node-mcp-server.ts",
       "default": "./src/node-mcp-server.ts"
     },
@@ -74,6 +75,78 @@
       "require": "./src/lazy-client.ts",
       "import": "./src/client.ts",
       "default": "./src/client.ts"
+    },
+    "#mcp-sdk/core": {
+      "workerd": "@modelcontextprotocol/core",
+      "worker": "@modelcontextprotocol/core",
+      "browser": "@modelcontextprotocol/core",
+      "node": {
+        "require": "./dist/mcp/core.js"
+      },
+      "default": "@modelcontextprotocol/core"
+    },
+    "#mcp-sdk/core-internal": {
+      "workerd": "@modelcontextprotocol/core/internal",
+      "worker": "@modelcontextprotocol/core/internal",
+      "browser": "@modelcontextprotocol/core/internal",
+      "node": {
+        "require": "./dist/mcp/core.js"
+      },
+      "default": "@modelcontextprotocol/core/internal"
+    },
+    "#mcp-sdk/server": {
+      "workerd": "@modelcontextprotocol/server",
+      "worker": "@modelcontextprotocol/server",
+      "browser": "@modelcontextprotocol/server",
+      "node": {
+        "require": "./dist/mcp/server.js"
+      },
+      "default": "@modelcontextprotocol/server"
+    },
+    "#mcp-sdk/server-stdio": {
+      "workerd": "@modelcontextprotocol/server/stdio",
+      "worker": "@modelcontextprotocol/server/stdio",
+      "browser": "@modelcontextprotocol/server/stdio",
+      "node": {
+        "require": "./dist/mcp/server.js"
+      },
+      "default": "@modelcontextprotocol/server/stdio"
+    },
+    "#mcp-sdk/server-ajv": {
+      "workerd": "@modelcontextprotocol/server/validators/ajv",
+      "worker": "@modelcontextprotocol/server/validators/ajv",
+      "browser": "@modelcontextprotocol/server/validators/ajv",
+      "node": {
+        "require": "./dist/mcp/server-ajv.js"
+      },
+      "default": "@modelcontextprotocol/server/validators/ajv"
+    },
+    "#mcp-sdk/node": {
+      "workerd": "@modelcontextprotocol/node",
+      "worker": "@modelcontextprotocol/node",
+      "browser": "@modelcontextprotocol/node",
+      "node": {
+        "require": "./dist/mcp/node.js"
+      },
+      "default": "@modelcontextprotocol/node"
+    },
+    "#mcp-sdk/client": {
+      "workerd": "@modelcontextprotocol/client",
+      "worker": "@modelcontextprotocol/client",
+      "browser": "@modelcontextprotocol/client",
+      "node": {
+        "require": "./dist/mcp/client.js"
+      },
+      "default": "@modelcontextprotocol/client"
+    },
+    "#mcp-sdk/client-stdio": {
+      "workerd": "@modelcontextprotocol/client/stdio",
+      "worker": "@modelcontextprotocol/client/stdio",
+      "browser": "@modelcontextprotocol/client/stdio",
+      "node": {
+        "require": "./dist/mcp/client.js"
+      },
+      "default": "@modelcontextprotocol/client/stdio"
     }
   },
   "type": "commonjs",

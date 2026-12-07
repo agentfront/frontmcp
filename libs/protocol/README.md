@@ -20,6 +20,8 @@ You don't install it yourself: `@frontmcp/sdk` depends on it. It needs Node.js 2
 
 The browser build swaps in browser versions of the server and Streamable HTTP modules through the package's `imports` map. The stdio transports need Node.js: in a browser or worker build they throw when constructed.
 
+Under `require()` on Node.js, the MCP SDK runs from bundles of its CommonJS builds in `dist/mcp` (`core`, `server`, `node`, `client`, `server-ajv`), chosen through the `#mcp-sdk/*` imports; browser, Worker and ESM builds import the SDK packages themselves. The bundles are ASCII, so V8 keeps their source at one byte per character, and their shims load Ajv (`server-ajv`) only for a server or client built without a `jsonSchemaValidator`; FrontMCP always passes one, and builds Ajv with the first JSON Schema it checks. The SDK's own dependencies (zod, `@hono/node-server`, `eventsource`, …) still resolve from its packages. The SDK's license is in `dist/mcp/LICENSE`.
+
 ## Protocol 2026-07-28
 
 The MCP SDK v1 supported protocol revisions up to `2025-11-25`, so the types of revision `2026-07-28` are defined here; FrontMCP's own 2026-07-28 dispatcher and client use them. They only add to the earlier types, because a FrontMCP server serves both revisions on the same endpoint. See [Protocol versions](https://frontmcp.dev/reference/server/protocol-versions) for what the revision changed and how FrontMCP picks one per request.
@@ -42,4 +44,4 @@ Inside the monorepo, this is the only package that imports the MCP SDK packages 
 
 ## License
 
-Apache-2.0. See [LICENSE](https://github.com/agentfront/frontmcp/blob/main/LICENSE).
+Apache-2.0. See [LICENSE](https://github.com/agentfront/frontmcp/blob/main/LICENSE). The bundled MCP SDK is Apache-2.0 too (`dist/mcp/LICENSE`).

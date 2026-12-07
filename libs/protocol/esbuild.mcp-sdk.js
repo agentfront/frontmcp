@@ -1,0 +1,126 @@
+// The MCP SDK as a Node process loads it from @frontmcp/protocol: its CommonJS builds bundled into dist/mcp/ (#948).
+// Its shims build Ajv only when a server or client is given no validator, which FrontMCP always gives, and the
+// bundles are written as ASCII, so V8 keeps their source one byte per character. Browser and workerd builds keep
+// importing the SDK's packages (see the #mcp-sdk/* imports of package.json).
+const path = require('node:path');
+const { copyFileSync, mkdirSync } = require('node:fs');
+const esbuild = require('esbuild');
+
+const NAMESPACE = 'mcp-sdk';
+const SDK_PACKAGE = /^@modelcontextprotocol\/(core|server|client|node)(\/.*)?$/;
+
+// Each bundle by the SDK modules it holds; a second module of a bundle is read the first time one of its exports is
+const BUNDLES = {
+  core: { from: '@modelcontextprotocol/core/internal' },
+  server: {
+    from: '@modelcontextprotocol/server',
+    lazy: { StdioServerTransport: '@modelcontextprotocol/server/stdio' },
+  },
+  'server-ajv': { from: '@modelcontextprotocol/server/validators/ajv' },
+  node: { from: '@modelcontextprotocol/node' },
+  client: {
+    from: '@modelcontextprotocol/client',
+    lazy: { StdioClientTransport: '@modelcontextprotocol/client/stdio' },
+  },
+};
+
+// The bundle that serves each SDK specifier FrontMCP or the SDK imports, and the #mcp-sdk/* import FrontMCP's build
+// names it by
+const BUNDLE_OF = {
+  '@modelcontextprotocol/core': ['core', 'core'],
+  '@modelcontextprotocol/core/internal': ['core', 'core-internal'],
+  '@modelcontextprotocol/server': ['server', 'server'],
+  '@modelcontextprotocol/server/stdio': ['server', 'server-stdio'],
+  '@modelcontextprotocol/server/validators/ajv': ['server-ajv', 'server-ajv'],
+  '@modelcontextprotocol/node': ['node', 'node'],
+  '@modelcontextprotocol/client': ['client', 'client'],
+  '@modelcontextprotocol/client/stdio': ['client', 'client-stdio'],
+};
+
+const SHIMS = {
+  '@modelcontextprotocol/server/_shims': `exports.process=require("node:process");
+Object.defineProperty(exports,"DefaultJsonSchemaValidator",{enumerable:true,get:()=>require("./server-ajv.js").AjvJsonSchemaValidator});`,
+  '@modelcontextprotocol/client/_shims': `exports.CORS_IS_POSSIBLE=false;
+Object.defineProperty(exports,"DefaultJsonSchemaValidator",{enumerable:true,get:()=>require("./server-ajv.js").AjvJsonSchemaValidator});`,
+};
+
+const literal = (value) => JSON.stringify(value);
+
+function entrySource({ from, lazy = {} }) {
+  const lazyExports = Object.entries(lazy).map(
+    ([name, specifier]) =>
+      `Object.defineProperty(exports,${literal(name)},{enumerable:true,get:()=>require(${literal(specifier)})[${literal(name)}]});`,
+  );
+  return `Object.defineProperties(exports,Object.getOwnPropertyDescriptors(require(${literal(from)})));${lazyExports.join('')}`;
+}
+
+/** Points `@modelcontextprotocol/*` imports of FrontMCP's own build at `#mcp-sdk/<bundle>`. */
+const mcpSdkImports = {
+  name: 'mcp-sdk-imports',
+  setup(build) {
+    build.onResolve({ filter: SDK_PACKAGE }, (args) =>
+      BUNDLE_OF[args.path] ? { path: `#mcp-sdk/${BUNDLE_OF[args.path][1]}`, external: true } : undefined,
+    );
+  },
+};
+
+function vendorPlugin(name, owner) {
+  const ownerRequire = `require("node:module").createRequire(require.resolve(${literal(owner)}))`;
+  return {
+    name: 'mcp-sdk-vendor',
+    setup(build) {
+      build.onResolve({ filter: /.*/, namespace: NAMESPACE }, (args) => ({ path: args.path, external: true }));
+      build.onResolve({ filter: /^[^./]/ }, (args) => {
+        if (args.kind === 'entry-point') return undefined;
+        if (SHIMS[args.path]) return { path: args.path, namespace: NAMESPACE, pluginData: 'shim' };
+        const [bundle] = BUNDLE_OF[args.path] ?? [];
+        if (bundle) return bundle === name ? undefined : { path: `./${bundle}.js`, external: true };
+        if (SDK_PACKAGE.test(args.path)) throw new Error(`${args.path} is not one of the MCP SDK bundles`);
+        if (args.path.startsWith('node:')) return { path: args.path, external: true };
+        return { path: args.path, namespace: NAMESPACE, pluginData: 'dependency' };
+      });
+      build.onLoad({ filter: /.*/, namespace: NAMESPACE }, (args) => ({
+        contents:
+          args.pluginData === 'shim' ? SHIMS[args.path] : `module.exports=${ownerRequire}(${literal(args.path)});`,
+        loader: 'js',
+      }));
+    },
+  };
+}
+
+/** Writes dist/mcp/<bundle>.js for each bundle, with the SDK's license next to them. */
+async function buildMcpSdk(outdir) {
+  mkdirSync(outdir, { recursive: true });
+  for (const [name, bundle] of Object.entries(BUNDLES)) {
+    const owner = bundle.from.split('/').slice(0, 2).join('/');
+    await esbuild.build({
+      stdin: {
+        contents: entrySource(bundle),
+        resolveDir: process.cwd(),
+        loader: 'js',
+        sourcefile: `mcp-sdk/${name}.js`,
+      },
+      outfile: path.join(outdir, `${name}.js`),
+      bundle: true,
+      format: 'cjs',
+      platform: 'node',
+      target: 'node24',
+      minifyWhitespace: true,
+      charset: 'ascii',
+      legalComments: 'none',
+      logLevel: 'warning',
+      plugins: [vendorPlugin(name, owner)],
+    });
+  }
+  const serverPackage = path.resolve(path.dirname(require.resolve('@modelcontextprotocol/server')), '..');
+  copyFileSync(path.join(serverPackage, 'LICENSE'), path.join(outdir, 'LICENSE'));
+}
+
+module.exports = { BUNDLE_OF, buildMcpSdk, mcpSdkImports };
+
+if (require.main === module) {
+  buildMcpSdk(path.resolve(process.argv[2] ?? 'libs/protocol/dist/mcp')).catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
