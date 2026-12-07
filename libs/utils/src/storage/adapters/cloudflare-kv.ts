@@ -2,15 +2,16 @@
  * Cloudflare Workers KV storage adapter.
  *
  * Backs the generic {@link StorageAdapter} with a Cloudflare **KV namespace**
- * binding, so factory-based stores (sessions, elicitation, bundle cache, …) can
- * run on Workers via `{ type: 'cloudflare-kv', cloudflareKv: { namespace } }`.
+ * binding, so factory-based stores (Remember, cache, bundle cache, …) can run on
+ * Workers via `{ type: 'cloudflare-kv', cloudflareKv: { binding } }` (default
+ * binding `FRONTMCP_KV`) or `{ cloudflareKv: { namespace } }`.
  *
  * Cloudflare KV is an eventually-consistent key/value store, NOT Redis. Some
  * `StorageAdapter` operations have no faithful KV implementation and throw
  * {@link StorageNotSupportedError} rather than silently returning wrong data:
  *   - **Atomic counters** (`incr`/`decr`/`incrBy`): KV has no atomic increment;
- *     a get+put is racy under eventual consistency. Use a Durable Object for
- *     atomic state (the forthcoming `@frontmcp/adapters/cloudflare` DO host).
+ *     a get+put is racy under eventual consistency. Use the
+ *     `cloudflare-durable-object` or `cloudflare-d1` store for atomic state.
  *   - **Conditional writes** (`ifNotExists`/`ifExists`, `deleteIfEquals`): KV has no compare-and-set.
  *   - **TTL introspection** (`ttl`): KV does not expose a key's remaining TTL.
  *
@@ -24,6 +25,12 @@ import type { CloudflareKvAdapterOptions, CloudflareKvNamespace, SetOptions } fr
 import { matchesPattern } from '../utils/pattern';
 import { validateTTL } from '../utils/ttl';
 import { BaseStorageAdapter } from './base';
+import { DEFAULT_KV_BINDING, requireWorkerBinding } from './cloudflare-bindings';
+
+function isKvNamespace(value: unknown): value is CloudflareKvNamespace {
+  const candidate = value as Partial<CloudflareKvNamespace> | undefined;
+  return typeof candidate?.get === 'function' && typeof candidate.put === 'function' && typeof candidate.list === 'function';
+}
 
 /** Cloudflare KV's documented minimum `expirationTtl` (seconds). */
 const CF_KV_MIN_TTL_SECONDS = 60;
@@ -42,18 +49,22 @@ function literalPrefix(pattern: string): string {
 export class CloudflareKvStorageAdapter extends BaseStorageAdapter {
   protected readonly backendName = 'cloudflare-kv';
 
-  private readonly kv: CloudflareKvNamespace;
+  private readonly boundNamespace?: CloudflareKvNamespace;
+  private readonly binding: string;
   private readonly keyPrefix: string;
 
-  constructor(options: CloudflareKvAdapterOptions) {
+  constructor(options: CloudflareKvAdapterOptions = {}) {
     super();
-    if (!options?.namespace) {
-      throw new Error(
-        'CloudflareKvStorageAdapter: a bound KV `namespace` is required (resolve it from the Worker `env`).',
-      );
-    }
-    this.kv = options.namespace;
+    this.boundNamespace = options.namespace;
+    this.binding = options.binding ?? DEFAULT_KV_BINDING;
     this.keyPrefix = options.keyPrefix ?? '';
+  }
+
+  /** The namespace given, else the Worker's binding, read at each call so a later `env` is seen. */
+  private get kv(): CloudflareKvNamespace {
+    return (
+      this.boundNamespace ?? requireWorkerBinding(this.binding, this.backendName, '[[kv_namespaces]]', isKvNamespace)
+    );
   }
 
   // ── Lifecycle ──────────────────────────────────────────────────────────
@@ -89,7 +100,7 @@ export class CloudflareKvStorageAdapter extends BaseStorageAdapter {
       throw new StorageNotSupportedError(
         'conditional set (ifNotExists/ifExists)',
         this.backendName,
-        'Cloudflare KV has no compare-and-set; use a Durable Object for atomic conditional writes.',
+        'Cloudflare KV has no compare-and-set; use the cloudflare-durable-object or cloudflare-d1 store for atomic conditional writes.',
       );
     }
     const putOptions =
@@ -166,7 +177,7 @@ export class CloudflareKvStorageAdapter extends BaseStorageAdapter {
     throw new StorageNotSupportedError(
       'incr/decr/incrBy',
       this.backendName,
-      'Cloudflare KV has no atomic increment (a get+put is racy under eventual consistency). Use a Durable Object for atomic counters.',
+      'Cloudflare KV has no atomic increment (a get+put is racy under eventual consistency). Use the cloudflare-durable-object or cloudflare-d1 store for atomic counters.',
     );
   }
 
@@ -174,7 +185,7 @@ export class CloudflareKvStorageAdapter extends BaseStorageAdapter {
     throw new StorageNotSupportedError(
       'deleteIfEquals',
       this.backendName,
-      'Cloudflare KV has no compare-and-set; use a Durable Object for an atomic compare-and-delete.',
+      'Cloudflare KV has no compare-and-set; use the cloudflare-durable-object or cloudflare-d1 store for an atomic compare-and-delete.',
     );
   }
 

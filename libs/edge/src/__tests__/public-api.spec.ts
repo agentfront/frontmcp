@@ -1,3 +1,5 @@
+import * as utils from '@frontmcp/utils';
+
 import * as edge from '../index';
 import * as authStore from '../auth-store';
 import * as decoratedWorker from '../decorated-worker';
@@ -19,5 +21,14 @@ describe('@frontmcp/edge public API', () => {
     expect(edge.DurableObjectStorageAdapter).toBe(authStore.DurableObjectStorageAdapter);
     expect(edge.DurableObjectStorageClient).toBe(authStore.DurableObjectStorageClient);
     expect(edge.AuthStoreCallError).toBe(authStore.AuthStoreCallError);
+  });
+
+  it('exports the Durable Object class and the adapters of the Cloudflare stores (#1632)', () => {
+    expect(edge.StorageDurableObject).toBe(authStore.StorageDurableObject);
+    expect(edge.AuthStoreDurableObject).toBe(edge.StorageDurableObject);
+    expect(edge.CloudflareKvStorageAdapter).toBe(utils.CloudflareKvStorageAdapter);
+    expect(edge.CloudflareD1StorageAdapter).toBe(utils.CloudflareD1StorageAdapter);
+    expect(edge.CloudflareDurableObjectStorageAdapter).toBe(utils.CloudflareDurableObjectStorageAdapter);
+    expect(edge.setWorkerBindings).toBe(utils.setWorkerBindings);
   });
 });

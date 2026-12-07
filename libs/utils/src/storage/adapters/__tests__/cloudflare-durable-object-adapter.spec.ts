@@ -1,0 +1,116 @@
+/**
+ * The Durable Object store: the Worker-side adapter sends each call to one instance, which runs it on its storage.
+ */
+import { createStorage } from '../../factory';
+import { setWorkerBindings } from '../cloudflare-bindings';
+import {
+  CloudflareDurableObjectStorageAdapter,
+  DurableObjectStorageAdapter,
+  DurableObjectStoreCallError,
+  serveDurableObjectStorageCall,
+  type DurableObjectKeyValueStorage,
+} from '../cloudflare-durable-object';
+
+function fakeStorage(): DurableObjectKeyValueStorage {
+  const rows = new Map<string, unknown>();
+  return {
+    get: async (key) => structuredClone(rows.get(key)),
+    put: async (key, value) => void rows.set(key, structuredClone(value)),
+    delete: async (key) => rows.delete(key),
+    list: async () => new Map([...rows].map(([key, value]) => [key, structuredClone(value)])),
+  };
+}
+
+/** A namespace whose instances are made on first use, one per name, as Cloudflare does. */
+function fakeNamespace() {
+  const instances = new Map<string, DurableObjectStorageAdapter>();
+  return {
+    instances,
+    idFromName: jest.fn((name: string) => name),
+    get: jest.fn((id: unknown) => {
+      const name = String(id);
+      if (!instances.has(name)) instances.set(name, new DurableObjectStorageAdapter(fakeStorage()));
+      const adapter = instances.get(name) as DurableObjectStorageAdapter;
+      return { fetch: (request: Request) => serveDurableObjectStorageCall(adapter, request) };
+    }),
+  };
+}
+
+afterEach(() => setWorkerBindings({}));
+
+describe('CloudflareDurableObjectStorageAdapter', () => {
+  it('runs every call in the instance frontmcp-store of the Worker binding FRONTMCP_STORE', async () => {
+    const namespace = fakeNamespace();
+    setWorkerBindings({ FRONTMCP_STORE: namespace });
+    const firstIsolate = await createStorage({ type: 'cloudflare-durable-object' });
+    const secondIsolate = await createStorage({ type: 'cloudflare-durable-object' });
+
+    await firstIsolate.set('rate:1', '0', { ttlSeconds: 60 });
+    expect(await secondIsolate.incr('rate:1')).toBe(1);
+    expect(await firstIsolate.ttl('rate:1')).toBe(60);
+    expect(namespace.idFromName).toHaveBeenCalledWith('frontmcp-store');
+    expect([...namespace.instances.keys()]).toEqual(['frontmcp-store']);
+  });
+
+  it('keeps stores with other instance names apart', async () => {
+    const namespace = fakeNamespace();
+    const tasks = new CloudflareDurableObjectStorageAdapter({ namespace, name: 'tasks' });
+    const limits = new CloudflareDurableObjectStorageAdapter({ namespace, name: 'limits' });
+
+    await tasks.set('k', 'task');
+    expect(await limits.get('k')).toBeNull();
+    expect(await tasks.get('k')).toBe('task');
+  });
+
+  it('lets one of many concurrent compare-and-sets win', async () => {
+    const adapter = new CloudflareDurableObjectStorageAdapter({ namespace: fakeNamespace() });
+    await adapter.set('task', 'working');
+
+    const outcomes = await Promise.all(
+      ['completed', 'failed', 'cancelled'].map((status) => adapter.setIfEquals('task', 'working', status)),
+    );
+
+    expect(outcomes.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('reports a call the instance refused with its operation and error', async () => {
+    const adapter = new CloudflareDurableObjectStorageAdapter({ namespace: fakeNamespace() });
+    await adapter.set('text', 'abc');
+
+    await expect(adapter.incr('text')).rejects.toThrow(DurableObjectStoreCallError);
+    await expect(adapter.incr('text')).rejects.toThrow(/Durable Object store incr failed .*not an integer/);
+  });
+
+  it('names a missing binding, and pings false without it', async () => {
+    const adapter = new CloudflareDurableObjectStorageAdapter({ binding: 'LIMITS' });
+
+    expect(await adapter.ping()).toBe(false);
+    await expect(adapter.get('k')).rejects.toThrow(
+      'durable-object: the Worker has no binding "LIMITS". Declare it in wrangler.toml ([[durable_objects.bindings]])',
+    );
+  });
+
+  it('names a binding of another kind', async () => {
+    setWorkerBindings({ FRONTMCP_STORE: 'a string var' });
+
+    await expect(new CloudflareDurableObjectStorageAdapter().get('k')).rejects.toThrow(
+      `the Worker's binding "FRONTMCP_STORE" is not a [[durable_objects.bindings]] binding`,
+    );
+  });
+});
+
+describe('serveDurableObjectStorageCall', () => {
+  it('refuses a body that is not JSON, and a call that is not a storage operation', async () => {
+    const adapter = new DurableObjectStorageAdapter(fakeStorage());
+
+    const notJson = await serveDurableObjectStorageCall(adapter, new Request('https://s/', { method: 'POST', body: 'x' }));
+    const notOperation = await serveDurableObjectStorageCall(
+      adapter,
+      new Request('https://s/', { method: 'POST', body: JSON.stringify({ op: 'disconnect', args: [] }) }),
+    );
+
+    expect(notJson.status).toBe(400);
+    expect(await notJson.json()).toEqual({ error: { name: 'TypeError', message: 'The store call is not JSON.' } });
+    expect(notOperation.status).toBe(400);
+  });
+});

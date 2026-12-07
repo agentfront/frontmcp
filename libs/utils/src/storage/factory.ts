@@ -139,14 +139,18 @@ async function createAdapter(type: StorageType, config: StorageConfig): Promise<
     }
 
     case 'cloudflare-kv': {
-      if (!config.cloudflareKv) {
-        throw new StorageConfigError(
-          'cloudflare-kv',
-          "cloudflare-kv requires `cloudflareKv: { namespace }` (the KV binding can't be auto-detected)",
-        );
-      }
       const { CloudflareKvStorageAdapter } = await import('./adapters/cloudflare-kv.js');
       return new CloudflareKvStorageAdapter(config.cloudflareKv);
+    }
+
+    case 'cloudflare-d1': {
+      const { CloudflareD1StorageAdapter } = await import('./adapters/cloudflare-d1.js');
+      return new CloudflareD1StorageAdapter(config.cloudflareD1);
+    }
+
+    case 'cloudflare-durable-object': {
+      const { CloudflareDurableObjectStorageAdapter } = await import('./adapters/cloudflare-durable-object.js');
+      return new CloudflareDurableObjectStorageAdapter(config.cloudflareDurableObject);
     }
 
     case 'auto':

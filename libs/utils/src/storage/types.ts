@@ -618,10 +618,63 @@ export interface CloudflareKvNamespace {
  * bindings don't exist as env vars and can't be auto-detected.
  */
 export interface CloudflareKvAdapterOptions {
-  /** The bound KV namespace. */
-  namespace: CloudflareKvNamespace;
+  /** The bound KV namespace. Without it, the namespace is the Worker's binding `binding`. */
+  namespace?: CloudflareKvNamespace;
+  /** The Worker binding of the KV namespace, read when the store is first used. @default 'FRONTMCP_KV' */
+  binding?: string;
   /** Key prefix applied to all keys. @default '' */
   keyPrefix?: string;
+}
+
+/** The result of a D1 statement's `run()`: how many rows it changed. */
+export interface CloudflareD1RunResult {
+  meta: { changes?: number };
+}
+
+/** Minimal structural subset of a Cloudflare `D1PreparedStatement` the `cloudflare-d1` adapter uses. */
+export interface CloudflareD1PreparedStatement {
+  bind(...values: unknown[]): CloudflareD1PreparedStatement;
+  first<Row = Record<string, unknown>>(): Promise<Row | null>;
+  all<Row = Record<string, unknown>>(): Promise<{ results: Row[] }>;
+  run(): Promise<CloudflareD1RunResult>;
+}
+
+/** Minimal structural subset of a Cloudflare `D1Database` binding the `cloudflare-d1` adapter uses. */
+export interface CloudflareD1Database {
+  prepare(query: string): CloudflareD1PreparedStatement;
+  batch(statements: CloudflareD1PreparedStatement[]): Promise<unknown[]>;
+}
+
+/** Cloudflare D1 adapter options (when type='cloudflare-d1'): one table of keys, values and expiry times. */
+export interface CloudflareD1AdapterOptions {
+  /** The bound D1 database. Without it, the database is the Worker's binding `binding`. */
+  database?: CloudflareD1Database;
+  /** The Worker binding of the D1 database, read when the store is first used. @default 'FRONTMCP_DB' */
+  binding?: string;
+  /** The table the keys are kept in, created when missing. @default 'frontmcp_kv' */
+  table?: string;
+  /** Key prefix applied to all keys. @default '' */
+  keyPrefix?: string;
+}
+
+/** Minimal structural subset of a Cloudflare `DurableObjectNamespace` binding. */
+export interface CloudflareDurableObjectNamespace {
+  idFromName(name: string): unknown;
+  get(id: unknown): { fetch(request: Request): Promise<Response> };
+}
+
+/**
+ * Cloudflare Durable Object adapter options (when type='cloudflare-durable-object'): every call runs in one Durable
+ * Object instance, so reads see every write and compare-and-set is atomic. The class is `@frontmcp/edge`'s
+ * `StorageDurableObject`.
+ */
+export interface CloudflareDurableObjectAdapterOptions {
+  /** The bound Durable Object namespace. Without it, the namespace is the Worker's binding `binding`. */
+  namespace?: CloudflareDurableObjectNamespace;
+  /** The Worker binding of the Durable Object namespace. @default 'FRONTMCP_STORE' */
+  binding?: string;
+  /** The name of the instance every call goes to; stores with other names keep apart. @default 'frontmcp-store' */
+  name?: string;
 }
 
 /** SQLite adapter options (type 'sqlite', from `@frontmcp/storage-sqlite`): processes on one file share its keys. */
@@ -645,7 +698,15 @@ export interface SqliteAdapterOptions {
 /**
  * Storage backend type.
  */
-export type StorageType = 'memory' | 'redis' | 'upstash' | 'cloudflare-kv' | 'sqlite' | 'auto';
+export type StorageType =
+  | 'memory'
+  | 'redis'
+  | 'upstash'
+  | 'cloudflare-kv'
+  | 'cloudflare-d1'
+  | 'cloudflare-durable-object'
+  | 'sqlite'
+  | 'auto';
 
 /**
  * Configuration for createStorage factory.
@@ -657,6 +718,9 @@ export interface StorageConfig {
    * - 'redis': Redis (production)
    * - 'upstash': Upstash Redis (edge deployment, with pub/sub)
    * - 'sqlite': A local SQLite file, shared by the processes on one machine (no pub/sub)
+   * - 'cloudflare-kv': A Cloudflare KV namespace (eventually consistent: no counters or compare-and-set)
+   * - 'cloudflare-d1': A Cloudflare D1 database (strongly consistent, compare-and-set)
+   * - 'cloudflare-durable-object': One Cloudflare Durable Object (strongly consistent, compare-and-set)
    * - 'auto': Auto-detect based on environment variables
    * @default 'auto'
    */
@@ -676,6 +740,16 @@ export interface StorageConfig {
    * Cloudflare KV adapter options (when type='cloudflare-kv').
    */
   cloudflareKv?: CloudflareKvAdapterOptions;
+
+  /**
+   * Cloudflare D1 adapter options (when type='cloudflare-d1').
+   */
+  cloudflareD1?: CloudflareD1AdapterOptions;
+
+  /**
+   * Cloudflare Durable Object adapter options (when type='cloudflare-durable-object').
+   */
+  cloudflareDurableObject?: CloudflareDurableObjectAdapterOptions;
 
   /**
    * Upstash adapter options (when type='upstash').
