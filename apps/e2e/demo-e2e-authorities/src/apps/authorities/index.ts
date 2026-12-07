@@ -1,6 +1,7 @@
 import { App } from '@frontmcp/sdk';
 
 import AdminRelayAgent from './agents/admin-relay.agent';
+import AdminBriefingPrompt from './prompts/admin-briefing.prompt';
 import EscalationBriefPrompt from './prompts/escalation-brief.prompt';
 import AdminConfigResource from './resources/admin-config.resource';
 import PublicInfoResource from './resources/public-info.resource';
@@ -32,7 +33,7 @@ import TenantScopedTool from './tools/tenant-scoped.tool';
   ],
   agents: [AdminRelayAgent],
   resources: [AdminConfigResource, PublicInfoResource],
-  prompts: [EscalationBriefPrompt],
+  prompts: [EscalationBriefPrompt, AdminBriefingPrompt],
   routes: [TenantReportRoute],
 })
 export class AuthoritiesApp {}

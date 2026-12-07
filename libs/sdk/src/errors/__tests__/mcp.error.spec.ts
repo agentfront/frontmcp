@@ -312,11 +312,17 @@ describe('toMcpError with an authorities refusal', () => {
     expect(mcpError).toBeInstanceOf(AuthorityDeniedMcpError);
     expect(isPublicError(mcpError)).toBe(true);
     expect(formatMcpErrorResponse(denied, false)._meta).toMatchObject({ code: 'AUTHORITY_DENIED' });
-    expect(formatMcpErrorResponse(denied, false).content[0]).toMatchObject({ text: denied.message });
+    expect(formatMcpErrorResponse(denied, false).content[0]).toMatchObject({
+      text: 'Access denied to Tool "delete_user"',
+    });
   });
 
-  it('keeps the -32003 JSON-RPC error and its denial data', () => {
-    expect((toMcpError(denied) as AuthorityDeniedMcpError).toJsonRpcError()).toEqual(denied.toJsonRpcError());
+  it('keeps the -32003 JSON-RPC error, naming the entry only (#1751)', () => {
+    expect((toMcpError(denied) as AuthorityDeniedMcpError).toJsonRpcError()).toEqual({
+      code: -32003,
+      message: 'Access denied to Tool "delete_user"',
+      data: {},
+    });
   });
 
   describe('isClientFacingError', () => {
