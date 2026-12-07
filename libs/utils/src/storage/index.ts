@@ -12,6 +12,7 @@ export type {
   RootStorage,
   SetOptions,
   SetMemberOptions,
+  CompareAndSetOptions,
   SetEntry,
   MessageHandler,
   Unsubscribe,

@@ -192,14 +192,12 @@ export class StorageTaskStore implements TaskStore {
   private async writeOver(key: string, stored: string, record: TaskRecord, ttlSeconds: number): Promise<boolean> {
     const serialized = JSON.stringify(record);
     try {
-      if (!(await this.rawRecords.setIfEquals(key, stored, serialized))) return false;
+      return await this.rawRecords.setIfEquals(key, stored, serialized, { ttlSeconds });
     } catch (error) {
       if (!(error instanceof StorageNotSupportedError)) throw error;
       await this.rawRecords.set(key, serialized, { ttlSeconds });
       return true;
     }
-    await this.rawRecords.expireIfEquals(key, serialized, ttlSeconds);
-    return true;
   }
 
   async delete(taskId: string, sessionId: string): Promise<void> {

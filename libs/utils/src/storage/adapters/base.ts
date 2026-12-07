@@ -6,7 +6,15 @@
  */
 
 import { StorageNotConnectedError, StorageNotSupportedError } from '../errors';
-import type { MessageHandler, SetEntry, SetMemberOptions, SetOptions, StorageAdapter, Unsubscribe } from '../types';
+import type {
+  CompareAndSetOptions,
+  MessageHandler,
+  SetEntry,
+  SetMemberOptions,
+  SetOptions,
+  StorageAdapter,
+  Unsubscribe,
+} from '../types';
 import { extendTtlByReading, validateOptionalTTL } from '../utils/ttl';
 
 /**
@@ -157,7 +165,12 @@ export abstract class BaseStorageAdapter implements StorageAdapter {
   }
 
   /** Default: not supported, for the same reason as {@link deleteIfEquals}. */
-  async setIfEquals(_key: string, _expectedValue: string, _value: string): Promise<boolean> {
+  async setIfEquals(
+    _key: string,
+    _expectedValue: string,
+    _value: string,
+    _options?: CompareAndSetOptions,
+  ): Promise<boolean> {
     throw new StorageNotSupportedError(
       'setIfEquals',
       this.backendName,

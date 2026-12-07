@@ -6,7 +6,14 @@
  */
 
 import { StorageConfigError, StorageConnectionError } from '../errors';
-import type { MessageHandler, SetMemberOptions, SetOptions, Unsubscribe, UpstashAdapterOptions } from '../types';
+import type {
+  CompareAndSetOptions,
+  MessageHandler,
+  SetMemberOptions,
+  SetOptions,
+  Unsubscribe,
+  UpstashAdapterOptions,
+} from '../types';
 import {
   ADD_TO_SET_SCRIPT,
   COMPARE_AND_DELETE_SCRIPT,
@@ -286,11 +293,18 @@ export class UpstashStorageAdapter extends BaseStorageAdapter {
     return extended === 1;
   }
 
-  override async setIfEquals(key: string, expectedValue: string, value: string): Promise<boolean> {
+  override async setIfEquals(
+    key: string,
+    expectedValue: string,
+    value: string,
+    options?: CompareAndSetOptions,
+  ): Promise<boolean> {
+    validateOptionalTTL(options?.ttlSeconds);
+    const ttl = options?.ttlSeconds === undefined ? [] : [String(options.ttlSeconds)];
     const stored = await this.getConnectedClient().eval(
       COMPARE_AND_SET_SCRIPT,
       [this.prefixKey(key)],
-      [expectedValue, value],
+      [expectedValue, value, ...ttl],
     );
     return stored === 1;
   }

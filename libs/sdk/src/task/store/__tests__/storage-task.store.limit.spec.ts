@@ -58,11 +58,13 @@ class FakeRedisClient {
     key: string,
     expected: string,
     secondArgument?: string,
+    ttlArgument?: string,
   ): Promise<number> {
     await Promise.resolve();
     if (script.startsWith(EXTEND_TTL_PREFIX)) return this.extendTtl(key, Number(expected));
     if (script.includes("'EXPIRE'")) return this.read(key) === expected ? this.expire(key, Number(secondArgument)) : 0;
-    if (script.includes("redis.call('SET'")) return this.setIfEquals(key, expected, String(secondArgument));
+    if (script.includes("redis.call('SET'"))
+      return this.setIfEquals(key, expected, String(secondArgument), ttlArgument);
     if (!script.startsWith(COMPARE_AND_DELETE_PREFIX)) throw new Error('unexpected script');
     if (this.failNextCompareAndDelete) {
       this.failNextCompareAndDelete = false;
@@ -73,10 +75,10 @@ class FakeRedisClient {
     return 1;
   }
 
-  /** As the compare-and-set script: a plain SET, so the key loses its TTL. */
-  private setIfEquals(key: string, expected: string, value: string): number {
+  /** As the compare-and-set script: the key takes the TTL given, or none. */
+  private setIfEquals(key: string, expected: string, value: string, ttlSeconds?: string): number {
     if (this.read(key) !== expected) return 0;
-    this.entries.set(key, { value });
+    this.entries.set(key, { value, expiresAt: ttlSeconds ? Date.now() + Number(ttlSeconds) * 1000 : undefined });
     return 1;
   }
 

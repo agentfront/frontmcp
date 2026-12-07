@@ -7,6 +7,7 @@
 
 import { StorageNotSupportedError } from './errors';
 import type {
+  CompareAndSetOptions,
   MessageHandler,
   NamespacedStorage,
   SetEntry,
@@ -220,11 +221,18 @@ export class NamespacedStorageImpl implements NamespacedStorage {
     return this.adapter.expireIfEquals(this.prefixKey(key), expectedValue, ttlSeconds);
   }
 
-  async setIfEquals(key: string, expectedValue: string, value: string): Promise<boolean> {
+  async setIfEquals(
+    key: string,
+    expectedValue: string,
+    value: string,
+    options?: CompareAndSetOptions,
+  ): Promise<boolean> {
     if (!this.adapter.setIfEquals) {
       throw new StorageNotSupportedError('setIfEquals', 'this storage adapter');
     }
-    return this.adapter.setIfEquals(this.prefixKey(key), expectedValue, value);
+    return options === undefined
+      ? this.adapter.setIfEquals(this.prefixKey(key), expectedValue, value)
+      : this.adapter.setIfEquals(this.prefixKey(key), expectedValue, value, options);
   }
 
   async addToSet(key: string, members: string[], options?: SetMemberOptions): Promise<void> {
