@@ -876,6 +876,7 @@ export class Scope extends ScopeEntry {
     this.scopeSkills = new SkillRegistry(this.scopeProviders, this.metadata.skills ?? [], scopeRef, {
       ...(skillsConfig?.scoring ? { scoring: skillsConfig.scoring } : {}),
       ...(skillsConfig?.decision ? { decision: skillsConfig.decision } : {}),
+      ...(skillsConfig?.embeddings && { embeddings: skillsConfig.embeddings }),
       ...(skillsConfig?.failOnInvalidSkills !== undefined && { failOnInvalidSkills: skillsConfig.failOnInvalidSkills }),
     });
 

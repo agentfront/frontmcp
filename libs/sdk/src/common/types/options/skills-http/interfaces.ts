@@ -4,6 +4,7 @@ import type { RedisClientInput, RedisClusterOption } from '@frontmcp/utils';
 
 import type { SkillDecisionOptions } from '../../../../skill/decision/skill-decision.types';
 import type { ExternalSkillProviderBase } from '../../../../skill/providers/external-skill.provider';
+import type { SkillEmbeddingOptions } from '../../../../skill/providers/skill-embedding.index';
 
 /**
  * @module skillsConfig
@@ -440,6 +441,20 @@ export interface SkillsConfigOptions {
    * ```
    */
   decision?: SkillDecisionOptions;
+
+  /**
+   * Rank skill search by meaning: the skills' text and the query are embedded with a local sentence-embedding model
+   * (VectoriaDB with `@huggingface/transformers`, an optional peer dependency) and ranked by cosine similarity, so
+   * "bill a customer" finds a skill about invoices. The model is downloaded to `cacheDir` on the first search. A model
+   * that can't be loaded (offline with nothing cached, transformers not installed) is logged once, and search uses
+   * TF-IDF instead. `scoring` and the index cache apply to TF-IDF only; `decision` reranks either.
+   *
+   * @example
+   * ```ts
+   * skillsConfig: { embeddings: { modelName: 'Xenova/all-MiniLM-L6-v2' } }
+   * ```
+   */
+  embeddings?: SkillEmbeddingOptions;
 
   /**
    * Whether a skill with `toolValidation: 'strict'` that names a tool no one serves stops the server

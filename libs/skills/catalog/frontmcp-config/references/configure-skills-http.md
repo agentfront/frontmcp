@@ -37,6 +37,7 @@ tags: [config, skills, skills-http, llm-txt, instructions, audit, injection, ann
     failOnInvalidSkills: true, // false: a 'strict' skill with a missing tool is logged, not fatal
     externalProvider: new RestSkillProvider({ mode: 'read-only' }), // external skill storage, see below
     decision: { decider: decisionsApiDecider({ apiKey: process.env.OPENAI_API_KEY! }) }, // rank search with a decision model, see below
+    embeddings: { modelName: 'Xenova/all-MiniLM-L6-v2' }, // rank search by embeddings, see below
     audit: {
       enabled: true,
       signer: customSigner, // SkillAuditSigner — see audit section below
@@ -158,6 +159,26 @@ It works on every transport and protocol revision (streamable HTTP, legacy SSE, 
 The provider is initialized (`initialize()`) before the server uses it. The value is checked by shape (`initialize`, `isReadOnly`, `search`, `load`, `list`, `count` and `syncSkills` functions), so a provider built against another copy of `@frontmcp/sdk` is accepted.
 
 A read-only provider's skills are also served over `skill://`: `skills/list` lists each one as `skill://<name>/SKILL.md`, and the `skill://{+skillPath}/SKILL.md` template reads it (a registered skill of the same name wins). `resources/list` names a concrete `SKILL.md` resource for registered skills only: an external store sends no change events and may hold many skills, so its skills are discovered through the index and read through the template. `setExternalProvider()` is declared on `this.scope.skills` (`SkillRegistryInterface`); up to 1.9.4 it was only on the `SkillRegistry` class and nothing installed a provider at startup.
+
+## Ranking Search by Embeddings
+
+`skillsConfig.embeddings` ranks skill search (`skills/search`, Skilled OpenAPI's `search_skill`) by meaning with a local sentence-embedding model. Each skill's text (name, description, tags, instructions) and the query are embedded through VectoriaDB, and skills are ranked by cosine similarity, so "bill a customer" finds a skill about invoices.
+
+```typescript
+skillsConfig: {
+  embeddings: {
+    modelName: 'Xenova/all-MiniLM-L6-v2', // the default
+    cacheDir: './.cache/transformers', // the default; the model is downloaded here on the first search
+    useHNSW: false, // true: an approximate HNSW index, faster on a large catalog
+  },
+}
+```
+
+- Install `@huggingface/transformers` (an optional peer dependency of `vectoriadb`). Nothing loads until the first search.
+- A model that can't be loaded (offline with nothing in `cacheDir`, transformers not installed) is logged once as a warning, and search ranks with TF-IDF for the rest of the process. Search never fails because of it.
+- The index is rebuilt after skills are added or removed, on the next search.
+- `scoring` and the index snapshot cache apply to TF-IDF only. `decision` reranks the embedding results as it reranks TF-IDF's.
+- `createSkillStorageProvider({ provider: 'vectordb' })` builds the same storage (`vectordb: { strategy: 'ml' | 'tfidf', modelName, cacheDir }`); up to 1.x it logged "not yet implemented" and searched with TF-IDF.
 
 ## Ranking Search with a Decision Model
 
@@ -282,7 +303,7 @@ See [`skill-audit-log`](../../frontmcp-extensibility/references/skill-audit-log.
 | Client that relies on resource `priority` | `resourceAnnotations: 'full'`                                                                         |
 | Multi-pod production                      | `cache: { enabled: true, redis: {...} }`, `audit: { signer: Rs256, store: StorageAdapterAuditStore }` |
 | Compliance / forensic requirements        | RS256 signer + persistent store + scheduled `verifyChain(...)` in CI                                  |
-| Search must match meaning, not words      | `decision: { decider: decisionsApiDecider({ apiKey }) }`                                              |
+| Search must match meaning, not words      | `embeddings: {}` (local model), or `decision: { decider: decisionsApiDecider({ apiKey }) }`           |
 
 ## Examples
 

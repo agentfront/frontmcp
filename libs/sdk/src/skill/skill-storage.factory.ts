@@ -19,12 +19,13 @@ import { SkillToolValidator } from './skill-validator';
 import type { SkillSyncStateStore } from './sync/sync-state.interface';
 
 /**
- * VectorDB provider options (for external vector database).
+ * Options of the `vectordb` provider: skills in memory, searched through VectoriaDB.
  */
 export interface VectorDBSkillProviderOptions {
   /**
-   * Embedding strategy to use.
-   * @default 'tfidf'
+   * `'ml'` ranks by the embeddings of a local model (`@huggingface/transformers`, an optional peer dependency), and
+   * falls back to TF-IDF when the model can't be loaded; `'tfidf'` ranks by term weights.
+   * @default 'ml'
    */
   strategy?: 'tfidf' | 'ml';
 
@@ -33,6 +34,9 @@ export interface VectorDBSkillProviderOptions {
    * @default 'Xenova/all-MiniLM-L6-v2'
    */
   modelName?: string;
+
+  /** Where the downloaded model is kept. @default './.cache/transformers' */
+  cacheDir?: string;
 
   /**
    * Default number of search results.
@@ -240,26 +244,16 @@ export function createSkillStorageProvider(
     }
 
     case 'vectordb': {
-      // Lazy require VectorDB provider to avoid bundling when not used
-      try {
-        // VectorDB provider will be implemented in Phase 7
-        // For now, fall back to memory provider with a warning
-        logger?.warn('[SkillStorageFactory] VectorDB provider not yet implemented, falling back to memory provider');
-        provider = new MemorySkillProvider({
-          ...memory,
-          toolValidator,
-        });
-        type = 'memory';
-      } catch (error) {
-        logger?.warn('[SkillStorageFactory] Failed to create VectorDB provider, falling back to memory', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-        provider = new MemorySkillProvider({
-          ...memory,
-          toolValidator,
-        });
-        type = 'memory';
-      }
+      const { strategy = 'ml', modelName, cacheDir, defaultTopK, defaultMinScore } = options.vectordb ?? {};
+      provider = new MemorySkillProvider({
+        ...memory,
+        ...(defaultTopK !== undefined && { defaultTopK }),
+        ...(defaultMinScore !== undefined && { defaultMinScore }),
+        ...(strategy === 'ml' && { embeddings: { modelName, cacheDir } }),
+        ...(logger && { logger }),
+        toolValidator,
+      });
+      type = 'vectordb';
       break;
     }
 
