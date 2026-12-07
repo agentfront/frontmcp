@@ -84,6 +84,30 @@ describe('the cold chunks of the CommonJS build (#948)', () => {
     expect(afterRead).not.toContain('clients.js');
     expect(afterClient).toContain('clients.js');
   });
+
+  it('keep the SSE transport and event stores out of chunks/http.js, in a chunk read on first use', () => {
+    const script = [
+      `const { basename, dirname, join } = require('node:path');`,
+      `const entry = ${JSON.stringify(resolve(workspaceRoot, 'libs/sdk/dist/index.js'))};`,
+      `const chunksDir = join(dirname(require.resolve(entry)), 'chunks');`,
+      `const loadedChunks = () => Object.keys(require.cache).filter((file) => dirname(file) === chunksDir).map((file) => basename(file));`,
+      `const sdk = require(entry);`,
+      `void sdk.FrontMcpInstance;`,
+      `require(join(chunksDir, 'http.js'));`,
+      `const withHttp = loadedChunks();`,
+      `const store = new sdk.MemoryEventStore();`,
+      `const sse = typeof sdk.RecreateableSSEServerTransport;`,
+      `process.stdout.write(JSON.stringify({ withHttp, afterRead: loadedChunks(), store: typeof store.storeEvent, sse }));`,
+    ].join('\n');
+    const { withHttp, afterRead, store, sse } = JSON.parse(
+      execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }),
+    );
+
+    expect(withHttp).toContain('http.js');
+    expect(withHttp).not.toContain('http-extras.js');
+    expect(afterRead).toContain('http-extras.js');
+    expect({ store, sse }).toEqual({ store: 'function', sse: 'function' });
+  });
 });
 
 describe('@frontmcp/auth under require() (#948)', () => {
