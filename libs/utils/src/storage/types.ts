@@ -528,30 +528,6 @@ export interface RedisAdapterOptions {
 }
 
 /**
- * Options for Vercel KV storage adapter.
- * Note: Vercel KV does NOT support pub/sub.
- */
-export interface VercelKvAdapterOptions {
-  /**
-   * KV REST API URL.
-   * @default process.env.KV_REST_API_URL
-   */
-  url?: string;
-
-  /**
-   * KV REST API Token.
-   * @default process.env.KV_REST_API_TOKEN
-   */
-  token?: string;
-
-  /**
-   * Key prefix applied to all keys.
-   * @default ''
-   */
-  keyPrefix?: string;
-}
-
-/**
  * Options for Upstash Redis storage adapter.
  * Upstash supports pub/sub via REST API.
  */

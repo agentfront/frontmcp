@@ -20,7 +20,6 @@ export type {
   RedisUrlConnectionConfig,
   RedisUrlFillInConfig,
   RedisClusterConnectionConfig,
-  VercelKvAdapterOptions,
   UpstashAdapterOptions,
   SqliteAdapterOptions,
   StorageType,
@@ -133,8 +132,6 @@ export {
   MemoryStorageAdapter,
   RedisStorageAdapter,
   createRedisClient,
-  VercelKvStorageAdapter,
-  createVercelKvClient,
   UpstashStorageAdapter,
   createUpstashClient,
   FileSystemStorageAdapter,
@@ -143,7 +140,6 @@ export {
 } from './adapters';
 export type {
   CreateRedisClientOptions,
-  VercelKvConnection,
   UpstashConnection,
   FileSystemAdapterOptions,
   LocalStorageAdapterOptions,

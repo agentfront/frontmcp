@@ -1,12 +1,11 @@
 /**
- * The Upstash and Vercel KV adapters over the real `@upstash/redis` client, with only `fetch` faked:
+ * The Upstash adapter over the real `@upstash/redis` client, with only `fetch` faked:
  * values come back exactly as stored, never JSON-parsed by the client (#716).
  */
 import { TypedStorage } from '../../typed-storage';
 import { COMPARE_AND_DELETE_SCRIPT } from '../../utils/compare-and-delete';
 import type { BaseStorageAdapter } from '../base';
 import { createUpstashClient, UpstashStorageAdapter } from '../upstash';
-import { VercelKvStorageAdapter } from '../vercel-kv';
 
 type RestReply = string | number | null | RestReply[];
 
@@ -81,7 +80,6 @@ const restOptions = { url: 'https://fake-redis.example.com', token: 'token' };
 
 describe.each<[string, () => BaseStorageAdapter]>([
   ['UpstashStorageAdapter', () => new UpstashStorageAdapter(restOptions)],
-  ['VercelKvStorageAdapter', () => new VercelKvStorageAdapter(restOptions)],
 ])('%s over the REST API', (_adapterName, createAdapter) => {
   let adapter: BaseStorageAdapter;
 

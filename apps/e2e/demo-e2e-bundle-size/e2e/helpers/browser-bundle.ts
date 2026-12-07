@@ -11,7 +11,7 @@ import { mkdtemp, realpath, rm } from '@frontmcp/utils';
 
 export const workspaceRoot = resolve(__dirname, '../../../../..');
 export const fixtureDir = resolve(__dirname, '../../fixture');
-export const OPTIONAL_PEERS = ['openai', '@anthropic-ai/sdk', '@vercel/kv', '@upstash/redis'];
+export const OPTIONAL_PEERS = ['openai', '@anthropic-ai/sdk', '@upstash/redis'];
 
 // The modules create() always loads with import(): the server
 export const SERVER_MODULES = ['front-mcp/front-mcp.mjs'];

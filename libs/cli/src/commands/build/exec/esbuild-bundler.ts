@@ -14,7 +14,6 @@ const DEFAULT_EXTERNALS = [
   'fsevents',
   '@swc/core',
   'esbuild',
-  '@vercel/kv',
   '@frontmcp/storage-sqlite',
   // NOTE: `@enclave-vm/core` (the Node-only full sandbox) is externalized via
   // `enclaveCoreExactExternalPlugin()` instead of this list, so that its

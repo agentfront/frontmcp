@@ -14,7 +14,6 @@ import { CachePluginConfigurationError } from '../cache.errors';
 import CachePlugin from '../cache.plugin';
 
 jest.mock('ioredis', () => jest.fn().mockImplementation(() => ({ on: jest.fn() })));
-jest.mock('@vercel/kv', () => ({ kv: {}, createClient: jest.fn() }));
 
 /** Whether the plugin bypasses the cache for a request that sent these `x-frontmcp-*` headers. */
 function bypasses(plugin: CachePlugin, customHeaders: Record<string, string>): boolean {

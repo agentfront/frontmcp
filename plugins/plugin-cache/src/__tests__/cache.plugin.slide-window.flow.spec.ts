@@ -12,7 +12,6 @@ import { App, FrontMcpInstance, LogLevel, Tool, ToolContext, type DirectMcpServe
 import CachePlugin from '../cache.plugin';
 
 jest.mock('ioredis', () => jest.fn().mockImplementation(() => ({ on: jest.fn() })));
-jest.mock('@vercel/kv', () => ({ kv: {}, createClient: jest.fn() }));
 
 const DEFAULT_TTL_SECONDS = 10;
 

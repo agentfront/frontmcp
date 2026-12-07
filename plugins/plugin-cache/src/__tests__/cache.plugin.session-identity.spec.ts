@@ -9,7 +9,6 @@ import CachePlugin from '../cache.plugin';
 import { CacheStoreToken } from '../cache.symbol';
 
 jest.mock('ioredis', () => jest.fn().mockImplementation(() => ({ on: jest.fn() })));
-jest.mock('@vercel/kv', () => ({ kv: {}, createClient: jest.fn() }));
 
 interface RequestContextFixture {
   sessionId: string;

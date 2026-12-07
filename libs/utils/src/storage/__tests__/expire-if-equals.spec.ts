@@ -6,7 +6,6 @@ import { FileSystemStorageAdapter } from '../adapters/filesystem';
 import { MemoryStorageAdapter } from '../adapters/memory';
 import { RedisStorageAdapter } from '../adapters/redis';
 import { UpstashStorageAdapter } from '../adapters/upstash';
-import { VercelKvStorageAdapter } from '../adapters/vercel-kv';
 import { StorageNotSupportedError } from '../errors';
 import { createRootStorage } from '../namespace';
 import type { CloudflareKvNamespace, StorageAdapter } from '../types';
@@ -25,7 +24,6 @@ function createScriptedRedis() {
 }
 
 const mockUpstashRedis = createScriptedRedis();
-const mockVercelRedis = createScriptedRedis();
 
 jest.mock('@upstash/redis', () => ({
   Redis: jest.fn(() => ({
@@ -35,16 +33,6 @@ jest.mock('@upstash/redis', () => ({
     ),
   })),
 }));
-
-jest.mock('@vercel/kv', () => {
-  const client = {
-    exists: jest.fn().mockResolvedValue(0),
-    eval: jest.fn(async (script: string, keys: string[], args: string[]) =>
-      mockVercelRedis.runScript(script, keys[0], args[0], args[1]),
-    ),
-  };
-  return { kv: client, createClient: jest.fn(() => client) };
-});
 
 describe('expireIfEquals()', () => {
   describe('memory adapter', () => {
@@ -123,20 +111,6 @@ describe('expireIfEquals()', () => {
       await expect(adapter.expireIfEquals('slot', 'ticket-b', 30)).resolves.toBe(false);
       await expect(adapter.expireIfEquals('slot', 'ticket-a', 30)).resolves.toBe(true);
       expect(mockUpstashRedis.ttls.get('app:slot')).toBe(30);
-    });
-
-    it('runs the script on Vercel KV', async () => {
-      const adapter = new VercelKvStorageAdapter({
-        url: 'https://example.kv.vercel',
-        token: 'token',
-        keyPrefix: 'app:',
-      });
-      await adapter.connect();
-      mockVercelRedis.values.set('app:slot', 'ticket-a');
-
-      await expect(adapter.expireIfEquals('slot', 'ticket-b', 30)).resolves.toBe(false);
-      await expect(adapter.expireIfEquals('slot', 'ticket-a', 30)).resolves.toBe(true);
-      expect(mockVercelRedis.ttls.get('app:slot')).toBe(30);
     });
 
     it('compares with GET and renews with EXPIRE inside the script', () => {

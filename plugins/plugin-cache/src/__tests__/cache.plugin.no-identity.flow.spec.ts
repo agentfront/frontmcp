@@ -7,7 +7,6 @@ import CachePlugin from '../cache.plugin';
 import CacheMemoryProvider from '../providers/cache-memory.provider';
 
 jest.mock('ioredis', () => jest.fn().mockImplementation(() => ({ on: jest.fn() })));
-jest.mock('@vercel/kv', () => ({ kv: {}, createClient: jest.fn() }));
 
 let executions = 0;
 
