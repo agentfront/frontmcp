@@ -124,8 +124,28 @@ function withBuiltChildren(arg: unknown): unknown {
   return changed ? Object.create(Object.getPrototypeOf(arg), descriptors) : arg;
 }
 
+/**
+ * `z.instanceof(cls)`, where `z.instanceof(Object)` passes a stand-in without building it: whatever a stand-in builds is
+ * an object, and building it to walk its prototypes would build every schema a metadata object holds (#948).
+ */
+function instanceOfPassingStandIns(this: object, ...args: unknown[]): ZodTypeAny {
+  const schema = (realZ.instanceof as SchemaFactory).apply(this, args);
+  if (args[0] !== Object) return schema;
+  const internals = schema._zod as { check?: (payload: { value: unknown }) => void };
+  const check = internals.check;
+  if (check) internals.check = (payload) => (isLazy(payload.value) ? undefined : check(payload));
+  return schema;
+}
+
 const deferEveryFactory: StandInFactory = (name, args, factory, namespace) =>
-  wrapLazy(new FactoryStandIn(factory, namespace, args, LEAF_FACTORIES.has(name) && args.every(holdsOnlyLeaves)));
+  wrapLazy(
+    new FactoryStandIn(
+      name === 'instanceof' ? instanceOfPassingStandIns : factory,
+      namespace,
+      args,
+      LEAF_FACTORIES.has(name) && args.every(holdsOnlyLeaves),
+    ),
+  );
 
 /** FrontMCP's own `z`: every factory returns a stand-in that builds its leaf children with it. Not public API. */
 export const internalZ: typeof realZ = createLazyZ(

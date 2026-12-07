@@ -159,8 +159,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +5,189 and +5,190: idempotency keys, file-based registration and their follow-ups (#1638, #1639)
   // Then +943 and +949: configs and app metadata parsed with the schemas of the keys they set (#948)
   // Then +766 and +769: tool metadata parsed with the schemas of the keys it sets (#948)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_421_244 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_428_446 },
+  // Then +172 and +172: z.instanceof(Object) passes a stand-in without building it (#948)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_421_416 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_428_618 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -244,7 +245,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +8,448: idempotency keys, file-based registration and their follow-ups (#1638, #1639)
 // Then +262: configs and app metadata parsed with the schemas of the keys they set (#948)
 // Then +823: tool metadata parsed with the schemas of the keys it sets (#948)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 829_721;
+// Then +159: z.instanceof(Object) passes a stand-in without building it (#948)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 829_880;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

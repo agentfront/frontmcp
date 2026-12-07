@@ -313,6 +313,24 @@ describe('internalZ', () => {
     });
   });
 
+  it('passes a stand-in to z.instanceof(Object) without building it, and refuses what Zod refuses', () => {
+    const plan = internalZ.object({ name: internalZ.string() });
+    const metadata = internalZ.object({ plan: internalZ.instanceof(Object) });
+
+    expect(metadata.parse({ plan }).plan).toBe(plan);
+    expect(isBuilt(plan)).toBe(false);
+    for (const input of [{ plan: 1 }, { plan: 'a' }, { plan: null }, { plan: Object.create(null) }, {}]) {
+      expectSameResult(metadata, realZ.object({ plan: realZ.instanceof(Object) }), input);
+    }
+  });
+
+  it('leaves z.instanceof of any other class as Zod’s own', () => {
+    const date = internalZ.instanceof(Date);
+
+    expect(date.safeParse(internalZ.object({})).success).toBe(false);
+    expectSameResult(date, realZ.instanceof(Date), new Date(0));
+  });
+
   it('builds leaf children with their parent, so the built schema holds Zod’s own leaves', () => {
     const name = internalZ.string().min(1);
     const tags = internalZ.array(internalZ.string());

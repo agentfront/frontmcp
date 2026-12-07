@@ -1,6 +1,7 @@
 /**
  * @FrontMcp and @App parse their metadata with the schemas of the keys it sets and of its auth mode alone (#948): the
- * built SDK stores what the full schemas return, and refuses what they refuse with their errors. @Tool does the same.
+ * built SDK stores what the full schemas return, and refuses what they refuse with their errors. @Tool does the
+ * same, and @Flow stores the schemas a flow names without building them.
  *
  * Needs the packages built: `nx run-many -t build -p sdk plugin-webmcp`.
  */
@@ -80,5 +81,27 @@ describe('the metadata @Tool stores', () => {
     ]);
 
     expect(result).toEqual({ same: true, sameError: true });
+  });
+});
+
+describe('the metadata @Flow stores', () => {
+  it('keeps a flow’s schemas unbuilt, and refuses what frontMcpFlowMetadataSchema refuses with its error', () => {
+    const result = run([
+      `const { internalZ: z } = require('@frontmcp/lazy-zod');`,
+      `const built = (schema) => schema[Symbol.for('@frontmcp/lazy-zod.LazyZodSchema.target')].isMaterialized;`,
+      `const inputSchema = z.object({ request: z.object({ id: z.string() }) });`,
+      `const outputSchema = z.object({ text: z.string() });`,
+      `class Run {}`,
+      `sdk.Flow({ name: 'demo:run', plan: { execute: ['run'] }, inputSchema, outputSchema })(Run);`,
+      `const refused = { name: 'demo:run', plan: 1, inputSchema };`,
+      `let error;`,
+      `try { sdk.Flow(refused)(class Refused {}); } catch (e) { error = e.message; }`,
+      `process.stdout.write(JSON.stringify({`,
+      `  built: [built(inputSchema), built(outputSchema)],`,
+      `  sameError: error === sdk.frontMcpFlowMetadataSchema.safeParse(refused).error.message,`,
+      `}));`,
+    ]);
+
+    expect(result).toEqual({ built: [false, false], sameError: true });
   });
 });
