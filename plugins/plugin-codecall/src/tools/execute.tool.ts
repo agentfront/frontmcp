@@ -3,14 +3,17 @@
 import {
   failureOf,
   getCallSurface,
+  InputRequiredSignal,
+  isInputRequired,
   passesThroughCallTool,
+  runInInputScope,
   toMcpError,
   Tool,
   ToolContext,
   type McpError,
   type ToolEntry,
 } from '@frontmcp/sdk';
-import { escapeControlCharacters, randomUUID, sha256Hex } from '@frontmcp/utils';
+import { canonicalJson, escapeControlCharacters, randomUUID, sha256Hex } from '@frontmcp/utils';
 
 import { budgetMeterOf, withBudgets, type BudgetMeter } from '../budgets/budget-meter';
 import { CodeCallBudgetStoreToken } from '../budgets/budget-store';
@@ -46,15 +49,29 @@ import {
   type RunReviewCaller,
 } from '../review/create-run-review';
 import { ApprovalServiceViewToken } from '../review/review-approvals';
-import { reviewDecisionOf, reviewResultOf, unpausedResultOf } from '../review/review-result';
+import { invocationScriptOf, reviewInvocation } from '../review/review-invocation';
+import { reviewDecisionOf, reviewResultOf, unpausedResultOf, type CodeCallReviewResult } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
 import { reviewOutcomeOf, type PendingApproval, type RunReview } from '../review/run-review';
 import { withCallIdempotencyKey, type ScriptToolCall } from '../runs/call-idempotency-key';
-import { markReachedTool, markRefusedBeforeTool, trackCallStage } from '../runs/call-stage';
+import { markClientStop, markReachedTool, markRefusedBeforeTool, trackCallStage } from '../runs/call-stage';
+import { continuationOf, requestKeyOf } from '../runs/run-continuation';
 import { journalMetadataOf, jsonBytes, RunJournal } from '../runs/run-journal';
-import { pausableSoFar, pausedAnswerOf, pausedRunOf, retrySourceOf, type PausedRun } from '../runs/run-pause';
-import type { CodeCallRunInput, CodeCallRunStore } from '../runs/run-record.store';
-import { CodeCallRunStoreToken, type CodeCallRunPause } from '../runs/run-record.types';
+import {
+  clientPausedRunOf,
+  pausableSoFar,
+  pausedAnswerOf,
+  pausedRunOf,
+  retrySourceOf,
+  type PausedRun,
+} from '../runs/run-pause';
+import type { CodeCallPausedRunRecord, CodeCallRunInput, CodeCallRunStore } from '../runs/run-record.store';
+import {
+  CodeCallRunStoreToken,
+  type CodeCallRunContinuation,
+  type CodeCallRunPause,
+  type CodeCallRunRecord,
+} from '../runs/run-record.types';
 import { RUN_DIVERGED, RunReplay, type RunReplaySource } from '../runs/run-replay';
 import { RunSpans, RunTelemetryToken } from '../runs/run-spans';
 import { traceOf } from '../runs/run-trace';
@@ -80,8 +97,16 @@ import {
   type CodeCallExecuteResult,
   type ExecuteToolInput,
 } from './execute.schema';
+import {
+  claimPausedRun,
+  readPausedRun,
+  runAlreadyContinuedError,
+  runContinuationMismatchError,
+  runNeedsReplayedCallsError,
+  runNotFoundError,
+} from './paused-runs';
 
-/** A paused run that `codecall.resume` runs again: its first start, and what it replays. */
+/** A paused run that `codecall.resume`, or a client's retry, runs again: its first start, and what it replays. */
 export interface ResumedRun {
   startedAt: string;
   source: RunReplaySource;
@@ -89,7 +114,20 @@ export interface ResumedRun {
   pause: CodeCallRunPause;
   /** Keeps the run paused and releases its claim, for a resumed run that ended before any call; false once expired. */
   keepPaused: () => Promise<boolean>;
+  /** The request linked to the pause, unlinked once the run ends unless it paused there again. */
+  link?: string;
 }
+
+/** The part of the request's MRTR exchange that carries a value to the client's retry in its `requestState`. */
+interface CarryingExchange {
+  readonly retried?: boolean;
+  carried?(name: string): string | undefined;
+  carry?(name: string, value: string | undefined): void;
+  requestState?(): string;
+}
+
+/** The name the continuation of a run a client signal stopped is carried under in the MRTR `requestState`. */
+export const RUN_CONTINUATION = 'codecall.run';
 
 /** One run of the script, with its journal and, when they are on, its review and its budgets. */
 interface ReviewedAttempt {
@@ -101,12 +139,14 @@ interface ReviewedAttempt {
   effectsSoFar: () => readonly string[];
   /** The calls that reached the host in the attempts before this one, after a person approved. */
   callsBefore?: number;
-  /** The signal a call failed with that the client must handle: the run is kept, then it goes out unchanged. */
+  /** The signal that stopped the run for the client: the run is kept, then it goes out. */
   stoppedFor?: unknown;
-  /** The position of the call `stoppedFor` stopped, when Enclave numbered it. */
-  stoppedAt?: number;
-  /** The tools without `readOnlyHint` that calls other than the one at `position` reached in the run. */
-  effectsBesides: (position?: number) => readonly string[];
+  /** The positions of the calls that failed with a client signal themselves. */
+  stoppedAt?: ReadonlySet<number>;
+  /** Set when the signal is the request for the person's approval CodeCall asked itself (protocol 2026-07-28). */
+  askedClient?: true;
+  /** The tools without `readOnlyHint` that calls other than the ones at `positions` reached in the run. */
+  effectsBesides: (positions?: ReadonlySet<number>) => readonly string[];
 }
 
 /** Thrown by a run a client signal stopped: `result` is what its record keeps, `signal` what the client gets. */
@@ -114,32 +154,57 @@ class RunStoppedForClient extends Error {
   constructor(
     readonly signal: unknown,
     readonly result: CodeCallExecuteResult,
-    readonly position: number | undefined,
+    readonly positions: ReadonlySet<number>,
   ) {
     super('the run stopped for its client');
   }
 }
 
+/** What a tool that stopped the run waits for, as the run's `tool_error` says it, by the signal's code. */
+const NEEDS_BY_CODE: Readonly<Record<string, string>> = {
+  INPUT_REQUIRED: 'input from the client',
+  ELICITATION_FALLBACK: 'input from the client',
+  TOOL_CREDENTIALS_REQUIRED: 'the user to connect an account',
+  AUTHORIZATION_REQUIRED: 'the user to authorize an app',
+  MISSING_REQUIRED_CLIENT_CAPABILITY: 'a capability the client did not declare',
+};
+
+/** The code of the signal a run stopped for. */
+function signalCodeOf(signal: unknown): string {
+  const { code } = failureOf(signal) as { code?: unknown };
+  return typeof code === 'string' ? code : 'CLIENT_SIGNAL';
+}
+
 /**
- * A stop for client input (`INPUT_REQUIRED`, protocol 2026-07-28) the client could not answer by retrying the request
- * (#1752): a retry of `codecall.resume` finds the run no longer paused, and a retry of `codecall.execute` runs the
- * script again, so calls with effects before the stop would run twice. The run ends `tool_error` instead, saying to
- * call the tool on its own, and the request for input does not go out. Undefined for any other stop.
+ * A stop for the client that could not pause, when its retry could repeat a call (#1752): the retry of
+ * `codecall.resume` finds the run no longer paused, and the retry of `codecall.execute` runs the script again, so a
+ * call with effects besides the stopped ones would run twice. The run ends `tool_error` instead, saying to call the
+ * tool on its own, and the signal does not go out. Undefined when the retry repeats no such call.
  */
-function unretriableInputStopOf(attempt: ReviewedAttempt, resumed: boolean): CodeCallExecuteResult | undefined {
-  const { stoppedFor, result } = attempt;
+function unretriedStopOf(attempt: ReviewedAttempt, resumeRequest: boolean): CodeCallExecuteResult | undefined {
+  const { stoppedFor, stoppedAt, result } = attempt;
   if (stoppedFor === undefined || result.status !== 'tool_error') return undefined;
-  if ((failureOf(stoppedFor) as { code?: unknown }).code !== 'INPUT_REQUIRED') return undefined;
-  const effects = attempt.effectsBesides(attempt.stoppedAt);
-  if (!resumed && effects.length === 0) return undefined;
+  const effects = attempt.effectsBesides(stoppedAt);
+  if (!resumeRequest && effects.length === 0) return undefined;
   const { toolName } = result.error;
-  const why = resumed
-    ? 'a resumed run is not resumed again'
+  const needs = NEEDS_BY_CODE[signalCodeOf(stoppedFor)] ?? 'the client';
+  const why = resumeRequest
+    ? 'the run could not be kept paused, and a retry of codecall.resume would find it no longer paused'
     : `${effects.map((name) => `"${name}"`).join(', ')} already ran, and a retry would run the script again`;
   const message =
-    `Tool "${toolName}" needs input from the client, which this run cannot wait for: ${why}. ` +
+    `Tool "${toolName}" needs ${needs}, which this run cannot wait for: ${why}. ` +
     `Call "${toolName}" on its own with codecall.invoke, then run what is left of the script.`;
   return { status: 'tool_error', error: { ...result.error, message } };
+}
+
+/**
+ * The input scope of the question about the person's approval a run stopped for: the run and the call it covers (or
+ * the script), apart from the requests of the call's own tool, so a retry answers each question once, and two identical
+ * calls are two questions.
+ */
+function approvalScopeOf(runId: string, journal: RunJournal): string {
+  const stopped = journal.entriesSoFar().find((entry) => entry.decision?.decision === 'needs_approval');
+  return `codecall/${runId}/${stopped?.position ?? 'script'}/approval`;
 }
 
 /** The approval a stopped run waits for: the one its result names, from its budgets or its review. */
@@ -202,6 +267,12 @@ export abstract class CodeCallScriptTool extends ToolContext {
     return checkCodeCallToolAccess<ToolEntry>(this.scope, this.get(CodeCallConfig), name, { surface });
   }
 
+  /**
+   * The request a client's retry repeats, as a link names it (see `CodeCallRunStore.link`): set by `codecall.execute`,
+   * whose retry runs the script again; `codecall.resume` names its run itself.
+   */
+  protected runRequest?: string;
+
   /** Runs the script, or replays a paused run of it, keeps the run's record, paused when it stopped before a call. */
   protected async runAndKeep(input: ExecuteToolInput, resumed?: ResumedRun): Promise<CodeCallExecuteResult> {
     const { resolvedVm, trace } = this.get(CodeCallConfig).getAll();
@@ -227,12 +298,16 @@ export abstract class CodeCallScriptTool extends ToolContext {
     let runId: string | undefined;
     try {
       attempt = await this.runApproved(input, scriptHash, newJournal, resumed?.source);
-      const unretriable = unretriableInputStopOf(attempt, resumed !== undefined);
-      if (unretriable) attempt = { ...attempt, result: unretriable, stoppedFor: undefined };
-      const { result: ended, journal, review, budgets } = attempt;
+      const { journal, review, budgets } = attempt;
       const madeNoCall = !attempt.callsBefore && journal.close().length === 0;
       if (resumed && madeNoCall && (await this.keptPaused(resumed))) {
-        return { ...ended, runId: this.scriptRunId, paused: pausedAnswerOf(resumed.pause) };
+        if (attempt.stoppedFor !== undefined) {
+          const continuation = { runId: this.scriptRunId, pauseId: resumed.pause.id };
+          const ttlSeconds = Math.ceil((Date.parse(resumed.pause.expiresAt) - Date.now()) / 1000);
+          if (runs && ttlSeconds > 0) await this.linkRequest(runs, continuation, ttlSeconds);
+          throw this.signalOut(attempt.stoppedFor, continuation);
+        }
+        return { ...attempt.result, runId: this.scriptRunId, paused: pausedAnswerOf(resumed.pause) };
       }
       const runOf = (answer: CodeCallExecuteResult): CodeCallRunInput => ({
         scriptHash,
@@ -244,15 +319,36 @@ export abstract class CodeCallScriptTool extends ToolContext {
         ...(answer.status === 'ok' && { resultBytes: jsonBytes(answer.result) }),
         journal: journalMetadataOf(journal.close()),
       });
-      const unpaused = unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar());
       const stoppedForClient = attempt.stoppedFor !== undefined;
+      if (attempt.stoppedFor !== undefined) {
+        const paused = runs && this.pausedForClientOf(runs, runOf(attempt.result), attempt, input, resumed?.source);
+        if (runs && paused) {
+          run = paused.run;
+          runId = await this.keepRun(runs, paused.run, paused.ttlSeconds, !resumed);
+          const pauseId = paused.run.pause?.id;
+          if (runId && pauseId) {
+            await this.linkRequest(runs, { runId, pauseId }, paused.ttlSeconds);
+            throw this.signalOut(attempt.stoppedFor, { runId, pauseId });
+          }
+        }
+        const instead = attempt.askedClient
+          ? this.unaskedApprovalOnRetry(attempt)
+          : unretriedStopOf(attempt, this.runRequest === undefined);
+        if (!instead) {
+          run = { ...runOf(attempt.result), stoppedForClient: true };
+          runId = runs ? await this.keepRun(runs, run, undefined, !resumed) : undefined;
+          throw this.signalOut(attempt.stoppedFor, { runId: this.scriptRunId });
+        }
+        attempt = { ...attempt, result: instead, stoppedFor: undefined };
+      }
+      const { result: ended } = attempt;
+      const unpaused = unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar());
       const paused =
         runs && !stoppedForClient
           ? this.pausedRunOf(runs, runOf(ended), ended.status, journal, input, resumed?.source)
           : undefined;
-      run = paused?.run ?? { ...runOf(unpaused), ...(stoppedForClient && { stoppedForClient: true as const }) };
+      run = paused?.run ?? runOf(unpaused);
       runId = runs ? await this.keepRun(runs, run, paused?.ttlSeconds, !resumed) : undefined;
-      if (attempt.stoppedFor !== undefined) throw attempt.stoppedFor;
       const result = paused && runId ? ended : unpaused;
       const traceLines = traceOf(result.status, journal, trace);
       if ((review || budgets) && 'findings' in result && result.findings) spans?.recordFindings(result.findings);
@@ -268,7 +364,173 @@ export abstract class CodeCallScriptTool extends ToolContext {
     } finally {
       attempt?.journal.close();
       spans?.end(run, runId);
+      if (runs && resumed?.link !== undefined) {
+        const continuation = { runId: this.scriptRunId, pauseId: resumed.pause.id };
+        await runs.unlink(this, resumed.link, continuation).catch(() => undefined);
+      }
     }
+  }
+
+  /**
+   * What a run a client signal stopped is kept as, paused so the client's retry continues it: at the call the person's
+   * approval was asked for, when CodeCall asked it, else at the first call that failed with the signal.
+   */
+  private pausedForClientOf(
+    runs: CodeCallRunStore,
+    run: CodeCallRunInput,
+    attempt: ReviewedAttempt,
+    input: ExecuteToolInput,
+    previous: RunReplaySource | undefined,
+  ): PausedRun | undefined {
+    const { journal, result, stoppedFor, stoppedAt } = attempt;
+    if (attempt.askedClient) return this.pausedRunOf(runs, run, result.status, journal, input, previous);
+    if (!journal.replay || !stoppedAt) return undefined;
+    const stop = { positions: stoppedAt, code: signalCodeOf(stoppedFor) };
+    const paused = clientPausedRunOf(run, journal, stop, input, this.get(CodeCallConfig).getAll().runs.pause, previous);
+    return paused && runs.fitsWhole(this, paused.run) ? paused : undefined;
+  }
+
+  /**
+   * A run CodeCall's own question about a person's approval stopped (protocol 2026-07-28) that could not pause, when
+   * the retry would repeat a call with effects, or would find a resumed run no longer paused: the question does not go
+   * out, and the run waits for the Approval plugin, or is denied, as when no one can be asked. Undefined otherwise.
+   */
+  private unaskedApprovalOnRetry(attempt: ReviewedAttempt): CodeCallExecuteResult | undefined {
+    const { result } = attempt;
+    if (result.status !== 'needs_approval') return undefined;
+    if (this.runRequest !== undefined && attempt.effectsSoFar().length === 0) return undefined;
+    return this.unaskedApproval(attempt, result.reason).result;
+  }
+
+  /** Links the request this tool serves to the pause its run stopped at for the client; a store that fails is logged. */
+  private async linkRequest(
+    runs: CodeCallRunStore,
+    continuation: Required<CodeCallRunContinuation>,
+    ttlSeconds: number,
+  ): Promise<void> {
+    if (this.runRequest === undefined) return;
+    try {
+      await runs.link(this, this.runRequest, continuation, ttlSeconds);
+    } catch (error: unknown) {
+      this.logger?.warn('codecall: could not link the request to its paused run', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * The signal that goes out to the client, carrying the run's continuation in the request's MRTR `requestState`
+   * (protocol 2026-07-28), so the client's retry continues the run. A request for input is asked again with the state
+   * as it is now; another signal (credentials) is answered later, with the state minted then.
+   */
+  private signalOut(signal: unknown, continuation: CodeCallRunContinuation): unknown {
+    const exchange = this.inputExchange();
+    if (!exchange?.carry) return signal;
+    exchange.carry(RUN_CONTINUATION, JSON.stringify(continuation));
+    const failure = failureOf(signal);
+    if (!isInputRequired(failure) || !exchange.requestState) return signal;
+    return new InputRequiredSignal(failure.inputRequests, exchange.requestState());
+  }
+
+  /** The continuation the client's retry carries in its verified MRTR `requestState`, when it carries one. */
+  protected carriedContinuation(): CodeCallRunContinuation | undefined {
+    return continuationOf(this.inputExchange()?.carried?.(RUN_CONTINUATION));
+  }
+
+  /** Whether this request is a client's retry of one that answered `input_required` (protocol 2026-07-28). */
+  protected isInputRetry(): boolean {
+    return this.inputExchange()?.retried === true || this.carriedContinuation() !== undefined;
+  }
+
+  /** The request's MRTR exchange (protocol 2026-07-28), which carries values to the client's retry. */
+  private inputExchange(): CarryingExchange | undefined {
+    return (
+      this.tryGetContext() as { getMrtrExchange?(): CarryingExchange | undefined } | undefined
+    )?.getMrtrExchange?.();
+  }
+
+  /**
+   * Continues a paused run, once: claims its pause (one request wins, on any instance sharing the store), runs its
+   * script again with the calls before the paused one answered from its journal, and runs the paused call live, with
+   * the agent's corrected arguments when it sent them. The caller must own the run and may still call every tool whose
+   * result it replays; the run's own checks and review apply to the rest. `link` is the request linked to the pause,
+   * which stays linked while the run is continued, so the same request meanwhile is refused rather than run anew.
+   */
+  protected async continuePausedRun(
+    run: CodeCallPausedRunRecord,
+    sentArguments?: Record<string, unknown>,
+    link?: string,
+  ): Promise<CodeCallExecuteResult> {
+    const runs = this.get(CodeCallRunStoreToken);
+    const { runId } = run;
+    if (run.pause.needsReplayedCalls && !(await this.get(EnclaveService).replaysCallTimes())) {
+      throw runNeedsReplayedCallsError(runId);
+    }
+    const correctedArguments = sentArguments ?? run.pause.arguments;
+    const refusedTool = await this.toolNoLongerAllowed(run);
+    if (refusedTool) {
+      return {
+        status: 'denied',
+        reason: `Tool "${refusedTool}", whose result the run would replay, is no longer allowed for this caller; the run was not resumed`,
+        runId,
+      };
+    }
+    const correctionRefused = correctedArguments && (await this.reviewCorrection(run, correctedArguments));
+    if (correctionRefused) return { ...correctionRefused, runId };
+    const keepPaused = await claimPausedRun(runs, run, this, this.get(CodeCallConfig).getAll().resolvedVm.timeoutMs);
+    this.scriptRunId = runId;
+    const { pause, journal, clock, random, outputs, startedAt } = run;
+    const pending = { call: pause.call, arguments: correctedArguments };
+    return this.runAndKeep(
+      { script: pause.script, allowedTools: pause.allowedTools },
+      { startedAt, source: { journal, clock, random, outputs, pending }, keepPaused, pause, link },
+    );
+  }
+
+  /**
+   * The server's reviewers' answer to the corrected call, as the one-call script `codecall.invoke` would send: they judge
+   * scripts, and the stored script does not hold these arguments. Undefined when they allow it, or none are configured.
+   */
+  private async reviewCorrection(
+    run: CodeCallPausedRunRecord,
+    correctedArguments: Record<string, unknown>,
+  ): Promise<CodeCallReviewResult | undefined> {
+    const service = this.tryGet(CodeCallReviewService);
+    if (!service?.hasReviewers) return undefined;
+    const code = invocationScriptOf(run.pause.call.tool, correctedArguments);
+    const surface = getCallSurface();
+    const review = await createRunReview(
+      service,
+      {
+        scope: this.scope,
+        config: this.get(CodeCallConfig),
+        authInfo: this.authInfo,
+        surface,
+        directCall: true,
+        approvalService: this.tryGet(ApprovalServiceViewToken),
+        canElicit: false,
+        granted: new Set(),
+        approvalLedger: this.tryGet(CodeCallApprovalLedgerToken),
+        runId: run.runId,
+        reviewersOnly: true,
+      },
+      sha256Hex(code),
+    );
+    return reviewInvocation(review, code, reviewContextOf(this, surface));
+  }
+
+  /** A tool whose recorded result the run would replay that the caller may no longer call, as a live call would find. */
+  private async toolNoLongerAllowed(run: CodeCallPausedRunRecord): Promise<string | undefined> {
+    const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
+    const allowedTools = run.pause.allowedTools && new Set(run.pause.allowedTools);
+    const surface = getCallSurface();
+    const replayedTools = run.journal
+      .filter((entry) => entry.outcome === 'success' && !isBlockedSelfReference(entry.tool))
+      .map((entry) => entry.tool);
+    return [...new Set(replayedTools)].find((name) => {
+      const access = checkCodeCallToolAccess<ToolEntry>(this.scope, this.get(CodeCallConfig), name, { surface });
+      return !access.allowed || withheld.has(access.entry.fullName) || (allowedTools && !allowedTools.has(name));
+    });
   }
 
   /**
@@ -305,7 +567,15 @@ export abstract class CodeCallScriptTool extends ToolContext {
         this.approvalSubjectOf(pending, input.script),
       );
       if (!question) return this.unaskedApproval(attempt, attempt.result.reason);
-      const answer = await this.elicit(question, approvalAnswerSchema);
+      let answer: Awaited<ReturnType<typeof this.elicit<typeof approvalAnswerSchema>>>;
+      try {
+        answer = await runInInputScope(approvalScopeOf(this.scriptRunId, attempt.journal), () =>
+          this.elicit(question, approvalAnswerSchema),
+        );
+      } catch (error: unknown) {
+        if (!isInputRequired(error)) throw error;
+        return { ...attempt, stoppedFor: error, askedClient: true };
+      }
       if (answer.status !== 'accept' || answer.content?.approve !== true) {
         return {
           ...attempt,
@@ -377,13 +647,13 @@ export abstract class CodeCallScriptTool extends ToolContext {
     };
     const budgets = budgetMeterOf(this.tryGet(CodeCallBudgetStoreToken), this, approval, this.logger);
     const effectsSoFar = () => approval.effectsSoFar();
-    const effectsBesides = (position?: number) => effectsBesidesOf(caller, position);
+    const effectsBesides = (positions?: ReadonlySet<number>) => effectsBesidesOf(caller, positions);
     try {
       const result = await this.runScript(input, journal, review, budgets);
       return { result, journal, review, budgets, effectsSoFar, effectsBesides };
     } catch (error: unknown) {
       if (!(error instanceof RunStoppedForClient)) throw error;
-      const stopped = { stoppedFor: error.signal, stoppedAt: error.position };
+      const stopped = { stoppedFor: error.signal, stoppedAt: error.positions };
       return { result: error.result, journal, review, budgets, effectsSoFar, effectsBesides, ...stopped };
     }
   }
@@ -475,9 +745,12 @@ export abstract class CodeCallScriptTool extends ToolContext {
     let toolCallCount = 0;
     // A signal the client or the user must handle (input required, credentials, a missing capability, ...) that a
     // call failed with. It stops the run, whatever the script catches; the run is kept, and this tool fails with the
-    // signal unwrapped, as `this.callTool()` passes it through, so the client still sees it.
-    let stoppedFor: { signal: unknown; error: ToolCallError; position?: number } | undefined;
-    // A call the stop kept from its tool never ran: a resume asks it again rather than answering it from the record
+    // signal unwrapped, as `this.callTool()` passes it through, so the client still sees it. `positions` are the
+    // calls that failed with a signal themselves.
+    let stoppedFor: { signal: unknown; error: ToolCallError; positions: Set<number> } | undefined;
+    const stopSoFar = () => stoppedFor;
+    // A call the stop kept from its tool never ran, and a call that failed with a signal did not finish: a retry or a
+    // resume runs it again rather than answering it from the record
     const markStopped = (call: ScriptToolCall | undefined): void => {
       if (call) journal.markMoot(call.callIndex + 1);
     };
@@ -499,7 +772,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         // The run waits for the client: no further call reaches a tool
         if (stoppedFor !== undefined) {
           markStopped(call);
-          const error = toolCallErrorOf(stoppedFor.signal, name);
+          const error = markClientStop(toolCallErrorOf(stoppedFor.signal, name));
           if (throwOnError) throw error;
           return { success: false, error };
         }
@@ -597,7 +870,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
           // PRE: parseInput → findTool → createToolCallContext → acquireQuota → acquireSemaphore
           // EXECUTE: validateInput → execute → validateOutput
           // FINALIZE: releaseSemaphore → releaseQuota → finalize
-          const mcpResult = await this.scope.runFlow('tools:call-tool', { request, ctx });
+          // Each call asks the client for input under keys of its own: the run and the call's position
+          const runFlow = () => this.scope.runFlow('tools:call-tool', { request, ctx });
+          const mcpResult = call
+            ? await runInInputScope(`codecall/${this.scriptRunId}/${call.callIndex + 1}`, runFlow)
+            : await runFlow();
           await budgetedCall?.end();
 
           if (!mcpResult) {
@@ -633,9 +910,15 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
           const failure = failureOf(error);
           const sanitizedError = toolCallErrorOf(failure, name);
-          if (passesThroughCallTool(failure)) {
-            stoppedFor ??= { signal: failure, error: sanitizedError, position: call && call.callIndex + 1 };
+          if (passesThroughCallTool(failure) && failure !== stopSoFar()?.signal) {
+            const stop = stopSoFar() ?? { signal: failure, error: sanitizedError, positions: new Set<number>() };
+            stoppedFor = stop;
+            if (call) stop.positions.add(call.callIndex + 1);
+            markStopped(call);
+            // The call did not finish: what admitting it took goes back, and its retry is admitted again
+            await budgetedCall?.cancel();
           }
+          if (stopSoFar() !== undefined) markClientStop(sanitizedError);
           if (failedInputValidation() || budgetedCall?.refusal) markRefusedBeforeTool(sanitizedError);
           else if (enteredTool) markReachedTool(sanitizedError);
 
@@ -857,7 +1140,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         throw new RunStoppedForClient(
           stoppedFor.signal,
           { status: 'tool_error', error: { source: 'tool', toolName, message, code } },
-          stoppedFor.position,
+          stoppedFor.positions,
         );
       }
       // Type-safe error handling
@@ -908,6 +1191,61 @@ export abstract class CodeCallScriptTool extends ToolContext {
 })
 export default class ExecuteTool extends CodeCallScriptTool {
   async execute(input: ExecuteToolInput): Promise<CodeCallExecuteResult> {
+    this.runRequest = requestKeyOf('codecall.execute', { script: input.script, allowedTools: input.allowedTools });
+    const carried = this.carriedContinuation();
+    if (carried?.pauseId)
+      return this.continuePausedRun(await this.carriedRunOf(carried, input), undefined, this.runRequest);
+    if (carried) this.scriptRunId = carried.runId;
+    const linked = carried ? undefined : await this.linkedRunOf(input);
+    if (linked) return this.continuePausedRun(linked, undefined, this.runRequest);
     return this.runAndKeep(input);
   }
+
+  /**
+   * The paused run a retry's verified continuation names, or the error that says why it is not run: a retry never runs
+   * the script again from the start, so no call that completed runs twice.
+   */
+  private async carriedRunOf(
+    { runId, pauseId }: CodeCallRunContinuation,
+    input: ExecuteToolInput,
+  ): Promise<CodeCallPausedRunRecord> {
+    const runs = this.tryGet(CodeCallRunStoreToken);
+    if (!runs?.keepsResultsOf(this)) throw runNotFoundError(runId);
+    const run = await readPausedRun(runs, runId, this);
+    if (run.pause.id !== pauseId) throw runAlreadyContinuedError(runId);
+    if (!sameRequest(run, input)) throw runContinuationMismatchError(runId);
+    return run;
+  }
+
+  /**
+   * The paused run the same request of the caller is linked to, when its pause still waits: the retry of a client that
+   * carries no continuation (protocol 2025-11-25, or a `requestState` this instance could not verify). A linked run
+   * another request is continuing now refuses this one; without a link, or with one to a run that ended, the request
+   * is a new run.
+   */
+  private async linkedRunOf(input: ExecuteToolInput): Promise<CodeCallPausedRunRecord | undefined> {
+    const runs = this.tryGet(CodeCallRunStoreToken);
+    if (!runs?.keepsResultsOf(this) || this.runRequest === undefined) return undefined;
+    let linked: Required<CodeCallRunContinuation> | undefined;
+    let record: CodeCallRunRecord | undefined;
+    try {
+      linked = await runs.linked(this, this.runRequest);
+      record = linked && (await runs.read(linked.runId, this));
+    } catch (error: unknown) {
+      this.logger?.warn('codecall: could not read the run a request is linked to', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
+    }
+    if (!linked || !record) return undefined;
+    if (record.status === 'resuming') throw runAlreadyContinuedError(linked.runId);
+    const run = await runs.readPaused(linked.runId, this);
+    return run && sameRequest(run, input) ? run : undefined;
+  }
+}
+
+/** Whether a paused run ran the script and `allowedTools` of `input`. */
+function sameRequest(run: CodeCallPausedRunRecord, input: ExecuteToolInput): boolean {
+  if (run.scriptHash !== sha256Hex(input.script) || run.pause.script !== input.script) return false;
+  return canonicalJson(run.pause.allowedTools ?? null) === canonicalJson(input.allowedTools ?? null);
 }

@@ -1,9 +1,9 @@
 /**
- * #1752: a CodeCall run a call's request for client input (`INPUT_REQUIRED`, protocol 2026-07-28) stops. The client
- * answers it by retrying the request, so the request goes out only when that retry is safe: a `codecall.execute` run
- * whose calls before the stop were read-only runs the script again with the answer. After a call with effects, which
- * the retry would repeat, and in a resumed run, whose retry would find it no longer paused, the run ends `tool_error`
- * instead, saying to call the tool on its own, and no call runs twice.
+ * #1752: a CodeCall run a call's request for client input (`INPUT_REQUIRED`, protocol 2026-07-28) stops, when the run
+ * cannot be kept paused (here: an anonymous caller, whose runs keep no record). The request goes out only when the
+ * client's retry, which runs the script again, repeats no call with effects; otherwise the run ends `tool_error`,
+ * saying to call the tool on its own, and no call runs twice. A resumed run such a request stops is kept paused at the
+ * stopped call, and a later resume runs none of the calls before it again.
  */
 import 'reflect-metadata';
 
@@ -208,7 +208,7 @@ describe('CodeCall: a resumed run a request for client input stops', () => {
   const answerOf = async (tool: string, args: Record<string, unknown>): Promise<RunAnswer> =>
     ((await client.callTool(tool, args)) as CallToolResult).structuredContent as unknown as RunAnswer;
 
-  it('ends tool_error without asking, and runs none of its calls again', async () => {
+  it('is kept paused at the call that asks, and a later resume runs none of the calls before it again', async () => {
     const paused = await answerOf('codecall.execute', {
       script:
         "const order = await callTool('orders.get', { id: 'o1' });\n" +
@@ -217,13 +217,15 @@ describe('CodeCall: a resumed run a request for client input stops', () => {
     });
     expect(paused).toMatchObject({ paused: { call: { position: 2, tool: 'orders.refund' } } });
 
-    const resumed = await answerOf('codecall.resume', { runId: paused.runId, arguments: { id: 'o1', cents: 5 } });
+    await expect(
+      answerOf('codecall.resume', { runId: paused.runId, arguments: { id: 'o1', cents: 5 } }),
+    ).rejects.toThrow('Additional input required');
 
-    expect(resumed).toMatchObject({ status: 'tool_error', error: { toolName: 'deploy.ask' } });
-    expect(resumed.error?.message).toMatch(
-      /^Tool "deploy.ask" needs input from the client, which this run cannot wait/,
-    );
-    expect(resumed.error?.message).toContain('a resumed run is not resumed again');
+    expect(await answerOf('codecall.status', { runId: paused.runId })).toMatchObject({
+      status: 'paused',
+      paused: { call: { position: 3, tool: 'deploy.ask' } },
+    });
+    await expect(answerOf('codecall.resume', { runId: paused.runId })).rejects.toThrow('Additional input required');
     expect(ran).toEqual(['orders.get', 'orders.refund']);
   });
 });

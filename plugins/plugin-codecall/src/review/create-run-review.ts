@@ -141,10 +141,10 @@ export function effectsSoFarOf(
   };
 }
 
-/** The tools without `readOnlyHint` that calls other than the one at `position` reached in the run so far. */
-export function effectsBesidesOf(caller: RunReviewCaller, position?: number): string[] {
+/** The tools without `readOnlyHint` that calls other than the ones at `positions` reached in the run so far. */
+export function effectsBesidesOf(caller: RunReviewCaller, positions?: ReadonlySet<number>): string[] {
   const ranTools = entriesBefore(caller.journal)
-    .filter((entry) => entry.kind === undefined && entry.position !== position && reachedTool(entry))
+    .filter((entry) => entry.kind === undefined && !positions?.has(entry.position) && reachedTool(entry))
     .map((entry) => entry.tool);
   return [...new Set(ranTools)].filter((name) => !isReadOnlyTool(caller, name));
 }

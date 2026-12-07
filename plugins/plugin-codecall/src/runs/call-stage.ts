@@ -8,6 +8,7 @@ type CallStage = 'dispatched' | 'validating-input' | 'input-valid';
 const stageByCallContext = new WeakMap<object, CallStage>();
 const refusalsBeforeTool = new WeakSet<object>();
 const failuresAfterTool = new WeakSet<object>();
+const clientStops = new WeakSet<object>();
 
 /** Follows the call flow CodeCall runs with `ctx`; returns whether it stopped while validating the call's input. */
 export function trackCallStage(ctx: object): () => boolean {
@@ -40,4 +41,18 @@ export function markReachedTool<T extends object>(error: T): T {
 /** Whether a call failed with an error {@link markReachedTool} marked. */
 export function hasReachedTool(error: unknown): boolean {
   return typeof error === 'object' && error !== null && failuresAfterTool.has(error);
+}
+
+/**
+ * Marks the error a script's call failed with once a client signal stopped the run: the call's own signal, or the stop
+ * a later call got. The script gets it once the run's other calls settle, so each of them is recorded.
+ */
+export function markClientStop<T extends object>(error: T): T {
+  clientStops.add(error);
+  return error;
+}
+
+/** Whether a call failed with an error {@link markClientStop} marked. */
+export function isClientStop(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && clientStops.has(error);
 }
