@@ -17,6 +17,7 @@ import {
   consentConfigSchema,
   federatedAuthConfigSchema,
   flatRemoteProviderFields,
+  idJagConfigSchema,
   incrementalAuthConfigSchema,
   localDcrConfigSchema,
   localSigningConfigSchema,
@@ -110,6 +111,8 @@ const sharedAuthFields = {
   ui: authUiMapSchema.optional(),
   extras: authExtrasMapSchema.optional(),
   stdio: stdioIdentitySchema.optional(),
+  // Redeem enterprise ID-JAGs at the token endpoint (SEP-990)
+  idJag: idJagConfigSchema.optional(),
 };
 
 // ============================================

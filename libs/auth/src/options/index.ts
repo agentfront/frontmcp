@@ -85,6 +85,7 @@ export {
   localDcrClientSchema,
   localDcrConfigSchema,
   stdioIdentitySchema,
+  idJagConfigSchema,
 } from './shared.schemas';
 
 export type {

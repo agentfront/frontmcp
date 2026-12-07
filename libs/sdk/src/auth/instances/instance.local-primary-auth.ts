@@ -5,15 +5,19 @@ import {
   DcrClientRegistry,
   deriveAuthorizationId,
   grantScopes,
+  IdJagError,
+  IdJagVerifier,
   InMemoryAuthorizationStore,
   InMemoryConsentStore,
   InMemoryFederatedAuthSessionStore,
   InMemoryOrchestratedTokenStore,
+  isAnonymousSubject,
   isGrantRedeemedError,
   isPersistentTokenStorage,
   isRedisTokenStorage,
   isSqliteTokenStorage,
   JwksService,
+  JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
   meetsRecordedClientAuth,
   refreshTokenFamilyOfCode,
@@ -33,6 +37,7 @@ import {
   type ConsentStore,
   type DcrRegistryConfig,
   type FederatedAuthSessionStore,
+  type IdJagOptions,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
   type RegisteredClient,
@@ -469,6 +474,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * would write and read back its own nonce and both would win.
    */
   private ticketReplayStorage?: Promise<StorageAdapter>;
+  private idJagVerifier?: IdJagVerifier;
 
   /**
    * Per-session encrypted credential vault (Checkpoint 3b). Backs
@@ -1517,7 +1523,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    */
   private async checkDeclaredGrant(
     clientId: string,
-    grantType: 'authorization_code' | 'refresh_token',
+    grantType: 'authorization_code' | 'refresh_token' | typeof JWT_BEARER_GRANT_TYPE,
     clientAssertion: ClientAssertionInput | undefined,
     registered: RegisteredClient | undefined,
   ): Promise<
@@ -1813,6 +1819,119 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       expires_in: this.accessTokenTtlSeconds,
       ...(scopes.length > 0 ? { scope: scopes.join(' ') } : {}),
     };
+  }
+
+  /** Whether `/oauth/token` redeems ID-JAGs (`urn:ietf:params:oauth:grant-type:jwt-bearer`): `auth.idJag` is set. */
+  isIdJagEnabled(): boolean {
+    return this.idJagOptions !== undefined;
+  }
+
+  private get idJagOptions(): IdJagOptions | undefined {
+    return (this.options as { idJag?: IdJagOptions }).idJag;
+  }
+
+  /**
+   * Redeem an ID-JAG (SEP-990, draft-ietf-oauth-identity-assertion-authz-grant §4.4): the client authenticates as
+   * registered (a public client by its id alone), the ID-JAG is verified for it, and the access token names the
+   * ID-JAG's subject (after the issuer's `subjectPrefix`), its client, and the ID-JAG's scopes within
+   * `allowedScopes`. Its audience is this server. No refresh token: the client presents the ID-JAG again (§4.4.3).
+   */
+  async issueIdJagToken(request: {
+    clientId: string;
+    clientSecret?: string;
+    clientAssertion: ClientAssertionInput;
+    assertion: string;
+    requestedScopes: string[];
+    audience: string;
+    issuer: string;
+    isThisResource(resource: string): boolean;
+  }): Promise<TokenResponse | { error: string; error_description: string }> {
+    const options = this.idJagOptions;
+    if (!options) {
+      return { error: 'unsupported_grant_type', error_description: 'This server does not accept identity assertions' };
+    }
+    const authenticated = await this.authenticateIdJagClient(request);
+    if (authenticated) return authenticated;
+
+    this.idJagVerifier ??= new IdJagVerifier(options);
+    let claims: Awaited<ReturnType<IdJagVerifier['verify']>>;
+    try {
+      claims = await this.idJagVerifier.verify({
+        assertion: request.assertion,
+        audience: request.issuer,
+        clientId: request.clientId,
+        isThisResource: request.isThisResource,
+      });
+    } catch (err) {
+      if (!(err instanceof IdJagError)) throw err;
+      this.logger.warn(`Identity assertion refused at token endpoint: ${err.reason}`);
+      return { error: 'invalid_grant', error_description: err.message };
+    }
+    if (claims.cnf !== undefined) {
+      return { error: 'invalid_grant', error_description: 'This server does not redeem key-bound identity assertions' };
+    }
+
+    const subject = `${this.idJagVerifier.issuerConfig(claims.iss)?.subjectPrefix ?? ''}${claims.sub}`;
+    if (isAnonymousSubject(subject) || this.isReservedPersonSubject(subject)) {
+      return { error: 'invalid_grant', error_description: 'The identity assertion names a reserved subject' };
+    }
+    const allowedScopes = (this.options as { allowedScopes?: string[] }).allowedScopes;
+    const assertedScopes = grantScopes(claims.scope?.split(' ') ?? [], allowedScopes);
+    const scopes = request.requestedScopes.length
+      ? assertedScopes.filter((scope) => request.requestedScopes.includes(scope))
+      : assertedScopes;
+
+    const { SignJWT } = await loadJose();
+    const accessToken = await new SignJWT({
+      sub: subject,
+      client_id: request.clientId,
+      scope: scopes.join(' '),
+      ...(claims.email !== undefined && { email: claims.email }),
+      ...(claims.name !== undefined && { name: claims.name }),
+      ...(claims.tenant !== undefined && { tenant: claims.tenant }),
+    })
+      .setProtectedHeader(this.tokenKeys.protectedHeader())
+      .setIssuedAt()
+      .setIssuer(request.issuer)
+      .setAudience(request.audience)
+      .setExpirationTime(`${this.accessTokenTtlSeconds}s`)
+      .setJti(randomUUID())
+      .sign(await this.tokenKeys.signingKey());
+    this.logger.info(`Token issued for an identity assertion to client: ${request.clientId}`);
+    return {
+      access_token: accessToken,
+      token_type: 'Bearer',
+      expires_in: this.accessTokenTtlSeconds,
+      ...(scopes.length > 0 ? { scope: scopes.join(' ') } : {}),
+    };
+  }
+
+  /** Authenticate the client of a jwt-bearer request as registered: undefined when it may redeem an ID-JAG. */
+  private async authenticateIdJagClient(request: {
+    clientId: string;
+    clientSecret?: string;
+    clientAssertion: ClientAssertionInput;
+  }): Promise<{ error: string; error_description: string } | undefined> {
+    const invalidClient = { error: 'invalid_client', error_description: 'Client authentication failed' };
+    const registered = await this.dcrClientRegistryImpl.load(request.clientId);
+    const isCimdClient = !!this.cimdService?.enabled && this.cimdService.isCimdClientId(request.clientId);
+    if (!registered && !isCimdClient) {
+      this.logger.warn('Client authentication failed at token endpoint (jwt-bearer): unknown client');
+      return invalidClient;
+    }
+    if (registered && registered.token_endpoint_auth_method !== 'none') {
+      if (!(await this.authenticatesClient(registered, request))) {
+        this.logger.warn('Client authentication failed at token endpoint (jwt-bearer)');
+        return invalidClient;
+      }
+    }
+    const declared = await this.checkDeclaredGrant(
+      request.clientId,
+      JWT_BEARER_GRANT_TYPE,
+      request.clientAssertion,
+      registered,
+    );
+    return 'error' in declared ? declared : undefined;
   }
 
   /** Whether the request authenticates the client by the method it was registered with: its secret, or its key. */

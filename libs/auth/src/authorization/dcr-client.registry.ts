@@ -25,6 +25,7 @@ import {
 
 import type { JSONWebKeySet } from '../common/jwt.types';
 import { AuthInvalidInputError } from '../errors/auth-internal.errors';
+import { JWT_BEARER_GRANT_TYPE } from '../id-jag/id-jag';
 import { REFRESH_TOKEN_TTL_MS } from '../session/authorization.store';
 import { isLoopbackRedirectUri } from '../utils/redirect-uri.utils';
 import { storedClientSchema } from './dcr-client.metadata';
@@ -64,7 +65,7 @@ export interface PreRegisteredClientInput {
   clientName?: string;
   tokenEndpointAuthMethod?: 'none' | 'client_secret_basic' | 'client_secret_post' | 'private_key_jwt';
   jwks?: JSONWebKeySet;
-  grantTypes?: Array<'authorization_code' | 'refresh_token' | 'client_credentials'>;
+  grantTypes?: Array<'authorization_code' | 'refresh_token' | 'client_credentials' | typeof JWT_BEARER_GRANT_TYPE>;
   responseTypes?: Array<'code'>;
   scope?: string;
 }
@@ -276,10 +277,12 @@ function assertClientCredentialsClient(client: PreRegisteredClientInput): void {
       `dcr.clients "${client.clientId}": a client_credentials client must authenticate with client_secret_basic, client_secret_post or private_key_jwt`,
     );
   }
-  const machineOnly = grantTypes.length > 0 && grantTypes.every((grantType) => grantType === 'client_credentials');
-  if (method === 'private_key_jwt' && (!machineOnly || !client.jwks?.keys.length)) {
+  const assertionGrantsOnly =
+    grantTypes.length > 0 &&
+    grantTypes.every((grantType) => grantType === 'client_credentials' || grantType === JWT_BEARER_GRANT_TYPE);
+  if (method === 'private_key_jwt' && (!assertionGrantsOnly || !client.jwks?.keys.length)) {
     throw new AuthInvalidInputError(
-      `dcr.clients "${client.clientId}": a private_key_jwt client needs jwks and grantTypes: ['client_credentials']`,
+      `dcr.clients "${client.clientId}": a private_key_jwt client needs jwks and only the client_credentials or jwt-bearer grants`,
     );
   }
 }
