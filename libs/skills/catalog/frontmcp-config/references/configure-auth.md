@@ -234,7 +234,7 @@ A successful registration responds `201 Created`. Client metadata that fails val
 
 `maxDynamicClients` (default `1000`; `0` disables dynamic registration) bounds the clients registered through DCR. A process keeps at most this many in memory. Once full, a registration no token was issued to for an hour makes way for a new one, oldest first; with a Redis or SQLite `tokenStorage` so does the least recently used client, which is read back from the storage when it is needed. A registration that finds no room answers `503 temporarily_unavailable`. With a Redis or SQLite `tokenStorage`, the instances on it accept at most `maxDynamicClients` registrations an hour between them, the same `503` beyond that; a refused registration counts toward no hour, and when the storage cannot take the count, the client is kept by the instance that registered it only, and not written to the storage. Clients read from the storage are held apart, at most `maxDynamicClients` of them. Pre-registered `clients` never count. Up to 1.13 the cap counted the clients each process registered and never freed a slot until a restart. The checks above come first: `404` with registration off, `401` without the initial access token. This `dcr` block governs the **local Authorization Server only** — it is unrelated to the upstream-provider `providerConfig.dcrEnabled` / `registrationEndpoint` fields (which register THIS server against an upstream IdP).
 
-**Client credentials** (`clientCredentials`, RFC 6749 §4.4, from 1.15): an agent acting for itself, with no user, gets a token from `/oauth/token` with `grant_type=client_credentials`. Off by default; with `clientCredentials: true`, only a `dcr.clients` entry that lists `client_credentials` in `grantTypes` may use it, and it authenticates with its `clientSecret` (`client_secret_basic` or `client_secret_post`) or, with `tokenEndpointAuthMethod: 'private_key_jwt'` and `jwks`, with a client assertion checked as for CIMD clients below (a `private_key_jwt` entry may list `client_credentials` only). Such an entry needs no `redirectUris`. Dynamically registered and CIMD clients can't use the grant.
+**Client credentials** (`clientCredentials`, RFC 6749 §4.4, from 1.15): an agent acting for itself, with no user, gets a token from `/oauth/token` with `grant_type=client_credentials`. Off by default; with `clientCredentials: true`, only a `dcr.clients` entry that lists `client_credentials` in `grantTypes` may use it, and it authenticates with its `clientSecret` (`client_secret_basic` or `client_secret_post`) or, with `tokenEndpointAuthMethod: 'private_key_jwt'` and `jwks`, with a client assertion checked as for CIMD clients below (a `private_key_jwt` entry may list only `client_credentials` and the jwt-bearer grant below). Such an entry needs no `redirectUris`. Dynamically registered and CIMD clients can't use the grant.
 
 ```typescript
 auth: {
@@ -256,6 +256,30 @@ auth: {
 ```
 
 The token's `sub` is `client:<client id>`, its `client_id` the client id and its `gty` `client_credentials`, so `this.auth.principal` is `{ kind: 'machine', sub: 'client:reporting-agent', clientId: 'reporting-agent', grantType: 'client_credentials' }` and an authorities rule matches it as `user.principal: 'machine'`; `publicAccess` limits anonymous callers only, so it doesn't apply. Everything kept per caller (Remember's user memory, `userId` rate limits, task and job ownership) is keyed by that subject, so an agent never shares a person's state, whatever their ids. The token carries the requested `scope`, or the client's whole `scope` when none is requested, always within `allowedScopes`; a scope outside that set answers `400 invalid_scope`. Its audience is this server (a `resource` naming another answers `400 invalid_target`), it lives an hour, and no refresh token is issued. A wrong secret, an unknown client or a refused assertion answers `401 invalid_client` (with a `Basic` challenge when the client used the `Authorization` header), a public client or one that didn't list the grant `400 unauthorized_client`, and a server without the option `400 unsupported_grant_type`. Discovery lists `client_credentials` in `grant_types_supported` only when it's on.
+
+**Identity assertions** (`idJag`, SEP-990 Enterprise-Managed Authorization, from 2.0, local and remote mode): an enterprise identity provider vouches for a user, and the client gets this server's token without a sign-in. The client exchanges the user's ID token for an ID-JAG at the provider (RFC 8693), then redeems it at `/oauth/token` with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer` and `assertion=<ID-JAG>` (RFC 7523). `requestIdJag()` and `redeemIdJag()` from `@frontmcp/auth` make both requests.
+
+```typescript
+auth: {
+  mode: 'local',
+  allowedScopes: ['chat.read', 'chat.history'],
+  idJag: {
+    issuers: [{ issuer: 'https://acme.idp.example', jwksUri: 'https://acme.idp.example/keys', subjectPrefix: 'acme:' }],
+  },
+  dcr: {
+    clients: [
+      {
+        clientId: 'chat-agent',
+        clientSecret: process.env.CHAT_AGENT_SECRET,
+        tokenEndpointAuthMethod: 'client_secret_basic',
+        grantTypes: ['urn:ietf:params:oauth:grant-type:jwt-bearer'],
+      },
+    ],
+  },
+},
+```
+
+The ID-JAG is accepted only when its `typ` is `oauth-id-jag+jwt`, it is signed with an asymmetric algorithm by a key of a listed issuer (`jwks` inline or `jwksUri`), its `aud` is exactly this server's issuer (one value), it has `exp`, `iat`, `jti` and `sub`, its `client_id` is the client that authenticated, and its `resource`, if any, is this server; anything else answers `400 invalid_grant`. The client authenticates as registered (`dcr.clients`, a DCR client or a CIMD client; a public client by its `client_id`) and must list the grant in its `grantTypes`, else `401 invalid_client` or `400 unauthorized_client`. The token's `sub` is the ID-JAG's `sub` after the issuer's `subjectPrefix` (set one per issuer when several are trusted, so their subjects can't collide; an `anon:` or `client:` subject is refused), with its `client_id`, `email`, `name` and `tenant`; its scopes are the ID-JAG's `scope` within `allowedScopes`, narrowed by a request `scope`. Its audience is this server, and no refresh token is issued: the client presents the same ID-JAG again until it expires (draft §4.4.3). An ID-JAG bound to a key (`cnf`) is refused. Discovery lists the grant in `grant_types_supported` and `authorization_grant_profiles_supported: ['urn:ietf:params:oauth:grant-profile:id-jag']` only with `idJag` set.
 
 **CIMD** (`cimd`): `cache.type: 'redis'` with `cache.redis` (`{ url }` or `{ host, port, … }`) caches client metadata documents in Redis, connected at startup (it was always in memory up to 1.9.2). With `cimd.enabled: false`, a CIMD URL client id that isn't registered is refused (`CimdDisabledError`, 400 page) even with `requireRegisteredClients: false`. A document declares `token_endpoint_auth_method: 'none'` (the default, a public client) or `'private_key_jwt'` (a confidential client authenticated by its key, below). A public document holds no shared secret, so `client_secret_basic` / `client_secret_post` are refused at `/oauth/authorize` (400 page) and at the token endpoint (`invalid_client`). Its `grant_types` must include `authorization_code` (the default), and its `scope` and `grant_types` are enforced as above. Up to 1.11.2 only `redirect_uris` was checked.
 

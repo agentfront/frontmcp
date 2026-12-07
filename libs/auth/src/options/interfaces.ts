@@ -14,6 +14,7 @@ import type { TenantResolver } from '../authorities/authorities.context';
 import type { CimdConfigInput } from '../cimd';
 import type { AuthLogger } from '../common';
 import { type JSONWebKeySet, type JWK } from '../common/jwt.types';
+import type { IdJagOptions, JWT_BEARER_GRANT_TYPE } from '../id-jag/id-jag';
 import type { RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
 
@@ -476,7 +477,8 @@ export interface LocalDcrClient {
   /** Human-readable client name for consent/login screens. */
   clientName?: string;
   /**
-   * Token-endpoint auth method. `private_key_jwt` needs {@link jwks} and is for a `client_credentials`-only client.
+   * Token-endpoint auth method. `private_key_jwt` needs {@link jwks} and is for a client of the `client_credentials`
+   * and jwt-bearer grants only.
    * @default 'none'
    */
   tokenEndpointAuthMethod?: 'none' | 'client_secret_basic' | 'client_secret_post' | 'private_key_jwt';
@@ -485,10 +487,10 @@ export interface LocalDcrClient {
   /**
    * Allowed grant types, enforced at the token endpoint: without `refresh_token`, the client gets no refresh token.
    * `client_credentials` (RFC 6749 §4.4) also needs {@link LocalAuthOptionsInterface.clientCredentials}, and a client
-   * that authenticates.
+   * that authenticates. The jwt-bearer grant (an ID-JAG, SEP-990) also needs {@link LocalAuthOptionsInterface.idJag}.
    * @default ['authorization_code', 'refresh_token']
    */
-  grantTypes?: Array<'authorization_code' | 'refresh_token' | 'client_credentials'>;
+  grantTypes?: Array<'authorization_code' | 'refresh_token' | 'client_credentials' | typeof JWT_BEARER_GRANT_TYPE>;
   /**
    * Allowed response types.
    * @default ['code']
@@ -1284,6 +1286,13 @@ export interface LocalAuthOptionsInterface {
    * @default none: stdio callers are anonymous
    */
   stdio?: StdioIdentityOptions;
+  /**
+   * Redeem Identity Assertion JWT Authorization Grants (ID-JAG, SEP-990) at `/oauth/token`: an enterprise identity
+   * provider listed here vouches for a user, and the client gets an access token for this server without a sign-in.
+   * Advertised as `authorization_grant_profiles_supported`.
+   * @default none: the jwt-bearer grant is refused
+   */
+  idJag?: IdJagOptions;
 }
 
 export interface RemoteAuthOptionsInterface {
@@ -1348,6 +1357,13 @@ export interface RemoteAuthOptionsInterface {
    * @default none: stdio callers are anonymous
    */
   stdio?: StdioIdentityOptions;
+  /**
+   * Redeem Identity Assertion JWT Authorization Grants (ID-JAG, SEP-990) at `/oauth/token`: an enterprise identity
+   * provider listed here vouches for a user, and the client gets an access token for this server without a sign-in.
+   * Advertised as `authorization_grant_profiles_supported`.
+   * @default none: the jwt-bearer grant is refused
+   */
+  idJag?: IdJagOptions;
 }
 
 // ============================================

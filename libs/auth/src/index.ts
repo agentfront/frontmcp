@@ -560,6 +560,7 @@ export {
 // Options Module
 // ============================================
 export * from './options';
+export * from './id-jag';
 
 // ============================================
 // Consent Module

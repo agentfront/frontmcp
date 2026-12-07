@@ -17,6 +17,9 @@
  * For refresh: grant_type=refresh_token, refresh_token, client_id (and auth)
  *
  * For a client acting for itself (`auth.clientCredentials`): grant_type=client_credentials, client auth, scope, resource
+ *
+ * For an enterprise identity assertion (`auth.idJag`, SEP-990): grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer,
+ * assertion (the ID-JAG), client auth, scope
  */
 /**
  * Quick checklist (security & correctness)
@@ -58,7 +61,7 @@
  * That's it. No pages with complex consent screens are required; reuse your normal /oauth/authorize
  */
 
-import type { ClientAssertionInput } from '@frontmcp/auth';
+import { JWT_BEARER_GRANT_TYPE, type ClientAssertionInput } from '@frontmcp/auth';
 import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { parseAuthorizationCredentials, randomUUID } from '@frontmcp/utils';
@@ -218,18 +221,33 @@ const clientCredentialsGrant = z.object({
   resource: z.string().url().optional(),
 });
 
+const jwtBearerGrant = z.object({
+  grant_type: z.literal(JWT_BEARER_GRANT_TYPE),
+  /** The ID-JAG an enterprise identity provider issued for this server (SEP-990) */
+  assertion: z.string().min(1, 'assertion is required'),
+  client_id: z.string().min(1),
+  client_secret: z.string().optional(),
+  client_assertion_type: z.string().optional(),
+  client_assertion: z.string().optional(),
+  /** Space-delimited scopes, within those the ID-JAG names */
+  scope: z.string().optional(),
+});
+
 const tokenRequestSchema = z.discriminatedUnion('grant_type', [
   anonymousGrant,
   authorizationCodeGrant,
   refreshTokenGrant,
   clientCredentialsGrant,
+  jwtBearerGrant,
 ]);
 
 type TokenRequest = z.infer<typeof tokenRequestSchema>;
 
 const stateSchema = z.object({
   body: tokenRequestSchema.optional(),
-  grantType: z.enum(['authorization_code', 'refresh_token', 'anonymous', 'client_credentials']).optional(),
+  grantType: z
+    .enum(['authorization_code', 'refresh_token', 'anonymous', 'client_credentials', JWT_BEARER_GRANT_TYPE])
+    .optional(),
   isDefaultAuthProvider: z
     .boolean()
     .describe('No sign-in to run: no auth options, or public mode (the same configuration, written out)'),
@@ -260,6 +278,7 @@ const plan = {
     'handleRefreshTokenGrant',
     'handleAnonymousGrant',
     'handleClientCredentialsGrant',
+    'handleJwtBearerGrant',
     'buildTokenResponse',
   ],
   post: ['validateOutput'],
@@ -616,6 +635,43 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       requestedScopes: body.scope ? body.scope.split(' ').filter(Boolean) : [],
       audience: canonicalResource,
       issuer: localAuth.issuerFor(this.rawInput.request),
+    });
+    if ('error' in result) {
+      this.respondWithTokenError(result.error, result.error_description);
+      return;
+    }
+    this.state.set('tokenResponse', result);
+  }
+
+  @Stage('handleJwtBearerGrant', {
+    filter: ({ state }) => state.grantType === JWT_BEARER_GRANT_TYPE,
+  })
+  async handleJwtBearerGrant() {
+    const { body } = this.state.required;
+    if (body?.grant_type !== JWT_BEARER_GRANT_TYPE) return;
+
+    const localAuth = this.scope.auth as LocalPrimaryAuth | undefined;
+    if (!localAuth?.isIdJagEnabled?.()) {
+      this.respondWithTokenError('unsupported_grant_type', 'This server does not accept identity assertions');
+      return;
+    }
+    if (
+      this.state.basicAndBodyClientAuth ||
+      (body.client_secret !== undefined && body.client_assertion !== undefined)
+    ) {
+      this.respondWithTokenError('invalid_request', 'Use one client authentication method');
+      return;
+    }
+    const canonicalResource = this.canonicalResource();
+    const result = await localAuth.issueIdJagToken({
+      clientId: body.client_id,
+      clientSecret: body.client_secret,
+      clientAssertion: this.clientAssertion(body, localAuth),
+      assertion: body.assertion,
+      requestedScopes: body.scope ? body.scope.split(' ').filter(Boolean) : [],
+      audience: canonicalResource,
+      issuer: localAuth.issuerFor(this.rawInput.request),
+      isThisResource: (resource) => resourceUriMatches(resource, canonicalResource),
     });
     if ('error' in result) {
       this.respondWithTokenError(result.error, result.error_description);
