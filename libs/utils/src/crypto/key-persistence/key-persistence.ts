@@ -57,7 +57,7 @@ export class PlaintextKeyStorageError extends Error {
   constructor() {
     super(
       'KeyPersistence storage writes key material as clear text into browser storage: give the LocalStorageAdapter ' +
-        'an encryptionKey, or use createKeyPersistence({ type: "localstorage" }).',
+        'or IndexedDBStorageAdapter an encryptionKey, or use createKeyPersistence().',
     );
     this.name = 'PlaintextKeyStorageError';
   }
@@ -161,8 +161,9 @@ export class KeyPersistence {
     if (this.storage.writesPlaintext && !plaintextStorageWarned) {
       plaintextStorageWarned = true;
       console.warn(
-        '[frontmcp] KeyPersistence writes key material as clear text into localStorage: give the LocalStorageAdapter ' +
-          'an encryptionKey, use createKeyPersistence({ type: "localstorage" }), or set requireEncryptedStorage: true.',
+        '[frontmcp] KeyPersistence writes key material as clear text into browser storage: give the ' +
+          'LocalStorageAdapter or IndexedDBStorageAdapter an encryptionKey, use createKeyPersistence(), or set ' +
+          'requireEncryptedStorage: true.',
       );
     }
     await this.storage.set(key.kid, JSON.stringify(key, null, 2));

@@ -3017,6 +3017,7 @@ __metadata:
     eslint-config-prettier: "npm:^10.1.8"
     eslint-plugin-regexp: "npm:^2.10.0"
     eslint-plugin-unused-imports: "npm:^4.4.1"
+    fake-indexeddb: "npm:^6.2.9"
     h3: "npm:^1.15.11"
     hono: "npm:^4.13.23"
     husky: "npm:^9.1.7"
@@ -13140,6 +13141,13 @@ __metadata:
   version: 1.4.1
   resolution: "extsprintf@npm:1.4.1"
   checksum: 10c0/e10e2769985d0e9b6c7199b053a9957589d02e84de42832c295798cb422a025e6d4a92e0259c1fb4d07090f5bfde6b55fd9f880ac5855bd61d775f8ab75a7ab0
+  languageName: node
+  linkType: hard
+
+"fake-indexeddb@npm:^6.2.9":
+  version: 6.2.9
+  resolution: "fake-indexeddb@npm:6.2.9"
+  checksum: 10c0/28b69dca08edab0f1fb1935f38f3d92e7d1639e2c0dc222a394c232c8709889e22a8308d970893f59a90c5a48964d1c68da48ec4ad3831c5fba8e8a9a185d928
   languageName: node
   linkType: hard
 

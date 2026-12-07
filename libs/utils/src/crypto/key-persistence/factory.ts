@@ -30,6 +30,11 @@ async function createLocalStorageKeyAdapter(encryptionKey?: Uint8Array): Promise
   return records.createLocalStorageKeyAdapter(encryptionKey);
 }
 
+async function createIndexedDBKeyAdapter(encryptionKey?: Uint8Array): Promise<StorageAdapter> {
+  const records = await import('./indexeddb-key-records.js');
+  return records.createIndexedDBKeyAdapter(encryptionKey);
+}
+
 /** For 'auto': localStorage key records, else memory; a refusal to read the records already there is passed on. */
 async function localStorageKeysOrMemory(encryptionKey?: Uint8Array): Promise<StorageAdapter> {
   try {
@@ -40,8 +45,8 @@ async function localStorageKeysOrMemory(encryptionKey?: Uint8Array): Promise<Sto
       keysInMemoryWarned = true;
       console.warn(
         '[frontmcp] createKeyPersistence: IndexedDB or WebCrypto is unavailable and no encryptionKey was given, so ' +
-          'keys are kept in memory only, and keys saved in localStorage by earlier versions are ignored (not ' +
-          'deleted). Pass encryptionKey, a 32-byte key kept outside localStorage, to keep keys and read the saved ones.',
+          'keys are kept in memory only, and keys saved in browser storage by earlier versions are ignored (not ' +
+          'deleted). Pass encryptionKey, a 32-byte key kept outside browser storage, to keep keys and read the saved ones.',
       );
     }
     return new MemoryStorageAdapter();
@@ -52,7 +57,8 @@ async function localStorageKeysOrMemory(encryptionKey?: Uint8Array): Promise<Sto
  * Create a KeyPersistence instance with auto-detected storage.
  *
  * In Node.js: Uses filesystem storage at `.frontmcp/keys/` by default
- * In browser: Uses IndexedDB (persistent) with localStorage fallback
+ * In browser: Uses IndexedDB (persistent) with localStorage fallback; both encrypt the records at rest with
+ * `encryptionKey`, or else with a non-extractable WebCrypto key kept in IndexedDB
  * Fallback: Memory storage (keys lost on restart)
  *
  * @param options - Configuration options
@@ -91,8 +97,7 @@ export async function createKeyPersistence(options?: CreateKeyPersistenceOptions
     const { FileSystemStorageAdapter } = await import('../../storage/adapters/filesystem.js');
     adapter = new FileSystemStorageAdapter({ baseDir });
   } else if (type === 'indexeddb') {
-    const { IndexedDBStorageAdapter } = await import('../../storage/adapters/indexeddb.js');
-    adapter = new IndexedDBStorageAdapter({ prefix: 'frontmcp:keys:' });
+    adapter = await createIndexedDBKeyAdapter(options?.encryptionKey);
   } else if (type === 'localstorage') {
     adapter = await createLocalStorageKeyAdapter(options?.encryptionKey);
   } else {
@@ -110,9 +115,7 @@ export async function createKeyPersistence(options?: CreateKeyPersistenceOptions
       }
     } else if (isBrowser() && typeof indexedDB !== 'undefined') {
       try {
-        const { IndexedDBStorageAdapter } = await import('../../storage/adapters/indexeddb.js');
-        adapter = new IndexedDBStorageAdapter({ prefix: 'frontmcp:keys:' });
-        await adapter.connect();
+        adapter = await createIndexedDBKeyAdapter(options?.encryptionKey);
         connected = true;
       } catch {
         // Fall through to localStorage

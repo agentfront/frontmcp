@@ -4,12 +4,13 @@
  * Browser-compatible storage using the IndexedDB API.
  * Persistent, supports larger data than localStorage (~50MB+ per origin).
  *
- * Suitable for key persistence in browser environments where
- * larger storage capacity is needed.
+ * Values are AES-256-GCM encrypted at rest when an encryption key is given; without one they are stored as clear
+ * text that any script on the page's origin can read.
  */
 
 import type { SetOptions } from '../types';
 import { matchesPattern } from '../utils/pattern';
+import { assertAtRestKey, openSealedValue, sealValue, type AtRestKey, type SealedValue } from '../utils/sealed-value';
 import { BaseStorageAdapter } from './base';
 
 /**
@@ -33,6 +34,19 @@ export interface IndexedDBAdapterOptions {
    * @default 'frontmcp:'
    */
   prefix?: string;
+
+  /**
+   * AES-256-GCM key for values at rest: 32 bytes, or a WebCrypto AES-GCM key, such as a non-extractable one. With
+   * it, every value is encrypted, and a record stored without encryption reads as missing.
+   */
+  encryptionKey?: AtRestKey;
+
+  /**
+   * Authenticate each record's storage key as AES-GCM additional data, so a record copied under another key does
+   * not decrypt.
+   * @default false
+   */
+  bindRecordKey?: boolean;
 }
 
 /**
@@ -41,10 +55,12 @@ export interface IndexedDBAdapterOptions {
 interface StoredEntry {
   /** Prefixed key (used as the IDB primary key). */
   k: string;
-  /** Value. */
+  /** Value, empty when encrypted. */
   v: string;
   /** Expiration timestamp (ms since epoch), undefined = no TTL. */
   e?: number;
+  /** Present when the value is encrypted at rest. */
+  _enc?: SealedValue;
 }
 
 /**
@@ -55,6 +71,7 @@ interface StoredEntry {
  * - Asynchronous API matching StorageAdapter contract
  * - TTL support via stored expiration timestamps
  * - Larger storage limit than localStorage (~50MB+)
+ * - AES-256-GCM at rest with `encryptionKey`; `writesPlaintext` is true without one
  *
  * Limitations:
  * - No pub/sub support
@@ -66,6 +83,8 @@ export class IndexedDBStorageAdapter extends BaseStorageAdapter {
   private readonly dbName: string;
   private readonly storeName: string;
   private readonly prefix: string;
+  private readonly encryptionKey: AtRestKey | undefined;
+  private readonly bindRecordKey: boolean;
   private db: IDBDatabase | null = null;
 
   constructor(options?: IndexedDBAdapterOptions) {
@@ -73,6 +92,14 @@ export class IndexedDBStorageAdapter extends BaseStorageAdapter {
     this.dbName = options?.dbName ?? 'frontmcp';
     this.storeName = options?.storeName ?? 'kv';
     this.prefix = options?.prefix ?? 'frontmcp:';
+    assertAtRestKey(options?.encryptionKey);
+    this.encryptionKey = options?.encryptionKey;
+    this.bindRecordKey = options?.bindRecordKey ?? false;
+  }
+
+  /** True without an `encryptionKey`: values are written to IndexedDB as clear text. */
+  get writesPlaintext(): boolean {
+    return this.encryptionKey === undefined;
   }
 
   private assertAvailable(): void {
@@ -158,23 +185,46 @@ export class IndexedDBStorageAdapter extends BaseStorageAdapter {
   // Core Operations
   // ============================================
 
-  async get(key: string): Promise<string | null> {
+  /** The unexpired entry stored under `key`, read or not by this adapter's key. */
+  private async readEntry(key: string): Promise<StoredEntry | undefined> {
     this.ensureConnected();
 
     const store = this.getStore('readonly');
     const entry = await this.idbRequest<StoredEntry | undefined>(store.get(this.key(key)));
 
-    if (!entry) return null;
+    if (!entry) return undefined;
 
     if (entry.e && entry.e < Date.now()) {
       // Expired — fire-and-forget cleanup; failures are safe to ignore since
       // the entry is logically gone and will be cleaned up on next write.
       const writeStore = this.getStore('readwrite');
       writeStore.delete(this.key(key));
-      return null;
+      return undefined;
     }
 
-    return entry.v;
+    return entry;
+  }
+
+  /** Whether a record is stored under `key`, whether or not this adapter's key reads it. */
+  protected async holdsRecord(key: string): Promise<boolean> {
+    return (await this.readEntry(key)) !== undefined;
+  }
+
+  async get(key: string): Promise<string | null> {
+    const entry = await this.readEntry(key);
+    if (!entry) return null;
+    if (!entry._enc) return this.encryptionKey ? null : entry.v;
+    if (!this.encryptionKey) return null;
+    try {
+      return await openSealedValue(this.encryptionKey, entry._enc, this.additionalDataFor(key));
+    } catch {
+      return null;
+    }
+  }
+
+  /** The record's full storage key, authenticated with it when `bindRecordKey` is set. */
+  private additionalDataFor(key: string): Uint8Array | undefined {
+    return this.bindRecordKey ? new TextEncoder().encode(this.key(key)) : undefined;
   }
 
   protected async doSet(key: string, value: string, options?: SetOptions): Promise<void> {
@@ -187,7 +237,9 @@ export class IndexedDBStorageAdapter extends BaseStorageAdapter {
       if (existing === null) return;
     }
 
-    const entry: StoredEntry = { k: this.key(key), v: value };
+    const entry: StoredEntry = this.encryptionKey
+      ? { k: this.key(key), v: '', _enc: await sealValue(this.encryptionKey, value, this.additionalDataFor(key)) }
+      : { k: this.key(key), v: value };
     if (options?.ttlSeconds) {
       entry.e = Date.now() + options.ttlSeconds * 1000;
     }
@@ -197,10 +249,7 @@ export class IndexedDBStorageAdapter extends BaseStorageAdapter {
   }
 
   async delete(key: string): Promise<boolean> {
-    this.ensureConnected();
-
-    const existing = await this.get(key);
-    if (existing === null) return false;
+    if (!(await this.holdsRecord(key))) return false;
 
     const store = this.getStore('readwrite');
     await this.idbRequest(store.delete(this.key(key)));

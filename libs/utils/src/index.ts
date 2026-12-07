@@ -344,6 +344,7 @@ export {
   PlaintextKeyStorageError,
   createKeyPersistence,
   createKeyPersistenceWithStorage,
+  IndexedDBKeyRequiredError,
   LocalStorageKeyLostError,
   LocalStorageKeyRequiredError,
   LocalStorageKeyUnavailableError,

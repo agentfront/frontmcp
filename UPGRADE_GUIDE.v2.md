@@ -612,6 +612,24 @@ The Anthropic adapter, step scheduling and run errors.
   `transport.http.port` as `FRONTMCP_HTTP_PORT`, which a hard-coded `http.port` wins over. A built node or distributed
   server reads a deployment's `server.http.port` as `FRONTMCP_HTTP_PORT` too. Remove `transport.http.preferEnvPort`.
 
+### Servers in the browser
+
+Keys a server running in a page keeps in browser storage.
+
+- [BC2-076](BREAKING_CHANGES.v2.md#bc2-076-browser-key-records-in-indexeddb-are-encrypted-at-rest): Browser key records in IndexedDB are encrypted at rest
+
+Key records in IndexedDB (BC2-076):
+
+- What to check: pages that call `createKeyPersistence()` with `type: 'auto'` or `'indexeddb'`, pages served over
+  plain `http://` (other than localhost, where WebCrypto is missing), code that reads `frontmcp:keys:*` from the
+  `frontmcp` IndexedDB database itself, and `KeyPersistence` objects built on `new IndexedDBStorageAdapter()`.
+- What to change: nothing for a page over HTTPS: the first 2.0 load encrypts the 1.x records and deletes the clear
+  ones. Over plain `http://`, pass `encryptionKey` (32 bytes kept outside browser storage) or serve over HTTPS. Read
+  keys through `createKeyPersistence()`, not from IndexedDB. Give an `IndexedDBStorageAdapter` that holds keys an
+  `encryptionKey`; `requireEncryptedStorage: true` refuses one without it.
+- How to verify: load the page once, then in the browser's developer tools the `frontmcp` database's `kv` store holds
+  only `frontmcp:keys-v2:*` entries with an empty `v` and an `_enc` field, and the page still reads its keys.
+
 ### Removed options and APIs
 
 What no longer exists, and its replacement. The 1.15 `future` flags are gone too: an unknown key under `future` logs one warning naming its entry.

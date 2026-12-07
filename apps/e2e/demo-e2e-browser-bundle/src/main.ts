@@ -40,6 +40,7 @@ import {
   AsyncLocalStorage,
   base64urlDecode,
   base64urlEncode,
+  createKeyPersistence,
   EventEmitter,
   getCwd,
   getEnv,
@@ -335,6 +336,9 @@ check('parseOverlay-json', () => {
   const parsed = parseOverlay({ kind: 'json', content: json });
   return parsed.bundleId === 'browser-demo';
 });
+
+// ── Key persistence, driven by key-persistence-at-rest.pw.spec.ts against the page's own IndexedDB (#1691) ──
+(window as unknown as Record<string, unknown>).__KEY_PERSISTENCE__ = { createKeyPersistence };
 
 // ── Render results to DOM once every check has settled ──
 function renderResults(): void {

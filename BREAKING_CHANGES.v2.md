@@ -1722,3 +1722,27 @@ const eu = await this.authProviders.get('crm', { connection: 'eu' });
 ```
 
 **Automatic fix:** no
+
+## BC2-076: Browser key records in IndexedDB are encrypted at rest
+
+**Package:** `@frontmcp/utils` | **Category:** change | **Severity:** medium
+
+In 1.x `createKeyPersistence()` in a browser (`type: 'auto'` and `'indexeddb'`) kept its key records, the secrets and private JWKs `KeyPersistence` hands out, as clear JSON in IndexedDB under `frontmcp:keys:<kid>` (database `frontmcp`, store `kv`), where any script on the origin and anything that reads the browser profile could read them; `IndexedDBStorageAdapter` had no encryption and didn't declare `writesPlaintext`, so `requireEncryptedStorage` accepted it (#1691). In 2.0 both paths encrypt each record with AES-256-GCM, bound to its key id, under `frontmcp:keys-v2:<kid>`: with `encryptionKey` when given, else with a non-extractable WebCrypto key created once and kept in IndexedDB (database `frontmcp-key-persistence`, id `frontmcp:indexeddb-keys:`), as the localStorage path already does. When it opens, each clear-text record 1.x wrote is encrypted once and deleted; where an encrypted copy exists (a tab still running 1.x wrote the clear one later) the encrypted one is kept and the clear one deleted. The move runs on every open in 2.x, so an app that upgrades from any 1.x version keeps its keys; apart from it no record is read as clear text, and a clear-text record under `frontmcp:keys-v2:` reads as missing. Without WebCrypto (a page served over plain `http://` other than localhost) or IndexedDB, and with no `encryptionKey`, `'indexeddb'` throws `IndexedDBKeyRequiredError` and leaves the 1.x records as they are, and `'auto'` falls back to localStorage, then to memory with one warning. A record the session's key doesn't read (another `encryptionKey`, or a deleted kept key) reads as missing, and writing it throws `UnreadableKeyRecordError`. `IndexedDBStorageAdapter` gains `encryptionKey` and `bindRecordKey` and declares `writesPlaintext` (true without a key), so `requireEncryptedStorage: true` refuses a plain one with `PlaintextKeyStorageError`, as it refuses a plain `LocalStorageAdapter`. Unchanged: the `KeyPersistence` API and the key data it returns, the localStorage path, Node's filesystem default, and a `new IndexedDBStorageAdapter()` without a key, which still stores clear text. To change: most apps change nothing, since the first 2.0 page load moves the keys. An app served over plain `http://` passes `encryptionKey`, 32 bytes kept outside browser storage, or serves over HTTPS; code that read `frontmcp:keys:*` from IndexedDB itself reads through `createKeyPersistence()`; a `KeyPersistence` on a `new IndexedDBStorageAdapter()` gives it an `encryptionKey`.
+
+**Before:**
+
+```typescript
+// 1.x: IndexedDB 'frontmcp' / 'kv' holds { k: 'frontmcp:keys:session', v: '{ "secret": "..." }' }
+const keys = await createKeyPersistence({ type: 'indexeddb' });
+```
+
+**After:**
+
+```typescript
+// 2.0: { k: 'frontmcp:keys-v2:session', v: '', _enc: { alg: 'A256GCM', ... } }, under a kept non-extractable key
+const keys = await createKeyPersistence({ type: 'indexeddb' });
+// 2.0: over plain http:// (no WebCrypto), give a key kept outside browser storage
+const keysOverHttp = await createKeyPersistence({ type: 'indexeddb', encryptionKey });
+```
+
+**Automatic fix:** no
