@@ -53,6 +53,13 @@ export {
 
 // Helpers
 export { extractCredentialExpiry } from './credential-helpers';
+export {
+  REDACTED_CREDENTIAL_VALUE,
+  MIN_REDACTED_SECRET_LENGTH,
+  redactedCredential,
+  credentialSecretsOf,
+  withRedactedSerialization,
+} from './credential-secrets';
 
 // Cache
 export { CredentialCache, type CacheStats } from './credential-cache';

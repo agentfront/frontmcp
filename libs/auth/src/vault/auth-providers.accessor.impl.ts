@@ -26,6 +26,7 @@ import { UNIDENTIFIED_SESSION_PREFIX, type AuthProvidersVault, type CredentialVa
 import type { CredentialCache } from './credential-cache';
 import { extractCredentialExpiry } from './credential-helpers';
 import type { LazyCredentialLoader } from './credential-loaders/lazy-loader';
+import { withRedactedSerialization } from './credential-secrets';
 
 /** A credential the source deleting failed for, with the error. */
 interface SourceDeleteFailure {
@@ -106,9 +107,18 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     private readonly caller: CredentialChangeCaller = {},
     /** Where credentials live outside the vault, asked before the factory. */
     private readonly source?: CredentialSource,
+    /** Told of each credential `get()` and `refresh()` hand out, so the server can keep it out of the tool's result. */
+    private readonly onHandOut?: (providerName: string, credential: Credential) => void,
   ) {}
 
   async get<T extends Credential = Credential>(
+    providerName: string,
+    options?: GetCredentialOptions,
+  ): Promise<ResolvedCredential<T> | null> {
+    return this.handOut(providerName, await this.resolve<T>(providerName, options));
+  }
+
+  private async resolve<T extends Credential>(
     providerName: string,
     options?: GetCredentialOptions,
   ): Promise<ResolvedCredential<T> | null> {
@@ -205,6 +215,20 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
   }
 
   async refresh(providerName: string): Promise<ResolvedCredential | null> {
+    return this.handOut(providerName, await this.refreshCredential(providerName));
+  }
+
+  /** The credential a caller gets: its serialization is redacted, and the server is told it was handed out. */
+  private handOut<T extends Credential>(
+    providerName: string,
+    resolved: ResolvedCredential<T> | null,
+  ): ResolvedCredential<T> | null {
+    if (!resolved) return null;
+    this.onHandOut?.(providerName, resolved.credential);
+    return { ...resolved, credential: withRedactedSerialization(resolved.credential) };
+  }
+
+  private async refreshCredential(providerName: string): Promise<ResolvedCredential | null> {
     const config = this.registry.get(providerName);
     if (!config) {
       this.logger?.debug(`Cannot refresh: provider "${providerName}" not registered`);
@@ -331,7 +355,9 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     return available;
   }
 
-  private async replace(providerName: string, credential: Credential, type: 'set' | 'rotated'): Promise<void> {
+  private async replace(providerName: string, given: Credential, type: 'set' | 'rotated'): Promise<void> {
+    // A plain copy: a credential from get() would otherwise be kept as its redacted serialization
+    const credential = { ...given };
     const config = this.changeableProvider(providerName, type === 'set' ? 'set' : 'rotate');
     if (!credentialSchema.safeParse(credential).success) {
       throw new CredentialChangeRefusedError(

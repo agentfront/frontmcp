@@ -687,7 +687,7 @@ describe('AuthProvidersAccessorImpl', () => {
       const result = await accessor.get('github');
 
       expect(result).toBeDefined();
-      expect(result?.credential).toBe(cred);
+      expect(result?.credential).toEqual(cred);
       expect(factory).toHaveBeenCalled();
     });
 
@@ -1150,7 +1150,7 @@ describe('AuthProvidersAccessorImpl', () => {
       const result = await accessor.refresh('github');
 
       expect(result).toBeDefined();
-      expect(result?.credential).toBe(newCred);
+      expect(result?.credential).toEqual(newCred);
     });
 
     it('should store refreshed credential in vault and cache', async () => {

@@ -35,6 +35,8 @@ let serverKeys = 0;
         : { ok: false, message: 'Invalid API key', retryField: 'apiKey' },
   },
   authProvidersVault: {
+    // These tools read credentials back to the tests, so results are sent as built (BC2-072)
+    redactToolResults: false,
     useSharedStorage: process.env['AUTH_PROVIDERS_SHARED_STORAGE'] !== 'false',
     providers: [
       {

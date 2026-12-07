@@ -53,6 +53,7 @@ beforeAll(async () => {
     apps: [DeskApp],
     logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
     authProvidersVault: {
+      redactToolResults: false,
       providers: [provider('crm', { loading: 'eager', required: true }), provider('billing')],
     },
   } as Parameters<typeof FrontMcpInstance.createDirect>[0]);

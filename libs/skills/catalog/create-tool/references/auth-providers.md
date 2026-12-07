@@ -233,9 +233,17 @@ startup (`VaultRefListedTwiceError`).
 
 ## Reading auth in execute()
 
-Two patterns:
+Prefer the pattern that keeps the credential out of your code. In order:
 
-### A. Pre-formatted headers (most common)
+### A. Let `this.fetch()` send it (preferred)
+
+```typescript
+const response = await this.fetch('https://api.github.com/user', { credentials: { provider: 'github' } });
+```
+
+The tool never holds the token, and it goes only to the origins the provider lists (`origins`, BC2-010).
+
+### B. Pre-formatted headers
 
 ```typescript
 const headers = await this.authProviders.headers('github');
@@ -244,25 +252,29 @@ const response = await this.fetch(url, { headers });
 
 `headers(name)` returns a plain `Record<string, string>` (NOT a `Headers` object — read values with `headers['x-foo']`, not `headers.get(...)`). It never throws: when no credential is available it returns an empty object `{}`. For a `required: true` provider the framework already guaranteed creds before `execute()` ran, so it's non-empty; for a `required: false` provider, guard with `Object.keys(headers).length > 0`.
 
-### B. Raw token / credential fields (for non-HTTP transports — gRPC, WebSocket, custom)
+### C. The raw credential (non-HTTP transports — gRPC, WebSocket, custom signing)
 
 ```typescript
 const resolved = await this.authProviders.get('github');
 // resolved is `ResolvedCredential | null`:
 //   { credential, providerId, acquiredAt, expiresAt?, isValid, scope }
 // The token lives under `.credential`. For an oauth provider:
-const accessToken = resolved?.credential.accessToken;
+const accessToken = resolved?.credential.type === 'oauth' ? resolved.credential.accessToken : undefined;
 ```
 
-### C. Full credential record (vault access)
+## Credential values never reach the client (2.0, BC2-072)
 
-```typescript
-const resolved = await this.authProviders.get('github');
-// resolved?.credential is the typed credential, e.g. for oauth:
-//   { type: 'oauth', accessToken, refreshToken?, expiresAt?, tokenType, … }
-```
-
-Use the highest-level API that works (headers > full credential record via `get`) — `headers()` can short-circuit refresh / vault round-trips and formats the auth header for you.
+- A credential value `get()`, `getMany()`, `headers()`, `refresh()` or `this.fetch({ credentials })` resolved during
+  the request is replaced with `[REDACTED]` wherever the tool's answer carries it: `content` text,
+  `structuredContent`, `_meta`, and the message, stack and `data` of an error it throws or passes to `this.fail()`.
+  The server logs one warning per request naming the tool and the provider, never the value.
+- Values shorter than 8 characters are not looked for, and a request that resolved no credential is not scanned.
+- The credential `get()` returns serializes redacted: `JSON.stringify(resolved)` and loggers show `[REDACTED]`.
+  Reading a member gives the value; a spread (`{ ...resolved.credential }`) is a plain copy. Hash a spread copy, not
+  `JSON.stringify(resolved.credential)`, when you build a cache key from it: the redacted text is the same for everyone.
+- Values a custom `toHeaders` derives (a signature, say) are not tracked: keep them out of results yourself.
+- A server whose tools must answer with a credential (a token-minting tool) sets
+  `authProvidersVault: { redactToolResults: false }`.
 
 ## Changing the caller's credential
 

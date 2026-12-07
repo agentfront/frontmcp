@@ -438,6 +438,16 @@ export interface AuthProvidersVaultOptions {
    * @default false
    */
   confirmationCode?: boolean;
+
+  /**
+   * Keep credential values out of tool results (#1673). A value `this.authProviders.get()`, `headers()`, `refresh()` or
+   * `this.fetch({ credentials: { provider } })` resolved during a request is replaced with `[REDACTED]` wherever the
+   * tool's result carries it (`content` text, `structuredContent`, `_meta`) and in the message of the error it throws,
+   * and the server logs one warning per request naming the provider, never the value. Values shorter than 8
+   * characters are not looked for. `false` sends results as the tool built them.
+   * @default true
+   */
+  redactToolResults?: boolean;
 }
 
 export const authProvidersVaultOptionsSchema = z
@@ -457,6 +467,7 @@ export const authProvidersVaultOptionsSchema = z
       .min(1)
       .optional(),
     confirmationCode: z.boolean().optional(),
+    redactToolResults: z.boolean().optional(),
   })
   .strict();
 

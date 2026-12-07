@@ -92,7 +92,7 @@ function serverOn(storage: MemoryStorageAdapter): Promise<DirectMcpServer> {
     info: { name: 'vault-lifecycle', version: '1.0.0' },
     apps: [DeskApp],
     logging: { level: LogLevel.Off },
-    authProvidersVault: { providers, storage: { adapter: storage } },
+    authProvidersVault: { redactToolResults: false, providers, storage: { adapter: storage } },
   } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
 }
 
@@ -289,7 +289,7 @@ describe('the same subject in two tenants, on a transparent server with auth.ten
         expectedAudience: AUDIENCE,
         tenant: 'org',
       },
-      authProvidersVault: { providers, storage: { adapter: shared } },
+      authProvidersVault: { redactToolResults: false, providers, storage: { adapter: shared } },
     } as FrontMcpConfigInput;
   }
 
@@ -386,6 +386,7 @@ describe('a credential load that a rotation overtakes', () => {
       apps: [DeskApp],
       logging: { level: LogLevel.Off },
       authProvidersVault: {
+        redactToolResults: false,
         providers: [slow],
         storage: { adapter: new MemoryStorageAdapter({ enableSweeper: false }) },
       },
@@ -429,7 +430,7 @@ describe('a credential load when the change mark cannot be read', () => {
       info: { name: 'vault-lifecycle-unreadable', version: '1.0.0' },
       apps: [DeskApp],
       logging: { level: LogLevel.Off },
-      authProvidersVault: { providers: [counted], storage: { adapter } },
+      authProvidersVault: { redactToolResults: false, providers: [counted], storage: { adapter } },
     } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
     try {
       expect([await keyOf(unreadable, 'counted'), await keyOf(unreadable, 'counted')]).toEqual([null, null]);

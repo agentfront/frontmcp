@@ -676,6 +676,11 @@ export {
   authProvidersVaultStorageSchema,
   // Helpers
   extractCredentialExpiry,
+  REDACTED_CREDENTIAL_VALUE,
+  MIN_REDACTED_SECRET_LENGTH,
+  redactedCredential,
+  credentialSecretsOf,
+  withRedactedSerialization,
   // Storage
   connectAuthProvidersVaultStorage,
   type ConnectedVaultStorage,

@@ -275,6 +275,7 @@ Public, remote and local modes.
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
 - [BC2-070](BREAKING_CHANGES.v2.md#bc2-070-connect-links-open-only-in-a-browser-signed-in-as-their-user): Connect links open only in a browser signed in as their user
 - [BC2-071](BREAKING_CHANGES.v2.md#bc2-071-global-authproviders-credentials-are-independent-of-the-caller): Global authProviders credentials are independent of the caller
+- [BC2-072](BREAKING_CHANGES.v2.md#bc2-072-credentials-stay-out-of-tool-results-and-serialize-redacted): Credentials stay out of tool results, and serialize redacted
 
 Connect links in `local` and `remote` mode (BC2-070):
 
@@ -305,6 +306,18 @@ Steps for BC2-010 and BC2-028:
   `undefined`.
 - How to verify: call a tool that refreshes a global provider without `refreshableByCaller`. It throws
   `CredentialChangeRefusedError` (`CREDENTIAL_CHANGE_REFUSED`), and the next `get()` returns the same credential.
+
+Credential values in tool results and logs (BC2-072):
+
+- What to check: tools that return, throw or log what `this.authProviders.get()`, `getMany()`, `headers()` or
+  `refresh()` gave them, and code that serializes a resolved credential, such as a cache key built from
+  `JSON.stringify(resolved.credential)`.
+- What to change: send credentials with `this.fetch(url, { credentials: { provider } })` or `headers()`, and keep their
+  values out of results and error messages. A cache key hashes a spread copy (`{ ...resolved.credential }`) or the
+  member it needs. A server whose tools must answer with a credential sets
+  `authProvidersVault: { redactToolResults: false }`.
+- How to verify: call a tool that returns a credential it read. The answer shows `[REDACTED]` in its place, and the
+  server logs one warning that names the tool and the provider. A tool that answers no credential logs nothing.
 
 The vault's own secret (BC2-025):
 

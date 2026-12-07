@@ -72,7 +72,7 @@ function transparentServer(vault: Record<string, unknown>): FrontMcpConfigInput 
       providerConfig: { jwks: issuer.jwks },
       expectedAudience: AUDIENCE,
     },
-    authProvidersVault: { providers: [jira], ...vault },
+    authProvidersVault: { redactToolResults: false, providers: [jira], ...vault },
   } as FrontMcpConfigInput;
 }
 
