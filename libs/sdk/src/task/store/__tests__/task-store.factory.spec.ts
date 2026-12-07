@@ -23,6 +23,13 @@ jest.mock('@frontmcp/storage-sqlite', () => ({
   SqliteTaskStore: jest.fn().mockImplementation(() => ({ kind: 'sqlite-task-store' })),
 }));
 
+/** A memory storage that reports another backend, as a connected Redis store would. */
+function storageReportingAs(backendName: string, prefix: string) {
+  const storage = createMemoryStorage({ prefix });
+  Object.defineProperty(storage.root, 'backendName', { value: backendName });
+  return storage;
+}
+
 describe('task-store.factory', () => {
   it('createMemoryTaskStore returns a usable memory-backed store', async () => {
     const { store, type, storage } = createMemoryTaskStore({ keyPrefix: 'test:mem:' });
@@ -91,7 +98,7 @@ describe('task-store.factory', () => {
         { password: 'secret', tls: true },
       ],
     ])('keeps the tasks in the Redis that %j names', async (redis, fields) => {
-      (createStorage as jest.Mock).mockClear().mockResolvedValueOnce(createMemoryStorage({ prefix: 'test:forms:' }));
+      (createStorage as jest.Mock).mockClear().mockResolvedValueOnce(storageReportingAs('redis', 'test:forms:'));
 
       const { type } = await createTaskStore({ redis, keyPrefix: 'test:forms:' });
 
@@ -113,6 +120,38 @@ describe('task-store.factory', () => {
       await expect(created).rejects.toBeInstanceOf(TaskStoreNotSupportedError);
       await expect(created).rejects.toThrow(message);
       expect(createStorage).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a store that cannot connect', () => {
+    it("keeps the fallback tasks.storage asks for, so fallback: 'error' fails startup", async () => {
+      (createStorage as jest.Mock).mockClear().mockRejectedValueOnce(new Error('ECONNREFUSED'));
+
+      await expect(
+        createTaskStore({ storage: { type: 'redis', fallback: 'error', redis: { url: 'redis://cache.internal' } } }),
+      ).rejects.toThrow('ECONNREFUSED');
+      expect(createStorage).toHaveBeenCalledWith(expect.objectContaining({ fallback: 'error' }));
+    });
+
+    it('falls back to memory by default off the edge', async () => {
+      (createStorage as jest.Mock).mockClear().mockResolvedValueOnce(createMemoryStorage({ prefix: 'test:fb:' }));
+
+      const { type } = await createTaskStore({ storage: { type: 'redis', redis: { url: 'redis://cache.internal' } } });
+
+      expect(createStorage).toHaveBeenCalledWith(expect.objectContaining({ fallback: 'memory' }));
+      expect(type).toBe('memory');
+    });
+
+    it('always fails on the edge, whatever fallback tasks.storage asks for', async () => {
+      (createStorage as jest.Mock).mockClear().mockRejectedValueOnce(new Error('ECONNREFUSED'));
+
+      await expect(
+        createTaskStore({
+          storage: { type: 'upstash', fallback: 'memory', upstash: { url: 'https://x', token: 't' } },
+          isEdgeRuntime: true,
+        }),
+      ).rejects.toThrow('ECONNREFUSED');
+      expect(createStorage).toHaveBeenCalledWith(expect.objectContaining({ fallback: 'error' }));
     });
   });
 
@@ -151,6 +190,55 @@ describe('task-store.factory', () => {
 
       expect(type).toBe('cloudflare-durable-object');
       expect((await store.get('cf-1', 's'))?.status).toBe('working');
+    });
+
+    it('stops a running task cancelled on another instance, which no pub/sub tells', async () => {
+      jest.useFakeTimers();
+      try {
+        const namespace = durableObjectNamespace();
+        const storage = { type: 'cloudflare-durable-object' as const, cloudflareDurableObject: { namespace } };
+        const runningOn = await createTaskStore({ storage });
+        const cancelledOn = await createTaskStore({ storage });
+        const now = Date.now();
+        await runningOn.store.create({
+          taskId: 'cf-2',
+          sessionId: 's',
+          status: 'working',
+          createdAt: new Date(now).toISOString(),
+          lastUpdatedAt: new Date(now).toISOString(),
+          ttlMs: 60_000,
+          expiresAt: now + 60_000,
+          request: { method: 'tools/call', params: {} },
+        });
+        const aborted = jest.fn();
+        const unsubscribe = await runningOn.store.subscribeCancel('cf-2', 's', aborted);
+
+        await cancelledOn.store.update('cf-2', 's', { status: 'cancelled' });
+        await cancelledOn.store.publishCancel('cf-2', 's');
+        expect(aborted).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1000);
+
+        expect(aborted).toHaveBeenCalledTimes(1);
+        await jest.advanceTimersByTimeAsync(3000);
+        expect(aborted).toHaveBeenCalledTimes(1);
+        await unsubscribe();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('does not poll a memory store, which only this process can cancel', async () => {
+      jest.useFakeTimers();
+      try {
+        const { store, storage } = createMemoryTaskStore();
+        await storage?.connect();
+        const before = jest.getTimerCount();
+        const unsubscribe = await store.subscribeCancel('t', 's', jest.fn());
+        expect(jest.getTimerCount()).toBe(before);
+        await unsubscribe();
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('refuses Cloudflare KV, which has no compare-and-set', async () => {

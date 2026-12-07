@@ -584,8 +584,12 @@ export class Scope extends ScopeEntry {
     const isTaskWorker = !!(this.metadata as unknown as Record<string, unknown>)['__taskWorkerMode'];
     const tasksSharedStorage =
       tasksMemoryStorage && tasksMemoryStorage.type !== 'memory' ? tasksMemoryStorage : undefined;
+    const tasksRedis = tasksConfig?.redis ?? serverRedisForTasks;
+    // An explicit `tasks.sqlite` always wins; the top-level `sqlite` backs tasks only when neither a redis source nor
+    // `tasks.storage` names their store, so two backends never reach createTaskStore (issue #401 review).
+    const tasksSqlite = tasksConfig?.sqlite ?? (tasksRedis || tasksMemoryStorage ? undefined : serverSqliteForTasks);
     const hasPersistentBackend = Boolean(
-      tasksConfig?.sqlite || tasksConfig?.redis || tasksSharedStorage || serverRedisForTasks || serverSqliteForTasks,
+      tasksConfig?.sqlite || tasksConfig?.redis || tasksSharedStorage || serverRedisForTasks || tasksSqlite,
     );
     const tasksEnabledForCli = this.cliMode && hasPersistentBackend;
 
@@ -615,12 +619,8 @@ export class Scope extends ScopeEntry {
 
     // The redis option's Upstash store runs without pub/sub, so it cannot back tasks. Unless tasks
     // were explicitly requested, skip them instead of crashing startup (#646).
-    const gateTasksRedis = tasksConfig?.redis ?? serverRedisForTasks;
-    const tasksUseSqlite = Boolean(
-      tasksConfig?.sqlite ?? (gateTasksRedis || tasksSharedStorage ? undefined : serverSqliteForTasks),
-    );
     const tasksUnavailableOnUpstash =
-      !tasksExplicitlyEnabled && !tasksUseSqlite && resolvesToUpstashTaskBackend(gateTasksRedis, tasksMemoryStorage);
+      !tasksExplicitlyEnabled && !tasksSqlite && resolvesToUpstashTaskBackend(tasksRedis, tasksMemoryStorage);
     if (tasksUnavailableOnUpstash && !tasksExplicitlyDisabled) {
       this.logger.warn(
         "[tasks] Background tasks are disabled: the redis option's Upstash store runs without pub/sub, which " +
@@ -642,13 +642,6 @@ export class Scope extends ScopeEntry {
       ? (async () => {
           taskModule = await import('../task/task-scope.runtime.js');
           if (useCliRunner) cliTaskRunner = (await import('../task/helpers/cli-task-runner.js')).CliTaskRunner;
-          const tasksRedis = tasksConfig?.redis ?? serverRedisForTasks;
-          // Mirror the elicitation precedence: an explicit `tasks.sqlite` is
-          // always honored, but the top-level `metadata.sqlite` fallback only
-          // applies when there's no redis source — never pass both backends to
-          // createTaskStore (issue #401 review).
-          const tasksSqlite =
-            tasksConfig?.sqlite ?? (tasksRedis || tasksSharedStorage ? undefined : serverSqliteForTasks);
           const onEdge = onEdgeRuntime;
           if (onEdge) {
             const msg =
@@ -706,22 +699,10 @@ export class Scope extends ScopeEntry {
           if (!this._taskStore || !this._taskRegistry || !tasks) return;
           // Runner selection: explicit `tasks.runner` wins; a task worker is
           // ALWAYS in-process regardless of config (it's the worker itself).
-          if (
-            useCliRunner &&
-            !tasksConfig?.sqlite &&
-            !tasksConfig?.redis &&
-            !tasksSharedStorage &&
-            !serverRedisForTasks &&
-            !serverSqliteForTasks
-          ) {
-            // The CLI runner spawns a detached worker that HAS to read task state
-            // from a shared backend. Memory-backed storage can't be shared across
-            // processes, so accepting this config silently would guarantee broken
-            // tasks at runtime. Refuse at startup.
-            //
-            // Top-level `metadata.sqlite` is also acceptable here — the task
-            // store auto-wires it (see `tasksSqlite` resolution above), so
-            // the CLI runner gets the same shared backend.
+          if (useCliRunner && this.taskBackendType === 'memory') {
+            // The CLI runner spawns a detached worker that HAS to read task state from a shared backend. The store
+            // as resolved decides: `tasks.storage: { type: 'auto' }` with no Redis found, or a Redis that fell back,
+            // is memory. Refuse at startup rather than break every task at runtime.
             throw new Error(
               '[tasks] runner: "cli" requires a persistent backend (`tasks.sqlite`, ' +
                 '`tasks.redis`, or a top-level `sqlite` without `tasks.store: false`) — the detached worker ' +

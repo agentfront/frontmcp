@@ -8,7 +8,7 @@
  * The top-level `redis: { provider: 'upstash' }` runs without pub/sub, so it does not back tasks, matching the
  * elicitation store; `storage: { type: 'upstash', upstash: { enablePubSub: true } }` does.
  * Cloudflare KV is not supported (no compare-and-set); Cloudflare D1 and Durable Object stores are: without
- * pub/sub, waiting callers poll.
+ * pub/sub, waiting callers poll, and a running task polls its record for a cancel made on another instance.
  *
  * @module task/store/task-store.factory
  */
@@ -20,7 +20,7 @@ import { normalizeRedisOptions } from '../../common/types/options/redis/schema';
 import { requireOptionalModule } from '../../scope/optional-dependency.util';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
 import { type TaskListSource } from '../task.types';
-import { StorageTaskStore } from './storage-task.store';
+import { CANCEL_POLL_INTERVAL_MS, StorageTaskStore } from './storage-task.store';
 import { isExplicitStorage } from './task-backend.utils';
 import { type TaskStore } from './task.store';
 
@@ -84,6 +84,9 @@ function detectStorageType(
   storage: RootStorage,
   configuredType?: StorageConfig['type'],
 ): 'memory' | 'redis' | 'upstash' | CloudflareTaskStorage | 'auto' {
+  // A store that fell back to memory, or `auto` that found nothing, is memory whatever the config named
+  const adapterBackend = (storage as unknown as { root?: { backendName?: string } }).root?.backendName;
+  if (adapterBackend === 'memory' || adapterBackend === 'redis' || adapterBackend === 'upstash') return adapterBackend;
   if (configuredType === 'redis') return 'redis';
   if (configuredType === 'upstash') return 'upstash';
   if (configuredType === 'memory') return 'memory';
@@ -175,14 +178,16 @@ export async function createTaskStore(options: TaskStoreOptions = {}): Promise<T
   const storage = await createStorage({
     ...finalStorageConfig,
     prefix: keyPrefix,
-    fallback: isEdgeRuntime ? 'error' : 'memory',
+    fallback: isEdgeRuntime ? 'error' : (finalStorageConfig?.fallback ?? 'memory'),
   });
 
+  const type = detectStorageType(storage, finalStorageConfig?.type);
+  const sharedWithoutPubSub = type !== 'memory' && !storage.supportsPubSub();
   const store: TaskStore = new StorageTaskStore(storage, logger, {
     listFrom: options.listFrom,
     maxTtlMs: options.maxTtlMs,
+    cancelPollIntervalMs: sharedWithoutPubSub ? CANCEL_POLL_INTERVAL_MS : undefined,
   });
-  const type = detectStorageType(storage, finalStorageConfig?.type);
 
   logger?.info('[TaskStoreFactory] Created task store', {
     type,
