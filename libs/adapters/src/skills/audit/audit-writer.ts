@@ -254,7 +254,7 @@ export class SkillAuditWriter {
     return this.write({
       phase: 'skill-search',
       ctx: { ...ctx, skillId: '', actionId: 'search_skill' },
-      resultSkillIds,
+      resultSkillIds: [...resultSkillIds],
     });
   }
 

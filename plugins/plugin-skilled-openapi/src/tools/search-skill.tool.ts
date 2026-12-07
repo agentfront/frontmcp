@@ -35,6 +35,7 @@ export default class SearchSkillTool extends ToolContext {
     const scope = this.get(ScopeEntry);
     const skillRegistry = scope.skills;
     if (!skillRegistry || !skillRegistry.hasAny()) {
+      SkillReadAudit.of(this, this.logger)?.search(input, []);
       return { skills: [] };
     }
 

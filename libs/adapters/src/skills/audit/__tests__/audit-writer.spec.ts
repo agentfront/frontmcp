@@ -110,6 +110,16 @@ describe('SkillAuditWriter', () => {
     expect(verifyChain(all, TRUSTED, defaultAuditSignatureVerifier)).toEqual({ ok: true, verified: 2 });
   });
 
+  it('records the skills a search showed as they were when it was submitted', async () => {
+    const { writer, store } = makeWriter();
+    const shown = ['billing'];
+    const written = writer.writeSkillSearch({ subject: 'user-1', bundleId: 'b', bundleVersion: '1', input: {} }, shown);
+    shown.push('refunds');
+    await written;
+
+    expect((await store.read())[0]!.resultSkillIds).toEqual(['billing']);
+  });
+
   it('writes failure records with truncated error messages', async () => {
     const { writer, store } = makeWriter();
     await writer.writeAuthorityPass(ctx);
