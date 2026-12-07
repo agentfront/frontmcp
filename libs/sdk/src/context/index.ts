@@ -28,6 +28,7 @@ export type {
   TransportAccessor,
 } from './frontmcp-context';
 export { getRunningTool, type RunningTool } from './running-tool';
+export { getInputScope, runInInputScope } from './input-scope';
 export { getCallSurface } from './call-surface';
 
 // =====================

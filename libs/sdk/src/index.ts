@@ -299,6 +299,9 @@ export {
   // The tool whose execute() the calling code runs in, and the surface of the call it serves
   getRunningTool,
   getCallSurface,
+  // The scope the running code's requests for client input are keyed in (protocol 2026-07-28)
+  runInInputScope,
+  getInputScope,
 } from './context';
 export type {
   FrontMcpContextArgs,
