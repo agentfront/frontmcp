@@ -1,4 +1,5 @@
 {
+  "annotatedFrontMcpFlowsSchema": "object",
   "ANSWER_COUNTERS": "object",
   "Adapter": "function",
   "AdapterEntry": "class",
