@@ -129,8 +129,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +52 and +52: a provider without origins sends its credential nowhere through this.fetch (#1693)
   // Then +1 and +1: the secure defaults of #1633, #1624, #1645 and #1693 on the joined stack, measured together
   // Then +892 and +892: the 2.0 host (#1582), with the warning for a removed or unknown future flag
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_405_350 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_412_538 },
+  // Then -55 and -47: schemas the SDK and @frontmcp/guard define at load are built on first use (#1623)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_405_295 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_412_491 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

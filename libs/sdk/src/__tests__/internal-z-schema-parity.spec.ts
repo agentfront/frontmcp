@@ -1,6 +1,6 @@
 /**
- * Every schema exported by `@frontmcp/utils`, `@frontmcp/auth` and `@frontmcp/sdk` validates the same inputs, with
- * the same issues and messages, whether its module builds it with `internalZ` or with the public `z`.
+ * Every schema exported by `@frontmcp/utils`, `@frontmcp/auth`, `@frontmcp/guard` and `@frontmcp/sdk` validates the
+ * same inputs, with the same issues and messages, whether its module builds it with `internalZ` or with the public `z`.
  */
 import 'reflect-metadata';
 
@@ -17,7 +17,7 @@ type Parser = {
   minLength?: number | null;
 };
 
-const ENTRY_POINTS = ['@frontmcp/utils', '@frontmcp/auth', '../index'];
+const ENTRY_POINTS = ['@frontmcp/utils', '@frontmcp/auth', '@frontmcp/guard', '../index'];
 
 function loadEntryPoints(): Record<string, Exports> {
   return Object.fromEntries(ENTRY_POINTS.map((entry) => [entry, require(entry) as Exports]));

@@ -1,5 +1,5 @@
 import { isClass, type Token } from '@frontmcp/di';
-import { z } from '@frontmcp/lazy-zod';
+import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { collectAppMetadata } from '../app/app.utils';
 import {

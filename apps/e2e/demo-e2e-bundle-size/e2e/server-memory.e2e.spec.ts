@@ -1,29 +1,39 @@
 /**
  * The memory a one-tool server holds once it has answered its first `tools/call` (#948): its live heap after a full
  * GC, and the new space V8 committed. A change that loads more code or builds more at startup fails here before it
- * reaches a release.
+ * reaches a release. The modules it loads and how long it takes are budgeted too (#1623).
  *
  * Needs the packages built: `nx run-many -t build -p sdk plugin-webmcp`.
  */
 import { execFileSync, fork, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 
 import { workspaceRoot } from './helpers/browser-bundle';
 
 // 31.8 MB on the node:http host (34.3 MB on Express), plus 2 MB of headroom. Then +1.2 MB: the MCP SDK v2 (#1475),
-// which keeps both protocol eras' codecs and schemas in memory
-const LIVE_HEAP_MAX_BYTES = 35_000_000;
+// which keeps both protocol eras' codecs and schemas in memory. Then -150 KB: startup schemas built on first use (#1623)
+const LIVE_HEAP_MAX_BYTES = 34_850_000;
 // 32 MiB: still twice the official SDK's 16 MiB (#948), but another doubling fails
 const NEW_SPACE_MAX_BYTES = 33_554_432;
 // require('@frontmcp/sdk') alone: 22.9 MB, its cold chunks and @frontmcp/auth unread (#948), plus 1.5 MB of headroom.
-// Then +1.3 MB: the MCP SDK v2 (#1475). New space doubles to 32 MiB while it runs.
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 25_700_000;
+// Then +1.3 MB: the MCP SDK v2 (#1475). New space doubles to 32 MiB while it runs. Then -254 KB: schemas built on first
+// use (#1623)
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 25_446_000;
+// The modules each loads, measured: one more eager package or chunk fails here (#1623)
+const REQUIRE_MODULES_MAX = 132;
+const SERVER_MODULES_MAX = 140;
+// About 300 ms on a laptop: these catch a startup that got several times slower, not noise (#1623)
+const REQUIRE_MAX_MS = 1_500;
+const FIRST_CALL_MAX_MS = 3_000;
 
 interface Measurement {
   liveHeap: number;
   newSpace: number;
   rss: number;
+  modules: number;
   /** The packages of the server's loaded modules, by name. */
   packages: string[];
 }
@@ -100,8 +110,9 @@ async function post(port: number, body: unknown, sessionId?: string | null): Pro
 }
 
 /** Starts the one-tool server and makes its first `tools/call`, which must answer 5. */
-async function startAndCall(execArgv: string[] = []): Promise<ChildProcess> {
+async function startAndCall(execArgv: string[] = []): Promise<{ server: ChildProcess; firstCallMs: number }> {
   const port = await freePort();
+  const started = performance.now();
   const server = fork(
     resolve(__dirname, 'helpers', 'one-tool-server.cjs'),
     [resolve(workspaceRoot, 'libs/sdk/dist/index.js'), String(port)],
@@ -135,7 +146,7 @@ async function startAndCall(execArgv: string[] = []): Promise<ChildProcess> {
     const reply = await jsonRpcReply(call);
     expect(reply).toMatchObject({ id: 2, result: { content: [{ type: 'text', text: '5' }] } });
     expect((reply.result as { isError?: boolean }).isError).not.toBe(true);
-    return server;
+    return { server, firstCallMs: performance.now() - started };
   } catch (error) {
     // The caller gets no child to stop when the first call fails
     server.kill('SIGKILL');
@@ -151,7 +162,7 @@ describe('a one-tool server after its first tools/call', () => {
   });
 
   it('keeps its live heap and new space within their budgets', async () => {
-    server = await startAndCall();
+    ({ server } = await startAndCall());
     await new Promise((resolveWait) => setTimeout(resolveWait, 1_000));
 
     const measured = await measure(server);
@@ -168,12 +179,25 @@ describe('a one-tool server after its first tools/call', () => {
   });
 
   it('serves on the built-in host with express, cors, raw-body and content-type missing (#1539)', async () => {
-    server = await startAndCall(['--require', resolve(__dirname, 'helpers', 'without-http-packages.cjs')]);
+    ({ server } = await startAndCall(['--require', resolve(__dirname, 'helpers', 'without-http-packages.cjs')]));
 
     const { packages } = await measure(server);
     for (const name of ['express', 'cors', 'body-parser']) {
       expect(packages).not.toContain(name);
     }
+  });
+
+  it('answers its first tools/call within its time budget, with its modules within theirs', async () => {
+    let firstCallMs: number;
+    ({ server, firstCallMs } = await startAndCall());
+
+    const { modules } = await measure(server);
+    process.stdout.write(
+      `one-tool server: first tools/call after ${Math.round(firstCallMs)} ms (budget ${FIRST_CALL_MAX_MS}), ` +
+        `${modules} modules (budget ${SERVER_MODULES_MAX})\n`,
+    );
+    expect(firstCallMs).toBeLessThanOrEqual(FIRST_CALL_MAX_MS);
+    expect(modules).toBeLessThanOrEqual(SERVER_MODULES_MAX);
   });
 });
 
@@ -196,4 +220,64 @@ describe("require('@frontmcp/sdk')", () => {
     );
     expect(liveHeap).toBeLessThanOrEqual(REQUIRE_LIVE_HEAP_MAX_BYTES);
   });
+
+  it('loads its modules within their budget and time', () => {
+    const script = [
+      'const started=process.hrtime.bigint();',
+      `require(${JSON.stringify(resolve(workspaceRoot, 'libs/sdk/dist/index.js'))});`,
+      'const requireMs=Number(process.hrtime.bigint()-started)/1e6;',
+      'process.stdout.write(JSON.stringify({requireMs,modules:Object.keys(require.cache).length}));',
+    ].join('');
+    const { requireMs, modules } = JSON.parse(
+      execFileSync(process.execPath, ['-e', script], {
+        encoding: 'utf8',
+        env: { ...process.env, NODE_ENV: 'production' },
+      }),
+    );
+    process.stdout.write(
+      `require('@frontmcp/sdk'): ${Math.round(requireMs)} ms (budget ${REQUIRE_MAX_MS}), ${modules} modules ` +
+        `(budget ${REQUIRE_MODULES_MAX})\n`,
+    );
+    expect(requireMs).toBeLessThanOrEqual(REQUIRE_MAX_MS);
+    expect(modules).toBeLessThanOrEqual(REQUIRE_MODULES_MAX);
+  });
+});
+
+describe('the startup benchmark (scripts/bench-startup.mjs)', () => {
+  it('measures FrontMCP and the official MCP SDK the same way, and writes the medians as JSON', () => {
+    const outputDirectory = mkdtempSync(join(tmpdir(), 'bench-startup-'));
+    try {
+      const out = join(outputDirectory, 'startup.json');
+      execFileSync(
+        process.execPath,
+        [resolve(workspaceRoot, 'scripts/bench-startup.mjs'), '--runs', '1', '--out', out],
+        {
+          encoding: 'utf8',
+        },
+      );
+      const report = JSON.parse(readFileSync(out, 'utf8'));
+      expect(report).toMatchObject({ runs: 1, node: process.version });
+      for (const subject of [report.frontmcp, report.officialSdk]) {
+        expect(subject.require).toEqual({
+          processMs: expect.any(Number),
+          requireMs: expect.any(Number),
+          modules: expect.any(Number),
+          liveHeap: expect.any(Number),
+        });
+        expect(subject.oneToolServer).toEqual({
+          listenMs: expect.any(Number),
+          firstCallMs: expect.any(Number),
+          liveHeap: expect.any(Number),
+          newSpace: expect.any(Number),
+          rss: expect.any(Number),
+          modules: expect.any(Number),
+          loadedBytes: expect.any(Number),
+        });
+        expect(subject.oneToolServer.firstCallMs).toBeGreaterThanOrEqual(subject.oneToolServer.listenMs);
+      }
+      expect(report.frontmcp.oneToolServer.modules).toBeLessThanOrEqual(SERVER_MODULES_MAX);
+    } finally {
+      rmSync(outputDirectory, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
