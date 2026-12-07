@@ -36,9 +36,4 @@ export type {
   AuthenticateFailure,
   AuthenticateResult,
   AuthenticateFn,
-  // Deprecated compat aliases
-  OrchestratedLocalOptionsInterface,
-  OrchestratedRemoteOptionsInterface,
-  OrchestratedAuthOptionsInterface,
-  OrchestratedType,
 } from '@frontmcp/auth';

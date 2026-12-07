@@ -24,7 +24,6 @@ export {
   InvalidResourceStoreError,
   ResourceNotFoundError,
   ResourceReadError,
-  InvalidResourceUriError,
   // Validation errors
   InvalidInputError,
   InvalidOutputError,
@@ -37,7 +36,6 @@ export {
   UnauthorizedError,
   PublicAccessDeniedError,
   // Session & client errors
-  SessionMissingError,
   UnsupportedClientVersionError,
   // Internal errors
   GenericServerError,
@@ -172,7 +170,6 @@ export {
 export {
   // Connection errors
   RemoteConnectionError,
-  RemoteDisconnectError,
   // Timeout errors
   RemoteTimeoutError,
   // Not found errors
@@ -181,19 +178,14 @@ export {
   RemotePromptNotFoundError,
   // Auth errors
   RemoteAuthError,
-  RemoteAuthorizationError,
   // Execution errors
   RemoteToolExecutionError,
   RemoteResourceReadError,
   RemotePromptGetError,
   // Transport errors
-  RemoteTransportError,
-  RemoteUnsupportedTransportError,
   // Capability errors
   RemoteCapabilityDiscoveryError,
-  RemoteCapabilityNotSupportedError,
   // Configuration errors
-  RemoteConfigurationError,
   RemoteNotConnectedError,
   // Retry errors
   InvalidRetryOptionsError,

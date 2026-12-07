@@ -3,7 +3,9 @@ import { betterSqlite3Dependency } from './better-sqlite3-dependency';
 import { directMcpServerScope } from './direct-mcp-server-scope';
 import { esmAppNamespace } from './esm-app-namespace';
 import { mockOAuthServerLenient } from './mock-oauth-server-lenient';
+import { orchestratedAuthAliases } from './orchestrated-auth-aliases';
 import { pluginToolNames } from './plugin-tool-names';
+import { removedSessionOptions } from './removed-session-options';
 import { servingModeHybrid } from './serving-mode-hybrid';
 import { vercelKvToUpstash } from './vercel-kv-to-upstash';
 
@@ -16,6 +18,8 @@ export const AUTO_FIXES: readonly AutoFix[] = [
   esmAppNamespace,
   pluginToolNames,
   vercelKvToUpstash,
+  removedSessionOptions,
+  orchestratedAuthAliases,
 ];
 
 export function findAutoFix(id: string): AutoFix | undefined {

@@ -46,7 +46,6 @@ const port = Number.isNaN(parsedPort) ? 3158 : parsedPort;
     anonymousSubject: 'local-operator',
   },
   transport: {
-    sessionMode: 'stateful',
     protocol: {
       sse: true,
       streamable: true,

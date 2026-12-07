@@ -61,13 +61,6 @@ describe('persistenceConfigSchema', () => {
 });
 
 describe('transportOptionsSchema', () => {
-  describe('session lifecycle defaults', () => {
-    it('should apply default sessionMode of stateful', () => {
-      const result = transportOptionsSchema.parse({});
-      expect(result.sessionMode).toBe('stateful');
-    });
-  });
-
   describe('protocol preset defaults', () => {
     it('should default to legacy protocol preset', () => {
       const result = transportOptionsSchema.parse({});
@@ -90,21 +83,12 @@ describe('transportOptionsSchema', () => {
     });
   });
 
-  describe('session mode options', () => {
-    it('should accept stateful session mode', () => {
-      const result = transportOptionsSchema.parse({ sessionMode: 'stateful' });
-      expect(result.sessionMode).toBe('stateful');
-    });
+  describe('sessionMode (removed in 2.0, BC2-053)', () => {
+    it.each(['stateful', 'stateless', () => 'stateful' as const])('refuses sessionMode %p', (sessionMode) => {
+      const parsed = transportOptionsSchema.safeParse({ sessionMode });
 
-    it('should accept stateless session mode', () => {
-      const result = transportOptionsSchema.parse({ sessionMode: 'stateless' });
-      expect(result.sessionMode).toBe('stateless');
-    });
-
-    it('should accept function for session mode', () => {
-      const fn = (issuer: string) => 'stateful' as const;
-      const result = transportOptionsSchema.parse({ sessionMode: fn });
-      expect(typeof result.sessionMode).toBe('function');
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues[0]?.message).toContain('transport.sessionMode is removed (BC2-053)');
     });
   });
 
@@ -202,7 +186,6 @@ describe('transportOptionsSchema', () => {
   describe('full config', () => {
     it('should parse complete transport config with protocol preset', () => {
       const input: TransportOptionsInput = {
-        sessionMode: 'stateless',
         platformDetection: { customOnly: false },
         protocol: 'legacy',
         persistence: {
@@ -214,7 +197,6 @@ describe('transportOptionsSchema', () => {
 
       const result = transportOptionsSchema.parse(input);
 
-      expect(result.sessionMode).toBe('stateless');
       expect(result.protocol).toBe('legacy');
       expect(result.persistence).not.toBe(false);
       expect(result.distributedMode).toBe('auto');
@@ -223,7 +205,6 @@ describe('transportOptionsSchema', () => {
 
     it('should parse complete transport config with custom protocol', () => {
       const input: TransportOptionsInput = {
-        sessionMode: 'stateless',
         protocol: {
           sse: true,
           streamable: true,
@@ -236,7 +217,6 @@ describe('transportOptionsSchema', () => {
 
       const result = transportOptionsSchema.parse(input);
 
-      expect(result.sessionMode).toBe('stateless');
       expect(result.protocol).toEqual({
         sse: true,
         streamable: true,

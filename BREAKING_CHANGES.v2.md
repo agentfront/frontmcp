@@ -1492,27 +1492,73 @@ await createStorage({ type: 'upstash', upstash: { keyPrefix: 'app:' } })
 
 ## BC2-053: The pre-1.0 session options and transport.sessionMode are removed
 
-**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low
 
-`@FrontMcp({ session })` and `transport.sessionMode`, ignored since 1.0, are removed from the options and fail validation. 1.x already warns at startup for each.
+In 1.x the pre-1.0 `@FrontMcp({ session })` option (`session.sessionMode`, `session.platformDetection`) and `transport.sessionMode` are accepted and ignored: whether the server keeps sessions follows `transport.protocol`, and platform detection is `transport.platformDetection`; a value other than `'stateful'` logs a startup warning. In 2.0 both are removed: the TypeScript config types no longer have them, and a config that sets either fails validation (`session is removed (BC2-053)`, `transport.sessionMode is removed (BC2-053)`). `SessionOptions`, `SessionOptionsInput`, `SessionOptionsInterface`, `sessionOptionsSchema` and `SessionModeOption` are removed from `@frontmcp/sdk`; `transport.protocol` and `transport.platformDetection` are unchanged. To change: delete `session` and `transport.sessionMode`, which changes nothing at runtime; to serve without sessions set `transport.protocol: 'stateless-api'`, and move a `session.platformDetection` you meant to `transport.platformDetection`. `frontmcp upgrade` deletes both from an `@FrontMcp({...})` config.
 
-**Automatic fix:** no
+**Before:**
+
+```typescript
+// 1.x: accepted, ignored, and warned about at startup
+@FrontMcp({ session: { sessionMode: 'stateless' }, transport: { sessionMode: 'stateless' } })
+```
+
+**After:**
+
+```typescript
+// 2.0: sessions follow transport.protocol
+@FrontMcp({ transport: { protocol: 'stateless-api' } })
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
 
 ## BC2-054: Error classes nothing throws are removed
 
-**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low
 
-`InvalidResourceUriError`, `SessionMissingError`, `RemoteDisconnectError`, `RemoteAuthorizationError`, `RemoteTransportError`, `RemoteUnsupportedTransportError`, `RemoteCapabilityNotSupportedError` and `RemoteConfigurationError` are removed; they are `@deprecated` in 1.x.
+In 1.x `@frontmcp/sdk` exports eight error classes that nothing in FrontMCP throws, each `@deprecated`: `InvalidResourceUriError` (`INVALID_RESOURCE_URI`), `SessionMissingError` (`SESSION_MISSING`), `RemoteDisconnectError`, `RemoteAuthorizationError`, `RemoteTransportError`, `RemoteUnsupportedTransportError`, `RemoteCapabilityNotSupportedError` and `RemoteConfigurationError`. 2.0 removes them. Every error class FrontMCP throws or answers with stays, the other remote errors included (`RemoteConnectionError`, `RemoteTimeoutError`, `RemoteToolNotFoundError`, `RemoteAuthError`, ...), so no answer a client gets changes. To change: drop imports and `instanceof` checks of the removed classes, or check the class FrontMCP throws instead (`UnauthorizedError` for a missing session, `InvalidInputError` or `ResourceNotFoundError` for a bad resource URI); a server that threw one of them itself throws `ToolError` or its own `PublicMcpError` subclass.
+
+**Before:**
+
+```typescript
+// 1.x: exported and @deprecated, never thrown by FrontMCP
+import { RemoteTransportError, SessionMissingError } from '@frontmcp/sdk';
+
+if (error instanceof SessionMissingError) relogin();
+```
+
+**After:**
+
+```typescript
+// 2.0: removed; check the classes FrontMCP throws
+import { UnauthorizedError } from '@frontmcp/sdk';
+
+if (error instanceof UnauthorizedError) relogin();
+```
 
 **Automatic fix:** no
 
 ## BC2-055: The Orchestrated auth option aliases are removed
 
-**Package:** `@frontmcp/auth` | **Category:** removal | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/auth` | **Category:** removal | **Severity:** low
 
-`orchestratedLocalSchema`, `orchestratedRemoteSchema` and the `Orchestrated*Options` types, aliases of the `local`/`remote` ones, are removed; they are `@deprecated` in 1.x.
+In 1.x `@frontmcp/auth` and `@frontmcp/sdk` export `@deprecated` aliases from the time the local and remote modes were one `orchestrated` mode: `orchestratedLocalSchema`, `orchestratedRemoteSchema`, `OrchestratedLocalOptions(Input)`, `OrchestratedRemoteOptions(Input)`, `OrchestratedAuthOptions(Input)`, `OrchestratedLocalOptionsInterface`, `OrchestratedRemoteOptionsInterface`, `OrchestratedAuthOptionsInterface` and `OrchestratedType`. 2.0 removes them. The names they aliased are unchanged (`localAuthSchema`, `remoteAuthSchema`, `LocalAuthOptions`, `RemoteAuthOptions`, `LocalOrRemoteAuthOptions` and their `Input` and `Interface` forms), as are `isOrchestratedLocal()` and `isOrchestratedRemote()`. To change: import the names they aliased; for `OrchestratedType`, use `'local' | 'remote'`. `frontmcp upgrade` renames the imports and their uses, keeping an `as` alias.
 
-**Automatic fix:** no
+**Before:**
+
+```typescript
+// 1.x: deprecated aliases
+import { orchestratedLocalSchema, type OrchestratedLocalOptions } from '@frontmcp/auth';
+```
+
+**After:**
+
+```typescript
+// 2.0: the names they aliased
+import { localAuthSchema, type LocalAuthOptions } from '@frontmcp/auth';
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
 
 ## BC2-056: CodeCall's and the dashboard's tools are named with .
 

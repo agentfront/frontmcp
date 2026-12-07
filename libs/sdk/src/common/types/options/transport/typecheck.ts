@@ -110,21 +110,6 @@ type _ExpectedDistributedMode = boolean | 'auto' | undefined;
 type _DistributedModeMatch = AssertTrue<IsAssignable<_DistributedModeType, _ExpectedDistributedMode>>;
 
 // ============================================
-// SESSION MODE CHECKS
-// ============================================
-
-// Verify sessionMode can be literal or function
-type _SessionModeType = TransportOptionsInterface['sessionMode'];
-type _SessionModeCheck = _SessionModeType extends
-  | 'stateful'
-  | 'stateless'
-  | ((issuer: string) => Promise<'stateful' | 'stateless'> | 'stateful' | 'stateless')
-  | undefined
-  ? true
-  : false;
-type _SessionModeValid = AssertTrue<_SessionModeCheck>;
-
-// ============================================
 // PERSISTENCE TYPE CHECKS
 // ============================================
 

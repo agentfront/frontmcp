@@ -213,28 +213,3 @@ export type RemoteAuthOptionsInput = RemoteAuthOptionsInterface;
 // Unified type for local + remote
 export type LocalOrRemoteAuthOptions = LocalAuthOptions | RemoteAuthOptions;
 export type LocalOrRemoteAuthOptionsInput = LocalAuthOptionsInput | RemoteAuthOptionsInput;
-
-// ============================================
-// BACKWARDS COMPAT ALIASES (deprecated, remove in next major)
-// These map old names to new names for gradual migration
-// ============================================
-
-/** @deprecated Use localAuthSchema */
-export const orchestratedLocalSchema = localAuthSchema;
-/** @deprecated Use remoteAuthSchema */
-export const orchestratedRemoteSchema = remoteAuthSchema;
-
-/** @deprecated Use LocalAuthOptions */
-export type OrchestratedLocalOptions = LocalAuthOptions;
-/** @deprecated Use LocalAuthOptionsInput */
-export type OrchestratedLocalOptionsInput = LocalAuthOptionsInput;
-
-/** @deprecated Use RemoteAuthOptions */
-export type OrchestratedRemoteOptions = RemoteAuthOptions;
-/** @deprecated Use RemoteAuthOptionsInput */
-export type OrchestratedRemoteOptionsInput = RemoteAuthOptionsInput;
-
-/** @deprecated Use LocalOrRemoteAuthOptions */
-export type OrchestratedAuthOptions = LocalOrRemoteAuthOptions;
-/** @deprecated Use LocalOrRemoteAuthOptionsInput */
-export type OrchestratedAuthOptionsInput = LocalOrRemoteAuthOptionsInput;

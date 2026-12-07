@@ -409,7 +409,7 @@ One code and shape per error class, on every path.
 - [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes
 - [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code`
 - [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
-- [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
+- [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -660,9 +660,9 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
 - [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 - [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed
-- [BC2-053](BREAKING_CHANGES.v2.md#bc2-053-the-pre-10-session-options-and-transportsessionmode-are-removed): The pre-1.0 session options and transport.sessionMode are removed (planned)
-- [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
-- [BC2-055](BREAKING_CHANGES.v2.md#bc2-055-the-orchestrated-auth-option-aliases-are-removed): The Orchestrated auth option aliases are removed (planned)
+- [BC2-053](BREAKING_CHANGES.v2.md#bc2-053-the-pre-10-session-options-and-transportsessionmode-are-removed): The pre-1.0 session options and transport.sessionMode are removed
+- [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed
+- [BC2-055](BREAKING_CHANGES.v2.md#bc2-055-the-orchestrated-auth-option-aliases-are-removed): The Orchestrated auth option aliases are removed
 
 - The 1.15 `future` flags `reservedClaims`, `finalizeHookAnswers`, `uniqueFlowNames`, `finalizeAfterStream`,
   `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage`: delete them. A JS or JSON config that still
@@ -697,6 +697,10 @@ To check: start the server once. The keys stay where they were (same `keyPrefix`
 read as before. A server that reaches Redis over TCP can use `redis: { url: process.env.REDIS_URL }` instead.
 
 <!-- TODO: what to check, what to change, how to verify -->
+
+- **BC2-053:** run `frontmcp upgrade`, or delete `session` and `transport.sessionMode` from `@FrontMcp({...})` by hand; nothing changes at runtime. Serve without sessions with `transport.protocol: 'stateless-api'`. Verify: the server starts; a leftover key fails validation naming BC2-053.
+- **BC2-054:** search for `InvalidResourceUriError`, `SessionMissingError` and the six removed `Remote*Error` classes; drop the checks or use the class FrontMCP throws (`UnauthorizedError`, `InvalidInputError`, `ResourceNotFoundError`). Verify: the project compiles.
+- **BC2-055:** run `frontmcp upgrade`, or import `localAuthSchema`, `remoteAuthSchema`, `LocalAuthOptions`, `RemoteAuthOptions` and `LocalOrRemoteAuthOptions` instead of the `Orchestrated*` names. Verify: the project compiles.
 
 ## New in 2.0, nothing to change
 

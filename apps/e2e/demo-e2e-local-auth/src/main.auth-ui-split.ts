@@ -21,7 +21,6 @@ const port = Number.isNaN(parsedPort) ? 3172 : parsedPort;
   logging: { level: LogLevel.Warn },
   http: { port },
   transport: {
-    sessionMode: 'stateful',
     protocol: {
       sse: true,
       streamable: true,

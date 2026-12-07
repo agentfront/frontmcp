@@ -21,7 +21,6 @@ if (isNaN(port) || port < 1 || port > 65535) {
   logging: { level: LogLevel.Warn },
   http: { port },
   transport: {
-    sessionMode: 'stateful',
     eventStore: { enabled: true, provider: 'memory' },
   },
 })

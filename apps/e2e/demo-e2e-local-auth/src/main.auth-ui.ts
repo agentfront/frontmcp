@@ -40,7 +40,6 @@ const port = Number.isNaN(parsedPort) ? 3171 : parsedPort;
     extras: { 'envs:add': addEnvExtra },
   },
   transport: {
-    sessionMode: 'stateful',
     protocol: {
       sse: true,
       streamable: true,

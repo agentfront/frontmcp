@@ -704,17 +704,6 @@ export class ResourceReadError extends InternalMcpError {
   }
 }
 
-/**
- * Invalid resource URI error
- *
- * @deprecated Nothing in FrontMCP throws it: throw `InvalidInputError` or `ResourceNotFoundError` instead. Removed in the next major.
- */
-export class InvalidResourceUriError extends PublicMcpError {
-  constructor(uri: string, reason?: string) {
-    super(`Invalid resource URI: ${uri}${reason ? ` (${reason})` : ''}`, 'INVALID_RESOURCE_URI', 400);
-  }
-}
-
 /** The most validation issues an InvalidInputError keeps and reports, nested union issues included. */
 export const MAX_REPORTED_VALIDATION_ISSUES = 20;
 
@@ -1143,18 +1132,6 @@ export class PromptExecutionError extends InternalMcpError {
 // ============================================================================
 // Session & Client Errors
 // ============================================================================
-
-/**
- * Session missing error, for a request made without a valid session.
- * This is a public error as the client needs to know they need to authenticate.
- *
- * @deprecated Nothing in FrontMCP throws it: throw `UnauthorizedError` instead. Removed in the next major.
- */
-export class SessionMissingError extends PublicMcpError {
-  constructor(message = 'Unauthorized: missing session') {
-    super(message, 'SESSION_MISSING', 401);
-  }
-}
 
 /**
  * Unsupported client version error - thrown when a client connects with
