@@ -224,9 +224,9 @@ describe('CodeCall run storage and a signal that stops the run', () => {
       const resumed = (await client.callTool('codecall.resume', { runId })) as CallToolResult;
 
       expect(resumed).toMatchObject({ isError: true, _meta: { code: 'RUN_NOT_PAUSED' } });
-      expect(JSON.stringify(resumed.content)).toMatch(
-        /needed the client .* run the script again with codecall.execute/,
-      );
+      expect(JSON.stringify(resumed.content)).toMatch(/needed the client .* repeats every call/);
+      expect(JSON.stringify(resumed.content)).toMatch(/whose writes are idempotent, or that checks whether each write/);
+      expect(JSON.stringify(resumed.content)).not.toMatch(/Once that is done, run the script again/);
     } finally {
       await client.close();
     }

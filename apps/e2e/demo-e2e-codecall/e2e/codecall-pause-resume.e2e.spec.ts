@@ -68,7 +68,7 @@ test.describe('CodeCall pause and resume E2E', () => {
     expect(await mcp.tools.call('codecall.resume', { runId: paused.runId })).toBeError();
   });
 
-  test('keeps a resumed run that needs a credential as tool_error, and a later resume says to run the script again', async ({
+  test('keeps a resumed run that needs a credential as tool_error, and a later resume warns that a rerun repeats writes', async ({
     mcp,
   }) => {
     const offboarding = scriptOffboarding(1, 'deploy-e2e').replace('return done.offboarded;', '');
@@ -86,7 +86,10 @@ test.describe('CodeCall pause and resume E2E', () => {
 
     expect(resumedAgain).toBeError('RUN_NOT_PAUSED');
     expect(resumedAgain.text()).toContain('needed the client (credentials or input)');
-    expect(resumedAgain.text()).toContain('run the script again with codecall.execute');
+    expect(resumedAgain.text()).toContain('repeats every call, writes that completed before the stop included');
+    expect(resumedAgain.text()).toContain(
+      'whose writes are idempotent, or that checks whether each write is already done',
+    );
   });
 
   test('pauses a parallel() at its third call, which needs approval, and resumes it without running the other four again', async ({
