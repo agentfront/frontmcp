@@ -6,7 +6,8 @@
  *   `get_job_status` returns it; its logs are kept while it runs, when it fails, and from every attempt.
  * - A workflow run's step results (with a failed step's error) are on the record as steps end; its `timeout`, or the
  *   server's `jobs.defaultWorkflowTimeoutMs`, stops it; a broken step graph is reported at startup; a ready step
- *   starts at once by default (BC2-050) and waits for its batch with `startStepsWhenReady: false`.
+ *   starts at once by default (BC2-050) and waits for its batch with `startStepsWhenReady: false`, which a workflow
+ *   registered at runtime sets through `register_workflow` and `update_workflow` too.
  */
 import { expect, test, type McpTestClient } from '@frontmcp/testing';
 
@@ -266,6 +267,42 @@ test.describe('Job and workflow run records E2E', () => {
       expect(await runEvents(mcp, true)).toEqual(['quick ended', 'sleepy ended', 'follow started']);
       expect(server.getLogs().join('\n')).not.toContain('startStepsWhenReady');
     });
+  });
+});
+
+test.describe('Scheduling of a workflow registered at runtime E2E', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-jobs/src/main.run-record.ts',
+    project: 'demo-e2e-jobs',
+    publicMode: true,
+    env: { JOBS_ALLOW_DYNAMIC_REGISTRATION: 'true' },
+  });
+
+  const readySteps = [
+    { id: 'slow', jobName: 'sleepy', input: { ms: 600 } },
+    { id: 'quick', jobName: 'quick' },
+    { id: 'follow', jobName: 'follow', dependsOn: ['quick'] },
+  ];
+
+  test('runs batches with register_workflow startStepsWhenReady: false, and eagerly once updated to true', async ({
+    mcp,
+  }) => {
+    const registered = await mcp.tools.call('register_workflow', {
+      name: 'runtime-batched',
+      steps: readySteps,
+      startStepsWhenReady: false,
+    });
+    expect(registered).toBeSuccessful();
+    await runEvents(mcp, true);
+
+    await mcp.tools.call('execute_workflow', { name: 'runtime-batched' });
+    expect(await runEvents(mcp, true)).toEqual(['quick ended', 'sleepy ended', 'follow started']);
+
+    expect(
+      await mcp.tools.call('update_workflow', { name: 'runtime-batched', startStepsWhenReady: true }),
+    ).toBeSuccessful();
+    await mcp.tools.call('execute_workflow', { name: 'runtime-batched' });
+    expect(await runEvents(mcp, true)).toEqual(['quick ended', 'follow started', 'sleepy ended']);
   });
 });
 

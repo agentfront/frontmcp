@@ -1,6 +1,7 @@
 /**
  * Jobs server for what a run keeps and what its caller sees: logs, progress, step results, timeouts. A workflow
- * that sets no `timeout` gets `jobs.defaultWorkflowTimeoutMs`, 1 s here.
+ * that sets no `timeout` gets `jobs.defaultWorkflowTimeoutMs`, 1 s here. `register_workflow` and `update_workflow` are
+ * served only when JOBS_ALLOW_DYNAMIC_REGISTRATION=true.
  */
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
@@ -16,6 +17,10 @@ const port = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65
   logging: { level: LogLevel.Warn },
   http: { port },
   auth: { mode: 'public' },
-  jobs: { enabled: true, defaultWorkflowTimeoutMs: 1_000 },
+  jobs: {
+    enabled: true,
+    defaultWorkflowTimeoutMs: 1_000,
+    allowDynamicRegistration: process.env['JOBS_ALLOW_DYNAMIC_REGISTRATION'] === 'true',
+  },
 })
 export default class Server {}

@@ -43,6 +43,12 @@ import { MAX_RUNTIME_WORKFLOW_STEPS } from './runtime-workflow.limits';
           'through execute_workflow, and a triggered workflow is declared with @Workflow',
       ),
     tags: z.array(z.string()).optional().describe('Tags for categorization'),
+    startStepsWhenReady: z
+      .boolean()
+      .optional()
+      .describe(
+        'Start each step as soon as the steps it depends on are done (default); false runs the ready steps as a batch',
+      ),
   },
   outputSchema: {
     success: z.boolean(),
@@ -64,6 +70,7 @@ export default class RegisterWorkflowTool extends ToolContext {
     }>;
     trigger?: WorkflowTriggerType;
     tags?: string[];
+    startStepsWhenReady?: boolean;
   }) {
     const workflowRegistry = this.scope.workflows;
 
@@ -106,6 +113,7 @@ export default class RegisterWorkflowTool extends ToolContext {
         steps: input.steps,
         trigger: input.trigger ?? 'manual',
         tags: input.tags,
+        ...(input.startStepsWhenReady === undefined ? {} : { startStepsWhenReady: input.startStepsWhenReady }),
       },
       registeredBy: owner.ownerSub ?? 'anonymous',
       registeredAt: Date.now(),
