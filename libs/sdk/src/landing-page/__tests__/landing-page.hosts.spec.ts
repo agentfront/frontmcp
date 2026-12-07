@@ -58,7 +58,7 @@ function configWith(options: Partial<FrontMcpConfigInput> = {}): FrontMcpConfigI
       anonymousScopes: ['anonymous'],
       publicAccess: { tools: ['echo', 'admins_only'] },
     },
-    http: { landingPage: true },
+    http: {},
     ...options,
   } as FrontMcpConfigInput;
 }
@@ -214,7 +214,7 @@ describe('http.landingPage on every host (#1579)', () => {
   beforeAll(async () => {
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const on = await targetsFor(configWith());
-    const off = await targetsFor(configWith({ http: {} }));
+    const off = await targetsFor(configWith({ http: { landingPage: false } }));
     withPage = on.targets;
     withoutPage = off.targets;
     closers.push(on.close, off.close);

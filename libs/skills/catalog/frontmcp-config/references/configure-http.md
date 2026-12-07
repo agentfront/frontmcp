@@ -68,7 +68,7 @@ Configure the HTTP server — port, CORS policy, unix sockets, entry path prefix
       },
     ],
     forwardHeaders: ['x-acme-*'], // default: none — only x-frontmcp-* headers reach customHeaders
-    landingPage: true, // default: false in 1.x — a browser opening the MCP URL gets a page with install snippets
+    landingPage: true, // default: true (false in 1.x) — a browser opening the MCP URL gets a page with install snippets
     userContent: { port: 3001, root: './var/frames' }, // default: none — a second listener for static user content
   },
 })
@@ -624,7 +624,7 @@ class WhoAmITool extends ToolContext {
 
 ## Landing Page
 
-`http.landingPage: true` answers a browser that opens the MCP URL (a `GET` on the MCP path whose `Accept` names
+`http.landingPage` (on by default since 2.0) answers a browser that opens the MCP URL (a `GET` on the MCP path whose `Accept` names
 `text/html` and not `text/event-stream`) with a small HTML page instead of an error. It shows the server's name, version
 and `registry.description`, the tools an anonymous caller may list (the same `tools/list` an anonymous MCP client gets,
 with `publicAccess` and `authorities` applied), and how to add the server to Claude Code, Cursor, VS Code and ChatGPT.
@@ -633,7 +633,7 @@ built-in host, the Express host and `createFetchHandler()`.
 
 ```typescript
 http: {
-  landingPage: true,
+  landingPage: false, // keep the 1.x error answer
   // or build your own page; a string gets a no-scripts policy, a Response is sent as it is
   // landingPage: { render: (info) => `<h1>${escapeHtml(info.name)}</h1>` }, // escapeHtml from @frontmcp/utils
 }
@@ -641,7 +641,7 @@ http: {
 
 The built-in page runs no scripts: it is sent with `Content-Security-Policy: default-src 'none'` and a hash for its
 style sheet, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. Escape what `render` takes from `info`.
-Off by default in 1.x; on by default in 2.0.
+Off by default in 1.x; on by default in 2.0 (BC2-006).
 
 ## Entry Path Prefix
 

@@ -181,7 +181,8 @@ Steps for the host:
 4. **Bodies and query strings** ([BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8)): read nested form and query keys as flat keys (`req.body['b[c]']`), and have clients send JSON as UTF-8.
 5. **Dependencies** ([BC2-002](BREAKING_CHANGES.v2.md#bc2-002-express-cors-raw-body-and-content-type-are-not-peers-of-frontmcpsdk)): the SDK no longer brings `express`, `cors`, `raw-body` or `content-type`. Add the ones your own code imports to your `dependencies`. `http.cors` needs no package. `http.userContent` and `expressHost()` need `@frontmcp/host-express`, `express` and `cors`. Import `ExpressHostAdapter` from `@frontmcp/host-express`.
 6. **Remove the flag:** delete `future.builtInHost` from your config. 2.0 logs one warning while it is there.
-7. **Verify:** the server's startup line reads `MCP HTTP (node:http) on ...` (or `(Express)` on `expressHost()`), and your route tests pass.
+7. **Landing page** ([BC2-006](BREAKING_CHANGES.v2.md#bc2-006-the-landing-page-is-on-by-default)): a browser that opens the MCP URL gets a page with the server's name and tools. Set `http.landingPage: false` to keep the 1.x error answer.
+8. **Verify:** the server's startup line reads `MCP HTTP (node:http) on ...` (or `(Express)` on `expressHost()`), and your route tests pass.
 
 <!-- TODO: what to check, what to change, how to verify (other entries) -->
 

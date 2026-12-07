@@ -23,10 +23,10 @@ function acceptedMediaTypes(accept: string): string[] {
   });
 }
 
-/** The landing page's options when `http.landingPage` turns it on, else undefined. */
+/** The landing page's options: on unless `http.landingPage` is false (on by default since 2.0). */
 export function landingPageOptionsOf(scope: LandingPageScope): LandingPageOptions | undefined {
-  const landingPage = scope.metadata.http?.landingPage;
-  if (!landingPage) return undefined;
+  const landingPage = scope.metadata.http?.landingPage ?? true;
+  if (landingPage === false) return undefined;
   return landingPage === true ? {} : landingPage;
 }
 
