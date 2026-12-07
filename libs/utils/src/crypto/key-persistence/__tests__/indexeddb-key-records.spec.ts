@@ -1,0 +1,193 @@
+/**
+ * createKeyPersistence encrypts its IndexedDB key records at rest, with a caller key or a non-extractable key kept in
+ * IndexedDB, and moves the clear-text records 1.x wrote: encrypted once, then deleted (#1691).
+ */
+import { IDBFactory } from 'fake-indexeddb';
+
+import { randomBytes } from '../../index';
+import { createKeyPersistence } from '../factory';
+import { IndexedDBKeyRequiredError } from '../indexeddb-key-records';
+import { UnreadableKeyRecordError } from '../local-storage-key';
+import type { SecretKeyData } from '../types';
+
+let browserLike = false;
+
+jest.mock('../../runtime', () => {
+  const runtime = jest.requireActual('../../runtime');
+  return {
+    ...runtime,
+    isNode: () => !browserLike && runtime.isNode(),
+    isBrowser: () => browserLike || runtime.isBrowser(),
+  };
+});
+
+const RECORD_PREFIX = 'frontmcp:keys-v2:';
+const PLAIN_RECORD_PREFIX = 'frontmcp:keys:';
+
+function request<T>(open: () => IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const pending = open();
+    pending.onsuccess = () => resolve(pending.result);
+    pending.onerror = () => reject(pending.error);
+  });
+}
+
+async function withStore<T>(
+  databaseName: string,
+  storeName: string,
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  const database = await request(() => {
+    const open = indexedDB.open(databaseName, 1);
+    open.onupgradeneeded = () =>
+      open.result.createObjectStore(storeName, storeName === 'kv' ? { keyPath: 'k' } : undefined);
+    return open;
+  });
+  try {
+    return await request(() => run(database.transaction(storeName, mode).objectStore(storeName)));
+  } finally {
+    database.close();
+  }
+}
+
+function storedRecords(): Promise<Array<{ k: string; v: string; _enc?: unknown }>> {
+  return withStore('frontmcp', 'kv', 'readonly', (store) => store.getAll());
+}
+
+function keptKeys(): Promise<unknown[]> {
+  return withStore('frontmcp-key-persistence', 'local-storage-keys', 'readonly', (store) => store.getAll());
+}
+
+/** A record as 1.x stored it: the key data as clear JSON. */
+function plainRecordOf(secret: SecretKeyData) {
+  return withStore('frontmcp', 'kv', 'readwrite', (store) =>
+    store.put({ k: `${PLAIN_RECORD_PREFIX}${secret.kid}`, v: JSON.stringify(secret, null, 2) }),
+  );
+}
+
+async function newSecret(kid: string): Promise<SecretKeyData> {
+  return (await createKeyPersistence({ type: 'memory' })).getOrCreateSecret(kid);
+}
+
+describe('createKeyPersistence with IndexedDB', () => {
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'indexedDB', { value: new IDBFactory(), writable: true, configurable: true });
+  });
+
+  afterAll(() => {
+    Reflect.deleteProperty(globalThis, 'indexedDB');
+  });
+
+  it('encrypts records with a non-extractable key kept in IndexedDB, so none reads as JSON', async () => {
+    const keys = await createKeyPersistence({ type: 'indexeddb' });
+    const secret = await keys.getOrCreateSecret('session');
+
+    const records = await storedRecords();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ k: `${RECORD_PREFIX}session`, v: '', _enc: { alg: 'A256GCM' } });
+    expect(JSON.stringify(records)).not.toContain(secret.secret);
+    expect(() => JSON.parse(records[0].v)).toThrow();
+    const [keptKey] = (await keptKeys()) as CryptoKey[];
+    expect(keptKey).toBeInstanceOf(CryptoKey);
+    expect(keptKey.extractable).toBe(false);
+
+    const reopened = await createKeyPersistence({ type: 'indexeddb', enableCache: false });
+    expect(await reopened.getSecret('session')).toEqual(secret);
+  });
+
+  it("encrypts with an encryptionKey it is given, keeping no key in IndexedDB, and 'auto' in a browser does too", async () => {
+    const encryptionKey = randomBytes(32);
+    browserLike = true;
+    try {
+      const keys = await createKeyPersistence({ type: 'auto', encryptionKey });
+      const secret = await keys.getOrCreateSecret('session');
+
+      expect((await storedRecords())[0]).toMatchObject({ k: `${RECORD_PREFIX}session`, _enc: { alg: 'A256GCM' } });
+      expect(await keptKeys()).toEqual([]);
+      const reopened = await createKeyPersistence({ type: 'indexeddb', encryptionKey, enableCache: false });
+      expect(await reopened.getSecret('session')).toEqual(secret);
+    } finally {
+      browserLike = false;
+    }
+  });
+
+  it('encrypts the clear-text records 1.x wrote, and deletes them', async () => {
+    const secret = await newSecret('session');
+    await plainRecordOf(secret);
+
+    const keys = await createKeyPersistence({ type: 'indexeddb', enableCache: false });
+
+    expect(await keys.getSecret('session')).toEqual(secret);
+    const records = await storedRecords();
+    expect(records.map((record) => record.k)).toEqual([`${RECORD_PREFIX}session`]);
+    expect(JSON.stringify(records)).not.toContain(secret.secret);
+  });
+
+  it('keeps the encrypted record over a clear-text one a 1.x tab wrote later, and deletes that one', async () => {
+    const secret = await (await createKeyPersistence({ type: 'indexeddb' })).getOrCreateSecret('session');
+    await plainRecordOf(await newSecret('session'));
+
+    const keys = await createKeyPersistence({ type: 'indexeddb', enableCache: false });
+
+    expect(await keys.getSecret('session')).toEqual(secret);
+    expect((await storedRecords()).map((record) => record.k)).toEqual([`${RECORD_PREFIX}session`]);
+  });
+
+  it('reads a record another key encrypted as missing, and refuses to replace it', async () => {
+    await (await createKeyPersistence({ type: 'indexeddb', encryptionKey: randomBytes(32) })).getOrCreateSecret('s');
+
+    const keys = await createKeyPersistence({ type: 'indexeddb', encryptionKey: randomBytes(32) });
+
+    expect(await keys.getSecret('s')).toBeNull();
+    await expect(keys.getOrCreateSecret('s')).rejects.toThrow(UnreadableKeyRecordError);
+  });
+
+  it('does not read a clear-text record planted under the encrypted prefix', async () => {
+    const secret = await newSecret('planted');
+    await withStore('frontmcp', 'kv', 'readwrite', (store) =>
+      store.put({ k: `${RECORD_PREFIX}planted`, v: JSON.stringify(secret) }),
+    );
+
+    const keys = await createKeyPersistence({ type: 'indexeddb' });
+
+    expect(await keys.getSecret('planted')).toBeNull();
+  });
+
+  describe('without WebCrypto', () => {
+    beforeEach(async () => {
+      await plainRecordOf(await newSecret('session'));
+      Object.defineProperty(globalThis.crypto, 'subtle', { value: undefined, configurable: true });
+    });
+
+    afterEach(() => {
+      Reflect.deleteProperty(globalThis.crypto, 'subtle');
+    });
+
+    it("refuses 'indexeddb' without an encryptionKey, naming it, and leaves 1.x records as they are", async () => {
+      const refused = createKeyPersistence({ type: 'indexeddb' });
+      await expect(refused).rejects.toThrow(IndexedDBKeyRequiredError);
+      await expect(refused).rejects.toThrow(/encryptionKey/);
+      expect((await storedRecords()).map((record) => record.k)).toEqual([`${PLAIN_RECORD_PREFIX}session`]);
+    });
+
+    it("keeps 'auto' keys elsewhere than IndexedDB, leaving 1.x records as they are", async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      browserLike = true;
+      try {
+        const keys = await createKeyPersistence({ type: 'auto' });
+        await keys.getOrCreateSecret('other');
+        expect((await storedRecords()).map((record) => record.k)).toEqual([`${PLAIN_RECORD_PREFIX}session`]);
+      } finally {
+        browserLike = false;
+        jest.restoreAllMocks();
+      }
+    });
+
+    it('encrypts with an encryptionKey it is given', async () => {
+      const keys = await createKeyPersistence({ type: 'indexeddb', encryptionKey: randomBytes(32) });
+      expect(await keys.getSecret('session')).not.toBeNull();
+      expect((await storedRecords())[0]).toMatchObject({ k: `${RECORD_PREFIX}session`, _enc: { alg: 'A256GCM' } });
+    });
+  });
+});
