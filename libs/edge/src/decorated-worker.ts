@@ -1,6 +1,6 @@
 /**
  * The Worker that `frontmcp build --target cloudflare` writes for a decorated
- * `@FrontMcp` server when `frontmcp.config` turns `sessions` or `authStore` on.
+ * `@FrontMcp` server when `frontmcp.config` turns `sessions`, `authStore` or `storage` on.
  * The decorator records its config (`getServerlessConfig()`), and this builds the
  * same fetch handler the stateless entry serves, plus the Durable Objects that keep
  * each session and the auth state every isolate shares.
@@ -12,9 +12,9 @@ import {
   type WebFetchHandler,
   type WebFetchSessionRouter,
 } from '@frontmcp/sdk';
-import type { StorageAdapter } from '@frontmcp/utils';
+import { setWorkerBindings, type StorageAdapter } from '@frontmcp/utils';
 
-import { AuthStoreDurableObject, DurableObjectStorageClient } from './auth-store';
+import { AuthStoreDurableObject, DurableObjectStorageClient, StorageDurableObject } from './auth-store';
 import { createEdgeSessionDurableObject, createEdgeSessionRouter } from './session-host';
 
 type Scope = Awaited<ReturnType<Parameters<typeof createEdgeSessionDurableObject>[0]>>;
@@ -49,6 +49,8 @@ export interface DecoratedWorker {
   SessionDurableObject: ReturnType<typeof createEdgeSessionDurableObject>;
   /** The Durable Object class of the auth store: export it from the entry and bind it in `wrangler.toml`. */
   AuthStoreDurableObject: typeof AuthStoreDurableObject;
+  /** The Durable Object class of the `cloudflare-durable-object` store, for `deployments[].storage.durableObject`. */
+  StorageDurableObject: typeof StorageDurableObject;
 }
 
 function decoratedServerConfig(): ServerConfig {
@@ -95,7 +97,9 @@ export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): Dec
     return serverConfig;
   };
   const rememberEnv = (env: unknown): void => {
-    if (env) workerEnv = env;
+    if (!env) return;
+    workerEnv = env;
+    setWorkerBindings(env);
   };
 
   const buildPrimaryScope = async (): Promise<Scope> => {
@@ -119,5 +123,6 @@ export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): Dec
       options.bridgeEnv?.(env);
     }),
     AuthStoreDurableObject,
+    StorageDurableObject,
   };
 }

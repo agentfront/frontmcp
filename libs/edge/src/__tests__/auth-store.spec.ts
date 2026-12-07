@@ -262,7 +262,7 @@ describe('DurableObjectStorageClient', () => {
     const client = new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => ({}));
 
     expect(await client.ping()).toBe(false);
-    await expect(client.get('key')).rejects.toThrow(/binding "FRONTMCP_AUTH_STORE" is not bound/);
+    await expect(client.get('key')).rejects.toThrow(/no binding "FRONTMCP_AUTH_STORE"\. Declare it in wrangler\.toml/);
   });
 
   it('refuses a body that is not JSON', async () => {
@@ -273,9 +273,7 @@ describe('DurableObjectStorageClient', () => {
     );
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
-      error: { name: 'TypeError', message: 'The auth store call is not JSON.' },
-    });
+    expect(await response.json()).toEqual({ error: { name: 'TypeError', message: 'The store call is not JSON.' } });
   });
 
   it('needs the Durable Object state storage', () => {

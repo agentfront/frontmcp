@@ -1,0 +1,236 @@
+/**
+ * CloudflareD1StorageAdapter over a D1 database stand-in that runs the adapter's SQL on SQLite (node:sqlite), as D1
+ * does, so the conditional statements are checked against a real SQL engine.
+ */
+import { DatabaseSync } from 'node:sqlite';
+
+import { StorageConfigError, StorageNotSupportedError, StorageOperationError } from '../../errors';
+import { createStorage } from '../../factory';
+import type { CloudflareD1Database, CloudflareD1PreparedStatement } from '../../types';
+import { setWorkerBindings } from '../cloudflare-bindings';
+import { CloudflareD1StorageAdapter } from '../cloudflare-d1';
+
+function sqliteD1(): CloudflareD1Database & { statements: string[] } {
+  const db = new DatabaseSync(':memory:');
+  const statements: string[] = [];
+  const prepared = (sql: string, values: unknown[] = []): CloudflareD1PreparedStatement => ({
+    bind: (...next: unknown[]) => prepared(sql, next),
+    first: async <Row>() => {
+      statements.push(sql);
+      return ((db.prepare(sql).all(...(values as never[]))[0] as Row | undefined) ?? null) as Row | null;
+    },
+    all: async <Row>() => {
+      statements.push(sql);
+      return { results: db.prepare(sql).all(...(values as never[])) as Row[] };
+    },
+    run: async () => {
+      statements.push(sql);
+      return { meta: { changes: Number(db.prepare(sql).run(...(values as never[])).changes) } };
+    },
+  });
+  return {
+    statements,
+    prepare: (sql) => prepared(sql),
+    batch: async (list) => Promise.all(list.map((statement) => statement.all())),
+  };
+}
+
+async function connected(options: ConstructorParameters<typeof CloudflareD1StorageAdapter>[0] = {}) {
+  const database = sqliteD1();
+  const adapter = new CloudflareD1StorageAdapter({ database, ...options });
+  await adapter.connect();
+  return { adapter, database };
+}
+
+afterEach(() => {
+  jest.useRealTimers();
+  setWorkerBindings({});
+});
+
+describe('CloudflareD1StorageAdapter', () => {
+  it('creates its table once, on first use', async () => {
+    const { adapter, database } = await connected();
+    await adapter.set('a', '1');
+    await adapter.get('a');
+
+    expect(database.statements.filter((sql) => sql.startsWith('CREATE TABLE IF NOT EXISTS frontmcp_kv'))).toHaveLength(1);
+  });
+
+  it('keeps values with a TTL and stops returning them once expired', async () => {
+    const { adapter } = await connected();
+    await adapter.set('session', 'row', { ttlSeconds: 60 });
+    await adapter.set('kept', 'forever');
+
+    expect(await adapter.get('session')).toBe('row');
+    expect(await adapter.ttl('session')).toBe(60);
+    expect(await adapter.ttl('kept')).toBe(-1);
+    expect(await adapter.ttl('missing')).toBeNull();
+
+    jest.useFakeTimers({ now: Date.now() + 61_000 });
+    expect(await adapter.get('session')).toBeNull();
+    expect(await adapter.exists('session')).toBe(false);
+    expect(await adapter.keys()).toEqual(['kept']);
+  });
+
+  it('writes ifNotExists only over a missing or expired key, and ifExists only over a live one', async () => {
+    const { adapter } = await connected();
+    await adapter.set('slot', 'first', { ifNotExists: true, ttlSeconds: 1 });
+    await adapter.set('slot', 'second', { ifNotExists: true });
+    await adapter.set('missing', 'value', { ifExists: true });
+    expect(await adapter.get('slot')).toBe('first');
+    expect(await adapter.exists('missing')).toBe(false);
+
+    jest.useFakeTimers({ now: Date.now() + 2_000 });
+    await adapter.set('slot', 'third', { ifNotExists: true });
+    await adapter.set('slot', 'fourth', { ifExists: true });
+    expect(await adapter.get('slot')).toBe('fourth');
+  });
+
+  it('compares before it deletes, expires or replaces, and a replaced value has no TTL', async () => {
+    const { adapter } = await connected();
+    await adapter.set('task', 'working', { ttlSeconds: 300 });
+
+    expect(await adapter.setIfEquals('task', 'stale', 'completed')).toBe(false);
+    expect(await adapter.setIfEquals('task', 'working', 'cancelled')).toBe(true);
+    expect(await adapter.ttl('task')).toBe(-1);
+    expect(await adapter.expireIfEquals('task', 'working', 30)).toBe(false);
+    expect(await adapter.expireIfEquals('task', 'cancelled', 30)).toBe(true);
+    expect(await adapter.ttl('task')).toBe(30);
+    expect(await adapter.deleteIfEquals('task', 'working')).toBe(false);
+    expect(await adapter.deleteIfEquals('task', 'cancelled')).toBe(true);
+    expect(await adapter.get('task')).toBeNull();
+  });
+
+  it('lets one of many concurrent compare-and-sets win', async () => {
+    const { adapter } = await connected();
+    await adapter.set('task', 'working');
+
+    const outcomes = await Promise.all(
+      ['completed', 'failed', 'cancelled', 'input_required'].map((status) =>
+        adapter.setIfEquals('task', 'working', status),
+      ),
+    );
+
+    expect(outcomes.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('counts atomically, keeps the TTL of a live counter and restarts an expired one', async () => {
+    const { adapter } = await connected();
+    expect(await adapter.incr('hits')).toBe(1);
+    expect(await adapter.incrBy('hits', 4)).toBe(5);
+    expect(await adapter.decr('hits')).toBe(4);
+    expect(await adapter.expire('hits', 10)).toBe(true);
+    expect(await adapter.incr('hits')).toBe(5);
+    expect(await adapter.ttl('hits')).toBe(10);
+
+    const counts = await Promise.all(Array.from({ length: 20 }, () => adapter.incr('parallel')));
+    expect(new Set(counts).size).toBe(20);
+    expect(Math.max(...counts)).toBe(20);
+
+    jest.useFakeTimers({ now: Date.now() + 11_000 });
+    expect(await adapter.incr('hits')).toBe(1);
+    expect(await adapter.ttl('hits')).toBe(-1);
+  });
+
+  it('refuses to count a value that is not an integer, or by an amount that is not one', async () => {
+    const { adapter } = await connected();
+    await adapter.set('text', 'abc');
+
+    await expect(adapter.incr('text')).rejects.toThrow(StorageOperationError);
+    await expect(adapter.incrBy('n', 1.5)).rejects.toThrow('amount must be an integer');
+    expect(await adapter.get('text')).toBe('abc');
+  });
+
+  it('extends a TTL but never shortens it', async () => {
+    const { adapter } = await connected();
+    await adapter.set('lease', 'held', { ttlSeconds: 100 });
+
+    expect(await adapter.extendTtl('lease', 50)).toBe(false);
+    expect(await adapter.extendTtl('lease', 200)).toBe(true);
+    expect(await adapter.ttl('lease')).toBe(200);
+    expect(await adapter.extendTtl('missing', 10)).toBe(false);
+  });
+
+  it('reads, writes and deletes several keys, beyond one statement of keys', async () => {
+    const { adapter } = await connected();
+    const keys = Array.from({ length: 120 }, (_, index) => `k${index}`);
+    await adapter.mset(keys.map((key) => ({ key, value: key.toUpperCase() })));
+
+    const values = await adapter.mget([...keys, 'missing']);
+    expect(values[0]).toBe('K0');
+    expect(values[119]).toBe('K119');
+    expect(values[120]).toBeNull();
+    expect(await adapter.mdelete([...keys, 'missing'])).toBe(120);
+    expect(await adapter.count()).toBe(0);
+  });
+
+  it('lists keys by glob pattern, inside its key prefix', async () => {
+    const database = sqliteD1();
+    const scoped = new CloudflareD1StorageAdapter({ database, keyPrefix: 'app:' });
+    const other = new CloudflareD1StorageAdapter({ database, keyPrefix: 'other:' });
+    await scoped.connect();
+    await other.connect();
+    await scoped.set('user:1', 'a');
+    await scoped.set('user:22', 'b');
+    await scoped.set('task:1', 'c');
+    await other.set('user:3', 'd');
+
+    expect((await scoped.keys('user:*')).sort()).toEqual(['user:1', 'user:22']);
+    expect(await scoped.keys('user:?')).toEqual(['user:1']);
+    expect(await scoped.count('*')).toBe(3);
+    expect(await other.get('user:1')).toBeNull();
+  });
+
+  it('deletes only a live key and says whether it did', async () => {
+    const { adapter } = await connected();
+    await adapter.set('a', '1');
+
+    expect(await adapter.delete('a')).toBe(true);
+    expect(await adapter.delete('a')).toBe(false);
+  });
+
+  it('reads the Worker binding FRONTMCP_DB when no database is given', async () => {
+    const database = sqliteD1();
+    setWorkerBindings({ FRONTMCP_DB: database });
+    const storage = await createStorage({ type: 'cloudflare-d1' });
+
+    await storage.set('k', 'v');
+    expect(await storage.get('k')).toBe('v');
+    expect(database.statements.some((sql) => sql.startsWith('INSERT INTO frontmcp_kv'))).toBe(true);
+  });
+
+  it('names a missing binding', async () => {
+    const adapter = new CloudflareD1StorageAdapter({ binding: 'TASKS_DB' });
+    await adapter.connect();
+
+    await expect(adapter.get('k')).rejects.toThrow(
+      'cloudflare-d1: the Worker has no binding "TASKS_DB". Declare it in wrangler.toml ([[d1_databases]])',
+    );
+    expect(await adapter.ping()).toBe(false);
+  });
+
+  it('refuses a table name it would have to quote', () => {
+    expect(() => new CloudflareD1StorageAdapter({ table: 'kv; DROP TABLE x' })).toThrow(StorageConfigError);
+  });
+
+  it('refuses calls before connect and offers no pub/sub', async () => {
+    const adapter = new CloudflareD1StorageAdapter({ database: sqliteD1() });
+
+    await expect(adapter.get('k')).rejects.toThrow();
+    expect(await adapter.ping()).toBe(false);
+    expect(adapter.supportsPubSub()).toBe(false);
+    await expect(adapter.publish('c', 'm')).rejects.toThrow(StorageNotSupportedError);
+  });
+
+  it('deletes expired rows at most once a minute', async () => {
+    const { adapter, database } = await connected();
+    const sweeps = () => database.statements.filter((sql) => sql.startsWith('DELETE FROM frontmcp_kv WHERE expires_at')).length;
+    await adapter.set('a', '1', { ttlSeconds: 1 });
+    await adapter.set('b', '2');
+    expect(sweeps()).toBe(1);
+
+    jest.useFakeTimers({ now: Date.now() + 61_000 });
+    await adapter.set('c', '3');
+    expect(sweeps()).toBe(2);
+  });
+});
