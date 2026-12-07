@@ -108,6 +108,8 @@ export const basicApplier: CredentialApplier = {
 export interface FrontMcpCredentials {
   /** Provider name to resolve token from vault */
   provider: string;
+  /** The caller's named connection with the provider (`connections: true`); unset, the default one */
+  connection?: string;
 }
 
 /**
@@ -142,14 +144,14 @@ export interface FetchCredentialApplier {
 }
 
 /**
- * Applies the headers a provider's credential resolves to (what `this.authProviders.headers(provider)`
+ * Applies the headers a provider's credential resolves to (what `this.authProviders.headers(provider, { connection })`
  * returns), so each provider decides how its credential is sent. A provider without a credential adds
  * none. The `credentials` object itself is never passed on to `fetch`.
  *
  * @param originsOf - The `origins` a provider lists: its credential goes to no other origin, and nowhere without them.
  */
 export function providerHeadersCredentials(
-  resolveHeaders: (providerName: string) => Promise<Record<string, string>>,
+  resolveHeaders: (providerName: string, connection?: string) => Promise<Record<string, string>>,
   originsOf: (providerName: string) => readonly string[] | undefined,
 ): FetchCredentialApplier {
   return {
@@ -163,7 +165,7 @@ export function providerHeadersCredentials(
       if (!origins) throw credentialOrigins.providerWithoutOriginsError(credentials.provider, url);
       const send = await credentialOrigins.checkCredentialDestination(credentials.provider, url, origins);
       const headers = new Headers(cleanInit.headers);
-      for (const [name, value] of Object.entries(await resolveHeaders(credentials.provider))) {
+      for (const [name, value] of Object.entries(await resolveHeaders(credentials.provider, credentials.connection))) {
         headers.set(name, value);
       }
       return { init: { ...cleanInit, headers }, ...(send && { send }) };

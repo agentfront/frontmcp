@@ -1,0 +1,229 @@
+/**
+ * Several connections of one caller with one provider (#1678): each named connection is kept, used and revoked on its
+ * own under `<vault key>:<provider>:<connection>`, and the default connection keeps the key a credential always had.
+ */
+import { MemoryStorageAdapter, sha256Hex } from '@frontmcp/utils';
+
+import { AuthInvalidInputError, CredentialChangeRefusedError } from '../../errors/auth-internal.errors';
+import type { AuthorizationVault, Credential } from '../../session';
+import { AuthProvidersAccessorImpl } from '../auth-providers.accessor.impl';
+import { AuthProvidersRegistry } from '../auth-providers.registry';
+import type {
+  CredentialChangeEvent,
+  CredentialFactoryContext,
+  CredentialProviderConfig,
+  CredentialRevokeContext,
+  CredentialSource,
+  CredentialSourceRequest,
+  CredentialUseEvent,
+} from '../auth-providers.types';
+import { AuthProvidersVault } from '../auth-providers.vault';
+import { CredentialCache } from '../credential-cache';
+import {
+  credentialNameOf,
+  isCredentialConnection,
+  namedConnectionOf,
+  parseCredentialName,
+} from '../credential-connection';
+import { LazyCredentialLoader } from '../credential-loaders/lazy-loader';
+import { createUpstreamRevoker } from '../credential-upstream-revoke';
+
+const CALLER = { user: { sub: 'alice' }, sessionId: 'alice-session' };
+const apiKey = (key: string): Credential => ({ type: 'api_key', key, headerName: 'X-Api-Key' });
+
+function provider(extra: Partial<CredentialProviderConfig> = {}): CredentialProviderConfig {
+  return { name: 'crm', scope: 'user', loading: 'lazy', connections: true, factory: async () => null, ...extra };
+}
+
+async function setUp(providers: CredentialProviderConfig[] = [provider()], source?: CredentialSource) {
+  const storage = new MemoryStorageAdapter({ enableSweeper: false });
+  await storage.connect();
+  const registry = new AuthProvidersRegistry({ providers });
+  const changes: CredentialChangeEvent[] = [];
+  const uses: CredentialUseEvent[] = [];
+  const vault = new AuthProvidersVault(storage, {
+    pepper: 'connections-spec',
+    source,
+    onChange: (event) => void changes.push(event),
+    knownProviders: () => registry.getNames(),
+    upstreamRevoker: createUpstreamRevoker(registry, undefined, (use) => void uses.push(use)),
+  });
+  const accessorOf = () =>
+    new AuthProvidersAccessorImpl(
+      registry,
+      vault,
+      new CredentialCache(),
+      new LazyCredentialLoader(),
+      { sessionId: 'alice-session', userSub: 'alice', vault: {} as AuthorizationVault },
+      undefined,
+      CALLER,
+      source,
+      undefined,
+      (use) => void uses.push(use),
+    );
+  return { storage, vault, accessor: accessorOf(), accessorOf, changes, uses };
+}
+
+describe('connection ids', () => {
+  it('take 1 to 64 letters, digits, _ or -, starting with a letter or a digit', () => {
+    expect(['work', 'Work_2', '0', 'a'.repeat(64), 'personal-gmail'].every(isCredentialConnection)).toBe(true);
+    expect(['', '-work', 'a'.repeat(65), 'a:b', 'me@example.com', 'a b', 'ü', 5].some(isCredentialConnection)).toBe(
+      false,
+    );
+  });
+
+  it("read unset and 'default' as the default connection, and refuse any other value that is no id", () => {
+    expect([namedConnectionOf(undefined), namedConnectionOf('default'), namedConnectionOf('work')]).toEqual([
+      undefined,
+      undefined,
+      'work',
+    ]);
+    expect(() => namedConnectionOf('a:b')).toThrow(AuthInvalidInputError);
+  });
+
+  it('name a credential <provider>:<connection>, and the default connection by the provider alone', () => {
+    expect([credentialNameOf('crm'), credentialNameOf('crm', 'work')]).toEqual(['crm', 'crm:work']);
+    expect([parseCredentialName('crm'), parseCredentialName('crm:work')]).toEqual([
+      { provider: 'crm' },
+      { provider: 'crm', connection: 'work' },
+    ]);
+  });
+});
+
+describe('the registry', () => {
+  it('refuses a provider name with ":", and connections on a global provider', () => {
+    expect(() => new AuthProvidersRegistry({ providers: [provider({ name: 'crm:eu', connections: false })] })).toThrow(
+      'a provider name cannot hold ":"',
+    );
+    expect(() => new AuthProvidersRegistry({ providers: [provider({ scope: 'global' })] })).toThrow(
+      'connections is for a provider whose scope is user or session',
+    );
+  });
+});
+
+describe('two connections of one caller and provider', () => {
+  it('are stored, used and revoked independently, and the default connection stays apart', async () => {
+    const { accessor, accessorOf, changes } = await setUp();
+    await accessor.set('crm', apiKey('ck_personal_0001'), { connection: 'personal' });
+    await accessor.set('crm', apiKey('ck_work_0002'), { connection: 'work' });
+
+    const fresh = accessorOf();
+    const keyOf = async (connection?: string) => {
+      const resolved = await fresh.get('crm', connection === undefined ? undefined : { connection });
+      return resolved?.credential.type === 'api_key' ? `${resolved.credential.key}@${resolved.connection}` : null;
+    };
+    expect([await keyOf('personal'), await keyOf('work'), await keyOf(), await keyOf('default')]).toEqual([
+      'ck_personal_0001@personal',
+      'ck_work_0002@work',
+      null,
+      null,
+    ]);
+    expect(await fresh.headers('crm', { connection: 'work' })).toEqual({ 'X-Api-Key': 'ck_work_0002' });
+
+    await accessor.revoke('crm', { connection: 'work' });
+
+    const after = accessorOf();
+    expect(await after.has('crm', { connection: 'work' })).toBe(false);
+    expect(await after.has('crm', { connection: 'personal' })).toBe(true);
+    expect(changes.map(({ type, providers, connection }) => ({ type, providers, connection }))).toEqual([
+      { type: 'set', providers: ['crm'], connection: 'personal' },
+      { type: 'set', providers: ['crm'], connection: 'work' },
+      { type: 'revoked', providers: ['crm'], connection: 'work' },
+    ]);
+  });
+
+  it('are all revoked by revokeAll(), which reports the provider once', async () => {
+    const { accessor, accessorOf } = await setUp();
+    await accessor.set('crm', apiKey('ck_default_0000'));
+    await accessor.set('crm', apiKey('ck_work_0002'), { connection: 'work' });
+    await accessor.set('crm', apiKey('ck_personal_0001'), { connection: 'personal' });
+
+    expect(await accessor.revokeAll()).toEqual(['crm']);
+    const after = accessorOf();
+    expect([
+      await after.has('crm'),
+      await after.has('crm', { connection: 'work' }),
+      await after.has('crm', { connection: 'personal' }),
+    ]).toEqual([false, false, false]);
+  });
+
+  it('tell the factory, the source, onRevoke and the use events which connection they are about', async () => {
+    const factoryConnections: Array<string | undefined> = [];
+    const sourceRequests: CredentialSourceRequest[] = [];
+    const revokedConnections: Array<string | undefined> = [];
+    const source: CredentialSource = {
+      get: async (request) => {
+        sourceRequests.push(request);
+        return null;
+      },
+      delete: async (request) => void sourceRequests.push(request),
+    };
+    const { accessor, uses } = await setUp(
+      [
+        provider({
+          factory: async ({ connection }: CredentialFactoryContext) => {
+            factoryConnections.push(connection);
+            return apiKey(`ck_${connection ?? 'default'}_from_factory`);
+          },
+          onRevoke: async (_credential, { connection }: CredentialRevokeContext) =>
+            void revokedConnections.push(connection),
+        }),
+      ],
+      source,
+    );
+
+    await accessor.get('crm', { connection: 'work' });
+    await accessor.get('crm');
+    await accessor.revoke('crm', { connection: 'work' });
+    await accessor.revokeAll();
+
+    expect(factoryConnections).toEqual(['work', undefined]);
+    expect(revokedConnections).toEqual(['work', undefined]);
+    expect(sourceRequests.map(({ connection, allConnections }) => ({ connection, allConnections }))).toEqual([
+      { connection: 'work', allConnections: undefined },
+      { connection: undefined, allConnections: undefined },
+      { connection: 'work', allConnections: undefined },
+      { connection: undefined, allConnections: true },
+    ]);
+    expect(uses.filter(({ type }) => type === 'acquired').map(({ connection }) => connection)).toEqual([
+      'work',
+      undefined,
+    ]);
+  });
+});
+
+describe('a credential kept before connections', () => {
+  it('reads as the default connection, under the key it always had', async () => {
+    const { storage, vault, accessor } = await setUp();
+    await vault.storeCredential('alice-session', 'crm', apiKey('ck_kept_by_1x'), 'user', 'alice');
+
+    const resolved = await accessor.get('crm', { connection: 'default' });
+
+    expect(resolved?.credential).toEqual(apiKey('ck_kept_by_1x'));
+    expect(resolved?.connection).toBeUndefined();
+    expect(await storage.exists(`authproviders:user:${sha256Hex('alice')}:crm`)).toBe(true);
+    expect(await accessor.get('crm', { connection: 'work' })).toBeNull();
+  });
+
+  it('keeps a named connection under <vault key>:<provider>:<connection>, listed in the caller index', async () => {
+    const { storage, accessor } = await setUp();
+    await accessor.set('crm', apiKey('ck_work_0002'), { connection: 'work' });
+
+    const vaultKey = `authproviders:user:${sha256Hex('alice')}`;
+    expect(await storage.exists(`${vaultKey}:crm:work`)).toBe(true);
+    expect(await storage.setMembers?.(`${vaultKey}#index`)).toEqual(['crm:work']);
+  });
+});
+
+describe('a named connection', () => {
+  it('is refused on a provider without connections: true, and an id that is no connection id is refused', async () => {
+    const { accessor } = await setUp([provider({ connections: false })]);
+
+    await expect(accessor.get('crm', { connection: 'work' })).rejects.toThrow(CredentialChangeRefusedError);
+    await expect(accessor.set('crm', apiKey('ck_work_0002'), { connection: 'work' })).rejects.toThrow(
+      'set connections: true on the provider',
+    );
+    await expect(accessor.get('crm', { connection: '../work' })).rejects.toThrow(AuthInvalidInputError);
+    expect(await accessor.get('unregistered', { connection: 'work' })).toBeNull();
+  });
+});

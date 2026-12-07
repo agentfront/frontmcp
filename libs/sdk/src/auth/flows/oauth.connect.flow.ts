@@ -118,6 +118,11 @@ const CONFIRMATION_CODE_INPUT = toLoginExtraFields({
   [CONFIRMATION_CODE_FIELD]: { type: 'text', label: 'Confirmation code', required: true, placeholder: 'XXXX-XXXX' },
 })[0];
 
+/** What a provider connect page is named by: the provider, with its connection when the link names one (#1678). */
+function connectedName(link: AuthProvidersConnectLink): string {
+  return link.connection === undefined ? link.provider : `${link.provider} (${link.connection})`;
+}
+
 @Flow({
   name,
   plan,
@@ -323,7 +328,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
           })[0],
           ...(link.confirm && { codeField: CONFIRMATION_CODE_INPUT }),
           action: `${this.scope.fullPath}/oauth/connect`,
-          title: `Connect ${link.provider}`,
+          title: `Connect ${connectedName(link)}`,
           subtitle: `For ${link.account}`,
           error,
         }),
@@ -353,8 +358,8 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       return;
     }
     this.noteConnect(link);
-    this.logger.info(`Connected the credential of auth provider "${link.provider}"`);
-    this.respond(this.htmlPage(buildConnectSuccessPage({ key: link.provider })));
+    this.logger.info(`Connected the credential of auth provider "${connectedName(link)}"`);
+    this.respond(this.htmlPage(buildConnectSuccessPage({ key: connectedName(link) })));
   }
 
   // ============================================
@@ -372,6 +377,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     changes.emitUse({
       type: refusal ? 'connect-refused' : 'connect-used',
       providers: [link.provider],
+      ...(link.connection !== undefined && { connection: link.connection }),
       caller: { user: link.user },
       at: Date.now(),
       ...(refusal && { reason: refusal }),

@@ -1091,6 +1091,9 @@ export type {
   CredentialRevokeContext,
   CredentialRevokeFn,
   CredentialRevokeReason,
+  CredentialConnectionOptions,
 } from '@frontmcp/auth';
+// What a credential connection id is (#1678), for a tool's input that names one of the caller's connections
+export { CREDENTIAL_CONNECTION_PATTERN } from '@frontmcp/auth/schemas';
 // The `credential.audit` log lines of authProvidersVault.audit, and the hash they log for an id
 export { credentialAuditId, type CredentialAuditRecord } from './auth/vault/credential-audit';

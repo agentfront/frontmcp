@@ -18,6 +18,8 @@ const AUDIT_KEY_INFO = new TextEncoder().encode('frontmcp-credential-audit-v1');
 export interface CredentialAuditRecord {
   type: CredentialChangeEvent['type'] | CredentialUseEvent['type'];
   providers: string[];
+  /** The named connection of an event about one (#1678), as it is: a short label the server's tools name, not an id. */
+  connection?: string;
   /** `failure` for a `factory-error`, `revoke-error` or `store-error`, `refused` for a `connect-refused`, else `success`. */
   outcome: 'success' | 'failure' | 'refused';
   reason?: string;
@@ -65,6 +67,7 @@ function auditRecordOf(
   return {
     type: event.type,
     providers: event.providers,
+    ...(event.connection !== undefined && { connection: event.connection }),
     outcome: auditOutcomeOf(event.type),
     ...(reason !== undefined && { reason }),
     ...(errorId !== undefined && { errorId }),

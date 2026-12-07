@@ -35,6 +35,7 @@ export interface NormalizedProviderConfig<T extends Credential = Credential>
   metadata?: Record<string, unknown>;
   required: boolean;
   connect?: CredentialProviderConfig<T>['connect'];
+  connections?: boolean;
 }
 
 /**
@@ -59,10 +60,20 @@ export class AuthProvidersRegistry {
    *
    * @param config - Provider configuration
    * @throws CredentialProviderAlreadyRegisteredError if provider with same name already registered
+   * @throws AuthInvalidInputError for a name with `:`, which separates a provider from its connection in keys, or
+   *   `connections` on a `global` provider
    */
   register<T extends Credential = Credential>(config: CredentialProviderConfig<T>): void {
     if (this.providers.has(config.name)) {
       throw new CredentialProviderAlreadyRegisteredError(config.name);
+    }
+    if (config.name.includes(':')) {
+      throw new AuthInvalidInputError(`Credential provider "${config.name}": a provider name cannot hold ":"`);
+    }
+    if (config.connections && config.scope === 'global') {
+      throw new AuthInvalidInputError(
+        `Credential provider "${config.name}": connections is for a provider whose scope is user or session`,
+      );
     }
     if (config.connect !== undefined) assertConnect(config.name, config.scope, config.connect);
     for (const origin of config.origins ?? []) assertOrigin(config.name, origin);
@@ -197,6 +208,7 @@ export class AuthProvidersRegistry {
       metadata: config.metadata,
       required: config.required ?? false,
       connect: config.connect,
+      connections: config.connections === true,
     };
   }
 }

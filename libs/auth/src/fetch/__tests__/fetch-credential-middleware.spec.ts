@@ -315,6 +315,23 @@ describe('providerHeadersCredentials', () => {
     expect(init.credentials).toBeUndefined();
   });
 
+  it("adds the headers of the caller's named connection with the provider", async () => {
+    const connections = providerHeadersCredentials(
+      async (provider, connection) => ({ 'X-API-Key': `${provider}-${connection ?? 'default'}-key` }),
+      () => ['https://maps.example.com'],
+    );
+
+    const work = await connections.applyCredentials('https://maps.example.com', {
+      credentials: { provider: 'maps', connection: 'work' },
+    });
+    const byDefault = await connections.applyCredentials('https://maps.example.com', {
+      credentials: { provider: 'maps' },
+    });
+
+    expect(new Headers(work.init.headers).get('x-api-key')).toBe('maps-work-key');
+    expect(new Headers(byDefault.init.headers).get('x-api-key')).toBe('maps-default-key');
+  });
+
   it('adds nothing for a provider without a credential', async () => {
     const { init } = await applier.applyCredentials('https://x.example.com', { credentials: { provider: 'none' } });
 

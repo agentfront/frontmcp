@@ -18,6 +18,7 @@ export * from './common/jwt.types';
 export * from './cimd/cimd.types';
 export * from './session/transport-session.types';
 export * from './vault/auth-providers.types';
+export * from './vault/credential-connection';
 export * from './session/utils/session-crypto.utils';
 export * from './session/utils/tiny-ttl-cache';
 export * from './session/utils/principal';

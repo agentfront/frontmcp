@@ -647,6 +647,7 @@ export {
   type CredentialScope,
   type LoadingStrategy,
   type GetCredentialOptions,
+  type CredentialConnectionOptions,
   type ResolvedCredential,
   type CredentialFactoryContext,
   type CredentialFactory,
@@ -711,6 +712,13 @@ export {
   // Registry
   AuthProvidersRegistry,
   AUTH_PROVIDERS_REGISTRY,
+  // Connections
+  CREDENTIAL_CONNECTION_PATTERN,
+  DEFAULT_CREDENTIAL_CONNECTION,
+  credentialNameOf,
+  isCredentialConnection,
+  namedConnectionOf,
+  parseCredentialName,
   // Upstream revocation
   createUpstreamRevoker,
   UPSTREAM_REVOKE_TIMEOUT_MS,

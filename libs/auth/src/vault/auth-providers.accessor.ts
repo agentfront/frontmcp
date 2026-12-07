@@ -7,12 +7,14 @@
  * - Lazy loading with session-scoped caching
  * - Automatic token refresh for OAuth providers
  * - Headers generation for HTTP requests
+ * - Several connections per provider (`connections: true`): each method that takes `{ connection }` reads or changes
+ *   the caller's credential for that connection, such as `'work'`; without it, the default connection
  */
 
 import { Token } from '@frontmcp/di';
 
 import type { Credential } from '../session';
-import type { GetCredentialOptions, ResolvedCredential } from './auth-providers.types';
+import type { CredentialConnectionOptions, GetCredentialOptions, ResolvedCredential } from './auth-providers.types';
 
 /**
  * AuthProvidersAccessor - Runtime accessor for auth providers in tool contexts.
@@ -38,8 +40,11 @@ export interface AuthProvidersAccessor {
    * its values are also replaced with `[REDACTED]` in the tool's result and error, with a warning (BC2-072).
    *
    * @param providerName - Registered provider name (e.g., 'github', 'google')
-   * @param options - Retrieval options: `forceRefresh`. `scopes` and `timeout` are accepted but not applied yet
+   * @param options - Retrieval options: `forceRefresh`, and `connection` on a provider with `connections: true`.
+   *   `scopes` and `timeout` are accepted but not applied yet
    * @returns Resolved credential or null if not available
+   * @throws AuthInvalidInputError for a `connection` that is not 1 to 64 letters, digits, `_` or `-`
+   * @throws CredentialChangeRefusedError for a named `connection` of a provider without `connections: true`
    * @throws CredentialChangeRefusedError with `forceRefresh` on a `global` provider without `refreshableByCaller: true`
    * @throws CredentialProviderFailedError when the provider's factory or `authProvidersVault.source` throws: a fixed
    *   message with an error ID; the original's message is logged only at debug level (BC2-073)
@@ -57,6 +62,11 @@ export interface AuthProvidersAccessor {
    * @example Force refresh
    * ```typescript
    * const cred = await this.authProviders.get('github', { forceRefresh: true });
+   * ```
+   *
+   * @example The caller's work account, on a provider with `connections: true`
+   * ```typescript
+   * const work = await this.authProviders.get('github', { connection: 'work' });
    * ```
    */
   get<T extends Credential = Credential>(
@@ -89,6 +99,7 @@ export interface AuthProvidersAccessor {
    * - Basic: `Authorization: Basic <base64>`
    *
    * @param providerName - Provider name
+   * @param options - `connection`, as {@link AuthProvidersAccessor.get} takes it
    * @returns Headers record or empty object if not available
    *
    * @example
@@ -97,7 +108,7 @@ export interface AuthProvidersAccessor {
    * const response = await fetch(url, { headers });
    * ```
    */
-  headers(providerName: string): Promise<Record<string, string>>;
+  headers(providerName: string, options?: CredentialConnectionOptions): Promise<Record<string, string>>;
 
   /**
    * Get headers for multiple providers merged into a single object.
@@ -113,6 +124,7 @@ export interface AuthProvidersAccessor {
    * Uses the provider's refresh function if available, otherwise calls factory.
    *
    * @param providerName - Provider name to refresh
+   * @param options - `connection`, as {@link AuthProvidersAccessor.get} takes it
    * @returns New credential, or null if the refresh failed (logged without its message above debug level, BC2-073)
    * @throws CredentialStoreUnavailableError with `authProvidersVault.onStoreError: 'fail'`, when the store fails
    * @throws CredentialChangeRefusedError for a `global` provider without `refreshableByCaller: true`: its credential is
@@ -129,17 +141,18 @@ export interface AuthProvidersAccessor {
    * }
    * ```
    */
-  refresh(providerName: string): Promise<ResolvedCredential | null>;
+  refresh(providerName: string, options?: CredentialConnectionOptions): Promise<ResolvedCredential | null>;
 
   /**
    * Check if a provider credential is available and valid.
    * Does not trigger credential loading.
    *
    * @param providerName - Provider name
+   * @param options - `connection`, as {@link AuthProvidersAccessor.get} takes it
    * @returns true if credential exists in cache/vault and is valid
    * @throws CredentialStoreUnavailableError with `authProvidersVault.onStoreError: 'fail'`, when the store can't be read
    */
-  has(providerName: string): Promise<boolean>;
+  has(providerName: string, options?: CredentialConnectionOptions): Promise<boolean>;
 
   /**
    * Check if a provider is registered (regardless of credential availability).
@@ -154,8 +167,9 @@ export interface AuthProvidersAccessor {
    * Does not remove from persistent vault storage.
    *
    * @param providerName - Provider name to invalidate
+   * @param options - `connection`, as {@link AuthProvidersAccessor.get} takes it
    */
-  invalidate(providerName: string): void;
+  invalidate(providerName: string, options?: CredentialConnectionOptions): void;
 
   /**
    * Invalidate all cached credentials for this session.
@@ -183,27 +197,30 @@ export interface AuthProvidersAccessor {
    * @example
    * ```typescript
    * await this.authProviders.set('crm', { type: 'api_key', key: input.apiKey, headerName: 'X-Api-Key' });
+   * await this.authProviders.set('crm', workCredential, { connection: 'work' });
    * ```
    */
-  set(providerName: string, credential: Credential): Promise<void>;
+  set(providerName: string, credential: Credential, options?: CredentialConnectionOptions): Promise<void>;
 
   /**
    * Replace the caller's credential, as {@link AuthProvidersAccessor.set} does, and report a `rotated` change.
    */
-  rotate(providerName: string, credential: Credential): Promise<void>;
+  rotate(providerName: string, credential: Credential, options?: CredentialConnectionOptions): Promise<void>;
 
   /**
    * Delete the caller's kept credential for a provider, on every instance that shares the store, and report a
    * `revoked` change. The provider's `onRevoke` revokes it upstream first. The next `get()` runs the factory again.
+   * With `{ connection }`, only that connection's credential: the caller's other connections stay.
    *
    * @throws CredentialChangeRefusedError as {@link AuthProvidersAccessor.set} does
    * @throws CredentialProviderFailedError when `authProvidersVault.source` fails to delete it, or the `onRevoke` of a
    *   provider with `strictRevoke` fails (then nothing is deleted)
    */
-  revoke(providerName: string): Promise<void>;
+  revoke(providerName: string, options?: CredentialConnectionOptions): Promise<void>;
 
   /**
-   * Delete every `user` and `session` credential kept for the caller, and report a `revoked` change. `global`
+   * Delete every `user` and `session` credential kept for the caller, every connection of each, and report a `revoked`
+   * change. `global`
    * credentials stay. Each provider's `onRevoke` revokes its credential upstream first; when one with `strictRevoke`
    * fails, nothing is deleted and the failure is thrown. The credentials are found through the vault's index.
    *

@@ -53,6 +53,7 @@
   "CALL_TOOL_PASS_THROUGH_CODES": "object",
   "CalledToolError": "class",
   "CREDENTIAL_CHANGES": "symbol",
+  "CREDENTIAL_CONNECTION_PATTERN": "object",
   "CallRecorderConfigurationError": "class",
   "CallRecorderPlugin": "class",
   "CancelJobTool": "class",
