@@ -3,6 +3,9 @@ import { createStorage, type NamespacedStorage, type RootStorage, type StorageCo
 
 import type { RememberStoreInterface } from './remember-store.interface';
 
+/** Cloudflare KV refuses an `expirationTtl` under 60 seconds. */
+const CLOUDFLARE_KV_MIN_TTL_SECONDS = 60;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Configuration
 // ─────────────────────────────────────────────────────────────────────────────
@@ -88,6 +91,7 @@ export class RememberStorageProvider implements RememberStoreInterface {
   };
   private initialized = false;
   private ownedStorage = false;
+  private minTtlSeconds = 1;
 
   constructor(options: RememberStorageProviderOptions = {}) {
     this.options = {
@@ -118,8 +122,15 @@ export class RememberStorageProvider implements RememberStoreInterface {
       this.storage = namespace ? rootStorage.namespace(namespace) : rootStorage;
       this.ownedStorage = true;
     }
+    const backend = (this.storage.root as { backendName?: string } | undefined)?.backendName;
+    this.minTtlSeconds = backend === 'cloudflare-kv' ? CLOUDFLARE_KV_MIN_TTL_SECONDS : 1;
 
     this.initialized = true;
+  }
+
+  /** Whether the provider is initialized and not yet closed. */
+  get isOpen(): boolean {
+    return this.initialized;
   }
 
   /**
@@ -161,11 +172,12 @@ export class RememberStorageProvider implements RememberStoreInterface {
     // JSON serialize the value
     const strValue = JSON.stringify(value);
 
-    // Use provided TTL, or default, or none
+    // Use provided TTL, or default, or none; Cloudflare KV keeps a shorter one for its 60-second minimum, and the
+    // accessor still answers the entry as gone at the deadline it recorded
     const effectiveTTL = ttlSeconds ?? this.options.defaultTTLSeconds;
 
     await this.storage.set(key, strValue, {
-      ttlSeconds: effectiveTTL,
+      ttlSeconds: effectiveTTL === undefined ? undefined : Math.max(effectiveTTL, this.minTtlSeconds),
     });
   }
 
@@ -229,6 +241,11 @@ export class RememberStorageProvider implements RememberStoreInterface {
     }
 
     this.initialized = false;
+  }
+
+  /** The server stopped: a storage this provider opened is disconnected. */
+  async onShutdown(): Promise<void> {
+    await this.close();
   }
 }
 

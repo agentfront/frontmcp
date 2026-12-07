@@ -56,10 +56,30 @@ describe("RememberPlugin type: 'storage'", () => {
 
   it('connects the store once for the servers of one init()', async () => {
     const providers = RememberPlugin.dynamicProviders({ type: 'storage', storage: { type: 'memory' } });
-    const factory = (providers.find((entry) => entry.name === 'remember:store:storage') as { useFactory: () => unknown })
-      .useFactory;
+    const factory = (
+      providers.find((entry) => entry.name === 'remember:store:storage') as { useFactory: () => unknown }
+    ).useFactory;
 
     expect(await factory()).toBe(await factory());
+  });
+
+  it('closes the shared store on shutdown, and a server started after that connects a new one', async () => {
+    const providers = RememberPlugin.dynamicProviders({ type: 'storage', storage: { type: 'memory' } });
+    const factory = (
+      providers.find((entry) => entry.name === 'remember:store:storage') as {
+        useFactory: () => Promise<RememberStoreInterface & { onShutdown(): Promise<void>; isOpen: boolean }>;
+      }
+    ).useFactory;
+    const first = await factory();
+
+    await first.onShutdown();
+
+    expect(first.isOpen).toBe(false);
+    const next = await factory();
+    expect(next).not.toBe(first);
+    expect(next.isOpen).toBe(true);
+    await next.setValue('k', 'v');
+    expect(await next.getValue('k')).toBe('v');
   });
 
   it('refuses type storage without the store it names', () => {

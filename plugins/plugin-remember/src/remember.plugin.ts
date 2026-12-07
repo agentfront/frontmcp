@@ -282,22 +282,27 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
       case 'storage': {
         const { storage } = config;
         let store: Promise<RememberStorageProvider> | undefined;
+        let opened: RememberStorageProvider | undefined;
         providers.push(
           storeProvider({
             name: 'remember:store:storage',
             provide: RememberStoreToken,
-            // The servers of one `init()` share the store, connected once when the first server starts.
+            // The servers of one `init()` share the store, connected once when the first server starts and closed by
+            // its onShutdown() once the last of them stops; a server started after that connects a new one.
             inject: () => [] as const,
-            useFactory: () =>
-              (store ??= (async () => {
+            useFactory: () => {
+              if (opened && !opened.isOpen) store = opened = undefined;
+              return (store ??= (async () => {
                 const provider = new RememberStorageProvider({
                   storage,
                   namespace: '',
                   defaultTTLSeconds: config.defaultTTL,
                 });
                 await provider.initialize();
+                opened = provider;
                 return provider;
-              })()),
+              })());
+            },
           }),
         );
         break;
