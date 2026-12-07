@@ -54,7 +54,7 @@
         },
         {
           "name": "error-handling",
-          "description": "this.fail, MCP error classes, refused() and remedies, error flow — when to throw vs fail."
+          "description": "this.fail('message'), ToolError, MCP error classes, refused() and remedies, the one error contract — when to throw vs fail."
         },
         {
           "name": "execution-context",
@@ -70,7 +70,7 @@
         },
         {
           "name": "input-schema",
-          "description": "Define the tool's input contract — raw Zod shapes, refinements, defaults, optional fields."
+          "description": "Define the tool's input contract — raw Zod shapes, other Standard Schema libraries, JSON Schema, refinements, defaults, optional fields."
         },
         {
           "name": "output-schema",
@@ -423,7 +423,7 @@
         },
         {
           "name": "input-schema-is-raw-shape",
-          "constraint": "`inputSchema` is a raw Zod shape, never `z.object(...)`.",
+          "constraint": "With Zod, `inputSchema` is a raw Zod shape, never `z.object(...)`.",
           "severity": "required"
         },
         {

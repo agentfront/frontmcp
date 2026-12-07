@@ -49,7 +49,7 @@ Create a class decorated with `@Workflow`. The decorator requires `name` and `st
 | `maxConcurrency`      | `number`                                         | No          | `5`                                                     | Maximum number of steps running in parallel                                                                                                                                                                                                                             |
 | `startStepsWhenReady` | `boolean`                                        | No          | `true`                                                  | Start each step as soon as its dependencies are done; `false` waits until its batch ended, as 1.x did (BC2-050)                                                                                                                                                         |
 | `permissions`         | `JobPermission[]`                                | No          | --                                                      | Array of permission rules. Multiple rules may target the same action; all matching rules must pass. Same shape and semantics as job permissions; **enforced from 1.7.2** (GHSA-58v2-gpcc-jmqv)                                                                          |
-| `inputSchema`         | Zod raw shape                                    | No          | --                                                      | The workflow's input, checked when a run starts (see [Workflow Input](#workflow-input))                                                                                                                                                                                 |
+| `inputSchema`         | Zod raw shape, Standard Schema or JSON Schema    | No          | --                                                      | The workflow's input, checked when a run starts (see [Workflow Input](#workflow-input))                                                                                                                                                                                 |
 
 ### WorkflowStep Fields
 
@@ -237,7 +237,7 @@ interface StepResult {
 
 ## Workflow Input
 
-A run's input is what `execute_workflow` passes as `input`. Declare `inputSchema` (a Zod raw shape, as for a job) to check it when the run starts: input that doesn't match fails with `INVALID_INPUT` (`Invalid input for workflow "<name>"`, with the issues), after the `execute` permissions and before the run exists. The parsed input, with defaults applied and unknown keys dropped, is what the steps see:
+A run's input is what `execute_workflow` passes as `input`. Declare `inputSchema` (a Zod raw shape, any Standard Schema or a JSON Schema object, as for a job) to check it when the run starts: input that doesn't match fails with `INVALID_INPUT` (`Invalid input for workflow "<name>"`, with the issues), after the `execute` permissions and before the run exists. The parsed input, with defaults applied and unknown keys dropped, is what the steps see:
 
 - a step without `input` gets the workflow's input as its job's input;
 - a step's `input` and `condition` functions receive it as their second argument.

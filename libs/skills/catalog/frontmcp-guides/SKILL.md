@@ -378,12 +378,12 @@ export class ResearcherAgent extends AgentContext {}
 
 ### Writing Code
 
-| Practice                                        | Why                                                           | Reference         |
-| ----------------------------------------------- | ------------------------------------------------------------- | ----------------- |
-| Always define `outputSchema` on tools           | Prevents data leaks, enables CodeCall chaining                | `create-tool`     |
-| Use `this.fail()` with MCP error classes        | Proper error codes in protocol responses                      | `create-tool`     |
-| Use `this.get(TOKEN)` not `this.tryGet(TOKEN)!` | Clear error on missing dependency vs silent null              | `create-provider` |
-| Use Zod raw shapes, not `z.object()`            | Framework wraps internally; double-wrapping breaks validation | `create-tool`     |
+| Practice                                        | Why                                                              | Reference         |
+| ----------------------------------------------- | ---------------------------------------------------------------- | ----------------- |
+| Always define `outputSchema` on tools           | Prevents data leaks, enables CodeCall chaining                   | `create-tool`     |
+| Use `this.fail()` with MCP error classes        | Proper error codes in protocol responses                         | `create-tool`     |
+| Use `this.get(TOKEN)` not `this.tryGet(TOKEN)!` | Clear error on missing dependency vs silent null                 | `create-provider` |
+| Use Zod raw shapes, not `z.object()`            | One form across tools; Valibot, ArkType or JSON Schema also work | `create-tool`     |
 
 ## Common Patterns
 
