@@ -55,10 +55,11 @@ export default class Server {}
   `@frontmcp/edge`'s Durable Object store). It wins over `auth.tokenStorage` and `useSharedStorage`, and is encrypted
   the same way.
 - Without `storage`, with a Redis or SQLite `auth.tokenStorage` (`local` and `remote` modes), the credentials go to that store,
-  encrypted with a key derived from `VAULT_SECRET`, else `JWT_SECRET`, so every instance on the store and a restart
-  find them. Set the same secret on every instance: without either, the key is random to the process, and startup
-  logs a warning. Falling back to `JWT_SECRET` logs a startup warning too, since 2.0 requires `VAULT_SECRET`. To change
-  the secret without losing stored credentials, see "Rotating the vault secret" below. Servers that share a store but
+  encrypted with a key derived from `VAULT_SECRET` (or `authProvidersVault.keys`), so every instance on the store and
+  a restart find them. Set the same secret on every instance. The key never comes from `JWT_SECRET` (BC2-025): without
+  `VAULT_SECRET`, a production server with a shared store refuses to start (`VAULT_SECRET_REQUIRED`), and development
+  and tests use a key random to the process, with a startup warning. A `storage: 'memory'` vault needs no secret. To
+  change the secret without losing stored credentials, see "Rotating the vault secret" below. Servers that share a store but
   not their providers each set their own `authProvidersVault.namespace` (default `authproviders:`). Otherwise, or with
   `authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory.
 - `this.authProviders.refresh(name)` runs once per caller and provider, across requests and instances that share the
@@ -285,8 +286,8 @@ const revoked = await this.authProviders.revokeAll(); // every user and session 
   `{ type: 'set' | 'rotated' | 'revoked' | 'user-deleted', providers, caller, at }`. Events name providers, never a
   credential.
 - Each request reads the kept credential again, so a revoke on another instance is seen by the next request.
-- `this.authProviders` is typed as `AuthProvidersLifecycleAccessor`, which extends `AuthProvidersAccessor` with these
-  four methods; they join `AuthProvidersAccessor` itself in 2.0 (BC2-009).
+- The four methods are part of `AuthProvidersAccessor`, the type of `this.authProviders`, so a test double typed as it
+  implements them too (BC2-009). `AuthProvidersLifecycleAccessor` is a deprecated alias of it.
 
 ## A connect page for a user credential
 
@@ -315,7 +316,8 @@ with a signed-in user (`transparent` and `remote` included):
 - The link is signed for the caller (subject, issuer and tenant) and the provider, works once, and lasts ten minutes.
   `{ ok: false, message }` shows the page again with the message and leaves the link usable. What `verify` returns is
   kept with `set()`, so the change is reported and the cache plugin drops the caller's entries.
-- Links are signed with `VAULT_SECRET`, else `JWT_SECRET`; with neither, a random key of the process (startup warns).
+- Links are signed with a key derived for them alone from `VAULT_SECRET`, else `JWT_SECRET`; with neither, a random
+  key of the process (startup warns). Unlike stored credentials, a link may use `JWT_SECRET`: it lives ten minutes.
   The link names the URL the request reached, or `FRONTMCP_PUBLIC_URL`: set it in production.
 - `connect` on a `global` or `session` provider stops the server from starting.
 
@@ -372,7 +374,7 @@ Credentials in a shared store are encrypted with a key derived from the vault se
 without asking every user to connect again: the first secret encrypts, and every secret decrypts.
 
 - `VAULT_SECRET_PREVIOUS`: a comma-separated list of earlier secrets, read only to decrypt.
-- `VAULT_SECRET_PREVIOUS` needs a current secret: without `VAULT_SECRET` (or `JWT_SECRET`), startup fails rather
+- `VAULT_SECRET_PREVIOUS` needs a current secret: without `VAULT_SECRET`, startup fails rather
   than encrypt with a random key no restart could read.
 - Or `authProvidersVault.keys: [{ kid, secret }]`, in place of both variables: the first entry is the current secret,
   which encrypts, and later entries are previous secrets, which only decrypt. `kid` is optional and defaults to a hash
@@ -385,7 +387,7 @@ without asking every user to connect again: the first secret encrypts, and every
 - A credential no secret decrypts reads as missing, so its user connects again. The vault logs one warning the first
   time, naming the likely cause (the secret changed) and the setting that fixes it, and counts the rest
   (`AuthProvidersVault.undecryptableCount`). Logs never contain a credential, a secret or a stored value.
-- With only `VAULT_SECRET` (or `JWT_SECRET`) set, nothing changes: credentials keep the key id earlier releases wrote,
+- With only `VAULT_SECRET` set, nothing changes: credentials keep the key id earlier releases wrote,
   so instances on an earlier 1.15 release read what newer ones write.
 
 Runbook, with every instance on this release or later:
@@ -403,8 +405,9 @@ Runbook, with every instance on this release or later:
    re-encryption failed, or that sits on a store without compare-and-set, is still under the old secret.
 5. Remove it. A credential still under it now reads as missing, and the warning above says so.
 
-Moving from `JWT_SECRET` to `VAULT_SECRET`: set `VAULT_SECRET` to the value of `JWT_SECRET`, which derives the same
-key, then rotate as above if you want a new secret.
+Moving from `JWT_SECRET` to `VAULT_SECRET` (1.x derived the key from `JWT_SECRET` when `VAULT_SECRET` was unset, and
+2.0 never does): set `VAULT_SECRET` to the value of `JWT_SECRET`, which derives the same key, then rotate as above if
+you want a new secret.
 
 ```typescript
 @FrontMcp({

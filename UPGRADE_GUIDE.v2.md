@@ -270,7 +270,7 @@ Public, remote and local modes.
 
 - [BC2-009](BREAKING_CHANGES.v2.md#bc2-009-authprovidersaccessor-requires-the-credential-lifecycle-methods): AuthProvidersAccessor requires the credential lifecycle methods
 - [BC2-010](BREAKING_CHANGES.v2.md#bc2-010-authproviders-credentials-go-only-to-the-origins-their-provider-lists): authProviders credentials go only to the origins their provider lists
-- [BC2-025](BREAKING_CHANGES.v2.md#bc2-025-the-authproviders-vault-requires-vault_secret): The authProviders vault requires VAULT_SECRET (planned)
+- [BC2-025](BREAKING_CHANGES.v2.md#bc2-025-the-authproviders-vault-requires-vault_secret): The authProviders vault requires VAULT_SECRET
 - [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
 - [BC2-070](BREAKING_CHANGES.v2.md#bc2-070-connect-links-open-only-in-a-browser-signed-in-as-their-user): Connect links open only in a browser signed in as their user
@@ -305,6 +305,28 @@ Steps for BC2-010 and BC2-028:
   `undefined`.
 - How to verify: call a tool that refreshes a global provider without `refreshableByCaller`. It throws
   `CredentialChangeRefusedError` (`CREDENTIAL_CHANGE_REFUSED`), and the next `get()` returns the same credential.
+
+The vault's own secret (BC2-025):
+
+- What to check: whether `authProvidersVault` keeps credentials in a shared store: an `authProvidersVault.storage`
+  other than `'memory'`, or a Redis or SQLite `auth.tokenStorage` without `useSharedStorage: false`. If so, is
+  `VAULT_SECRET` (or `authProvidersVault.keys`) set on every instance? A 1.x server without it logs
+  `encrypts the credentials in ... with a key derived from JWT_SECRET` at startup.
+- What to change: set `VAULT_SECRET` to the value `JWT_SECRET` has, on every instance. This works in 1.x too, and
+  the credentials stored so far read as before. To move to a new secret later, set `VAULT_SECRET` to the new one and
+  `VAULT_SECRET_PREVIOUS` to the old one. A vault on a store of its own process needs nothing.
+- How to verify: start the server with `NODE_ENV=production`. Without `VAULT_SECRET` it does not start, and the error
+  is `VAULT_SECRET_REQUIRED` and names `VAULT_SECRET`. With it, a credential acquired before a restart is served after
+  it. In development the server starts with a warning that names `VAULT_SECRET`, and credentials do not survive a
+  restart.
+
+`AuthProvidersAccessor` (BC2-009):
+
+- What to check: objects you type as `AuthProvidersAccessor`, such as a test double or an accessor registered under
+  `AUTH_PROVIDERS_ACCESSOR`.
+- What to change: give them `set()`, `rotate()`, `revoke()` and `revokeAll()`. `AuthProvidersLifecycleAccessor` is
+  now a deprecated alias of `AuthProvidersAccessor`: replace it with `AuthProvidersAccessor`.
+- How to verify: the project compiles.
 
 <!-- TODO: what to check, what to change, how to verify -->
 

@@ -61,6 +61,7 @@ These checks apply to ALL deployment targets. Run them first, then proceed to yo
 - [ ] API keys have minimum required permissions
 - [ ] Secrets are rotated on a schedule
 - [ ] Multi-instance: `VAULT_SECRET` (or `JWT_SECRET`) is set to the same value on every instance — it signs MCP 2026-07-28 `requestState`, and without it a multi-round tool (`elicit()` / `sample()`) whose next round lands on another instance starts over. Startup logs show no `requestState is signed with a per-process key` warning
+- [ ] `authProvidersVault` on a shared store (Redis, SQLite, Vercel KV, Upstash, `{ adapter }`): `VAULT_SECRET` (or `authProvidersVault.keys`) is set on every instance. The stored credentials are encrypted with it, never with `JWT_SECRET`, and production refuses to start without it (`VAULT_SECRET_REQUIRED`). Upgrading from 1.x without `VAULT_SECRET`: set it to the value of `JWT_SECRET` so stored credentials still read
 
 ### Rate Limiting
 

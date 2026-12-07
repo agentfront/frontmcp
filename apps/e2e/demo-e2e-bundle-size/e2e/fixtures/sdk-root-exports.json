@@ -673,6 +673,7 @@
   "VaultNotFoundError": "class",
   "UpstashAsyncInitRequiredError": "class",
   "UpstashNotSupportedError": "class",
+  "VaultSecretRequiredError": "class",
   "VersionPoller": "class",
   "VersionResolver": "class",
   "WillHookOf": "function",

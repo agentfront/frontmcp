@@ -4,7 +4,7 @@
  * builds them.
  */
 import {
-  type AuthProvidersLifecycleAccessor,
+  type AuthProvidersAccessor,
   type AuthProvidersRegistry,
   type AuthProvidersVault,
   type CredentialProviderConfig,
@@ -41,7 +41,7 @@ export interface ServerInstance {
   vault: AuthProvidersVault;
   connect: AuthProvidersConnect;
   /** The accessor of one request of the caller; no caller is a request without a token. */
-  accessor(caller?: Caller): Promise<AuthProvidersLifecycleAccessor>;
+  accessor(caller?: Caller): Promise<AuthProvidersAccessor>;
 }
 
 export async function memoryStore(): Promise<MemoryStorageAdapter> {
@@ -100,7 +100,7 @@ export function serverOn(
         loaderDef.useFactory(logger),
         await requestOf(caller),
         logger,
-      ) as AuthProvidersLifecycleAccessor,
+      ) as AuthProvidersAccessor,
   };
 }
 
@@ -119,7 +119,7 @@ export async function connectLinkOf(
 export const apiKey = (key: string) => ({ type: 'api_key' as const, key, headerName: 'X-Api-Key' });
 
 /** The key of an API key credential an accessor answers, or null. */
-export async function keyOf(accessor: AuthProvidersLifecycleAccessor, provider: string): Promise<string | null> {
+export async function keyOf(accessor: AuthProvidersAccessor, provider: string): Promise<string | null> {
   const resolved = await accessor.get(provider);
   return resolved?.credential.type === 'api_key' ? resolved.credential.key : null;
 }

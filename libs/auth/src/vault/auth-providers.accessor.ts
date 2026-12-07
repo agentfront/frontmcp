@@ -160,13 +160,7 @@ export interface AuthProvidersAccessor {
    * List all available credentials (loaded in cache or vault).
    */
   listAvailable(): Promise<string[]>;
-}
 
-/**
- * `this.authProviders` in a context: {@link AuthProvidersAccessor} with the lifecycle of the caller's credentials. In 2.0
- * these methods join `AuthProvidersAccessor` itself (BC2-009).
- */
-export interface AuthProvidersLifecycleAccessor extends AuthProvidersAccessor {
   /**
    * Keep a credential for the caller, in place of the one kept for them: a `user` provider's for the signed-in user,
    * a `session` provider's for the verified session. Every instance on a shared `authProvidersVault.storage` sees it,
@@ -183,7 +177,7 @@ export interface AuthProvidersLifecycleAccessor extends AuthProvidersAccessor {
   set(providerName: string, credential: Credential): Promise<void>;
 
   /**
-   * Replace the caller's credential, as {@link set} does, and report a `rotated` change.
+   * Replace the caller's credential, as {@link AuthProvidersAccessor.set} does, and report a `rotated` change.
    */
   rotate(providerName: string, credential: Credential): Promise<void>;
 
@@ -191,7 +185,7 @@ export interface AuthProvidersLifecycleAccessor extends AuthProvidersAccessor {
    * Delete the caller's kept credential for a provider, on every instance that shares the store, and report a
    * `revoked` change. The next `get()` runs the provider's factory again.
    *
-   * @throws CredentialChangeRefusedError as {@link set} does
+   * @throws CredentialChangeRefusedError as {@link AuthProvidersAccessor.set} does
    */
   revoke(providerName: string): Promise<void>;
 
@@ -203,6 +197,13 @@ export interface AuthProvidersLifecycleAccessor extends AuthProvidersAccessor {
    */
   revokeAll(): Promise<string[]>;
 }
+
+/**
+ * The 1.15 type of `this.authProviders`, an alias of {@link AuthProvidersAccessor} since 2.0 (BC2-009).
+ *
+ * @deprecated Use `AuthProvidersAccessor`, which has `set()`, `rotate()`, `revoke()` and `revokeAll()` in 2.0
+ */
+export type AuthProvidersLifecycleAccessor = AuthProvidersAccessor;
 
 /** An accessor that can say which origins a provider's credential may go to (`origins`), if it lists any. */
 export interface CredentialOriginsSource {

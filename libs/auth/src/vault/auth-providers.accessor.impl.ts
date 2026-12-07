@@ -11,7 +11,7 @@ import type { AuthLogger } from '../common/auth-logger.interface';
 import { CredentialChangeRefusedError, CredentialStorageError } from '../errors/auth-internal.errors';
 import { credentialSchema, type Credential } from '../session';
 import { qualifiedUser, type UserStoreOwner } from '../utils/user-store-owner';
-import type { AuthProvidersLifecycleAccessor, CredentialOriginsSource } from './auth-providers.accessor';
+import type { AuthProvidersAccessor, CredentialOriginsSource } from './auth-providers.accessor';
 import type { AuthProvidersRegistry, NormalizedProviderConfig } from './auth-providers.registry';
 import type {
   CredentialChangeCaller,
@@ -91,7 +91,7 @@ function isLive(credential: Credential | null | undefined): credential is Creden
 /**
  * AuthProvidersAccessorImpl - Runtime implementation
  */
-export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor, CredentialOriginsSource {
+export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, CredentialOriginsSource {
   /** How many times this request revoked credentials no change mark records: those of a caller with no identity. */
   private revocations = 0;
 

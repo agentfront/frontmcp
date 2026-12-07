@@ -90,6 +90,22 @@ export class JwtSecretRequiredError extends AuthInternalError {
 }
 
 /**
+ * Thrown at startup when `authProvidersVault` keeps credentials in a shared store in production, and neither
+ * `VAULT_SECRET` nor `authProvidersVault.keys` gives the secret they are encrypted with.
+ */
+export class VaultSecretRequiredError extends AuthInternalError {
+  constructor(store: string) {
+    super(
+      `VAULT_SECRET is required in production: authProvidersVault keeps credentials in ${store}, encrypted with a key ` +
+        'derived from VAULT_SECRET (or authProvidersVault.keys), and no longer from JWT_SECRET. Set VAULT_SECRET ' +
+        '(openssl rand -hex 32) to the same value on every instance. To keep reading credentials 1.x encrypted under ' +
+        'JWT_SECRET, set VAULT_SECRET to the value of JWT_SECRET, or list that value in VAULT_SECRET_PREVIOUS.',
+      'VAULT_SECRET_REQUIRED',
+    );
+  }
+}
+
+/**
  * Thrown when a JWT signing secret is present but too weak to use.
  */
 export class JwtSecretWeakError extends AuthInternalError {

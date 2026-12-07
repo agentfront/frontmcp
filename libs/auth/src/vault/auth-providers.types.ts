@@ -423,7 +423,8 @@ export interface AuthProvidersVaultOptions {
   /**
    * The secrets credentials in a shared store are encrypted with, in place of `VAULT_SECRET` and
    * `VAULT_SECRET_PREVIOUS`: the first encrypts, and every one decrypts, so a credential written under an earlier
-   * secret is still read, and encrypted again under the first.
+   * secret is still read, and encrypted again under the first. With neither, a production server with a shared store
+   * refuses to start; `JWT_SECRET` is never used (BC2-025).
    */
   keys?: AuthProvidersVaultKey[];
 

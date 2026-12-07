@@ -137,9 +137,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +322 and +321: in-process clients get the HTTP authInfo, and isError results from DirectMcpServer.callTool() (#1705)
   // Then +509 and +508: connect links bound to the signed-in browser, with an optional confirmation code (#1694)
   // Then +43 and +43: global authProviders get no caller identity and refuse a caller's refresh (#1692)
+  // Then +329 and +329: VAULT_SECRET_REQUIRED, the remedy of a vault on a shared store without VAULT_SECRET (BC2-025)
   // Then +1 and 0: the Vercel KV removal on the joined stack, measured together
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_406_192 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_413_384 },
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_406_521 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_413_713 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -204,7 +205,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then -33: refusal messages no longer list Vercel KV
 // Then +6: the Vercel KV removal on the joined stack, measured together
 // Then +292: connect links bound to the signed-in browser, with an optional confirmation code (#1694)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 813_745;
+// Then +825: VaultSecretRequiredError and its VAULT_SECRET_REQUIRED remedy (BC2-025)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 814_570;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
