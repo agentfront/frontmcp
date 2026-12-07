@@ -38,5 +38,7 @@ module.exports = {
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
   coverageDirectory: '../../coverage/unit/host-express',
+  // The shared host suites in __tests__ (node-http.host.comparison.ts, node-http.host.parity.ts) are test code
+  coveragePathIgnorePatterns: ['/__tests__/'],
   setupFilesAfterEnv: ['reflect-metadata'],
 };

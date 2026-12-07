@@ -10,8 +10,8 @@ import {
   differencesBetween,
   generatedExchanges,
   nativeOutcomeDifference,
-} from '../../../../libs/sdk/src/server/adapters/__tests__/node-http.host.comparison';
-import { startPair, type HostPair } from '../../../../libs/sdk/src/server/adapters/__tests__/node-http.host.parity';
+} from '../../../../libs/host-express/src/__tests__/node-http.host.comparison';
+import { startPair, type HostPair } from '../../../../libs/host-express/src/__tests__/node-http.host.parity';
 
 // Express 5 comes with @nestjs/platform-express; the workspace's own Express is 4
 jest.mock('express', () =>

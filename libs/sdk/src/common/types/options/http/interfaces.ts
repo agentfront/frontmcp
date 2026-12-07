@@ -324,7 +324,7 @@ export interface HttpOptionsInterface {
    * server opens it: serverless, fetch (Workers) and stdio servers ignore it with a startup warning.
    * Another port is another origin but the same cookie host: its files are sent with a sandbox
    * policy by default, and a production server serves them from a registrable domain of its own.
-   * See {@link UserContentOptions}.
+   * It serves files through Express: install `@frontmcp/host-express` and `express`. See {@link UserContentOptions}.
    */
   userContent?: UserContentOptions;
 }

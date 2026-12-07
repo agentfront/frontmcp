@@ -5,10 +5,11 @@ import { gzipSync } from 'node:zlib';
 
 import 'reflect-metadata';
 
+import { expressHost } from '@frontmcp/host-express';
+
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput, type HttpRouteConfig } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type FetchHandlerCtx } from '../../transport/web-fetch-handler';
-import { hostKit } from '../adapters/base.host.adapter';
 import { NodeHttpHostAdapter } from '../adapters/node-http.host.adapter';
 import { registerCustomHttpRoutes } from '../custom-routes.helper';
 
@@ -184,14 +185,10 @@ function fetchTarget(
   };
 }
 
-/** The Express host, as `expressHost()` of `@frontmcp/host-express` builds it. */
-const expressHost = (_config: unknown, options?: object) =>
-  new (hostKit().loadExpressHost().ExpressHostAdapter)(options);
-
 async function targetsFor(config: FrontMcpConfigInput, ctx?: FetchHandlerCtx) {
   const builtIn = nodeTarget(await FrontMcpInstance.createRequestListener(config));
   const hostExpress = nodeTarget(
-    await FrontMcpInstance.createRequestListener({ ...config, http: { ...config.http, hostFactory: expressHost } }),
+    await FrontMcpInstance.createRequestListener({ ...config, http: { ...config.http, hostFactory: expressHost() } }),
   );
   const fetchHandler = await FrontMcpInstance.createFetchHandler(config);
   const targets: Array<[string, Target]> = [

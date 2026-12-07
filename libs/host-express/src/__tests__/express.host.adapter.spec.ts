@@ -4,24 +4,8 @@ import { getMachineId, resetRuntimeContext } from '@frontmcp/utils';
 
 import { ExpressHostAdapter } from '../express.host.adapter';
 
-// server/adapters/__tests__/express.host.adapter.spec.ts
-
 // A worker's specs share http.globalAgent; its socket to a closed server whose port is reused fails with "socket hang up".
 const noKeepAlive = { agent: false } as const;
-
-// Mock base.host.adapter to break the import chain into ../../common (which pulls @frontmcp/auth)
-jest.mock('../base.host.adapter', () => {
-  class HostServerAdapter {
-    registerRoute(..._args: unknown[]) {}
-    registerMiddleware(..._args: unknown[]) {}
-    prepare() {}
-    getHandler() {
-      return {};
-    }
-    async start() {}
-  }
-  return { HostServerAdapter };
-});
 
 // Track calls to the cors middleware factory
 let corsCalls: unknown[] = [];
@@ -853,7 +837,7 @@ describe('ExpressHostAdapter request errors', () => {
 
   beforeAll(async () => {
     errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    const { InvalidInputError } = await import('../../../errors/mcp.error');
+    const { InvalidInputError } = await import('@frontmcp/sdk');
     const adapter = new ExpressHostAdapter();
     adapter.registerRoute('GET', '/ok', (_req, res) => {
       res.status(200).json({ ok: true });

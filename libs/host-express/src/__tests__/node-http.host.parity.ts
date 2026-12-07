@@ -4,54 +4,20 @@
 import * as http from 'node:http';
 import { gzipSync } from 'node:zlib';
 
-import type { ServerRequest, ServerRequestHandler, ServerResponse } from '../../../common';
-import { sdkHttpHandler } from '../../sdk-http-handler';
+import {
+  hostKit,
+  type HostAdapterOptions,
+  type HostServerAdapter,
+  type ServerRequest,
+  type ServerRequestHandler,
+  type ServerResponse,
+} from '@frontmcp/sdk';
+
+import { send, type Answer, type Exchange } from '../../../sdk/src/server/adapters/__tests__/http-exchange';
 import { ExpressHostAdapter } from '../express.host.adapter';
-import { isJson, isUrlencoded, isUtf8Json, type ExpressHostAdapterOptions } from '../host-adapter.shared';
-import { NodeHttpHostAdapter } from '../node-http.host.adapter';
 
-export interface Exchange {
-  method: string;
-  path: string;
-  headers?: Record<string, string>;
-  body?: string | Buffer;
-  /** Send `Content-Length` with this value instead of the body's length. */
-  contentLength?: number;
-}
+export type { Answer, Exchange } from '../../../sdk/src/server/adapters/__tests__/http-exchange';
 
-export interface Answer {
-  status: number;
-  headers: Record<string, string | string[] | undefined>;
-  body: string;
-}
-
-const IGNORED_HEADERS = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding']);
-
-export function send(port: number, exchange: Exchange): Promise<Answer> {
-  return new Promise((resolve, reject) => {
-    const body = typeof exchange.body === 'string' ? Buffer.from(exchange.body) : exchange.body;
-    const headers: Record<string, string | number> = { host: `127.0.0.1:${port}`, ...exchange.headers };
-    if (body !== undefined) headers['content-length'] = exchange.contentLength ?? body.length;
-    const req = http.request(
-      { host: '127.0.0.1', port, method: exchange.method, path: exchange.path, headers, agent: false },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on('error', reject);
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
-        res.on('end', () => {
-          const kept: Answer['headers'] = {};
-          for (const [name, value] of Object.entries(res.headers)) if (!IGNORED_HEADERS.has(name)) kept[name] = value;
-          resolve({ status: res.statusCode ?? 0, headers: kept, body: Buffer.concat(chunks).toString('utf8') });
-        });
-      },
-    );
-    req.on('error', reject);
-    if (body !== undefined) req.end(body);
-    else req.end();
-  });
-}
-
-/** What a request looks like to a handler, as a JSON-friendly record. */
 export function describeRequest(req: ServerRequest): Record<string, unknown> {
   const request = req as ServerRequest & { baseUrl?: string; originalUrl?: string };
   return {
@@ -74,7 +40,7 @@ export type Register = (host: {
 
 /** The handlers FrontMCP's flows and routes stand for: the router's paths and the response helpers. */
 export const sdkLikeRoutes: Register = (host) => {
-  const mark = (handler: ServerRequestHandler) => sdkHttpHandler(handler);
+  const mark = (handler: ServerRequestHandler) => handler;
   host.registerMiddleware(
     '',
     mark((req, res, next) => {
@@ -355,9 +321,9 @@ export interface HostPair {
 }
 
 /** Starts an Express host and a node:http host with the same options and handlers. */
-export async function startPair(options: ExpressHostAdapterOptions | undefined, register: Register): Promise<HostPair> {
+export async function startPair(options: HostAdapterOptions | undefined, register: Register): Promise<HostPair> {
   const expressHost = new ExpressHostAdapter(options);
-  const nativeHost = new NodeHttpHostAdapter(options);
+  const nativeHost = hostKit().createBuiltInHost(options) as HostServerAdapter & Pick<ExpressHostAdapter, 'stop'>;
   register(expressHost);
   register(nativeHost);
   try {
@@ -391,6 +357,8 @@ function withoutStackFrames(answer: Answer): Answer {
   const { 'content-length': _length, ...headers } = answer.headers;
   return { ...answer, headers, body };
 }
+
+const { isJson, isUrlencoded, isUtf8Json } = hostKit();
 
 const contentTypeOf = (exchange: Exchange) =>
   ({ headers: { 'content-type': exchange.headers?.['content-type'] ?? '' } }) as never;

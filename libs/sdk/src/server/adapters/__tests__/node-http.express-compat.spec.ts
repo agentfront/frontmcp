@@ -3,7 +3,7 @@ import * as http from 'node:http';
 
 import { finalHandler } from '../node-http/express-compat';
 import type { NativeRequest, NativeResponse } from '../node-http/router';
-import { send } from './node-http.host.parity';
+import { send } from './http-exchange';
 
 describe('finalHandler', () => {
   let server: http.Server;

@@ -24,6 +24,7 @@ import {
   type ExpressHostAdapterOptions,
   type HostValidation,
 } from './host-adapter.shared';
+import { corsMiddleware } from './node-http/cors';
 import {
   bodyParserLimit,
   finalHandler,
@@ -48,7 +49,6 @@ import {
   type NextFunction,
   type RequestHandler,
 } from './node-http/router';
-import { optionalPackage } from './optional-package';
 import { keepBodyBytes, utf8JsonParserWith, type BodyReader } from './utf8-json.body';
 
 /** type-is's `hasBody`: a request with a Transfer-Encoding or a numeric Content-Length. */
@@ -345,18 +345,7 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
 
     const corsOptions = options?.cors;
     const corsEnabled = corsOptions?.origin !== undefined && corsOptions.origin !== false;
-    if (corsEnabled) {
-      // A peer of the SDK, loaded only with CORS on
-      const cors = optionalPackage(() => require('cors') as typeof import('cors'));
-      if (!cors) throw new HttpHostFeatureError('http.cors', 'install the cors package (npm i cors)');
-      const configuredCors = cors({
-        origin: corsOptions.origin,
-        credentials: corsOptions.credentials ?? false,
-        maxAge: corsOptions.maxAge ?? 300,
-      }) as unknown as RequestHandler;
-      const publicCorsPaths = new Set(options?.publicCorsPaths);
-      this.app.use('/', (req, res, next) => (publicCorsPaths.has(req.path) ? next() : configuredCors(req, res, next)));
-    }
+    if (corsEnabled) this.app.use('/', corsMiddleware(corsOptions, new Set(options?.publicCorsPaths)));
 
     const plan = planHostValidation(options);
     if (plan) {

@@ -160,6 +160,7 @@ for the model is a `this.fail('message')`, a `ToolError` or a public FrontMCP er
 The built-in host, Express through `@frontmcp/host-express`, and `fetch` routes.
 
 - [BC2-001](BREAKING_CHANGES.v2.md#bc2-001-the-built-in-host-serves-every-node-server): The built-in host serves every Node server
+- [BC2-002](BREAKING_CHANGES.v2.md#bc2-002-express-cors-raw-body-and-content-type-are-not-peers-of-frontmcpsdk): express, cors, raw-body and content-type are not peers of @frontmcp/sdk
 - [BC2-003](BREAKING_CHANGES.v2.md#bc2-003-gethandler-returns-a-node-request-listener): getHandler() returns a Node request listener
 - [BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8): Form bodies and Express 4 query strings are flat fields, and JSON must be UTF-8
 - [BC2-005](BREAKING_CHANGES.v2.md#bc2-005-web-standard-routes-are-the-default-style-of-httproutes): Web-standard routes are the default style of http.routes
@@ -178,8 +179,9 @@ Steps for the host:
 2. **Port or keep Express** ([BC2-005](BREAKING_CHANGES.v2.md#bc2-005-web-standard-routes-are-the-default-style-of-httproutes)): rewrite such a route as a `fetch` route (`fetch: (request, { params }) => Response`), or set headers with `res.setHeader()`. To keep Express, install `@frontmcp/host-express`, `express` and `cors`, and set `http: { hostFactory: expressHost() }`. Installing the package alone does not switch the host.
 3. **Handlers you export** ([BC2-003](BREAKING_CHANGES.v2.md#bc2-003-gethandler-returns-a-node-request-listener)): `createHandler()` and `getHandler()` return a `(req, res)` listener. Code that calls `app.use()` on the result serves on `expressHost()` instead. The `frontmcp build` entries for Lambda and Vercel need no change.
 4. **Bodies and query strings** ([BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8)): read nested form and query keys as flat keys (`req.body['b[c]']`), and have clients send JSON as UTF-8.
-5. **Remove the flag:** delete `future.builtInHost` from your config. 2.0 logs one warning while it is there.
-6. **Verify:** the server's startup line reads `MCP HTTP (node:http) on ...` (or `(Express)` on `expressHost()`), and your route tests pass.
+5. **Dependencies** ([BC2-002](BREAKING_CHANGES.v2.md#bc2-002-express-cors-raw-body-and-content-type-are-not-peers-of-frontmcpsdk)): the SDK no longer brings `express`, `cors`, `raw-body` or `content-type`. Add the ones your own code imports to your `dependencies`. `http.cors` needs no package. `http.userContent` and `expressHost()` need `@frontmcp/host-express`, `express` and `cors`. Import `ExpressHostAdapter` from `@frontmcp/host-express`.
+6. **Remove the flag:** delete `future.builtInHost` from your config. 2.0 logs one warning while it is there.
+7. **Verify:** the server's startup line reads `MCP HTTP (node:http) on ...` (or `(Express)` on `expressHost()`), and your route tests pass.
 
 <!-- TODO: what to check, what to change, how to verify (other entries) -->
 

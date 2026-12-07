@@ -3,10 +3,11 @@ import * as http from 'node:http';
 
 import 'reflect-metadata';
 
+import { ExpressHostAdapter } from '@frontmcp/host-express';
+
 import { App } from '../../common';
 import { HttpHostFeatureError } from '../../errors/transport.errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
-import { hostKit } from '../adapters/base.host.adapter';
 import { FrontMcpServerInstance } from '../server.instance';
 
 @App({ id: 'empty', name: 'Empty' })
@@ -49,7 +50,7 @@ describe('FrontMcpServerInstance hosts', () => {
     const onExpress = new FrontMcpServerInstance({
       port: 0,
       entryPath: '',
-      hostFactory: (_config, options) => new (hostKit().loadExpressHost().ExpressHostAdapter)(options),
+      hostFactory: (_config, options) => new ExpressHostAdapter(options),
     });
 
     expect(builtIn.host.constructor.name).toBe('NodeHttpHostAdapter');

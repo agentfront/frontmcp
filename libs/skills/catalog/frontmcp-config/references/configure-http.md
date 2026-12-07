@@ -798,6 +798,8 @@ lists `express`, `cors`, `raw-body` or `content-type` as peers. What it does dif
   literal and `:name` segments.
 - An Express-only request or response member throws `HttpHostFeatureError`, naming it.
 - The startup line reads `MCP HTTP (node:http) on <host>:<port>`.
+- `http.cors` needs no package: the host sends the headers and the `204` preflight the `cors` package sends.
+- `http.userContent` serves files through Express, so it needs `@frontmcp/host-express` and `express` installed.
 
 Express is an explicit choice. Installing `@frontmcp/host-express` alone changes nothing:
 

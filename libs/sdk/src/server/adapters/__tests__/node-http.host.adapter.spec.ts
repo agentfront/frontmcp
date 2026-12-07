@@ -5,7 +5,7 @@ import { HttpHostFeatureError } from '../../../errors/transport.errors';
 import { sdkHttpHandler } from '../../sdk-http-handler';
 import { NodeHttpHostAdapter } from '../node-http.host.adapter';
 import { createNodeHttpHost } from '../polyfills/node-http-host';
-import { send } from './node-http.host.parity';
+import { send } from './http-exchange';
 
 const serverOf = (host: NodeHttpHostAdapter): import('node:http').Server =>
   (host as unknown as { listener: { server: import('node:http').Server } }).listener.server;

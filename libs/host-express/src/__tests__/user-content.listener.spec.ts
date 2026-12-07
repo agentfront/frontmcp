@@ -7,10 +7,9 @@ import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { UserContentConfigurationError, type UserContentOptions } from '@frontmcp/sdk';
 import { mkdir, symlink } from '@frontmcp/utils';
 
-import type { UserContentOptions } from '../../../common/types/options/http/interfaces';
-import { UserContentConfigurationError } from '../../../errors/transport.errors';
 import { UserContentListener } from '../user-content.listener';
 
 interface RawResponse {
@@ -139,6 +138,15 @@ describe('UserContentListener', () => {
 
       expect(res.status).toBe(404);
       expect(res.body).not.toContain('outside the root');
+    });
+
+    it('answers a path with a malformed percent escape with 404, serving nothing', async () => {
+      const target = await start();
+
+      const res = await request(target, { path: '/%E0%A4%A' });
+
+      expect(res.status).toBe(404);
+      expect(res.body).not.toContain('frame');
     });
 
     it('never serves a dotfile', async () => {

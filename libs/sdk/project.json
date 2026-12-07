@@ -70,10 +70,6 @@
             "jose",
             "reflect-metadata",
             "zod",
-            "express",
-            "cors",
-            "raw-body",
-            "content-type",
             "@vercel/kv",
             "#import-computed"
           ]
@@ -117,10 +113,6 @@
             "jose",
             "reflect-metadata",
             "zod",
-            "express",
-            "cors",
-            "raw-body",
-            "content-type",
             "@vercel/kv",
             "#import-computed"
           ]

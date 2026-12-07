@@ -1,4 +1,4 @@
-// A request body for the node:http host, read with raw-body's limits and errors.
+// A request body for the node:http host, read with raw-body's limits and errors, without raw-body (#1582).
 import type * as http from 'node:http';
 import type { Readable } from 'node:stream';
 import * as zlib from 'node:zlib';

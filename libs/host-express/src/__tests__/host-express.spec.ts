@@ -2,7 +2,7 @@ import 'reflect-metadata';
 
 import * as http from 'node:http';
 
-import { App, FrontMcpInstance, hostKit, HostServerAdapter } from '@frontmcp/sdk';
+import { App, FrontMcpInstance, HostServerAdapter } from '@frontmcp/sdk';
 
 import { DEFAULT_EXPRESS_BODY_LIMIT, expressHost, ExpressHostAdapter, UserContentListener } from '../index';
 
@@ -20,12 +20,9 @@ async function serve(listener: http.RequestListener, request: (port: number) => 
 }
 
 describe('@frontmcp/host-express', () => {
-  it("re-exports the SDK's Express host and user-content listener", () => {
-    const sdkExpressHost = hostKit().loadExpressHost();
-
-    expect(ExpressHostAdapter).toBe(sdkExpressHost.ExpressHostAdapter);
-    expect(UserContentListener).toBe(sdkExpressHost.UserContentListener);
+  it('exports the Express host and the user-content listener (#1582)', () => {
     expect(new ExpressHostAdapter()).toBeInstanceOf(HostServerAdapter);
+    expect(typeof UserContentListener).toBe('function');
     expect(DEFAULT_EXPRESS_BODY_LIMIT).toBe('4mb');
   });
 

@@ -50,8 +50,8 @@ npx frontmcp init
 FrontMCP needs Node.js 24 or later. `frontmcp init` turns on `experimentalDecorators` and `emitDecoratorMetadata` in
 `tsconfig.json`. Import `reflect-metadata` once, at the top of your entry file, before anything from FrontMCP.
 
-npm and pnpm install the SDK's required peer dependencies (`express`, `cors`, `content-type` and `raw-body`) for you;
-with Yarn, add them yourself. The optional ones turn on features:
+The SDK has no required peer dependencies: its built-in host serves HTTP, CORS included, on `node:http`. The optional
+ones turn on features:
 
 | Install                                                                          | To                                            |
 | -------------------------------------------------------------------------------- | --------------------------------------------- |
@@ -59,6 +59,7 @@ with Yarn, add them yourself. The optional ones turn on features:
 | `@frontmcp/observability`, `@opentelemetry/api`, `@opentelemetry/sdk-trace-base` | Trace and log requests with OpenTelemetry     |
 | `openai` or `@anthropic-ai/sdk`                                                  | Run an `@Agent` on OpenAI or Anthropic models |
 | `@enclave-vm/core`                                                               | Run dynamic jobs (scripts) in a sandbox       |
+| `@frontmcp/host-express`, `express`, `cors`                                      | Serve on Express, or serve `http.userContent` |
 
 ## A server in one file
 
