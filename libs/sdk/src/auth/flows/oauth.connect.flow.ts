@@ -39,6 +39,7 @@ import {
   type AuthenticateCredential,
   type AuthenticateResult,
   type ConnectLinkRefusal,
+  type ConnectRefusalReason,
   type CredentialResumePayload,
   type LoginConfig,
   type LoginFieldConfig,
@@ -64,6 +65,7 @@ import {
   type AuthProvidersConnect,
   type AuthProvidersConnectLink,
 } from '../vault/auth-providers.connect';
+import { CREDENTIAL_CHANGES } from '../vault/credential-changes.token';
 import { requestSignedInAs } from './signin-binding.utils';
 
 const inputSchema = httpInputSchema;
@@ -327,7 +329,8 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
         }),
       );
 
-    if (this.refusedForBrowser(link.user.principalIssuer === undefined ? link.user.sub : undefined, link.account)) {
+    const sub = link.user.principalIssuer === undefined ? link.user.sub : undefined;
+    if (this.refusedForBrowser(sub, link.account, () => this.noteConnect(link, 'signed_in_browser_required'))) {
       return;
     }
     if (method === 'GET') {
@@ -345,9 +348,11 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       fields[CONFIRMATION_CODE_FIELD] ?? '',
     );
     if (!result.ok) {
+      this.noteConnect(link, result.reason);
       this.respond(render(result.message));
       return;
     }
+    this.noteConnect(link);
     this.logger.info(`Connected the credential of auth provider "${link.provider}"`);
     this.respond(this.htmlPage(buildConnectSuccessPage({ key: link.provider })));
   }
@@ -356,14 +361,32 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
   // Helpers
   // ============================================
 
+  /** Report a provider connect page's outcome to `CREDENTIAL_CHANGES` use listeners: used, or refused and why. */
+  private noteConnect(link: AuthProvidersConnectLink, refusal?: ConnectRefusalReason): void {
+    let changes;
+    try {
+      changes = this.get(CREDENTIAL_CHANGES);
+    } catch {
+      return;
+    }
+    changes.emitUse({
+      type: refusal ? 'connect-refused' : 'connect-used',
+      providers: [link.provider],
+      caller: { user: link.user },
+      at: Date.now(),
+      ...(refusal && { reason: refusal }),
+    });
+  }
+
   /**
    * In local and remote mode, refuses a page opened in a browser that didn't sign in to this server as `sub` (or for
    * a user no browser sign-in here can name), before any attempt is taken, so the link stays usable for its user.
    */
-  private refusedForBrowser(sub: string | undefined, account: string | undefined): boolean {
+  private refusedForBrowser(sub: string | undefined, account: string | undefined, onRefused?: () => void): boolean {
     const localAuth = this.scope.auth as Partial<LocalPrimaryAuth>;
     if (localAuth.requiresSignedInBrowser !== true || !localAuth.signingSecret) return false;
     if (sub !== undefined && requestSignedInAs(this.rawInput.request, sub, localAuth.signingSecret)) return false;
+    onRefused?.();
     const user = account ?? 'the user it was made for';
     this.respond(
       this.htmlPage(

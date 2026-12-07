@@ -448,6 +448,25 @@ export interface AuthProvidersVaultOptions {
    * @default true
    */
   redactToolResults?: boolean;
+
+  /**
+   * Write a `credential.audit` log line, at info level, for each change to a caller's credentials and each use of one
+   * (#1672): its type, providers, outcome and reason, the caller's issuer, subject, session and tenant, and the time.
+   * Never a credential value. `true` hashes the issuer, subject and session ids; `{ identifiers: 'clear' }` logs them
+   * as they are.
+   * @default false
+   */
+  audit?: boolean | CredentialAuditOptions;
+}
+
+/** `authProvidersVault.audit` in full. */
+export interface CredentialAuditOptions {
+  /**
+   * How the caller's issuer, subject and session ids are logged: `hashed`, as HMAC-SHA-256 under a key derived from the
+   * vault secret (`keys[0]`, else `VAULT_SECRET`, else a random key of the process), or `clear`.
+   * @default 'hashed'
+   */
+  identifiers?: 'hashed' | 'clear';
 }
 
 export const authProvidersVaultOptionsSchema = z
@@ -468,6 +487,9 @@ export const authProvidersVaultOptionsSchema = z
       .optional(),
     confirmationCode: z.boolean().optional(),
     redactToolResults: z.boolean().optional(),
+    audit: z
+      .union([z.boolean(), z.object({ identifiers: z.enum(['hashed', 'clear']).optional() }).strict()])
+      .optional(),
   })
   .strict();
 
@@ -518,6 +540,53 @@ export interface CredentialChangeEvent {
 
 /** Told of each change to a caller's kept credentials; the change waits for it to finish. */
 export type CredentialChangeListener = (event: CredentialChangeEvent) => void | Promise<void>;
+
+/**
+ * - `acquired`: a provider's factory gave the caller a credential.
+ * - `source-hit`: `authProvidersVault.source` gave the caller's credential.
+ * - `refreshed`: a provider's refresh gave the caller a new credential.
+ * - `factory-error`: a provider's factory or refresh, or the source, threw; `reason` is the stage.
+ * - `connect-used`: a connect page kept the credential its user entered.
+ * - `connect-refused`: a connect page refused to open or to take a value; `reason` says why.
+ */
+export type CredentialUseType =
+  | 'acquired'
+  | 'source-hit'
+  | 'refreshed'
+  | 'factory-error'
+  | 'connect-used'
+  | 'connect-refused';
+
+/**
+ * Why a connect page refused: `signed_in_browser_required` (a browser that didn't sign in as the link's user), the
+ * link was `used`, `exhausted` or `expired`, `confirmation_code_mismatch`, `value_rejected` (by `connect.verify`), or
+ * `no_connect_page`.
+ */
+export type ConnectRefusalReason =
+  | 'signed_in_browser_required'
+  | 'used'
+  | 'exhausted'
+  | 'expired'
+  | 'confirmation_code_mismatch'
+  | 'value_rejected'
+  | 'no_connect_page';
+
+/** A use of a caller's credential. It names the providers, never a credential. */
+export interface CredentialUseEvent {
+  type: CredentialUseType;
+  providers: string[];
+  /** The caller; for a connect page, the user its link was made for. */
+  caller: CredentialChangeCaller;
+  /** When it happened, in epoch milliseconds. */
+  at: number;
+  /** The stage of a `factory-error` (`factory`, `refresh` or `source`), or the {@link ConnectRefusalReason}. */
+  reason?: string;
+  /** The error ID of a `factory-error`, as the client and the error log show it. */
+  errorId?: string;
+}
+
+/** Told of each use of a caller's credential; the use does not wait for it. */
+export type CredentialUseListener = (event: CredentialUseEvent) => void;
 
 // ============================================
 // Events

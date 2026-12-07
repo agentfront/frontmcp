@@ -1621,8 +1621,17 @@ export class Scope extends ScopeEntry {
               name: 'CredentialChanges',
               provide: CREDENTIAL_CHANGES,
               inject: () => [] as const,
-              useFactory: async () =>
-                new (await import('../auth/vault/credential-changes.js')).CredentialChanges(this.logger),
+              useFactory: async () => {
+                const changes = new (await import('../auth/vault/credential-changes.js')).CredentialChanges(
+                  this.logger,
+                );
+                const vaultOptions = this.metadata.authProvidersVault;
+                if (vaultOptions?.audit) {
+                  const { auditCredentialEvents } = await import('../auth/vault/credential-audit.js');
+                  auditCredentialEvents(changes, this.logger, vaultOptions);
+                }
+                return changes;
+              },
             },
           ]
         : []),

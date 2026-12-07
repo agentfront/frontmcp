@@ -160,6 +160,7 @@ export function createAuthProvidersProviders(
       loader: LazyCredentialLoader,
       ctx: FrontMcpContext,
       logger: FrontMcpLogger,
+      changes?: CredentialChanges,
     ) => {
       // Build factory context from FrontMcpContext. `sessionId` keys `session`-scoped credentials:
       // the verified session, else the signed-in caller; an anonymous caller without a verified
@@ -197,6 +198,7 @@ export function createAuthProvidersProviders(
         options.redactToolResults === false
           ? undefined
           : (providerName, credential) => noteHandedOutCredential(ctx, providerName, credential),
+        changes && ((use) => changes.emitUse(use)),
       );
     },
     inject: () =>
@@ -207,6 +209,7 @@ export function createAuthProvidersProviders(
         LAZY_CREDENTIAL_LOADER,
         FRONTMCP_CONTEXT,
         FrontMcpLogger,
+        CREDENTIAL_CHANGES,
       ] as const,
   });
 

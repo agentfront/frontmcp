@@ -139,9 +139,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +43 and +43: global authProviders get no caller identity and refuse a caller's refresh (#1692)
   // Then +329 and +329: VAULT_SECRET_REQUIRED, the remedy of a vault on a shared store without VAULT_SECRET (BC2-025)
   // Then +2,210 and +2,214: credential values resolved in a request are redacted from the tool's answer (BC2-072)
+  // Then +275 and +275: credential use events, and the opt-in authProvidersVault.audit log (#1672)
   // Then +1 and 0: the Vercel KV removal on the joined stack, measured together
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_408_731 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_415_927 },
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_409_006 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_416_202 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

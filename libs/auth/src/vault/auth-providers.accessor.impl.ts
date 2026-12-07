@@ -23,6 +23,8 @@ import type {
   CredentialScope,
   CredentialSource,
   CredentialSourceRequest,
+  CredentialUseEvent,
+  CredentialUseListener,
   GetCredentialOptions,
   ResolvedCredential,
 } from './auth-providers.types';
@@ -114,13 +116,20 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     private readonly source?: CredentialSource,
     /** Told of each credential `get()` and `refresh()` hand out, so the server can keep it out of the tool's result. */
     private readonly onHandOut?: (providerName: string, credential: Credential) => void,
+    /** Told of each credential a factory, the source or a refresh gives the caller, and of each that fails. */
+    private readonly onUse?: CredentialUseListener,
   ) {}
 
   async get<T extends Credential = Credential>(
     providerName: string,
     options?: GetCredentialOptions,
   ): Promise<ResolvedCredential<T> | null> {
-    return this.handOut(providerName, await this.resolve<T>(providerName, options));
+    try {
+      return this.handOut(providerName, await this.resolve<T>(providerName, options));
+    } catch (error) {
+      this.noteFailure(error);
+      throw error;
+    }
   }
 
   private async resolve<T extends Credential>(
@@ -158,11 +167,12 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
 
     // 4. Ask the credential source, then load via factory
     const mark = await this.changeMarkOf(config);
-    const loaded =
-      (await this.loadFromSource<T>(providerName, config)) ?? (await this.loader.load(config, this.context));
+    const fromSource = await this.loadFromSource<T>(providerName, config);
+    const loaded = fromSource ?? (await this.loader.load(config, this.context));
     if (!loaded) {
       return null;
     }
+    this.noteUse({ type: fromSource ? 'source-hit' : 'acquired', providers: [providerName] });
 
     // 5. Store in vault and cache
     return this.keepLoaded(providerName, config, loaded as ResolvedCredential<T>, mark);
@@ -254,6 +264,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
       this.cache.set(providerName, answer, config.cacheTtl);
       return answer;
     } catch (error) {
+      this.noteFailure(error);
       this.logUnlessLogged(`Failed to refresh credential "${providerName}"`, error);
       return null;
     }
@@ -544,6 +555,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
       existingCredential: copyOf(existingCredential) as Credential,
     });
     if (!refreshed) return null;
+    this.noteUse({ type: 'refreshed', providers: [providerName] });
     return this.keepLoaded(providerName, config, refreshed, mark, { refreshed: existingCredential });
   }
 
@@ -771,6 +783,16 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     } catch (error) {
       throw credentialFailureOf(error, request.provider, 'source', this.logger);
     }
+  }
+
+  private noteUse(use: Pick<CredentialUseEvent, 'type' | 'providers' | 'reason' | 'errorId'>): void {
+    this.onUse?.({ ...use, caller: this.caller, at: Date.now() });
+  }
+
+  /** Report a credential factory, refresh or source that threw, with its stage and error ID. */
+  private noteFailure(error: unknown): void {
+    if (!(error instanceof CredentialProviderFailedError)) return;
+    this.noteUse({ type: 'factory-error', providers: [error.provider], reason: error.stage, errorId: error.errorId });
   }
 
   /** Log an error with no message above debug level, unless it is a credential failure, logged where it was raised. */

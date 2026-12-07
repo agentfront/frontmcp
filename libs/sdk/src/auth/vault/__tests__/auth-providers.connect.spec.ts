@@ -7,7 +7,7 @@ import 'reflect-metadata';
 
 import { SignJWT } from 'jose';
 
-import { browserSigninCookieValue, type CredentialProviderConfig } from '@frontmcp/auth';
+import { browserSigninCookieValue, type CredentialProviderConfig, type CredentialUseEvent } from '@frontmcp/auth';
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
 import {
@@ -21,6 +21,7 @@ import {
 import { disposeServers, httpGet, postForm } from '../../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../../common';
 import { type LocalPrimaryAuth } from '../../instances/instance.local-primary-auth';
+import { CREDENTIAL_CHANGES } from '../credential-changes';
 
 @Tool({ name: 'crm_contact', inputSchema: {}, authProviders: ['crm'] })
 class CrmContactTool extends ToolContext {
@@ -493,6 +494,22 @@ describe('a confirmation code on the connect page (#1694)', () => {
     expect(await submit(server, connectPath, 'crm_paul_p4ul', {}, code)).toContain('tried too many times');
   });
 
+  it('reports a wrong code as a refused connect (#1672)', async () => {
+    const uses: CredentialUseEvent[] = [];
+    const stop = server.instance
+      .getScopes()[0]
+      .providers.get(CREDENTIAL_CHANGES)
+      .onUse((use) => void uses.push(use));
+    const { connectPath } = await askedPage('ruth');
+
+    await submit(server, connectPath, 'crm_ruth_ru7h', {}, 'AAAA-AAAA');
+    stop();
+
+    expect(uses.map(({ type, reason }) => ({ type, reason }))).toEqual([
+      { type: 'connect-refused', reason: 'confirmation_code_mismatch' },
+    ]);
+  });
+
   it("isn't asked for by the link a client without URL-mode elicitation gives the model", async () => {
     const message = await callContact(server, await issuer.sign({ aud: RESOURCE }, 'quinn'));
     const connectPath = await connectPathFrom(server, await issuer.sign({ aud: RESOURCE }, 'quinn'));
@@ -500,5 +517,54 @@ describe('a confirmation code on the connect page (#1694)', () => {
     expect(JSON.stringify(message.result)).not.toMatch(/confirmation code/i);
     expect(await (await httpGet(server.handler, connectPath, HOST)).text()).not.toContain('confirmationCode');
     expect(await submit(server, connectPath, 'crm_quinn_qu1n')).toContain('is now connected');
+  });
+});
+
+describe('the outcomes of a connect page, as credential uses (#1672)', () => {
+  let server: TestFetchServer;
+  let tokenFor: (sub: string) => Promise<string>;
+  let uses: CredentialUseEvent[];
+
+  beforeAll(async () => {
+    server = await serverWith(remoteMode());
+    tokenFor = remoteTokenFor(server);
+    uses = [];
+    server.instance
+      .getScopes()[0]
+      .providers.get(CREDENTIAL_CHANGES)
+      .onUse((use) => void uses.push(use));
+  });
+
+  beforeEach(() => {
+    uses.length = 0;
+  });
+
+  const outcomes = () => uses.map(({ type, providers, reason }) => ({ type, providers, reason }));
+
+  it('reports a page refused to another browser, a rejected value, the connect, and a link used again', async () => {
+    const connectPath = await connectPathFrom(server, await tokenFor('rita'));
+
+    await httpGet(server.handler, connectPath, HOST, signedInBrowser(server, 'mallory'));
+    await submit(server, connectPath, 'not-a-key', signedInBrowser(server, 'rita'));
+    await submit(server, connectPath, 'crm_rita_r1ta', signedInBrowser(server, 'rita'));
+    await submit(server, connectPath, 'crm_rita_again', signedInBrowser(server, 'rita'));
+
+    expect(outcomes()).toEqual([
+      { type: 'connect-refused', providers: ['crm'], reason: 'signed_in_browser_required' },
+      { type: 'connect-refused', providers: ['crm'], reason: 'value_rejected' },
+      { type: 'connect-used', providers: ['crm'], reason: undefined },
+      { type: 'connect-refused', providers: ['crm'], reason: 'used' },
+    ]);
+    expect(uses[0].caller.user?.sub).toBe('rita');
+    expect(JSON.stringify(uses)).not.toContain('crm_rita');
+  });
+
+  it('reports a link tried too many times', async () => {
+    const connectPath = await connectPathFrom(server, await tokenFor('sam'));
+    for (let attempt = 1; attempt <= 6; attempt++) {
+      await submit(server, connectPath, `wrong-${attempt}`, signedInBrowser(server, 'sam'));
+    }
+
+    expect(outcomes().at(-1)).toEqual({ type: 'connect-refused', providers: ['crm'], reason: 'exhausted' });
   });
 });
