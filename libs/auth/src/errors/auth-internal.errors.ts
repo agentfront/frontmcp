@@ -308,3 +308,38 @@ export class CredentialProviderFailedError extends AuthInternalError {
     return `${this.message} (error ID: ${this.errorId})`;
   }
 }
+
+/** What failed on the credential store: reading the caller's credential, or storing it. */
+export type CredentialStoreOperation = 'read' | 'write';
+
+/**
+ * Thrown with `authProvidersVault.onStoreError: 'fail'` when the store that keeps credentials can't be read or
+ * written, in place of acquiring the credential again or handing out one it could not keep. Public (503) and
+ * retryable: its message names the provider and the store (`memory`, `redis`, `sqlite`, `upstash`, `vercelKv`,
+ * `adapter` or `auth.tokenStorage`), never the store's error, which the server logs as `failure`.
+ */
+export class CredentialStoreUnavailableError extends AuthInternalError {
+  override readonly isPublic = true;
+  override readonly statusCode = 503;
+
+  constructor(
+    readonly provider: string,
+    readonly store: string,
+    readonly operation: CredentialStoreOperation,
+    readonly failure: CredentialFailureSummary,
+  ) {
+    super(
+      `The credential store (${store}) could not be ${operation === 'read' ? 'read' : 'written'} for auth provider ` +
+        `"${provider}". Retry shortly`,
+      'CREDENTIAL_STORE_UNAVAILABLE',
+    );
+  }
+
+  override getPublicMessage(): string {
+    return `${this.message} (error ID: ${this.errorId})`;
+  }
+
+  publicData(): { provider: string; store: string; operation: CredentialStoreOperation; retryable: true } {
+    return { provider: this.provider, store: this.store, operation: this.operation, retryable: true };
+  }
+}

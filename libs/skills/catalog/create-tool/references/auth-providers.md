@@ -311,6 +311,41 @@ and is logged only at debug level.
   }
   ```
 
+## When the credential store fails
+
+`authProvidersVault.onStoreError` decides what `get()`, `headers()`, `this.fetch({ credentials })`, `refresh()` and
+`has()` do when the store that keeps credentials (`authProvidersVault.storage`, or `auth.tokenStorage`) can't be read
+or written:
+
+- `'reacquire'` (default): the error is logged and the call goes on as if nothing were kept. The provider's `factory`
+  runs again, and a credential the store could not keep is still used.
+- `'fail'`: the call throws `CredentialStoreUnavailableError` (from `@frontmcp/auth`, code
+  `CREDENTIAL_STORE_UNAVAILABLE`, status 503). On a read error the `factory` never runs; a credential the store could
+  not keep is not handed out. Use it where a store outage must not re-acquire credentials or let calls go on without
+  the vault.
+
+```typescript
+@FrontMcp({
+  authProvidersVault: {
+    storage: { redis: { host: 'cache.internal' } },
+    onStoreError: 'fail',
+    providers: [crm],
+  },
+})
+```
+
+- The client gets a fixed message with the error ID, and `_meta` (or JSON-RPC `data`) has `provider`, `store`,
+  `operation` (`read` or `write`) and `retryable: true`:
+  `The credential store (redis) could not be read for auth provider "crm". Retry shortly (error ID: err_3f9c...)`.
+- `store` is `memory`, `redis`, `sqlite`, `upstash`, `vercelKv`, `adapter` (a `StorageAdapter` you gave) or
+  `auth.tokenStorage`. The store's own error is logged as the factory errors above: `{ name, code, status }` at warn
+  level with the error ID, the message only at debug level.
+- With `audit`, each one is a `store-error` line (reason `read` or `write`).
+- A write includes the caller's index entry (see [Revoking upstream](#revoking-upstream)). `refresh()` throws it too,
+  where it answers `null` for a refresh that throws; `getMany()` leaves the provider out.
+- In either mode, `authProvidersVault.source` errors throw `CredentialProviderFailedError`, and `set()`, `rotate()`,
+  `revoke()` and `revokeAll()` throw the store's error.
+
 ## Changing the caller's credential
 
 `set`, `rotate`, `revoke` and `revokeAll` change what is kept for the caller, on every instance that shares
@@ -439,21 +474,22 @@ caller's credentials and each use of one, on servers with `authProvidersVault`. 
 INFO credential.audit {"type":"connect-refused","providers":["crm"],"outcome":"refused","reason":"signed_in_browser_required","issuer":"5e0c...","subject":"9051...","at":"2026-12-07T10:15:02.114Z"}
 ```
 
-| `type`            | When                                                                         | `outcome` | `reason`                               |
-| ----------------- | ---------------------------------------------------------------------------- | --------- | -------------------------------------- |
-| `set`             | `set()`, or a connect page kept what the user entered                        | `success` |                                        |
-| `rotated`         | `rotate()`                                                                   | `success` |                                        |
-| `revoked`         | `revoke()`, `revokeAll()`                                                    | `success` |                                        |
-| `user-deleted`    | the vault's `deleteUser()`                                                   | `success` |                                        |
-| `acquired`        | a provider's `factory` gave the caller a credential                          | `success` |                                        |
-| `source-hit`      | `authProvidersVault.source` gave the caller's credential                     | `success` |                                        |
-| `refreshed`       | a provider's `refresh` gave a new credential                                 | `success` |                                        |
-| `factory-error`   | a `factory`, `refresh` or the source threw (`CredentialProviderFailedError`) | `failure` | `factory`, `refresh`, `source`         |
-| `revoke-error`    | a provider's `onRevoke` failed (see [Revoking upstream](#revoking-upstream)) | `failure` | `revoke`, `revoke-all`, `user-deleted` |
-| `connect-used`    | a connect page kept the credential (after its `set` line)                    | `success` |                                        |
-| `connect-refused` | a connect page refused to open or to take a value                            | `refused` | see below                              |
+| `type`            | When                                                                             | `outcome` | `reason`                               |
+| ----------------- | -------------------------------------------------------------------------------- | --------- | -------------------------------------- |
+| `set`             | `set()`, or a connect page kept what the user entered                            | `success` |                                        |
+| `rotated`         | `rotate()`                                                                       | `success` |                                        |
+| `revoked`         | `revoke()`, `revokeAll()`                                                        | `success` |                                        |
+| `user-deleted`    | the vault's `deleteUser()`                                                       | `success` |                                        |
+| `acquired`        | a provider's `factory` gave the caller a credential                              | `success` |                                        |
+| `source-hit`      | `authProvidersVault.source` gave the caller's credential                         | `success` |                                        |
+| `refreshed`       | a provider's `refresh` gave a new credential                                     | `success` |                                        |
+| `factory-error`   | a `factory`, `refresh` or the source threw (`CredentialProviderFailedError`)     | `failure` | `factory`, `refresh`, `source`         |
+| `revoke-error`    | a provider's `onRevoke` failed (see [Revoking upstream](#revoking-upstream))     | `failure` | `revoke`, `revoke-all`, `user-deleted` |
+| `store-error`     | the store failed with `onStoreError: 'fail'` (`CredentialStoreUnavailableError`) | `failure` | `read`, `write`                        |
+| `connect-used`    | a connect page kept the credential (after its `set` line)                        | `success` |                                        |
+| `connect-refused` | a connect page refused to open or to take a value                                | `refused` | see below                              |
 
-- Fields: `type`, `providers`, `outcome`, `reason`, `errorId` (a `factory-error`'s error ID, as the client and the
+- Fields: `type`, `providers`, `outcome`, `reason`, `errorId` (a `factory-error`'s or `store-error`'s error ID, as the client and the
   warning show it), `issuer`, `subject`, `sessionId` (the session the server verified), `tenant` (with `auth.tenant`),
   and `at` (ISO 8601). For a connect page, the caller is the user the link was made for.
 - `connect-refused` reasons: `signed_in_browser_required`, `used`, `exhausted`, `expired`,

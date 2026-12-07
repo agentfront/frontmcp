@@ -13,7 +13,12 @@ import {
 } from '@frontmcp/utils';
 
 import type { AuthLogger } from '../common/auth-logger.interface';
-import { AuthInvalidInputError, CredentialStorageError } from '../errors/auth-internal.errors';
+import {
+  AuthInvalidInputError,
+  CredentialStorageError,
+  type CredentialStoreOperation,
+  type CredentialStoreUnavailableError,
+} from '../errors/auth-internal.errors';
 import type { AppCredential, Credential } from '../session';
 import { issuerSubjectKey, issuerTenantSubjectKey } from '../utils/issuer-subject-key';
 import { qualifiedUser, userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
@@ -28,7 +33,7 @@ import type {
   CredentialSource,
   CredentialUpstreamRevoker,
 } from './auth-providers.types';
-import { logCredentialError } from './credential-failure';
+import { credentialStoreFailureOf, logCredentialError } from './credential-failure';
 import { extractCredentialExpiry } from './credential-helpers';
 import { CredentialKeyRing } from './credential-key-ring';
 
@@ -74,6 +79,10 @@ export interface AuthProvidersVaultStorageOptions {
   legacyKeyScan?: boolean;
   /** Revokes a credential at its upstream provider, before it is deleted here (the providers' `onRevoke`) */
   upstreamRevoker?: CredentialUpstreamRevoker;
+  /** `authProvidersVault.onStoreError`: `'fail'` throws `CredentialStoreUnavailableError` on a store error (default: 'reacquire') */
+  onStoreError?: 'reacquire' | 'fail';
+  /** The store a `CredentialStoreUnavailableError` names (default: 'adapter') */
+  storeName?: string;
 }
 
 /** A lock the vault holds on every instance that shares the store, until released or for `lockTtl` */
@@ -147,6 +156,9 @@ export class AuthProvidersVault {
   private readonly knownProviders?: () => string[];
   private readonly legacyKeyScan: boolean;
   private readonly upstreamRevoker?: CredentialUpstreamRevoker;
+  /** Whether a store error fails the call (`onStoreError: 'fail'`) instead of acquiring the credential again */
+  readonly failsOnStoreError: boolean;
+  private readonly storeName: string;
   private undecryptable = 0;
   /** How long a lock is held at most, in ms */
   readonly lockTtl: number;
@@ -167,6 +179,17 @@ export class AuthProvidersVault {
     this.knownProviders = options.knownProviders;
     this.legacyKeyScan = options.legacyKeyScan === true;
     this.upstreamRevoker = options.upstreamRevoker;
+    this.failsOnStoreError = options.onStoreError === 'fail';
+    this.storeName = options.storeName ?? 'adapter';
+  }
+
+  /** The `CredentialStoreUnavailableError` to throw in place of a store error, logged with its error ID. */
+  storeFailure(
+    error: unknown,
+    providerId: string,
+    operation: CredentialStoreOperation,
+  ): CredentialStoreUnavailableError {
+    return credentialStoreFailureOf(error, providerId, this.storeName, operation, this.logger);
   }
 
   /**
@@ -198,6 +221,7 @@ export class AuthProvidersVault {
       await this.write(slot, this.appCredentialOf(providerId, credential), positiveOr(cacheTtl, this.defaultCacheTtl));
       this.logger?.debug(`Stored credential "${providerId}" with scope "${scope}"`);
     } catch (error) {
+      if (this.failsOnStoreError) throw this.storeFailure(error, providerId, 'write');
       logCredentialError(this.logger, `Failed to store credential "${providerId}"`, error);
       throw error;
     }
@@ -422,6 +446,7 @@ export class AuthProvidersVault {
 
       return appCredential.credential as T;
     } catch (error) {
+      if (this.failsOnStoreError) throw this.storeFailure(error, providerId, 'read');
       logCredentialError(this.logger, `Failed to get credential "${providerId}"`, error);
       // Re-throw storage errors so callers can distinguish "not found" from storage failure
       if (error instanceof CredentialStorageError) {
@@ -707,7 +732,7 @@ export class AuthProvidersVault {
     return true;
   }
 
-  /** Add a credential to its caller's index, which lives as long as it: `ttlSeconds`, or no expiry. */
+  /** Add a credential to its caller's index, which lives as long as it: `ttlSeconds`, or no expiry; `fail` throws. */
   private async index(slot: CredentialSlot, ttlSeconds: number | undefined): Promise<void> {
     await this.withSets((sets) =>
       sets.addToSet(
@@ -715,7 +740,10 @@ export class AuthProvidersVault {
         [slot.provider],
         ttlSeconds === undefined ? undefined : { ttlSeconds },
       ),
-    ).catch((error: unknown) => logCredentialError(this.logger, 'Failed to update the credential index', error));
+    ).catch((error: unknown) => {
+      if (this.failsOnStoreError) throw error;
+      logCredentialError(this.logger, 'Failed to update the credential index', error);
+    });
   }
 
   /** Index a credential read, once per process, so one kept before the index existed is found too. */

@@ -523,6 +523,18 @@ export interface AuthProvidersVaultOptions {
    * @default false
    */
   legacyKeyScan?: boolean;
+
+  /**
+   * What `this.authProviders.get()`, `headers()`, `refresh()` and `has()` do when the store that keeps credentials
+   * can't be read or written (#1676). `'reacquire'` logs the error and goes on as if nothing were kept: the provider's
+   * factory runs again, and a credential that can't be stored is still used. `'fail'` fails the call with
+   * `CredentialStoreUnavailableError` (503, retryable), which names the provider and the store, never the store's error:
+   * on a read error the factory never runs, and a credential that can't be stored is not handed out. In either mode, an
+   * `authProvidersVault.source` error fails the call, and so does a store error in `set()`, `rotate()`, `revoke()` and
+   * `revokeAll()`.
+   * @default 'reacquire'
+   */
+  onStoreError?: 'reacquire' | 'fail';
 }
 
 /** `authProvidersVault.audit` in full. */
@@ -557,6 +569,7 @@ export const authProvidersVaultOptionsSchema = z
       .union([z.boolean(), z.object({ identifiers: z.enum(['hashed', 'clear']).optional() }).strict()])
       .optional(),
     legacyKeyScan: z.boolean().optional(),
+    onStoreError: z.enum(['reacquire', 'fail']).optional(),
   })
   .strict();
 
@@ -617,6 +630,8 @@ export type CredentialChangeListener = (event: CredentialChangeEvent) => void | 
  * - `connect-refused`: a connect page refused to open or to take a value; `reason` says why.
  * - `revoke-error`: a provider's `onRevoke` failed; `reason` is why it was revoked (`revoke`, `revoke-all`,
  *   `user-deleted`).
+ * - `store-error`: with `onStoreError: 'fail'`, the credential store could not be read or written; `reason` is `read`
+ *   or `write`.
  */
 export type CredentialUseType =
   | 'acquired'
@@ -625,7 +640,8 @@ export type CredentialUseType =
   | 'factory-error'
   | 'connect-used'
   | 'connect-refused'
-  | 'revoke-error';
+  | 'revoke-error'
+  | 'store-error';
 
 /**
  * Why a connect page refused: `signed_in_browser_required` (a browser that didn't sign in as the link's user), the
@@ -650,11 +666,11 @@ export interface CredentialUseEvent {
   /** When it happened, in epoch milliseconds. */
   at: number;
   /**
-   * The stage of a `factory-error` (`factory`, `refresh` or `source`), the {@link ConnectRefusalReason}, or the
-   * {@link CredentialRevokeReason} of a `revoke-error`.
+   * The stage of a `factory-error` (`factory`, `refresh` or `source`), the {@link ConnectRefusalReason}, the
+   * {@link CredentialRevokeReason} of a `revoke-error`, or the `read` or `write` of a `store-error`.
    */
   reason?: string;
-  /** The error ID of a `factory-error` or `revoke-error`, as the client and the error log show it. */
+  /** The error ID of a `factory-error`, `revoke-error` or `store-error`, as the client and the error log show it. */
   errorId?: string;
 }
 

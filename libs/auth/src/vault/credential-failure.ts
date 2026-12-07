@@ -3,8 +3,10 @@ import { escapeControlCharacters } from '@frontmcp/utils';
 import type { AuthLogger } from '../common/auth-logger.interface';
 import {
   CredentialProviderFailedError,
+  CredentialStoreUnavailableError,
   type CredentialFailureStage,
   type CredentialFailureSummary,
+  type CredentialStoreOperation,
 } from '../errors/auth-internal.errors';
 import type { Credential } from '../session';
 import { redactCredentialText } from './credential-secrets';
@@ -65,5 +67,22 @@ export function credentialFailureOf(
   if (error instanceof CredentialProviderFailedError) return error;
   const failure = new CredentialProviderFailedError(provider, stage, credentialFailureSummaryOf(error));
   logCredentialError(logger, `${failure.message} [${failure.errorId}]`, error, credentials);
+  return failure;
+}
+
+/**
+ * The error to throw in place of one the credential store threw (`onStoreError: 'fail'`), logged once with its error ID
+ * (see {@link logCredentialError}). One already replaced is returned as it is.
+ */
+export function credentialStoreFailureOf(
+  error: unknown,
+  provider: string,
+  store: string,
+  operation: CredentialStoreOperation,
+  logger: AuthLogger | undefined,
+): CredentialStoreUnavailableError {
+  if (error instanceof CredentialStoreUnavailableError) return error;
+  const failure = new CredentialStoreUnavailableError(provider, store, operation, credentialFailureSummaryOf(error));
+  logCredentialError(logger, `${failure.message} [${failure.errorId}]`, error);
   return failure;
 }

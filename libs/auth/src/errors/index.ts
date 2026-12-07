@@ -27,6 +27,8 @@ export {
   AuthFlowError,
   CredentialChangeRefusedError,
   CredentialProviderFailedError,
+  CredentialStoreUnavailableError,
   type CredentialFailureStage,
   type CredentialFailureSummary,
+  type CredentialStoreOperation,
 } from './auth-internal.errors';
