@@ -410,7 +410,8 @@ frontmcp dev --show-conflict
 > in `frontmcp.config`, then 3000. `frontmcp dev` passes `--port` and `PORT` to
 > the server as `PORT`, which wins over a hard-coded `http.port: 4000`; it passes
 > `transport.http.port` as `FRONTMCP_HTTP_PORT`, which `http.port` wins over, so
-> the pre-flight probe is then advisory only.
+> the pre-flight probe is then advisory only. A port `--auto-port` picked because
+> the requested one was busy goes as `PORT`.
 
 Ctrl+C, or `SIGINT` / `SIGTERM` sent to the `frontmcp dev` process alone
 (`kill <pid>`), stops the whole tree — tsx, the server it forks and the type
