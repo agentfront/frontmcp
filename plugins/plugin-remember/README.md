@@ -70,31 +70,42 @@ tenants names two users; without `auth.tenant` the key is unchanged.
 
 Every option is optional. `RememberPlugin.init()` and `plugins: [RememberPlugin]` both keep values in memory.
 
-| Option                 | Type                                                                   | Default                                              | Description                                                                                     |
-| ---------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `type`                 | `'memory' \| 'redis' \| 'redis-client' \| 'upstash' \| 'global-store'` | `'memory'`                                           | Where values are kept. See [Stores](#stores).                                                   |
-| `keyPrefix`            | `string`                                                               | `'remember:'`                                        | Starts every key in the store. Give each server its own when several share a Redis.             |
-| `defaultTTL`           | `number` (seconds)                                                     |                                                      | How long a value set without `ttl` lives. A whole number; `0` means no default expiry.          |
-| `encryption.enabled`   | `boolean`                                                              | `true`                                               | Encrypt values before they're stored. With `false`, values are stored as plain JSON.            |
-| `encryption.customKey` | `string`                                                               |                                                      | The secret keys are derived from, in place of `REMEMBER_SECRET`. See [Encryption](#encryption). |
-| `config`               | `{ host, port, password?, db?, tls?, cluster? }`                       |                                                      | With `type: 'redis'`: where to connect. `cluster: true` for a Redis Cluster endpoint.           |
-| `client`               | ioredis `Redis`/`Cluster`, node-redis client/cluster                   |                                                      | With `type: 'redis-client'`: a client you created. The plugin never closes it.                  |
-| `url`, `token`         | `string`                                                               | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | With `type: 'upstash'`: the store's REST URL and token.                                         |
-| `tools.enabled`        | `boolean`                                                              | `false`                                              | Register the [memory tools](#memory-tools).                                                     |
-| `tools.prefix`         | `string`                                                               |                                                      | Starts the memory tools' names: `'memory_'` gives `memory_recall`, and so on.                   |
-| `tools.allowedScopes`  | `RememberScope[]`                                                      | all four                                             | Which scopes the memory tools accept. Another scope fails with `RememberScopeNotAllowedError`.  |
-| `skipLegacyPurge`      | `boolean`                                                              | `false`                                              | Don't delete entries written by older versions of the plugin, whose keys can no longer be read. |
-| `legacyPurgeDelayMs`   | `number`                                                               | `86400000` (24 hours)                                | How long after the current key layout first reached the store to wait before that purge.        |
+| Option                 | Type                                                                                | Default                                              | Description                                                                                     |
+| ---------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `type`                 | `'memory' \| 'redis' \| 'redis-client' \| 'upstash' \| 'storage' \| 'global-store'` | `'memory'`                                           | Where values are kept. See [Stores](#stores).                                                   |
+| `keyPrefix`            | `string`                                                                            | `'remember:'`                                        | Starts every key in the store. Give each server its own when several share a Redis.             |
+| `defaultTTL`           | `number` (seconds)                                                                  |                                                      | How long a value set without `ttl` lives. A whole number; `0` means no default expiry.          |
+| `encryption.enabled`   | `boolean`                                                                           | `true`                                               | Encrypt values before they're stored. With `false`, values are stored as plain JSON.            |
+| `encryption.customKey` | `string`                                                                            |                                                      | The secret keys are derived from, in place of `REMEMBER_SECRET`. See [Encryption](#encryption). |
+| `config`               | `{ host, port, password?, db?, tls?, cluster? }`                                    |                                                      | With `type: 'redis'`: where to connect. `cluster: true` for a Redis Cluster endpoint.           |
+| `client`               | ioredis `Redis`/`Cluster`, node-redis client/cluster                                |                                                      | With `type: 'redis-client'`: a client you created. The plugin never closes it.                  |
+| `url`, `token`         | `string`                                                                            | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | With `type: 'upstash'`: the store's REST URL and token.                                         |
+| `storage`              | `StorageConfig` from `@frontmcp/utils`                                              |                                                      | With `type: 'storage'`: the store, such as `{ type: 'cloudflare-d1' }` on a Cloudflare Worker.  |
+| `tools.enabled`        | `boolean`                                                                           | `false`                                              | Register the [memory tools](#memory-tools).                                                     |
+| `tools.prefix`         | `string`                                                                            |                                                      | Starts the memory tools' names: `'memory_'` gives `memory_recall`, and so on.                   |
+| `tools.allowedScopes`  | `RememberScope[]`                                                                   | all four                                             | Which scopes the memory tools accept. Another scope fails with `RememberScopeNotAllowedError`.  |
+| `skipLegacyPurge`      | `boolean`                                                                           | `false`                                              | Don't delete entries written by older versions of the plugin, whose keys can no longer be read. |
+| `legacyPurgeDelayMs`   | `number`                                                                            | `86400000` (24 hours)                                | How long after the current key layout first reached the store to wait before that purge.        |
 
 ### Stores
 
-| `type`           | Where values live                                                                                  |
-| ---------------- | -------------------------------------------------------------------------------------------------- |
-| `'memory'`       | A `Map` in the server's process. Lost on restart, and not shared between instances.                |
-| `'redis'`        | A Redis server, or a Redis Cluster with `config.cluster`, the plugin connects to with `config`.    |
-| `'redis-client'` | Your own ioredis or node-redis client (single node or cluster), in `client`.                       |
-| `'upstash'`      | Upstash, through `@upstash/redis`.                                                                 |
-| `'global-store'` | The store in `@FrontMcp({ redis })`: Redis, or Upstash. Without `redis`, the server doesn't start. |
+| `type`           | Where values live                                                                                           |
+| ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| `'memory'`       | A `Map` in the server's process. Lost on restart, and not shared between instances.                         |
+| `'redis'`        | A Redis server, or a Redis Cluster with `config.cluster`, the plugin connects to with `config`.             |
+| `'redis-client'` | Your own ioredis or node-redis client (single node or cluster), in `client`.                                |
+| `'upstash'`      | Upstash, through `@upstash/redis`.                                                                          |
+| `'storage'`      | Any `@frontmcp/utils` store in `storage`, such as a Cloudflare KV namespace, D1 database or Durable Object. |
+| `'global-store'` | The store in `@FrontMcp({ redis })`: Redis, or Upstash. Without `redis`, the server doesn't start.          |
+
+On a Cloudflare Worker, keep memories in D1 (`storage: { type: 'cloudflare-d1' }`, strongly consistent) or KV
+(`{ type: 'cloudflare-kv' }`, eventually consistent: a write can take 60 seconds or more to reach other locations, and a
+`ttl` must be 60 seconds or more). The store finds its binding (`FRONTMCP_DB`, `FRONTMCP_KV`) in the Worker's `env`;
+`frontmcp build --target cloudflare` writes it from `deployments[].storage` in `frontmcp.config`.
+
+```ts
+RememberPlugin.init({ type: 'storage', storage: { type: 'cloudflare-d1' } });
+```
 
 A browser build (`create()` in a web page, WebMCP) has no TCP socket for Redis: there `'redis'` and `'redis-client'`
 throw `BrowserStoreUnavailableError` from `init()`, and `'global-store'` on a Redis `redis` throws it when the server

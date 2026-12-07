@@ -7,6 +7,8 @@
  *
  * The top-level `redis: { provider: 'upstash' }` runs without pub/sub, so it does not back tasks, matching the
  * elicitation store; `storage: { type: 'upstash', upstash: { enablePubSub: true } }` does.
+ * Cloudflare KV is not supported (no compare-and-set); Cloudflare D1 and Durable Object stores are: without
+ * pub/sub, waiting callers poll.
  *
  * @module task/store/task-store.factory
  */
@@ -58,9 +60,14 @@ export interface TaskStoreOptions {
   };
 }
 
+/** The strongly consistent Cloudflare stores, which compare-and-set a task's status in one step. */
+const CLOUDFLARE_TASK_STORAGE = ['cloudflare-d1', 'cloudflare-durable-object'] as const;
+
+type CloudflareTaskStorage = (typeof CLOUDFLARE_TASK_STORAGE)[number];
+
 export interface TaskStoreResult {
   store: TaskStore;
-  type: 'memory' | 'redis' | 'upstash' | 'sqlite' | 'auto';
+  type: 'memory' | 'redis' | 'upstash' | 'sqlite' | CloudflareTaskStorage | 'auto';
   /**
    * Underlying storage instance (not populated for the SQLite backend, which
    * manages its own Database connection internally).
@@ -76,10 +83,13 @@ export interface TaskStoreResult {
 function detectStorageType(
   storage: RootStorage,
   configuredType?: StorageConfig['type'],
-): 'memory' | 'redis' | 'upstash' | 'auto' {
+): 'memory' | 'redis' | 'upstash' | CloudflareTaskStorage | 'auto' {
   if (configuredType === 'redis') return 'redis';
   if (configuredType === 'upstash') return 'upstash';
   if (configuredType === 'memory') return 'memory';
+  if (CLOUDFLARE_TASK_STORAGE.includes(configuredType as CloudflareTaskStorage)) {
+    return configuredType as CloudflareTaskStorage;
+  }
   const storageBackend =
     (storage as unknown as { type?: string; backendName?: string }).type ??
     (storage as unknown as { backendName?: string }).backendName;
@@ -148,9 +158,17 @@ export async function createTaskStore(options: TaskStoreOptions = {}): Promise<T
     finalStorageConfig = redisStorageConfigOf(redisOptions);
   }
 
+  if (finalStorageConfig?.type === 'cloudflare-kv') {
+    throw new TaskStoreNotSupportedError(
+      'Cloudflare KV is not supported for task stores: it is eventually consistent and has no compare-and-set. ' +
+        "Use tasks.storage: { type: 'cloudflare-d1' } or { type: 'cloudflare-durable-object' }.",
+    );
+  }
+
   if (isEdgeRuntime && (!finalStorageConfig || finalStorageConfig.type === 'memory')) {
     throw new TaskStoreNotSupportedError(
-      'Tasks require distributed storage on Edge runtime. Configure Redis or Upstash.',
+      'Tasks require distributed storage on Edge runtime. Configure Redis or Upstash, or on Cloudflare Workers ' +
+        "tasks.storage: { type: 'cloudflare-d1' } or { type: 'cloudflare-durable-object' }.",
     );
   }
 

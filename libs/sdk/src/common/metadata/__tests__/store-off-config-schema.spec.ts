@@ -26,7 +26,7 @@ describe('frontMcpMetadataSchema — tasks.store', () => {
 
   it.each([{ redis }, { sqlite: { path: '/tmp/tasks.sqlite' } }])('refuses store: false next to %j', (backend) => {
     expect(() => parse({ tasks: { store: false, ...backend } })).toThrow(
-      'tasks.store: false keeps tasks in memory, so it takes no tasks.redis or tasks.sqlite',
+      'tasks.store: false keeps tasks in memory, so it takes no tasks.redis, tasks.sqlite or tasks.storage',
     );
   });
 });

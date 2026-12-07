@@ -1,7 +1,7 @@
 import type { Redis as RedisClient, RedisOptions } from 'ioredis';
 
 import type { ToolContext } from '@frontmcp/sdk';
-import type { RedisClientInput, RedisClusterOption } from '@frontmcp/utils';
+import type { RedisClientInput, RedisClusterOption, StorageConfig } from '@frontmcp/utils';
 
 declare global {
   interface ExtendFrontMcpToolMetadata {
@@ -239,9 +239,26 @@ export interface GlobalStoreCachePluginOptions extends BaseCachePluginOptions {
   type: 'global-store';
 }
 
+/**
+ * A cache on a `@frontmcp/utils` store, such as a Cloudflare KV namespace, D1 database or Durable Object on Workers:
+ * `CachePlugin.init({ type: 'storage', storage: { type: 'cloudflare-kv' } })`. Cloudflare KV keeps a TTL of 60
+ * seconds or more and has no lock, so single-flight waits only within one isolate there.
+ */
+export interface StorageCachePluginOptions extends BaseCachePluginOptions {
+  type: 'storage';
+  /** The store, as `createStorage` from `@frontmcp/utils` takes it. */
+  storage: StorageConfig;
+  /** Prefix of every cache key, so caches that share a store keep their entries apart. @default 'cache:' */
+  keyPrefix?: string;
+}
+
 export type RedisCacheOptions = RedisClientCachePluginOptions | RedisCachePluginOptions;
 
-export type CachePluginOptions = MemoryCachePluginOptions | RedisCacheOptions | GlobalStoreCachePluginOptions;
+export type CachePluginOptions =
+  | MemoryCachePluginOptions
+  | RedisCacheOptions
+  | StorageCachePluginOptions
+  | GlobalStoreCachePluginOptions;
 
 export interface CacheStoreInterface {
   setValue(key: string, value: unknown, ttlSeconds?: number): Promise<void>;

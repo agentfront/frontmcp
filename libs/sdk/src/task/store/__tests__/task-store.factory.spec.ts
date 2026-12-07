@@ -1,6 +1,11 @@
 import * as path from 'path';
 
-import { createMemoryStorage, createStorage } from '@frontmcp/utils';
+import {
+  createMemoryStorage,
+  createStorage,
+  DurableObjectStorageAdapter,
+  serveDurableObjectStorageCall,
+} from '@frontmcp/utils';
 
 import {
   createMemoryTaskStore,
@@ -108,6 +113,50 @@ describe('task-store.factory', () => {
       await expect(created).rejects.toBeInstanceOf(TaskStoreNotSupportedError);
       await expect(created).rejects.toThrow(message);
       expect(createStorage).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Cloudflare stores (#1632)', () => {
+    const durableObjectNamespace = () => {
+      const rows = new Map<string, unknown>();
+      const adapter = new DurableObjectStorageAdapter({
+        get: async (key) => rows.get(key),
+        put: async (key, value) => void rows.set(key, value),
+        delete: async (key) => rows.delete(key),
+        list: async () => new Map(rows),
+      });
+      return {
+        idFromName: (name: string) => name,
+        get: () => ({ fetch: (request: Request) => serveDurableObjectStorageCall(adapter, request) }),
+      };
+    };
+
+    it('keeps tasks in a Durable Object store on an edge runtime, and reports its type', async () => {
+      const namespace = durableObjectNamespace();
+      const { store, type } = await createTaskStore({
+        storage: { type: 'cloudflare-durable-object', cloudflareDurableObject: { namespace } },
+        isEdgeRuntime: true,
+      });
+      const now = Date.now();
+      await store.create({
+        taskId: 'cf-1',
+        sessionId: 's',
+        status: 'working',
+        createdAt: new Date(now).toISOString(),
+        lastUpdatedAt: new Date(now).toISOString(),
+        ttlMs: 60_000,
+        expiresAt: now + 60_000,
+        request: { method: 'tools/call', params: {} },
+      });
+
+      expect(type).toBe('cloudflare-durable-object');
+      expect((await store.get('cf-1', 's'))?.status).toBe('working');
+    });
+
+    it('refuses Cloudflare KV, which has no compare-and-set', async () => {
+      await expect(createTaskStore({ storage: { type: 'cloudflare-kv' } })).rejects.toThrow(
+        'Cloudflare KV is not supported for task stores',
+      );
     });
   });
 

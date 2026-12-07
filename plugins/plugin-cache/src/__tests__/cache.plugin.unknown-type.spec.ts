@@ -18,7 +18,7 @@ describe('CachePlugin — an unknown type (#1178)', () => {
   it.each(['memcached', 'Memory', '', 42])('refuses type %j, listing the supported ones', (type) => {
     expect(() => CachePlugin.init(options(type))).toThrow(CachePluginConfigurationError);
     expect(() => new CachePlugin(options(type))).toThrow(
-      `CachePlugin type ${JSON.stringify(type)} is not supported. Supported types: "memory", "redis", "redis-client", "global-store".`,
+      `CachePlugin type ${JSON.stringify(type)} is not supported. Supported types: "memory", "redis", "redis-client", "storage", "global-store".`,
     );
   });
 

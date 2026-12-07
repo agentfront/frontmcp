@@ -12,7 +12,7 @@
  * routing, Host validation — which are not flow stages, and it supplies the
  * platform's peer address, which the flows' `checkIpFilter` stage decides on.
  */
-import { runRequestExclusive } from '@frontmcp/utils';
+import { runRequestExclusive, setWorkerBindings } from '@frontmcp/utils';
 
 import { type HttpMethod, type ServerRequest } from '../common/interfaces/server.interface';
 import { type HttpOutput } from '../common/schemas/http-output.schema';
@@ -366,6 +366,8 @@ function buildWebFetchHandler(
   };
 
   const handleRequest = async (request: Request, ctx?: FetchHandlerCtx, env?: unknown): Promise<Response> => {
+    // The stores named by a Worker binding (cloudflare-kv, -d1, -durable-object) read it from this env.
+    setWorkerBindings(env);
     const url = new URL(request.url);
 
     // Host validation runs FIRST, before CORS preflight, health probes and any
