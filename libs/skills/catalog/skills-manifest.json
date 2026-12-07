@@ -3474,6 +3474,17 @@
       ]
     },
     {
+      "name": "frontmcp-security-review",
+      "category": "production",
+      "description": "Review a FrontMCP server change for security, and keep its security regression suite passing. Use before merging changes to auth, tokens, sessions, storage (Remember, cache, credentials, tasks), logging, or any tool that reads or writes per-user data; when adding a tool that touches another system on the user's behalf; and when the generated e2e/security suite fails. Covers caller isolation, token checks (expiry, issuer, audience), hidden and internal tools, secrets in logs and errors, untrusted recalled or fetched content, and how to add a regression test for each rule. Triggers: security review, security audit, isolation, cross-user, token validation, secrets in logs, prompt injection, hidden tool, e2e/security.",
+      "path": "frontmcp-security-review",
+      "targets": ["all"],
+      "hasResources": false,
+      "tags": ["security", "review", "isolation", "tokens", "secrets", "testing", "production"],
+      "bundle": ["recommended", "full"],
+      "priority": 9
+    },
+    {
       "name": "frontmcp-setup",
       "category": "setup",
       "description": "Use when starting, scaffolding, or organizing a FrontMCP project. Covers creating a new project (CLI scaffold or manual) for Node, Vercel, and other targets; standalone versus Nx-monorepo layout, naming conventions, generators, and dependency rules; composing multiple @App classes, ESM packages, and remote MCP servers into one server; provisioning session and storage backends (Redis, Upstash, SQLite with WAL and optional encryption); generating deployment-target-aware README files; and searching, installing, and managing the FrontMCP skill catalog for AI agents (Claude Code, Codex). Triggers: create a new project, how do I start, scaffold, project layout, folder structure, Nx monorepo, add Redis, set up SQLite or a database, compose apps, create a new app, manage skills.",
