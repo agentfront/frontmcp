@@ -81,6 +81,7 @@ import { packageLoaderSchema, type PackageLoader } from './app.metadata';
 import { channelsConfigSchema, type ChannelsConfigInput } from './channel.metadata';
 import { type EnabledResolver } from './enabled.metadata';
 import { eventsConfigSchema, type EventsConfigOptions } from './event.metadata';
+import { idempotencyOptionsSchema, type IdempotencyOptions } from './idempotency.metadata';
 import { inputPolicySchema, type InputPolicy } from './input-policy';
 import { MAX_JOB_TIMER_MS, timerLimitMessage } from './job.metadata';
 import { outputPolicySchema, type OutputPolicy } from './output-policy';
@@ -473,6 +474,17 @@ export interface FrontMcpBaseMetadata {
    * and the skills instructions it receives. See {@link ClientProfilesOptionsInput}.
    */
   clients?: ClientProfilesOptionsInput;
+
+  /**
+   * Where the results of `idempotent` tools are kept, and for how long: a repeated `frontmcp/idempotency-key` from the
+   * same caller for the same tool and arguments gets the stored result instead of a second run.
+   *
+   * @example Results kept in Redis for an hour
+   * ```typescript
+   * idempotency: { store: { redis: { provider: 'redis', host: 'localhost' } }, ttl: 3600 }
+   * ```
+   */
+  idempotency?: IdempotencyOptions;
 
   /**
    * Jobs and workflows configuration.
@@ -907,6 +919,7 @@ export const frontMcpBaseSchema = z.object({
   output: outputPolicySchema.optional(),
   input: inputPolicySchema.optional(),
   clients: clientProfilesOptionsSchema.optional(),
+  idempotency: idempotencyOptionsSchema.optional(),
   jobs: z
     .object({
       enabled: z.boolean(),
@@ -1215,6 +1228,7 @@ const frontMcpLiteSchema = z.object({
   redis: frontMcpBaseSchema.shape.redis,
   sqlite: frontMcpBaseSchema.shape.sqlite,
   jobs: frontMcpBaseSchema.shape.jobs,
+  idempotency: frontMcpBaseSchema.shape.idempotency,
   tasks: frontMcpBaseSchema.shape.tasks,
   events: frontMcpBaseSchema.shape.events,
   throttle: checkedAsServer('throttle'),

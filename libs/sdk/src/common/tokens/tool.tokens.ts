@@ -26,6 +26,7 @@ export const FrontMcpToolTokens = {
   rateLimit: tokenFactory.meta('rateLimit'), // Rate limiting configuration
   concurrency: tokenFactory.meta('concurrency'), // Concurrency control configuration
   timeout: tokenFactory.meta('timeout'), // Timeout configuration
+  idempotent: tokenFactory.meta('idempotent'),
   availableWhen: tokenFactory.meta('availableWhen'), // Environment availability constraint
   enabled: tokenFactory.meta('enabled'),
   execution: tokenFactory.meta('execution'), // Execution hints (taskSupport, etc.)

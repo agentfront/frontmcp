@@ -1,7 +1,7 @@
 /**
  * `this.idempotencyKey` is the `idempotencyKey` of the call context an in-process dispatcher runs `tools:call-tool`
- * with: nothing a client sends (arguments or `_meta`) sets it, and a context spread from a marked one does not carry a
- * key the dispatcher made non-enumerable.
+ * with, ahead of the client's `_meta['frontmcp/idempotency-key']`: arguments and other `_meta` fields never set it, and
+ * a context spread from a marked one does not carry a key the dispatcher made non-enumerable.
  */
 import 'reflect-metadata';
 

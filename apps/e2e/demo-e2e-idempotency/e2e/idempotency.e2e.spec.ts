@@ -1,0 +1,86 @@
+/**
+ * E2E: idempotency keys on tools/call (#1638). A client sends `_meta['frontmcp/idempotency-key']`; an `idempotent`
+ * tool runs once per caller, tool, key and arguments, and a repeat gets the stored result marked as replayed.
+ */
+import { expect, test } from '@frontmcp/testing';
+
+interface Charge {
+  chargeId: string;
+  amount: number;
+  idempotencyKey: string | null;
+}
+
+test.describe('Idempotency keys E2E', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-idempotency/src/main.ts',
+    project: 'demo-e2e-idempotency',
+    publicMode: true,
+  });
+
+  test('runs a repeated key once and replays the first result', async ({ mcp }) => {
+    const first = await mcp.tools.call('charge_card', { amount: 40, currency: 'EUR' }, { idempotencyKey: 'order-1' });
+    const repeat = await mcp.tools.call('charge_card', { amount: 40, currency: 'EUR' }, { idempotencyKey: 'order-1' });
+
+    expect(first).toBeSuccessful();
+    expect(first.json<Charge>()).toMatchObject({ amount: 40, idempotencyKey: 'order-1' });
+    expect(repeat.json<Charge>().chargeId).toBe(first.json<Charge>().chargeId);
+    expect(repeat.raw._meta).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
+    expect(first.raw._meta?.['frontmcp/idempotency']).toBeUndefined();
+  });
+
+  test('refuses the same key with other arguments with IDEMPOTENCY_KEY_CONFLICT', async ({ mcp }) => {
+    await mcp.tools.call('charge_card', { amount: 40, currency: 'EUR' }, { idempotencyKey: 'order-2' });
+    const conflict = await mcp.tools.call(
+      'charge_card',
+      { amount: 41, currency: 'EUR' },
+      { idempotencyKey: 'order-2' },
+    );
+
+    expect(conflict).toBeError('IDEMPOTENCY_KEY_CONFLICT');
+    expect(conflict.raw._meta).toMatchObject({ tool: expect.stringContaining('charge_card') });
+  });
+
+  test('stores no failed call, so the same call can be sent again', async ({ mcp }) => {
+    const declined = await mcp.tools.call(
+      'charge_card',
+      { amount: 13, currency: 'EUR' },
+      { idempotencyKey: 'order-3' },
+    );
+    const again = await mcp.tools.call('charge_card', { amount: 13, currency: 'EUR' }, { idempotencyKey: 'order-3' });
+
+    expect(declined).toBeError('TOOL_ERROR');
+    expect(again).toBeError('TOOL_ERROR');
+    expect(again.raw._meta?.['frontmcp/idempotency']).toBeUndefined();
+  });
+
+  test('runs every call without a key', async ({ mcp }) => {
+    const first = await mcp.tools.call('charge_card', { amount: 5, currency: 'EUR' });
+    const second = await mcp.tools.call('charge_card', { amount: 5, currency: 'EUR' });
+
+    expect(first.json<Charge>().idempotencyKey).toBeNull();
+    expect(second.json<Charge>().chargeId).not.toBe(first.json<Charge>().chargeId);
+  });
+
+  test("keeps one anonymous session's results from another session with the same key", async ({ mcp, server }) => {
+    const mine = await mcp.tools.call('charge_card', { amount: 7, currency: 'EUR' }, { idempotencyKey: 'shared' });
+    const other = await server.createClient();
+    try {
+      const theirs = await other.tools.call(
+        'charge_card',
+        { amount: 7, currency: 'EUR' },
+        { idempotencyKey: 'shared' },
+      );
+
+      expect(theirs.json<Charge>().chargeId).not.toBe(mine.json<Charge>().chargeId);
+      expect(theirs.raw._meta?.['frontmcp/idempotency']).toBeUndefined();
+    } finally {
+      await other.disconnect();
+    }
+  });
+
+  test('refuses a key that is not printable ASCII with -32602', async ({ mcp }) => {
+    const result = await mcp.tools.call('charge_card', { amount: 1, currency: 'EUR' }, { idempotencyKey: 'has space' });
+
+    expect(result).toBeError(-32602);
+  });
+});

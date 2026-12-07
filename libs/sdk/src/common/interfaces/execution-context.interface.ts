@@ -294,7 +294,8 @@ export abstract class ExecutionContextBase<Out = unknown> {
    *
    * @param name Tool name, or one qualified with its app's id: `owner:name` or `owner.name`.
    * @param args Tool arguments — validated by the tool's input schema.
-   * @param opts Optional progress token / abort signal forwarded into `_meta`.
+   * @param opts Optional progress token / abort signal forwarded into `_meta`, and the `idempotencyKey` the called tool
+   *   reads as `this.idempotencyKey` (an `idempotent` tool replays its stored result for a repeated key).
    * @returns The tool's `CallToolResult`, also when it is an error result (`isError: true`): a result is what the
    *   called tool answered (a remote tool's error result, a result a hook reshaped), so it is returned as it is.
    * @throws CalledToolError (`CALLED_TOOL_FAILED`) when the called tool failed, thrown or with `this.fail()`, or the
@@ -309,7 +310,7 @@ export abstract class ExecutionContextBase<Out = unknown> {
   async callTool(
     name: string,
     args?: Record<string, unknown>,
-    opts?: { progressToken?: string | number; signal?: AbortSignal },
+    opts?: { progressToken?: string | number; signal?: AbortSignal; idempotencyKey?: string },
   ): Promise<CallToolResult> {
     const callScope = this.callToolScope(name);
     const scope = callScope as unknown as {
@@ -335,6 +336,7 @@ export abstract class ExecutionContextBase<Out = unknown> {
       internalCall: true as const,
       ...(surface && { surface }),
       ...(opts?.signal && { signal: opts.signal }),
+      ...(opts?.idempotencyKey && { idempotencyKey: opts.idempotencyKey }),
     };
     let result: CallToolResult | undefined;
     try {
