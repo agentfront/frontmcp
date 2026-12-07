@@ -260,6 +260,60 @@ export const cloudflareAuthStoreSchema = z
   })
   .strict();
 
+export const cloudflareStorageSchema = z
+  .object({
+    kv: z
+      .object({
+        binding: z
+          .string()
+          .regex(WORKER_IDENTIFIER)
+          .optional()
+          .describe('KV namespace binding name in wrangler.toml. Defaults to FRONTMCP_KV.'),
+        id: z.string().min(1).optional().describe('The KV namespace id. Leave it out for wrangler to create one.'),
+      })
+      .strict()
+      .optional()
+      .describe("A KV namespace for { type: 'cloudflare-kv' } stores: Remember and the cache (eventually consistent)."),
+    d1: z
+      .object({
+        binding: z
+          .string()
+          .regex(WORKER_IDENTIFIER)
+          .optional()
+          .describe('D1 database binding name in wrangler.toml. Defaults to FRONTMCP_DB.'),
+        databaseName: z.string().min(1).optional().describe('The D1 database name. Defaults to frontmcp.'),
+        databaseId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('The D1 database id. Leave it out for wrangler to create one.'),
+      })
+      .strict()
+      .optional()
+      .describe(
+        "A D1 database for { type: 'cloudflare-d1' } stores: tasks, credentials, Remember (strongly consistent).",
+      ),
+    durableObject: z
+      .object({
+        binding: z
+          .string()
+          .regex(WORKER_IDENTIFIER)
+          .optional()
+          .describe('Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_STORE.'),
+        className: z
+          .string()
+          .regex(WORKER_IDENTIFIER)
+          .optional()
+          .describe('Name the entry exports the Durable Object class under. Defaults to FrontMcpStore.'),
+      })
+      .strict()
+      .optional()
+      .describe(
+        "A Durable Object for { type: 'cloudflare-durable-object' } stores: rate limits, tasks, credentials (strongly consistent).",
+      ),
+  })
+  .strict();
+
 const deploymentBaseSchema = z.object({
   outDir: z.string().optional().describe('Output directory override (default dist/<target>).'),
   env: z
@@ -324,6 +378,11 @@ export const cloudflareDeploymentSchema = deploymentBaseSchema
       .optional()
       .describe(
         "Keep local and remote auth's pending sign-ins and refresh tokens in a Durable Object every isolate reaches (needs @frontmcp/edge). The build exports the class and writes its binding and migration into wrangler.toml.",
+      ),
+    storage: cloudflareStorageSchema
+      .optional()
+      .describe(
+        "The KV namespace, D1 database and Durable Object the server's cloudflare-kv, cloudflare-d1 and cloudflare-durable-object stores use (needs @frontmcp/edge). The build writes their bindings into wrangler.toml and exports the Durable Object class.",
       ),
   })
   .strict();
