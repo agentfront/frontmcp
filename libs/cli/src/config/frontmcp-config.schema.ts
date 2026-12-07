@@ -230,6 +230,25 @@ export const wranglerConfigSchema = z
 
 const WORKER_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
+/** Words a module can't declare, and the names the generated Worker entry declares itself. */
+const UNUSABLE_EXPORT_NAMES = new Set([
+  ...['await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do'],
+  ...['else', 'enum', 'export', 'extends', 'false', 'finally', 'for', 'function', 'if', 'implements', 'import'],
+  ...['in', 'instanceof', 'interface', 'let', 'new', 'null', 'package', 'private', 'protected', 'public', 'return'],
+  ...['static', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with'],
+  ...['yield', 'arguments', 'eval', 'undefined', 'NaN', 'Infinity'],
+  ...['worker', 'createDecoratedWorker', 'registerOptionalModule', 'bridgeEnvToProcess', 'envBridged'],
+]);
+
+/** A Durable Object class name the generated entry can export: an identifier it does not already declare. */
+const workerExportName = () =>
+  z
+    .string()
+    .regex(WORKER_IDENTIFIER)
+    .refine((name) => !UNUSABLE_EXPORT_NAMES.has(name) && !/^optionalPeer\d+$/.test(name), {
+      message: 'must not be a reserved word or a name the generated Worker entry declares (such as worker)',
+    });
+
 export const cloudflareSessionsSchema = z
   .object({
     binding: z
@@ -237,9 +256,7 @@ export const cloudflareSessionsSchema = z
       .regex(WORKER_IDENTIFIER)
       .optional()
       .describe('Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_SESSIONS.'),
-    className: z
-      .string()
-      .regex(WORKER_IDENTIFIER)
+    className: workerExportName()
       .optional()
       .describe('Name the entry exports the Durable Object class under. Defaults to FrontMcpSession.'),
   })
@@ -252,9 +269,7 @@ export const cloudflareAuthStoreSchema = z
       .regex(WORKER_IDENTIFIER)
       .optional()
       .describe('Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_AUTH_STORE.'),
-    className: z
-      .string()
-      .regex(WORKER_IDENTIFIER)
+    className: workerExportName()
       .optional()
       .describe('Name the entry exports the Durable Object class under. Defaults to FrontMcpAuthStore.'),
   })
@@ -300,9 +315,7 @@ export const cloudflareStorageSchema = z
           .regex(WORKER_IDENTIFIER)
           .optional()
           .describe('Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_STORE.'),
-        className: z
-          .string()
-          .regex(WORKER_IDENTIFIER)
+        className: workerExportName()
           .optional()
           .describe('Name the entry exports the Durable Object class under. Defaults to FrontMcpStore.'),
       })
