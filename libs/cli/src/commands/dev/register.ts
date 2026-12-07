@@ -31,6 +31,8 @@ export function registerDevCommands(program: Command): void {
       'Dev events file: call timings, failures, stalls (default: .frontmcp/dev-events.jsonl)',
     )
     .option('--no-events', 'Write no dev events')
+    .option('--tunnel [provider]', 'Serve the dev server on a public HTTPS URL through a tunnel (provider: ngrok)')
+    .option('--tunnel-domain <domain>', 'The reserved domain the tunnel serves on (default: NGROK_DOMAIN)')
     .action(async (options, cmd: { parent?: { opts?: () => Record<string, unknown> } }) => {
       const { runDev } = await import('./dev.js');
       // Issue #400 — forward the top-level --config flag into the command's

@@ -121,6 +121,26 @@ Bridge guarantees:
 
 Flags: `--stdio`, `--serve`, `--log-file <path>`, `--buffer-size <n>` (default 8), `--reload-deadline-ms <ms>` (default 30000), `-p <port>` (HTTP-mode loopback; default `transport.http.port`, then `PORT`, then a free port), `--auto-port`.
 
+### `frontmcp dev --tunnel`: a public URL for ChatGPT and Claude
+
+Web clients (ChatGPT connectors, Claude custom connectors) reach a server over public HTTPS. `frontmcp dev --tunnel`
+opens one to the dev server and prints its MCP URL:
+
+```bash
+npm install --save-dev @ngrok/ngrok      # once; the tunnel runs inside the CLI, no binary
+export NGROK_AUTHTOKEN=...               # your own account's token (keep it in .env.local)
+frontmcp dev --tunnel                    # [dev] public MCP URL: https://<name>.ngrok.app/mcp
+frontmcp dev --tunnel --tunnel-domain calm-otter.ngrok.app   # or NGROK_DOMAIN: the same URL on every restart
+```
+
+- The provider is ngrok (`--tunnel ngrok`, the default); it carries streamed (SSE) answers. Other providers plug into
+  the same `TunnelProvider` interface.
+- While the tunnel is up the server runs with `FRONTMCP_PUBLIC_URL` set to the tunnel's URL (issuer, protected-resource
+  metadata, MCP Apps origins) and the tunnel's host added to `FRONTMCP_ALLOWED_HOSTS`, so sign-in works when auth is on.
+- The token is read by ngrok from `NGROK_AUTHTOKEN`; the CLI never prints it. Without it, or without `@ngrok/ngrok`,
+  `--tunnel` stops with what to install or set.
+- Reserve a free static domain in the ngrok dashboard and pass it, so the connector you add in a client keeps working.
+
 ## Stdio Transport
 
 The most common transport. The MCP client spawns your server as a child process and communicates via stdin/stdout JSON-RPC.
