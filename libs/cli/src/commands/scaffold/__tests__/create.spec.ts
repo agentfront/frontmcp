@@ -713,6 +713,27 @@ describe('runCreate', () => {
       expect(pkg.scripts['dev:worker']).toBeUndefined();
     });
 
+    it('scaffolds sessions in a Durable Object, with @frontmcp/edge that serves them (#1622)', async () => {
+      await runCreate('cf-sessions', { yes: true, target: 'cloudflare' });
+
+      const config = readFileSync(path.join(tempDir, 'cf-sessions', 'frontmcp.config.ts'), 'utf8');
+      expect(config).toContain(
+        "deployments: [{ target: 'cloudflare', wrangler: { name: 'cf-sessions' }, sessions: {} }],",
+      );
+      const pkg = JSON.parse(readFileSync(path.join(tempDir, 'cf-sessions', 'package.json'), 'utf8'));
+      expect(pkg.dependencies['@frontmcp/edge']).toBe(pkg.dependencies['@frontmcp/sdk']);
+      const readme = readFileSync(path.join(tempDir, 'cf-sessions', 'README.md'), 'utf8');
+      expect(readme).toContain('https://frontmcp.dev/reference/deployment/cloudflare-workers');
+      expect(readme).not.toMatch(/experimental/i);
+    });
+
+    it('adds @frontmcp/edge for no other target', async () => {
+      await runCreate('node-no-edge', { yes: true, target: 'node' });
+
+      const pkg = JSON.parse(readFileSync(path.join(tempDir, 'node-no-edge', 'package.json'), 'utf8'));
+      expect(pkg.dependencies['@frontmcp/edge']).toBeUndefined();
+    });
+
     it('declares the worker name in frontmcp.config so wrangler.toml round-trips', async () => {
       await runCreate('cf-named', { yes: true, target: 'cloudflare' });
 

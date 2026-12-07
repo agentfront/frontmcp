@@ -8,6 +8,7 @@ import { cleanOutDir } from '../../shared/clean-out-dir';
 import { emitServerManifest } from './server-manifest';
 import { REQUIRED_DECORATOR_FIELDS } from '../../core/tsconfig';
 import { ADAPTERS, composeAdapterSetup } from './adapters';
+import { CLOUDFLARE_DOCS_URL } from './adapters/cloudflare';
 import { haEnv } from '../../config/ha-env';
 import { securityHeadersEnv } from '../../config/security-headers-env';
 import { deploymentHttpPath, serverRuntimeEnv } from '../../config/deployment-env';
@@ -350,11 +351,7 @@ async function runAdapterBuild(
     throw new Error(`Unknown adapter: ${adapter}. Available: ${available}`);
   }
 
-  if (adapter === 'cloudflare') {
-    console.log(
-      c('yellow', 'Cloudflare Workers adapter is experimental. See docs for limitations.'),
-    );
-  }
+  if (adapter === 'cloudflare') console.log(c('gray', `[build] Cloudflare Workers guide: ${CLOUDFLARE_DOCS_URL}`));
 
   // #375 — adapter-level pre-validation: read the entry's @FrontMcp() config
   // metadata and let the adapter reject incompatible features
