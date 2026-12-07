@@ -396,6 +396,7 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
   const exchange = new MrtrExchange({
     inputResponses: params['inputResponses'] as Record<string, Record<string, unknown>> | undefined,
     carriedResponses: carried.ok ? carried.responses : {},
+    carriedValues: carried.ok ? carried.carried : undefined,
     clientCapabilities,
     binding,
     clientDeclaredRevision,

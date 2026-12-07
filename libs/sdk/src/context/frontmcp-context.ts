@@ -82,6 +82,18 @@ export interface MrtrExchangeRef {
   }): { role: string; content: unknown; model?: string; stopReason?: string };
 
   resolveRoots(): { roots: Array<{ uri: string; name?: string }> };
+
+  /** Whether this request is a retry of one answered `input_required` (it carries input responses or state). */
+  readonly retried?: boolean;
+
+  /** A value the previous round of this request carried to it in its verified `requestState`. */
+  carried?(name: string): string | undefined;
+
+  /** Carries a value to the retry of this request in its `requestState`; undefined stops carrying it. */
+  carry?(name: string, value: string | undefined): void;
+
+  /** A `requestState` for the client to echo: the answers so far and the carried values, as they are now. */
+  requestState?(): string;
 }
 
 /**
