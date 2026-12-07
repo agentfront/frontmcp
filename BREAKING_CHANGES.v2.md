@@ -1352,9 +1352,23 @@ CachePlugin.init({ type: 'redis', config: { host: 'cache', port: 6379 }, singleF
 
 ## BC2-047: The cache key holds the tenant and granted permissions
 
-**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** medium
 
-The default identity key adds the caller's tenant and a hash of the granted scopes and authorities, so 1.x entries are missed once: the 1.15.x `keyBy: keyByGrants` becomes the default (#1644).
+In 1.x the identity part of a cache key is the caller alone: their subject or client id with the token's issuer, the tenant when `auth.tenant` is set (#1630), or a verified session. One caller signed in with narrower and broader access at different times shares one entry, so a result computed under broader access can be served under narrower access; `keyBy: keyByGrants` (1.15) keeps them apart, and a plugin registered without `singleFlight`, `keyBy` or `partition` logs a notice at startup. In 2.0 the default `partition` is the new `'grants'` (#1644): the key holds the caller, their tenant, and a hash of their granted scopes, roles and permissions, the value `keyByGrants` returns. 1.x entries are missed once after the upgrade, and a caller whose grants change gets new entries. The startup notice is removed. `partition: 'caller'` keeps the 1.x key, for the plugin or one tool; `partition: 'token'`, `keyByIdentity: false` (one entry for every caller, without grants) and your own `keyBy` are unchanged. To prepare: set `keyBy: keyByGrants` on 1.15 to see the hit rate the 2.0 key gives, or set `partition: 'caller'` where every grant of a caller must share one entry.
+
+**Before:**
+
+```typescript
+// 1.x: alice with scope reports:read and alice with reports:read reports:admin share one entry
+CachePlugin.init({ type: 'memory' });
+```
+
+**After:**
+
+```typescript
+// 2.0: they get an entry each; partition: 'caller' keeps the 1.x key
+CachePlugin.init({ type: 'memory', partition: 'caller' });
+```
 
 **Automatic fix:** no
 

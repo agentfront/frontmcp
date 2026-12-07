@@ -42,7 +42,7 @@
 | `auth.foreignTokens`: `'reject'` becomes `'auto'`                                                           | [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted |
 | `providerConfig.discoveryEnabled: true`                                                                     | [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata                         |
 | `singleFlight: true` (CachePlugin)                                                                          | [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once                                                                                 |
-| `keyBy: keyByGrants` (CachePlugin)                                                                          | [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)                                               |
+| `partition: 'grants'` (CachePlugin)                                                                         | [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions                                                         |
 | `observability.tracing.exportFromEnv: true`                                                                 | [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces                                                                     |
 | `keepThinking: true` (Anthropic adapter, `llm`)                                                             | [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks                                          |
 | `startStepsWhenReady: true` (workflow)                                                                      | [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch                                                 |
@@ -561,7 +561,7 @@ Widget serving modes.
 Cache, config, CodeCall and the dashboard.
 
 - [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once
-- [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)
+- [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions
 - [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 - [BC2-056](BREAKING_CHANGES.v2.md#bc2-056-codecalls-and-the-dashboards-tools-are-named-with-): CodeCall's and the dashboard's tools are named with .
 
@@ -588,6 +588,12 @@ Cache, config, CodeCall and the dashboard.
 - **Check.** Find each `CachePlugin.init(...)` without `singleFlight`, and the cached tools whose concurrent identical calls must each run (a counter, a call with a side effect).
 - **Change.** Nothing for most servers. Set `singleFlight: false` to keep every miss running, or `singleFlight: { waitMs }` to wait less than 10 seconds.
 - **Verify.** Send three identical calls at once to a slow cached tool: it runs once, and each call gets its result.
+
+**Cache: the key (BC2-047).**
+
+- **Check.** Find each `CachePlugin.init(...)` and cached tool without `partition`, and any `keyBy: keyByGrants` you added on 1.15 (now redundant).
+- **Change.** Nothing for most servers: entries are missed once after the upgrade. Set `partition: 'caller'` to keep the 1.x key, and drop `keyBy: keyByGrants`.
+- **Verify.** Call a cached tool as one user with two sets of scopes: each gets its own result, and a repeat call with the same scopes is a hit.
 
 ### Observability and health
 

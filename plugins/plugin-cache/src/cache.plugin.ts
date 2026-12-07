@@ -27,6 +27,7 @@ import { sha256Hex, type RedisClientInput } from '@frontmcp/utils';
 import { CacheAccessor, generationKeysOfTargets, INVALIDATION_OFF_MESSAGE } from './cache.accessor';
 import { CredentialChangeInvalidation } from './cache.credential-changes';
 import { CachePluginConfigurationError } from './cache.errors';
+import { keyByGrants } from './cache.key-helpers';
 import {
   appOfTool,
   callerGenerationKey,
@@ -39,7 +40,7 @@ import {
   type ValidatedInputs,
 } from './cache.keys';
 import { SingleFlight } from './cache.single-flight';
-import { CacheAccessorToken, CacheCredentialChangesToken, CacheNoticesToken, CacheStoreToken } from './cache.symbol';
+import { CacheAccessorToken, CacheCredentialChangesToken, CacheStoreToken } from './cache.symbol';
 import {
   type CacheInputFunction,
   type CacheKeyBy,
@@ -151,24 +152,6 @@ function singleFlightOf(options: CachePluginOptions): SingleFlight | undefined {
     );
   }
   return new SingleFlight(waitMs ?? DEFAULT_SINGLE_FLIGHT_WAIT_MS);
-}
-
-/** Whether this process already logged the 2.0 defaults notice. */
-let defaultsNoticeGiven = false;
-
-/**
- * At startup, once per process and as information (nothing needs changing), say that the 1.x key changes in 2.0, for
- * a plugin registered without `keyBy` or `partition`.
- */
-function logDefaultsChangingIn2(options: CachePluginOptions, logger: FrontMcpLogger): void {
-  const keepsDefaults = options.keyBy === undefined && options.partition === undefined;
-  if (!keepsDefaults || defaultsNoticeGiven) return;
-  defaultsNoticeGiven = true;
-  logger.info(
-    'CachePlugin keeps the 1.x key, which holds the caller alone (2.0 adds their tenant and a hash of their ' +
-      'granted scopes and authorities, #1644, so 1.x entries are missed once). Set ' +
-      'keyBy: keyByGrants (from @frontmcp/plugin-cache) to switch now.',
-  );
 }
 
 /** Whether the server keeps `authProviders` credentials: `authProvidersVault` enabled, or with providers listed. */
@@ -358,12 +341,6 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
         });
         break;
     }
-    providers.push({
-      name: 'cache:notices',
-      provide: CacheNoticesToken,
-      inject: () => [FrontMcpLogger] as const,
-      useFactory: (logger: FrontMcpLogger) => logDefaultsChangingIn2(options, logger),
-    });
     providers.push({
       name: 'cache:credential-changes',
       provide: CacheCredentialChangesToken,
@@ -728,11 +705,13 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     cache: CachePluginToolOptions | true | undefined,
   ): Promise<CallKey | undefined> {
     const caller = callerSourceOf(toolContext);
-    const partition = (typeof cache === 'object' ? cache.partition : undefined) ?? this.options.partition;
+    const partition = (typeof cache === 'object' ? cache.partition : undefined) ?? this.options.partition ?? 'grants';
     const shared = this.options.keyByIdentity === false && partition !== 'token';
     const callerIdentity = shared ? undefined : callerIdentityOf(caller);
     const identity = partition === 'token' ? tokenIdentityOf(caller) : shared ? 'shared' : callerIdentity;
     if (identity === undefined) return undefined;
+    const grantedTo = (toolContext as Partial<ToolContext>).auth;
+    const grants = !shared && partition === 'grants' && grantedTo ? keyByGrants(toolContext as ToolContext) : undefined;
     const keyBy = await this.keyByValues(tool.name, toolContext, cache);
     if (keyBy === UNKEYABLE) return undefined;
 
@@ -757,6 +736,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
         tool: tool.fullName,
         input: stableValue(input),
         surface,
+        ...(grants !== undefined && { grants }),
         ...(invalidated && { generations: invalidated }),
         ...(keyBy !== undefined && { keyBy }),
       }),
