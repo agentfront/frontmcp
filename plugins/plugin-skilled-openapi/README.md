@@ -392,13 +392,12 @@ operations of the bundle it started on.
 Connected clients are told once the new bundle is in place, with one notification per list it changed, however many
 skills and operations it has:
 
-- `notifications/skills/list_changed` for the skills, and `notifications/resources/list_changed` for the skills'
-  `skill://` resources when skills are added or removed.
+- `notifications/resources/list_changed` for the skills and their `skill://` resources.
 - No `notifications/tools/list_changed`: the operation tools are internal, and `tools/list` never shows them.
 - A poll that pulls the bundle being served again leaves it registered and sends nothing. So does a refused bundle.
 - A bundle that fails part-way is rolled back to the bundle served, and sends nothing. If the rollback can't put a
   skill back, it sends one notification for each list it left changed.
-- The first bundle that loads sends `notifications/skills/list_changed` even when it has no skills, since the skill
+- The first bundle that loads sends `notifications/resources/list_changed` even when it has no skills, since the skill
   surfaces stop answering that no bundle is loaded.
 
 Up to 1.11.0 a new bundle sent one notification per skill, operation tool and resource it registered or removed (about
@@ -525,7 +524,7 @@ the server keeps running, and:
   The reason is the first line of the error, with each URL cut to its scheme, host and path, and tokens removed. The
   log has the full reason. The error's `_meta` has `retryable: true`.
 - The SDK's skill surfaces answer the same reason and code, as a JSON-RPC error with
-  `data: { code: 'SKILL_BUNDLE_NOT_LOADED', retryable: true }`: `skills/list`, `skills/search` and `skill://index.json`,
+  `data: { code: 'SKILL_BUNDLE_NOT_LOADED', retryable: true }`: `skills/list` and `skills/search`,
   and `skills/load` or a `skill://<path>/SKILL.md` read of a skill not found. A stateless request, which skips
   `initialize`, gets it too. Up to 1.11.0 they answered as if the server had no skills.
 - `initialize` says in its instructions, in place of the skills count, that the skills have not loaded yet and why.
@@ -538,7 +537,7 @@ While no bundle is loaded, each request that needs the skills applies the bundle
 apply that failed for a reason that has passed doesn't leave the server without skills until the next poll.
 
 Once a bundle loads (a watched file is fixed, a poll succeeds), the tools work again, the skill surfaces list the
-bundle's skills with its `bundleVersion`, connected clients get `notifications/skills/list_changed`, and the check is
+bundle's skills, connected clients get `notifications/resources/list_changed`, and the check is
 `healthy`, with `details: { state: 'loaded', bundleId, bundleVersion }`.
 
 ### When a newer bundle is refused
@@ -618,6 +617,10 @@ describes. `compileSkilledBundleFromOpenApi()` from
 `@frontmcp/adapters/skills` builds the services and operations from an OpenAPI spec, and the same entry point exports
 `canonicalize()`, `bundleDigest()` and `verifyBundleSignature()` for signing in CI. See
 [The bundle](https://frontmcp.dev/reference/plugins/skilled-openapi#the-bundle) for every field.
+
+Each skill's `name` follows the Agent Skills rules: lowercase letters, digits and single hyphens, up to 64 characters,
+with a description of 1 to 1024 characters. A bundle with a skill that breaks them is not applied, and the bundle
+served stays in place. Up to 1.15 such a skill was published under a name derived from its id.
 
 An operation it compiles checks a JSON answer against the schema of the operation's responses. A 2xx response (or a
 `2XX` range) the spec documents with a description only, or with a media type that names no schema, accepts any answer;

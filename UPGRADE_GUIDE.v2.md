@@ -531,7 +531,18 @@ The MCP Skills extension (SEP-2640) only.
 
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
 
-<!-- TODO: what to check, what to change, how to verify -->
+**Check.** On the latest 1.15.x, the one-time notices for `skill://index.json`, `notifications/skills/list_changed`, the legacy `skills/list` params and the alias URIs name each client that still uses the draft surface. The warning logged when a skill's name breaks the Agent Skills rules names each skill 2.0 refuses. Search clients and tests for `skill://index.json`, `-32002`/`-32003` on `skill://` reads, and `skills/list` fields `id`, `name`, `total` and `hasMore`.
+
+**Change.**
+
+- List skills with `skills/list`, following `nextCursor`, and read each entry's `frontmatter`, not `id`, `name` or `description`.
+- Fetch one skill with `skills/get` or read the `SKILL.md` at its entry's `uri`; read its other files at the URIs its `resources` list, or with `resources/directory/read`.
+- Watch `notifications/resources/list_changed` for skill changes.
+- Treat `-32602` on a `skill://` read as "unknown or not yours to read".
+- Name every skill (`@Skill`, `skillDir()`, runtime, Skilled OpenAPI bundle, external provider) in lowercase kebab-case, at most 64 characters, with a description of 1 to 1024 characters.
+- Scripts that parse a generated CLI's `skills list --output json` read `skills[]` entries with `uri`, `frontmatter` and `resources`.
+
+**Verify.** `skills/list` lists every skill you expect, a `skill://` read of a hidden or unknown skill answers `-32602`, and a `skillDir()` skill's `SKILL.md` is served exactly as it is on disk.
 
 ### UI
 

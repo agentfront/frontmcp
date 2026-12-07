@@ -183,7 +183,7 @@ tools and generates these commands in place of the standard `skills` commands:
 | `skills execute <actionId>` | `execute_action`, with `--input '<json>'`, `--input -` (standard input) or `--input-file <path>`: the action's data                                                       |
 | `skills run [script]`       | `run_workflow`, with the script as the argument, `--file <path>`, or `-` for standard input: the value the script returns                                                 |
 | `skills read <skill>`       | The skill's `skill://<name>/SKILL.md` resource                                                                                                                            |
-| `skills list`               | The skills the caller can use, from `skill://index.json`                                                                                                                  |
+| `skills list`               | The skills the caller can use, from `skills/list`                                                                                                                         |
 
 ```bash
 mymcp search_skill "refund an invoice"
@@ -228,7 +228,7 @@ apart, so the agent can use the API through the CLI:
   recorded, as before.
 - **Bundle skills**, the Skilled OpenAPI bundle's, read at install time from the
   running server (in-process, or the daemon when it runs) through
-  `skill://index.json` and `load_skill`, as the logged-in caller. Only the skills
+  `skills/list` and `load_skill`, as the logged-in caller. Only the skills
   and actions that caller may use are written, as `load_skill` filters them.
   The build no longer copies them into `bin-meta.json` and `_skills/`.
 

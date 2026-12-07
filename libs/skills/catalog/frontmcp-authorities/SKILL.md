@@ -318,7 +318,7 @@ and leaves its fields `undefined`. Pipes extend `this.auth` only -- authority po
   reads (SEP-2640). Over HTTP, `GET /skills/{id}` answers 404 for such a skill, as
   for an unknown one.
 - **Filter on discovery** — gated skills the caller can't access are removed from
-  `skills/search` / `skills/list` (MCP), the `skill://index.json` discovery index and
+  `skills/search` / `skills/list` (MCP) and
   skill-path autocomplete (SEP-2640), and `GET /skills` (HTTP).
 
 ```typescript
@@ -465,11 +465,11 @@ This skill currently exposes only references; see [`references/`](./references/)
 Skills are distributed as plain SKILL.md files plus a sibling `references/`
 and `examples/` tree, so consumers can pick whichever access mode fits:
 
-| Mode               | How it works                                                                                                                                                                                                                                                                                                                                              |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Filesystem**     | Read `libs/skills/catalog/frontmcp-authorities/` directly from a clone of the catalog repo, or from a published `@frontmcp/skills` install. SKILL.md is the entry point.                                                                                                                                                                                  |
-| **`frontmcp` CLI** | `frontmcp skills list`, `frontmcp skills read frontmcp-authorities`, `frontmcp skills read frontmcp-authorities:references/<file>.md`, `frontmcp skills install frontmcp-authorities` — no server required.                                                                                                                                               |
-| **MCP `skill://`** | When a developer mounts this skill into their own FrontMCP server (`@FrontMcp({ skills: [...] })`), the SDK exposes it via SEP-2640 resources: `skill://frontmcp-authorities/SKILL.md`, `skill://frontmcp-authorities/references/{file}.md`, etc. The server’s `skill://index.json` returns the SEP-2640 discovery document for everything mounted on it. |
+| Mode               | How it works                                                                                                                                                                                                                                                                                                                               |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Filesystem**     | Read `libs/skills/catalog/frontmcp-authorities/` directly from a clone of the catalog repo, or from a published `@frontmcp/skills` install. SKILL.md is the entry point.                                                                                                                                                                   |
+| **`frontmcp` CLI** | `frontmcp skills list`, `frontmcp skills read frontmcp-authorities`, `frontmcp skills read frontmcp-authorities:references/<file>.md`, `frontmcp skills install frontmcp-authorities` — no server required.                                                                                                                                |
+| **MCP `skill://`** | When a developer mounts this skill into their own FrontMCP server (`@FrontMcp({ skills: [...] })`), the SDK exposes it via SEP-2640 resources: `skill://frontmcp-authorities/SKILL.md`, `skill://frontmcp-authorities/references/{file}.md`, etc. The server’s `skills/list` request lists the SEP-2640 entry of everything mounted on it. |
 
 The catalog itself is **not** an MCP server. The `skill://` URIs only resolve
 when a server has been configured to host this skill.
