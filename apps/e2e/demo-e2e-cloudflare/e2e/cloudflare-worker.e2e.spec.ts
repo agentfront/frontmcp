@@ -113,6 +113,8 @@ async function readMcp(res: Response): Promise<JsonRpcResponse> {
   return text ? (JSON.parse(text) as JsonRpcResponse) : {};
 }
 
+let buildOutput = '';
+
 describe('FrontMCP on Cloudflare Workers (workerd)', () => {
   beforeAll(async () => {
     if (!fs.existsSync(FRONTMCP_BIN)) {
@@ -124,11 +126,11 @@ describe('FrontMCP on Cloudflare Workers (workerd)', () => {
 
     // 1. Build the fixture for Cloudflare (real adapter path).
     fs.rmSync(path.join(FIXTURE_DIR, 'dist'), { recursive: true, force: true });
-    execFileSync('node', [FRONTMCP_BIN, 'build', '--target', 'cloudflare'], {
+    buildOutput = execFileSync('node', [FRONTMCP_BIN, 'build', '--target', 'cloudflare'], {
       cwd: FIXTURE_DIR,
       env: { ...process.env, FRONTMCP_LOG_LEVEL: 'error' },
       stdio: 'pipe',
-    });
+    }).toString();
 
     // 2. Boot the built worker in workerd via wrangler dev.
     worker = spawn(WRANGLER_BIN, ['dev', '--port', String(PORT), '--ip', '127.0.0.1'], {
@@ -159,6 +161,13 @@ describe('FrontMCP on Cloudflare Workers (workerd)', () => {
         }
       }
     }
+  });
+
+  it('builds as a stable target: a guide link, no experimental warning (#1622)', () => {
+    expect(buildOutput).toContain(
+      '[build] Cloudflare Workers guide: https://frontmcp.dev/reference/deployment/cloudflare-workers',
+    );
+    expect(buildOutput).not.toMatch(/experimental/i);
   });
 
   it('answers a liveness probe', async () => {

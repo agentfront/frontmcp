@@ -45,6 +45,9 @@ const UPSTASH_MIN_COMPATIBILITY_DATE = '2024-11-11';
  */
 const DEFAULT_COMPATIBILITY_DATE = UPSTASH_MIN_COMPATIBILITY_DATE;
 
+/** Where the build target is documented; the build prints it once. */
+export const CLOUDFLARE_DOCS_URL = 'https://frontmcp.dev/reference/deployment/cloudflare-workers';
+
 const DEFAULT_WORKER_NAME = 'frontmcp-worker';
 
 const DEFAULT_WORKER_MAIN = 'dist/cloudflare/index.js';
@@ -468,8 +471,18 @@ ${bridgeCall}    if (!handlerPromise) {
       if (info?.existingConfig !== undefined) withWorkerBindings(info.existingConfig, info.deployment);
     }
 
-    const authMode = (decoratorConfig?.['auth'] as Record<string, unknown> | undefined)?.['mode'];
-    if (authStoreDurableObject(info?.deployment) && decoratorConfig && authMode !== 'local' && authMode !== 'remote') {
+    const auth = decoratorConfig?.['auth'] as Record<string, unknown> | undefined;
+    const authMode = auth?.['mode'];
+    const keepsAuthState = authMode === 'local' || authMode === 'remote';
+    const sharedTokenStorage = auth?.['tokenStorage'] !== undefined && auth['tokenStorage'] !== 'memory';
+    if (keepsAuthState && !authStoreDurableObject(info?.deployment) && !sharedTokenStorage) {
+      warnings.push(
+        `@FrontMcp auth mode "${authMode}" keeps pending sign-ins, codes and refresh tokens in each isolate's memory, ` +
+          'so a sign-in whose steps reach different isolates fails. Set deployments[].authStore: {} in frontmcp.config, ' +
+          "or auth.tokenStorage (such as { adapter: new CloudflareDurableObjectStorageAdapter() } from '@frontmcp/edge').",
+      );
+    }
+    if (authStoreDurableObject(info?.deployment) && decoratorConfig && !keepsAuthState) {
       warnings.push(
         `deployments[].authStore keeps the state of local and remote auth, but @FrontMcp auth mode is ` +
           `${authMode === undefined ? 'not set' : `"${authMode}"`}, which keeps none: the auth store stays empty.`,
