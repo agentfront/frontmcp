@@ -207,6 +207,16 @@ describe('runCreate', () => {
       expect(nodePkg.dependencies['@codegenie/serverless-express']).toBeUndefined();
     });
 
+    it('adds ioredis, an optional peer of the SDK, to a node project that uses Redis only (#1646)', async () => {
+      await runCreate('redis-deps', { yes: true, target: 'node', redis: 'docker' });
+      const redisPkg = JSON.parse(readFileSync(path.join(tempDir, 'redis-deps', 'package.json'), 'utf8'));
+      expect(redisPkg.dependencies.ioredis).toBe('^5.8.0');
+
+      await runCreate('memory-deps', { yes: true, target: 'node', redis: 'none' });
+      const memoryPkg = JSON.parse(readFileSync(path.join(tempDir, 'memory-deps', 'package.json'), 'utf8'));
+      expect(memoryPkg.dependencies.ioredis).toBeUndefined();
+    });
+
     it('should create Vercel target files', async () => {
       await runCreate('vercel-project', { yes: true, target: 'vercel' });
 

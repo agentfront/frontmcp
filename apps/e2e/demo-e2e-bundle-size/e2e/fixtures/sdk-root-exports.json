@@ -422,6 +422,7 @@
   "MemorySkillProvider": "class",
   "MethodNotImplementedError": "class",
   "MissingClientCapabilityError": "class",
+  "MissingPackageError": "class",
   "MissingPromptArgumentError": "class",
   "MissingProvideError": "class",
   "NAMESPACED_NAME_SEPARATOR": "string",

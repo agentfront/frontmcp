@@ -238,8 +238,9 @@ export class WeekdayReportDuty implements DutyInterface {
 - **At most once.** A scheduled time is taken before its run starts, so a holder that dies after taking it, or
   during the run, loses that run: the process that takes over runs only the scheduled times after it. A
   `trigger: 'schedule'` workflow, whose run is a record in the job store, is recovered instead (see `create-workflow`).
-- **The library.** `croner`, a dependency of `@frontmcp/sdk` with none of its own, reads the expression. It loads when
-  the first duty with a `cron` is built, so a server without one never loads it.
+- **The library.** `croner`, an optional peer of `@frontmcp/sdk` with no dependencies of its own, reads the expression:
+  install it (`npm i croner`) when a duty uses `cron`. It loads when the first duty with a `cron` is built, so a server
+  without one never needs it; without it, startup fails with `MissingPackageError` naming the package.
 
 ## How the Lease Works
 

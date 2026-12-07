@@ -20,6 +20,7 @@ import {
   DutyNameConflictError,
   InvalidDutyCronError,
 } from '../errors/duty.errors';
+import { MissingPackageError } from '../errors/sdk.errors';
 import { FrontMcpConfig } from '../front-mcp/front-mcp.tokens';
 import type { BackgroundLifecycle } from '../provider/provider.lifecycle';
 import type ProviderRegistry from '../provider/provider.registry';
@@ -196,6 +197,7 @@ export class DutyLifecycle implements OnBootstrap, OnReady, OnShutdown, Backgrou
   /** The duty's cron, read once. */
   private cronSchedule(cron: DutyCron): Promise<CronSchedule> {
     this.cron ??= loadCronSchedule(cron).catch((error: Error) => {
+      if (error instanceof MissingPackageError) throw error;
       throw new InvalidDutyCronError(this.metadata.name, cron.expression, error.message);
     });
     return this.cron;

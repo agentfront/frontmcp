@@ -188,7 +188,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +496: this.fetch applies fetch.egress, loaded on its first request (#1645)
 // Then +174: a provider without origins sends its credential nowhere through this.fetch (#1693)
 // Then -18: the secure defaults of #1633, #1624, #1645 and #1693 on the joined stack, measured together
-const VITE_INITIAL_CHUNK_MAX_BYTES = 812_467;
+// Then +158: MissingPackageError, the error a missing optional peer raises (#1646)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 812_625;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

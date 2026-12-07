@@ -28,6 +28,8 @@ description: Provision and configure Redis or Vercel KV for session storage and 
 
 > **Decision:** Use this skill to provision and connect Redis (Docker, existing instance, or Vercel KV); use `configure-session` to tune session-specific options after Redis is available.
 
+> **Package:** `ioredis` is an optional peer of `@frontmcp/sdk`. Install it in a Node project that uses Redis (`npm i ioredis`); `frontmcp create` adds it when you pick Redis.
+
 ## Step 1 -- Provision Redis
 
 ### Option A: Docker (local development)

@@ -192,6 +192,18 @@ export class ServerlessHandlerNotInitializedError extends InternalMcpError {
 }
 
 /**
+ * A feature needs a package the server does not install: an optional peer of `@frontmcp/sdk` since 2.0 (#1646).
+ */
+export class MissingPackageError extends InternalMcpError {
+  readonly packageName: string;
+
+  constructor(packageName: string, feature: string) {
+    super(`${feature} needs the ${packageName} package: install it with npm i ${packageName}`, 'MISSING_PACKAGE');
+    this.packageName = packageName;
+  }
+}
+
+/**
  * Thrown when a required prompt argument is missing.
  * This is a PUBLIC error (400) since it represents user-facing input validation.
  */
