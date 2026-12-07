@@ -76,6 +76,29 @@ describe('FetchCredentialMiddleware', () => {
     });
   });
 
+  describe('a connection', () => {
+    it("takes the default connection, unset or 'default'", async () => {
+      const accessor = createMockAccessor({ github: TEST_TOKEN });
+      const middleware = new FetchCredentialMiddleware(accessor);
+
+      const result = await middleware.applyCredentials(TEST_URL, {
+        credentials: { provider: 'github', connection: 'default' },
+      });
+
+      expect(new Headers(result.init.headers).get('Authorization')).toBe(`Bearer ${TEST_TOKEN}`);
+    });
+
+    it("refuses a named connection, which a token accessor can't select, rather than send the default one", async () => {
+      const accessor = createMockAccessor({ github: TEST_TOKEN });
+      const middleware = new FetchCredentialMiddleware(accessor);
+
+      await expect(
+        middleware.applyCredentials(TEST_URL, { credentials: { provider: 'github', connection: 'work' } }),
+      ).rejects.toThrow(/named connection/);
+      expect(accessor.getToken).not.toHaveBeenCalled();
+    });
+  });
+
   describe('no credentials', () => {
     it('should return init unchanged when credentials is undefined', async () => {
       const accessor = createMockAccessor();

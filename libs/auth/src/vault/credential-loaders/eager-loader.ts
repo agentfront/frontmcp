@@ -10,7 +10,7 @@ import type { CredentialProviderFailedError } from '../../errors/auth-internal.e
 import type { Credential } from '../../session';
 import type { AuthProvidersRegistry, NormalizedProviderConfig } from '../auth-providers.registry';
 import type { CredentialFactoryContext, ResolvedCredential } from '../auth-providers.types';
-import { CredentialCache } from '../credential-cache';
+import type { CredentialCache } from '../credential-cache';
 import { credentialFailureOf } from '../credential-failure';
 import { extractCredentialExpiry, factoryContextFor } from '../credential-helpers';
 
@@ -68,8 +68,7 @@ export class EagerCredentialLoader {
       }),
     );
 
-    // Process results
-    for (const result of results) {
+    results.forEach((result, index) => {
       if (result.status === 'fulfilled') {
         const { name, credential, config } = result.value;
         if (credential) {
@@ -82,10 +81,9 @@ export class EagerCredentialLoader {
           this.logger?.warn(`Required eager credential "${name}" returned null`);
         }
       } else {
-        const failure = result.reason as CredentialProviderFailedError;
-        failed.set(failure.provider, failure);
+        failed.set(eagerProviders[index].name, result.reason as CredentialProviderFailedError);
       }
-    }
+    });
 
     const duration = Date.now() - startTime;
     this.logger?.debug(`Eager loading complete: ${loaded.size} loaded, ${failed.size} failed, ${duration}ms`);

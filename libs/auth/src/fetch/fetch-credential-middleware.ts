@@ -9,6 +9,9 @@
  * are passed through unchanged.
  */
 
+import { AuthInvalidInputError } from '../errors/auth-internal.errors';
+import { DEFAULT_CREDENTIAL_CONNECTION } from '../vault/credential-connection';
+
 // ---------------------------------------------------------------------------
 // Interfaces
 // ---------------------------------------------------------------------------
@@ -179,6 +182,7 @@ export function providerHeadersCredentials(
  *
  * By default, uses `bearerApplier` (Authorization: Bearer header).
  * Providers can register custom appliers for API keys, query params, basic auth, etc.
+ * It sends a provider's default connection only: a named `connection` is refused (see `providerHeadersCredentials`).
  *
  * @example
  * ```typescript
@@ -215,6 +219,13 @@ export class FetchCredentialMiddleware implements FetchCredentialApplier {
       // Strip non-standard credentials to prevent passing invalid object to native fetch
       const { credentials: _removed, ...rest } = init;
       return { init: rest };
+    }
+
+    if (creds.connection !== undefined && creds.connection !== DEFAULT_CREDENTIAL_CONNECTION) {
+      throw new AuthInvalidInputError(
+        `FetchCredentialMiddleware sends only the default connection of "${creds.provider}", not a named connection: ` +
+          'use providerHeadersCredentials() (this.fetch in a tool) to send one',
+      );
     }
 
     // Resolve token from vault
