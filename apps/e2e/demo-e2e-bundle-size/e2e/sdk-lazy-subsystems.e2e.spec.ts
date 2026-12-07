@@ -109,6 +109,37 @@ describe('@frontmcp/auth under require() (#948)', () => {
   });
 });
 
+describe('@frontmcp/auth on a public-mode HTTP server (#948)', () => {
+  it('stays unloaded through a tools/call, and loads with the first bearer token to verify', () => {
+    const script = [
+      `const sdk = require(${JSON.stringify(resolve(workspaceRoot, 'libs/sdk/dist/index.js'))});`,
+      `const authLoaded = () => Object.keys(require.cache).some((file) => file.endsWith(require('node:path').join('auth', 'dist', 'index.js')));`,
+      `class AddTool extends sdk.ToolContext { async execute({ a, b }) { return String(a + b); } }`,
+      `sdk.Tool({ name: 'add', description: 'Add', inputSchema: { a: sdk.z.number(), b: sdk.z.number() } })(AddTool);`,
+      `class Calc {}`,
+      `sdk.App({ name: 'calc', tools: [AddTool] })(Calc);`,
+      `const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };`,
+      `(async () => {`,
+      `  const handler = await sdk.FrontMcpInstance.createFetchHandler({ info: { name: 'lazy-auth', version: '1.0.0' }, apps: [Calc], auth: { mode: 'public' }, logging: { level: sdk.LogLevel.Off } });`,
+      `  const post = (body, extra = {}) => handler(new Request('http://localhost/', { method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(body) }));`,
+      `  await (await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'lazy-auth', version: '1' } } })).text();`,
+      `  const call = await (await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'add', arguments: { a: 2, b: 3 } } })).text();`,
+      `  const afterCall = authLoaded();`,
+      `  const unsigned = await post({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, { authorization: 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl' });`,
+      `  process.stdout.write(JSON.stringify({ answered: call.includes('"value":"5"'), afterCall, unsignedStatus: unsigned.status, afterBearer: authLoaded() }));`,
+      `})();`,
+    ].join('\n');
+    const result = JSON.parse(
+      execFileSync(process.execPath, ['-e', script], {
+        encoding: 'utf8',
+        env: { ...process.env, NODE_ENV: 'test', MCP_SESSION_SECRET: 'a'.repeat(64) },
+      }),
+    );
+
+    expect(result).toEqual({ answered: true, afterCall: false, unsignedStatus: 200, afterBearer: true });
+  });
+});
+
 describe('the OAuth flows of a public-mode server', () => {
   it('load with the first request that reaches each one', () => {
     const [, start, authorize, token] = initializedModules(

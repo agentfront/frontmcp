@@ -49,11 +49,14 @@ const COLD_CHUNKS = {
 };
 
 const LAZY_AUTH = 'lazy-auth';
-// The facade loads @frontmcp/auth on its first read, which a server without auth never makes: it reads ./schemas (#948)
+// The facade reads the names @frontmcp/auth/schemas has from there, and loads @frontmcp/auth on the first read of any
+// other name, which a server without auth or in public mode never makes (#948)
 const LAZY_AUTH_FACADE = `import*as auth from "${LAZY_AUTH}:facade";
 export*from "${LAZY_AUTH}:names";
+const light=()=>require("@frontmcp/auth/schemas");
 const loadAuth=()=>Object.setPrototypeOf(auth,require("@frontmcp/auth"));
-Object.setPrototypeOf(auth,new Proxy({},{get:(_,name)=>loadAuth()[name],has:(_,name)=>name in loadAuth()}));`;
+const owner=(name)=>name in light()?light():loadAuth();
+Object.setPrototypeOf(auth,new Proxy({},{get:(_,name)=>owner(name)[name],has:(_,name)=>name in light()||name in loadAuth()}));`;
 
 const lazyAuth = {
   name: LAZY_AUTH,

@@ -1,5 +1,6 @@
-// What a server without auth configured needs from @frontmcp/auth: the auth option, session and claim schemas, and the
-// helpers that read them. The root entry imports these modules from here, so both share one instance of each.
+// What a server without auth or in public mode needs from @frontmcp/auth: the option, session and claim schemas, the
+// helpers that read them and its request checks. The root entry imports these modules from here, so both share one
+// instance of each.
 export * from './options/schema';
 export type {
   AuthenticateFn,
@@ -29,3 +30,14 @@ export * from './jwks/jwks.utils';
 export * from './utils/token-scopes.utils';
 export * from './authorization/orchestrated.accessor';
 export * from './detection/auth-provider-detection';
+export * from './session/credentials-accessor';
+export * from './session/secure-store-accessor';
+export * from './session/utils/auth-token.utils';
+export * from './utils/www-authenticate.utils';
+export * from './authorities/authorities.context';
+export * from './id-jag/id-jag.constants';
+export * from './jwks/jwks.service';
+export * from './jwks/jose.loader';
+export * from './common/auth-logger.interface';
+export * from './cimd/cimd.validator';
+export * from './cimd/cimd.errors';
