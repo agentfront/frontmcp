@@ -60,6 +60,20 @@ describe("@frontmcp/protocol's MCP SDK bundles", () => {
     expect(result).toEqual({ before: [], after: ['server-ajv.js'], ok: true, refused: false });
   });
 
+  it('build the protocol schemas with lazy factories, and they parse as the SDK defines them (#948)', () => {
+    const result = run([
+      `const protocol = require('@frontmcp/protocol');`,
+      `const { isLazy } = require('@frontmcp/lazy-zod');`,
+      `const call = protocol.CallToolRequestSchema;`,
+      `const valid = call.safeParse({ method: 'tools/call', params: { name: 'add', arguments: { a: 1 } } });`,
+      `const invalid = call.safeParse({ method: 'tools/call', params: {} });`,
+      `const shapeMethod = call.shape.method.value;`,
+      `process.stdout.write(JSON.stringify({ lazy: isLazy(call), valid: valid.success, invalidPath: invalid.error.issues[0].path, shapeMethod }));`,
+    ]);
+
+    expect(result).toEqual({ lazy: true, valid: true, invalidPath: ['params', 'name'], shapeMethod: 'tools/call' });
+  });
+
   it('serve the client from its own bundle, and its stdio transport loads cross-spawn when first read', () => {
     const result = run([
       `const client = require('@frontmcp/protocol/client');`,

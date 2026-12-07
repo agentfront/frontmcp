@@ -9,6 +9,11 @@ const esbuild = require('esbuild');
 const NAMESPACE = 'mcp-sdk';
 // The SDK's zod is the one FrontMCP's schemas use, so a server loads a single copy (#951)
 const BUNDLED_ZOD = new Set(['zod', 'zod/v4']);
+// The protocol's schemas, of which a server uses a few, are built with FrontMCP's lazy factories on first use (#948)
+const LAZY_SCHEMA_BUNDLES = new Set(['core']);
+const LAZY_ZOD = `const zod=require("@frontmcp/lazy-zod/zod");const{internalZ}=require("@frontmcp/lazy-zod");
+const lazy={};for(const name of Object.keys(zod))lazy[name]=typeof internalZ[name]==="function"?internalZ[name]:zod[name];
+module.exports=lazy;`;
 const SDK_PACKAGE = /^@modelcontextprotocol\/(core|server|client|node)(\/.*)?$/;
 
 // Each bundle by the SDK modules it holds; a second module of a bundle is read the first time one of its exports is
@@ -79,12 +84,20 @@ function vendorPlugin(name, owner) {
         if (bundle) return bundle === name ? undefined : { path: `./${bundle}.js`, external: true };
         if (SDK_PACKAGE.test(args.path)) throw new Error(`${args.path} is not one of the MCP SDK bundles`);
         if (args.path.startsWith('node:')) return { path: args.path, external: true };
-        if (BUNDLED_ZOD.has(args.path)) return { path: '@frontmcp/lazy-zod/zod', external: true };
+        if (BUNDLED_ZOD.has(args.path)) {
+          return LAZY_SCHEMA_BUNDLES.has(name)
+            ? { path: args.path, namespace: NAMESPACE, pluginData: 'lazy-zod' }
+            : { path: '@frontmcp/lazy-zod/zod', external: true };
+        }
         return { path: args.path, namespace: NAMESPACE, pluginData: 'dependency' };
       });
       build.onLoad({ filter: /.*/, namespace: NAMESPACE }, (args) => ({
         contents:
-          args.pluginData === 'shim' ? SHIMS[args.path] : `module.exports=${ownerRequire}(${literal(args.path)});`,
+          args.pluginData === 'shim'
+            ? SHIMS[args.path]
+            : args.pluginData === 'lazy-zod'
+              ? LAZY_ZOD
+              : `module.exports=${ownerRequire}(${literal(args.path)});`,
         loader: 'js',
       }));
     },
