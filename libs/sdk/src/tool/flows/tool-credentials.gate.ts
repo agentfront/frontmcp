@@ -29,7 +29,12 @@
  * elicitation is asked to open each missing provider's connect page, and any
  * other client gets an `isError` result telling the model what to ask the user.
  */
-import { AUTH_PROVIDERS_ACCESSOR, credentialNameOf, CREDENTIALS_ACCESSOR } from '@frontmcp/auth';
+import {
+  AUTH_PROVIDERS_ACCESSOR,
+  credentialNameOf,
+  CREDENTIALS_ACCESSOR,
+  CredentialStoreUnavailableError,
+} from '@frontmcp/auth';
 import type { Token } from '@frontmcp/di';
 
 import { AUTH_PROVIDERS_CONNECT, type AuthProvidersConnect } from '../../auth/vault/auth-providers.connect';
@@ -162,8 +167,9 @@ async function missingProviderOf(
       if (resolved) {
         return undefined;
       }
-    } catch {
-      // Fall through to the credentials vault on resolver failure.
+    } catch (error) {
+      // A store that can't be read (onStoreError: 'fail') fails the call; any other failure falls through
+      if (error instanceof CredentialStoreUnavailableError) throw error;
     }
   }
 

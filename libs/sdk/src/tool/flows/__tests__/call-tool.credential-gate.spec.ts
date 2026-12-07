@@ -21,7 +21,7 @@
  */
 import 'reflect-metadata';
 
-import { AUTH_PROVIDERS_ACCESSOR, CREDENTIALS_ACCESSOR } from '@frontmcp/auth';
+import { AUTH_PROVIDERS_ACCESSOR, CREDENTIALS_ACCESSOR, CredentialStoreUnavailableError } from '@frontmcp/auth';
 import type { Token } from '@frontmcp/di';
 
 import { createMockScopeEntry } from '../../../__test-utils__';
@@ -161,6 +161,31 @@ describe('call-tool credential gate (checkToolCredentials)', () => {
       authUrl: 'https://server/oauth/connect?token=tok',
     });
     expect(caught!.authUrls).toEqual({ github: 'https://server/oauth/connect?token=tok' });
+  });
+
+  it('fails with the store error when the credential store cannot be read, even when this.credentials connects', async () => {
+    const storeError = new CredentialStoreUnavailableError('github', 'redis', 'read', { name: 'Error' });
+    const flow = makeFlow({
+      tool: { ...TOOL_BASE, metadata: { name: 'deploy', authProviders: ['github'] } },
+      accessors: new Map<Token, unknown>([
+        [AUTH_PROVIDERS_ACCESSOR, { get: jest.fn().mockRejectedValue(storeError) }],
+        [CREDENTIALS_ACCESSOR, credentialsWith({ github: true })],
+      ]),
+    });
+
+    await expect(flow.checkToolCredentials()).rejects.toBe(storeError);
+  });
+
+  it('falls back to this.credentials when this.authProviders fails otherwise', async () => {
+    const flow = makeFlow({
+      tool: { ...TOOL_BASE, metadata: { name: 'deploy', authProviders: ['github'] } },
+      accessors: new Map<Token, unknown>([
+        [AUTH_PROVIDERS_ACCESSOR, { get: jest.fn().mockRejectedValue(new Error('factory failed')) }],
+        [CREDENTIALS_ACCESSOR, credentialsWith({ github: true })],
+      ]),
+    });
+
+    await expect(flow.checkToolCredentials()).resolves.toBeUndefined();
   });
 
   it('allows the call when the required provider credential is present (via authProviders)', async () => {

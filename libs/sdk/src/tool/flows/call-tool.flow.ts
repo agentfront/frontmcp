@@ -1400,11 +1400,13 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
     try {
       await (timeoutMs ? withTimeout(() => running, timeoutMs, tool.metadata.name) : running);
+      this.redactExecuteOutput(toolContext);
       await this.settleIdempotentCall(idempotency, toolContext.output);
       this.logger.verbose('execute:done');
     } catch (error) {
       // `this.respond(value)` set the output and ends execute(), which validateOutput and finalize treat as returned
       if (error instanceof FlowControl && error.type === 'respond') {
+        this.redactExecuteOutput(toolContext);
         await this.settleIdempotentCall(idempotency, toolContext.output);
         this.logger.verbose('execute:done (respond)');
         return;
@@ -1958,6 +1960,17 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     if (!redaction) return;
     if (redaction.firstInRequest) this.warnRedactedCredentials(redaction.providers, 'answered with');
     this.answer(redaction.value);
+  }
+
+  /**
+   * Replace the handed-out credentials in the output execute() left, before the hooks after it read it: a cache or the
+   * idempotency ledger keeps it, and replays it to a request that handed out none.
+   */
+  private redactExecuteOutput(toolContext: { output?: unknown }): void {
+    const redaction = redactHandedOutCredentials(this.credentialsRequest(), toolContext.output);
+    if (!redaction) return;
+    if (redaction.firstInRequest) this.warnRedactedCredentials(redaction.providers, 'answered with');
+    toolContext.output = redaction.value;
   }
 
   /** The request context `this.authProviders` noted its handed-out credentials on. */

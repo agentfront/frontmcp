@@ -7,7 +7,18 @@ import 'reflect-metadata';
 import { type CredentialProviderConfig } from '@frontmcp/auth';
 import { z } from '@frontmcp/lazy-zod';
 
-import { App, LogLevel, LogTransport, LogTransportInterface, Tool, ToolContext, type LogRecord } from '../../../common';
+import {
+  App,
+  FlowHooksOf,
+  LogLevel,
+  LogTransport,
+  LogTransportInterface,
+  Plugin,
+  Tool,
+  ToolContext,
+  type FlowCtxOf,
+  type LogRecord,
+} from '../../../common';
 import { type DirectMcpServer } from '../../../direct/direct.types';
 import { ToolError } from '../../../errors';
 import { FrontMcpInstance } from '../../../front-mcp/front-mcp';
@@ -68,9 +79,22 @@ class NoCredentialTool extends ToolContext {
   }
 }
 
+const ToolHook = FlowHooksOf('tools:call-tool');
+/** What a Did('execute') hook (such as the cache plugin, which stores it) read of each call's output. */
+const keptAfterExecute: unknown[] = [];
+
+@Plugin({ name: 'output-keeper' })
+class OutputKeeperPlugin {
+  @ToolHook.Did('execute')
+  keep(ctx: FlowCtxOf<'tools:call-tool'>) {
+    keptAfterExecute.push(ctx.state.toolContext?.output);
+  }
+}
+
 @App({
   id: 'desk',
   name: 'Desk',
+  plugins: [OutputKeeperPlugin],
   tools: [CrmKeyTextTool, CrmKeyStructuredTool, CrmKeyErrorTool, CrmKeyFailTool, BothKeysTool, NoCredentialTool],
 })
 class DeskApp {}
@@ -144,6 +168,19 @@ describe('credential values in tool results', () => {
     expect(result.structuredContent).toEqual({ key: '[REDACTED]', header: '[REDACTED]', note: 'unchanged' });
     expect(JSON.stringify(result)).not.toContain(CRM_KEY);
     expect(redactionWarnings()).toHaveLength(1);
+  });
+
+  it('are replaced before the hooks after execute() read the output, so a cache never keeps them', async () => {
+    keptAfterExecute.length = 0;
+
+    await server.callTool('crm_key_structured', {});
+    await server.callTool('crm_key_text', {});
+
+    expect(keptAfterExecute).toEqual([
+      { key: '[REDACTED]', header: '[REDACTED]', note: 'unchanged' },
+      'The key is [REDACTED]',
+    ]);
+    expect(redactionWarnings()).toHaveLength(2);
   });
 
   it.each(['crm_key_error', 'crm_key_fail'])('are replaced in the error %s answers with', async (tool) => {
