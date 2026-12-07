@@ -166,10 +166,10 @@ const landingPageOptionsSchema = z
   })
   .strict();
 
-/** A port an environment variable names: a positive integer, else undefined. */
+/** A port an environment variable names: an integer from 1 to 65535, else undefined. */
 function portFromEnv(name: string): number | undefined {
   const port = Number(getEnv(name));
-  return Number.isInteger(port) && port > 0 ? port : undefined;
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : undefined;
 }
 
 /**
