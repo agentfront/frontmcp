@@ -7,9 +7,7 @@ description: Deploy a FrontMCP server to Cloudflare Workers with KV, D1, and Dur
 
 This skill guides you through deploying a FrontMCP server to Cloudflare Workers.
 
-<Warning>
-Cloudflare Workers support is **experimental**. The Express-to-Workers adapter has limitations with streaming, certain middleware, and some response methods. For production Cloudflare deployments, consider using Hono or native Workers APIs.
-</Warning>
+`--target cloudflare` is a stable build target since 2.0. The Worker runs FrontMCP's Web-standard fetch handler (no Express), keeps sessions and sign-in state in Durable Objects, and keeps rate limits, tasks, credentials, Remember and the cache in the Worker's own KV, D1 and Durable Object storage. Every release is checked against a real deploy. The build prints a link to this guide, and warns only about a config that fails or degrades on Workers, such as `local` or `remote` auth without a shared store for its sign-ins. The platform's own limits still apply: see [Workers Limitations](#workers-limitations).
 
 ## When to Use This Skill
 
@@ -45,7 +43,7 @@ Cloudflare Workers support is **experimental**. The Express-to-Workers adapter h
 npx frontmcp create my-app --target cloudflare
 ```
 
-This generates the project with a `wrangler.toml`, `wrangler` as a devDependency, and `deploy` / `dev:worker` scripts that build first and then run the project-local `wrangler`.
+This generates the project with a `wrangler.toml`, `wrangler` as a devDependency, `@frontmcp/edge`, `deploy` / `dev:worker` scripts that build first and then run the project-local `wrangler`, and sessions on: `frontmcp.config.ts` sets `deployments[].sessions: {}`, so each MCP session is kept in a Durable Object (see [Stateful sessions](#stateful-sessions-durable-object)). Set `MCP_SESSION_SECRET` as a secret before you deploy.
 
 ## Step 2: Build for Cloudflare
 
