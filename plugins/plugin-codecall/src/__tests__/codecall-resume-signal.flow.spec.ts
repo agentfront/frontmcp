@@ -146,14 +146,15 @@ describe('CodeCall: a resumed run a client signal stops', () => {
     expect(calls).toEqual(['orders.get', 'orders.refund']);
   });
 
-  it('answers a later resume with RUN_NOT_PAUSED, which says to run the script again with codecall.execute', async () => {
+  it('answers a later resume with RUN_NOT_PAUSED, which warns that running the script again repeats its writes', async () => {
     const runId = await stoppedAtDeploy();
 
     const resumedAgain = await call(client, 'codecall.resume', { runId, arguments: CORRECTION });
 
     expect(resumedAgain.error?.code).toBe('RUN_NOT_PAUSED');
     expect(resumedAgain.error?.message).toMatch(/needed the client \(credentials or input\)/);
-    expect(resumedAgain.error?.message).toMatch(/run the script again with codecall.execute/);
+    expect(resumedAgain.error?.message).toMatch(/codecall.execute repeats every call, writes that completed/);
+    expect(resumedAgain.error?.message).toMatch(/To fix: .*whose writes are idempotent.*\(call codecall.execute\)/);
     expect(calls).toEqual(['orders.get', 'orders.refund']);
   });
 });

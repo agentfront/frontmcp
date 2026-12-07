@@ -214,8 +214,9 @@ its tool ran; `review` for a call a call-phase decision of the review or a budge
 only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`. A run a call's client
 signal stopped (credentials, client input, a missing capability) is kept too, as `tool_error` with the calls that ran,
 before `codecall.execute` answers the signal; that answer carries no `runId`. A resumed run such a signal stops is kept
-the same way, never `paused`: a later `codecall.resume` of it is refused with `RUN_NOT_PAUSED`, whose message says to run
-the script again with `codecall.execute` once the client has handled the signal (credentials or input). A fresh
+the same way, never `paused`: a later `codecall.resume` of it is refused with `RUN_NOT_PAUSED`, whose message says that
+running the script again with `codecall.execute` repeats every call, and whose remedy is to run, once the client has
+handled the signal (credentials or input), a script whose writes are idempotent or that checks first. A fresh
 `codecall.execute` does not replay the stopped run's journal: every call runs again, so a write that completed before
 the stop is repeated. Make such writes idempotent, or have the script check whether its work is already done before it
 writes. A request for client input on protocol 2026-07-28 (`INPUT_REQUIRED`), which the client answers by retrying the

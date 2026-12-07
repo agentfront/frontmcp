@@ -17,13 +17,24 @@ export function runNotPausedError(runId: string, status: string): PublicMcpError
   return new PublicMcpError(`Run "${runId}" is not paused: it is ${status}`, 'RUN_NOT_PAUSED', 409);
 }
 
-/** A run a client signal stopped: it is not resumed, the script runs again once the client has handled the signal. */
+/**
+ * A run a client signal stopped: it is not resumed. A new `codecall.execute` runs every call again, writes that
+ * completed before the stop included, so the advice is to make them idempotent or check first, not to rerun as is.
+ */
 export function runStoppedForClientError(runId: string): PublicMcpError {
   return new PublicMcpError(
     `Run "${runId}" is not paused: it ended as tool_error because a tool needed the client (credentials or input), ` +
-      'and such a run is not resumed. Once that is done, run the script again with codecall.execute.',
+      'and such a run is not resumed. Running the script again with codecall.execute repeats every call, writes that ' +
+      'completed before the stop included.',
     'RUN_NOT_PAUSED',
     409,
+    undefined,
+    {
+      say:
+        'Once the client has handled the request, run a script with codecall.execute whose writes are idempotent, ' +
+        'or that checks whether each write is already done before it writes',
+      tool: 'codecall.execute',
+    },
   );
 }
 
