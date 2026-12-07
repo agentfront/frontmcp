@@ -17,17 +17,32 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // which keeps both protocol eras' codecs and schemas in memory. Then -150 KB: startup schemas built on first use (#1623)
 // Then -1.4 MB: a public-mode server leaves @frontmcp/auth unread (#948)
 // Then -2.13 MB: the MCP SDK runs from ASCII bundles that load Ajv on demand (#948)
-const LIVE_HEAP_MAX_BYTES = 31_316_000;
-// 32 MiB: still twice the official SDK's 16 MiB (#948), but another doubling fails
+// Then -1.96 MB: zod from one ASCII bundle with its English messages alone (#951)
+// Then -840 KB: configs and app metadata parsed with the schemas of the keys they set (#948)
+// Then -560 KB: the MCP protocol schemas built on first use (#948)
+// Then -2.0 MB: Streamable HTTP served on Node without @hono/node-server or undici (#948)
+// Then -700 KB: zlib on first use, esbuild's interop in place, tool metadata parsed by set keys (#948)
+// Then -210 KB: flows keep the schemas they name unbuilt (#948)
+// Then +354 KB of headroom: when the JIT compiles under load moves the measure by up to 250 KB
+const LIVE_HEAP_MAX_BYTES = 25_400_000;
+// 32 MiB after the full GC of this measurement: twice the official SDK's 16 MiB (#948), but another doubling fails
 const NEW_SPACE_MAX_BYTES = 33_554_432;
+// 16 MiB before that GC: startup and the first tools/call leave new space at V8's default, as the official SDK does.
+// The GC promotes the 1.2-1.5 MB still young, which takes the survival since the last growth past 8 MiB (#948)
+const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // require('@frontmcp/sdk') alone: 22.9 MB, its cold chunks and @frontmcp/auth unread (#948), plus 1.5 MB of headroom.
 // Then +1.3 MB: the MCP SDK v2 (#1475). New space doubles to 32 MiB while it runs. Then -254 KB: schemas built on first
 // use (#1623)
 // Then -2.02 MB: the MCP SDK from ASCII bundles, Ajv on demand, the events and skills clients in a cold chunk (#948)
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 23_422_000;
-// The modules each loads, measured: one more eager package or chunk fails here (#1623)
-const REQUIRE_MODULES_MAX = 120;
-const SERVER_MODULES_MAX = 127;
+// Then -3.42 MB: zod's English messages alone, configs parsed by set keys, the MCP schemas on first use (#948, #951)
+// Then -260 KB: the SDK's namespace exported in place, without a getter per export (#948)
+// Then -330 KB: flows keep the schemas they name unbuilt (#948)
+// Then +188 KB of headroom: when the JIT compiles under load moves the measure
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_600_000;
+// The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
+// and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
+const REQUIRE_MODULES_MAX = 25;
+const SERVER_MODULES_MAX = 29;
 // About 300 ms on a laptop: these catch a startup that got several times slower, not noise (#1623)
 const REQUIRE_MAX_MS = 1_500;
 const FIRST_CALL_MAX_MS = 3_000;
@@ -35,6 +50,8 @@ const FIRST_CALL_MAX_MS = 3_000;
 interface Measurement {
   liveHeap: number;
   newSpace: number;
+  /** New space before the full GC that measures the live heap. */
+  newSpaceBeforeGc: number;
   rss: number;
   modules: number;
   /** The packages of the server's loaded modules, by name. */
@@ -176,10 +193,13 @@ describe('a one-tool server after its first tools/call', () => {
     process.stdout.write(
       `one-tool server after its first tools/call: live heap ${measured.liveHeap.toLocaleString('en-US')} bytes ` +
         `(budget ${LIVE_HEAP_MAX_BYTES.toLocaleString('en-US')}), new space ${measured.newSpace.toLocaleString('en-US')} ` +
-        `(budget ${NEW_SPACE_MAX_BYTES.toLocaleString('en-US')}), RSS ${measured.rss.toLocaleString('en-US')}\n`,
+        `(budget ${NEW_SPACE_MAX_BYTES.toLocaleString('en-US')}), ${measured.newSpaceBeforeGc.toLocaleString('en-US')} ` +
+        `before that GC (budget ${NEW_SPACE_BEFORE_GC_MAX_BYTES.toLocaleString('en-US')}), ` +
+        `RSS ${measured.rss.toLocaleString('en-US')}\n`,
     );
     expect(measured.liveHeap).toBeLessThanOrEqual(LIVE_HEAP_MAX_BYTES);
     expect(measured.newSpace).toBeLessThanOrEqual(NEW_SPACE_MAX_BYTES);
+    expect(measured.newSpaceBeforeGc).toBeLessThanOrEqual(NEW_SPACE_BEFORE_GC_MAX_BYTES);
     // A server whose routes are all FrontMCP's own runs on the node:http host
     expect(measured.packages).not.toContain('express');
     expect(measured.packages).not.toContain('body-parser');
@@ -312,6 +332,7 @@ describe('the startup benchmark (scripts/bench-startup.mjs)', () => {
           firstCallMs: expect.any(Number),
           liveHeap: expect.any(Number),
           newSpace: expect.any(Number),
+          newSpaceBeforeGc: expect.any(Number),
           rss: expect.any(Number),
           modules: expect.any(Number),
           loadedBytes: expect.any(Number),
