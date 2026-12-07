@@ -323,6 +323,41 @@ there stopped the run with the other calls cut off, two calls that needed approv
 input ended it as a `tool_error` or `runtime_error` without `paused`. Sending the script again ran the other calls
 again.
 
+### A request to the client
+
+A tool a script calls can stop the run with a request to the client: input (`this.elicit()` on protocol 2026-07-28,
+where the client answers by retrying the request), a credential or an authorization the user must give, or a client
+capability. With `runs.resume`, and a caller who owns runs (a session, or a signed-in caller), the run is kept `paused`
+at that call, the calls that completed before it and beside it with their results, and the request goes out unchanged:
+
+- **The retry continues the run.** On 2026-07-28 the `input_required` result's `requestState` carries the run and its
+  pause (signed and bound to the caller and the request), so the client's retry, with its answers, continues it. On
+  2025-11-25 there is nothing to carry: the same `codecall.execute` (same script and `allowedTools`) from the same
+  owner continues the run while it waits, for example after the user connected the account the `-32042` page or the
+  `isError` result asked for. `codecall.resume` with the `runId` continues it too, and `codecall.status` shows it
+  `paused`. The calls that completed answer from the record and never run again; the stopped call runs again, from its
+  start, with the same idempotency key, then the rest of the script.
+- **Each call asks under its own keys.** A call's requests for input are keyed by the run and the call's position
+  (`codecall/<runId>/<position>/elicitation-1`), and CodeCall's own question about a person's approval by the run and
+  the call it covers (`codecall/<runId>/<position>/approval/elicitation-1`): two calls of a `parallel()` that ask at
+  once get one question each, and each gets its own answer, whatever order they ask in on the retry. Every call that
+  asked runs again on the retry; none is answered from the record.
+- **Once.** The retry claims the pause as a resume does: of two retries, on this instance or another one sharing the
+  storage, one continues the run and the other is refused with `RUN_NOT_PAUSED`. A retry whose run expired, was
+  cancelled, or already went on is refused (`RUN_NOT_FOUND`, `RUN_NOT_PAUSED`), and nothing runs again. A retry whose
+  replay does not match the record ends `RunDivergedError` before any call runs live. On 2025-11-25 a request that
+  comes again after the run went on is a new run, since nothing tells it from one.
+- **Budgets.** A call that stopped for the client gives back what admitting it took, so the call counts once across
+  the stop and its retry. Replayed calls are not counted again.
+- **When the run cannot pause** (no owner, `runs.resume` off, a call still running, results past
+  `runs.maxRecordBytes`): the request goes out only from `codecall.execute`, and only when no call besides the stopped
+  ones reached a tool without `readOnlyHint`, so the retry runs the script again and repeats only reads (it keeps the
+  run id, so the calls ask under the same keys). Otherwise the run ends `tool_error`, saying to call the tool on its own
+  with `codecall.invoke`, and the request does not go out.
+
+Instances that share a Redis or SQLite store also need the same `VAULT_SECRET` (or `JWT_SECRET`), which signs the
+`requestState`; without it a retry that lands on another instance is continued through the 2025-11-25 path.
+
 ## Keep and recall
 
 Each `codecall.execute` starts fresh. A script keeps a value for the caller's later scripts with `keep`, and a later
