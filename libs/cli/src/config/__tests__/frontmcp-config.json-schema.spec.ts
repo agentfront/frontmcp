@@ -41,6 +41,7 @@ describe('libs/cli/frontmcp.schema.json', () => {
       'cli',
       'clients',
       'deployments',
+      'discover',
       'entry',
       'env',
       'name',

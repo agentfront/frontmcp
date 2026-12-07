@@ -107,6 +107,9 @@ export const E2E_PORT_RANGES = {
   // Idempotency E2E tests (50800-50809)
   'demo-e2e-idempotency': { start: 50800, size: 10 },
 
+  // File-based registration E2E tests (50810-50819)
+  'demo-e2e-discovery': { start: 50810, size: 10 },
+
   // Mock servers and utilities (50900-50999)
   'mock-oauth': { start: 50900, size: 10 },
   'mock-api': { start: 50910, size: 10 },

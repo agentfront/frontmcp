@@ -15,6 +15,7 @@ export function registerScaffoldCommands(program: Command): void {
     .option('--no-cicd', 'Disable GitHub Actions CI/CD')
     .option('--nx', 'Scaffold an Nx monorepo instead of standalone project')
     .option('--skills <bundle>', 'Skills bundle: recommended, minimal, full, none (default: recommended)')
+    .option('--discover', 'File-based registration: every file in src/tools is a tool, no list in the app')
     .action(
       async (
         name: string | undefined,
@@ -26,6 +27,7 @@ export function registerScaffoldCommands(program: Command): void {
           cicd?: boolean;
           nx?: boolean;
           skills?: string;
+          discover?: boolean;
         },
       ) => {
         const { runCreate } = await import('./create.js');
@@ -37,6 +39,7 @@ export function registerScaffoldCommands(program: Command): void {
           pm: options.pm as PackageManager | undefined,
           nx: options.nx,
           skills: options.skills as SkillsBundle | undefined,
+          discover: options.discover,
         });
       },
     );

@@ -100,6 +100,18 @@ describe('runCreate', () => {
       expect(consoleLogs.some((log) => log.includes('GitHub Actions: Yes'))).toBe(true);
     });
 
+    it('scaffolds file-based registration with --discover (#1639)', async () => {
+      await runCreate('discover-project', { yes: true, discover: true });
+
+      const root = path.join(tempDir, 'discover-project');
+      const app = readFileSync(path.join(root, 'src', 'calc.app.ts'), 'utf8');
+      const generated = readFileSync(path.join(root, 'src', 'discovered.generated.ts'), 'utf8');
+      expect(app).toContain('discover: discovered');
+      expect(app).not.toContain('tools: [AddTool]');
+      expect(generated).toContain("import tool0 from './tools/add.tool';");
+      expect(readFileSync(path.join(root, 'frontmcp.config.ts'), 'utf8')).toContain('discover: true,');
+    });
+
     it('should override deployment target with --target flag', async () => {
       await runCreate('vercel-project', { yes: true, target: 'vercel' });
 

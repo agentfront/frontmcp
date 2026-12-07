@@ -38,6 +38,7 @@ import {
 } from '../schemas';
 import { type AuthOptionsInput, type RawZodShape } from '../types';
 import { appFilterConfigSchema, type AppFilterConfig } from './app-filter.metadata';
+import { discoveredEntriesSchema, type DiscoveredEntries } from './discover.metadata';
 import { enabledOptionSchema, type EnabledOption } from './enabled.metadata';
 import { inputPolicySchema, type InputPolicy } from './input-policy';
 import { outputPolicySchema, type OutputPolicy } from './output-policy';
@@ -115,6 +116,19 @@ export interface LocalAppMetadata {
   tools?: ToolType[];
   resources?: ResourceType[];
   prompts?: PromptType[];
+
+  /**
+   * Tools, resources and prompts found in folders by `frontmcp discover` (run by `frontmcp dev`, `build` and `test`
+   * when `frontmcp.config` sets `discover`): pass the `discovered` object of the file it generates. They are added
+   * to `tools`, `resources` and `prompts`; an entry listed there wins over a discovered one with the same name.
+   *
+   * @example
+   * ```typescript
+   * import { discovered } from './discovered.generated';
+   * @App({ name: 'calc', discover: discovered })
+   * ```
+   */
+  discover?: DiscoveredEntries;
 
   /**
    * Autonomous AI agents with their own LLM providers and isolated scopes.
@@ -243,6 +257,7 @@ export const frontMcpLocalAppMetadataSchema = z.looseObject({
   tools: z.array(z.lazy(() => annotatedFrontMcpToolsSchema)).optional(),
   resources: z.array(z.lazy(() => annotatedFrontMcpResourcesSchema)).optional(),
   prompts: z.array(z.lazy(() => annotatedFrontMcpPromptsSchema)).optional(),
+  discover: discoveredEntriesSchema.optional(),
   agents: z.array(z.lazy(() => annotatedFrontMcpAgentsSchema)).optional(),
   skills: z.array(z.lazy(() => annotatedFrontMcpSkillsSchema)).optional(),
   jobs: z.array(z.lazy(() => annotatedFrontMcpJobsSchema)).optional(),
