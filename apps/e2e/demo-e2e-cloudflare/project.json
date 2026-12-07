@@ -9,13 +9,42 @@
       "executor": "@nx/jest:jest",
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-cloudflare"],
       "dependsOn": [
-        { "projects": ["cli"], "target": "build" },
-        { "projects": ["sdk"], "target": "build" },
-        { "projects": ["observability"], "target": "build" },
-        { "projects": ["edge"], "target": "build" },
-        { "projects": ["plugin-skilled-openapi"], "target": "build" },
-        { "projects": ["plugin-codecall"], "target": "build" },
-        { "projects": ["testing"], "target": "build" }
+        {
+          "projects": ["cli"],
+          "target": "build"
+        },
+        {
+          "projects": ["sdk"],
+          "target": "build"
+        },
+        {
+          "projects": ["observability"],
+          "target": "build"
+        },
+        {
+          "projects": ["edge"],
+          "target": "build"
+        },
+        {
+          "projects": ["plugin-skilled-openapi"],
+          "target": "build"
+        },
+        {
+          "projects": ["plugin-codecall"],
+          "target": "build"
+        },
+        {
+          "projects": ["testing"],
+          "target": "build"
+        },
+        {
+          "projects": ["plugin-remember"],
+          "target": "build"
+        },
+        {
+          "projects": ["plugin-cache"],
+          "target": "build"
+        }
       ],
       "options": {
         "jestConfig": "apps/e2e/demo-e2e-cloudflare/jest.e2e.config.ts",
@@ -27,13 +56,42 @@
       "executor": "@nx/jest:jest",
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-cloudflare-e2e"],
       "dependsOn": [
-        { "projects": ["cli"], "target": "build" },
-        { "projects": ["sdk"], "target": "build" },
-        { "projects": ["observability"], "target": "build" },
-        { "projects": ["edge"], "target": "build" },
-        { "projects": ["plugin-skilled-openapi"], "target": "build" },
-        { "projects": ["plugin-codecall"], "target": "build" },
-        { "projects": ["testing"], "target": "build" }
+        {
+          "projects": ["cli"],
+          "target": "build"
+        },
+        {
+          "projects": ["sdk"],
+          "target": "build"
+        },
+        {
+          "projects": ["observability"],
+          "target": "build"
+        },
+        {
+          "projects": ["edge"],
+          "target": "build"
+        },
+        {
+          "projects": ["plugin-skilled-openapi"],
+          "target": "build"
+        },
+        {
+          "projects": ["plugin-codecall"],
+          "target": "build"
+        },
+        {
+          "projects": ["testing"],
+          "target": "build"
+        },
+        {
+          "projects": ["plugin-remember"],
+          "target": "build"
+        },
+        {
+          "projects": ["plugin-cache"],
+          "target": "build"
+        }
       ],
       "options": {
         "jestConfig": "apps/e2e/demo-e2e-cloudflare/jest.e2e.config.ts",
