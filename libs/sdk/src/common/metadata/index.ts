@@ -16,6 +16,7 @@ export * from './adapter.metadata';
 export * from './plugin.metadata';
 export * from './tool.metadata';
 export * from './idempotency.metadata';
+export * from './discover.metadata';
 export * from './tool-ui.metadata';
 export * from './resource.metadata';
 export * from './prompt.metadata';

@@ -309,6 +309,10 @@ export async function runTest(opts: ParsedArgs): Promise<void> {
     configPath: typeof opts.config === 'string' ? opts.config : undefined,
   });
   const testDefaults = resolved.config?.test;
+  if (resolved.config?.discover) {
+    const { syncDiscoveredForConfig } = await import('../discover/run-discover.js');
+    await syncDiscoveredForConfig(resolved.configDir ?? cwd, resolved.config);
+  }
   const mergedOpts = {
     ...opts,
     runInBand: opts.runInBand ?? testDefaults?.runInBand,

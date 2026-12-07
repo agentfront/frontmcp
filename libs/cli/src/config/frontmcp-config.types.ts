@@ -635,6 +635,21 @@ export interface CheckCliConfig {
   failOn?: 'error' | 'warning';
 }
 
+/**
+ * File-based registration: the folders whose files `frontmcp discover` registers (each file's default export, a tool,
+ * resource or prompt), and the file it writes for `@App({ discover })`. Paths are from the project root.
+ */
+export interface DiscoverConfig {
+  /** @default 'src/tools' */
+  tools?: string;
+  /** @default 'src/resources' */
+  resources?: string;
+  /** @default 'src/prompts' */
+  prompts?: string;
+  /** @default 'src/discovered.generated.ts' */
+  out?: string;
+}
+
 // ============================================
 // Top-level config
 // ============================================
@@ -674,4 +689,6 @@ export interface FrontMcpConfig {
   registry?: RegistryCliConfig;
   /** `frontmcp check` defaults. */
   check?: CheckCliConfig;
+  /** File-based registration (`frontmcp discover`, run by `dev`, `build` and `test`); `true` for the defaults. */
+  discover?: true | DiscoverConfig;
 }

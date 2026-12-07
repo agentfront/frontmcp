@@ -31,6 +31,7 @@
 
 import { normalizeAgent } from '../agent/agent.utils';
 import { normalizeApp } from '../app/app.utils';
+import { listsWithDiscovered } from '../app/discovered-entries';
 import {
   AppKind,
   PluginKind,
@@ -228,7 +229,7 @@ function collectStaticEntries(config: FrontMcpConfigInput | FrontMcpConfigType):
   );
   for (const app of server.apps ?? []) {
     const record = tryNormalize(() => normalizeApp(app as Parameters<typeof normalizeApp>[0]));
-    if (record?.kind === AppKind.LOCAL_CLASS) visitEntries(record.metadata as EntryLists, record);
+    if (record?.kind === AppKind.LOCAL_CLASS) visitEntries(listsWithDiscovered(record.metadata as EntryLists), record);
   }
 
   const everyPluginKeys = new Set([...everyAppKeys, ...[...ownAppKeys.values()].flatMap((keys) => [...keys])]);

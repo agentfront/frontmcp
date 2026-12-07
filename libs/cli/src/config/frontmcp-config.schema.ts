@@ -852,6 +852,15 @@ export const setupConfigSchema = z
 // Top-Level Config
 // ============================================
 
+export const discoverConfigSchema = z
+  .object({
+    tools: z.string().min(1).optional().describe('Folder of tool files (default src/tools).'),
+    resources: z.string().min(1).optional().describe('Folder of resource files (default src/resources).'),
+    prompts: z.string().min(1).optional().describe('Folder of prompt files (default src/prompts).'),
+    out: z.string().min(1).optional().describe('The generated file (default src/discovered.generated.ts).'),
+  })
+  .strict();
+
 export const frontmcpConfigSchema = z
   .object({
     $schema: z.string().optional().describe('JSON Schema pointer for IDE autocomplete.'),
@@ -890,6 +899,10 @@ export const frontmcpConfigSchema = z
     skills: skillsCliConfigSchema.optional().describe('frontmcp skills install / export defaults.'),
     registry: registryCliConfigSchema.optional().describe('frontmcp registry publish defaults.'),
     check: checkCliConfigSchema.optional().describe('frontmcp check defaults.'),
+    discover: z
+      .union([z.literal(true), discoverConfigSchema])
+      .optional()
+      .describe('File-based registration: folders whose files frontmcp discover registers, and the file it writes.'),
   })
   .strict();
 

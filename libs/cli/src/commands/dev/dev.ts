@@ -285,6 +285,16 @@ export async function runDev(opts: ParsedArgs): Promise<void> {
   if (resolved.configPath || resolved.configDir) {
     console.log(`${c('gray', '[dev]')} config: ${resolved.configPath ?? resolved.configDir}`);
   }
+  const discover = resolved.config?.discover;
+  let stopDiscoverWatch: (() => void) | undefined;
+  if (discover) {
+    const { syncDiscoveredForConfig } = await import('../discover/run-discover.js');
+    const { watchDiscovered } = await import('../discover/discover.js');
+    await syncDiscoveredForConfig(cwd, resolved.config);
+    stopDiscoverWatch = watchDiscovered(cwd, discover, (error) =>
+      console.warn(`${c('yellow', '[dev]')} discover: ${error instanceof Error ? error.message : String(error)}`),
+    );
+  }
   console.log(`${c('cyan', '[dev]')} listening on port: ${port}`);
   if (configHttpPath) {
     console.log(`${c('gray', '[dev]')} MCP endpoint path: ${configHttpPath}`);
@@ -327,6 +337,7 @@ export async function runDev(opts: ParsedArgs): Promise<void> {
   // signals both process trees and waits until they are gone.
   let stopping: Promise<void> | undefined;
   const stopChildren = (signal: NodeJS.Signals): Promise<void> => {
+    stopDiscoverWatch?.();
     stopping ??= Promise.all([
       stopProcessTree(checker, signal, SHUTDOWN_GRACE_MS),
       stopProcessTree(app, signal, SHUTDOWN_GRACE_MS),
