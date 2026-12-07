@@ -13695,6 +13695,11 @@ __metadata:
     vectoriadb: "npm:^2.3.4"
     yauzl: "npm:^3.2.0"
     yazl: "npm:^3.3.1"
+  peerDependencies:
+    "@ngrok/ngrok": ^1.4.0
+  peerDependenciesMeta:
+    "@ngrok/ngrok":
+      optional: true
   bin:
     frontmcp: ./dist/src/core/cli.js
   languageName: unknown

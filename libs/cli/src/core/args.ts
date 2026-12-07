@@ -121,6 +121,10 @@ export interface ParsedArgs {
   eventsFile?: string;
   /** `frontmcp dev --no-events`: write no dev events. */
   noEvents?: boolean;
+  /** `frontmcp dev --tunnel [provider]`: a public URL for the dev server (`true` for the default provider). */
+  tunnel?: string | boolean;
+  /** `frontmcp dev --tunnel-domain`: the reserved domain the tunnel serves on. */
+  tunnelDomain?: string;
   // Issue #400 — top-level config flag (forwarded from program.opts().config)
   config?: string;
   /** Internal: directory holding the resolved `frontmcp.config.*` (set by `build`). */

@@ -265,6 +265,19 @@ export async function resolveDevLaunch(opts: ParsedArgs, options: ResolveDevLaun
   };
 }
 
+/** Open the `--tunnel`; a setup problem (no ngrok, no token) is printed as its message and ends the command. */
+async function openTunnelOrExit(choice: string | boolean, port: number, domain: string | undefined) {
+  const { openDevTunnel } = await import('./tunnel/open-tunnel.js');
+  const { TunnelSetupError } = await import('./tunnel/tunnel.js');
+  try {
+    return await openDevTunnel(choice === true ? true : String(choice), { port, domain });
+  } catch (error) {
+    if (!(error instanceof TunnelSetupError)) throw error;
+    console.error(`${c('red', '[dev]')} ${error.message}`);
+    process.exit(1);
+  }
+}
+
 export async function runDev(opts: ParsedArgs): Promise<void> {
   // Issue #399 — `--stdio` runs the first-party watch-aware stdio bridge
   // instead of the legacy `tsx --watch + tsc --noEmit --watch` pair. The
@@ -296,6 +309,12 @@ export async function runDev(opts: ParsedArgs): Promise<void> {
     );
   }
   console.log(`${c('cyan', '[dev]')} listening on port: ${port}`);
+  const tunnel = opts.tunnel ? await openTunnelOrExit(opts.tunnel, port, opts.tunnelDomain) : undefined;
+  if (tunnel) {
+    const { publicMcpUrl, tunnelEnv } = await import('./tunnel/tunnel.js');
+    Object.assign(childEnv, tunnelEnv(tunnel.url, port, childEnv));
+    console.log(`${c('cyan', '[dev]')} public MCP URL: ${c('bold', publicMcpUrl(tunnel.url, configHttpPath))}`);
+  }
   if (configHttpPath) {
     console.log(`${c('gray', '[dev]')} MCP endpoint path: ${configHttpPath}`);
   }
@@ -338,6 +357,7 @@ export async function runDev(opts: ParsedArgs): Promise<void> {
   let stopping: Promise<void> | undefined;
   const stopChildren = (signal: NodeJS.Signals): Promise<void> => {
     stopDiscoverWatch?.();
+    void tunnel?.close().catch(() => undefined);
     stopping ??= Promise.all([
       stopProcessTree(checker, signal, SHUTDOWN_GRACE_MS),
       stopProcessTree(app, signal, SHUTDOWN_GRACE_MS),
