@@ -162,8 +162,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +172 and +172: z.instanceof(Object) passes a stand-in without building it (#948)
   // Then +8 and +8: .loose() is a deferred chain method of lazy-zod (#948)
   // Then +772 and +778: configs parse http and transport options by the keys they set (#948)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_422_196 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_429_404 },
+  // Then +204 and +205: the well-known discovery flows load with their first request (#948)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_422_400 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_429_609 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -250,7 +251,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +159: z.instanceof(Object) passes a stand-in without building it (#948)
 // Then +6: .loose() is a deferred chain method of lazy-zod (#948)
 // Then +90: configs parse http and transport options by the keys they set (#948)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 829_976;
+// Then +61: the well-known discovery flows load with their first request (#948)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 830_037;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

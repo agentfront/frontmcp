@@ -222,3 +222,6 @@ function transparentSignInDetails(
         : audience,
   };
 }
+
+/** By name too, for the loader of its deferred registration (well-known-flows.ts). */
+export { WellKnownPrmFlow };

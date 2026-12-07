@@ -5,9 +5,7 @@ import { type TransparentAuthOptions } from '../../common/types/options/auth';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { oauthConnectFlow } from '../flows/oauth-flows';
 import SessionVerifyFlow from '../flows/session.verify.flow';
-import WellKnownJwksFlow from '../flows/well-known.jwks.flow';
-import WellKnownAsFlow from '../flows/well-known.oauth-authorization-server.flow';
-import WellKnownPrmFlow from '../flows/well-known.prm.flow';
+import { wellKnownAsFlow, wellKnownJwksFlow, wellKnownPrmFlow } from '../flows/well-known-flows';
 import { acceptsLoopbackAudience, checkedAllowedHosts } from '../transparent-audience';
 
 export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
@@ -100,9 +98,9 @@ export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
 
   private async registerAuthFlows(scope: ScopeEntry) {
     await scope.registryFlows(
-      WellKnownPrmFlow /** /.well-known/oauth-protected-resource */,
-      WellKnownAsFlow /** /.well-known/oauth-authorization-server */,
-      WellKnownJwksFlow /** /.well-known/jwks.json */,
+      wellKnownPrmFlow /** /.well-known/oauth-protected-resource */,
+      wellKnownAsFlow /** /.well-known/oauth-authorization-server */,
+      wellKnownJwksFlow /** /.well-known/jwks.json */,
       SessionVerifyFlow /** Session verification flow */,
     );
     // The connect pages of the authProvidersVault providers that declare connect

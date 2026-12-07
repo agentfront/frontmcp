@@ -180,6 +180,22 @@ describe('@frontmcp/auth on a public-mode HTTP server (#948)', () => {
   });
 });
 
+describe('the discovery documents of a public-mode server (#948)', () => {
+  it('load with the first request each one takes, not with another GET', () => {
+    const [, start, other, prm] = initializedModules(
+      'fetch:',
+      'fetch:GET /health',
+      'fetch:GET /.well-known/oauth-protected-resource',
+    );
+    const wellKnown = (step: Step) =>
+      step.initialized.filter((source) => /auth\/flows\/well-known\.[a-z-]+\.flow\.ts$/.test(source));
+
+    expect(wellKnown(start)).toEqual([]);
+    expect(wellKnown(other)).toEqual([]);
+    expect(wellKnown(prm)).toEqual(['libs/sdk/src/auth/flows/well-known.prm.flow.ts']);
+  });
+});
+
 describe('the OAuth flows of a public-mode server', () => {
   it('load with the first request that reaches each one', () => {
     const [, start, authorize, token] = initializedModules(

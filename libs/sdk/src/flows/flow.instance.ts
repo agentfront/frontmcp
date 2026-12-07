@@ -365,6 +365,8 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
 
   async canActivate(request: ServerRequest): Promise<boolean> {
     if (this.method && request.method !== this.method) return false;
+    // A deferred flow declared with matchers loads its class only for a request they take (#948)
+    if (deferredFlowLoader(this.FlowClass) && !(await this.declaredMatchersTake(request))) return false;
     try {
       await this.loadFlowClass();
     } catch {
@@ -380,6 +382,12 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
 
     const results = await Promise.all(canActivate.map((m) => m(request, this.scope)));
     return results.every((r) => r);
+  }
+
+  private async declaredMatchersTake(request: ServerRequest): Promise<boolean> {
+    const matchers = this.metadata.middleware?.canActivate ?? [];
+    const results = await Promise.all(matchers.map((matcher) => matcher(request, this.scope)));
+    return results.every(Boolean);
   }
 
   /**

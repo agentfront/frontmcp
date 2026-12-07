@@ -96,9 +96,7 @@ import { createCredentialsProviders } from '../credentials';
 import { credentialsContextExtension } from '../credentials/credentials.context-extension';
 import { oauthFlows } from '../flows/oauth-flows';
 import SessionVerifyFlow from '../flows/session.verify.flow';
-import WellKnownJwksFlow from '../flows/well-known.jwks.flow';
-import WellKnownAsFlow from '../flows/well-known.oauth-authorization-server.flow';
-import WellKnownPrmFlow from '../flows/well-known.prm.flow';
+import { wellKnownAsFlow, wellKnownJwksFlow, wellKnownPrmFlow } from '../flows/well-known-flows';
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
 
@@ -2187,9 +2185,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private async registerAuthFlows() {
     const scope = this.providers.getActiveScope();
     await scope.registryFlows(
-      WellKnownPrmFlow /** /.well-known/oauth-protected-resource */,
-      WellKnownAsFlow /** /.well-known/oauth-authorization-server */,
-      WellKnownJwksFlow /** /.well-known/jwks.json */,
+      wellKnownPrmFlow /** /.well-known/oauth-protected-resource */,
+      wellKnownAsFlow /** /.well-known/oauth-authorization-server */,
+      wellKnownJwksFlow /** /.well-known/jwks.json */,
       SessionVerifyFlow /** Session verification flow */,
       ...oauthFlows,
     );
