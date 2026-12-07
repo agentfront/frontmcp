@@ -30,6 +30,7 @@ import {
   FrontMcpAuthProviderTokens,
   FrontMcpChannelTokens,
   FrontMcpEventTokens,
+  FrontMcpFlowTokens,
   FrontMcpJobTokens,
   FrontMcpLocalAppTokens,
   FrontMcpLogTransportTokens,
@@ -322,6 +323,11 @@ export const annotatedFrontMcpJobsSchema = z.custom<AnnotatedClass | JobEsmTarge
     message:
       'jobs items must be annotated with @Job() | @FrontMcpJob(), use job() builder, or come from Job.esm() | Job.remote().',
   },
+);
+
+export const annotatedFrontMcpFlowsSchema = z.custom<AnnotatedClass>(
+  (v): v is AnnotatedClass => typeof v === 'function' && hasMetadataCompat(FrontMcpFlowTokens.type, v),
+  { message: 'flows items must be classes annotated with @Flow() | @FrontMcpFlow().' },
 );
 
 export const annotatedFrontMcpWorkflowsSchema = z.custom<AnnotatedClass>(

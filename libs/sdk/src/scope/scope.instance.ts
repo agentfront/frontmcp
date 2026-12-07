@@ -1113,6 +1113,7 @@ export class Scope extends ScopeEntry {
         servesServerEndpoint: this.routeBase === '' && this.metadata.apps.length > 0,
       });
     }
+    await this.registerConfiguredFlows();
 
     await this.auth.ready;
     await transportService?.ready;
@@ -2152,6 +2153,15 @@ export class Scope extends ScopeEntry {
    * app that declares each one, by its token. They are served by one scope-level registry, and each
    * runs with its app's providers, as the app's tools do.
    */
+  /** `@FrontMcp({ flows })`, then each app's `@App({ flows })`, owned by that app. */
+  private async registerConfiguredFlows(): Promise<void> {
+    if (this.metadata.flows?.length) await this.scopeFlows.registryFlows(this.metadata.flows);
+    for (const app of this.scopeApps.getApps()) {
+      const flows = (app.metadata as { flows?: FlowType[] }).flows;
+      if (flows?.length) await this.scopeFlows.registryFlows(flows, app.id);
+    }
+  }
+
   private appEntryProviders<T>(
     key: 'jobs' | 'channels' | 'events',
     normalize: (item: T) => { provide: Token },

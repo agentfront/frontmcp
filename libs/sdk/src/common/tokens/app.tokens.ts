@@ -22,6 +22,7 @@ export const FrontMcpLocalAppTokens: RawMetadataShape<LocalAppMetadata> = {
   channels: tokenFactory.meta('channels'),
   events: tokenFactory.meta('events'),
   routes: tokenFactory.meta('routes'),
+  flows: tokenFactory.meta('flows'),
   output: tokenFactory.meta('output'),
   input: tokenFactory.meta('input'),
   // tool UI defaults (`ui.servingMode`) for the app's tools (#720)
