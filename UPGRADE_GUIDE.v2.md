@@ -277,6 +277,7 @@ Public, remote and local modes.
 - [BC2-071](BREAKING_CHANGES.v2.md#bc2-071-global-authproviders-credentials-are-independent-of-the-caller): Global authProviders credentials are independent of the caller
 - [BC2-072](BREAKING_CHANGES.v2.md#bc2-072-credentials-stay-out-of-tool-results-and-serialize-redacted): Credentials stay out of tool results, and serialize redacted
 - [BC2-073](BREAKING_CHANGES.v2.md#bc2-073-credential-factory-refresh-and-source-errors-are-logged-and-answered-without-their-message): Credential factory, refresh and source errors are logged and answered without their message
+- [BC2-074](BREAKING_CHANGES.v2.md#bc2-074-revokeall-and-deleteuser-find-credentials-through-a-per-caller-index): revokeAll() and deleteUser() find credentials through a per-caller index
 
 Connect links in `local` and `remote` mode (BC2-070):
 
@@ -331,6 +332,19 @@ Credential factory, refresh and source errors (BC2-073):
 - How to verify: make a factory throw with a placeholder key in its message. The tool's answer is
   `The credential of auth provider "<name>" could not be loaded (error ID: err_...)`, the warning in the server log has
   the same error ID and no message, and only a debug-level run logs the message, with the key as `[REDACTED]`.
+
+How `revokeAll()` and `deleteUser()` find credentials (BC2-074):
+
+- What to check: whether you removed providers from `authProvidersVault.providers` while 1.x still kept credentials
+  for them in a shared store, and scripts that list `authproviders:*` keys and read each one.
+- What to change (the one-time migration): for removed providers, set `authProvidersVault: { legacyKeyScan: true }`
+  for as long as 1.x credentials can live (your longest `storedTtl`, else `defaultCacheTtl`, one hour by default),
+  then remove it. Credentials of registered providers need nothing: they are found by name, and indexed when read. A
+  script skips keys that end in `#index`: on Redis they are sets.
+- How to verify: call `revokeAll()` for a test user. On Redis, `MONITOR` shows `SMEMBERS ...#index` and no `SCAN`.
+  `authproviders:user:<hash>#index` lists the user's providers while they keep credentials, and is gone after.
+- Optional: give providers whose tokens can be revoked an `onRevoke` that calls the provider's revocation endpoint
+  (RFC 7009). It runs before the copies are deleted; with `strictRevoke: true` a failure keeps them and throws.
 
 The vault's own secret (BC2-025):
 

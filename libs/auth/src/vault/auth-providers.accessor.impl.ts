@@ -316,6 +316,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
   async revoke(providerName: string): Promise<void> {
     const config = this.changeableProvider(providerName, 'revoke');
     await this.oneChangeAtATime(async () => {
+      await this.vault.revokeUpstream(this.context.sessionId, providerName, config.scope, this.userId, this.caller);
       await this.deleteFromSource([this.sourceRequest(providerName, config.scope)], 'revoke');
       this.cache.invalidate(providerName);
       await this.vault.revokeCredential(this.context.sessionId, providerName, config.scope, this.userId, this.caller);
@@ -330,6 +331,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     // A caller with neither a user nor a verified session keeps nothing in the vault: only the credential source is asked
     const inVault = this.userId !== undefined || !this.context.sessionId.startsWith(UNIDENTIFIED_SESSION_PREFIX);
     return this.oneChangeAtATime(async () => {
+      if (inVault) await this.vault.revokeAllUpstream(this.context.sessionId, this.userId, this.caller);
       const failures = await this.deleteFromSource(requests, 'revoke');
       // No change mark is written for such a caller, so this request's own loads still running are dropped here
       if (!inVault) this.revocations++;

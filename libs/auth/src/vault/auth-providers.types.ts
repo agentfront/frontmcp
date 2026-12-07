@@ -152,6 +152,47 @@ export type CredentialRefreshFn<T extends Credential = Credential> = (
  */
 export type CredentialHeadersFn<T extends Credential = Credential> = (credential: T) => Record<string, string>;
 
+/** Why a credential is revoked: `revoke()`, `revokeAll()`, or the vault's `deleteUser()`. */
+export type CredentialRevokeReason = 'revoke' | 'revoke-all' | 'user-deleted';
+
+/** What a provider's `onRevoke` is told beside the credential. */
+export interface CredentialRevokeContext {
+  provider: string;
+  scope: CredentialScope;
+  reason: CredentialRevokeReason;
+  /** Whose credential it is. */
+  caller: CredentialChangeCaller;
+  /** The provider's `metadata`. */
+  metadata?: Record<string, unknown>;
+  /** Aborted when `onRevoke` runs longer than 10 seconds: pass it to `fetch()`. */
+  signal: AbortSignal;
+}
+
+/**
+ * Revokes a credential at its upstream provider, such as an OAuth server's RFC 7009 revocation endpoint, before
+ * FrontMCP deletes its copy.
+ */
+export type CredentialRevokeFn<T extends Credential = Credential> = (
+  credential: T,
+  context: CredentialRevokeContext,
+) => Promise<void>;
+
+/** A credential to revoke upstream, as the vault asks for it. */
+export interface CredentialRevokeRequest {
+  provider: string;
+  scope: CredentialScope;
+  credential: Credential;
+  caller: CredentialChangeCaller;
+  reason: CredentialRevokeReason;
+}
+
+/** What runs the providers' `onRevoke` for the vault; it throws only for a provider with `strictRevoke`. */
+export interface CredentialUpstreamRevoker {
+  /** Whether the provider has `onRevoke`. */
+  revokes(provider: string): boolean;
+  revoke(request: CredentialRevokeRequest): Promise<void>;
+}
+
 /**
  * What the connect page of a `user` provider does with the value the user enters: the credential to keep for them, or
  * a message the page shows to ask again.
@@ -227,6 +268,20 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
   toHeaders?: CredentialHeadersFn<T>;
 
   /**
+   * Revoke the credential at its upstream provider (RFC 7009 for OAuth), on `revoke()`, `revokeAll()` and the vault's
+   * `deleteUser()`. It runs first, before `authProvidersVault.source` and the vault delete their copies, and is given the
+   * kept credential, expired or not. A failure, or a run longer than 10 seconds, is logged without its message and
+   * reported as a `revoke-error` use, and the credential is still deleted, unless `strictRevoke` is set.
+   */
+  onRevoke?: CredentialRevokeFn<T>;
+
+  /**
+   * When `onRevoke` fails, keep every credential the call would delete and throw the failure
+   * (`CredentialProviderFailedError`, stage `revoke`), so calling again retries (default: false).
+   */
+  strictRevoke?: boolean;
+
+  /**
    * The origins `this.fetch()` may send this provider's credential to: exact origins (`https://api.example.com`), or
    * every subdomain of a host (`https://*.example.com`). A request to any other origin is refused, and so is one to a
    * loopback, private or link-local address unless an entry names its exact origin. Unset, the credential goes to any
@@ -263,6 +318,8 @@ export const credentialProviderConfigSchema = z
     refresh: z.any().optional(),
     refreshableByCaller: z.boolean().optional(),
     toHeaders: z.any().optional(),
+    onRevoke: z.any().optional(),
+    strictRevoke: z.boolean().optional(),
     origins: z.array(z.string()).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
     required: z.boolean().optional(),
@@ -457,6 +514,15 @@ export interface AuthProvidersVaultOptions {
    * @default false
    */
   audit?: boolean | CredentialAuditOptions;
+
+  /**
+   * `revokeAll()` and `deleteUser()` find a caller's credentials through an index the vault keeps per caller, and
+   * through the registered providers' names. `true` also lists the store's keys by pattern, as 1.x did, to find
+   * credentials kept before the index of providers no longer registered; it is slow on a large Redis. A store without
+   * sets (a custom adapter, Cloudflare KV, the file system) is always listed by pattern.
+   * @default false
+   */
+  legacyKeyScan?: boolean;
 }
 
 /** `authProvidersVault.audit` in full. */
@@ -490,6 +556,7 @@ export const authProvidersVaultOptionsSchema = z
     audit: z
       .union([z.boolean(), z.object({ identifiers: z.enum(['hashed', 'clear']).optional() }).strict()])
       .optional(),
+    legacyKeyScan: z.boolean().optional(),
   })
   .strict();
 
@@ -548,6 +615,8 @@ export type CredentialChangeListener = (event: CredentialChangeEvent) => void | 
  * - `factory-error`: a provider's factory or refresh, or the source, threw; `reason` is the stage.
  * - `connect-used`: a connect page kept the credential its user entered.
  * - `connect-refused`: a connect page refused to open or to take a value; `reason` says why.
+ * - `revoke-error`: a provider's `onRevoke` failed; `reason` is why it was revoked (`revoke`, `revoke-all`,
+ *   `user-deleted`).
  */
 export type CredentialUseType =
   | 'acquired'
@@ -555,7 +624,8 @@ export type CredentialUseType =
   | 'refreshed'
   | 'factory-error'
   | 'connect-used'
-  | 'connect-refused';
+  | 'connect-refused'
+  | 'revoke-error';
 
 /**
  * Why a connect page refused: `signed_in_browser_required` (a browser that didn't sign in as the link's user), the
@@ -579,9 +649,12 @@ export interface CredentialUseEvent {
   caller: CredentialChangeCaller;
   /** When it happened, in epoch milliseconds. */
   at: number;
-  /** The stage of a `factory-error` (`factory`, `refresh` or `source`), or the {@link ConnectRefusalReason}. */
+  /**
+   * The stage of a `factory-error` (`factory`, `refresh` or `source`), the {@link ConnectRefusalReason}, or the
+   * {@link CredentialRevokeReason} of a `revoke-error`.
+   */
   reason?: string;
-  /** The error ID of a `factory-error`, as the client and the error log show it. */
+  /** The error ID of a `factory-error` or `revoke-error`, as the client and the error log show it. */
   errorId?: string;
 }
 

@@ -267,10 +267,13 @@ export class CredentialChangeRefusedError extends AuthInternalError {
   }
 }
 
-/** Where getting a credential failed: the provider's `factory`, its `refresh`, or `authProvidersVault.source`. */
-export type CredentialFailureStage = 'factory' | 'refresh' | 'source';
+/**
+ * Where a credential failed: the provider's `factory`, its `refresh`, `authProvidersVault.source`, or its `onRevoke`
+ * (`revoke`).
+ */
+export type CredentialFailureStage = 'factory' | 'refresh' | 'source' | 'revoke';
 
-/** What is logged of an error a credential factory, refresh or source threw: never its message. */
+/** What is logged of an error a credential factory, refresh, source or `onRevoke` threw: never its message. */
 export interface CredentialFailureSummary {
   name: string;
   code?: string | number;
@@ -281,11 +284,13 @@ const FAILURE_MESSAGES: Record<CredentialFailureStage, (provider: string) => str
   factory: (provider) => `The credential of auth provider "${provider}" could not be loaded`,
   refresh: (provider) => `The credential of auth provider "${provider}" could not be refreshed`,
   source: (provider) => `authProvidersVault.source failed on the credential of auth provider "${provider}"`,
+  revoke: (provider) => `The credential of auth provider "${provider}" could not be revoked upstream`,
 };
 
 /**
- * Thrown in place of an error a credential factory, refresh or source threw. Its message is fixed and names only the
- * provider, so the client sees it with the error ID; the server logs the original as `failure`, its message at debug.
+ * Thrown in place of an error a credential factory, refresh or source threw, or the `onRevoke` of a provider with
+ * `strictRevoke`. Its message is fixed and names only the provider, so the client sees it with the error ID; the server
+ * logs the original as `failure`, its message at debug.
  */
 export class CredentialProviderFailedError extends AuthInternalError {
   override readonly isPublic = true;

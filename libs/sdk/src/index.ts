@@ -1088,6 +1088,9 @@ export type {
   CredentialUseType,
   ConnectRefusalReason,
   CredentialAuditOptions,
+  CredentialRevokeContext,
+  CredentialRevokeFn,
+  CredentialRevokeReason,
 } from '@frontmcp/auth';
 // The `credential.audit` log lines of authProvidersVault.audit, and the hash they log for an id
 export { credentialAuditId, type CredentialAuditRecord } from './auth/vault/credential-audit';

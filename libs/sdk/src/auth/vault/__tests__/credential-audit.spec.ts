@@ -54,7 +54,15 @@ const providers: CredentialProviderConfig[] = [
     factory: async () => ({ type: 'bearer', token: FACTORY_TOKEN }),
     refresh: async () => ({ type: 'bearer', token: REFRESHED_TOKEN }),
   },
-  { name: 'notes', scope: 'user', loading: 'lazy', factory: async () => null },
+  {
+    name: 'notes',
+    scope: 'user',
+    loading: 'lazy',
+    factory: async () => null,
+    onRevoke: async (credential) => {
+      throw new Error(`revocation endpoint refused ${credential.type === 'api_key' ? credential.key : ''}`);
+    },
+  },
   {
     name: 'broken',
     scope: 'user',
@@ -116,6 +124,7 @@ describe('authProvidersVault.audit: true', () => {
       { type: 'factory-error', providers: ['broken'], outcome: 'failure', reason: 'factory' },
       { type: 'set', providers: ['notes'], outcome: 'success', reason: undefined },
       { type: 'rotated', providers: ['notes'], outcome: 'success', reason: undefined },
+      { type: 'revoke-error', providers: ['notes'], outcome: 'failure', reason: 'revoke' },
       { type: 'revoked', providers: ['notes'], outcome: 'success', reason: undefined },
     ]);
   });
@@ -198,8 +207,8 @@ describe('a credential use listener that fails', () => {
       await server.dispose();
     }
 
-    expect(uses).toEqual(['acquired', 'refreshed', 'factory-error']);
+    expect(uses).toEqual(['acquired', 'refreshed', 'factory-error', 'revoke-error']);
     const warnings = records.filter((record) => record.message.includes('A credential use listener failed'));
-    expect(warnings).toHaveLength(6);
+    expect(warnings).toHaveLength(8);
   });
 });

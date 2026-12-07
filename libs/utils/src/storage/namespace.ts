@@ -6,7 +6,15 @@
  */
 
 import { StorageNotSupportedError } from './errors';
-import type { MessageHandler, NamespacedStorage, SetEntry, SetOptions, StorageAdapter, Unsubscribe } from './types';
+import type {
+  MessageHandler,
+  NamespacedStorage,
+  SetEntry,
+  SetMemberOptions,
+  SetOptions,
+  StorageAdapter,
+  Unsubscribe,
+} from './types';
 import { escapeGlob } from './utils/pattern';
 import { extendTtlByReading } from './utils/ttl';
 
@@ -217,6 +225,21 @@ export class NamespacedStorageImpl implements NamespacedStorage {
       throw new StorageNotSupportedError('setIfEquals', 'this storage adapter');
     }
     return this.adapter.setIfEquals(this.prefixKey(key), expectedValue, value);
+  }
+
+  async addToSet(key: string, members: string[], options?: SetMemberOptions): Promise<void> {
+    if (!this.adapter.addToSet) throw new StorageNotSupportedError('addToSet', 'this storage adapter');
+    return this.adapter.addToSet(this.prefixKey(key), members, options);
+  }
+
+  async removeFromSet(key: string, members: string[]): Promise<void> {
+    if (!this.adapter.removeFromSet) throw new StorageNotSupportedError('removeFromSet', 'this storage adapter');
+    return this.adapter.removeFromSet(this.prefixKey(key), members);
+  }
+
+  async setMembers(key: string): Promise<string[]> {
+    if (!this.adapter.setMembers) throw new StorageNotSupportedError('setMembers', 'this storage adapter');
+    return this.adapter.setMembers(this.prefixKey(key));
   }
 
   // ============================================
