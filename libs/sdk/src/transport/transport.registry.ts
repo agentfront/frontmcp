@@ -124,7 +124,7 @@ export class TransportService {
   private readonly MAX_SESSION_HISTORY = 10000;
 
   /**
-   * Session store for transport persistence (Redis or Vercel KV)
+   * Session store for transport persistence (Redis or Upstash)
    * Used to persist session metadata across server restarts
    */
   private sessionStore?: SessionStore & {
@@ -143,13 +143,13 @@ export class TransportService {
   private persistenceConfig?: false | TransportPersistenceConfigInput;
 
   /**
-   * Pending store configuration for async initialization. Either a Redis/Vercel KV
+   * Pending store configuration for async initialization. Either a Redis/Upstash
    * shape or a `{ sqlite: ... }` shape — discriminated in `createSessionStore`.
    */
   private pendingStoreConfig?: SessionStoreFactoryOptions;
 
   /** Set when the configured backend is SQLite. Used for telemetry-only branching. */
-  private backendKind: 'redis' | 'vercel-kv' | 'sqlite' | undefined;
+  private backendKind: 'redis' | 'upstash' | 'sqlite' | undefined;
 
   /**
    * Stable key prefix for transport session keys, persisted from config at construction time.
@@ -285,7 +285,7 @@ export class TransportService {
 
     // Initialize session store if persistence is enabled. Simplified format:
     //   false       = explicitly disabled
-    //   { redis }   = Redis/Vercel KV backend
+    //   { redis }   = Redis/Upstash backend
     //   { sqlite }  = SQLite backend (issue #401)
     //   undefined   = not configured
     if (persistenceConfig !== false && persistenceConfig?.sqlite) {
@@ -309,7 +309,7 @@ export class TransportService {
       // Use factory to create appropriate session store based on provider
       const redisConfig = persistenceConfig.redis;
       const providerType = 'provider' in redisConfig ? redisConfig.provider : 'redis';
-      this.backendKind = providerType === 'vercel-kv' ? 'vercel-kv' : 'redis';
+      this.backendKind = providerType === 'upstash' ? 'upstash' : 'redis';
 
       // Override keyPrefix for transport persistence (separate from auth sessions)
       // Cast to RedisOptions since we're modifying the config
@@ -358,7 +358,7 @@ export class TransportService {
 
     try {
       const store = await createSessionStore(storeConfig, this.scope.logger.child('SessionStore'));
-      // Cast to our extended type. Redis / VercelKV stores expose
+      // Cast to our extended type. Redis / Upstash stores expose
       // `ping` + `disconnect`; the SQLite store exposes `close`. The
       // `destroy()` path below selects the right teardown method by
       // probing for both.
@@ -497,7 +497,7 @@ export class TransportService {
 
   /**
    * Drain the configured session store and clear the reference. Probes
-   * for `disconnect` (Redis / VercelKV) first, then `close` (SQLite,
+   * for `disconnect` (Redis / Upstash) first, then `close` (SQLite,
    * which owns a `better-sqlite3` Database handle and MUST be closed
    * to release the file descriptor). Both the normal `destroy()` and
    * the startup ping-failure path route through here so SQLite stores
@@ -545,7 +545,7 @@ export class TransportService {
     return true;
   }
 
-  /** True when a backend (Redis / Vercel KV / SQLite) was wired at construction.
+  /** True when a backend (Redis / Upstash / SQLite) was wired at construction.
    *  Note: this reflects construction-time intent, not live connection state.
    *  A `false` here means no backend was configured at all; a `true` does NOT
    *  guarantee the store is currently reachable — use `pingSessionStore()` for
@@ -556,7 +556,7 @@ export class TransportService {
 
   /** The backend kind selected at construction (`undefined` if none). Used by
    *  the orphan-sqlite WARN guard in scope.instance.ts and by error telemetry. */
-  getBackendKind(): 'redis' | 'vercel-kv' | 'sqlite' | undefined {
+  getBackendKind(): 'redis' | 'upstash' | 'sqlite' | undefined {
     return this.backendKind;
   }
 
@@ -565,8 +565,8 @@ export class TransportService {
     switch (this.backendKind) {
       case 'sqlite':
         return 'SQLite';
-      case 'vercel-kv':
-        return 'Vercel KV';
+      case 'upstash':
+        return 'Upstash';
       case 'redis':
         return 'Redis';
       default:
@@ -575,14 +575,14 @@ export class TransportService {
   }
 
   /**
-   * Slide the stored session's TTL while this instance is serving it. Redis and Vercel KV
+   * Slide the stored session's TTL while this instance is serving it. Redis and Upstash
    * session stores extend the TTL on read, so a plain `get` is enough. Throttled per session
    * to a quarter of the TTL, fire-and-forget.
    */
   private refreshStoredSessionTtl(sessionId: string): void {
     const store = this.sessionStore;
     const ttlMs = this.getDefaultTtlMs();
-    if (!store || !ttlMs || (this.backendKind !== 'redis' && this.backendKind !== 'vercel-kv')) return;
+    if (!store || !ttlMs || (this.backendKind !== 'redis' && this.backendKind !== 'upstash')) return;
 
     const now = Date.now();
     const last = this.lastTtlRefreshAt.get(sessionId);

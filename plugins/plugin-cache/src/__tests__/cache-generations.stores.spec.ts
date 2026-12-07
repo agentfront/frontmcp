@@ -1,19 +1,19 @@
 /**
- * The generations each store keeps so entries can be invalidated (#1628): memory, Redis and Vercel KV, with only the
+ * The generations each store keeps so entries can be invalidated (#1628): memory, Redis and Upstash, with only the
  * GET and SET commands a shared store already serves.
  */
 import { CacheAccessor } from '../cache.accessor';
 import { generationKeysOfCall, generationKeysOfTarget } from '../cache.keys';
 import CacheMemoryProvider from '../providers/cache-memory.provider';
 import CacheRedisProvider from '../providers/cache-redis.provider';
-import CacheVercelKvProvider from '../providers/cache-vercel-kv.provider';
+import CacheUpstashProvider from '../providers/cache-upstash.provider';
 import { createFakeRedis } from './fixtures/fake-redis.fixture';
 
 const mockKvMget = jest.fn();
 const mockKvSet = jest.fn();
 
-jest.mock('@vercel/kv', () => ({
-  createClient: jest.fn(() => ({
+jest.mock('@upstash/redis', () => ({
+  Redis: jest.fn(() => ({
     set: mockKvSet,
     get: jest.fn(),
     mget: mockKvMget,
@@ -82,8 +82,8 @@ describe('store generations', () => {
     expect(client.mget).not.toHaveBeenCalled();
   });
 
-  it('reads generations on Vercel KV with one MGET, and sets them with their TTL, under its key prefix', async () => {
-    const store = new CacheVercelKvProvider({ url: 'https://kv.example', token: 't' });
+  it('reads generations on Upstash with one MGET, and sets them with their TTL, under its key prefix', async () => {
+    const store = new CacheUpstashProvider({ url: 'https://kv.example', token: 't' });
     mockKvMget.mockResolvedValueOnce(['g-1', null]);
 
     await store.renewGenerations(['generation:tag:x'], 360);

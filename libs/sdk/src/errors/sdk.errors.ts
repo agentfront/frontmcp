@@ -250,23 +250,20 @@ export class AgentMethodNotAvailableError extends InternalMcpError {
 }
 
 /**
- * Thrown when Vercel KV does not support a feature.
+ * Thrown when the Upstash store of the `redis` option does not serve a feature.
  */
-export class VercelKvNotSupportedError extends InternalMcpError {
+export class UpstashNotSupportedError extends InternalMcpError {
   constructor(feature: string) {
-    super(`Vercel KV does not support: ${feature}`, 'VERCEL_KV_NOT_SUPPORTED');
+    super(`Upstash does not support: ${feature}`, 'UPSTASH_NOT_SUPPORTED');
   }
 }
 
 /**
- * Thrown when Vercel KV async initialization is required.
+ * Thrown when Upstash async initialization is required.
  */
-export class VercelKvAsyncInitRequiredError extends InternalMcpError {
+export class UpstashAsyncInitRequiredError extends InternalMcpError {
   constructor(message?: string) {
-    super(
-      message || 'Vercel KV requires async initialization. Call init() before use.',
-      'VERCEL_KV_ASYNC_INIT_REQUIRED',
-    );
+    super(message || 'Upstash requires async initialization. Call init() before use.', 'UPSTASH_ASYNC_INIT_REQUIRED');
   }
 }
 

@@ -415,7 +415,7 @@ describe('duties in a server and in createContainer()', () => {
       fallback: 'error',
     };
     expect(dutyStorageConfig(undefined)).toEqual(sqlite);
-    expect(dutyStorageConfig(redisOptionsSchema.parse({ provider: 'vercel-kv' }))).toEqual(sqlite);
+    expect(dutyStorageConfig(redisOptionsSchema.parse({ provider: 'upstash' }))).toEqual(sqlite);
 
     expect(dutyStorageConfig({ url: 'redis://cache.internal:6379' })).toMatchObject({
       type: 'redis',

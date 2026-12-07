@@ -1,6 +1,6 @@
 /**
  * Issue #646 — the elicitation factory (a) refused startup whenever the
- * ambient KV_REST_API_URL was set, even next to a real `elicitation.redis`, and
+ * ambient KV_REST_API_URL was set, even next to a real `elicitation.redis` (2.0 no longer reads it), and
  * (b) logged `type: 'memory'` for a Redis-backed store because the type was
  * guessed from env vars instead of the resolved config.
  */
@@ -60,15 +60,10 @@ describe('createElicitationStore — backend selection (#646)', () => {
     expect(type).toBe('upstash');
   });
 
-  it('still throws when the resolved store is vercel-kv', async () => {
-    await expect(createElicitationStore({ redis: { provider: 'vercel-kv' } })).rejects.toBeInstanceOf(
+  it("still throws when the store is the redis option's Upstash store, which runs without pub/sub", async () => {
+    await expect(createElicitationStore({ redis: { provider: 'upstash' } })).rejects.toBeInstanceOf(
       ElicitationNotSupportedError,
     );
-  });
-
-  it('still throws when only the ambient KV_REST_API_URL selects the backend', async () => {
-    process.env['KV_REST_API_URL'] = 'https://kv.example.invalid';
-    await expect(createElicitationStore({})).rejects.toBeInstanceOf(ElicitationNotSupportedError);
   });
 
   it.each([

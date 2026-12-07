@@ -1,15 +1,15 @@
 import { type EventId, type EventStore, type JSONRPCMessage, type StreamId } from '@frontmcp/protocol';
 import { createRedisConnection, type FrontMcpRedisClient } from '@frontmcp/utils';
 
-import { isVercelKvProvider, redisConnectionOfOptions, type RedisOptionsInput } from '../../common';
+import { isUpstashProvider, redisConnectionOfOptions, type RedisOptionsInput } from '../../common';
 import { normalizeRedisOptions } from '../../common/types/options/redis/schema';
 import { InternalMcpError } from '../../errors/mcp.error';
-import { VercelKvNotSupportedError } from '../../errors/sdk.errors';
+import { UpstashNotSupportedError } from '../../errors/sdk.errors';
 
 export interface RedisEventStoreOptions {
   /**
    * Redis configuration.
-   * Supports both Redis (ioredis) and Vercel KV providers.
+   * Redis (ioredis); the Upstash provider has no Redis Streams.
    */
   redis: RedisOptionsInput;
 
@@ -86,9 +86,9 @@ export class RedisEventStore implements EventStore {
           'INVALID_REDIS_CONFIG',
         );
       }
-      if (isVercelKvProvider(redis)) {
-        // Vercel KV doesn't support Redis Streams (XADD/XRANGE)
-        throw new VercelKvNotSupportedError(
+      if (isUpstashProvider(redis)) {
+        // The Upstash REST store does not serve Redis Streams (XADD/XRANGE) here
+        throw new UpstashNotSupportedError(
           'Redis Streams (required for EventStore). Use standard Redis provider instead',
         );
       }

@@ -301,9 +301,9 @@ export type {
 export { RedisSessionStore } from './redis-session.store';
 export type { RedisSessionStoreConfig } from './redis-session.store';
 
-// Vercel KV Session Store
-export { VercelKvSessionStore } from './vercel-kv-session.store';
-export type { VercelKvSessionConfig } from './vercel-kv-session.store';
+// Upstash Session Store
+export { UpstashSessionStore } from './upstash-session.store';
+export type { UpstashSessionConfig } from './upstash-session.store';
 
 // Orchestrated Token Store
 export { InMemoryOrchestratedTokenStore } from './orchestrated-token.store';

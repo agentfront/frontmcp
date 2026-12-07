@@ -65,6 +65,34 @@ async function loadUpstashRedis(): Promise<UpstashRedisModule> {
   }
 }
 
+/** Where an Upstash client connects; both default to `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`. */
+export interface UpstashConnection {
+  url?: string;
+  token?: string;
+}
+
+/**
+ * Build an `@upstash/redis` REST client that reads values back exactly as stored, for a store that
+ * talks to Upstash directly rather than through {@link UpstashStorageAdapter}.
+ *
+ * @param connection - URL and token; each falls back to its environment variable
+ * @returns The client, typed as the subset of it the caller uses
+ */
+export async function createUpstashClient<TClient = UpstashRedis>(
+  connection: UpstashConnection = {},
+): Promise<TClient> {
+  const url = connection.url ?? process.env['UPSTASH_REDIS_REST_URL'];
+  const token = connection.token ?? process.env['UPSTASH_REDIS_REST_TOKEN'];
+  if (!url || !token) {
+    throw new StorageConfigError(
+      'upstash',
+      'Pass url and token, or set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.',
+    );
+  }
+  const { Redis } = await loadUpstashRedis();
+  return new Redis({ url, token, automaticDeserialization: false }) as unknown as TClient;
+}
+
 /**
  * Polling interval for pub/sub in milliseconds.
  */

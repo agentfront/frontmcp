@@ -48,7 +48,7 @@ function storageConfigOf(options: EventSubscriptionStoreOptions): StorageConfig 
   if (!redis) return { type: 'memory' };
   if (!isRedisConnectionOptions(redis)) {
     throw new EventSubscriptionStoreError(
-      'Vercel KV has no atomic compare-and-set, which subscription updates need. ' +
+      'Upstash has no atomic compare-and-set here, which subscription updates need. ' +
         'Use a Redis server in events.store.redis, or events.store.sqlite.',
     );
   }

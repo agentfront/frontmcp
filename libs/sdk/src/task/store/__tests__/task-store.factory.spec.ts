@@ -5,7 +5,7 @@ import { createMemoryStorage, createStorage } from '@frontmcp/utils';
 import {
   createMemoryTaskStore,
   createTaskStore,
-  resolvesToVercelKvTaskBackend,
+  resolvesToUpstashTaskBackend,
   TaskStoreNotSupportedError,
 } from '../task-store.factory';
 
@@ -114,54 +114,36 @@ describe('task-store.factory', () => {
   it('createTaskStore throws for Edge runtime with memory-only config', async () => {
     await expect(createTaskStore({ isEdgeRuntime: true })).rejects.toBeInstanceOf(TaskStoreNotSupportedError);
   });
-  describe('Vercel KV detection (#646)', () => {
-    const original = process.env['KV_REST_API_URL'];
-    afterEach(() => {
-      if (original === undefined) delete process.env['KV_REST_API_URL'];
-      else process.env['KV_REST_API_URL'] = original;
+  describe("the redis option's Upstash store (#646)", () => {
+    it('rejects it: it runs without pub/sub', async () => {
+      const created = createTaskStore({ redis: { provider: 'upstash' } });
+      await expect(created).rejects.toBeInstanceOf(TaskStoreNotSupportedError);
+      await expect(created).rejects.toThrow("tasks.storage: { type: 'upstash', upstash: { enablePubSub: true } }");
     });
 
-    it('rejects an explicit vercel-kv provider', async () => {
-      await expect(createTaskStore({ redis: { provider: 'vercel-kv' } })).rejects.toBeInstanceOf(
-        TaskStoreNotSupportedError,
+    it('rejects a Vercel KV provider, naming BC2-052', async () => {
+      await expect(createTaskStore({ redis: { provider: 'vercel-kv' } as never })).rejects.toThrow(
+        /redis\.provider 'vercel-kv' is removed \(BC2-052\)/,
       );
     });
 
-    it('rejects the ambient KV_REST_API_URL when no backend is configured', async () => {
+    it('ignores KV_REST_API_URL, which 2.0 no longer reads', async () => {
+      const original = process.env['KV_REST_API_URL'];
       process.env['KV_REST_API_URL'] = 'https://kv.example.invalid';
-      await expect(createTaskStore({})).rejects.toBeInstanceOf(TaskStoreNotSupportedError);
+      try {
+        const { type } = await createTaskStore({ storage: { type: 'memory' } });
+        expect(type).toBe('memory');
+      } finally {
+        if (original === undefined) delete process.env['KV_REST_API_URL'];
+        else process.env['KV_REST_API_URL'] = original;
+      }
     });
 
-    it.each([{}, { type: 'auto' as const }])(
-      'rejects the ambient KV_REST_API_URL when storage is %j (auto-detection would pick Vercel KV)',
-      async (storage) => {
-        process.env['KV_REST_API_URL'] = 'https://kv.example.invalid';
-        await expect(createTaskStore({ storage })).rejects.toBeInstanceOf(TaskStoreNotSupportedError);
-        expect(resolvesToVercelKvTaskBackend(undefined, storage)).toBe(true);
-      },
-    );
-
-    it('ignores the ambient KV_REST_API_URL when a backend is explicitly configured', async () => {
-      process.env['KV_REST_API_URL'] = 'https://kv.example.invalid';
-      const { type } = await createTaskStore({ storage: { type: 'memory' } });
-      expect(type).toBe('memory');
-    });
-
-    it('gives a provided redis option precedence over ambient Vercel KV when storage is type auto', async () => {
-      process.env['KV_REST_API_URL'] = 'https://kv.example.invalid';
-      const redis = { provider: 'redis' as const, host: 'localhost', port: 1 };
-      expect(resolvesToVercelKvTaskBackend(redis, { type: 'auto' })).toBe(false);
-      (createStorage as jest.Mock).mockClear();
-      await createTaskStore({ redis, storage: { type: 'auto' }, keyPrefix: 'test:auto-redis:' });
-      expect((createStorage as jest.Mock).mock.calls[0]?.[0]).toMatchObject({ type: 'redis' });
-    });
-
-    it('resolvesToVercelKvTaskBackend reports explicit config before the environment', () => {
-      process.env['KV_REST_API_URL'] = 'https://kv.example.invalid';
-      expect(resolvesToVercelKvTaskBackend()).toBe(true);
-      expect(resolvesToVercelKvTaskBackend({ provider: 'vercel-kv' })).toBe(true);
-      expect(resolvesToVercelKvTaskBackend({ provider: 'redis', host: 'localhost' })).toBe(false);
-      expect(resolvesToVercelKvTaskBackend(undefined, { type: 'memory' })).toBe(false);
+    it('resolvesToUpstashTaskBackend reports the redis option, and an explicit storage wins', () => {
+      expect(resolvesToUpstashTaskBackend()).toBe(false);
+      expect(resolvesToUpstashTaskBackend({ provider: 'upstash' })).toBe(true);
+      expect(resolvesToUpstashTaskBackend({ provider: 'redis', host: 'localhost' })).toBe(false);
+      expect(resolvesToUpstashTaskBackend({ provider: 'upstash' }, { type: 'memory' })).toBe(false);
     });
   });
 });

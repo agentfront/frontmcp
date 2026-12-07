@@ -217,8 +217,8 @@ export {
   isSessionSecretConfigured,
   // Redis Session Store
   RedisSessionStore,
-  // Vercel KV Session Store
-  VercelKvSessionStore,
+  // Upstash Session Store
+  UpstashSessionStore,
   // Orchestrated Token Store
   InMemoryOrchestratedTokenStore,
   StorageOrchestratedTokenStore,
@@ -382,8 +382,8 @@ export type {
   RateLimitResult,
   // Redis Session Store types
   RedisSessionStoreConfig,
-  // Vercel KV Session Store types
-  VercelKvSessionConfig,
+  // Upstash Session Store types
+  UpstashSessionConfig,
   // Orchestrated Token Store types
   InMemoryOrchestratedTokenStoreOptions,
   StorageOrchestratedTokenStoreOptions,

@@ -8,6 +8,7 @@ import {
   mergeRedisUrlFields,
   redisClientProblem,
   UNSUPPORTED_REDIS_CLIENT_MESSAGE,
+  vercelKvRemovedMessage,
   type RedisClientInput,
   type RedisClusterOption,
 } from '@frontmcp/utils';
@@ -21,7 +22,7 @@ import type { PubsubOptionsInterface, RedisOptionsInterface } from './interfaces
 /**
  * Supported storage providers schema.
  */
-export const storageProviderSchema = z.enum(['redis', 'vercel-kv']);
+export const storageProviderSchema = z.enum(['redis', 'upstash']);
 export type StorageProvider = z.infer<typeof storageProviderSchema>;
 
 // ============================================
@@ -152,35 +153,35 @@ export const redisProviderSchema = z
 export type RedisProviderOptions = z.infer<typeof redisProviderSchema>;
 
 // ============================================
-// Vercel KV Provider Configuration
+// Upstash Provider Configuration
 // ============================================
 
 /**
- * Vercel KV provider configuration
- * Uses environment variables by default (KV_REST_API_URL, KV_REST_API_TOKEN)
+ * Upstash Redis over its REST API (`@upstash/redis`), which needs no TCP socket.
+ * Uses environment variables by default (UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN)
  */
-export const vercelKvProviderSchema = z
+export const upstashProviderSchema = z
   .object({
     /**
      * Storage provider type
      */
-    provider: z.literal('vercel-kv'),
+    provider: z.literal('upstash'),
 
     /**
-     * KV REST API URL
-     * @default process.env.KV_REST_API_URL
+     * Upstash REST URL
+     * @default process.env.UPSTASH_REDIS_REST_URL
      */
     url: z.string().url().optional(),
 
     /**
-     * KV REST API Token
-     * @default process.env.KV_REST_API_TOKEN
+     * Upstash REST token
+     * @default process.env.UPSTASH_REDIS_REST_TOKEN
      */
     token: z.string().optional(),
   })
   .merge(commonOptionsSchema);
 
-export type VercelKvProviderOptions = z.infer<typeof vercelKvProviderSchema>;
+export type UpstashProviderOptions = z.infer<typeof upstashProviderSchema>;
 
 // ============================================
 // Legacy Redis Schema (backwards compatibility)
@@ -190,10 +191,13 @@ export type VercelKvProviderOptions = z.infer<typeof vercelKvProviderSchema>;
  * Legacy Redis configuration without provider field
  * Automatically transforms to redis provider
  */
-const legacyRedisSchema = redisConnectionSchema.merge(commonOptionsSchema).transform((val) => ({
-  ...val,
-  provider: 'redis' as const,
-}));
+const legacyRedisSchema = redisConnectionSchema
+  .extend({ provider: z.undefined().optional() })
+  .merge(commonOptionsSchema)
+  .transform((val) => ({
+    ...val,
+    provider: 'redis' as const,
+  }));
 
 // ============================================
 // Redis URL Schema
@@ -431,6 +435,8 @@ function hasOwnMessage(entry: { code?: string; path?: ReadonlyArray<PropertyKey>
  */
 function redisUnionError(issue: UnionIssueLike): string | undefined {
   const input = (typeof issue.input === 'object' && issue.input !== null ? issue.input : {}) as Record<string, unknown>;
+  if (input['provider'] === 'vercel-kv')
+    return vercelKvRemovedMessage("redis.provider 'vercel-kv'", "provider: 'upstash'");
   if (input['client'] !== undefined) {
     const beside = ['host', 'port', 'password', 'db', 'tls', 'url', 'cluster'].filter(
       (field) => input[field] !== undefined,
@@ -455,7 +461,7 @@ function redisUnionError(issue: UnionIssueLike): string | undefined {
 
 /**
  * Shared storage configuration
- * Supports both Redis and Vercel KV providers.
+ * Supports Redis and Upstash providers.
  *
  * @example Redis (explicit provider)
  * ```typescript
@@ -474,10 +480,10 @@ function redisUnionError(issue: UnionIssueLike): string | undefined {
  * }
  * ```
  *
- * @example Vercel KV (uses env vars by default)
+ * @example Upstash (uses env vars by default)
  * ```typescript
  * {
- *   provider: 'vercel-kv',
+ *   provider: 'upstash',
  * }
  * ```
  *
@@ -488,12 +494,12 @@ function redisUnionError(issue: UnionIssueLike): string | undefined {
  * }
  * ```
  *
- * @example Vercel KV (explicit config)
+ * @example Upstash (explicit config)
  * ```typescript
  * {
- *   provider: 'vercel-kv',
- *   url: 'https://my-kv.vercel-storage.com',
- *   token: 'my-token',
+ *   provider: 'upstash',
+ *   url: process.env.UPSTASH_REDIS_REST_URL,
+ *   token: process.env.UPSTASH_REDIS_REST_TOKEN,
  * }
  * ```
  */
@@ -504,7 +510,7 @@ export const redisOptionsSchema = z
       redisUrlSchema,
       redisClusterNodesSchema,
       redisProviderSchema,
-      vercelKvProviderSchema,
+      upstashProviderSchema,
       legacyRedisSchema,
       redisClientSchema,
     ],
@@ -543,16 +549,16 @@ export type RedisOptionsInput = RedisOptionsInterface;
 // ============================================
 
 /**
- * Pub/Sub configuration (requires Redis, not compatible with Vercel KV)
+ * Pub/Sub configuration (requires Redis, not compatible with Upstash)
  *
  * Use this when you need pub/sub features like resource subscriptions
- * but want to use Vercel KV for sessions/cache.
+ * but want to use Upstash for sessions/cache.
  *
  * @example Hybrid config
  * ```typescript
  * {
- *   redis: { provider: 'vercel-kv' },  // sessions/cache
- *   pubsub: { host: 'localhost' },      // pub/sub
+ *   redis: { provider: 'upstash' },  // sessions/cache
+ *   pubsub: { host: 'localhost' },    // pub/sub
  * }
  * ```
  */
@@ -586,10 +592,10 @@ export function isRedisProvider(options: RedisOptions): options is RedisProvider
 }
 
 /**
- * Check if options are for Vercel KV provider
+ * Check if options are for the Upstash provider
  */
-export function isVercelKvProvider(options: RedisOptions | RedisOptionsInput): options is VercelKvProviderOptions {
-  return 'provider' in options && options.provider === 'vercel-kv';
+export function isUpstashProvider(options: RedisOptions | RedisOptionsInput): options is UpstashProviderOptions {
+  return 'provider' in options && options.provider === 'upstash';
 }
 
 /**

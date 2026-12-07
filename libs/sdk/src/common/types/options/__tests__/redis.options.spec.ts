@@ -9,7 +9,7 @@ import {
   type RedisOptionsInput,
 } from '../redis';
 
-// Helper to safely access redis properties (handles union type with Vercel KV)
+// Helper to safely access redis properties (handles union type with Upstash)
 function getRedisProperty<K extends string>(redis: RedisOptions | undefined, key: K): unknown {
   if (!redis) return undefined;
   return (redis as unknown as Record<string, unknown>)[key];
@@ -290,9 +290,9 @@ describe('redis: { url } (#680)', () => {
     expect(result).toMatchObject({ provider: 'redis', keyPrefix: 'app:', defaultTtlMs: 1000 });
   });
 
-  it('still parses a vercel-kv url as Vercel KV', () => {
-    const result = redisOptionsSchema.parse({ provider: 'vercel-kv', url: 'https://kv.example.com', token: 't' });
-    expect(result).toMatchObject({ provider: 'vercel-kv', url: 'https://kv.example.com' });
+  it('still parses an upstash url as Upstash', () => {
+    const result = redisOptionsSchema.parse({ provider: 'upstash', url: 'https://kv.upstash.io', token: 't' });
+    expect(result).toMatchObject({ provider: 'upstash', url: 'https://kv.upstash.io', keyPrefix: 'mcp:' });
   });
 
   it.each([
@@ -412,8 +412,8 @@ describe('a redis with neither host nor url', () => {
 
   it.each([
     [{ host: '' }],
-    [{ provider: 'vercel-kv', keyPrefix: 5 }],
-    [{ provider: 'upstash' }],
+    [{ provider: 'upstash', keyPrefix: 5 }],
+    [{ provider: 'memcached' }],
     ['redis://localhost'],
   ])('keeps the message of another mistake, such as %j', (input) => {
     expect(messagesOf(redisOptionsSchema, input)).toEqual(['Invalid input']);

@@ -1,16 +1,16 @@
 /**
- * The lock a `singleFlight` call takes on a shared store (#1628): Redis and Vercel KV.
+ * The lock a `singleFlight` call takes on a shared store (#1628): Redis and Upstash.
  */
 import { RELEASE_LOCK_SCRIPT } from '../providers/cache-lock.script';
 import CacheRedisProvider from '../providers/cache-redis.provider';
-import CacheVercelKvProvider from '../providers/cache-vercel-kv.provider';
+import CacheUpstashProvider from '../providers/cache-upstash.provider';
 import { createFakeRedis } from './fixtures/fake-redis.fixture';
 
 const mockKvSet = jest.fn();
 const mockKvEval = jest.fn();
 
-jest.mock('@vercel/kv', () => ({
-  createClient: jest.fn(() => ({
+jest.mock('@upstash/redis', () => ({
+  Redis: jest.fn(() => ({
     set: mockKvSet,
     get: jest.fn(),
     del: jest.fn(),
@@ -34,8 +34,8 @@ describe('store locks for singleFlight', () => {
     expect(client.strings.has('app:lock:k')).toBe(false);
   });
 
-  it('takes a Vercel KV lock with NX, and releases it with its token', async () => {
-    const store = new CacheVercelKvProvider({ url: 'https://kv.example', token: 't' });
+  it('takes a Upstash lock with NX, and releases it with its token', async () => {
+    const store = new CacheUpstashProvider({ url: 'https://kv.example', token: 't' });
     mockKvSet.mockResolvedValueOnce('OK').mockResolvedValueOnce(null);
 
     const token = await store.acquireLock('lock:k', 500);

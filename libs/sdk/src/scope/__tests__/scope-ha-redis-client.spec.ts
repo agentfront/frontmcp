@@ -96,14 +96,14 @@ describe('Scope HA Redis client (#646)', () => {
     expect(fakeClient.quit).toHaveBeenCalledTimes(2);
   });
 
-  it('runs without HA for Vercel KV instead of passing the config to HaManager', async () => {
+  it('runs without HA for Upstash instead of passing the config to HaManager', async () => {
     @App({ id: 'ha-kv', name: 'ha-kv' })
     class HaKvApp {}
 
     const instance = await FrontMcpInstance.createForGraph({
       info: { name: 'ha-kv', version: '0.0.0' },
       apps: [HaKvApp],
-      redis: { provider: 'vercel-kv' },
+      redis: { provider: 'upstash' },
     });
     const [scope] = instance.getScopes() as unknown as HaScope[];
     scopes.push(scope);

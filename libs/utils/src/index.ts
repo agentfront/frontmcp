@@ -442,6 +442,8 @@ export {
   StoragePatternError,
   StorageNotConnectedError,
   EncryptedStorageError,
+  VercelKvRemovedError,
+  vercelKvRemovedMessage,
   // Adapters
   BaseStorageAdapter,
   MemoryStorageAdapter,
@@ -451,6 +453,8 @@ export {
   createVercelKvClient,
   type VercelKvConnection,
   UpstashStorageAdapter,
+  createUpstashClient,
+  type UpstashConnection,
   FileSystemStorageAdapter,
   type FileSystemAdapterOptions,
   // TypedStorage (type-safe JSON wrapper)

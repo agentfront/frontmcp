@@ -4,7 +4,7 @@ import CachePlugin from '../cache.plugin';
 import { CacheStoreToken } from '../cache.symbol';
 import CacheMemoryProvider from '../providers/cache-memory.provider';
 import CacheRedisProvider from '../providers/cache-redis.provider';
-import CacheVercelKvProvider from '../providers/cache-vercel-kv.provider';
+import CacheUpstashProvider from '../providers/cache-upstash.provider';
 
 // Helper type for the memory store's factory provider, which needs no injected dependencies
 type MemoryFactoryProvider = { name: string; provide: symbol; useFactory: () => unknown };
@@ -28,15 +28,9 @@ jest.mock('ioredis', () => {
   }));
 });
 
-// Mock @vercel/kv
-jest.mock('@vercel/kv', () => ({
-  kv: {
-    set: jest.fn(),
-    get: jest.fn(),
-    del: jest.fn(),
-    exists: jest.fn(),
-  },
-  createClient: jest.fn().mockReturnValue({
+// Mock @upstash/redis
+jest.mock('@upstash/redis', () => ({
+  Redis: jest.fn().mockReturnValue({
     set: jest.fn(),
     get: jest.fn(),
     del: jest.fn(),
@@ -153,7 +147,7 @@ describe('CachePlugin', () => {
         expect(typeof tokens[0]).toBe('symbol');
       });
 
-      it('should create Vercel KV provider when global config is vercel-kv', () => {
+      it('should create Upstash provider when global config is upstash', () => {
         const providers = CachePlugin.dynamicProviders({
           type: 'global-store',
           defaultTTL: 1800,
@@ -162,15 +156,15 @@ describe('CachePlugin', () => {
 
         const mockConfig = {
           redis: {
-            provider: 'vercel-kv',
-            url: 'https://kv.vercel.com',
+            provider: 'upstash',
+            url: 'https://kv.upstash.io',
             token: 'secret-token',
             keyPrefix: 'app:',
           },
         };
 
         const result = provider.useFactory(mockConfig);
-        expect(result).toBeInstanceOf(CacheVercelKvProvider);
+        expect(result).toBeInstanceOf(CacheUpstashProvider);
       });
 
       it('should create Redis provider when global config is redis', () => {
@@ -279,7 +273,7 @@ describe('CachePlugin', () => {
         expect(() => provider.useFactory({})).toThrow('Plugin "CachePlugin" requires global "redis" configuration');
       });
 
-      it('should pass defaultTTL to Vercel KV provider', () => {
+      it('should pass defaultTTL to Upstash provider', () => {
         const providers = CachePlugin.dynamicProviders({
           type: 'global-store',
           defaultTTL: 7200,
@@ -288,12 +282,12 @@ describe('CachePlugin', () => {
 
         const mockConfig = {
           redis: {
-            provider: 'vercel-kv',
+            provider: 'upstash',
           },
         };
 
-        const result = provider.useFactory(mockConfig) as CacheVercelKvProvider;
-        expect(result).toBeInstanceOf(CacheVercelKvProvider);
+        const result = provider.useFactory(mockConfig) as CacheUpstashProvider;
+        expect(result).toBeInstanceOf(CacheUpstashProvider);
       });
     });
   });

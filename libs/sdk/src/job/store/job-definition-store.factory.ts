@@ -11,7 +11,7 @@ import {
 
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { type JobDefinitionStore } from './job-definition.interface';
-import { refuseVercelKvJobStore } from './job-state-store.factory';
+import { refuseUpstashJobStore } from './job-state-store.factory';
 import { MemoryJobDefinitionStore } from './memory-job-definition.store';
 import { RedisJobDefinitionStore, type RedisDefinitionStoreLike } from './redis-job-definition.store';
 import { StorageJobDefinitionStore } from './storage-job-definition.store';
@@ -83,7 +83,7 @@ export async function createJobDefinitionStore(
   }
 
   if (options?.redis) {
-    refuseVercelKvJobStore(options.redis);
+    refuseUpstashJobStore(options.redis);
     try {
       const { client, owned } = createRedisConnection({
         ...redisConnectionOf(options.redis as RedisConnectionConfig),

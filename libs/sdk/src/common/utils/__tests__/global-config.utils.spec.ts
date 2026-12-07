@@ -29,12 +29,12 @@ describe('getGlobalStoreConfig', () => {
     });
   });
 
-  it('should return redis config when configured with Vercel KV provider', () => {
+  it('should return redis config when configured with Upstash provider', () => {
     const config = {
       info: mockInfo,
       apps: [],
       redis: {
-        provider: 'vercel-kv' as const,
+        provider: 'upstash' as const,
         url: 'https://kv.vercel.com',
         token: 'secret-token',
         keyPrefix: 'app:',
@@ -44,7 +44,7 @@ describe('getGlobalStoreConfig', () => {
     const result = getGlobalStoreConfig('TestPlugin', config);
 
     expect(result).toEqual({
-      provider: 'vercel-kv',
+      provider: 'upstash',
       url: 'https://kv.vercel.com',
       token: 'secret-token',
       keyPrefix: 'app:',

@@ -97,7 +97,7 @@ import {
 import SkillRegistry from '../skill/skill.registry';
 import { LiveSurface } from '../surface/live-surface';
 import type { InProcessTaskRunner, TaskRegistry, TaskStore } from '../task';
-import { resolvesToVercelKvTaskBackend } from '../task/store/task-backend.utils';
+import { resolvesToUpstashTaskBackend } from '../task/store/task-backend.utils';
 import { describeUnlistedOutputSchemas } from '../tool/tool-output-policy';
 import { ToolInstance } from '../tool/tool.instance';
 import ToolRegistry from '../tool/tool.registry';
@@ -609,24 +609,24 @@ export class Scope extends ScopeEntry {
       );
     }
 
-    // Vercel KV has no pub/sub, so it cannot back tasks. Unless tasks were
-    // explicitly requested, skip them instead of crashing startup (#646).
+    // The redis option's Upstash store runs without pub/sub, so it cannot back tasks. Unless tasks
+    // were explicitly requested, skip them instead of crashing startup (#646).
     const gateTasksRedis = tasksConfig?.redis ?? serverRedisForTasks;
     const tasksUseSqlite = Boolean(tasksConfig?.sqlite ?? (gateTasksRedis ? undefined : serverSqliteForTasks));
-    const tasksUnavailableOnVercelKv =
-      !tasksExplicitlyEnabled && !tasksUseSqlite && resolvesToVercelKvTaskBackend(gateTasksRedis, tasksMemoryStorage);
-    if (tasksUnavailableOnVercelKv && !tasksExplicitlyDisabled) {
+    const tasksUnavailableOnUpstash =
+      !tasksExplicitlyEnabled && !tasksUseSqlite && resolvesToUpstashTaskBackend(gateTasksRedis, tasksMemoryStorage);
+    if (tasksUnavailableOnUpstash && !tasksExplicitlyDisabled) {
       this.logger.warn(
-        '[tasks] Background tasks are disabled: Vercel KV has no pub/sub, which task results and ' +
-          'cancellation require. Serving without tasks. Configure `tasks.redis` with Redis or Upstash ' +
-          'to enable them.',
+        "[tasks] Background tasks are disabled: the redis option's Upstash store runs without pub/sub, which " +
+          'task results and cancellation require. Serving without tasks. Configure `tasks.redis` with Redis, or ' +
+          "`tasks.storage: { type: 'upstash', upstash: { enablePubSub: true } }`, to enable them.",
       );
     }
 
     const shouldInitTasks =
       !tasksExplicitlyDisabled &&
       !tasksUnavailableOnEdge &&
-      !tasksUnavailableOnVercelKv &&
+      !tasksUnavailableOnUpstash &&
       (!this.cliMode || tasksEnabledForCli || isTaskWorker);
 
     const useCliRunner = !isTaskWorker && tasksConfig?.runner === 'cli';

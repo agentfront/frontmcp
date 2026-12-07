@@ -5,14 +5,15 @@
  * for single-node / development; Redis or Upstash is required for multi-node
  * deployments (both support pub/sub for cross-node terminal/cancel routing).
  *
- * Vercel KV is not supported (no pub/sub), matching the elicitation store.
+ * The top-level `redis: { provider: 'upstash' }` runs without pub/sub, so it does not back tasks, matching the
+ * elicitation store; `storage: { type: 'upstash', upstash: { enablePubSub: true } }` does.
  *
  * @module task/store/task-store.factory
  */
 
 import { createMemoryStorage, createStorage, getEnv, type RootStorage, type StorageConfig } from '@frontmcp/utils';
 
-import { isVercelKvProvider, redisStorageConfigOf, type FrontMcpLogger, type RedisOptionsInput } from '../../common';
+import { isUpstashProvider, redisStorageConfigOf, type FrontMcpLogger, type RedisOptionsInput } from '../../common';
 import { normalizeRedisOptions } from '../../common/types/options/redis/schema';
 import { requireOptionalModule } from '../../scope/optional-dependency.util';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
@@ -90,7 +91,7 @@ function detectStorageType(
   return 'memory';
 }
 
-export { resolvesToVercelKvTaskBackend } from './task-backend.utils';
+export { resolvesToUpstashTaskBackend } from './task-backend.utils';
 
 export async function createTaskStore(options: TaskStoreOptions = {}): Promise<TaskStoreResult> {
   const { storage: storageConfig, redis, keyPrefix = 'mcp:task:', logger, isEdgeRuntime = false, sqlite } = options;
@@ -138,21 +139,13 @@ export async function createTaskStore(options: TaskStoreOptions = {}): Promise<T
     if (typeof redisOptions === 'string') {
       throw new TaskStoreNotSupportedError(`Invalid Redis configuration: ${redisOptions}`);
     }
-    if (isVercelKvProvider(redisOptions)) {
+    if (isUpstashProvider(redisOptions)) {
       throw new TaskStoreNotSupportedError(
-        'Vercel KV is not supported for task stores. Task result blocking and cancel signalling require pub/sub. Use Redis or Upstash instead.',
+        "The redis option's Upstash store runs without pub/sub, which task result blocking and cancel signalling " +
+          "require. Use Redis, or tasks.storage: { type: 'upstash', upstash: { enablePubSub: true } }.",
       );
     }
     finalStorageConfig = redisStorageConfigOf(redisOptions);
-  }
-
-  // The ambient `KV_REST_API_URL` only selects Vercel KV when nothing else was
-  // configured — an explicit backend (e.g. a real Redis) must not be shadowed.
-  const explicitBackend = isExplicitStorage(storageConfig) || Boolean(redis);
-  if (finalStorageConfig?.type === 'vercel-kv' || (!explicitBackend && getEnv('KV_REST_API_URL'))) {
-    throw new TaskStoreNotSupportedError(
-      'Vercel KV is not supported for task stores (pub/sub required). Use Redis or Upstash.',
-    );
   }
 
   if (isEdgeRuntime && (!finalStorageConfig || finalStorageConfig.type === 'memory')) {

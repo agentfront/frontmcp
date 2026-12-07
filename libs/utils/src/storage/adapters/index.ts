@@ -9,7 +9,7 @@ export { MemoryStorageAdapter } from './memory';
 export { RedisStorageAdapter, createRedisClient } from './redis';
 export type { CreateRedisClientOptions } from './redis';
 export { VercelKvStorageAdapter, createVercelKvClient, type VercelKvConnection } from './vercel-kv';
-export { UpstashStorageAdapter } from './upstash';
+export { UpstashStorageAdapter, createUpstashClient, type UpstashConnection } from './upstash';
 export { CloudflareKvStorageAdapter } from './cloudflare-kv';
 export { FileSystemStorageAdapter } from './filesystem';
 export type { FileSystemAdapterOptions } from './filesystem';
