@@ -817,18 +817,25 @@ kept whatever their chain. `1` allows only direct delegation, `0` no delegated a
 
 ### Pre-approved contexts come from the session
 
-`approval.preApprovedContexts` lists contexts that skip the approval check entirely. The
-context a call runs in is taken **only** from `authInfo.extra.approvalContext`, which your
-authentication layer sets while establishing the session.
+`approval.preApprovedContexts` lists contexts that skip the approval check entirely, and
+`this.approval.grantContextApproval(toolId, context)` approves the caller in one context. The
+context a call runs in comes **only** from the caller's verified auth info. Map it with
+`contextFrom`, which gets that auth info (`user` holds the token's claims) and returns
+`{ type, identifier }` or `undefined`:
+
+```typescript
+ApprovalPlugin.init({
+  contextFrom: ({ user }) =>
+    typeof user?.project === 'string' ? { type: 'project', identifier: user.project } : undefined,
+});
+```
+
+Without `contextFrom`, the plugin reads `authInfo.extra.approvalContext`, which your own auth
+code may set. A resolver that throws gives no context, so the call is asked to approve.
 
 A `context` field in the gated tool's own arguments is ignored. Do not build a flow that
 expects the caller to declare its context -- the caller of a gated tool must not be able to
-name the context that lets it skip the gate. Set the context when you authenticate:
-
-```typescript
-// In your auth layer, not in tool input
-authInfo.extra.approvalContext = { type: 'project', identifier: resolvedProjectId };
-```
+name the context that lets it skip the gate.
 
 ### How the check decides
 

@@ -30,6 +30,7 @@
 export {
   default as ApprovalPlugin,
   ApprovalPlugin as ApprovalPluginClass,
+  type ApprovalContextResolver,
   type ApprovalPluginOptions,
   type RecheckHeaders,
 } from './approval.plugin';
