@@ -69,6 +69,7 @@ import { LocalPrimaryAuth, validateAuthorizationIssuer } from '../instances/inst
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
+  browserSigninCookie,
   clearedSigninBindingCookie,
   requestHoldsSigninBinding,
   SIGNIN_BINDING_REFUSED,
@@ -1003,11 +1004,14 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     this.logger.info(
       `Federated auth complete: ${selectedProviderIds.length} providers authenticated, redirecting to client`,
     );
-    this.respondToClient(session, { code });
+    this.respondToClient(session, { code }, userSub);
   }
 
-  /** Redirect to the client with the authorization response `params`, and remove the sign-in binding cookie. */
-  private respondToClient(session: FederatedAuthSession, params: Record<string, string>): void {
+  /**
+   * Redirect to the client with the authorization response `params`, and remove the sign-in binding cookie. A sign-in
+   * that succeeded as `signedInSub` names that user in the browser's sign-in cookie.
+   */
+  private respondToClient(session: FederatedAuthSession, params: Record<string, string>, signedInSub?: string): void {
     const localAuth = this.getLocalAuth();
     const url = new URL(session.redirectUri);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
@@ -1019,15 +1023,16 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     // it redeems the code. The issuer discovery and the tokens name for this
     // request (#629), not the boot-time one.
     url.searchParams.set('iss', localAuth.issuerFor(this.rawInput.request));
+    const request = this.rawInput.request;
+    const cookiePath = signinCookiePath(localAuth.issuer, this.scope.fullPath);
+    const redirect = withCookie(
+      httpRespond.redirect(url.toString()),
+      clearedSigninBindingCookie(request, session.pendingAuthId, cookiePath),
+    );
     this.respond(
-      withCookie(
-        httpRespond.redirect(url.toString()),
-        clearedSigninBindingCookie(
-          this.rawInput.request,
-          session.pendingAuthId,
-          signinCookiePath(localAuth.issuer, this.scope.fullPath),
-        ),
-      ),
+      signedInSub && localAuth.requiresSignedInBrowser
+        ? withCookie(redirect, browserSigninCookie(request, signedInSub, localAuth.signingSecret, cookiePath))
+        : redirect,
     );
   }
 

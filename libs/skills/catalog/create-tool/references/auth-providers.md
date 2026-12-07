@@ -191,9 +191,11 @@ flow runs a credential gate **before** `execute()`:
    - `signInRequired: true` — set instead of `authUrl` when the caller isn't signed in: no connect URL works before
      sign-in, so none is given, and the text says `Sign in to this server, then connect github to use deploy_app.`
 
-   The connect link is not yet bound to the browser that received it: until #1694 (in 2.0, before release) binds it,
-   anyone who obtains an unused link can submit a credential through it, so treat a link that passes through the model
-   as a secret. It stays out of the error's own `message`, which reaches logs, spans and request logs.
+   In `local` and `remote` mode the connect link opens only in a browser signed in to the server as the link's user
+   (see [A connect page for a user credential](#a-connect-page-for-a-user-credential)), so it may pass through the
+   model. In `transparent` mode it is bound to no browser: treat it as a secret there, or turn on
+   `authProvidersVault.confirmationCode`. It stays out of the error's own `message`, which reaches logs, spans and
+   request logs.
 
 3. The user opens the URL and connects the credential. A signed-in caller who has no credential vault yet gets one
    created there.
@@ -309,6 +311,22 @@ with a signed-in user (`transparent` and `remote` included):
 - Links are signed with `VAULT_SECRET`, else `JWT_SECRET`; with neither, a random key of the process (startup warns).
   The link names the URL the request reached, or `FRONTMCP_PUBLIC_URL`: set it in production.
 - `connect` on a `global` or `session` provider stops the server from starting.
+
+Two guards decide who can use a link (#1694):
+
+- **Signed-in browser** (`local` and `remote` mode, on by default). The page opens only in a browser that signed in to
+  the server as the link's user: the sign-in sets an HttpOnly cookie that names its users. In any other browser it
+  answers 403 `signed_in_browser_required`, takes no attempt, and the link still works for its user. It guards against
+  a link that reaches someone else (through the model, a log or a forwarded message), and against a user entering their
+  secret on another user's link. Turn it off with `auth: { connect: { requireSignedInBrowser: false } }` only when users
+  never sign in in a browser (client-credentials or other-issuer tokens). `transparent` mode has no browser sign-in, so
+  its links are never bound.
+- **Confirmation code** (opt-in, every mode): `authProvidersVault: { confirmationCode: true }`. A client that declared
+  URL-mode elicitation shows a code with the page it opens (`... The page asks for this confirmation code: K7QM-2XRA`),
+  and the page takes a value only with it; a wrong code uses one of the five attempts. It proves the person on the
+  page is the one the MCP client asked. Turn it on where links can't be bound to a browser and your users' clients
+  declare URL-mode elicitation (it needs `elicitation: { enabled: true }`). The link an `isError` result gives the
+  model, for a client without URL-mode elicitation, asks for no code.
 
 ## Credentials kept outside the vault
 

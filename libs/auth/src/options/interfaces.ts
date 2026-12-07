@@ -553,6 +553,23 @@ export interface LocalDcrConfig {
 }
 
 /**
+ * The connect links of this server: the `this.credentials` connect page, and the connect pages of `authProvidersVault`
+ * providers that declare `connect` (#1694).
+ */
+export interface ConnectLinkConfig {
+  /**
+   * Open a connect link only in a browser that signed in to this server as the user the link was made for. The server
+   * names the users who signed in in a browser in an HttpOnly cookie at the end of the sign-in. In any other browser,
+   * the page refuses, and the link stays usable for the right user. Guards against a link that reaches someone else
+   * (through the model, a log or a forwarded message) being used to connect a credential to that user, and against a
+   * user being tricked into entering their secret on another user's link. Set `false` only when users never sign in
+   * to this server in a browser, for example when tokens are issued by the client-credentials grant.
+   * @default true
+   */
+  requireSignedInBrowser?: boolean;
+}
+
+/**
  * Progressive/Incremental authorization configuration
  */
 export interface IncrementalAuthConfig {
@@ -1090,6 +1107,8 @@ export interface LocalAuthOptionsInterface {
    */
   tenant?: TenantResolver;
   incrementalAuth?: IncrementalAuthConfig;
+  /** The connect links of this server: open them only in a browser signed in as their user (default). */
+  connect?: ConnectLinkConfig;
   /**
    * Require the OAuth client to be registered (DCR / pre-registered) or a CIMD
    * client-id URL before an authorization request is accepted, so its
@@ -1249,6 +1268,8 @@ export interface RemoteAuthOptionsInterface {
   /** How to read the caller's tenant from a verified token. See {@link LocalAuthOptionsInterface.tenant}. */
   tenant?: TenantResolver;
   incrementalAuth?: IncrementalAuthConfig;
+  /** The connect links of this server. See {@link LocalAuthOptionsInterface.connect}. */
+  connect?: ConnectLinkConfig;
   /**
    * Require the OAuth client to be registered (DCR / pre-registered) or a CIMD
    * client-id URL before an authorization request is accepted (OAuth 2.1

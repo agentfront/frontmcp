@@ -44,7 +44,12 @@ import type { FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { sessionScopeIdentity } from '../session-scope-identity';
-import { AUTH_PROVIDERS_CONNECT, AuthProvidersConnect, principalOf } from './auth-providers.connect';
+import {
+  AUTH_PROVIDERS_CONNECT,
+  AuthProvidersConnect,
+  clientAsksByUrlElicitation,
+  principalOf,
+} from './auth-providers.connect';
 import { CREDENTIAL_CACHE } from './credential-cache';
 import type { CredentialChanges } from './credential-changes';
 import { CREDENTIAL_CHANGES } from './credential-changes.token';
@@ -76,6 +81,10 @@ export interface AuthProvidersConnectSite {
   /** The origin a link names when the request that makes it has no URL (stdio, `createDirect()`) */
   fallbackOrigin: string;
   signingSecret: string;
+  /** `authProvidersVault.confirmationCode` */
+  confirmationCode: boolean;
+  /** Whether the client of a request is asked to open a page by URL elicitation */
+  asksByUrlElicitation: (ctx: FrontMcpContext) => boolean;
 }
 
 /**
@@ -334,6 +343,8 @@ function connectSiteOf(
     fallbackOrigin: getPinnedPublicUrl() ?? `http://localhost:${port}`,
     // A key of its own, so a connect link is never a token anything else signed with the same secret accepts
     signingSecret: bytesToHex(hkdfSha256(keyMaterial, new Uint8Array(0), CONNECT_LINK_KEY_INFO, 32)),
+    confirmationCode: options.confirmationCode === true,
+    asksByUrlElicitation: (ctx) => clientAsksByUrlElicitation(scope.notifications, ctx),
   };
 }
 

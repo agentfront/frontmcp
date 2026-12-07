@@ -982,18 +982,20 @@ ${fieldsHtml}
  *
  * @param params.token  The framework-signed resume token (round-tripped as a hidden field).
  * @param params.field  The single credential field to render (e.g. an API key / password input).
+ * @param params.codeField A field for the confirmation code the client showed with the link, rendered first (#1694).
  * @param params.action The connect endpoint path the form submits to.
  */
 export function buildConnectPage(params: {
   token: string;
   field: LoginExtraField;
+  codeField?: LoginExtraField;
   action: string;
   title?: string;
   subtitle?: string;
   logoUri?: string;
   error?: string;
 }): string {
-  const { token, field, action, title, subtitle, logoUri, error } = params;
+  const { token, field, codeField, action, title, subtitle, logoUri, error } = params;
 
   const logoHtml = logoUri
     ? `<div class="flex justify-center mb-4"><img src="${escapeHtml(
@@ -1018,6 +1020,7 @@ export function buildConnectPage(params: {
 
       <form method="POST" action="${escapeHtml(action)}">
         <input type="hidden" name="token" value="${escapeHtml(token)}">
+${codeField ? buildLoginFieldHtml(codeField) : ''}
 ${buildLoginFieldHtml(field)}
 
         <button type="submit"

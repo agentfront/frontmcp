@@ -6,9 +6,10 @@ import type { StorageAdapter } from '@frontmcp/utils';
 
 import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
+import type { RawZodShape } from '../common/zod-utils';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
-import type { SecureStoreCustomBackend } from './interfaces';
+import type { ConnectLinkConfig, SecureStoreCustomBackend } from './interfaces';
 
 // ============================================
 // PUBLIC ACCESS CONFIG
@@ -818,6 +819,11 @@ export type FederatedAuthConfigInput = z.input<typeof federatedAuthConfigSchema>
 // ============================================
 // INCREMENTAL AUTH CONFIG
 // ============================================
+
+/** The connect links of a local or remote server (#1694): see {@link ConnectLinkConfig}. */
+export const connectLinkConfigSchema = z.object({
+  requireSignedInBrowser: z.boolean().default(true),
+} satisfies RawZodShape<ConnectLinkConfig>);
 
 /**
  * Progressive/Incremental authorization configuration

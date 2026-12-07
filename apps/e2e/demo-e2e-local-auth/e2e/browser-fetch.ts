@@ -14,7 +14,8 @@ interface StoredCookie {
   value: string;
 }
 
-const cookies = new Map<string, StoredCookie>();
+/** A `fetch` with a cookie jar of its own: one more browser. */
+export type BrowserFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 function applies(cookie: StoredCookie, url: URL): boolean {
   if (cookie.host !== url.hostname) return false;
@@ -22,7 +23,7 @@ function applies(cookie: StoredCookie, url: URL): boolean {
   return url.pathname.startsWith(cookie.path.endsWith('/') ? cookie.path : `${cookie.path}/`);
 }
 
-function keep(url: URL, response: Response): void {
+function keep(cookies: Map<string, StoredCookie>, url: URL, response: Response): void {
   for (const setCookie of response.headers.getSetCookie()) {
     const [pair, ...attributes] = setCookie.split(';').map((part) => part.trim());
     const eq = pair.indexOf('=');
@@ -41,18 +42,24 @@ function keep(url: URL, response: Response): void {
   }
 }
 
-/** `fetch`, with this browser's cookies. An explicit `cookie` header is sent as given. */
-export async function browserFetch(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
-  const url = new URL(input instanceof Request ? input.url : input.toString());
-  const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
-  if (!headers.has('cookie')) {
-    const header = [...cookies.values()]
-      .filter((cookie) => applies(cookie, url))
-      .map((cookie) => `${cookie.name}=${cookie.value}`)
-      .join('; ');
-    if (header) headers.set('cookie', header);
-  }
-  const response = await fetch(input, { ...init, headers });
-  keep(url, response);
-  return response;
+/** A new browser: `fetch` with cookies of its own. An explicit `cookie` header is sent as given. */
+export function newBrowser(): BrowserFetch {
+  const cookies = new Map<string, StoredCookie>();
+  return async (input, init = {}) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString());
+    const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
+    if (!headers.has('cookie')) {
+      const header = [...cookies.values()]
+        .filter((cookie) => applies(cookie, url))
+        .map((cookie) => `${cookie.name}=${cookie.value}`)
+        .join('; ');
+      if (header) headers.set('cookie', header);
+    }
+    const response = await fetch(input, { ...init, headers });
+    keep(cookies, url, response);
+    return response;
+  };
 }
+
+/** `fetch`, with this browser's cookies. An explicit `cookie` header is sent as given. */
+export const browserFetch: BrowserFetch = newBrowser();

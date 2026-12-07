@@ -13,6 +13,7 @@ import type {
 } from './interfaces';
 import {
   cimdConfigSchema,
+  connectLinkConfigSchema,
   consentConfigSchema,
   federatedAuthConfigSchema,
   flatRemoteProviderFields,
@@ -82,6 +83,7 @@ const sharedAuthFields = {
   // How the caller's tenant is read from a verified token (#1630)
   tenant: tenantResolverSchema.optional(),
   incrementalAuth: incrementalAuthConfigSchema.optional(),
+  connect: connectLinkConfigSchema.optional(),
   /**
    * Require the OAuth client to be KNOWN (registered via DCR / pre-registered,
    * or a CIMD client-id URL) before an authorization request is accepted.
