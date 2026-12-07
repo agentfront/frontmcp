@@ -1001,6 +1001,17 @@ reference data, a currency table, a static document.
 CachePlugin.init({ type: 'memory', toolPatterns: ['reference:*'], keyByIdentity: false });
 ```
 
+### Concurrent identical misses run once
+
+`singleFlight` defaults to `true` (2.0, #1643): when identical calls miss the cache at the same time, the first runs
+the tool and the others wait for the entry it stores, up to `waitMs` (10 seconds by default), then run the tool
+themselves. On Redis the first call takes a lock, so calls on other instances wait too. Calls with other arguments or
+another caller run on their own. Set `singleFlight: false` for a cached tool whose concurrent calls must each run.
+
+```typescript
+CachePlugin.init({ type: 'redis', config: { host: 'localhost', port: 6379 }, singleFlight: { waitMs: 2_000 } });
+```
+
 ### Installation
 
 ```typescript

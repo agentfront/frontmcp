@@ -161,9 +161,8 @@ export interface BaseCachePluginOptions extends CacheKeyOptions {
   /**
    * Run concurrent identical cache misses once: the first call runs the tool and the others wait for the entry it
    * stores. On Redis and Upstash the first call takes a lock, so calls on other instances wait too. A wait ends
-   * after `waitMs` (default 10 seconds), and the call then runs the tool itself.
-   *
-   * Off by default in 1.x; on by default from 2.0 (#1643).
+   * after `waitMs` (default 10 seconds), and the call then runs the tool itself. `false` runs every miss.
+   * @default true
    */
   singleFlight?: boolean | { waitMs?: number };
 }

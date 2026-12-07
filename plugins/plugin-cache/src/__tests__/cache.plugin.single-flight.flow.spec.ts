@@ -1,6 +1,6 @@
 /**
- * `singleFlight` (#1628): concurrent identical cache misses run the tool once, in one process and across instances on
- * one Redis. Off by default in 1.x, where each miss still runs the tool.
+ * `singleFlight` (#1628, on by default since #1643): concurrent identical cache misses run the tool once, in one process
+ * and across instances on one Redis; `singleFlight: false` runs each miss.
  */
 import 'reflect-metadata';
 
@@ -82,8 +82,23 @@ describe('CachePlugin singleFlight (#1628)', () => {
     await Promise.all(servers.splice(0).map((server) => server.dispose()));
   });
 
-  it('runs every concurrent identical miss without it, as before', async () => {
+  it('runs concurrent identical misses once by default', async () => {
     const server = await start({ type: 'memory' });
+
+    const calls = [report(server), report(server), report(server)];
+    await whenExecuted(1);
+    release();
+
+    await expect(Promise.all(calls)).resolves.toEqual([
+      { id: '1', execution: 1 },
+      { id: '1', execution: 1 },
+      { id: '1', execution: 1 },
+    ]);
+    expect(executions).toBe(1);
+  });
+
+  it('runs every concurrent identical miss with singleFlight: false', async () => {
+    const server = await start({ type: 'memory', singleFlight: false });
 
     const calls = [report(server), report(server), report(server)];
     await whenExecuted(3);
