@@ -142,6 +142,57 @@ describe('authProvidersVault.storage on a transparent-mode server', () => {
   });
 });
 
+/** A memory store that can no longer be read. */
+class UnreadableStore extends MemoryStorageAdapter {
+  override async get(): Promise<string | null> {
+    throw new Error('store-placeholder-password refused');
+  }
+}
+
+describe('authProvidersVault.onStoreError on a transparent-mode server', () => {
+  async function aliceAnswerOn(config: FrontMcpConfigInput) {
+    const client = await connect(config, { authToken: await issuer.sign({ aud: AUDIENCE }, 'alice'), mode: 'cli' });
+    try {
+      return (await client.callTool('read_token', { provider: 'jira' })) as {
+        isError?: boolean;
+        content: Array<{ text: string }>;
+        _meta?: Record<string, unknown>;
+      };
+    } finally {
+      await client.close();
+    }
+  }
+
+  it("answers CREDENTIAL_STORE_UNAVAILABLE naming the store with 'fail', and never runs the factory", async () => {
+    const answer = await aliceAnswerOn(
+      transparentServer({ storage: { adapter: new UnreadableStore({ enableSweeper: false }) }, onStoreError: 'fail' }),
+    );
+
+    expect(answer.isError).toBe(true);
+    expect(answer._meta).toMatchObject({
+      code: 'CREDENTIAL_STORE_UNAVAILABLE',
+      provider: 'jira',
+      store: 'adapter',
+      operation: 'read',
+      retryable: true,
+    });
+    expect(answer.content[0].text).toContain(
+      'The credential store (adapter) could not be read for auth provider "jira"',
+    );
+    expect(JSON.stringify(answer)).not.toContain('store-placeholder-password');
+    expect(acquired).toEqual([]);
+  });
+
+  it('acquires the credential again by default', async () => {
+    const answer = await aliceAnswerOn(
+      transparentServer({ storage: { adapter: new UnreadableStore({ enableSweeper: false }) } }),
+    );
+
+    expect(answer.isError).toBeFalsy();
+    expect(acquired).toEqual(['alice']);
+  });
+});
+
 describe('authProvidersVault.storage when the providers cannot be registered', () => {
   it('closes the store the server opened, and keeps the error', async () => {
     const disconnect = jest.spyOn(MemoryStorageAdapter.prototype, 'disconnect');

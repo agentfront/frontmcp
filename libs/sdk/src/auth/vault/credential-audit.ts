@@ -18,7 +18,7 @@ const AUDIT_KEY_INFO = new TextEncoder().encode('frontmcp-credential-audit-v1');
 export interface CredentialAuditRecord {
   type: CredentialChangeEvent['type'] | CredentialUseEvent['type'];
   providers: string[];
-  /** `failure` for a `factory-error` or `revoke-error`, `refused` for a `connect-refused`, else `success`. */
+  /** `failure` for a `factory-error`, `revoke-error` or `store-error`, `refused` for a `connect-refused`, else `success`. */
   outcome: 'success' | 'failure' | 'refused';
   reason?: string;
   errorId?: string;
@@ -74,7 +74,7 @@ function auditRecordOf(
 }
 
 function auditOutcomeOf(type: CredentialAuditRecord['type']): CredentialAuditRecord['outcome'] {
-  if (type === 'factory-error' || type === 'revoke-error') return 'failure';
+  if (type === 'factory-error' || type === 'revoke-error' || type === 'store-error') return 'failure';
   return type === 'connect-refused' ? 'refused' : 'success';
 }
 

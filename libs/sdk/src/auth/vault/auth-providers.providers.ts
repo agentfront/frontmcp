@@ -66,6 +66,8 @@ export const LAZY_CREDENTIAL_LOADER = Symbol.for('frontmcp:LAZY_CREDENTIAL_LOADE
 /** Where the vault keeps credentials between requests, and the secrets their encryption keys are derived from */
 export interface AuthProvidersVaultStore {
   storage: StorageAdapter;
+  /** The store a `CredentialStoreUnavailableError` names: `memory`, `redis`, `sqlite`, `adapter`, `auth.tokenStorage`... */
+  name?: string;
   pepper?: string;
   /** Earlier secrets, which still decrypt what was written under them */
   previousPeppers?: string[];
@@ -73,7 +75,7 @@ export interface AuthProvidersVaultStore {
   keys?: AuthProvidersVaultKey[];
 }
 
-type VaultSecrets = Omit<AuthProvidersVaultStore, 'storage'>;
+type VaultSecrets = Omit<AuthProvidersVaultStore, 'storage' | 'name'>;
 
 const CONNECT_LINK_KEY_INFO = new TextEncoder().encode('frontmcp-authproviders-connect-link-v1');
 
@@ -128,6 +130,8 @@ export function createAuthProvidersProviders(
         onChange: (event) => changes?.emit(event),
         source: options.source,
         legacyKeyScan: options.legacyKeyScan,
+        onStoreError: options.onStoreError,
+        storeName: store.name,
         ...(registry && {
           knownProviders: () => registry.getNames(),
           upstreamRevoker: createUpstreamRevoker(registry, logger, changes && ((use) => changes.emitUse(use))),
@@ -324,13 +328,18 @@ async function vaultStoreOf(
     const secrets =
       options.storage === 'memory' ? {} : sharedStoreSecrets(options, 'authProvidersVault.storage', logger);
     const { storage, ownedByServer } = await connectAuthProvidersVaultStorage(options.storage);
-    return { storage, ...secrets, close: ownedByServer ? () => storage.disconnect() : undefined };
+    const name = options.storage === 'memory' ? 'memory' : Object.keys(options.storage)[0];
+    return { storage, name, ...secrets, close: ownedByServer ? () => storage.disconnect() : undefined };
   }
   if (tokenStorage && options.useSharedStorage !== false) {
-    return { storage: tokenStorage, ...sharedStoreSecrets(options, 'auth.tokenStorage', logger) };
+    return {
+      storage: tokenStorage,
+      name: 'auth.tokenStorage',
+      ...sharedStoreSecrets(options, 'auth.tokenStorage', logger),
+    };
   }
   const storage = await createStorage({ type: 'memory' });
-  return { storage, close: () => storage.disconnect() };
+  return { storage, name: 'memory', close: () => storage.disconnect() };
 }
 
 /**

@@ -141,9 +141,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +2,210 and +2,214: credential values resolved in a request are redacted from the tool's answer (BC2-072)
   // Then +275 and +275: credential use events, and the opt-in authProvidersVault.audit log (#1672)
   // Then +1,869 and +1,869: onRevoke, and the vault's per-caller index of credentials on stores with sets (#1674)
+  // Then +53 and +53: authProvidersVault.onStoreError (#1676)
   // Then +1 and 0: the Vercel KV removal on the joined stack, measured together
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_410_875 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_418_071 },
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_410_928 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_418_124 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -211,7 +212,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +825: VaultSecretRequiredError and its VAULT_SECRET_REQUIRED remedy (BC2-025)
 // Then +493: credential factory, refresh and source errors logged without their message (#1675)
 // Then +1,812: onRevoke, and the vault's per-caller index of credentials on stores with sets (#1674)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 816_875;
+// Then +491: CredentialStoreUnavailableError and authProvidersVault.onStoreError (#1676)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 817_366;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

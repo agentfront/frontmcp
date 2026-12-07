@@ -12,6 +12,7 @@ import {
   CredentialChangeRefusedError,
   CredentialProviderFailedError,
   CredentialStorageError,
+  CredentialStoreUnavailableError,
 } from '../errors/auth-internal.errors';
 import { credentialSchema, type Credential } from '../session';
 import { qualifiedUser, type UserStoreOwner } from '../utils/user-store-owner';
@@ -265,6 +266,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
       return answer;
     } catch (error) {
       this.noteFailure(error);
+      if (error instanceof CredentialStoreUnavailableError) throw error;
       this.logUnlessLogged(`Failed to refresh credential "${providerName}"`, error);
       return null;
     }
@@ -682,6 +684,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
         async () => (await this.changeMarkOf(config)) === mark,
       );
     } catch (error) {
+      if (this.vault.failsOnStoreError) throw this.vault.storeFailure(error, providerName, 'write');
       logCredentialError(this.logger, `Failed to store in vault "${providerName}"`, error);
     }
     if (newer === undefined) {
@@ -703,12 +706,18 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     return current && this.isValid(current) ? current : null;
   }
 
-  /** The change mark, or a value no other read equals when it cannot be read: the load is then taken as overtaken. */
-  private changeMarkOf(config: { scope: CredentialScope }): Promise<string | null | symbol> {
+  /**
+   * The change mark, or a value no other read equals when it cannot be read: the load is then taken as overtaken. With
+   * `onStoreError: 'fail'`, a mark that cannot be read throws `CredentialStoreUnavailableError` instead.
+   */
+  private changeMarkOf(config: Pick<NormalizedProviderConfig, 'name' | 'scope'>): Promise<string | null | symbol> {
     const revocations = this.revocations;
     return this.vault.changeMark(this.context.sessionId, config.scope, this.userId).then(
       (mark) => (revocations === 0 ? mark : JSON.stringify([revocations, mark])),
-      () => Symbol('unreadable change mark'),
+      (error: unknown) => {
+        if (this.vault.failsOnStoreError) throw this.vault.storeFailure(error, config.name, 'read');
+        return Symbol('unreadable change mark');
+      },
     );
   }
 
@@ -791,15 +800,24 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     this.onUse?.({ ...use, caller: this.caller, at: Date.now() });
   }
 
-  /** Report a credential factory, refresh or source that threw, with its stage and error ID. */
+  /** Report a credential factory, refresh or source that threw, or a store that failed, with its error ID. */
   private noteFailure(error: unknown): void {
+    if (error instanceof CredentialStoreUnavailableError) {
+      this.noteUse({
+        type: 'store-error',
+        providers: [error.provider],
+        reason: error.operation,
+        errorId: error.errorId,
+      });
+    }
     if (!(error instanceof CredentialProviderFailedError)) return;
     this.noteUse({ type: 'factory-error', providers: [error.provider], reason: error.stage, errorId: error.errorId });
   }
 
-  /** Log an error with no message above debug level, unless it is a credential failure, logged where it was raised. */
+  /** Log an error with no message above debug level, unless it is a credential or store failure, logged where raised. */
   private logUnlessLogged(what: string, error: unknown): void {
-    if (!(error instanceof CredentialProviderFailedError)) logCredentialError(this.logger, what, error);
+    if (error instanceof CredentialProviderFailedError || error instanceof CredentialStoreUnavailableError) return;
+    logCredentialError(this.logger, what, error);
   }
 
   private sourceRequest(provider: string, scope: CredentialScope): CredentialSourceRequest {
@@ -843,6 +861,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
         scope: config.scope,
       };
     } catch (error) {
+      if (error instanceof CredentialStoreUnavailableError) throw error;
       logCredentialError(this.logger, `Failed to load from vault "${providerName}"`, error);
       return null;
     }
@@ -866,6 +885,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
         config.cacheTtl,
       );
     } catch (error) {
+      if (error instanceof CredentialStoreUnavailableError) throw error;
       logCredentialError(this.logger, `Failed to store in vault "${providerName}"`, error);
     }
   }

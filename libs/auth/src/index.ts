@@ -550,8 +550,10 @@ export {
   CredentialStorageError,
   CredentialChangeRefusedError,
   CredentialProviderFailedError,
+  CredentialStoreUnavailableError,
   type CredentialFailureStage,
   type CredentialFailureSummary,
+  type CredentialStoreOperation,
 } from './errors';
 
 // ============================================

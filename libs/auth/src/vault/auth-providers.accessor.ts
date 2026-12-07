@@ -43,6 +43,8 @@ export interface AuthProvidersAccessor {
    * @throws CredentialChangeRefusedError with `forceRefresh` on a `global` provider without `refreshableByCaller: true`
    * @throws CredentialProviderFailedError when the provider's factory or `authProvidersVault.source` throws: a fixed
    *   message with an error ID; the original's message is logged only at debug level (BC2-073)
+   * @throws CredentialStoreUnavailableError with `authProvidersVault.onStoreError: 'fail'`, when the credential store
+   *   can't be read (the factory doesn't run) or can't keep what the factory gave (it isn't handed out)
    *
    * @example
    * ```typescript
@@ -112,6 +114,7 @@ export interface AuthProvidersAccessor {
    *
    * @param providerName - Provider name to refresh
    * @returns New credential, or null if the refresh failed (logged without its message above debug level, BC2-073)
+   * @throws CredentialStoreUnavailableError with `authProvidersVault.onStoreError: 'fail'`, when the store fails
    * @throws CredentialChangeRefusedError for a `global` provider without `refreshableByCaller: true`: its credential is
    *   shared by every caller, so the stored value is left unchanged
    *
@@ -134,6 +137,7 @@ export interface AuthProvidersAccessor {
    *
    * @param providerName - Provider name
    * @returns true if credential exists in cache/vault and is valid
+   * @throws CredentialStoreUnavailableError with `authProvidersVault.onStoreError: 'fail'`, when the store can't be read
    */
   has(providerName: string): Promise<boolean>;
 
