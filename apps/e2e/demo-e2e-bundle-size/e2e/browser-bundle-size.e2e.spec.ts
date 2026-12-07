@@ -134,6 +134,7 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +409 and +407: the redis option's Upstash provider in place of Vercel KV, and the refusal naming BC2-052
   // Then +601 and +602: storage configs and the skills cache refuse Vercel KV (BC2-052), KV_REST_API_* not read
   // Then -33 and -33: refusal messages no longer list Vercel KV
+  // Then +1 and 0: the Vercel KV removal on the joined stack, measured together
   // Then +322 and +321: in-process clients get the HTTP authInfo, and isError results from DirectMcpServer.callTool() (#1705)
   // Then +509 and +508: connect links bound to the signed-in browser, with an optional confirmation code (#1694)
   // Then +43 and +43: global authProviders get no caller identity and refuse a caller's refresh (#1692)
@@ -143,9 +144,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,869 and +1,869: onRevoke, and the vault's per-caller index of credentials on stores with sets (#1674)
   // Then +53 and +53: authProvidersVault.onStoreError (#1676)
   // Then +535 and +527: several connections per user and provider, and a tool's authProviders connection (#1678)
-  // Then +1 and 0: the Vercel KV removal on the joined stack, measured together
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_411_463 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_418_651 },
+  // Then +11 and +19: the credentials work of #1705 and #1672-#1694 on the joined stack, measured together
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_411_474 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_418_670 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -215,7 +216,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +1,812: onRevoke, and the vault's per-caller index of credentials on stores with sets (#1674)
 // Then +491: CredentialStoreUnavailableError and authProvidersVault.onStoreError (#1676)
 // Then +719: several connections per user and provider, and a tool's authProviders connection (#1678)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 818_085;
+// Then -23: the credentials work of #1705 and #1672-#1694 on the joined stack, measured together
+const VITE_INITIAL_CHUNK_MAX_BYTES = 818_062;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
