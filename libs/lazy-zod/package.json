@@ -43,6 +43,16 @@
         "default": "./dist/esm/index.mjs"
       }
     },
+    "./zod": {
+      "require": {
+        "types": "./dist/zod.d.ts",
+        "default": "./dist/zod.js"
+      },
+      "import": {
+        "types": "./dist/zod.d.ts",
+        "default": "./dist/esm/zod.mjs"
+      }
+    },
     "./esm": null
   },
   "engines": {

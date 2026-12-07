@@ -19,13 +19,7 @@
         "thirdParty": false,
         "platform": "node",
         "assets": ["libs/lazy-zod/README.md", "libs/lazy-zod/CHANGELOG.md", "LICENSE", "libs/lazy-zod/package.json"],
-        "esbuildOptions": {
-          "minifyWhitespace": true,
-          "outExtension": {
-            ".js": ".js"
-          },
-          "external": ["zod"]
-        }
+        "esbuildConfig": "libs/lazy-zod/esbuild.cjs.config.js"
       },
       "dependsOn": ["^build"]
     },
@@ -57,6 +51,7 @@
       "options": {
         "commands": [
           "node scripts/strip-dist-from-pkg.js libs/lazy-zod/dist/package.json",
+          "node libs/lazy-zod/esbuild.zod.js libs/lazy-zod/dist",
           "node scripts/escape-non-ascii.mjs libs/lazy-zod/dist"
         ],
         "parallel": false

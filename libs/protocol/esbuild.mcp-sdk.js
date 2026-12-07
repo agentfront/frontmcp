@@ -7,6 +7,8 @@ const { copyFileSync, mkdirSync } = require('node:fs');
 const esbuild = require('esbuild');
 
 const NAMESPACE = 'mcp-sdk';
+// The SDK's zod is the one FrontMCP's schemas use, so a server loads a single copy (#951)
+const BUNDLED_ZOD = new Set(['zod', 'zod/v4']);
 const SDK_PACKAGE = /^@modelcontextprotocol\/(core|server|client|node)(\/.*)?$/;
 
 // Each bundle by the SDK modules it holds; a second module of a bundle is read the first time one of its exports is
@@ -77,6 +79,7 @@ function vendorPlugin(name, owner) {
         if (bundle) return bundle === name ? undefined : { path: `./${bundle}.js`, external: true };
         if (SDK_PACKAGE.test(args.path)) throw new Error(`${args.path} is not one of the MCP SDK bundles`);
         if (args.path.startsWith('node:')) return { path: args.path, external: true };
+        if (BUNDLED_ZOD.has(args.path)) return { path: '@frontmcp/lazy-zod/zod', external: true };
         return { path: args.path, namespace: NAMESPACE, pluginData: 'dependency' };
       });
       build.onLoad({ filter: /.*/, namespace: NAMESPACE }, (args) => ({

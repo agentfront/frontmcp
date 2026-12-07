@@ -37,15 +37,15 @@ describe("@frontmcp/protocol's MCP SDK bundles", () => {
       `new protocol.McpServer({ name: 'bundled', version: '1.0.0' }, { capabilities: {}, jsonSchemaValidator: { getValidator: () => () => ({ valid: true }) } });`,
       `const withValidator = loaded(/server-ajv\\.js$/);`,
       `new protocol.McpServer({ name: 'bundled', version: '1.0.0' }, { capabilities: {} });`,
-      `const zodCopies = loaded(/[\\\\/]zod[\\\\/]v4[\\\\/]classic[\\\\/]external\\.cjs$/).length;`,
-      `process.stdout.write(JSON.stringify({ atLoad, withValidator, withoutValidator: loaded(/server-ajv\\.js$/), zodCopies }));`,
+      `const zod = { bundled: loaded(/[\\\\/]lazy-zod[\\\\/]dist[\\\\/]zod\\.js$/), packageFiles: loaded(/[\\\\/]node_modules[\\\\/]zod[\\\\/]/).length };`,
+      `process.stdout.write(JSON.stringify({ atLoad, withValidator, withoutValidator: loaded(/server-ajv\\.js$/), zod }));`,
     ]);
 
     expect(result).toEqual({
       atLoad: { bundles: ['core.js', 'server.js'], packages: [] },
       withValidator: [],
       withoutValidator: ['server-ajv.js'],
-      zodCopies: 1,
+      zod: { bundled: ['zod.js'], packageFiles: 0 },
     });
   });
 
