@@ -8,6 +8,8 @@
 
 import 'reflect-metadata';
 
+import { DurableObjectStorageAdapter, serveDurableObjectStorageCall, setWorkerBindings } from '@frontmcp/utils';
+
 import { App } from '../../common/decorators/app.decorator';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 
@@ -75,6 +77,49 @@ describe('Scope task initialization on an edge runtime (#538)', () => {
         }),
       ),
     ).rejects.toThrow(/distributed storage on Edge runtime/i);
+  });
+
+  it('keeps tasks in tasks.storage, a Cloudflare D1 or Durable Object store, on an edge runtime (#1632)', async () => {
+    @App({ id: 'edge-tasks-storage', name: 'edge-tasks-storage' })
+    class EdgeTasksStorageApp {}
+    const rows = new Map<string, unknown>();
+    const adapter = new DurableObjectStorageAdapter({
+      get: async (key) => rows.get(key),
+      put: async (key, value) => void rows.set(key, value),
+      delete: async (key) => rows.delete(key),
+      list: async () => new Map(rows),
+    });
+    setWorkerBindings({
+      FRONTMCP_STORE: {
+        idFromName: (name: string) => name,
+        get: () => ({ fetch: (request: Request) => serveDurableObjectStorageCall(adapter, request) }),
+      },
+    });
+
+    const instance = await withEdgeRuntime(() =>
+      FrontMcpInstance.createForGraph({
+        info: { name: 'edge-tasks-storage', version: '0.0.0' },
+        apps: [EdgeTasksStorageApp],
+        tasks: { storage: { type: 'cloudflare-durable-object' } },
+      }),
+    );
+
+    const [scope] = trackScopes(instance);
+    expect(scope.tasks).toBeDefined();
+    setWorkerBindings({});
+  });
+
+  it('refuses tasks.store: false beside tasks.storage', async () => {
+    @App({ id: 'tasks-store-false', name: 'tasks-store-false' })
+    class TasksStoreFalseApp {}
+
+    await expect(
+      FrontMcpInstance.createForGraph({
+        info: { name: 'tasks-store-false', version: '0.0.0' },
+        apps: [TasksStoreFalseApp],
+        tasks: { store: false, storage: { type: 'cloudflare-d1' } },
+      }),
+    ).rejects.toThrow('tasks.store: false keeps tasks in memory, so it takes no tasks.redis, tasks.sqlite or tasks.storage');
   });
 
   it('leaves tasks enabled on a long-lived Node process', async () => {

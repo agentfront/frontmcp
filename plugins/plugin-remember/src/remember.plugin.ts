@@ -20,6 +20,7 @@ import { vercelKvRemovedMessage, type RedisClientInput } from '@frontmcp/utils';
 import { createRememberAccessor } from './providers/remember-accessor.provider';
 import RememberMemoryProvider from './providers/remember-memory.provider';
 import RememberRedisProvider from './providers/remember-redis.provider';
+import { RememberStorageProvider } from './providers/remember-storage.provider';
 import RememberUpstashProvider from './providers/remember-upstash.provider';
 import { RememberConfigurationError } from './remember.errors';
 import { RememberAccessorToken, RememberConfigToken, RememberStoreToken } from './remember.symbols';
@@ -33,6 +34,12 @@ import { createRememberTools } from './tools/remember-tools.factory';
 function withCheckedOptions(options: RememberPluginOptionsInput): RememberPluginOptionsInput {
   if ((options.type as string | undefined) === 'vercel-kv') {
     throw new RememberConfigurationError(vercelKvRemovedMessage("RememberPlugin type 'vercel-kv'", "type: 'upstash'"));
+  }
+  const { storage } = options as { storage?: unknown };
+  if (options.type === 'storage' && (typeof storage !== 'object' || storage === null)) {
+    throw new RememberConfigurationError(
+      "RememberPlugin type: 'storage' needs storage, the store to keep memories in, such as { type: 'cloudflare-kv' }",
+    );
   }
   const customKey = options.encryption?.customKey;
   if (customKey !== undefined && customKey.trim() === '') {
@@ -142,7 +149,9 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
         plugin: 'RememberPlugin',
         option: onRedis ? `type: '${type}'` : undefined,
         memory: "type: 'memory'",
-        ...(type === 'memory' && { inMemory: { store: 'RememberPlugin memories', option: "RememberPlugin type: 'redis'" } }),
+        ...(type === 'memory' && {
+          inMemory: { store: 'RememberPlugin memories', option: "RememberPlugin type: 'redis'" },
+        }),
       },
     ];
   };
@@ -248,6 +257,30 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
           });
         }
         break;
+
+      case 'storage': {
+        const { storage } = config;
+        let store: Promise<RememberStorageProvider> | undefined;
+        providers.push(
+          storeProvider({
+            name: 'remember:store:storage',
+            provide: RememberStoreToken,
+            // The servers of one `init()` share the store, connected once when the first server starts.
+            inject: () => [] as const,
+            useFactory: () =>
+              (store ??= (async () => {
+                const provider = new RememberStorageProvider({
+                  storage,
+                  namespace: '',
+                  defaultTTLSeconds: config.defaultTTL,
+                });
+                await provider.initialize();
+                return provider;
+              })()),
+          }),
+        );
+        break;
+      }
 
       case 'upstash':
         providers.push({

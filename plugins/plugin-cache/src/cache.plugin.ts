@@ -51,6 +51,7 @@ import {
 } from './cache.types';
 import CacheMemoryProvider from './providers/cache-memory.provider';
 import CacheRedisProvider from './providers/cache-redis.provider';
+import CacheStorageProvider from './providers/cache-storage.provider';
 import CacheUpstashProvider from './providers/cache-upstash.provider';
 
 /**
@@ -79,13 +80,21 @@ function assertReadableBypassHeader(bypassHeader: string | undefined): void {
   );
 }
 
-const CACHE_TYPES: readonly string[] = ['memory', 'redis', 'redis-client', 'global-store'];
+const CACHE_TYPES: readonly string[] = ['memory', 'redis', 'redis-client', 'storage', 'global-store'];
 
 /** Refuse a `type` the plugin has no store for: it started a server that cached in memory (#1178). */
 function assertKnownCacheType(type: unknown): void {
   if (type === undefined || CACHE_TYPES.includes(type as string)) return;
   throw new CachePluginConfigurationError(
     `CachePlugin type ${JSON.stringify(type)} is not supported. Supported types: ${CACHE_TYPES.map((name) => `"${name}"`).join(', ')}.`,
+  );
+}
+
+/** Refuse `type: 'storage'` without the store it names. */
+function assertStorageNamed(options: CachePluginOptions): void {
+  if (options.type !== 'storage' || (typeof options.storage === 'object' && options.storage !== null)) return;
+  throw new CachePluginConfigurationError(
+    "CachePlugin type: 'storage' needs storage, the store to cache in, such as { type: 'cloudflare-kv' }.",
   );
 }
 
@@ -330,6 +339,24 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
         );
         break;
       }
+      case 'storage': {
+        let store: CacheStorageProvider | undefined;
+        providers.push(
+          storeProvider({
+            name: 'cache:storage',
+            provide: CacheStoreToken,
+            // The servers of one `init()` share the store, connected on its first call.
+            inject: () => [] as const,
+            useFactory: () =>
+              (store ??= new CacheStorageProvider({
+                storage: options.storage,
+                keyPrefix: options.keyPrefix,
+                defaultTTL: options.defaultTTL,
+              })),
+          }),
+        );
+        break;
+      }
       case 'memory':
       default:
         providers.push({
@@ -394,6 +421,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     assertKnownCacheType(options.type);
     assertReadableBypassHeader(options.bypassHeader);
     assertMemoryLimits(options);
+    assertStorageNamed(options);
     this.singleFlight = singleFlightOf(options);
     this.options = {
       defaultTTL: DEFAULT_TTL_SECONDS,
