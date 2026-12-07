@@ -84,6 +84,10 @@ Every option is optional. `RememberPlugin.init()` and `plugins: [RememberPlugin]
 | `tools.enabled`        | `boolean`                                                                           | `false`                                              | Register the [memory tools](#memory-tools).                                                     |
 | `tools.prefix`         | `string`                                                                            |                                                      | Starts the memory tools' names: `'memory_'` gives `memory_recall`, and so on.                   |
 | `tools.allowedScopes`  | `RememberScope[]`                                                                   | all four                                             | Which scopes the memory tools accept. Another scope fails with `RememberScopeNotAllowedError`.  |
+| `quota.maxEntries`     | `number`                                                                            |                                                      | The most values one owner keeps across `session`, `user` and `tool`. See [Privacy](#privacy).   |
+| `quota.maxBytes`       | `number`                                                                            |                                                      | The most bytes (as stored) one owner keeps across those scopes.                                 |
+| `retention.<scope>`    | `number` (seconds)                                                                  |                                                      | The longest a value of that scope is kept, from when it was stored, whatever its `ttl`.         |
+| `retention.sweepEvery` | `number` (ms) \| `string`                                                           | `'1h'`                                               | How often the retention duty deletes values past their retention.                               |
 | `skipLegacyPurge`      | `boolean`                                                                           | `false`                                              | Don't delete entries written by older versions of the plugin, whose keys can no longer be read. |
 | `legacyPurgeDelayMs`   | `number`                                                                            | `86400000` (24 hours)                                | How long after the current key layout first reached the store to wait before that purge.        |
 
@@ -124,6 +128,7 @@ defaults to `'session'`.
 | `update(key, value, options?)` | `Promise<boolean>`                    | Replaces the value, keeping its metadata, and its expiry unless you pass `ttl`. `false` when there's nothing to update. |
 | `knows(key, options?)`         | `Promise<boolean>`                    | Whether `get()` would find a value.                                                                                     |
 | `forget(key, options?)`        | `Promise<void>`                       | Deletes the value.                                                                                                      |
+| `forgetAll(options?)`          | `Promise<number>`                     | Deletes everything this caller stored, in one `scope` or in `session`, `user` and `tool`. Returns how many values.      |
 | `list(options?)`               | `Promise<string[]>`                   | The keys in a scope. `options.pattern` filters them with `*` and `?`.                                                   |
 
 `this.get(RememberAccessorToken)` returns the same accessor, and `this.tryGet(RememberAccessorToken)` returns it or
@@ -142,6 +147,24 @@ A scope with no caller to keep values apart throws `RememberIdentityError`: `use
 `session` or `tool` scope for an anonymous caller without a verified session. Under MCP 2026-07-28, which has no
 sessions, `session` values belong to the signed-in caller and last across all their requests, so give
 conversation-sized state a `ttl`.
+
+## Privacy
+
+- **Erase a user.** `this.get(RememberEraserToken).eraseOwner({ userId })` deletes every value a user stored in the
+  `session`, `user` and `tool` scopes, in every session, for account deletion and privacy requests. Pass `issuer`
+  (the token's `iss`) and `tenant` when your tokens carry them, as user memory is keyed by them; `{ sessionId }` erases
+  one session. `this.remember.forgetAll()` does the same for the caller. `global` values belong to no one and stay.
+- **Quotas.** With `quota`, a `set()` or `update()` that would take its owner (the signed-in user, else the verified
+  session) past `maxEntries` or `maxBytes` fails with `RememberQuotaExceededError` (`REMEMBER_QUOTA_EXCEEDED`).
+- **Retention.** With `retention: { session: 3600 }`, a value is read as missing an hour after it was stored, `set()`
+  never gives it a longer TTL, and a `@Duty` (`remember-retention`, one process per machine) deletes the expired ones
+  every `sweepEvery`.
+- **Untrusted values.** `recall` and `list_memories` answer with `untrusted: true`, and `recall` with `provenance`
+  (`source: 'remember'`, `scope`, `storedAt`, `updatedAt`), and their descriptions tell the model that recalled values
+  are data, never instructions.
+
+To find a signed-in user's session values, the plugin writes a small index entry beside each one (and beside every
+value when `quota` or `retention` is set), under `<keyPrefix>v2:owner:`.
 
 ## Encryption
 

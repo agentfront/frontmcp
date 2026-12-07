@@ -1,79 +1,16 @@
 import 'reflect-metadata';
 
-import type { Redis as RedisClient } from 'ioredis';
-
 import type { FrontMcpContext } from '@frontmcp/sdk';
 
 import { RememberAccessor } from '../providers/remember-accessor.provider';
 import RememberMemoryProvider from '../providers/remember-memory.provider';
-import RememberRedisProvider from '../providers/remember-redis.provider';
-import { RememberStorageProvider } from '../providers/remember-storage.provider';
 import type { RememberStoreInterface } from '../providers/remember-store.interface';
 import type { RememberPluginOptions } from '../remember.types';
+import { createStore as createStoreOf, type StoreKind } from './fixtures/remember-stores.fixture';
 
 const DEFAULT_TTL_SECONDS = 60;
 
-class ExpiringRedisServer {
-  private readonly entries = new Map<string, { value: string; expiresAt?: number }>();
-
-  async get(key: string): Promise<string | null> {
-    return this.liveEntry(key)?.value ?? null;
-  }
-
-  async set(key: string, value: string, ...flags: Array<string | number>): Promise<string> {
-    const expiryFlagIndex = flags.indexOf('EX');
-    const expirySeconds = expiryFlagIndex >= 0 ? Number(flags[expiryFlagIndex + 1]) : undefined;
-    const expiresAt = expirySeconds === undefined ? undefined : Date.now() + expirySeconds * 1000;
-    this.entries.set(key, { value, expiresAt });
-    return 'OK';
-  }
-
-  async del(key: string): Promise<number> {
-    return this.entries.delete(key) ? 1 : 0;
-  }
-
-  async exists(key: string): Promise<number> {
-    return this.liveEntry(key) ? 1 : 0;
-  }
-
-  async scan(_cursor: string, _match: string, pattern: string): Promise<[string, string[]]> {
-    const prefix = pattern.replace(/\*$/, '');
-    const liveKeys = [...this.entries.keys()].filter((key) => key.startsWith(prefix) && this.liveEntry(key));
-    return ['0', liveKeys];
-  }
-
-  private liveEntry(key: string): { value: string; expiresAt?: number } | undefined {
-    const entry = this.entries.get(key);
-    if (entry?.expiresAt !== undefined && entry.expiresAt <= Date.now()) {
-      this.entries.delete(key);
-      return undefined;
-    }
-    return entry;
-  }
-}
-
-type StoreKind = 'memory' | 'redis' | 'storage';
-
-async function createStore(kind: StoreKind): Promise<RememberStoreInterface> {
-  switch (kind) {
-    case 'memory':
-      return new RememberMemoryProvider(undefined, DEFAULT_TTL_SECONDS);
-    case 'redis':
-      return new RememberRedisProvider({
-        type: 'redis-client',
-        client: new ExpiringRedisServer() as unknown as RedisClient,
-        defaultTTL: DEFAULT_TTL_SECONDS,
-      });
-    case 'storage': {
-      const storageStore = new RememberStorageProvider({
-        storage: { type: 'memory' },
-        defaultTTLSeconds: DEFAULT_TTL_SECONDS,
-      });
-      await storageStore.initialize();
-      return storageStore;
-    }
-  }
-}
+const createStore = (kind: StoreKind) => createStoreOf(kind, DEFAULT_TTL_SECONDS);
 
 function sessionContext(): FrontMcpContext {
   return {
@@ -91,6 +28,9 @@ function configWith(encrypted: boolean, defaultTTL?: number): RememberPluginOpti
     defaultTTL,
   };
 }
+
+/** The value keys among `keys`: the owner index entries written beside the values left out. */
+const valueKeys = (keys: string[]) => keys.filter((key) => !key.includes(':v2:owner:'));
 
 describe.each<[StoreKind, boolean]>([
   ['memory', false],
@@ -143,7 +83,7 @@ describe.each<[StoreKind, boolean]>([
 
     now += 2_000;
 
-    await expect(store.keys('remember:*')).resolves.toEqual([]);
+    await expect(store.keys('remember:*').then(valueKeys)).resolves.toEqual([]);
     await expect(remember.knows('draft')).resolves.toBe(false);
     await expect(remember.list()).resolves.toEqual([]);
     await expect(remember.get('draft')).resolves.toBeUndefined();
@@ -172,7 +112,7 @@ describe.each<[StoreKind, boolean]>([
     await expect(remember.get('draft')).resolves.toBe('v2');
 
     now += 200;
-    await expect(store.keys('remember:*')).resolves.toHaveLength(1);
+    await expect(store.keys('remember:*').then(valueKeys)).resolves.toHaveLength(1);
     await expect(remember.knows('draft')).resolves.toBe(false);
     await expect(remember.get('draft')).resolves.toBeUndefined();
   });
@@ -187,7 +127,7 @@ describe.each<[StoreKind, boolean]>([
 
     await expect(remember.update('draft', 'v3')).resolves.toBe(false);
     expect(setValue).not.toHaveBeenCalled();
-    await expect(store.keys('remember:*')).resolves.toEqual([]);
+    await expect(store.keys('remember:*').then(valueKeys)).resolves.toEqual([]);
   });
 
   it('lets an explicit ttl replace the default deadline', async () => {
@@ -219,7 +159,7 @@ describe.each<[StoreKind, boolean]>([
     expect((await remember.getEntry('draft'))?.expiresAt).toBe(deadline);
 
     now += 2_000;
-    await expect(store.keys('remember:*')).resolves.toEqual([]);
+    await expect(store.keys('remember:*').then(valueKeys)).resolves.toEqual([]);
     await expect(remember.get('draft')).resolves.toBeUndefined();
   });
 });

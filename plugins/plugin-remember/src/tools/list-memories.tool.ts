@@ -3,6 +3,7 @@ import { Tool, ToolContext } from '@frontmcp/sdk';
 
 import { RememberScopeNotAllowedError } from '../remember.errors';
 import { RememberAccessorToken, RememberConfigToken } from '../remember.symbols';
+import { UNTRUSTED_MEMORY_NOTE } from './remember-provenance';
 import { allowedMemoryToolScopes, MEMORY_TOOL_SCOPES, REMEMBER_SCOPE_DESCRIPTION } from './remember-scope.description';
 import { rememberToolNames, type RememberToolNames } from './remember-tool-names';
 
@@ -23,6 +24,7 @@ export const listMemoriesOutputSchema = z.object({
   scope: z.string(),
   count: z.number(),
   truncated: z.boolean(),
+  untrusted: z.boolean(),
 });
 
 export type ListMemoriesInput = z.infer<z.ZodObject<typeof listMemoriesInputSchema>>;
@@ -32,7 +34,8 @@ export type ListMemoriesOutput = z.infer<typeof listMemoriesOutputSchema>;
 export function listMemoriesDescription(names: RememberToolNames = rememberToolNames()): string {
   return (
     'List the remembered keys in one scope (default: session). ' +
-    `Use this to see what memories are stored before you ${names.recall} or ${names.forget} one.`
+    `Use this to see what memories are stored before you ${names.recall} or ${names.forget} one. ` +
+    UNTRUSTED_MEMORY_NOTE
   );
 }
 
@@ -79,6 +82,7 @@ export default class ListMemoriesTool extends ToolContext {
       scope,
       count: keys.length,
       truncated,
+      untrusted: true,
     };
   }
 }

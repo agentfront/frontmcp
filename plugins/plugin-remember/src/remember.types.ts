@@ -165,7 +165,36 @@ export interface BaseRememberPluginOptions {
     /** Tool name prefix (default: none) */
     prefix?: string;
   };
+
+  /**
+   * Per-owner limits: how many values, and how many bytes (as stored), one owner may keep across the session, user and
+   * tool scopes. The owner is the signed-in user, else the verified session. A `set()` past a limit fails with
+   * `REMEMBER_QUOTA_EXCEEDED`; the `global` scope has no owner and no quota.
+   */
+  quota?: RememberQuotaOptions;
+
+  /**
+   * The longest a value is kept, in seconds, per scope, counted from when it was first stored: a value past it reads
+   * as missing and is deleted, `set()` never gives it a longer TTL, and a duty sweeps the expired ones every
+   * `sweepEvery` (default `'1h'`).
+   */
+  retention?: RememberRetentionOptions;
 }
+
+/** `quota`: the most values and bytes one owner may keep. */
+export interface RememberQuotaOptions {
+  maxEntries?: number;
+  maxBytes?: number;
+}
+
+/** `retention`: the maximum age per scope, in seconds, and how often the sweep runs. */
+export type RememberRetentionOptions = Partial<Record<RememberScope, number>> & {
+  /** How often the retention duty runs: milliseconds, or a duration such as `'30m'`. @default '1h' */
+  sweepEvery?: number | string;
+};
+
+/** Who `RememberEraser.eraseOwner()` erases: a signed-in user (with the token's issuer and tenant, if any), or a session. */
+export type RememberOwner = { userId: string; issuer?: string; tenant?: string } | { sessionId: string };
 
 /**
  * In-memory storage options.
@@ -300,6 +329,11 @@ export interface RememberKnowsOptions {
 /**
  * Options for the list() method.
  */
+/** `forgetAll()`: one scope, or every scope the caller owns when omitted. */
+export interface RememberForgetAllOptions {
+  scope?: Exclude<RememberScope, 'global'>;
+}
+
 export interface RememberListOptions {
   /** Memory scope (default: 'session') */
   scope?: RememberScope;

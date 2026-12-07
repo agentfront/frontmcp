@@ -217,7 +217,7 @@ describe('Remember Tools', () => {
       });
 
       it('should validate output', () => {
-        const output = { keys: ['a', 'b'], scope: 'session', count: 2, truncated: false };
+        const output = { keys: ['a', 'b'], scope: 'session', count: 2, truncated: false, untrusted: true };
         const result = listMemoriesOutputSchema.safeParse(output);
         expect(result.success).toBe(true);
       });
