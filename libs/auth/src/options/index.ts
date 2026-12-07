@@ -187,4 +187,6 @@ export {
   isOrchestratedLocal,
   isOrchestratedRemote,
   allowsPublicAccess,
+  admitsAnonymousCallers,
+  discoversRemoteEndpoints,
 } from './utils';

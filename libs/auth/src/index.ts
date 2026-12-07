@@ -40,6 +40,7 @@ export {
   trimSlash,
   normalizeIssuer,
   decodeJwtPayloadSafe,
+  isOwnServerToken,
   tokenVerifyFailureOf,
 } from './jwks';
 export type {

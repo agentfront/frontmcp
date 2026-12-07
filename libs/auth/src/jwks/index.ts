@@ -13,4 +13,4 @@ export { LocalTokenKeys } from './local-token-keys';
 export type { LocalSigningKeyConfig } from './local-token-keys';
 
 // Utils
-export { trimSlash, normalizeIssuer, decodeJwtPayloadSafe } from './jwks.utils';
+export { trimSlash, normalizeIssuer, decodeJwtPayloadSafe, isOwnServerToken } from './jwks.utils';

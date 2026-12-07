@@ -4,6 +4,7 @@ import {
   createTokenStorageAdapter,
   DcrClientRegistry,
   deriveAuthorizationId,
+  discoversRemoteEndpoints,
   DpopProofError,
   grantScopes,
   IdJagError,
@@ -2375,7 +2376,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       return;
     }
 
-    const discovered = this.discoversEndpoints(cfg)
+    const discovered = discoversRemoteEndpoints(cfg)
       ? await discoverRemoteProviderEndpoints(options.provider)
       : undefined;
 
@@ -2397,16 +2398,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       additionalIssuers: cfg?.additionalIssuers,
       verifyIssuer: cfg?.verifyIssuer,
     });
-  }
-
-  /**
-   * Whether remote mode reads its provider's endpoints from the provider's metadata (BC2-024): with
-   * `providerConfig.discoveryEnabled: true`, and by default when the config leaves an endpoint unset. With `false`,
-   * an endpoint the config does not set is the provider URL followed by a standard path, as 1.x did by default.
-   */
-  private discoversEndpoints(cfg: RemoteAuthOptions['providerConfig']): boolean {
-    if (cfg?.discoveryEnabled !== undefined) return cfg.discoveryEnabled;
-    return !(cfg?.authEndpoint && cfg.tokenEndpoint && cfg.userInfoEndpoint && (cfg.jwksUri || cfg.jwks));
   }
 
   /**

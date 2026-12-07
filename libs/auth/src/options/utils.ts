@@ -96,3 +96,28 @@ export function allowsPublicAccess(options: AuthOptions): boolean {
   if (options.mode === 'local' || options.mode === 'remote') return options.allowDefaultPublic;
   return false;
 }
+
+/**
+ * Whether a public server admits anonymous callers, which `foreignTokens: 'auto'` serves a foreign JWT as
+ * (BC2-023): unless `publicAccess` lists no tool and no prompt for them.
+ */
+export function admitsAnonymousCallers(options: PublicAuthOptions): boolean {
+  const publicAccess = options.publicAccess;
+  const none = (allowed: 'all' | string[] | undefined) => Array.isArray(allowed) && allowed.length === 0;
+  return !(publicAccess && none(publicAccess.tools) && none(publicAccess.prompts));
+}
+
+/**
+ * Whether remote mode reads its provider's endpoints from the provider's metadata (BC2-024): with
+ * `providerConfig.discoveryEnabled: true`, and by default when the config leaves an endpoint unset. With `false`,
+ * an endpoint the config does not set is the provider URL followed by a standard path, as 1.x did by default.
+ */
+export function discoversRemoteEndpoints(providerConfig: RemoteAuthOptions['providerConfig']): boolean {
+  if (providerConfig?.discoveryEnabled !== undefined) return providerConfig.discoveryEnabled;
+  return !(
+    providerConfig?.authEndpoint &&
+    providerConfig.tokenEndpoint &&
+    providerConfig.userInfoEndpoint &&
+    (providerConfig.jwksUri || providerConfig.jwks)
+  );
+}

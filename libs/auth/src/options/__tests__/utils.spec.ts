@@ -5,9 +5,12 @@
  */
 import { ZodError } from '@frontmcp/lazy-zod';
 
+import type { PublicAuthOptions } from '../public.schema';
 import type { AuthOptions } from '../schema';
 import {
+  admitsAnonymousCallers,
   allowsPublicAccess,
+  discoversRemoteEndpoints,
   isLocalMode,
   isOrchestratedLocal,
   isOrchestratedMode,
@@ -369,5 +372,47 @@ describe('allowsPublicAccess', () => {
       allowDefaultPublic: true,
     });
     expect(allowsPublicAccess(options)).toBe(true);
+  });
+});
+
+describe('admitsAnonymousCallers', () => {
+  const publicOptions = (publicAccess?: { tools: string[] | 'all'; prompts: string[] | 'all' }) =>
+    ({ mode: 'public', publicAccess: publicAccess && { ...publicAccess, rateLimit: 60 } }) as PublicAuthOptions;
+
+  it('admits them without publicAccess', () => {
+    expect(admitsAnonymousCallers(publicOptions())).toBe(true);
+  });
+
+  it('admits them when publicAccess lists a tool or a prompt', () => {
+    expect(admitsAnonymousCallers(publicOptions({ tools: ['echo'], prompts: [] }))).toBe(true);
+    expect(admitsAnonymousCallers(publicOptions({ tools: [], prompts: 'all' }))).toBe(true);
+  });
+
+  it('refuses them when publicAccess lists no tool and no prompt', () => {
+    expect(admitsAnonymousCallers(publicOptions({ tools: [], prompts: [] }))).toBe(false);
+  });
+});
+
+describe('discoversRemoteEndpoints', () => {
+  const allEndpoints = {
+    dcrEnabled: false,
+    authEndpoint: 'https://idp.example/authorize',
+    tokenEndpoint: 'https://idp.example/token',
+    userInfoEndpoint: 'https://idp.example/userinfo',
+    jwksUri: 'https://idp.example/jwks',
+  };
+
+  it('follows discoveryEnabled when set', () => {
+    expect(discoversRemoteEndpoints({ ...allEndpoints, discoveryEnabled: true })).toBe(true);
+    expect(discoversRemoteEndpoints({ dcrEnabled: false, discoveryEnabled: false })).toBe(false);
+  });
+
+  it('discovers by default when the config leaves an endpoint unset', () => {
+    expect(discoversRemoteEndpoints(undefined)).toBe(true);
+    expect(discoversRemoteEndpoints({ ...allEndpoints, userInfoEndpoint: undefined })).toBe(true);
+  });
+
+  it('does not discover when the config sets every endpoint', () => {
+    expect(discoversRemoteEndpoints(allEndpoints)).toBe(false);
   });
 });
