@@ -549,6 +549,9 @@ export {
   AuthInvalidInputError,
   CredentialStorageError,
   CredentialChangeRefusedError,
+  CredentialProviderFailedError,
+  type CredentialFailureStage,
+  type CredentialFailureSummary,
 } from './errors';
 
 // ============================================
@@ -681,6 +684,7 @@ export {
   redactedCredential,
   credentialSecretsOf,
   withRedactedSerialization,
+  redactCredentialText,
   // Storage
   connectAuthProvidersVaultStorage,
   type ConnectedVaultStorage,

@@ -2,6 +2,7 @@
  * LazyCredentialLoader - Loads credentials on first access
  *
  * Used for providers configured with `loading: 'lazy'` (default).
+ * A factory or refresh that throws is answered with `CredentialProviderFailedError`, its message logged only at debug.
  * Prevents concurrent loads of one provider for one caller (deduplication). A `global` provider's factory and refresh
  * get no caller identity: its credential is the server's.
  */
@@ -10,6 +11,7 @@ import type { AuthLogger } from '../../common/auth-logger.interface';
 import type { Credential } from '../../session';
 import type { NormalizedProviderConfig } from '../auth-providers.registry';
 import type { CredentialFactoryContext, ResolvedCredential } from '../auth-providers.types';
+import { credentialFailureOf } from '../credential-failure';
 import { extractCredentialExpiry, factoryContextFor } from '../credential-helpers';
 
 /** What tells one load apart: the provider, and the session and user the factory loads it for (none when global). */
@@ -90,9 +92,7 @@ export class LazyCredentialLoader {
 
       return resolved;
     } catch (error) {
-      const duration = Date.now() - startTime;
-      this.logger?.warn(`Failed to load lazy credential "${config.name}" after ${duration}ms:`, error);
-      throw error;
+      throw credentialFailureOf(error, config.name, 'factory', this.logger);
     }
   }
 
@@ -137,9 +137,7 @@ export class LazyCredentialLoader {
 
       return resolved;
     } catch (error) {
-      const duration = Date.now() - startTime;
-      this.logger?.warn(`Failed to refresh credential "${config.name}" after ${duration}ms:`, error);
-      throw error;
+      throw credentialFailureOf(error, config.name, 'refresh', this.logger, [context.existingCredential]);
     }
   }
 

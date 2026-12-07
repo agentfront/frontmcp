@@ -207,7 +207,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +6: the Vercel KV removal on the joined stack, measured together
 // Then +292: connect links bound to the signed-in browser, with an optional confirmation code (#1694)
 // Then +825: VaultSecretRequiredError and its VAULT_SECRET_REQUIRED remedy (BC2-025)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 814_570;
+// Then +493: credential factory, refresh and source errors logged without their message (#1675)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 815_063;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

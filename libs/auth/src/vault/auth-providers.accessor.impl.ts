@@ -8,7 +8,11 @@
 import { base64Encode, canonicalJson } from '@frontmcp/utils';
 
 import type { AuthLogger } from '../common/auth-logger.interface';
-import { CredentialChangeRefusedError, CredentialStorageError } from '../errors/auth-internal.errors';
+import {
+  CredentialChangeRefusedError,
+  CredentialProviderFailedError,
+  CredentialStorageError,
+} from '../errors/auth-internal.errors';
 import { credentialSchema, type Credential } from '../session';
 import { qualifiedUser, type UserStoreOwner } from '../utils/user-store-owner';
 import type { AuthProvidersAccessor, CredentialOriginsSource } from './auth-providers.accessor';
@@ -24,6 +28,7 @@ import type {
 } from './auth-providers.types';
 import { UNIDENTIFIED_SESSION_PREFIX, type AuthProvidersVault, type CredentialVaultLock } from './auth-providers.vault';
 import type { CredentialCache } from './credential-cache';
+import { credentialFailureOf, logCredentialError } from './credential-failure';
 import { extractCredentialExpiry } from './credential-helpers';
 import type { LazyCredentialLoader } from './credential-loaders/lazy-loader';
 import { withRedactedSerialization } from './credential-secrets';
@@ -177,14 +182,10 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
 
     const settled = await Promise.allSettled(promises);
 
-    for (const outcome of settled) {
-      if (outcome.status === 'fulfilled') {
-        results.set(outcome.value.name, outcome.value.result);
-      } else {
-        // Find the provider name from the error context if possible
-        this.logger?.warn('Failed to load credential:', outcome.reason);
-      }
-    }
+    settled.forEach((outcome, index) => {
+      if (outcome.status === 'fulfilled') results.set(outcome.value.name, outcome.value.result);
+      else this.logUnlessLogged(`Failed to load credential "${providerNames[index]}"`, outcome.reason);
+    });
 
     return results;
   }
@@ -253,7 +254,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
       this.cache.set(providerName, answer, config.cacheTtl);
       return answer;
     } catch (error) {
-      this.logger?.warn(`Failed to refresh credential "${providerName}":`, error);
+      this.logUnlessLogged(`Failed to refresh credential "${providerName}"`, error);
       return null;
     }
   }
@@ -667,7 +668,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
         async () => (await this.changeMarkOf(config)) === mark,
       );
     } catch (error) {
-      this.logger?.warn(`Failed to store in vault "${providerName}":`, error);
+      logCredentialError(this.logger, `Failed to store in vault "${providerName}"`, error);
     }
     if (newer === undefined) {
       this.cache.set(providerName, loaded, config.cacheTtl);
@@ -709,18 +710,21 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     const source = this.source;
     if (!source) return [];
     if (source.delete) {
+      const sourceDelete = source.delete.bind(source);
       if (requests.length === 1) {
-        await source.delete(requests[0]);
+        await this.askSource(requests[0], sourceDelete);
         return [];
       }
       const failures: SourceDeleteFailure[] = [];
       for (const request of requests) {
-        await source.delete(request).catch((error: unknown) => failures.push({ provider: request.provider, error }));
+        await this.askSource(request, sourceDelete).catch((error: unknown) =>
+          failures.push({ provider: request.provider, error }),
+        );
       }
       return failures;
     }
     for (const request of requests) {
-      if (isLive(await source.get(request))) {
+      if (isLive(await this.askSource(request, (asked) => source.get(asked)))) {
         throw new CredentialChangeRefusedError(
           request.provider,
           operation,
@@ -736,8 +740,11 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     providerName: string,
     config: NormalizedProviderConfig<T>,
   ): Promise<ResolvedCredential<T> | null> {
-    if (!this.source) return null;
-    const credential = (await this.source.get(this.sourceRequest(providerName, config.scope))) as T | null;
+    const source = this.source;
+    if (!source) return null;
+    const credential = (await this.askSource(this.sourceRequest(providerName, config.scope), (request) =>
+      source.get(request),
+    )) as T | null;
     if (!credential) return null;
     if (!isLive(credential)) {
       this.logger?.debug(`The credential source answered an expired credential for "${providerName}"`);
@@ -752,6 +759,23 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
       isValid: true,
       scope: config.scope,
     };
+  }
+
+  /** Ask the credential source; an error it throws is replaced with `CredentialProviderFailedError` and logged. */
+  private async askSource<T>(
+    request: CredentialSourceRequest,
+    ask: (request: CredentialSourceRequest) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await ask(request);
+    } catch (error) {
+      throw credentialFailureOf(error, request.provider, 'source', this.logger);
+    }
+  }
+
+  /** Log an error with no message above debug level, unless it is a credential failure, logged where it was raised. */
+  private logUnlessLogged(what: string, error: unknown): void {
+    if (!(error instanceof CredentialProviderFailedError)) logCredentialError(this.logger, what, error);
   }
 
   private sourceRequest(provider: string, scope: CredentialScope): CredentialSourceRequest {
@@ -795,7 +819,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
         scope: config.scope,
       };
     } catch (error) {
-      this.logger?.warn(`Failed to load from vault "${providerName}":`, error);
+      logCredentialError(this.logger, `Failed to load from vault "${providerName}"`, error);
       return null;
     }
   }
@@ -818,7 +842,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
         config.cacheTtl,
       );
     } catch (error) {
-      this.logger?.warn(`Failed to store in vault "${providerName}":`, error);
+      logCredentialError(this.logger, `Failed to store in vault "${providerName}"`, error);
     }
   }
 

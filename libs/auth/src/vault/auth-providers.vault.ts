@@ -26,6 +26,7 @@ import type {
   CredentialScope,
   CredentialSource,
 } from './auth-providers.types';
+import { logCredentialError } from './credential-failure';
 import { extractCredentialExpiry } from './credential-helpers';
 import { CredentialKeyRing } from './credential-key-ring';
 
@@ -163,7 +164,7 @@ export class AuthProvidersVault {
       await this.write(key, this.appCredentialOf(providerId, credential), positiveOr(cacheTtl, this.defaultCacheTtl));
       this.logger?.debug(`Stored credential "${providerId}" with scope "${scope}"`);
     } catch (error) {
-      this.logger?.warn(`Failed to store credential "${providerId}":`, error);
+      logCredentialError(this.logger, `Failed to store credential "${providerId}"`, error);
       throw error;
     }
   }
@@ -357,13 +358,13 @@ export class AuthProvidersVault {
 
       return appCredential.credential as T;
     } catch (error) {
-      this.logger?.warn(`Failed to get credential "${providerId}":`, error);
+      logCredentialError(this.logger, `Failed to get credential "${providerId}"`, error);
       // Re-throw storage errors so callers can distinguish "not found" from storage failure
       if (error instanceof CredentialStorageError) {
         throw error;
       }
       throw new CredentialStorageError(
-        `Storage error while retrieving credential "${providerId}": ${error instanceof Error ? error.message : String(error)}`,
+        `Storage error while retrieving credential "${providerId}" (${error instanceof Error ? error.name : typeof error})`,
       );
     }
   }
@@ -388,7 +389,7 @@ export class AuthProvidersVault {
       await this.storage.delete(key);
       this.logger?.debug(`Removed credential "${providerId}"`);
     } catch (error) {
-      this.logger?.warn(`Failed to remove credential "${providerId}":`, error);
+      logCredentialError(this.logger, `Failed to remove credential "${providerId}"`, error);
     }
   }
 
@@ -416,7 +417,7 @@ export class AuthProvidersVault {
       await this.write(key, { ...appCredential, isValid: false, invalidReason: reason }, this.defaultCacheTtl);
       this.logger?.debug(`Invalidated credential "${providerId}": ${reason}`);
     } catch (error) {
-      this.logger?.warn(`Failed to invalidate credential "${providerId}":`, error);
+      logCredentialError(this.logger, `Failed to invalidate credential "${providerId}"`, error);
     }
   }
 
@@ -459,7 +460,7 @@ export class AuthProvidersVault {
       await this.write(key, refreshed, this.defaultCacheTtl);
       this.logger?.debug(`Refreshed OAuth credential "${providerId}"`);
     } catch (error) {
-      this.logger?.warn(`Failed to refresh OAuth credential "${providerId}":`, error);
+      logCredentialError(this.logger, `Failed to refresh OAuth credential "${providerId}"`, error);
       throw error;
     }
   }

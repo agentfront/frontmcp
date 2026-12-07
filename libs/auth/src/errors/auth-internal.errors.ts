@@ -266,3 +266,40 @@ export class CredentialChangeRefusedError extends AuthInternalError {
     );
   }
 }
+
+/** Where getting a credential failed: the provider's `factory`, its `refresh`, or `authProvidersVault.source`. */
+export type CredentialFailureStage = 'factory' | 'refresh' | 'source';
+
+/** What is logged of an error a credential factory, refresh or source threw: never its message. */
+export interface CredentialFailureSummary {
+  name: string;
+  code?: string | number;
+  status?: number;
+}
+
+const FAILURE_MESSAGES: Record<CredentialFailureStage, (provider: string) => string> = {
+  factory: (provider) => `The credential of auth provider "${provider}" could not be loaded`,
+  refresh: (provider) => `The credential of auth provider "${provider}" could not be refreshed`,
+  source: (provider) => `authProvidersVault.source failed on the credential of auth provider "${provider}"`,
+};
+
+/**
+ * Thrown in place of an error a credential factory, refresh or source threw. Its message is fixed and names only the
+ * provider, so the client sees it with the error ID; the server logs the original as `failure`, its message at debug.
+ */
+export class CredentialProviderFailedError extends AuthInternalError {
+  override readonly isPublic = true;
+  override readonly statusCode = 502;
+
+  constructor(
+    readonly provider: string,
+    readonly stage: CredentialFailureStage,
+    readonly failure: CredentialFailureSummary,
+  ) {
+    super(FAILURE_MESSAGES[stage](provider), 'CREDENTIAL_PROVIDER_FAILED');
+  }
+
+  override getPublicMessage(): string {
+    return `${this.message} (error ID: ${this.errorId})`;
+  }
+}

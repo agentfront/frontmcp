@@ -80,3 +80,26 @@ export function withRedactedSerialization<T extends Credential>(credential: T): 
   Object.defineProperties(copy, { toJSON: { value: redacted }, [INSPECT]: { value: redacted } });
   return copy;
 }
+
+const AUTHORIZATION_VALUE = /\b(Bearer|Basic|Token)([ \t]+)[\w.~+/=-]{8,}/gi;
+const JWT_LIKE = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/g;
+const URL_PASSWORD = /(\/\/[^\s/:@]+:)[^\s/@]+@/g;
+const NAMED_VALUE = /(^|[^\w-])([\w-]+)(["']?[ \t]*[:=][ \t]*["']?)([^\s"',;&}]+)/g;
+
+/**
+ * The text with credential values replaced by {@link REDACTED_CREDENTIAL_VALUE}: the secret values of the credentials
+ * given, and values that look like one (an `Authorization` value, a JWT, a URL's password, a value named like a secret
+ * as in `api_key=...` or `"token": "..."`). For text that can carry a credential, such as an upstream error message.
+ */
+export function redactCredentialText(text: string, credentials: readonly Credential[] = []): string {
+  const secrets = credentials.flatMap(credentialSecretsOf).sort((a, b) => b.length - a.length);
+  let redacted = text;
+  for (const secret of secrets) redacted = redacted.split(secret).join(REDACTED_CREDENTIAL_VALUE);
+  return redacted
+    .replace(AUTHORIZATION_VALUE, `$1$2${REDACTED_CREDENTIAL_VALUE}`)
+    .replace(JWT_LIKE, REDACTED_CREDENTIAL_VALUE)
+    .replace(URL_PASSWORD, `$1${REDACTED_CREDENTIAL_VALUE}@`)
+    .replace(NAMED_VALUE, (match, before: string, name: string, separator: string) =>
+      isSecretName(name) ? `${before}${name}${separator}${REDACTED_CREDENTIAL_VALUE}` : match,
+    );
+}

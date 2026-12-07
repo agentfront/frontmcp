@@ -276,6 +276,7 @@ Public, remote and local modes.
 - [BC2-070](BREAKING_CHANGES.v2.md#bc2-070-connect-links-open-only-in-a-browser-signed-in-as-their-user): Connect links open only in a browser signed in as their user
 - [BC2-071](BREAKING_CHANGES.v2.md#bc2-071-global-authproviders-credentials-are-independent-of-the-caller): Global authProviders credentials are independent of the caller
 - [BC2-072](BREAKING_CHANGES.v2.md#bc2-072-credentials-stay-out-of-tool-results-and-serialize-redacted): Credentials stay out of tool results, and serialize redacted
+- [BC2-073](BREAKING_CHANGES.v2.md#bc2-073-credential-factory-refresh-and-source-errors-are-logged-and-answered-without-their-message): Credential factory, refresh and source errors are logged and answered without their message
 
 Connect links in `local` and `remote` mode (BC2-070):
 
@@ -318,6 +319,18 @@ Credential values in tool results and logs (BC2-072):
   `authProvidersVault: { redactToolResults: false }`.
 - How to verify: call a tool that returns a credential it read. The answer shows `[REDACTED]` in its place, and the
   server logs one warning that names the tool and the provider. A tool that answers no credential logs nothing.
+
+Credential factory, refresh and source errors (BC2-073):
+
+- What to check: tools that catch what `this.authProviders.get()`, `headers()`, `this.fetch()` with `credentials`,
+  `revoke()` or `revokeAll()` throw and read the factory's or the source's own error (its class, message or a
+  property), and tests that pin that message in a tool's answer.
+- What to change: catch `CredentialProviderFailedError` (code `CREDENTIAL_PROVIDER_FAILED`) and read its `provider`,
+  `stage` and `failure` (`{ name, code, status }`); handle anything that needs the upstream detail inside the factory.
+  To read the original messages while debugging, set `FRONTMCP_LOG_LEVEL=debug`; keep production at `info`.
+- How to verify: make a factory throw with a placeholder key in its message. The tool's answer is
+  `The credential of auth provider "<name>" could not be loaded (error ID: err_...)`, the warning in the server log has
+  the same error ID and no message, and only a debug-level run logs the message, with the key as `[REDACTED]`.
 
 The vault's own secret (BC2-025):
 
