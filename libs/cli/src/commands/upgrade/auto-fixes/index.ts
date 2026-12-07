@@ -5,6 +5,7 @@ import { esmAppNamespace } from './esm-app-namespace';
 import { mockOAuthServerLenient } from './mock-oauth-server-lenient';
 import { pluginToolNames } from './plugin-tool-names';
 import { servingModeHybrid } from './serving-mode-hybrid';
+import { vercelKvToUpstash } from './vercel-kv-to-upstash';
 
 /** Every automatic fix `frontmcp upgrade` can apply; a breaking-change entry names one by its id. */
 export const AUTO_FIXES: readonly AutoFix[] = [
@@ -14,6 +15,7 @@ export const AUTO_FIXES: readonly AutoFix[] = [
   servingModeHybrid,
   esmAppNamespace,
   pluginToolNames,
+  vercelKvToUpstash,
 ];
 
 export function findAutoFix(id: string): AutoFix | undefined {

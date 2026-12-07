@@ -26,10 +26,12 @@ const FIXTURE: Record<string, string> = {
   'src/unrelated.ts': 'export const answer = 42;\n',
 };
 
-/** Code the 2.0 automatic fixes rewrite: BC2-043 (`servingMode: 'hybrid'`) and BC2-044 (an un-namespaced `App.esm()`). */
+/** Code the 2.0 automatic fixes rewrite: BC2-043 (`servingMode: 'hybrid'`), BC2-044 (an un-namespaced `App.esm()`), BC2-052. */
 const TWO_FIXTURE: Record<string, string> = {
   'src/widget.ts': "export const ui = { template: '<p></p>', servingMode: 'hybrid' };\n",
   'src/apps.ts': "import { App } from '@frontmcp/sdk';\nexport const statusTools = App.esm('@acme/status-tools@^1');\n",
+  'src/redis.ts':
+    "export const redis = { provider: 'vercel-kv', url: process.env.KV_URL, token: process.env.KV_TOKEN };\n",
 };
 
 function writeFiles(root: string, files: Record<string, string>): void {
@@ -238,11 +240,15 @@ describe('frontmcp upgrade', () => {
       ['BC-061 direct-mcp-server-scope', [path.join('test', 'double.ts')]],
       ['BC2-043 serving-mode-hybrid', [path.join('src', 'widget.ts')]],
       ['BC2-044 esm-app-namespace', [path.join('src', 'apps.ts')]],
+      ['BC2-052 vercel-kv-to-upstash', [path.join('src', 'redis.ts')]],
       ['BC2-056 plugin-tool-names', []],
     ]);
     const after = { ...readProject(root), ...readFiles(root, TWO_FIXTURE) };
     expect(after['src/widget.ts']).toBe("export const ui = { template: '<p></p>', servingMode: 'static' };\n");
     expect(after['src/apps.ts']).toContain("App.esm('@acme/status-tools@^1', { namespace: '@acme/status-tools' })");
+    expect(after['src/redis.ts']).toBe(
+      "export const redis = { provider: 'upstash', url: process.env.KV_URL, token: process.env.KV_TOKEN };\n",
+    );
     expect(after['test/auth.spec.ts']).toContain("{ pkce: 'lenient', resourceIndicators: false }");
     expect(JSON.parse(after['package.json']).dependencies['@frontmcp/sdk']).toBe('^2.0.0');
     expect(install).toHaveBeenCalledWith('yarn', root);
@@ -253,7 +259,7 @@ describe('frontmcp upgrade', () => {
     expect(manualIds.findIndex((id) => id.startsWith('BC2-'))).toBeGreaterThan(manualIds.lastIndexOf('BC-091'));
     const output = lines.join('\n');
     expect(output).toContain('FrontMCP 1.13.2 -> 2.0.0 (yarn)');
-    expect(output).toContain('Applied 5 automatic fixes:');
+    expect(output).toContain('Applied 6 automatic fixes:');
     expect(output).toContain('BREAKING_CHANGES.v1.md#bc-058-114-baselayout-styles-inline');
     expect(output).toContain('BREAKING_CHANGES.v2.md#bc2-001-');
     expect(output).not.toMatch(/BREAKING_CHANGES\.v1\.md#bc2-/);
@@ -270,6 +276,7 @@ describe('frontmcp upgrade', () => {
     expect(result.autoFixes.map((applied) => [applied.entry.id, applied.changedFiles.length])).toEqual([
       ['BC2-043', 1],
       ['BC2-044', 1],
+      ['BC2-052', 1],
       ['BC2-056', 0],
     ]);
     expect(result.manualEntries.every((entry) => entry.id.startsWith('BC2-'))).toBe(true);

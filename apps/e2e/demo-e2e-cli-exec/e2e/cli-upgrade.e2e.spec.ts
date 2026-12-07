@@ -83,7 +83,7 @@ const BUILT_CLI = path.join(REPO_ROOT, 'libs', 'cli', 'dist');
 const WIDGET = "export const ui = { template: '<p>status</p>', servingMode: 'hybrid' };\n";
 const APPS =
   "import { App, FrontMcp } from '@frontmcp/sdk';\n" +
-  "@FrontMcp({ info: { name: 'demo', version: '1.0.0' }, apps: [App.esm('@acme/status-tools@^1')] })\n" +
+  "@FrontMcp({ info: { name: 'demo', version: '1.0.0' }, redis: { provider: 'vercel-kv' }, apps: [App.esm('@acme/status-tools@^1')] })\n" +
   'export default class Server {}\n';
 
 interface CliRun {
@@ -155,7 +155,7 @@ describe('frontmcp upgrade across majors (1.x and 2.0 catalogs)', () => {
     for (const dir of projects) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  itWithShellStub("moves a 1.x project to 2.0: the 1.x fixes, then 'hybrid' and App.esm() rewritten", () => {
+  itWithShellStub("moves a 1.x project to 2.0: the 1.x fixes, then 'hybrid', App.esm() and Vercel KV rewritten", () => {
     const projectDir = createProject('1.13.2');
     projects.push(projectDir);
     const binDir = path.join(projectDir, '.stub-bin');
@@ -170,12 +170,13 @@ describe('frontmcp upgrade across majors (1.x and 2.0 catalogs)', () => {
     expect(stderr).toBe('');
     expect(exitCode).toBe(0);
     expect(stdout).toContain('FrontMCP 1.13.2 -> 2.0.0 (npm)');
-    expect(stdout).toContain('Applied 3 automatic fixes:');
+    expect(stdout).toContain('Applied 4 automatic fixes:');
     const fixLines = stdout.split('\n').filter((line) => /^ {2}BC\d*-\d+ [a-z0-9-]+: \d+ files?$/.test(line));
     expect(fixLines).toEqual([
       '  BC-059 mock-oauth-server-lenient: 1 file',
       '  BC2-043 serving-mode-hybrid: 1 file',
       '  BC2-044 esm-app-namespace: 1 file',
+      '  BC2-052 vercel-kv-to-upstash: 1 file',
     ]);
     expect(stdout).toContain('BREAKING_CHANGES.v1.md#bc-058-');
     expect(stdout).toContain('BREAKING_CHANGES.v2.md#bc2-001-');
@@ -184,6 +185,9 @@ describe('frontmcp upgrade across majors (1.x and 2.0 catalogs)', () => {
     expect(read(projectDir, 'src/widget.ts')).toBe(WIDGET.replace("'hybrid'", "'static'"));
     expect(read(projectDir, 'src/main.ts')).toContain(
       "App.esm('@acme/status-tools@^1', { namespace: '@acme/status-tools' })",
+    );
+    expect(read(projectDir, 'src/main.ts')).toContain(
+      "redis: { provider: 'upstash', url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] }",
     );
     expect(read(projectDir, 'test/auth.spec.ts')).toContain("{ pkce: 'lenient', resourceIndicators: false }");
     expect(JSON.parse(read(projectDir, 'package.json'))).toMatchObject({
@@ -202,9 +206,10 @@ describe('frontmcp upgrade across majors (1.x and 2.0 catalogs)', () => {
     expect(stderr).toBe('');
     expect(exitCode).toBe(0);
     expect(stdout).toContain('FrontMCP 2.0.0-rc.1 -> 2.0.0 (npm)');
-    expect(stdout).toContain('Would apply 2 automatic fixes:');
+    expect(stdout).toContain('Would apply 3 automatic fixes:');
     expect(stdout).toContain('BC2-043 serving-mode-hybrid: 1 file');
     expect(stdout).toContain('BC2-044 esm-app-namespace: 1 file');
+    expect(stdout).toContain('BC2-052 vercel-kv-to-upstash: 1 file');
     expect(stdout).not.toContain('mock-oauth-server-lenient');
     expect(stdout).not.toContain('BREAKING_CHANGES.v1.md');
     expect(stdout).not.toMatch(/^ {2}BC-\d+/m);
