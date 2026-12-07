@@ -70,7 +70,8 @@ export function pluginsRegisterDynamicSkills(plugins: Iterable<PluginType>): boo
  * Register skill-related flows and resources in the scope.
  *
  * Handles:
- * - MCP flows for skill discovery/loading (SearchSkillsFlow, LoadSkillFlow) and the
+ * - MCP flows for skill discovery/loading (SearchSkillsFlow, LoadSkillFlow, ListSkillsFlow, GetSkillFlow,
+ *   ReadSkillDirectoryFlow) and the
  *   `skills:filter` flow every skill surface runs (FilterSkillsFlow)
  * - SEP-2640 conformant `skill://` resources unless disabled via
  *   `skillsConfig.mcpResources: false`
@@ -131,10 +132,23 @@ export async function serveSkillMethods(options: Omit<SkillScopeRegistrationOpti
   const { skillRegistry, flowRegistry, resourceRegistry, providers, skillsConfig, logger } = options;
 
   // Always register MCP flows for skills
-  const { LlmFullTxtFlow, LlmTxtFlow, LoadSkillFlow, SearchSkillsFlow, SkillsApiFlow } = await import(
-    './flows/index.js'
-  );
-  await flowRegistry.registryFlows([SearchSkillsFlow, LoadSkillFlow]);
+  const {
+    GetSkillFlow,
+    ListSkillsFlow,
+    LlmFullTxtFlow,
+    LlmTxtFlow,
+    LoadSkillFlow,
+    ReadSkillDirectoryFlow,
+    SearchSkillsFlow,
+    SkillsApiFlow,
+  } = await import('./flows/index.js');
+  await flowRegistry.registryFlows([
+    SearchSkillsFlow,
+    LoadSkillFlow,
+    ListSkillsFlow,
+    GetSkillFlow,
+    ReadSkillDirectoryFlow,
+  ]);
 
   // Register SEP-2640 `skill://` resources unless explicitly disabled.
   const shouldRegisterResources = skillsConfig?.mcpResources !== false;

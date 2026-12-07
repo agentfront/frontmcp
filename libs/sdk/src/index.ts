@@ -760,6 +760,9 @@ export type { default as HandleSseFlow } from './transport/flows/handle.sse.flow
 export type { default as HandleStatelessHttpFlow } from './transport/flows/handle.stateless-http.flow';
 export type { default as HandleStreamableHttpFlow } from './transport/flows/handle.streamable-http.flow';
 export type { default as ExecuteJobFlow } from './job/flows/execute-job.flow';
+export type { default as ListSkillsFlow } from './skill/flows/list-skills.flow';
+export type { default as GetSkillFlow } from './skill/flows/get-skill.flow';
+export type { default as ReadSkillDirectoryFlow } from './skill/flows/read-skill-directory.flow';
 export type { JobAttemptOutcome, JobAttemptWorkflowStep, JobRunRecorder } from './job';
 
 // Whether a plugin's hooks judge an entry, so its list hooks follow its own gate

@@ -1,14 +1,15 @@
 /**
  * Skills MCP Handlers Tests
  *
- * Tests for the skills/search, skills/load, and skills/list MCP handlers. skills/search and skills/load
- * run the real `skills:search` / `skills:load` flows on the mock scope.
+ * Tests for the skills/search, skills/load, and skills/list MCP handlers, which run the real `skills:search`,
+ * `skills:load` and `skills:list` flows on the mock scope.
  */
 import { McpError } from '@frontmcp/protocol';
 
 import { runFlowStages } from '../../../__test-utils__';
 import { FrontMcpFlowTokens, type FlowMetadata, type FlowName, type FlowType } from '../../../common';
 import { MCP_ERROR_CODES, ProviderNotAvailableError } from '../../../errors';
+import ListSkillsFlow from '../../../skill/flows/list-skills.flow';
 import LoadSkillFlow from '../../../skill/flows/load-skill.flow';
 import SearchSkillsFlow from '../../../skill/flows/search-skills.flow';
 import { SkillCatalogSourceToken, type SkillCatalogSource } from '../../../skill/skill-catalog-source';
@@ -68,6 +69,10 @@ describe('Skills MCP Handlers', () => {
   const handlerFlows: Partial<Record<string, { flow: FlowType; stages: string[] }>> = {
     'skills:search': { flow: SearchSkillsFlow, stages: ['parseInput', 'ensureSkillsLoaded', 'search', 'finalize'] },
     'skills:load': { flow: LoadSkillFlow, stages: ['parseInput', 'loadSkills', 'activateSessions', 'finalize'] },
+    'skills:list': {
+      flow: ListSkillsFlow,
+      stages: ['parseInput', 'ensureSkillsLoaded', 'findSkills', 'authorizeSkills', 'buildEntries', 'finalize'],
+    },
   };
 
   const flowMetadataOf = (flow: FlowType, name: string) =>

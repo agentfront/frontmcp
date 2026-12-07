@@ -3,6 +3,7 @@ import { resolve } from 'path';
 import { FrontMcp, LogLevel, skillDir, type SkillType } from '@frontmcp/sdk';
 
 import { SkillsE2EApp, SkillsE2EAuthoritiesApp } from './apps/skills';
+import { SkillPolicyPlugin } from './apps/skills/plugins/skill-policy.plugin';
 
 const port = parseInt(process.env['PORT'] ?? '3107', 10);
 
@@ -13,6 +14,7 @@ const port = parseInt(process.env['PORT'] ?? '3107', 10);
 const authoritiesMode = process.env['AUTHORITIES_MODE'] === '1';
 const resourceAnnotations = process.env['SKILLS_RESOURCE_ANNOTATIONS'] === 'full' ? 'full' : undefined;
 const servesSkillDir = process.env['SKILL_DIR_FIXTURE'] === '1';
+const serverPlugins = process.env['SKILL_POLICY_PLUGIN'] === '1' ? [SkillPolicyPlugin] : [];
 
 if (authoritiesMode) {
   const idpProviderUrl = process.env['IDP_PROVIDER_URL'] || 'https://sample-app.frontegg.com';
@@ -60,6 +62,7 @@ if (authoritiesMode) {
       info: { name: 'Demo E2E Skills', version: '0.1.0' },
       apps: [SkillsE2EApp],
       skills: serverSkills,
+      plugins: serverPlugins,
       logging: { level: LogLevel.Info },
       http: { port },
       auth: {

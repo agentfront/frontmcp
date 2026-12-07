@@ -100,6 +100,7 @@ Both resource templates support auto-complete for `skillPath` and `filePath` par
 
 - **flows/search-skills.flow.ts** - `skills:search` MCP flow for skill discovery
 - **flows/load-skill.flow.ts** - `skills:load` MCP flow for loading skill content
+- **flows/list-skills.flow.ts**, **flows/get-skill.flow.ts**, **flows/read-skill-directory.flow.ts** - `skills:list`, `skills:get` and `resources:read-directory`, the hookable flows behind `skills/list`, `skills/get` and `resources/directory/read`
 
 **MCP Custom Methods (for DirectClient):**
 
