@@ -62,7 +62,6 @@ import type {
   McpLogLevel,
   SearchSkillsOptions,
   SearchSkillsResult,
-  Sep2640IndexEntry,
   SkillAssetEntry,
   SkillAssetManifest,
   WorkflowExecutionResult,
@@ -492,11 +491,10 @@ export class DirectClientImpl implements DirectClient {
   }
 
   /**
-   * List available skills with optional filtering and pagination.
+   * One page of `skills/list` (SEP-2640).
    *
-   * @param options - Optional list parameters: `cursor` from a previous page's `nextCursor`, or the deprecated
-   *   `offset`, `limit`, `tags`, `sortBy`, `sortOrder` and `includeHidden`
-   * @returns One page of skills, each with its SEP-2640 `uri`, `frontmatter` and `resources` when the server serves them
+   * @param options - The `cursor` of the page, from a previous page's `nextCursor`
+   * @returns The page's skill entries, each with its `uri`, `frontmatter` and `resources`
    *
    * @remarks
    * Response is validated using `SkillsListResultSchema`.
@@ -521,55 +519,6 @@ export class DirectClientImpl implements DirectClient {
 
   async readDirectory(uri: string): Promise<SkillDirectoryResource[]> {
     return this.skills.readDirectory(uri);
-  }
-
-  /**
-   * SEP-2640 convenience wrapper — see `DirectClient.listSep2640Skills`.
-   *
-   * Reads `skill://index.json` via `resources/read`, validates the
-   * agentskills.io v0.2.0 schema URI, and returns the parsed entries.
-   * Returns `[]` (with a console.warn) when the resource isn't present,
-   * per SEP §Discovery: hosts MUST NOT treat absence as proof of zero
-   * skills, but the convenience helper degrades gracefully.
-   */
-  async listSep2640Skills(): Promise<Sep2640IndexEntry[]> {
-    let read;
-    try {
-      read = await this.mcpClient.readResource({ uri: 'skill://index.json' });
-    } catch {
-      // Index resource isn't exposed — common for servers that disable
-      // discovery or only support direct read. Caller can still call
-      // `readSkillUri()` if it knows a URI.
-      return [];
-    }
-    const text = read.contents?.[0]?.text;
-    if (typeof text !== 'string') return [];
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      console.warn('[DirectClient] skill://index.json was not valid JSON');
-      return [];
-    }
-    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { skills?: unknown }).skills)) {
-      return [];
-    }
-    const doc = parsed as { $schema?: string; skills: Sep2640IndexEntry[] };
-    if (doc.$schema && !doc.$schema.startsWith('https://schemas.agentskills.io/discovery/')) {
-      console.warn(`[DirectClient] skill://index.json $schema "${doc.$schema}" is not an agentskills.io discovery URI`);
-    }
-    const ALLOWED_TYPES = new Set(['skill-md', 'mcp-resource-template', 'archive']);
-    return doc.skills.filter((e): e is Sep2640IndexEntry => {
-      if (!e || typeof e !== 'object') return false;
-      const entry = e as Sep2640IndexEntry;
-      if (typeof entry.type !== 'string' || !ALLOWED_TYPES.has(entry.type)) return false;
-      if (typeof entry.url !== 'string' || !entry.url.startsWith('skill://')) return false;
-      // `skill-md` MUST carry a name per SEP-2640 §Discovery.
-      if (entry.type === 'skill-md' && typeof (entry as { name?: unknown }).name !== 'string') {
-        return false;
-      }
-      return true;
-    });
   }
 
   /**

@@ -517,7 +517,7 @@ export default class SkilledOpenApiPlugin extends DynamicPlugin<
       },
       {
         // The server's initialize instructions wait for the bundle, so they count and list its skills, and point
-        // to load_skill and search_skill rather than to skill://index.json (#1067). Until a bundle loads, they and
+        // to load_skill and search_skill (#1067). Until a bundle loads, they and
         // the SDK's skill surfaces say so, retryable. A skill's SKILL.md resource lists the actions the caller may
         // run, as load_skill does.
         name: 'skilled-openapi:skill-catalog-source',

@@ -1,7 +1,6 @@
 /**
- * `findSkillByPath` resolves a `skill://<skill-path>/SKILL.md` path: the exact path first, then the
- * name, and then, for a single segment, a deprecated alias: the id of a skill addressed by its name, or
- * the name or id of a runtime skill published under a name derived from its id (`Invoices` at `invoices`).
+ * `findSkillByPath` resolves a `skill://<skill-path>/SKILL.md` path: the exact path first, then the name. A skill's
+ * id is not a path: 2.0 resolves no alias URI.
  */
 import type { ScopeEntry, SkillEntry } from '../../../common';
 import { findSkillByPath } from '../sep-2640.resource-helpers';
@@ -34,28 +33,16 @@ describe('findSkillByPath', () => {
 
   beforeEach(() => warn.mockClear());
 
-  it('finds a skill by the path skill://index.json lists', () => {
+  it('finds a skill by the path skills/list gives', () => {
     expect(findSkillByPath(scope, 'Invoices')).toBe(invoices);
     expect(findSkillByPath(scope, 'acme/billing/refunds')).toBe(refunds);
     expect(findSkillByPath(scope, 'git-workflow')).toBe(plain);
+  });
+
+  it('finds no skill by its id', () => {
+    expect(findSkillByPath(scope, 'ledger-id')).toBeUndefined();
+    expect(findSkillByPath(scope, 'invoices')).toBeUndefined();
     expect(warn).not.toHaveBeenCalled();
-  });
-
-  it('finds a skill addressed by its name at the same URI with its id, a deprecated alias it warns about once', () => {
-    expect(findSkillByPath(scope, 'ledger-id')).toBe(ledger);
-    expect(findSkillByPath(scope, 'ledger-id')).toBe(ledger);
-
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain('skill://ledger-id/ is a deprecated alias of skill://ledger/');
-  });
-
-  it('finds a runtime skill published under a name derived from its id by its own name and id', () => {
-    const published = skill({ id: 'Pet_Catalog', name: 'Pet catalog', skillPath: ['pet-catalog'] });
-    const scoped = scopeWith([published]);
-
-    expect(findSkillByPath(scoped, 'pet-catalog')).toBe(published);
-    expect(findSkillByPath(scoped, 'Pet catalog')).toBe(published);
-    expect(findSkillByPath(scoped, 'Pet_Catalog')).toBe(published);
   });
 
   it('does not take an id for a skill with an explicit skillPath, or in a multi-segment path', () => {

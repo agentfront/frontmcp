@@ -12,9 +12,7 @@ import { SkilledOpenApiPlugin, type BundleSyncOutcome } from '../index';
 import { SKILLED_OPENAPI_RUNTIME_DEPS_TOKEN, type SkilledOpenApiRuntimeDeps } from '../skilled-openapi.plugin';
 import { AUDIENCE, bundle, ENDPOINT, ISSUER, JWKS_URL, signed, tokenIssuer, trustedKey } from './saas-bundles.fixture';
 
-const skillsListSchema = z
-  .object({ skills: z.array(z.object({ id: z.string(), bundleVersion: z.string().optional() }).passthrough()) })
-  .passthrough();
+const skillsListSchema = z.object({ skills: z.array(z.object({ uri: z.string() }).passthrough()) }).passthrough();
 const readResourceSchema = z
   .object({ contents: z.array(z.object({ uri: z.string(), text: z.string().optional() }).passthrough()) })
   .passthrough();
@@ -108,14 +106,14 @@ describe('the SDK skill surfaces of a server whose saas source is down at startu
     expect(client.getInstructions()).toContain('Ask for them again shortly');
   });
 
-  it('answers skills/list, skills/search and skill://index.json with the retryable SKILL_BUNDLE_NOT_LOADED error', async () => {
+  it("answers skills/list, skills/search and a skill's SKILL.md with the retryable SKILL_BUNDLE_NOT_LOADED error", async () => {
     expectNotLoaded(await rejectionOf(client.request({ method: 'skills/list', params: {} }, skillsListSchema)));
     expectNotLoaded(
       await rejectionOf(client.request({ method: 'skills/search', params: { query: 'invoices' } }, skillsListSchema)),
     );
     expectNotLoaded(
       await rejectionOf(
-        client.request({ method: 'resources/read', params: { uri: 'skill://index.json' } }, readResourceSchema),
+        client.request({ method: 'resources/read', params: { uri: 'skill://invoices/SKILL.md' } }, readResourceSchema),
       ),
     );
   });
@@ -145,26 +143,27 @@ describe('the SDK skill surfaces of a server whose saas source is down at startu
       await direct?.close();
     });
 
-    it('gets the retryable error from skills/list and skill://index.json', async () => {
+    it("gets the retryable error from skills/list and a skill's SKILL.md", async () => {
       expectNotLoaded(await rejectionOf(direct.listSkills()));
-      expectNotLoaded(await rejectionOf(direct.readResource('skill://index.json')));
+      expectNotLoaded(await rejectionOf(direct.readResource('skill://invoices/SKILL.md')));
     });
   });
 
-  it('lists the skills with their bundleVersion once a refresh applies the bundle, after a list_changed', async () => {
+  it('lists the skills once a refresh applies the bundle, after a resources list_changed', async () => {
     published = signed(bundle('1.4.0', ['invoices']));
     if (!refresher) throw new Error('the plugin attached no refresh');
     const outcome = await refresher.refresh();
 
     const listed = await client.request({ method: 'skills/list', params: {} }, skillsListSchema);
-    const index = await client.request(
-      { method: 'resources/read', params: { uri: 'skill://index.json' } },
+    const skillMd = await client.request(
+      { method: 'resources/read', params: { uri: 'skill://invoices/SKILL.md' } },
       readResourceSchema,
     );
 
     expect(outcome.status).toBe('applied');
-    expect(listed.skills).toEqual([expect.objectContaining({ id: 'invoices', bundleVersion: '1.4.0' })]);
-    expect(index.contents[0]?.text).toContain('skill://invoices/SKILL.md');
-    expect(notifications).toContain('notifications/skills/list_changed');
+    expect(listed.skills).toEqual([expect.objectContaining({ uri: 'skill://invoices/SKILL.md' })]);
+    expect(skillMd.contents[0]?.text).toContain('name: invoices');
+    expect(notifications).toContain('notifications/resources/list_changed');
+    expect(notifications).not.toContain('notifications/skills/list_changed');
   });
 });

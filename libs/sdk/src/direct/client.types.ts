@@ -28,34 +28,6 @@ import type { FormattedToolResult, FormattedTools } from './llm-platform';
 export type { FormattedTools, FormattedToolResult };
 
 /**
- * SEP-2640 (`skill://index.json`) discovery entry. Discriminated union
- * mirroring `SkillIndexEntry` from `@frontmcp/sdk/skill/sep-2640`.
- *
- * Per SEP-2640 §Discovery: `name` is required for `"skill-md"` entries
- * (it MUST equal the skill's frontmatter `name`), omitted for
- * `"mcp-resource-template"` entries (the URL is a template, not a
- * concrete skill), and optional for `"archive"` entries.
- */
-export interface Sep2640SkillEntry {
-  type: 'skill-md';
-  name: string;
-  description: string;
-  url: string;
-}
-export interface Sep2640ResourceTemplateEntry {
-  type: 'mcp-resource-template';
-  description: string;
-  url: string;
-}
-export interface Sep2640ArchiveEntry {
-  type: 'archive';
-  name?: string;
-  description: string;
-  url: string;
-}
-export type Sep2640IndexEntry = Sep2640SkillEntry | Sep2640ResourceTemplateEntry | Sep2640ArchiveEntry;
-
-/**
  * Supported LLM platforms for tool/result formatting.
  *
  * - `openai`: OpenAI function calling format
@@ -220,43 +192,17 @@ export interface LoadSkillsResult<Format extends LoadSkillsFormat = 'full'> {
  * Options for listing skills.
  */
 export interface ListSkillsOptions {
-  /** Number of skills to skip (for pagination) */
-  offset?: number;
-  /** Maximum number of skills to return */
-  limit?: number;
-  /** Filter by specific tags */
-  tags?: string[];
-  /** Field to sort by */
-  sortBy?: 'name' | 'priority' | 'createdAt';
-  /** Sort order */
-  sortOrder?: 'asc' | 'desc';
-  /** Include hidden skills */
-  includeHidden?: boolean;
-  /** Opaque cursor from a previous page's `nextCursor` (SEP-2640), in place of `offset` */
+  /** Opaque cursor from a previous page's `nextCursor` */
   cursor?: string;
 }
 
 /**
- * Result of listing skills.
+ * One page of `skills/list` (SEP-2640).
  */
 export interface ListSkillsResult {
-  /** List of skills */
-  skills: Array<
-    {
-      id: string;
-      name: string;
-      description: string;
-      tags?: string[];
-      priority?: number;
-      /** Version of the bundle a skill registered at runtime came from, such as a Skilled OpenAPI bundle skill */
-      bundleVersion?: string;
-    } & Partial<SkillsExtensionEntry>
-  >;
-  /** Total number of skills matching the filter */
-  total: number;
-  /** Whether there are more skills beyond this page */
-  hasMore: boolean;
-  /** The cursor of the next page (SEP-2640), when there is one */
+  /** Each skill's SEP-2640 entry: its `SKILL.md` URI, frontmatter and files */
+  skills: SkillsExtensionEntry[];
+  /** The cursor of the next page, when there is one */
   nextCursor?: string;
 }
 
@@ -689,10 +635,10 @@ export interface DirectClient {
   ): Promise<LoadSkillsResult<Format>>;
 
   /**
-   * List all available skills.
+   * One page of `skills/list` (SEP-2640).
    *
-   * @param options - List options (pagination, filtering)
-   * @returns Paginated list of skills
+   * @param options - The `cursor` of the page, from a previous page's `nextCursor`
+   * @returns The page's skill entries and the next page's cursor
    */
   listSkills(options?: ListSkillsOptions): Promise<ListSkillsResult>;
 
@@ -711,28 +657,6 @@ export interface DirectClient {
 
   /** The direct children of a skill directory (`resources/directory/read`), every page walked. */
   readDirectory(uri: string): Promise<SkillDirectoryResource[]>;
-
-  /**
-   * SEP-2640 convenience wrapper: read the well-known
-   * `skill://index.json` discovery document and return the parsed entries.
-   *
-   * Implementations of MCP SEP-2640 (Skills Extension) expose a discovery
-   * index at `skill://index.json` whose shape follows the
-   * [agentskills.io discovery RFC v0.2.0]
-   * (https://schemas.agentskills.io/discovery/0.2.0/schema.json). This
-   * helper performs the `resources/read` call, validates the schema URI,
-   * and returns the parsed `skills` array.
-   *
-   * Per SEP-2640 §Discovery, hosts MUST NOT treat an absent or empty
-   * index as proof a server has no skills — the index is optional.
-   * Returns an empty array (and warns via console) if the resource isn't
-   * present rather than throwing.
-   *
-   * @returns Parsed list of `SkillIndexEntry` objects
-   * @deprecated `skill://index.json` is removed in 2.0: use {@link listSkills}, whose entries carry each skill's
-   *   `SKILL.md` URI and files.
-   */
-  listSep2640Skills(): Promise<Sep2640IndexEntry[]>;
 
   /**
    * SEP-2640 convenience wrapper: read a **text** `skill://` resource by

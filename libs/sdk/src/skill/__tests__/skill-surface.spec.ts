@@ -67,10 +67,9 @@ describe('availableWhen.surface on skills', () => {
       const found = await client.searchSkills('onboarding guide');
 
       expect({
-        listed: listed.skills.map((skill) => skill.id),
-        total: listed.total,
+        listed: listed.skills.map((skill) => skill.frontmatter['name']),
         found: found.skills.map((skill) => skill.id),
-      }).toEqual({ listed: ['public-guide'], total: 1, found: ['public-guide'] });
+      }).toEqual({ listed: ['public-guide'], found: ['public-guide'] });
     });
 
     it('reports an agent-only skill as not found from skills/load', async () => {
@@ -80,12 +79,7 @@ describe('availableWhen.surface on skills', () => {
       expect(summary.combinedWarnings).toEqual(['Skill "agent-guide" not found']);
     });
 
-    it('leaves an agent-only skill out of skill://index.json and does not serve its SKILL.md', async () => {
-      const index = JSON.parse(textOf(await client.readResource('skill://index.json'))) as {
-        skills: Array<{ name: string }>;
-      };
-
-      expect(index.skills.map((entry) => entry.name)).toEqual(['public-guide']);
+    it('does not serve the SKILL.md of an agent-only skill', async () => {
       expect(await rejectionOf(client.readResource('skill://agent-guide/SKILL.md'))).toBeInstanceOf(Error);
       expect(textOf(await client.readResource('skill://public-guide/SKILL.md'))).toContain('Public guide steps.');
     });
@@ -196,17 +190,13 @@ describe('one availability rule on every skill surface (surface and process-wide
       const found = await client.searchSkills('onboarding guide');
 
       expect({
-        listed: listed.skills.map((skill) => skill.id),
-        total: listed.total,
+        listed: listed.skills.map((skill) => skill.frontmatter['name']),
         found: found.skills.map((skill) => skill.id),
-      }).toEqual({ listed: ['public-guide'], total: 1, found: ['public-guide'] });
+      }).toEqual({ listed: ['public-guide'], found: ['public-guide'] });
     });
 
-    it('finds no excluded skill by skills/load, skill://index.json, SKILL.md or path completion', async () => {
+    it('finds no excluded skill by skills/load, SKILL.md or path completion', async () => {
       const { skills } = await client.loadSkills([...EXCLUDED, 'public-guide']);
-      const index = JSON.parse(textOf(await client.readResource('skill://index.json'))) as {
-        skills: Array<{ name: string }>;
-      };
       const { completion } = await client.complete({
         ref: { type: 'ref/resource', uri: 'skill://{+skillPath}/SKILL.md' },
         argument: { name: 'skillPath', value: '' },
@@ -217,12 +207,10 @@ describe('one availability rule on every skill surface (surface and process-wide
 
       expect({
         loaded: skills.map((skill) => skill.id),
-        indexed: index.skills.map((entry) => entry.name),
         completed: completion.values,
         readsRefused: reads.every((error) => error instanceof Error),
       }).toEqual({
         loaded: ['public-guide'],
-        indexed: ['public-guide'],
         completed: ['public-guide'],
         readsRefused: true,
       });

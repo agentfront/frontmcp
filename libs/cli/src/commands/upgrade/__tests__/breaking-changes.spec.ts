@@ -127,7 +127,6 @@ describe('breaking-changes catalog', () => {
     const anchors = new Set(entriesInTwo.map(entryAnchor));
     const noticeFiles = [
       'libs/sdk/src/scope/future-flags.check.ts',
-      'libs/sdk/src/skill/sep-2640/sep-2640.deprecations.ts',
       'libs/sdk/src/auth/vault/auth-providers.providers.ts',
       'libs/sdk/src/common/metadata/ui-serving-mode.ts',
       'libs/sdk/src/tool/flows/call-tool.flow.ts',
@@ -135,7 +134,7 @@ describe('breaking-changes catalog', () => {
     const linked = noticeFiles.flatMap((file) =>
       [...fs.readFileSync(path.join(REPO_ROOT, file), 'utf8').matchAll(/#(bc2-[\w-]+)/g)].map((match) => match[1]),
     );
-    expect(linked.length).toBeGreaterThanOrEqual(5);
+    expect(linked.length).toBeGreaterThanOrEqual(4);
     expect(linked.filter((anchor) => !anchors.has(anchor))).toEqual([]);
   });
 

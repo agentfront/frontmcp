@@ -218,7 +218,7 @@ export interface SkillContent {
    * Bundle version string for skills sourced from a versioned bundle (e.g. an
    * OpenAPI overlay produced by FrontMCP Cloud). Polling clients can read this
    * from the skill content to detect bundle swaps without relying on
-   * `notifications/skills/list_changed`, which is unreliable across MCP clients.
+   * `notifications/resources/list_changed`, which is unreliable across MCP clients.
    */
   bundleVersion?: string;
 }

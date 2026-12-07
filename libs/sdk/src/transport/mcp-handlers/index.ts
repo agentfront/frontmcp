@@ -119,16 +119,18 @@ export function createMcpHandlers(options: McpHandlerOptions) {
 
   // Skills handlers are available when the scope serves skills: it has some, or a plugin registers
   // them at runtime (a session opened before they load still gets the methods).
-  // Skills is a FrontMCP extension to MCP (custom methods: skills/search, skills/load, skills/list), and
-  // `skills/get` and `resources/directory/read` come with the SEP-2640 skill:// resources they point at
+  // skills/search and skills/load are FrontMCP's own methods; skills/list, skills/get and
+  // resources/directory/read are the SEP-2640 extension's, served with the skill:// resources they point at
   const skillRegistry = options.scope?.skills;
   const servesSkills = skillRegistry?.servesSkills?.() ?? skillRegistry?.hasAny();
-  const skillsHandler = servesSkills
-    ? [skillsSearchRequestHandler(options), skillsLoadRequestHandler(options), skillsListRequestHandler(options)]
-    : [];
+  const skillsHandler = servesSkills ? [skillsSearchRequestHandler(options), skillsLoadRequestHandler(options)] : [];
   const skillsExtensionHandlers =
     servesSkills && servesSkillResources(options.scope)
-      ? [skillsGetRequestHandler(options), resourcesDirectoryReadRequestHandler(options)]
+      ? [
+          skillsListRequestHandler(options),
+          skillsGetRequestHandler(options),
+          resourcesDirectoryReadRequestHandler(options),
+        ]
       : [];
 
   // `events/list` (MCP Events, SEP-3415) is served once an event is offered in a delivery mode this server performs

@@ -191,7 +191,7 @@ describe('FeatureFlagPlugin on each of two apps', () => {
 
   it("lists and loads the help desk's skill its own plugin has on", async () => {
     const { skills } = await client.listSkills();
-    expect(skills.map((skill) => skill.id)).toContain('export-runbook');
+    expect(skills.map((skill) => skill.frontmatter['name'])).toContain('export-runbook');
 
     const loaded = await client.loadSkills(['export-runbook']);
     expect(loaded.skills.map((skill) => skill.id)).toEqual(['export-runbook']);

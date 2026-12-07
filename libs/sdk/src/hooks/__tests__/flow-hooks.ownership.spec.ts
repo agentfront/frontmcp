@@ -313,10 +313,6 @@ describe('app plugin hooks run for every entry the app provides', () => {
     expect(await hooksFor('completion/complete', params)).toEqual([]);
   });
 
-  it('runs for the skill:// index the server serves outside every app', async () => {
-    expect(await hooksFor('resources/read', { uri: 'skill://index.json' })).toEqual(['resource:sep2640-skill-index']);
-  });
-
   it('runs for a skill:// SKILL.md resource the server serves outside every app', async () => {
     expect(await hooksFor('resources/read', { uri: 'skill://order-playbook/SKILL.md' })).toEqual([
       'resource:order-playbook',

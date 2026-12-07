@@ -125,7 +125,7 @@ export interface PluginMetadata {
   /**
    * Plugin-scoped Skills that teach AI how to perform multi-step tasks.
    * Skills are workflow guides that combine tools into coherent recipes.
-   * They can be discovered via the `skill://index.json` MCP resource
+   * They can be discovered via the `skills/list` MCP request
    * and loaded via `skill://{+skillPath}/SKILL.md` MCP resources (per
    * MCP SEP-2640).
    */

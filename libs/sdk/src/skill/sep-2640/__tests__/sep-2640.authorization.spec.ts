@@ -26,7 +26,7 @@ class FlagsPlugin {
     const { skills } = flowCtx.state;
     flowCtx.state.set(
       'skills',
-      (skills ?? []).filter((skill) => !['flagged-skill', 'Flagged bundle'].includes(skill.metadata.name)),
+      (skills ?? []).filter((skill) => !['flagged-skill', 'flagged-bundle'].includes(skill.metadata.name)),
     );
   }
 }
@@ -122,10 +122,10 @@ describe('SEP-2640 surfaces gate skills as the listing does', () => {
 
   beforeAll(async () => {
     server = await createTestFetchServer(await config());
-    // A runtime skill whose name breaks the Agent Skills rules, published as skill://flagged-bundle/SKILL.md
+    // A runtime skill skills:filter drops
     await (server.instance.getScopes()[0] as Scope).skills.registerSkillContent({
       id: 'flagged_bundle',
-      name: 'Flagged bundle',
+      name: 'flagged-bundle',
       description: 'Bundle behind a flag',
       instructions: 'Bundle steps.',
       tools: [],
@@ -217,48 +217,27 @@ describe('SEP-2640 surfaces gate skills as the listing does', () => {
     }
   });
 
-  describe('deprecated alias URIs', () => {
-    it("answer an authority-gated skill's id-form alias as its own URI does", async () => {
-      const alias = await viewer.request('resources/read', { uri: 'skill://ops-id/SKILL.md' });
-      const own = await viewer.request('resources/read', { uri: 'skill://ops-runbook/SKILL.md' });
-
-      expect(alias.error?.code).toBe(-32003);
-      expect(alias.error?.code).toBe(own.error?.code);
-      expect((await admin.request('resources/read', { uri: 'skill://ops-id/SKILL.md' })).error).toBeUndefined();
-    });
-
-    it("read a hidden skill's alias as not found for a caller it is not for", async () => {
-      const alias = await viewer.request('resources/read', { uri: 'skill://secret-id/SKILL.md' });
-      const missing = await viewer.request('resources/read', { uri: 'skill://no-such-skill/SKILL.md' });
-
-      expect(withoutUri(alias, 'skill://secret-id/SKILL.md')).toEqual(
-        withoutUri(missing, 'skill://no-such-skill/SKILL.md'),
-      );
-      expect((await admin.request('resources/read', { uri: 'skill://secret-id/SKILL.md' })).error).toBeUndefined();
-    });
-
-    it.each([
-      'skill://Flagged%20bundle/SKILL.md',
-      'skill://flagged_bundle/SKILL.md',
-      'skill://flagged-bundle/SKILL.md',
-    ])('read %s of a runtime skill skills:filter drops as not found', async (uri) => {
-      expect((await admin.request('resources/read', { uri })).error?.code).toBe(-32002);
-    });
-
-    it('are refused by skills/get, as an unknown URI is', async () => {
-      for (const uri of ['skill://ops-id/SKILL.md', 'skill://secret-id/SKILL.md']) {
+  describe('a skill read at its id', () => {
+    it.each(['skill://ops-id/SKILL.md', 'skill://secret-id/SKILL.md', 'skill://flagged_bundle/SKILL.md'])(
+      'answers %s as an unknown URI, to every caller',
+      async (uri) => {
+        expect((await admin.request('resources/read', { uri })).error?.code).toBe(-32602);
         expect((await admin.request('skills/get', { uri })).error?.code).toBe(-32602);
-      }
-    });
+      },
+    );
   });
 
-  it('keeps the codes reads of listed skills answer today', async () => {
-    const denied = await viewer.request('resources/read', { uri: 'skill://ops-runbook/SKILL.md' });
-    const filtered = await viewer.request('resources/read', { uri: 'skill://flagged-skill/SKILL.md' });
-    const offSurface = await viewer.request('resources/read', { uri: 'skill://agent-only/SKILL.md' });
-
-    expect(denied.error?.code).toBe(-32003);
-    expect(filtered.error?.code).toBe(-32002);
-    expect(offSurface.error?.code).toBe(-32002);
+  it('reads a skill the caller may not see as an unknown one: -32602 on a 2025-11-25 session', async () => {
+    const missing = await viewer.request('resources/read', { uri: 'skill://no-such-skill/SKILL.md' });
+    for (const uri of [
+      'skill://ops-runbook/SKILL.md',
+      'skill://flagged-skill/SKILL.md',
+      'skill://agent-only/SKILL.md',
+      'skill://flagged-bundle/SKILL.md',
+    ]) {
+      const reply = await viewer.request('resources/read', { uri });
+      expect(withoutUri(reply, uri)).toEqual(withoutUri(missing, 'skill://no-such-skill/SKILL.md'));
+    }
+    expect(errorOf(missing).code).toBe(-32602);
   });
 });

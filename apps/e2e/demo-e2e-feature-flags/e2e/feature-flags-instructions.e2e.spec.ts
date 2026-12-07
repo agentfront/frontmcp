@@ -14,7 +14,7 @@ test.describe('Feature Flags in the initialize instructions E2E (#603)', () => {
 
   test('sends one compact line that counts only the flag-enabled skill', async ({ mcp }) => {
     expect(mcp.instructions).toBe(
-      "This server has 1 skill: the `skill://index.json` resource lists each skill's `SKILL.md` URI.",
+      "This server has 1 skill: the `skills/list` request gives each skill's `SKILL.md` URI.",
     );
   });
 

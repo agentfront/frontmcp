@@ -4,7 +4,6 @@ import { assertSkillCatalogLoaded } from '../../skill/skill-catalog-source';
 import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
-import { skillSummaryOf } from './skills-list-request.handler';
 import {
   SkillsGetRequestSchema,
   SkillsGetResultSchema,
@@ -38,8 +37,7 @@ export default function skillsGetRequestHandler({
     const skill = findSkillBySkillMdUri(scope, uri);
     if (skill && registry) {
       if (!(await isSkillShownTo(scope, skill, authInfo, withMcpSurface(scope, ctx ?? {})))) return undefined;
-      const entry = await registeredSkillEntry(scope, skill, authInfo);
-      return entry && { ...skillSummaryOf(registry, skill.metadata), ...entry };
+      return registeredSkillEntry(scope, skill, authInfo);
     }
     const name = parseSkillUri(uri)?.skillName;
     const entry: SkillsExtensionEntry | undefined = name

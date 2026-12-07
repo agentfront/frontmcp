@@ -567,6 +567,8 @@ export {
   SkillValidationError,
   // A plugin's runtime skills aren't loaded yet: the skill surfaces answer with it, retryable
   SkillBundleNotLoadedError,
+  // A skill:// URI that serves nothing the caller may read: -32602 on every protocol revision
+  SkillResourceNotFoundError,
   // The per-skill limits of the MCP Skills extension (SEP-2640)
   SKILL_LIMITS,
 } from './skill';
@@ -855,10 +857,6 @@ export type {
   McpLogLevel,
   SkillAssetEntry,
   SkillAssetManifest,
-  Sep2640IndexEntry,
-  Sep2640SkillEntry,
-  Sep2640ResourceTemplateEntry,
-  Sep2640ArchiveEntry,
 } from './direct';
 
 // LLM platform utilities (for advanced use)

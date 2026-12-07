@@ -22,13 +22,13 @@ class ReviewPrSkill {}
 @Skill({ name: 'secret-helper', description: 'Hidden', instructions: 'Hidden steps.', hideFromDiscovery: true })
 class SecretHelperSkill {}
 
-/** Registers a skill whose name breaks the Agent Skills rules, as a Skilled OpenAPI bundle does. */
+/** Registers a skill at runtime, as a Skilled OpenAPI bundle does. */
 @Tool({ name: 'add_bundle_skill', inputSchema: {} })
 class AddBundleSkillTool extends ToolContext {
   async execute() {
     await this.get(ScopeEntry).skills.registerSkillContent({
       id: 'pet_catalog',
-      name: 'Pet catalog',
+      name: 'pet-catalog',
       description: 'Browse pets',
       instructions: 'Use listPets.',
       tools: [],
@@ -78,7 +78,7 @@ describe('DirectClient skills', () => {
 
   const entries = async () => (await client.listSkills()).skills as SkillsExtensionEntry[];
 
-  it('lists entries that pass the official SDK checks, beside the fields they had before', async () => {
+  it('lists entries that pass the official SDK checks', async () => {
     const listed = await client.listSkills();
 
     expect(listed.skills.map((skill) => skill.uri).sort()).toEqual([
@@ -86,7 +86,7 @@ describe('DirectClient skills', () => {
       'skill://pet-catalog/SKILL.md',
       'skill://review-pr/SKILL.md',
     ]);
-    expect(listed).toMatchObject({ total: 3, hasMore: false });
+    expect(listed.nextCursor).toBeUndefined();
     for (const skill of listed.skills)
       expect({ uri: skill.uri, problems: skillEntryProblems(skill) }).toEqual({ uri: skill.uri, problems: [] });
   });
@@ -125,13 +125,11 @@ describe('DirectClient skills', () => {
     ]);
   });
 
-  it('pages listSkills with a cursor, as it pages with offset and limit', async () => {
-    const first = await client.listSkills({ limit: 2 });
-    const second = await client.listSkills({ cursor: first.nextCursor });
+  it('gives listSkills no next cursor when every skill fits on one page', async () => {
+    const page = await client.listSkills();
 
-    expect([...first.skills, ...second.skills].map((skill) => skill.id)).toEqual(
-      (await client.listSkills()).skills.map((skill) => skill.id),
-    );
+    expect(page.nextCursor).toBeUndefined();
+    expect(page.skills.length).toBeGreaterThan(0);
   });
 });
 

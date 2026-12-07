@@ -1,83 +1,13 @@
 // file: libs/sdk/src/skill/sep-2640/sep-2640.builders.ts
 
 /**
- * Builders for SEP-2640 conformant payloads:
- * - `skill://index.json` document construction
- * - Raw `SKILL.md` serialisation (frontmatter + body) so MCP-served skill
- *   content equals the filesystem form, per the "Hosts: Unified Treatment"
- *   guidance in the SEP.
+ * Raw `SKILL.md` serialisation (frontmatter + body) so MCP-served skill content equals the filesystem form, per the
+ * "Hosts: Unified Treatment" guidance in SEP-2640.
  */
 
 import * as yaml from '#js-yaml';
 
 import type { SkillAction, SkillContent } from '../../common/interfaces';
-import type { SkillMetadata } from '../../common/metadata';
-import { SKILL_INDEX_SCHEMA_URI, type SkillIndexDocument, type SkillIndexEntry } from './sep-2640.constants';
-import { buildSkillUri } from './sep-2640.uri';
-
-/**
- * Input for building an index entry from a registered skill.
- */
-export interface IndexEntryInput {
-  name: string;
-  description: string;
-  /**
-   * Multi-segment skill path. The final segment MUST equal `name`. Defaults
-   * to `[name]` for flat skills.
-   */
-  skillPathSegments?: string[];
-}
-
-/**
- * Build a single `type: "skill-md"` entry. The `url` is always
- * `skill://<skill-path>/SKILL.md`.
- */
-export function buildSkillMdIndexEntry(input: IndexEntryInput): SkillIndexEntry {
-  const segments = input.skillPathSegments ?? [input.name];
-  return {
-    type: 'skill-md',
-    name: input.name,
-    description: input.description,
-    url: buildSkillUri(segments, 'SKILL.md'),
-  };
-}
-
-/**
- * Build a `type: "mcp-resource-template"` entry for a parameterised skill
- * namespace. Per SEP-2640, the `url` is an RFC 6570 URI template that
- * resolves to `SKILL.md` resource URIs.
- */
-export function buildResourceTemplateIndexEntry(description: string, uriTemplate: string): SkillIndexEntry {
-  return {
-    type: 'mcp-resource-template',
-    description,
-    url: uriTemplate,
-  };
-}
-
-/**
- * Build a `type: "archive"` entry. The `url` is the resource URI of the
- * packed archive (`application/zip` or `application/x-tar`).
- */
-export function buildArchiveIndexEntry(description: string, archiveUri: string, name?: string): SkillIndexEntry {
-  const entry: SkillIndexEntry = {
-    type: 'archive',
-    description,
-    url: archiveUri,
-  };
-  if (name) entry.name = name;
-  return entry;
-}
-
-/**
- * Wrap a list of entries in the SEP-2640 index document shape.
- */
-export function buildSkillIndex(entries: SkillIndexEntry[]): SkillIndexDocument {
-  return {
-    $schema: SKILL_INDEX_SCHEMA_URI,
-    skills: entries,
-  };
-}
 
 /**
  * Frontmatter fields preserved when serialising back to SKILL.md.
@@ -164,19 +94,4 @@ function buildActionsSection({ hint, actions }: SkillMdActions): string {
 
 function jsonBlock(value: unknown): string {
   return '```json\n' + JSON.stringify(value, null, 2) + '\n```';
-}
-
-/**
- * Synthesize a SkillContent from raw SkillMetadata for cases where the
- * index needs metadata-only access (no instructions loaded yet).
- */
-export function metadataToContentStub(metadata: SkillMetadata): IndexEntryInput {
-  return {
-    name: metadata.name,
-    description: metadata.description,
-    // Preserve nested `<skill-path>` so `buildSkillMdIndexEntry` doesn't
-    // flatten URIs like `skill://acme/billing/refunds/SKILL.md` to
-    // `skill://refunds/SKILL.md`.
-    ...(metadata.skillPath && metadata.skillPath.length > 0 ? { skillPathSegments: metadata.skillPath } : {}),
-  };
 }

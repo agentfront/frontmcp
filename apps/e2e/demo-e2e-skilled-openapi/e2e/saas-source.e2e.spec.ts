@@ -43,14 +43,14 @@ const SLOW_POLL_INTERVAL_MS = 60_000;
 const CACHE_FILE_NAME = 'e2e_billing.json';
 const CREATE_INVOICE = "return await callTool('createInvoice', { customerId: 'cus_e2e', amount: 10 });";
 const GET_PLAN = "return await callTool('getAccountPlan', {});";
-const LIST_CHANGED = ['notifications/resources/list_changed', 'notifications/skills/list_changed'];
+const LIST_CHANGED = ['notifications/resources/list_changed'];
 const ONE_LIST_CHANGED_EACH = Object.fromEntries(LIST_CHANGED.map((method) => [method, 1]));
 
 type BundledSkill = ResolvedBundle['skills'][number];
 
 const REFUNDS_SKILL: BundledSkill = {
   id: 'refunds',
-  name: 'Refunds',
+  name: 'refunds',
   description: 'Refund paid invoices on the demo billing service.',
   instructions: '# Refunds skill\n\nRead the invoice with getInvoice, then refund it with refundInvoice.',
   tags: ['billing', 'refunds'],

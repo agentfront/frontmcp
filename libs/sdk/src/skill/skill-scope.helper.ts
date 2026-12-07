@@ -171,7 +171,6 @@ export async function serveSkillMethods(options: Omit<SkillScopeRegistrationOpti
 
 /**
  * Register SEP-2640 (Skills Extension) conformance resources:
- *   - `skill://index.json`               — discovery index
  *   - `skill://{+skillPath}/SKILL.md`    — raw SKILL.md
  *   - `skill://{+skillPath}/{+filePath}` — generic sub-files
  *

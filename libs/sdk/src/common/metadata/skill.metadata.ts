@@ -327,7 +327,7 @@ export interface SkillMetadata extends ExtendFrontMcpSkillMetadata {
    * Where this skill is visible for discovery.
    * Controls which discovery mechanisms can find this skill.
    *
-   * - 'mcp': Only via skill:// MCP resources (skill://index.json, skill://{skillPath}/SKILL.md)
+   * - 'mcp': Only via MCP (`skills/list` and skill://{skillPath}/SKILL.md)
    * - 'http': Only via HTTP API endpoints (/llm.txt, /skills)
    * - 'both': Visible in both MCP and HTTP (default)
    *
@@ -335,7 +335,7 @@ export interface SkillMetadata extends ExtendFrontMcpSkillMetadata {
    *
    * @default 'both'
    *
-   * @example HTTP-only skill (not visible via skill://index.json MCP resource)
+   * @example HTTP-only skill (not listed by `skills/list`)
    * ```typescript
    * @Skill({
    *   name: 'internal-process',

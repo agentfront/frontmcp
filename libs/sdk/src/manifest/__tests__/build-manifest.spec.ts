@@ -175,10 +175,13 @@ describe('buildManifest()', () => {
   it("lists the framework's own entries, such as the skill resources, without an app", async () => {
     const manifest = await buildManifest(config());
 
-    expect(manifest.resources.find((resource) => resource.uri === 'skill://index.json')).toEqual(
-      expect.objectContaining({ owner: 'scope:root', mimeType: 'application/json' }),
+    const skillMd = manifest.resourceTemplates.find(
+      (template) => template.uriTemplate === 'skill://{+skillPath}/SKILL.md',
     );
-    expect(manifest.resources.find((resource) => resource.uri === 'skill://index.json')).not.toHaveProperty('app');
+
+    expect(skillMd).toEqual(expect.objectContaining({ owner: 'scope:root' }));
+    expect(skillMd).not.toHaveProperty('app');
+    expect(manifest.resources.find((resource) => resource.uri === 'skill://index.json')).toBeUndefined();
   });
 
   it('records a switched-off, a live-switched and an environment-bound tool instead of leaving them out', async () => {

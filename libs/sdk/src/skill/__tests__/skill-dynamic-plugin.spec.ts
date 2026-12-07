@@ -4,7 +4,7 @@
  *
  * The scope decides while starting whether it serves skills. A server whose only skills a plugin
  * registers later (a skill bundle it loads) answered `skills/list` with `-32601` for every session
- * opened before then, declared no SEP-2640 capability, and never served `skill://index.json`.
+ * opened before then, and declared no SEP-2640 capability.
  */
 import 'reflect-metadata';
 
@@ -75,7 +75,7 @@ describe('@Plugin({ dynamicSkills: true })', () => {
     return client;
   }
 
-  it('serves skills/list, the capability and skill://index.json before the first skill exists', async () => {
+  it('serves skills/list and the capability before the first skill exists', async () => {
     const client = await connectTo({
       info: { name: 'late-skills-server', version: '1.0.0' },
       apps: [EmptyApp],
@@ -83,12 +83,11 @@ describe('@Plugin({ dynamicSkills: true })', () => {
     });
 
     expect((await client.listSkills()).skills).toEqual([]);
-    const capabilities = client.getCapabilities() as { experimental?: Record<string, unknown> };
-    expect(capabilities.experimental?.[SEP_2640_EXTENSION_ID]).toBeDefined();
-    expect(await skillsErrorOf(client.readResource('skill://index.json'))).toBe('answered');
+    const capabilities = client.getCapabilities() as { extensions?: Record<string, unknown> };
+    expect(capabilities.extensions?.[SEP_2640_EXTENSION_ID]).toBeDefined();
 
     await client.callTool('add_late_skill', {});
-    expect((await client.listSkills()).skills.map((skill) => skill.id)).toEqual(['late-skill']);
+    expect((await client.listSkills()).skills.map((skill) => skill.frontmatter['name'])).toEqual(['late-skill']);
   });
 
   it('counts a plugin installed by another plugin, or on an app', async () => {

@@ -29,7 +29,6 @@ import {
 } from './errors/skill-validation.error';
 import type { ExternalSkillProviderBase } from './providers/external-skill.provider';
 import type { MemorySkillProvider } from './providers/memory-skill.provider';
-import type { SkillIndexEntry } from './sep-2640';
 import { SEP_2640_EXTENSION_ID } from './sep-2640/sep-2640.constants';
 import { type SkillIndexCache, type SkillIndexScoring } from './skill-index-cache.interface';
 import { negativeQueryShare, queryTerms, queryTermShare, skillSearchText } from './skill-search-text';
@@ -83,8 +82,8 @@ function findIdPathCollision(skills: readonly SkillEntry[]): IdPathCollision | u
 function describeIdPathCollision({ idOwner, pathOwner }: IdPathCollision): string {
   const id = idOwner.metadata.id;
   return (
-    `id "${id}" of skill "${idOwner.metadata.name}" is the skill:// path of skill "${pathOwner.metadata.name}", ` +
-    `so skill://${id}/SKILL.md would serve one for the other. Give one of them another id or name.`
+    `id "${id}" of skill "${idOwner.metadata.name}" is the skill:// path of skill "${pathOwner.metadata.name}". ` +
+    'Give one of them another id or name.'
   );
 }
 
@@ -285,25 +284,16 @@ export interface SkillRegistryInterface {
     cb: (event: SkillChangeEvent) => void,
   ): () => void;
 
-  /** Tell subscribers the listed skills changed though none was added or removed, as when a skill source first loads. */
+  /**
+   * Tell subscribers the listed skills changed though none was added or removed, as when a skill source first loads,
+   * and clients with `notifications/resources/list_changed`.
+   */
   notifyListChanged(): void;
 
   /**
    * Get MCP capabilities for skills.
    */
   getCapabilities(): Partial<ServerCapabilities>;
-
-  /**
-   * SEP-2640 §Discovery — extra resource-template entries for the
-   * `skill://index.json` document.
-   */
-  getSep2640IndexTemplates?(): SkillIndexEntry[];
-
-  /**
-   * SEP-2640 ADR — extra archive entries for the `skill://index.json`
-   * document.
-   */
-  getSep2640IndexArchives?(): SkillIndexEntry[];
 
   /**
    * SEP-2640 §Discovery — opt-in extra `skill://` URIs to surface in the
@@ -329,15 +319,13 @@ export interface SkillRegistryInterface {
    * replaces the previous content.
    *
    * Dynamically-registered skills appear in {@link search}, {@link loadSkill},
-   * {@link listSkills}, {@link count}, and {@link getSkills}. They participate
-   * in `notifications/skills/list_changed` broadcasts.
+   * {@link listSkills}, {@link count}, and {@link getSkills}. A change to them is announced with
+   * `notifications/resources/list_changed`, since each skill's `SKILL.md` is a listed resource.
    *
-   * A skill whose name breaks the Agent Skills rules keeps it in the registry, but its `skill://` URIs
-   * use a name derived from its id (`Pet catalog`, id `pet_catalog`, at `skill://pet-catalog/SKILL.md`),
-   * suffixed when another skill has it. Its name-form and id-form URIs still read, as deprecated aliases.
+   * A skill whose name or description breaks the Agent Skills rules is refused (`INVALID_PARAMS`).
    *
    * A skill whose id is another skill's `skill://` path (or whose path is another skill's id) is
-   * refused, since `skill://<id>/SKILL.md` would serve one for the other. `opts.supersedes` names
+   * refused, so an id names one skill on every surface. `opts.supersedes` names
    * the dynamically-registered skills that the caller replaces or removes as part of the same change,
    * such as a bundle sync that registers the new bundle before dropping the old one's skills. The
    * check treats them as already gone, so a change whose end state is free of collisions is not
@@ -491,12 +479,6 @@ export default class SkillRegistry
    * without a decision model doesn't carry the module.
    */
   private decisionRankerLoading?: Promise<SkillDecisionRanker | undefined>;
-
-  /** SEP-2640 §Discovery — additional `mcp-resource-template` index entries. */
-  private sep2640IndexTemplates: SkillIndexEntry[] = [];
-
-  /** SEP-2640 ADR — additional `archive` index entries. */
-  private sep2640IndexArchives: SkillIndexEntry[] = [];
 
   /** SEP-2640 §Discovery — extra `skill://` URIs to surface in server `instructions`. */
   private sep2640InstructionUris: string[] = [];
@@ -1316,6 +1298,7 @@ export default class SkillRegistry
 
   notifyListChanged(): void {
     this.bump('reset');
+    this.scope.resources?.notifyListChanged();
   }
 
   /* -------------------- Capabilities -------------------- */
@@ -1323,68 +1306,13 @@ export default class SkillRegistry
   /**
    * Get MCP capabilities for skills.
    *
-   * Declares the SEP-2640 (Skills Extension) capability when the scope serves
-   * skills as `skill://` resources: none is declared under
-   * `skillsConfig.mcpResources: false`, where no `skill://` resource exists.
-   * `directoryRead: true` says `resources/directory/read` lists a skill's directories.
-   *
-   * The SEP itself targets `capabilities.extensions[<id>]` (per the
-   * forthcoming SEP-2133 extensions surface). Until the upstream MCP
-   * schema lands `extensions`, we ride the existing
-   * `capabilities.experimental[<id>]` slot, which the schema accepts as
-   * `Record<string, object>`. Both are emitted so clients on either side
-   * of the schema cutover see the declaration.
+   * Declares the SEP-2640 (Skills Extension) capability under `capabilities.extensions` when the scope serves
+   * skills as `skill://` resources: none is declared under `skillsConfig.mcpResources: false`, where no `skill://`
+   * resource exists. `directoryRead: true` says `resources/directory/read` lists a skill's directories.
    */
   getCapabilities(): Partial<ServerCapabilities> {
     if (!this.servesSkills() || this.scope.metadata?.skillsConfig?.mcpResources === false) return {};
-    const settings = { directoryRead: true };
-    return {
-      experimental: {
-        [SEP_2640_EXTENSION_ID]: settings,
-      },
-      // `extensions` is forward-compat: ignored by clients that don't know
-      // it, recognised by SEP-2640-aware clients once SEP-2133 lands.
-      extensions: {
-        [SEP_2640_EXTENSION_ID]: settings,
-      },
-    } as Partial<ServerCapabilities>;
-  }
-
-  /**
-   * SEP-2640 §Discovery: extra resource-template entries to include in
-   * `skill://index.json` for parameterised skill namespaces. Default is
-   * empty; hosts populate this via {@link addSep2640IndexTemplate}.
-   */
-  getSep2640IndexTemplates(): SkillIndexEntry[] {
-    return [...this.sep2640IndexTemplates];
-  }
-
-  /**
-   * Register an `mcp-resource-template` index entry.
-   */
-  addSep2640IndexTemplate(entry: SkillIndexEntry): void {
-    if (entry.type !== 'mcp-resource-template') {
-      throw new Error(`addSep2640IndexTemplate: entry.type must be "mcp-resource-template", got "${entry.type}"`);
-    }
-    this.sep2640IndexTemplates.push(entry);
-    this.bump('reset');
-  }
-
-  /**
-   * SEP-2640 ADR 2026-04-19: optional `type: "archive"` entries in the
-   * index. Hosts that pack skills into ZIP/TAR resources for atomic delivery
-   * register them here so `skill://index.json` advertises them.
-   */
-  getSep2640IndexArchives(): SkillIndexEntry[] {
-    return [...this.sep2640IndexArchives];
-  }
-
-  addSep2640IndexArchive(entry: SkillIndexEntry): void {
-    if (entry.type !== 'archive') {
-      throw new Error(`addSep2640IndexArchive: entry.type must be "archive", got "${entry.type}"`);
-    }
-    this.sep2640IndexArchives.push(entry);
-    this.bump('reset');
+    return { extensions: { [SEP_2640_EXTENSION_ID]: { directoryRead: true } } } as Partial<ServerCapabilities>;
   }
 
   /**
@@ -1541,8 +1469,10 @@ export default class SkillRegistry
     }
 
     const id = content.id;
-    // The SEP-2640 name rules, loaded with the first skill registered at runtime
-    const naming = await import('./sep-2640/sep-2640.skill-name.js');
+    // The Agent Skills rules, loaded with the first skill registered at runtime
+    const { brokenAgentSkillRule } = await import('./sep-2640/sep-2640.skill-name.js');
+    const brokenRule = brokenAgentSkillRule(content);
+    if (brokenRule) throw new PublicMcpError(`registerSkillContent: ${brokenRule}`, 'INVALID_PARAMS');
 
     // Synthesize a SkillValueRecord from the SkillContent
     const metadata: SkillMetadata = {
@@ -1599,7 +1529,6 @@ export default class SkillRegistry
     const leaving = new Set<SkillEntry>(
       this.dynamicRows.filter((r) => r.instance.name === id || superseded.has(r.instance.name)).map((r) => r.instance),
     );
-    const sharingPath = naming.publishRuntimeSkill(instance, this.namespacesServingThis(), leaving);
     for (const skills of this.namespacesServingThis()) {
       const collision = findIdPathCollision([...skills.filter((other) => !leaving.has(other)), instance]);
       if (collision) {
@@ -1609,16 +1538,10 @@ export default class SkillRegistry
     if (existingIdx !== -1) {
       this.dynamicRows.splice(existingIdx, 1);
     }
-    // A superseded skill the new one collides with leaves in this same commit. Left in place until
-    // the caller removes it, `skill://<id>/SKILL.md` would serve it while `loadSkill(<id>)` found
-    // the new skill.
+    // A superseded skill the new one collides with leaves in this same commit, so an id never names two skills.
     const mutable = this.asMutableProvider(storage);
     const removed = this.dynamicRows
-      .filter(
-        (r) =>
-          superseded.has(r.instance.name) &&
-          (sharingPath.includes(r.instance) || findIdPathCollision([r.instance, instance])),
-      )
+      .filter((r) => superseded.has(r.instance.name) && findIdPathCollision([r.instance, instance]))
       .map((r) => r.instance.name);
     for (const removedId of removed) {
       this.withdrawDynamicSkill(removedId, mutable);
@@ -1687,7 +1610,6 @@ export default class SkillRegistry
     this.scope.logger.debug(
       `[SkillRegistry] Registered dynamic skill ${id}${opts?.source ? ` (source: ${opts.source})` : ''}`,
     );
-    naming.announceRuntimeSkill(this.scope.logger, instance);
 
     return { id, unregister, removed };
   }

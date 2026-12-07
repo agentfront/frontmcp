@@ -27,7 +27,7 @@ describe('CLI Exec Build Output', () => {
     expect(manifest.cli.enabled).toBe(true);
     // toolCount should only count user tools (not system tools like searchSkills, execute-job, etc.)
     expect(manifest.cli.toolCount).toBeGreaterThanOrEqual(4);
-    // resourceCount includes user resources + skill://index.json
+    // resourceCount counts the user resources
     expect(manifest.cli.resourceCount).toBeGreaterThanOrEqual(1);
     // templateCount includes user templates + SEP-2640 skill:// resource templates
     expect(manifest.cli.templateCount).toBeGreaterThanOrEqual(1);

@@ -1,4 +1,6 @@
-import { FrontMcp, LogLevel } from '@frontmcp/sdk';
+import { resolve } from 'path';
+
+import { FrontMcp, LogLevel, skillDir, type SkillType } from '@frontmcp/sdk';
 
 import { SkillsE2EApp, SkillsE2EAuthoritiesApp } from './apps/skills';
 
@@ -10,6 +12,7 @@ const port = parseInt(process.env['PORT'] ?? '3107', 10);
 // e2es behave exactly as before.
 const authoritiesMode = process.env['AUTHORITIES_MODE'] === '1';
 const resourceAnnotations = process.env['SKILLS_RESOURCE_ANNOTATIONS'] === 'full' ? 'full' : undefined;
+const servesSkillDir = process.env['SKILL_DIR_FIXTURE'] === '1';
 
 if (authoritiesMode) {
   const idpProviderUrl = process.env['IDP_PROVIDER_URL'] || 'https://sample-app.frontegg.com';
@@ -49,26 +52,32 @@ if (authoritiesMode) {
   class AuthoritiesServer {}
   void AuthoritiesServer;
 } else {
-  @FrontMcp({
-    info: { name: 'Demo E2E Skills', version: '0.1.0' },
-    apps: [SkillsE2EApp],
-    logging: { level: LogLevel.Info },
-    http: { port },
-    auth: {
-      mode: 'public',
-      sessionTtl: 3600,
-      anonymousScopes: ['anonymous'],
-    },
-    transport: {
-      protocol: { json: true, legacy: true, strictSession: false },
-    },
-    skillsConfig: {
-      enabled: true,
-      auth: 'public', // Single auth config for all HTTP endpoints
-      mcpResources: true, // Enable SEP-2640 skill:// MCP resource templates
-      resourceAnnotations,
-    },
-  })
-  class Server {}
-  void Server;
+  const skillDirFixture = servesSkillDir
+    ? skillDir(resolve(__dirname, 'apps/skills/skills/release-notes')).then((record): SkillType[] => [record])
+    : Promise.resolve<SkillType[]>([]);
+  void skillDirFixture.then((serverSkills) => {
+    @FrontMcp({
+      info: { name: 'Demo E2E Skills', version: '0.1.0' },
+      apps: [SkillsE2EApp],
+      skills: serverSkills,
+      logging: { level: LogLevel.Info },
+      http: { port },
+      auth: {
+        mode: 'public',
+        sessionTtl: 3600,
+        anonymousScopes: ['anonymous'],
+      },
+      transport: {
+        protocol: { json: true, legacy: true, strictSession: false },
+      },
+      skillsConfig: {
+        enabled: true,
+        auth: 'public', // Single auth config for all HTTP endpoints
+        mcpResources: true, // Enable SEP-2640 skill:// MCP resource templates
+        resourceAnnotations,
+      },
+    })
+    class Server {}
+    void Server;
+  });
 }

@@ -83,23 +83,19 @@ describe("the SDK's skill surfaces while a plugin's skills haven't loaded", () =
     expectNotLoaded(await rejectionOf(client.loadSkills(['invoices'])));
   });
 
-  it("answers skill://index.json and a skill's SKILL.md with it, not an empty index or not found", async () => {
-    expectNotLoaded(await rejectionOf(client.readResource('skill://index.json')));
+  it("answers a skill's SKILL.md with it, not not found", async () => {
     expectNotLoaded(await rejectionOf(client.readResource('skill://invoices/SKILL.md')));
   });
 
-  it('lists and finds the skills once they load, with their bundleVersion, after a list_changed', async () => {
+  it('lists and finds the skills once they load, after a resources list_changed', async () => {
     await client.callTool('load_bundle', {});
 
     const listed = await client.listSkills();
     const found = await client.searchSkills('invoices');
-    const index = await client.readResource('skill://index.json');
 
-    expect(listed.skills).toEqual([
-      expect.objectContaining({ id: 'invoices', name: 'invoices', bundleVersion: '2.0.0' }),
-    ]);
+    expect(listed.skills.map((entry) => entry.uri)).toEqual(['skill://invoices/SKILL.md']);
     expect(found.skills).toEqual([expect.objectContaining({ id: 'invoices', bundleVersion: '2.0.0' })]);
-    expect(JSON.stringify(index.contents)).toContain('skill://invoices/SKILL.md');
-    expect(notifications).toContain('notifications/skills/list_changed');
+    expect(notifications).toContain('notifications/resources/list_changed');
+    expect(notifications).not.toContain('notifications/skills/list_changed');
   });
 });

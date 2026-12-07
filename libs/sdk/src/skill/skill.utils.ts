@@ -543,7 +543,7 @@ export function generateNextSteps(
   allToolsAvailable: boolean,
 ): string {
   if (skills.length === 0) {
-    return 'No skills were loaded. Try reading the skill://index.json resource to find available skills.';
+    return 'No skills were loaded. Find available skills with the skills/search request.';
   }
 
   if (!allToolsAvailable) {
