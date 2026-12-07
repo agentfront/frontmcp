@@ -553,6 +553,12 @@ export interface LocalDcrConfig {
    * counts the clients this process registered; clients read from the storage do not count.
    */
   maxDynamicClients?: number;
+  /**
+   * How many registration requests one client IP may make in `windowMs` (default 60 s), counted before any other
+   * check; past it `POST /oauth/register` answers 429 with `Retry-After`. Counted in the `throttle` storage when the
+   * server has one, else in this process.
+   */
+  rateLimit?: { maxRequests: number; windowMs?: number };
 }
 
 /**
@@ -1399,6 +1405,13 @@ export interface RemoteAuthOptionsInterface {
    * @default none: a DPoP-bound token is refused
    */
   dpop?: DpopOptions;
+  /**
+   * The registration policy of this server's `POST /oauth/register`, the endpoint MCP clients register with before
+   * they are sent to the upstream provider: on in production with `enabled: true`, `allowedRedirectUris`,
+   * `initialAccessToken`, pre-registered `clients`, `maxDynamicClients` and `rateLimit`. Unset, registration is on in
+   * development only, for loopback redirect URIs. See {@link LocalDcrConfig}.
+   */
+  dcr?: LocalDcrConfig;
 }
 
 // ============================================

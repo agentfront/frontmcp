@@ -23,6 +23,7 @@ import {
   HttpTextSchema,
   isLocalMode,
   isOrchestratedMode,
+  isRemoteMode,
   isTransparentMode,
   makeWellKnownPaths,
   StageHookOf,
@@ -39,11 +40,11 @@ import { dpopAlgorithmsOf, dpopOptionsOf } from '../dpop-binding';
  * Resolve whether the local-AS Dynamic Client Registration endpoint is active
  * (#462), so AS metadata only advertises `registration_endpoint` when DCR is
  * actually mounted. Honors an explicit `auth.dcr.enabled`; otherwise falls back
- * to the historical guard (on in development, off in production). Only `local`
- * mode carries `dcr` — every other orchestrated mode keeps the dev/prod default.
+ * to the historical guard (on in development, off in production). `local` and
+ * `remote` mode carry `dcr`; every other mode keeps the dev/prod default.
  */
 function resolveDcrEnabled(auth: unknown): boolean {
-  if (auth && isLocalMode(auth as never)) {
+  if (auth && (isLocalMode(auth as never) || isRemoteMode(auth as never))) {
     const dcr = (auth as { dcr?: { enabled?: boolean } }).dcr;
     if (dcr && typeof dcr.enabled === 'boolean') {
       return dcr.enabled;

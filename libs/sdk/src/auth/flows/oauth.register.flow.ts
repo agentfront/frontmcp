@@ -72,7 +72,7 @@ const stateSchema = z.object({
 });
 
 const plan = {
-  pre: ['checkIpFilter', 'acquireQuota', 'parseInput', 'validateInput'],
+  pre: ['checkIpFilter', 'acquireQuota', 'checkRegistrationRate', 'parseInput', 'validateInput'],
   execute: ['registerClient', 'respondRegistration'],
   post: ['validateOutput'],
 } as const satisfies FlowPlan<string>;
@@ -139,6 +139,20 @@ export default class OauthRegisterFlow extends FlowBase<typeof name> {
   @Stage('acquireQuota')
   async acquireQuota() {
     await enforceGlobalRateLimit(this.scope, this.tryGetContext());
+  }
+
+  /** `dcr.rateLimit`: registrations per client IP, before any other check. */
+  @Stage('checkRegistrationRate')
+  async checkRegistrationRate() {
+    const result = await this.localAuth.checkDcrRegistrationRate?.(this.tryGetContext()?.metadata.clientIp);
+    if (!result || result.allowed) return;
+    const retryAfter = Math.ceil((result.retryAfterMs ?? result.resetMs) / 1000);
+    this.respond(
+      httpRespond.json(
+        { error: 'too_many_requests', error_description: 'Too many client registrations; retry later.' },
+        { status: 429, headers: { 'Retry-After': String(Math.max(retryAfter, 1)) } },
+      ),
+    );
   }
 
   @Stage('parseInput')

@@ -206,6 +206,8 @@ export const remoteAuthSchema = z.object({
   mode: z.literal('remote'),
   ...flatRemoteProviderFields,
   ...sharedAuthFields,
+  // The registration policy of this server's own `POST /oauth/register`, as in local mode
+  dcr: localDcrConfigSchema.optional(),
 } satisfies RawZodShape<RemoteAuthOptionsInterface>);
 
 // ============================================
