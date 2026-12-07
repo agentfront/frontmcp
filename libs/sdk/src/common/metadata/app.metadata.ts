@@ -9,6 +9,7 @@ import type {
   AuthProviderType,
   ChannelType,
   EventType,
+  FlowType,
   HttpRouteType,
   JobType,
   PluginType,
@@ -25,6 +26,7 @@ import {
   annotatedFrontMcpAuthProvidersSchema,
   annotatedFrontMcpChannelsSchema,
   annotatedFrontMcpEventsSchema,
+  annotatedFrontMcpFlowsSchema,
   annotatedFrontMcpJobsSchema,
   annotatedFrontMcpPluginsSchema,
   annotatedFrontMcpPromptsSchema,
@@ -160,6 +162,14 @@ export interface LocalAppMetadata {
   routes?: HttpRouteType[];
 
   /**
+   * `@Flow` classes the scope serving this app registers at startup, after the built-in flows. They are the app's:
+   * `this.get()` in a stage finds its providers, and its plugins' hooks run. A flow with `middleware` is mounted on
+   * the HTTP server. Run one with
+   * `scope.runFlow(name, input)`; a name another flow took fails startup with `FlowNameConflictError`.
+   */
+  flows?: FlowType[];
+
+  /**
    * Configures the app's default authentication provider.
    * If not provided, the app will use the gateway's default auth provider.
    */
@@ -244,6 +254,7 @@ export const frontMcpLocalAppMetadataSchema = z.looseObject({
       z.custom<HttpRouteType>((value) => typeof value === 'function', { message: 'routes takes @HttpRoute classes' }),
     )
     .optional(),
+  flows: z.array(z.lazy(() => annotatedFrontMcpFlowsSchema)).optional(),
   auth: authOptionsSchema.optional(),
   output: outputPolicySchema.optional(),
   input: inputPolicySchema.optional(),

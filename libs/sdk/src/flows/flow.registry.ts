@@ -67,11 +67,11 @@ export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName
     await Promise.all(readyArr);
   }
 
-  private initializeOne(token: Token) {
+  private initializeOne(token: Token, ownerAppId?: string) {
     const rec = this.defs.get(token)!;
     const deps = this.graph.get(token)!;
 
-    const instance = new FlowInstance(this.providers.getActiveScope(), rec, deps, this.providers);
+    const instance = new FlowInstance(this.providers.getActiveScope(), rec, deps, this.providers, ownerAppId);
     this.instances.set(rec.metadata.name, instance);
     return instance;
   }
@@ -87,7 +87,11 @@ export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName
     throw new FlowNameConflictError(name, tokenName(registered), tokenName(rec.provide));
   }
 
-  async registryFlows(rawFlows: FlowType[]): Promise<void> {
+  /**
+   * Register flows after startup began. A flow an app registers (`@App({ flows })`) is that app's: its runs get the
+   * app's providers in `this.get()` and the hooks of the app's plugins.
+   */
+  async registryFlows(rawFlows: FlowType[], ownerAppId?: string): Promise<void> {
     const readyArr: Promise<void>[] = [];
     for (const raw of rawFlows) {
       const rec = normalizeFlow(raw);
@@ -96,7 +100,7 @@ export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName
       this.tokens.add(provide);
       this.defs.set(provide, rec);
       this.graph.set(provide, new Set());
-      readyArr.push(this.initializeOne(provide).ready);
+      readyArr.push(this.initializeOne(provide, ownerAppId).ready);
     }
     await Promise.all(readyArr);
   }

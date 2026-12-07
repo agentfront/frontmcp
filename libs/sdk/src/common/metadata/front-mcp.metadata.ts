@@ -8,10 +8,20 @@ import type { ServerManifest } from '../../manifest/server-manifest.schema';
 import { containerHandleOf } from '../../provider/container-handle';
 import type { FrontMcpContainer } from '../../provider/create-container';
 import { MAX_CONCURRENT_TASKS_PER_SESSION, type TaskListSource } from '../../task/task.types';
-import type { AdapterType, AppType, PluginType, ProviderType, ResourceType, SkillType, ToolType } from '../interfaces';
+import type {
+  AdapterType,
+  AppType,
+  FlowType,
+  PluginType,
+  ProviderType,
+  ResourceType,
+  SkillType,
+  ToolType,
+} from '../interfaces';
 import {
   annotatedFrontMcpAdaptersSchema,
   annotatedFrontMcpAppSchema,
+  annotatedFrontMcpFlowsSchema,
   annotatedFrontMcpPluginsSchema,
   annotatedFrontMcpProvidersSchema,
   annotatedFrontMcpResourcesSchema,
@@ -260,6 +270,13 @@ export interface FrontMcpBaseMetadata {
    * its `fetch()`; a hand-written `{ provide, useValue }` record is one adapter that every scope shares.
    */
   adapters?: AdapterType[];
+
+  /**
+   * `@Flow` classes every scope registers at startup, after the built-in flows, with the server's providers. A flow
+   * with `middleware` is mounted on the HTTP server. Run one with `scope.runFlow(name, input)`; a name another flow
+   * took fails startup with `FlowNameConflictError`. `@App({ flows })` registers a flow with that app's providers.
+   */
+  flows?: FlowType[];
 
   /**
    * Pagination configuration for list operations.
@@ -854,6 +871,7 @@ export const frontMcpBaseSchema = z.object({
   skills: z.array(annotatedFrontMcpSkillsSchema).optional().default([]),
   plugins: z.array(annotatedFrontMcpPluginsSchema).optional().default([]),
   adapters: z.array(annotatedFrontMcpAdaptersSchema).optional().default([]),
+  flows: z.array(annotatedFrontMcpFlowsSchema).optional(),
   apps: z.array(annotatedFrontMcpAppSchema),
   serve: z.boolean().optional().default(true),
   http: httpOptionsSchema.optional(),
@@ -1177,6 +1195,7 @@ const frontMcpLiteSchema = z.object({
   skills: z.array(annotatedFrontMcpSkillsSchema).optional().default([]),
   plugins: z.array(annotatedFrontMcpPluginsSchema).optional().default([]),
   adapters: z.array(annotatedFrontMcpAdaptersSchema).optional().default([]),
+  flows: z.array(annotatedFrontMcpFlowsSchema).optional(),
   apps: z.array(annotatedFrontMcpAppSchema),
   serve: z.boolean().optional().default(false),
   splitByApp: z.boolean().optional().default(false),
