@@ -4,6 +4,7 @@ import type z from '@frontmcp/lazy-zod';
 
 import { parsePackageSpecifier } from '../../esm-loader/package-specifier';
 import { registerWorkerJob } from '../../offload/worker-jobs';
+import { type EntrySchema, type JsonSchemaObject, type StandardSchemaV1 } from '../../schema/entry-schema.types';
 import { type JobContext } from '../interfaces';
 import { type EsmOptions, type RemoteOptions, type ToolInputType, type ToolOutputType } from '../metadata';
 import { frontMcpJobMetadataSchema, type JobMetadata } from '../metadata/job.metadata';
@@ -120,7 +121,7 @@ Object.assign(_FrontMcpJob, {
 // ============================================================================
 
 // ---------- zod helpers ----------
-type __Shape = z.ZodRawShape;
+type __Shape = EntrySchema;
 
 // --- output schema constraint types ---
 type __PrimitiveOutputType =
@@ -139,7 +140,9 @@ type __StructuredOutputType =
   | z.ZodObject<any>
   | z.ZodArray<z.ZodType>
   | z.ZodUnion<[z.ZodObject<any>, ...z.ZodObject<any>[]]>
-  | z.ZodDiscriminatedUnion<[z.ZodObject<any>, ...z.ZodObject<any>[]]>;
+  | z.ZodDiscriminatedUnion<[z.ZodObject<any>, ...z.ZodObject<any>[]]>
+  | StandardSchemaV1
+  | JsonSchemaObject;
 type __JobSingleOutputType = __PrimitiveOutputType | __MediaOutputType | __StructuredOutputType;
 type __OutputSchema = __JobSingleOutputType | __JobSingleOutputType[];
 

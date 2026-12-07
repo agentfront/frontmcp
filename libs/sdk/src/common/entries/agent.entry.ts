@@ -156,7 +156,7 @@ export abstract class AgentEntry<
    * @param input - Raw input from the call request
    * @returns Validated input arguments
    */
-  abstract parseInput(input: CallToolRequest['params']): AgentCallArgs;
+  abstract parseInput(input: CallToolRequest['params']): Promise<AgentCallArgs>;
 
   /**
    * Parse the agent's output into MCP CallToolResult format.

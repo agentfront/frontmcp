@@ -291,9 +291,9 @@ What a hook's answer means, flow names, entries that clash, and calls between to
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602
 - [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError
 - [BC2-042](BREAKING_CHANGES.v2.md#bc2-042-an-apps-plugin-hooks-see-only-that-apps-entries): An app's plugin hooks see only that app's entries
-- [BC2-057](BREAKING_CHANGES.v2.md#bc2-057-a-tools-schemas-take-any-standard-schema-or-json-schema-and-parseinput-is-async): A tool's schemas take any Standard Schema or JSON Schema, and parseInput() is async
+- [BC2-057](BREAKING_CHANGES.v2.md#bc2-057-entry-schemas-take-any-standard-schema-or-json-schema-and-parseinput-is-async): Entry schemas take any Standard Schema or JSON Schema, and parseInput() is async
 
-Tools declared with Zod need no change. Code that calls `tool.parseInput()` awaits it. Code that reads
+Tools, jobs and agents declared with Zod need no change. Code that calls `parseInput()` on a tool, job or agent awaits it. Code that reads
 `tool.inputSchema` as a Zod raw shape checks what it is first, or reads `tool.getInputJsonSchema()`.
 
 **App plugin hooks (BC2-042).**
@@ -494,8 +494,9 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
 
 ### Schemas from any library (#1627)
 
-A tool's `inputSchema` and `outputSchema` take a Zod raw shape or schema as before, any Standard Schema (Valibot,
-ArkType, Effect Schema, ...) or a plain JSON Schema object. Zod stays the default and needs no new package.
+The `inputSchema` and `outputSchema` of a tool, job or agent, and a workflow's `inputSchema`, take a Zod raw shape or
+schema as before, any Standard Schema (Valibot, ArkType, Effect Schema, ...) or a plain JSON Schema object. Zod stays the
+default and needs no new package.
 
 - Validation runs through the library's own `~standard.validate`, sync or async. Invalid arguments answer the same
   `INVALID_INPUT` result for every library, each issue with its `path` and `message`.

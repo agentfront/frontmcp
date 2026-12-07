@@ -217,8 +217,8 @@ export interface WorkflowMetadata extends ExtendFrontMcpWorkflowMetadata {
   permissions?: JobPermission[];
 
   /**
-   * The workflow's input, checked when a run starts: input that doesn't match fails with `INVALID_INPUT` before the
-   * run exists. The parsed input goes to each step without an `input`, and to each step's `input` and `condition`
+   * The workflow's input (a Zod raw shape, any Standard Schema or a JSON Schema object), checked when a run starts:
+   * input that doesn't match fails with `INVALID_INPUT` before the run exists. The parsed input goes to each step without an `input`, and to each step's `input` and `condition`
    * functions. Without it, the input is passed on as given.
    */
   inputSchema?: ToolInputType;

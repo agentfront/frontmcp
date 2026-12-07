@@ -4,6 +4,13 @@ import { type ConcurrencyConfigInput, type RateLimitConfigInput, type TimeoutCon
 import type z from '@frontmcp/lazy-zod';
 
 import { parsePackageSpecifier } from '../../esm-loader/package-specifier';
+import {
+  type EntrySchema,
+  type InferEntrySchema,
+  type JsonSchemaObject,
+  type StandardSchemaV1,
+  type TypedJsonSchema,
+} from '../../schema/entry-schema.types';
 import { type AgentContext } from '../interfaces';
 import {
   frontMcpAgentMetadataSchema,
@@ -170,13 +177,16 @@ Object.assign(FrontMcpAgent, {
  */
 
 // ---------- zod helpers ----------
-type __Shape = z.ZodRawShape;
-type __AsZodObj<T> = T extends z.ZodRawShape ? z.ZodObject<T> : never;
+type __Shape = EntrySchema;
 
 /**
  * Infers the input type from an agent's inputSchema.
  */
-export type AgentInputOf<Opt> = Opt extends { inputSchema: infer I } ? z.infer<__AsZodObj<I>> : never;
+export type AgentInputOf<Opt> = Opt extends { inputSchema: infer I }
+  ? unknown extends InferEntrySchema<I>
+    ? Record<string, unknown>
+    : InferEntrySchema<I>
+  : never;
 
 // ---------- output inference helpers ----------
 
@@ -198,7 +208,9 @@ type __InferFromSingleSchema<S> = S extends 'string'
         ? Date
         : S extends z.ZodType | z.ZodRawShape
           ? __InferZod<S>
-          : any;
+          : S extends StandardSchemaV1 | TypedJsonSchema<unknown>
+            ? InferEntrySchema<S>
+            : any;
 
 /**
  * Infers a tuple/array of output types from an array of schemas.
@@ -319,7 +331,9 @@ type __StructuredOutputType =
   | z.ZodObject<any>
   | z.ZodArray<z.ZodType>
   | z.ZodUnion<[z.ZodObject<any>, ...z.ZodObject<any>[]]>
-  | z.ZodDiscriminatedUnion<[z.ZodObject<any>, ...z.ZodObject<any>[]]>;
+  | z.ZodDiscriminatedUnion<[z.ZodObject<any>, ...z.ZodObject<any>[]]>
+  | StandardSchemaV1
+  | JsonSchemaObject;
 
 type __AgentSingleOutputType = __PrimitiveOutputType | __StructuredOutputType;
 type __OutputSchema = __AgentSingleOutputType | __AgentSingleOutputType[];

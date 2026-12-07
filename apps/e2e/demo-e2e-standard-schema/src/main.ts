@@ -9,6 +9,7 @@ const port = parseInt(process.env['PORT'] ?? '3120', 10);
   apps: [ForecastApp],
   logging: { level: LogLevel.Warn },
   http: { port },
+  jobs: { enabled: true },
   auth: { mode: 'public', sessionTtl: 3600, anonymousScopes: ['anonymous'] },
   transport: { protocol: { json: true, legacy: true, strictSession: false } },
 })

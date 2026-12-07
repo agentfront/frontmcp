@@ -59,17 +59,53 @@ export function declaredShapeOf(schema: unknown): ZodRawShape {
   return schema === undefined || schema === null ? {} : resolveEntrySchema(schema).shape;
 }
 
+/** The Zod schema a declared output is checked with; none for no schema, an output literal, a list or an empty raw shape. */
+export function outputCheckOf(schema: unknown): ZodType | undefined {
+  if (!schema || typeof schema === 'string' || Array.isArray(schema)) return undefined;
+  if (isZodRawShape(schema) && Object.keys(schema).length === 0) return undefined;
+  return resolveEntrySchema(schema).zod;
+}
+
 /** The declared schema a Zod schema stands for when FrontMCP built it around a Standard Schema or a JSON Schema. */
 export function bridgedSchemaSource(schema: unknown): ResolvedEntrySchema | undefined {
   return isZodSchema(schema) ? bridgeSources.get(schema) : undefined;
 }
 
-/** The message of a startup error for a schema with no JSON Schema, naming the entry and the way out. */
-export function noJsonSchemaMessage(entry: string, field: string, resolved: ResolvedEntrySchema): string {
-  return (
+/**
+ * The JSON Schema of an entry's declared schema: `declared` when given, otherwise the schema's own. A schema that gives
+ * none, or fails to convert, throws an EntrySchemaError naming the entry and the field.
+ */
+export function requiredJsonSchema(
+  entry: string,
+  field: 'inputSchema' | 'outputSchema',
+  schema: unknown,
+  io: SchemaIo,
+  declared?: JsonSchemaObject,
+): JsonSchema {
+  if (declared) return { ...declared };
+  const resolved = resolveEntrySchema(schema);
+  let converted: JsonSchema | undefined;
+  try {
+    converted = resolved.jsonSchema(io);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new EntrySchemaError(`${entry}: its ${field} cannot be converted to JSON Schema (${reason}).`);
+  }
+  if (converted) return converted;
+  const jsonField = field === 'inputSchema' ? 'inputJsonSchema' : 'outputJsonSchema';
+  throw new EntrySchemaError(
     `${entry}: its ${field} (a ${resolved.vendor} schema) gives no JSON Schema, which MCP clients need. ` +
-    `Use a schema that implements Standard JSON Schema (for Valibot, wrap it in toStandardJsonSchema() from ` +
-    `@valibot/to-json-schema), or set ${field.replace('Schema', 'JsonSchema')} to its JSON Schema.`
+      `Use a schema that implements Standard JSON Schema (for Valibot, wrap it in toStandardJsonSchema() from ` +
+      `@valibot/to-json-schema), or set ${jsonField} to its JSON Schema.`,
+  );
+}
+
+/** A JSON Schema an entry's input must have: an object at the root, as MCP lists arguments. */
+export function assertObjectInputJsonSchema(entry: string, json: JsonSchema): JsonSchema {
+  if (json['type'] === 'object') return json;
+  throw new EntrySchemaError(
+    `${entry}: its inputSchema must describe an object, as MCP lists arguments, ` +
+      `but its JSON Schema has type ${JSON.stringify(json['type'] ?? 'unset')}.`,
   );
 }
 

@@ -275,7 +275,14 @@ describe('@Agent metadata that reaches invoke_<agent>', () => {
     // A new @Agent field is copied onto invoke_<agent> unless it is listed as agent-only here.
     const copied = Object.keys(frontMcpAgentMetadataSchema.shape).filter((key) => !AGENT_ONLY_METADATA_KEYS.has(key));
 
-    expect(copied.sort()).toEqual(['availableWhen', 'concurrency', 'rateLimit', 'timeout']);
+    expect(copied.sort()).toEqual([
+      'availableWhen',
+      'concurrency',
+      'inputJsonSchema',
+      'outputJsonSchema',
+      'rateLimit',
+      'timeout',
+    ]);
   });
 });
 
