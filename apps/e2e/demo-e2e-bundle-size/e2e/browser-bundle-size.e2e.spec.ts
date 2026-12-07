@@ -149,7 +149,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +447 and +445: a stdio caller's identity from auth.stdio (#1625)
   // Then +331 and +333: ID-JAG identity assertions at the token endpoint (#1614)
   // Then +329 and +327: DPoP-bound access tokens (#1614)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_411_004 },
+  // Then -1 and +0: the auth chain on the joined stack, measured together (#1625, #1614)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_411_003 },
   { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_418_197 },
 ];
 
@@ -225,7 +226,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +320: a stdio caller's identity from auth.stdio (#1625)
 // Then +329: ID-JAG identity assertions at the token endpoint (#1614)
 // Then +312: DPoP-bound access tokens (#1614)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 818_802;
+// Then -5: the auth chain on the joined stack, measured together (#1625, #1614)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 818_797;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
