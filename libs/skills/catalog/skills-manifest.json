@@ -1342,6 +1342,11 @@
           ]
         },
         {
+          "name": "identity-provider-presets",
+          "description": "Tested auth presets for Auth0, Okta, Microsoft Entra ID, Keycloak, Clerk and WorkOS, in transparent and remote mode.",
+          "examples": []
+        },
+        {
           "name": "setup-redis",
           "description": "Cross-reference to the full Redis configuration guide in frontmcp-setup",
           "examples": []
@@ -2676,6 +2681,11 @@
       "bundle": ["recommended", "full"],
       "priority": 10,
       "references": [
+        {
+          "name": "connected-service-recipes",
+          "description": "Tested recipes for tools that act on a user's GitHub, Slack, Notion, Google Workspace and Salesforce through authProviders, and the integrations gallery.",
+          "examples": []
+        },
         {
           "name": "example-knowledge-base",
           "description": "Multi-app knowledge base with vector storage, semantic search, AI research agent, and audit plugin",
