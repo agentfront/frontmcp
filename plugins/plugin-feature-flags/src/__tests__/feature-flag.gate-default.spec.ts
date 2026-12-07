@@ -106,16 +106,15 @@ async function buildServer(options: FeatureFlagPluginOptionsInput): Promise<Dire
 
 const caller = { authContext: { sessionId: 'session-gates', user: { sub: 'gates-caller' } } };
 
-/** Whether the named tool ran, or the gate refused it with `FeatureFlagDisabledError`. */
+/** Whether the named tool ran, or the gate refused it: an `isError` answer with `FeatureFlagDisabledError`'s code. */
 async function callGated(server: DirectMcpServer, name: string): Promise<'ran' | 'refused'> {
-  try {
-    const result = await server.callTool(name, {}, caller);
-    expect(result.structuredContent).toEqual({ ran: name });
-    return 'ran';
-  } catch (error) {
-    expect(error).toBeInstanceOf(FeatureFlagDisabledError);
+  const result = await server.callTool(name, {}, caller);
+  if (result.isError) {
+    expect(result._meta).toMatchObject({ code: new FeatureFlagDisabledError('Tool', name, 'flag').code });
     return 'refused';
   }
+  expect(result.structuredContent).toEqual({ ran: name });
+  return 'ran';
 }
 
 async function listedTools(server: DirectMcpServer): Promise<string[]> {

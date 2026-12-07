@@ -24,6 +24,7 @@ import {
 import ApprovalPlugin from '../approval.plugin';
 import { ApprovalStorageStore } from '../stores';
 import { ApprovalScope, ApprovalState } from '../types';
+import { throwingOnToolError } from './helpers/direct-call';
 
 const TOOL_ID = 'ops.deploy';
 const toPlanner: DelegationContext = { delegatorId: 'user-1', delegateId: 'planner', purpose: 'release' };
@@ -174,11 +175,13 @@ describe('ApprovalPlugin maxDelegationDepth', () => {
       tools: [DeployTool, DelegateDeployTool],
     })
     class OpsApp {}
-    server = await FrontMcpInstance.createDirect({
-      info: { name: 'approval-delegation', version: '1.0.0' },
-      apps: [OpsApp],
-      logging: { level: LogLevel.Off },
-    });
+    server = throwingOnToolError(
+      await FrontMcpInstance.createDirect({
+        info: { name: 'approval-delegation', version: '1.0.0' },
+        apps: [OpsApp],
+        logging: { level: LogLevel.Off },
+      }),
+    );
   }
 
   async function call(name: string) {

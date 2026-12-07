@@ -12,6 +12,7 @@ import 'reflect-metadata';
 import { z } from '@frontmcp/lazy-zod';
 import { type GetPromptResult, type ReadResourceResult } from '@frontmcp/protocol';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { type DirectMcpServer } from '../../direct/direct.types';
 import { UnauthorizedError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
@@ -199,7 +200,7 @@ describe('static entry-class hooks on stages before the instance exists (#701)',
     });
 
     it('denies a call before the instance is built', async () => {
-      await expect(server.callTool('guarded_echo', { text: 'hi', user: 'blocked' })).rejects.toThrow(
+      await expect(rejectOnToolError(server.callTool('guarded_echo', { text: 'hi', user: 'blocked' }))).rejects.toThrow(
         'user "blocked" may not call guarded_echo',
       );
       expect(runs).not.toContain('guarded_echo:instance:did:createToolCallContext:true');

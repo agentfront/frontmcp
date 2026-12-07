@@ -3,7 +3,6 @@ import 'reflect-metadata';
 import { inspect } from 'node:util';
 
 import { App, LogLevel, LogTransport, LogTransportInterface, Tool, ToolContext, type LogRecord } from '../../common';
-import { ToolExecutionError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type DirectMcpServer } from '../direct.types';
 
@@ -52,25 +51,25 @@ describe('DirectMcpServer failure logging', () => {
     await server.dispose();
   });
 
-  it('logs a failure of a direct tool call once', async () => {
+  it('answers a failed direct tool call with an isError result and logs it once (#1705)', async () => {
     capturedLogLines.length = 0;
 
-    await expect(server.callTool('check_stock', {})).rejects.toThrow();
+    const result = await server.callTool('check_stock', {});
 
+    expect(result).toMatchObject({ isError: true, _meta: { code: 'TOOL_EXECUTION_ERROR' } });
     const failureLines = capturedLogLines.filter((line) => line.includes(THROWN_MESSAGE));
     expect(failureLines).toHaveLength(1);
-    expect(failureLines[0]).toContain("flowName: 'tools:call-tool'");
+    expect(failureLines[0]).toContain("toolName: 'check_stock'");
   });
 
-  it('rejects with the plain Error passed to this.fail() as TOOL_EXECUTION_ERROR, as when it is thrown, and logs it once with the flow name', async () => {
+  it('answers the plain Error passed to this.fail() as TOOL_EXECUTION_ERROR, as when it is thrown, and logs it once', async () => {
     capturedLogLines.length = 0;
 
-    const rejection = await server.callTool('reserve_stock', {}).catch((error: unknown) => error);
-    expect(rejection).toBeInstanceOf(ToolExecutionError);
-    expect((rejection as ToolExecutionError).originalError).toBe(reservationFailure);
+    const result = await server.callTool('reserve_stock', {});
 
+    expect(result).toMatchObject({ isError: true, _meta: { code: 'TOOL_EXECUTION_ERROR' } });
     const failureLines = capturedLogLines.filter((line) => line.includes(reservationFailure.message));
     expect(failureLines).toHaveLength(1);
-    expect(failureLines[0]).toContain("flowName: 'tools:call-tool'");
+    expect(failureLines[0]).toContain("toolName: 'reserve_stock'");
   });
 });

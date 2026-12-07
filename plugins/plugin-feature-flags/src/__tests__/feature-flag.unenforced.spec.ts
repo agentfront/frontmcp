@@ -18,6 +18,7 @@ import {
   Tool,
   ToolContext,
   UnenforcedMetadataError,
+  type CallToolResult,
   type DirectMcpServer,
   type FrontMcpConfigInput,
 } from '@frontmcp/sdk';
@@ -61,11 +62,11 @@ function config(app: Record<string, unknown>, extra: Partial<FrontMcpConfigInput
   };
 }
 
-function errorMessageOf(promise: Promise<unknown>): Promise<string> {
-  return promise.then(
-    () => 'resolved',
-    (error: unknown) => (error instanceof Error ? error.message : String(error)),
-  );
+/** The text of a refused call's `isError` answer, or `'resolved'` when the tool ran. */
+async function errorMessageOf(promise: Promise<CallToolResult>): Promise<string> {
+  const result = await promise;
+  if (!result.isError) return 'resolved';
+  return result.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
 }
 
 describe('featureFlag without a feature-flag plugin', () => {

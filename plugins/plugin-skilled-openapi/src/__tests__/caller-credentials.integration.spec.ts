@@ -22,7 +22,6 @@ import {
   ProviderScope,
   Tool,
   ToolContext,
-  ToolCredentialsRequiredError,
   type CallToolResult,
   type DirectAuthContext,
   type DirectMcpServer,
@@ -32,6 +31,10 @@ import { createStorage } from '@frontmcp/utils';
 
 import { type CredentialResolveOptions } from '../executor/credential-resolver';
 import { SkilledOpenApiCredentialResolver, SkilledOpenApiPlugin } from '../index';
+import { rejectOnToolError } from './direct-call.fixture';
+
+/** The code of the `ToolCredentialsRequiredError` a caller without the service's credential is answered with. */
+const CREDENTIALS_REQUIRED = 'TOOL_CREDENTIALS_REQUIRED';
 
 const SERVICE_URL = 'https://203.0.113.10/v1';
 
@@ -185,7 +188,7 @@ beforeEach(() => {
 });
 
 async function runWorkflowAs(caller: DirectAuthContext, script: string, target: DirectMcpServer = server) {
-  const result = await target.callTool('run_workflow', { script }, { authContext: caller });
+  const result = await rejectOnToolError(target.callTool('run_workflow', { script }, { authContext: caller }));
   return result.structuredContent as { success: boolean; error?: string; value?: unknown };
 }
 
@@ -219,8 +222,11 @@ describe('a binding the authProviders option maps', () => {
 
     const call = runWorkflowAs(CAROL, 'return await callTool("getBalance", {})');
 
-    await expect(call).rejects.toBeInstanceOf(ToolCredentialsRequiredError);
-    await expect(call).rejects.toMatchObject({ toolId: 'run_workflow', providers: ['billing'] });
+    await expect(call).rejects.toMatchObject({
+      code: CREDENTIALS_REQUIRED,
+      tool: 'run_workflow',
+      providers: ['billing'],
+    });
     expect(requests).toEqual([]);
   });
 
@@ -230,7 +236,7 @@ describe('a binding the authProviders option maps', () => {
       'const balance = await callTool("getBalance", {}, { throwOnError: false }); return balance.ok ? "sent" : "skipped";',
     );
 
-    await expect(call).rejects.toBeInstanceOf(ToolCredentialsRequiredError);
+    await expect(call).rejects.toMatchObject({ code: CREDENTIALS_REQUIRED });
     expect(requests).toEqual([]);
   });
 
@@ -239,8 +245,9 @@ describe('a binding the authProviders option maps', () => {
 
     expect(internalCallResult?.structuredContent).toMatchObject({ ok: true, data: { account: 'bob' } });
 
-    await expect(server.callTool('show_balance', {}, { authContext: CAROL })).rejects.toMatchObject({
-      toolId: 'acme:billing.getBalance',
+    await expect(rejectOnToolError(server.callTool('show_balance', {}, { authContext: CAROL }))).rejects.toMatchObject({
+      code: CREDENTIALS_REQUIRED,
+      tool: 'acme:billing.getBalance',
       providers: ['billing'],
     });
     expect(requests.map((request) => request.authorization)).toEqual(['Bearer bob-billing-token']);
@@ -256,7 +263,7 @@ describe('a binding the authProviders option maps', () => {
 
 describe('execute_action on a binding the authProviders option maps', () => {
   async function executeAs(caller: DirectAuthContext, target: DirectMcpServer = server) {
-    return target.callTool('execute_action', { actionId: 'getBalance' }, { authContext: caller });
+    return rejectOnToolError(target.callTool('execute_action', { actionId: 'getBalance' }, { authContext: caller }));
   }
 
   it("sends the caller's own connected credential", async () => {
@@ -270,8 +277,11 @@ describe('execute_action on a binding the authProviders option maps', () => {
   it("raises the operation tool's ToolCredentialsRequiredError for a caller who has not connected it, sending nothing", async () => {
     const call = executeAs(CAROL);
 
-    await expect(call).rejects.toBeInstanceOf(ToolCredentialsRequiredError);
-    await expect(call).rejects.toMatchObject({ toolId: 'acme:billing.getBalance', providers: ['billing'] });
+    await expect(call).rejects.toMatchObject({
+      code: CREDENTIALS_REQUIRED,
+      tool: 'acme:billing.getBalance',
+      providers: ['billing'],
+    });
     expect(requests).toEqual([]);
   });
 
@@ -295,8 +305,11 @@ describe('execute_action on a binding the authProviders option maps', () => {
 
       const call = executeAs(CAROL, withoutOperationTools);
 
-      await expect(call).rejects.toBeInstanceOf(ToolCredentialsRequiredError);
-      await expect(call).rejects.toMatchObject({ toolId: 'execute_action', providers: ['billing'] });
+      await expect(call).rejects.toMatchObject({
+        code: CREDENTIALS_REQUIRED,
+        tool: 'execute_action',
+        providers: ['billing'],
+      });
       expect(requests.map((request) => request.authorization)).toEqual(['Bearer bob-billing-token']);
     } finally {
       await withoutOperationTools.dispose();

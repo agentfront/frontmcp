@@ -339,7 +339,10 @@ describe('tools/call output.undeclaredKeys (E2E)', () => {
   });
 
   it("'fail' refuses the answer with INVALID_OUTPUT", async () => {
-    await expect(server.callTool('quote_strict', {})).rejects.toMatchObject({ code: 'INVALID_OUTPUT' });
+    await expect(server.callTool('quote_strict', {})).resolves.toMatchObject({
+      isError: true,
+      _meta: { code: 'INVALID_OUTPUT' },
+    });
   });
 
   it("a call that renders the UI keeps undeclared keys under 'keep'", async () => {

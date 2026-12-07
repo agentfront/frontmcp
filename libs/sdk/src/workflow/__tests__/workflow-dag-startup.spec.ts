@@ -7,6 +7,7 @@ import 'reflect-metadata';
 
 import { inspect } from 'node:util';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import {
   App,
   Job,
@@ -85,7 +86,7 @@ describe('workflow steps checked at startup', () => {
     const sound = await server.callTool('execute_workflow', { name: 'sound' });
     expect(sound.structuredContent).toMatchObject({ state: 'completed' });
 
-    await expect(server.callTool('execute_workflow', { name: 'dangling' })).rejects.toThrow(
+    await expect(rejectOnToolError(server.callTool('execute_workflow', { name: 'dangling' }))).rejects.toThrow(
       'depends on unknown step "missing"',
     );
   });

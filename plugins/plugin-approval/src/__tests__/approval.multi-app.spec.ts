@@ -21,6 +21,7 @@ import {
 import { createMemoryStorage, type RootStorage } from '@frontmcp/utils';
 
 import { ApprovalPlugin, ApprovalRequiredError, ApprovalScope, ApprovalState } from '../index';
+import { throwingOnToolError } from './helpers/direct-call';
 
 const ALPHA_DEPLOY_ID = 'alpha.alpha_deploy';
 const BETA_DEPLOY_ID = 'beta.beta_deploy';
@@ -149,11 +150,13 @@ describe('ApprovalPlugin installed on two apps of one server', () => {
     })
     class BetaApp {}
 
-    server = await FrontMcpInstance.createDirect({
-      info: { name: 'approval-multi-app', version: '1.0.0' },
-      apps: [AlphaApp, BetaApp],
-      logging: { level: LogLevel.Off },
-    });
+    server = throwingOnToolError(
+      await FrontMcpInstance.createDirect({
+        info: { name: 'approval-multi-app', version: '1.0.0' },
+        apps: [AlphaApp, BetaApp],
+        logging: { level: LogLevel.Off },
+      }),
+    );
   });
 
   afterEach(async () => {
@@ -246,12 +249,14 @@ describe('ApprovalPlugin installed on the server and on an app, each with its ow
     })
     class ServerApprovalsPlugin {}
 
-    server = await FrontMcpInstance.createDirect({
-      info: { name: 'approval-server-and-app', version: '1.0.0' },
-      apps: [BetaApp],
-      plugins: [ServerApprovalsPlugin],
-      logging: { level: LogLevel.Off },
-    });
+    server = throwingOnToolError(
+      await FrontMcpInstance.createDirect({
+        info: { name: 'approval-server-and-app', version: '1.0.0' },
+        apps: [BetaApp],
+        plugins: [ServerApprovalsPlugin],
+        logging: { level: LogLevel.Off },
+      }),
+    );
   });
 
   afterEach(async () => {

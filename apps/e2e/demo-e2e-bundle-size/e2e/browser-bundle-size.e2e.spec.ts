@@ -134,9 +134,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +409 and +407: the redis option's Upstash provider in place of Vercel KV, and the refusal naming BC2-052
   // Then +601 and +602: storage configs and the skills cache refuse Vercel KV (BC2-052), KV_REST_API_* not read
   // Then -33 and -33: refusal messages no longer list Vercel KV
+  // Then +322 and +321: in-process clients get the HTTP authInfo, and isError results from DirectMcpServer.callTool() (#1705)
   // Then +1 and 0: the Vercel KV removal on the joined stack, measured together
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_405_318 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_412_512 },
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_405_640 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_412_833 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

@@ -25,6 +25,7 @@ import {
 import { createMemoryStorage } from '@frontmcp/utils';
 
 import { ApprovalPlugin, ApprovalRequiredError } from '../index';
+import { throwingOnToolError } from './helpers/direct-call';
 
 const executed: string[] = [];
 
@@ -75,14 +76,14 @@ async function outcome(server: DirectMcpServer, name: string): Promise<'ran' | '
 
 describe('approval without an approval plugin', () => {
   it('refuses to start a server whose approval tool no plugin enforces', async () => {
-    const startup = FrontMcpInstance.createDirect(config({ tools: [DeleteRepoTool] }));
+    const startup = FrontMcpInstance.createDirect(config({ tools: [DeleteRepoTool] })).then(throwingOnToolError);
 
     await expect(startup).rejects.toBeInstanceOf(UnenforcedMetadataError);
     await expect(startup).rejects.toThrow(/Tool "delete_repo".*'approval'/);
   });
 
   it('refuses to start a server whose approval agent no plugin enforces', async () => {
-    const startup = FrontMcpInstance.createDirect(config({ agents: [RefundsAgent] }));
+    const startup = FrontMcpInstance.createDirect(config({ agents: [RefundsAgent] })).then(throwingOnToolError);
 
     await expect(startup).rejects.toThrow(/Agent "refunds".*'approval'/);
   });
@@ -90,8 +91,10 @@ describe('approval without an approval plugin', () => {
   it('starts with ApprovalPlugin on the server', async () => {
     const storage = createMemoryStorage();
     await storage.connect();
-    const server = await FrontMcpInstance.createDirect(
-      config({ tools: [DeleteRepoTool] }, { plugins: [ApprovalPlugin.init({ storageInstance: storage })] }),
+    const server = throwingOnToolError(
+      await FrontMcpInstance.createDirect(
+        config({ tools: [DeleteRepoTool] }, { plugins: [ApprovalPlugin.init({ storageInstance: storage })] }),
+      ),
     );
     try {
       expect(await outcome(server, 'delete_repo')).toBe('refused');
@@ -108,8 +111,10 @@ describe('@Agent({ approval })', () => {
     executed.length = 0;
     const storage = createMemoryStorage();
     await storage.connect();
-    server = await FrontMcpInstance.createDirect(
-      config({ agents: [RefundsAgent], plugins: [ApprovalPlugin.init({ storageInstance: storage })] }),
+    server = throwingOnToolError(
+      await FrontMcpInstance.createDirect(
+        config({ agents: [RefundsAgent], plugins: [ApprovalPlugin.init({ storageInstance: storage })] }),
+      ),
     );
   });
 

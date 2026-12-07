@@ -4,7 +4,6 @@ import { z } from '@frontmcp/lazy-zod';
 
 import { App, LogLevel, Tool, ToolContext } from '../../common';
 import { type DirectAuthContext, type DirectMcpServer } from '../../direct';
-import { ElicitationNotOwnedError, ElicitationNotSupportedError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { STATELESS_SESSION_ID } from '../../transport/transport.types';
 import { resolveElicitationOwner } from '../helpers/fallback.helper';
@@ -38,7 +37,7 @@ class BankApp {}
 interface ToolResultShape {
   isError?: boolean;
   structuredContent?: Record<string, unknown>;
-  _meta?: { elicitationPending?: { elicitId: string } };
+  _meta?: { code?: string; elicitationPending?: { elicitId: string } };
 }
 
 async function callTool(
@@ -46,17 +45,14 @@ async function callTool(
   name: string,
   args: Record<string, unknown>,
   authContext: DirectAuthContext,
-): Promise<ToolResultShape | Error> {
-  try {
-    return (await server.callTool(name, args, { authContext })) as ToolResultShape;
-  } catch (error) {
-    return error as Error;
-  }
+): Promise<ToolResultShape | string> {
+  const result = (await server.callTool(name, args, { authContext })) as ToolResultShape;
+  return result.isError ? String(result._meta?.code) : result;
 }
 
 async function requestTransfer(server: DirectMcpServer, caller: DirectAuthContext): Promise<string> {
   const result = await callTool(server, 'transfer_funds', { amount: 100 }, caller);
-  const elicitId = result instanceof Error ? undefined : result._meta?.elicitationPending?.elicitId;
+  const elicitId = typeof result === 'string' ? undefined : result._meta?.elicitationPending?.elicitId;
   if (!elicitId) {
     throw new Error(`transfer_funds did not ask for confirmation: ${JSON.stringify(result)}`);
   }
@@ -106,11 +102,7 @@ describe.each(callers)('the elicitation fallback for %s', (_, { alice, mallory }
 
     const intruder = await confirm(server, elicitId, mallory);
 
-    expect({ transfers, intruder: intruder instanceof Error ? intruder.constructor.name : intruder }).toEqual({
-      transfers: [],
-      intruder: 'ElicitationNotOwnedError',
-    });
-    expect(intruder).toBeInstanceOf(ElicitationNotOwnedError);
+    expect({ transfers, intruder }).toEqual({ transfers: [], intruder: 'ELICITATION_NOT_OWNED' });
   });
 
   it('still takes the result from the caller it was asked of, after a refused attempt', async () => {
@@ -146,7 +138,7 @@ describe('the elicitation fallback for an anonymous caller without a verified se
 
     const result = await callTool(server, 'transfer_funds', { amount: 100 }, anonymous);
 
-    expect(result).toBeInstanceOf(ElicitationNotSupportedError);
+    expect(result).toBe('ELICITATION_NOT_SUPPORTED');
     expect(transfers).toEqual([]);
   });
 });

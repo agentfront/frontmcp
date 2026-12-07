@@ -1073,25 +1073,91 @@ A task refused at `tasks.maxConcurrentPerSession` answered with `code: CONCURREN
 
 ## BC2-038: create(), createDirect() and connect() see the HTTP authInfo
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In-process clients get the same `authInfo` keys as an HTTP client, and an explicit anonymous identity instead of the signed-in user `direct` when no `authContext` is given (#1705).
+In 1.x the `authInfo` a tool saw depended on the entry point (#1705). `create()` and `createDirect()` without `authContext` ran as a signed-in user `{ iss: 'direct', sub: 'direct' }` with no scopes, with no `token`, `expiresAt` or principal, and `authContext.extra` replaced `extra` whole; `connect()` without `authToken` or `session.user` passed only `{ sessionId, transport }`. Over HTTP `authInfo` carries `token`, `clientId`, `scopes`, `expiresAt`, `user` and `extra` (`user`, `sessionId`, `sessionPayload`, `principalIssuer`, `principal`, and `tenant` when the token names one), and the transport adds the session it serves (`sessionId`). In 2.0 every in-process request carries those same keys. A request that names no caller (a direct call without `authContext.user`; a `connect()` client without `session.user` or an `authToken` that verifies to a user) runs as the anonymous caller an HTTP request without a token is served as: `user` is `{ sub: 'anon:<id>', iss: 'direct', name: 'Anonymous', scope }` with one id per session, `token` is `''` (or the `authToken` given), `scopes` are public mode's `anonymousScopes` (default `['anonymous']`), and `extra.principal.kind` is `'anonymous'`. So `this.auth.isAnonymous` is true, and `authProviders` credentials of `user` scope are not loaded for it. `authContext.extra` is merged over the fields FrontMCP sets. Unchanged: a caller you name (`authContext.user`, `session.user`, a verified `authToken`) runs as before, with issuer `direct` when its claims name none; HTTP requests; `sessionIdPayload`, which only an HTTP session has; a `connect()` request still also carries `transport`. To change: a tool or test that relied on the `direct` user names its caller (`{ authContext: { user: { sub: 'service' } } }` on the call, `session: { user: { sub: 'service' } }` on `connect()`); code that compared `authInfo.user.sub` with `'direct'` reads `this.auth.isAnonymous`.
+
+**Before:**
+
+```typescript
+// 1.x: create() or createDirect() without authContext, what the tool's this.authInfo holds
+{ sessionId: 'direct:…', user: { iss: 'direct', sub: 'direct' }, scopes: [], clientId: 'direct', extra: undefined }
+// 1.x: connect() without authToken or session.user
+{ sessionId: 'direct:…', transport }
+```
+
+**After:**
+
+```typescript
+// 2.0: every in-process request without a caller, like an HTTP request without a token
+{ token: '', clientId: 'anon:5f0c…', scopes: ['anonymous'], expiresAt: undefined,
+  user: { sub: 'anon:5f0c…', iss: 'direct', name: 'Anonymous', scope: 'anonymous' },
+  extra: { user: { sub: 'anon:5f0c…', … }, sessionId: 'direct:…', sessionPayload: undefined, principalIssuer: undefined,
+           principal: { kind: 'anonymous', sub: 'anon:5f0c…' } },
+  sessionId: 'direct:…' }
+// 2.0: name the caller a tool should run as
+await server.callTool('whoami', {}, { authContext: { user: { sub: 'service' } } });
+```
 
 **Automatic fix:** no
 
 ## BC2-039: DirectMcpServer.callTool() answers as connect() and MCP clients get it
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-`DirectMcpServer.callTool()` answers as `connect()` and MCP clients get it: a tool that was never registered rejects with the JSON-RPC `-32602` protocol error of BC2-030, and an error the tool itself raises is an `isError` result, instead of throwing `ToolNotFoundError`, `InvalidInputError` or `PublicMcpError` (#1705).
+In 1.x `DirectMcpServer.callTool()` (`create()`, `createDirect()`) threw what the tool failed with, though its JSDoc promised a `CallToolResult` (#1705): `InvalidInputError` for arguments that fail the input schema, and the error a tool threw or passed to `this.fail()` (a `PublicMcpError`, the `ToolExecutionError` that wraps a plain `Error`, ...). `connect()` and MCP clients got an `isError` result for the same calls. In 2.0 it answers as they do: the call resolves to the `isError` result of the error contract (BC2-029): the message as `content` text, `_meta.code`, `errorId`, `timestamp` and the class's public data, masked in production for an internal error, and logged once with its `errorId`. An error the user must act on (`TOOL_CREDENTIALS_REQUIRED`, `AUTHORIZATION_REQUIRED`) is that result with `_meta.authUrl`, since a direct call has no client to ask by URL elicitation. Unchanged: an unknown or hidden tool, a malformed call and a missing client capability still reject with the JSON-RPC error of BC2-030 (`McpError`, `-32602` or `-32021`); a disposed server still throws; `listJobs()`, `executeJob()`, `getJobStatus()` and the workflow methods, which call tools, answer the same way; `readResource()` and `getPrompt()` still reject. To change: code that caught a failed `server.callTool()` checks `result.isError` and reads `result._meta.code`; to keep a rejection, throw it yourself: `if (result.isError) throw new ToolCallError(name, result)`.
+
+**Before:**
+
+```typescript
+// 1.x
+try {
+  await server.callTool('create-note', { title: 42 });
+} catch (error) {
+  error instanceof InvalidInputError; // true
+}
+```
+
+**After:**
+
+```typescript
+// 2.0
+const result = await server.callTool('create-note', { title: 42 });
+result.isError; // true
+result._meta?.code; // 'INVALID_INPUT'
+// an unknown tool still rejects: McpError -32602, data.code TOOL_NOT_FOUND
+await server.callTool('purge_cache', {});
+```
 
 **Automatic fix:** no
 
 ## BC2-040: The LLM adapters return tool results in one shape
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-The OpenAI, LangChain and Vercel adapters return every tool result in one documented shape, where 1.x returns an object for `{ a: 1 }` and a JSON string for `{ text }` (#1705).
+In 1.x the `callTool()` of a `connectOpenAI()`, `connectLangChain()` or `connectVercelAI()` client parsed a tool's JSON text and returned an object only when its keys looked like FrontMCP's own result shape (#1705): `{ a: 1 }` came back as an object, `{ text: 'hi' }` (whose `text` is not a string array) as the JSON string, and the Vercel AI client returned `{ text: [...], images: [...] }` for a result of several blocks. Tools were listed under their own names, which OpenAI and Anthropic refuse when a name holds a character outside `A-Z a-z 0-9 _ -` (the `.` or `:` of a namespaced name) or is longer than 64 characters. In 2.0 each adapter has one shape. OpenAI and LangChain return a `string`: the result's text parts joined by new lines, as the tool sent them, so a JSON text stays a string (what their tool messages take). The Vercel AI client returns one JSON value: the result's `structuredContent` when it has one, else its text parsed when it is JSON, else the text. The three leave out images and other blocks that are not text. Every adapter but `connect()` lists a tool whose name a provider refuses under the stand-in `modelToolNames()` gives it (`status-tools.get_status` becomes `status-tools__get_status`, ended by a hash when another tool has that name or it is too long), and `callTool()` takes that name back. Unchanged: `connectClaude()` returns the result's content blocks, images included; `connect()` returns the whole `CallToolResult`; a failed call still rejects with `ToolCallError`. To change: code that read fields of an OpenAI or LangChain result parses it first (`JSON.parse(result)`); code that read `text` or `images` arrays from a Vercel AI result reads the value itself, or uses `connect()` for images; code that looked a tool up by its server name in a formatted list maps it with `modelToolNames()`.
+
+**Before:**
+
+```typescript
+// 1.x: a connectOpenAI() client
+await client.callTool('get_weather', { city: 'Paris' }); // { temperature: 18 } (an object)
+await client.callTool('summarize', { id: 7 }); // '{"text":"Sunny"}' (a string)
+(await client.listTools())[0].function.name; // 'status-tools.get_status', which OpenAI refuses
+```
+
+**After:**
+
+```typescript
+// 2.0: connectOpenAI() and connectLangChain() return the text, always a string
+await client.callTool('get_weather', { city: 'Paris' }); // '{"temperature":18}'
+await client.callTool('summarize', { id: 7 }); // '{"text":"Sunny"}'
+// 2.0: connectVercelAI() returns one JSON value
+await vercelClient.callTool('summarize', { id: 7 }); // { text: 'Sunny' }
+// 2.0: a name the model takes, and callTool() takes it back
+(await client.listTools())[0].function.name; // 'status-tools__get_status'
+await client.callTool('status-tools__get_status', {});
+```
 
 **Automatic fix:** no
 

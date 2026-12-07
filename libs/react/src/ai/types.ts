@@ -5,7 +5,15 @@
  * SDK-dependent types (tool shapes, hook return types) remain here.
  */
 
-import type { CallToolResult, ClaudeTool, LangChainTool, LLMPlatform, OpenAITool, VercelAITools } from '@frontmcp/sdk';
+import type {
+  CallToolResult,
+  ClaudeTool,
+  JsonToolResult,
+  LangChainTool,
+  LLMPlatform,
+  OpenAITool,
+  VercelAITools,
+} from '@frontmcp/sdk';
 import type {
   ClaudeToolUseBlock as _ClaudeToolUseBlock,
   OpenAIToolCallItem as _OpenAIToolCallItem,
@@ -24,6 +32,7 @@ export type VercelToolCallInfo = _VercelToolCallInfo;
  */
 export type FormattedToolResult =
   | string
+  | JsonToolResult
   | Record<string, unknown>
   | Array<{ type: string; text: string }>
   | CallToolResult['content']

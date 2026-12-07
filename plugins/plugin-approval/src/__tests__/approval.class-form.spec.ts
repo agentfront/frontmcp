@@ -20,6 +20,7 @@ import {
 } from '@frontmcp/sdk';
 
 import { ApprovalPlugin, ApprovalRequiredError } from '../index';
+import { throwingOnToolError } from './helpers/direct-call';
 
 const executed: string[] = [];
 
@@ -53,11 +54,13 @@ describe('plugins: [ApprovalPlugin] without init() (#803)', () => {
   let server: DirectMcpServer;
 
   beforeAll(async () => {
-    server = await FrontMcpInstance.createDirect({
-      info: { name: 'approval-class-form', version: '1.0.0' },
-      apps: [OpsApp],
-      logging: { level: LogLevel.Off },
-    });
+    server = throwingOnToolError(
+      await FrontMcpInstance.createDirect({
+        info: { name: 'approval-class-form', version: '1.0.0' },
+        apps: [OpsApp],
+        logging: { level: LogLevel.Off },
+      }),
+    );
   });
 
   afterAll(async () => {

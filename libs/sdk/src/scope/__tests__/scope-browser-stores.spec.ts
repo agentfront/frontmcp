@@ -19,7 +19,7 @@ import {
   type LogRecord,
   type ProviderType,
 } from '../../common';
-import { BrowserStoreUnavailableError, RateLimitError } from '../../errors';
+import { BrowserStoreUnavailableError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import type { PluginStoreInBrowser } from '../browser-stores';
 
@@ -224,10 +224,9 @@ describe('the guard on throttle.storage in a browser', () => {
       const outcomes: string[] = [];
       for (let call = 0; call < 3; call++) {
         outcomes.push(
-          await server.callTool('count_me', {}).then(
-            () => 'ok',
-            (error: unknown) => (error instanceof RateLimitError ? 'limited' : String(error)),
-          ),
+          await server
+            .callTool('count_me', {})
+            .then((result) => (result._meta?.['code'] === 'RATE_LIMIT_EXCEEDED' ? 'limited' : 'ok')),
         );
       }
       return outcomes;

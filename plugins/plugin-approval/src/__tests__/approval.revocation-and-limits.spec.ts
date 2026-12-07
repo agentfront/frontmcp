@@ -30,6 +30,7 @@ import {
   createApprovalService,
   type ApprovalRecord,
 } from '../index';
+import { throwingOnToolError } from './helpers/direct-call';
 
 const DEPLOY_ID = 'ops.deploy';
 const LIMITED_ID = 'ops.limited_deploy';
@@ -114,11 +115,13 @@ describe('this.approval revocation and the tool approval policy', () => {
     })
     class OpsApp {}
 
-    server = await FrontMcpInstance.createDirect({
-      info: { name: 'approval-revocation', version: '1.0.0' },
-      apps: [OpsApp],
-      logging: { level: LogLevel.Off },
-    });
+    server = throwingOnToolError(
+      await FrontMcpInstance.createDirect({
+        info: { name: 'approval-revocation', version: '1.0.0' },
+        apps: [OpsApp],
+        logging: { level: LogLevel.Off },
+      }),
+    );
   });
 
   afterEach(async () => {

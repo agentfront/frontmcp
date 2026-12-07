@@ -22,6 +22,7 @@ import { checkSignature, signingKeyOf } from '../external/webhook-signature';
 import { ApprovalStorageStore } from '../stores';
 import { ApprovalScope, ApprovalState } from '../types';
 import { json, startApprovalReceiver, type ApprovalReceiver } from './helpers/approval-receiver';
+import { throwingOnToolError } from './helpers/direct-call';
 
 const DEPLOY_TOOL_ID = 'ops.deploy_service';
 const ALICE: DirectAuthContext = { sessionId: 'session-alice', user: { sub: 'alice' }, token: 'alice-access-token' };
@@ -77,11 +78,13 @@ async function startServer(recheck: Partial<NonNullable<ApprovalPluginOptions['r
   })
   class OpsApp {}
 
-  server = await FrontMcpInstance.createDirect({
-    info: { name: 'approval-recheck', version: '1.0.0' },
-    apps: [OpsApp],
-    logging: { level: LogLevel.Info, enableConsole: false, transports: [AuditCapture] },
-  });
+  server = throwingOnToolError(
+    await FrontMcpInstance.createDirect({
+      info: { name: 'approval-recheck', version: '1.0.0' },
+      apps: [OpsApp],
+      logging: { level: LogLevel.Info, enableConsole: false, transports: [AuditCapture] },
+    }),
+  );
 }
 
 async function callTool(name: string, args: Record<string, unknown> = {}, authContext: DirectAuthContext = ALICE) {

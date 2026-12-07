@@ -15,6 +15,7 @@ import 'reflect-metadata';
 import { z } from '@frontmcp/lazy-zod';
 import type { CallToolResult } from '@frontmcp/protocol';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { useMidRateLimitWindow } from '../../__test-utils__/helpers/rate-limit-window.helpers';
 import {
   Agent,
@@ -30,7 +31,6 @@ import {
   type FlowCtxOf,
 } from '../../common';
 import { type DirectCallOptions, type DirectMcpServer } from '../../direct/direct.types';
-import { AgentCallDepthExceededError, CalledToolError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 
 /** The tool names each scripted model was offered, per completion. */
@@ -386,29 +386,26 @@ describe('one agent calling another', () => {
     });
 
     it('stops an agent that calls itself at the default depth of 3', async () => {
-      const outcome = call('invoke_echo_chamber', { n: 0 });
+      const refusal = await call('invoke_echo_chamber', { n: 0 });
 
       // Each agent's this.callTool() wraps the failure of the one it called, down to the refusal
-      const refusal = await outcome.catch((error: unknown) => error);
-      let cause = refusal;
-      for (let depth = 0; depth < 4; depth++) {
-        expect(cause).toBeInstanceOf(CalledToolError);
-        expect(cause).toMatchObject({ innerTool: 'invoke_echo_chamber' });
-        cause = (cause as CalledToolError).cause;
-      }
-      expect(cause).toBeInstanceOf(AgentCallDepthExceededError);
-      expect((cause as Error).message).toBe(
+      expect(refusal).toMatchObject({
+        isError: true,
+        _meta: { code: 'CALLED_TOOL_FAILED', innerCode: 'CALLED_TOOL_FAILED', innerTool: 'invoke_echo_chamber' },
+      });
+      const text = (refusal.content[0] as { text: string }).text;
+      expect(text.match(/Tool "invoke_echo_chamber" failed: /g)).toHaveLength(4);
+      expect(text).toContain(
         'Agent "echo_chamber" can\'t be called from "echo_chamber" -> "echo_chamber" -> "echo_chamber" -> "echo_chamber": ' +
           'that would be agent call 4, deeper than maxCallDepth 3',
       );
-      expect((refusal as CalledToolError).innerCode).toBe('CALLED_TOOL_FAILED');
       expect(hops).toEqual(['echo_chamber:0', 'echo_chamber:1', 'echo_chamber:2', 'echo_chamber:3']);
     });
 
     it('starts a new chain for every client call', async () => {
-      await expect(call('invoke_echo_chamber', { n: 0 })).rejects.toThrow('maxCallDepth 3');
+      await expect(rejectOnToolError(call('invoke_echo_chamber', { n: 0 }))).rejects.toThrow('maxCallDepth 3');
       hops.length = 0;
-      await expect(call('invoke_echo_chamber', { n: 0 })).rejects.toThrow('maxCallDepth 3');
+      await expect(rejectOnToolError(call('invoke_echo_chamber', { n: 0 }))).rejects.toThrow('maxCallDepth 3');
 
       expect(hops).toHaveLength(4);
     });

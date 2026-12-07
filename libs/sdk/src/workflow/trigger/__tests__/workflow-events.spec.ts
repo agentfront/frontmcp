@@ -6,6 +6,7 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 
+import { rejectOnToolError } from '../../../__test-utils__/helpers/direct-call.helpers';
 import {
   App,
   Channel,
@@ -237,11 +238,13 @@ describe('startup and registration', () => {
     });
     try {
       await expect(
-        server.callTool('register_workflow', {
-          name: 'on-signup',
-          trigger: 'event',
-          steps: [{ id: 'audit', jobName: 'audit' }],
-        }),
+        rejectOnToolError(
+          server.callTool('register_workflow', {
+            name: 'on-signup',
+            trigger: 'event',
+            steps: [{ id: 'audit', jobName: 'audit' }],
+          }),
+        ),
       ).rejects.toThrow("A workflow registered at runtime can't have trigger: 'event'");
     } finally {
       await server.dispose();

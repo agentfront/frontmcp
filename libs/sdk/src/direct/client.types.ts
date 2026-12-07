@@ -570,13 +570,22 @@ export interface DirectClient {
    * - LangChain: `[{ name, description, schema }]`
    * - Vercel AI: `{ [name]: { description, parameters } }`
    * - Raw: MCP `Tool[]` format
+   *
+   * Every format but raw names a tool as `providerToolNamesFor()` maps it (`status-tools.get_status` becomes
+   * `status-tools_get_status`), and `callTool()` takes that name back.
    */
   listTools(): Promise<FormattedTools>;
 
   /**
-   * Call a tool and get the result, formatted for the detected LLM platform.
+   * Call a tool and get the result, formatted for the detected LLM platform:
+   * - OpenAI, LangChain: a `string`, the result's text as the tool sent it
+   * - Vercel AI: one JSON value, the result's `structuredContent`, else its text parsed when it is JSON, else the text
+   * - Claude: the result's `content` blocks
+   * - Raw: the whole `CallToolResult`, `isError` included
    *
-   * @param name - Tool name
+   * On every platform but raw, a result with `isError` rejects with `ToolCallError`, which holds it.
+   *
+   * @param name - Tool name, or the name `listTools()` gave the model
    * @param args - Tool arguments
    * @param options - Call options, such as `onProgress`
    */

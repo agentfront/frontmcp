@@ -535,9 +535,9 @@ describe('Connect Utilities E2E', () => {
         try {
           const result = await client.callTool('list-notes', {});
 
-          // OpenAI expects simple JSON-parsed result
-          expect(result).toBeDefined();
-          expect(typeof result).toBe('object');
+          // An OpenAI tool message takes a string: the tool's text, a JSON text included (#1705)
+          expect(typeof result).toBe('string');
+          expect(JSON.parse(result as string)).toHaveProperty('count');
         } finally {
           await client.close();
         }
@@ -817,8 +817,8 @@ describe('Connect Utilities E2E', () => {
           content: 'Integration test content',
         });
 
-        // List notes - OpenAI platform parses JSON automatically
-        const notes = (await client.callTool('list-notes', {})) as { count: number };
+        // List notes - the OpenAI platform returns the tool's text
+        const notes = JSON.parse((await client.callTool('list-notes', {})) as string) as { count: number };
         expect(notes.count).toBe(1);
 
         // Read resource

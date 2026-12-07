@@ -12,6 +12,7 @@ import * as path from 'path';
 import { z } from '@frontmcp/lazy-zod';
 import { mkdtemp, resetRuntimeContext, rm } from '@frontmcp/utils';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { App, Job, JobContext, LogLevel, Workflow, type JobPermission } from '../../common';
 import { type DirectMcpServer } from '../../direct/direct.types';
 import { JobRunnerUnavailableError } from '../../errors';
@@ -327,7 +328,7 @@ describe('a detached workflow run', () => {
     const caller = { authContext: { sessionId: 'alice-session', user: { sub: 'alice' } } };
 
     await expect(
-      server.callTool('execute_workflow', { name: 'two_steps', input: { tag: 'w4' } }, caller),
+      rejectOnToolError(server.callTool('execute_workflow', { name: 'two_steps', input: { tag: 'w4' } }, caller)),
     ).rejects.toThrow(/^Workflow "two_steps" cannot use its runner/);
   });
 

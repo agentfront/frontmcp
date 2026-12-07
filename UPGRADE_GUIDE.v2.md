@@ -358,11 +358,26 @@ reservedClaims: true }`, then delete the flags before you move to 2.0.
 
 `create()`, `createDirect()`, `connect()` and the adapters.
 
-- [BC2-038](BREAKING_CHANGES.v2.md#bc2-038-create-createdirect-and-connect-see-the-http-authinfo): create(), createDirect() and connect() see the HTTP authInfo (planned)
-- [BC2-039](BREAKING_CHANGES.v2.md#bc2-039-directmcpservercalltool-answers-as-connect-and-mcp-clients-get-it): DirectMcpServer.callTool() answers as connect() and MCP clients get it (planned)
-- [BC2-040](BREAKING_CHANGES.v2.md#bc2-040-the-llm-adapters-return-tool-results-in-one-shape): The LLM adapters return tool results in one shape (planned)
+- [BC2-038](BREAKING_CHANGES.v2.md#bc2-038-create-createdirect-and-connect-see-the-http-authinfo): create(), createDirect() and connect() see the HTTP authInfo
+- [BC2-039](BREAKING_CHANGES.v2.md#bc2-039-directmcpservercalltool-answers-as-connect-and-mcp-clients-get-it): DirectMcpServer.callTool() answers as connect() and MCP clients get it
+- [BC2-040](BREAKING_CHANGES.v2.md#bc2-040-the-llm-adapters-return-tool-results-in-one-shape): The LLM adapters return tool results in one shape
 
-<!-- TODO: what to check, what to change, how to verify -->
+An in-process client now sees what an HTTP client of the same server sees.
+
+- **Check:** direct calls and `connect()` clients that pass no caller. They now run as an anonymous caller, not as the
+  signed-in user `direct`. Tools with `authorities`, `user`-scoped `authProviders` or checks on `this.auth.user.sub`
+  see the difference.
+- **Change:** name the caller where a tool needs one: `authContext: { user: { sub: 'service' } }` on a direct call, or
+  `session: { user: { sub: 'service' } }` on `connect()`.
+- **Check:** every `try`/`catch` around `server.callTool()` on a `create()` or `createDirect()` server. A tool error no
+  longer throws: read `result.isError` and `result._meta.code`. An unknown tool still rejects with `-32602`.
+- **Check:** code that reads the result of an OpenAI or LangChain client's `callTool()`. It is always a string now:
+  `JSON.parse()` it to read fields. A Vercel AI client's result is one JSON value: the tool's `structuredContent`, or
+  its text parsed when it is JSON.
+- **Check:** code that finds a tool by its server name in a formatted tool list. Names with `.` or `:` reach the model
+  as `modelToolNames()` maps them (`status-tools__get_status`); `callTool()` takes either name.
+- **Verify:** run your in-process tests. A test that expected a rejection from a failing tool now gets a result with
+  `isError: true`.
 
 ### Apps, providers and names
 

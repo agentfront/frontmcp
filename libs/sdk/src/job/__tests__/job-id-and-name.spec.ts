@@ -8,6 +8,7 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { App, Job, JobContext, LogLevel, Workflow } from '../../common';
 import { type DirectMcpServer } from '../../direct/direct.types';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
@@ -72,7 +73,9 @@ describe('a job or workflow whose id differs from its name', () => {
   );
 
   it('still refuses a name no job has', async () => {
-    await expect(server.callTool('execute_job', { name: 'missing' })).rejects.toThrow('not found or not permitted');
+    await expect(rejectOnToolError(server.callTool('execute_job', { name: 'missing' }))).rejects.toThrow(
+      'not found or not permitted',
+    );
   });
 
   it('lists list_jobs and list_workflows in tools/list, and names them in the execute tools', async () => {

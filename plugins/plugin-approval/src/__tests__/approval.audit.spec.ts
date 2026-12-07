@@ -20,6 +20,7 @@ import ApprovalPlugin from '../approval.plugin';
 import { ApprovalStoreToken } from '../approval.symbols';
 import type { ApprovalAuditEvent } from '../audit/approval-audit';
 import { ApprovalScope } from '../types';
+import { throwingOnToolError } from './helpers/direct-call';
 
 const TOOL_ID = 'ops.deploy';
 const CALLER: DirectAuthContext = { sessionId: 'session-secret-1', user: { sub: 'alice' }, token: 'alice-token' };
@@ -105,11 +106,13 @@ async function start(enableAudit?: boolean) {
     tools: [DeployTool, ApproveTool, ApproveBrieflyTool, RevokeTool, DenyTool, CleanUpTool, ClearSessionTool],
   })
   class OpsApp {}
-  server = await FrontMcpInstance.createDirect({
-    info: { name: 'approval-audit', version: '1.0.0' },
-    apps: [OpsApp],
-    logging: { level: LogLevel.Info, enableConsole: false, transports: [AuditCapture] },
-  });
+  server = throwingOnToolError(
+    await FrontMcpInstance.createDirect({
+      info: { name: 'approval-audit', version: '1.0.0' },
+      apps: [OpsApp],
+      logging: { level: LogLevel.Info, enableConsole: false, transports: [AuditCapture] },
+    }),
+  );
 }
 
 async function call(name: string) {

@@ -22,8 +22,9 @@ import type { ToolAnnotations } from '../common/metadata/tool.metadata';
 import type { ConnectOptions, DirectClient } from './client.types';
 
 /**
- * Auth context for direct server invocation.
- * Simulates what would come from JWT validation in the HTTP layer.
+ * Auth context for direct server invocation: the caller a verified token names over HTTP. The tool sees the same
+ * `authInfo` keys as an HTTP request. Without `user`, the call runs as an anonymous caller (`anon:<id>`, one per
+ * session), as an HTTP request without a token does.
  */
 export interface DirectAuthContext {
   /** Session ID for context tracking (auto-generated if not provided) */
@@ -32,12 +33,12 @@ export interface DirectAuthContext {
   token?: string;
   /** The OAuth scopes the caller holds (`this.auth.scopes`, `requiredScopes`) */
   scopes?: string[];
-  /** User claims (extracted from token) */
+  /** User claims (extracted from token); without them the caller is anonymous */
   user?: {
     sub?: string;
     [key: string]: unknown;
   };
-  /** Additional auth info (claims, scopes, etc.) */
+  /** Fields merged into `authInfo.extra` (for example `tenant`), over the ones FrontMCP sets */
   extra?: Record<string, unknown>;
 }
 
@@ -210,12 +211,15 @@ export interface DirectMcpServer {
   listTools(options?: DirectListOptions): Promise<ListToolsResult>;
 
   /**
-   * Call a tool with arguments.
+   * Call a tool with arguments. Answers as `connect()` and MCP clients get it: an error the tool raises (invalid
+   * arguments, `this.fail()`, a thrown error) is an `isError` result with `_meta.code`, masked in production like
+   * over HTTP; an unknown or hidden tool, or a malformed call, rejects with the JSON-RPC `-32602` error (`McpError`).
    *
    * @param name - Tool name
    * @param args - Tool arguments
    * @param options - Optional call options with auth context
-   * @returns Tool execution result
+   * @returns The tool's result, `isError: true` when it failed
+   * @throws McpError for a protocol error (`-32602` with `data.code: TOOL_NOT_FOUND`, `-32021`)
    */
   callTool(name: string, args?: Record<string, unknown>, options?: DirectCallOptions): Promise<CallToolResult>;
 

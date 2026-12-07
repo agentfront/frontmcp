@@ -15,7 +15,7 @@ import {
   type ListToolsResult,
   type ReadResourceResult,
 } from '@frontmcp/protocol';
-import { isFrontMcpError, randomUUID, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
+import { randomUUID, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
 
 import { FlowControl, type EventPublisher, type ScopeEntry } from '../common';
 import { type CallSurface } from '../common/availability';
@@ -23,9 +23,10 @@ import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { ErrorHandler, EventsNotEnabledError, InternalMcpError, toMcpError } from '../errors';
 import { type Scope } from '../scope/scope.instance';
 import { toolCallRefusal } from '../tool/tool-call-gate';
-import { protocolErrorOf } from '../transport/mcp-handlers/mcp-error.utils';
+import { toolCallErrorResult } from '../transport/mcp-handlers/call-tool-error.utils';
 import { withMcpSurface } from '../transport/mcp-handlers/mcp-surface';
 import { type ConnectOptions, type DirectClient } from './client.types';
+import { directAuthInfo, type DirectAuthInfo } from './direct-auth-info';
 import {
   type DirectAuthContext,
   type DirectCallOptions,
@@ -38,38 +39,14 @@ import {
 } from './direct.types';
 import { registerRuntimeTool } from './runtime-tools';
 
-/**
- * Build AuthInfo from DirectAuthContext for flow execution.
- * Returns Partial<AuthInfo> since direct calls may not have full auth context.
- */
-function buildAuthInfo(authContext?: DirectAuthContext, defaultSessionId?: string): Partial<AuthInfo> | undefined {
-  if (!authContext && !defaultSessionId) {
-    return undefined;
-  }
-
-  // Build minimal auth info - flows handle missing fields gracefully
+/** The `AuthInfo` a direct call runs with: the caller `authContext` names, or an anonymous one, in its session. */
+function buildAuthInfo(
+  scope: Scope,
+  authContext: DirectAuthContext | undefined,
+  defaultSessionId: string,
+): DirectAuthInfo {
   const sessionId = authContext?.sessionId ?? callerSessionId(authContext, defaultSessionId);
-  // UserClaim requires both 'iss' (issuer) and 'sub' (subject)
-  const user = authContext?.user
-    ? { iss: 'direct', sub: authContext.user.sub ?? 'direct', ...authContext.user }
-    : { iss: 'direct', sub: 'direct' };
-  const clientId = user.sub ?? 'direct';
-
-  // Build auth info object, only including token if provided
-  const authInfo: Partial<AuthInfo> = {
-    sessionId,
-    user,
-    scopes: authContext?.scopes ?? [],
-    clientId,
-    extra: authContext?.extra,
-  };
-
-  // Only add token if explicitly provided (don't coerce to empty string)
-  if (authContext?.token !== undefined) {
-    authInfo.token = authContext.token;
-  }
-
-  return authInfo;
+  return directAuthInfo(scope, authContext, sessionId);
 }
 
 /**
@@ -134,7 +111,7 @@ export class DirectMcpServerImpl implements DirectMcpServer {
     ownRequest: true;
     surface: CallSurface;
   } {
-    const authInfo = buildAuthInfo(options?.authContext, this.defaultSessionId);
+    const authInfo = buildAuthInfo(this.servedScope, options?.authContext, this.defaultSessionId);
     // The call's bindings, else the server's (#706): the request context the flow registry creates
     // for this call holds them as `platformEnv`, which `this.workerEnv` reads.
     const platformEnv = options?.workerEnv ?? this.defaultWorkerEnv;
@@ -147,6 +124,29 @@ export class DirectMcpServerImpl implements DirectMcpServer {
     });
   }
 
+  private assertNotDisposed(): void {
+    if (this._isDisposed) {
+      throw new InternalMcpError('DirectMcpServer has been disposed');
+    }
+  }
+
+  /** Run a flow as its own request, after the refusal `refusalOf` answers, if any. */
+  private executeFlow<T>(
+    flowName: string,
+    request: { method: string; params?: unknown },
+    options?: DirectCallOptions,
+    refusalOf?: (ctx: ReturnType<DirectMcpServerImpl['buildHandlerContext']>) => Promise<Error | undefined>,
+  ): Promise<T> {
+    const ctx = this.buildHandlerContext(options);
+    // In a browser build without AsyncContext, calls take turns so an overlapping call never reads this one's
+    // request context (a no-op on Node).
+    return runRequestExclusive(async () => {
+      const refusal = await refusalOf?.(ctx);
+      if (refusal) throw refusal;
+      return this.servedScope.runFlowForOutput(flowName as any, { request, ctx });
+    });
+  }
+
   /**
    * Run a flow and handle FlowControl exceptions.
    */
@@ -154,26 +154,10 @@ export class DirectMcpServerImpl implements DirectMcpServer {
     flowName: string,
     request: { method: string; params?: unknown },
     options?: DirectCallOptions,
-    refusalOf?: (ctx: ReturnType<DirectMcpServerImpl['buildHandlerContext']>) => Promise<Error | undefined>,
   ): Promise<T> {
-    if (this._isDisposed) {
-      throw new InternalMcpError('DirectMcpServer has been disposed');
-    }
-
-    const ctx = this.buildHandlerContext(options);
-
+    this.assertNotDisposed();
     try {
-      // All MCP operations go through the standard flow system
-      // Cast required: flowName is a string but runFlowForOutput expects specific flow type union.
-      // The flow names used here are all valid MCP flow names from the SDK.
-
-      // Each call is its own request: in a browser build without AsyncContext, calls take turns so
-      // an overlapping call never reads this one's request context (a no-op on Node).
-      return await runRequestExclusive(async () => {
-        const refusal = await refusalOf?.(ctx);
-        if (refusal) throw refusal;
-        return this.servedScope.runFlowForOutput(flowName as any, { request, ctx });
-      });
+      return await this.executeFlow<T>(flowName, request, options);
     } catch (e) {
       if (e instanceof FlowControl && e.type === 'respond') {
         return e.output as T;
@@ -220,23 +204,26 @@ export class DirectMcpServerImpl implements DirectMcpServer {
   }
 
   async callTool(name: string, args?: Record<string, unknown>, options?: DirectCallOptions): Promise<CallToolResult> {
+    this.assertNotDisposed();
     const toolArguments = args ?? {};
     try {
-      return await this.runFlow<CallToolResult>(
+      return await this.executeFlow<CallToolResult>(
         'tools:call-tool',
         { method: 'tools/call', params: { name, arguments: toolArguments } },
         options,
         (ctx) => toolCallRefusal(this.servedScope, { name, args: toolArguments, ctx }),
       );
     } catch (error) {
-      throw protocolFailureOf(error);
+      // What an MCP client gets: a protocol error rejects, any other failure is an isError result (#1705)
+      return toolCallErrorResult(error, {
+        toolName: name,
+        logger: this.servedScope.logger.child('direct-server'),
+      });
     }
   }
 
   async registerTool(definition: RuntimeToolDefinition): Promise<() => void> {
-    if (this._isDisposed) {
-      throw new InternalMcpError('DirectMcpServer has been disposed');
-    }
+    this.assertNotDisposed();
     return registerRuntimeTool(this.servedScope, definition);
   }
 
@@ -339,9 +326,7 @@ export class DirectMcpServerImpl implements DirectMcpServer {
   // ─────────────────────────────────────────────────────────────────
 
   async connect(sessionIdOrOptions?: string | ConnectOptions): Promise<DirectClient> {
-    if (this._isDisposed) {
-      throw new InternalMcpError('DirectMcpServer has been disposed');
-    }
+    this.assertNotDisposed();
 
     const given: ConnectOptions | undefined =
       typeof sessionIdOrOptions === 'string' ? { session: { id: sessionIdOrOptions } } : sessionIdOrOptions;
@@ -377,16 +362,6 @@ export class DirectMcpServerImpl implements DirectMcpServer {
 
     await this.disposeOwner?.();
   }
-}
-
-/**
- * A `tools/call` failure the MCP spec answers as a protocol error (an unknown tool, a malformed call, a missing client
- * capability) rejects a direct call with the same JSON-RPC error `connect()` and MCP clients get (#1704). Any other
- * failure is returned as it is.
- */
-function protocolFailureOf(error: unknown): unknown {
-  if (!isFrontMcpError(error) || (error as { outcome?: unknown }).outcome !== 'protocol') return error;
-  return protocolErrorOf(error, { method: 'tools/call' });
 }
 
 /** The error a direct call rejects with: FlowControl is a control flow mechanism, not an error. */

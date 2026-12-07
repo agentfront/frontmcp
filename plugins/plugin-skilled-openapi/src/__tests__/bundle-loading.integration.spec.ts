@@ -10,6 +10,7 @@ import * as path from 'node:path';
 import { FrontMcpInstance, LogLevel, type DirectMcpServer } from '@frontmcp/sdk';
 
 import { SkilledOpenApiPlugin, type SkilledOpenApiPluginOptionsInput } from '../index';
+import { rejectOnToolError } from './direct-call.fixture';
 
 const bundle = {
   schemaVersion: 1,
@@ -76,7 +77,7 @@ async function searchOnceLoaded(server: DirectMcpServer, query: string): Promise
   const deadline = Date.now() + 3000;
   for (;;) {
     try {
-      return (await server.callTool('search_skill', { query })).structuredContent;
+      return (await rejectOnToolError(server.callTool('search_skill', { query }))).structuredContent;
     } catch (error) {
       if (Date.now() > deadline) throw error;
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -94,10 +95,12 @@ describe('a server whose bundle failed to load', () => {
     const reason =
       'No skill bundle is loaded: bundle acme:billing@4.2.0 was not applied: bundle missing integrity envelope';
 
-    await expect(server.callTool('search_skill', { query: 'invoices' })).rejects.toThrow(reason);
-    await expect(server.callTool('load_skill', { skillId: 'invoices' })).rejects.toThrow(reason);
-    await expect(server.callTool('execute_action', { actionId: 'getInvoice' })).rejects.toThrow(reason);
-    await expect(server.callTool('run_workflow', { script: 'return 1' })).rejects.toThrow(reason);
+    await expect(rejectOnToolError(server.callTool('search_skill', { query: 'invoices' }))).rejects.toThrow(reason);
+    await expect(rejectOnToolError(server.callTool('load_skill', { skillId: 'invoices' }))).rejects.toThrow(reason);
+    await expect(rejectOnToolError(server.callTool('execute_action', { actionId: 'getInvoice' }))).rejects.toThrow(
+      reason,
+    );
+    await expect(rejectOnToolError(server.callTool('run_workflow', { script: 'return 1' }))).rejects.toThrow(reason);
   });
 
   it('serves the skills once a fixed file reloads, and keeps a YAML timestamp a string', async () => {
@@ -106,7 +109,7 @@ describe('a server whose bundle failed to load', () => {
     await fs.writeFile(file, 'schemaVersion: [unclosed', 'utf8');
     try {
       const server = await startServer({ source: { type: 'static', path: file, watch: true }, dev: true });
-      await expect(server.callTool('search_skill', { query: 'invoices' })).rejects.toThrow(
+      await expect(rejectOnToolError(server.callTool('search_skill', { query: 'invoices' }))).rejects.toThrow(
         /^No skill bundle is loaded: Overlay YAML parse failed: /,
       );
 

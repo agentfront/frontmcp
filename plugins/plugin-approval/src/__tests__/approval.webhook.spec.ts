@@ -23,6 +23,7 @@ import { checkSignature, signatureHeaders, signingKeyOf } from '../external/webh
 import { ApprovalStorageStore } from '../stores';
 import { ApprovalScope, ApprovalState, type WebhookPayload } from '../types';
 import { json, startApprovalReceiver, type ApprovalReceiver } from './helpers/approval-receiver';
+import { throwingOnToolError } from './helpers/direct-call';
 
 const SECRET = 'a-webhook-secret-of-at-least-32-chars';
 const signingKey = signingKeyOf(SECRET);
@@ -74,11 +75,13 @@ async function startServers(webhook: Partial<NonNullable<ApprovalPluginOptions['
     mode: 'webhook',
     webhook: { url: receiver.url, secret: SECRET, challengeTtl: 60, ...webhook },
   };
-  toolServer = await FrontMcpInstance.createDirect({
-    info: { name: 'approval-webhook-tools', version: '1.0.0' },
-    apps: [opsApp(options)],
-    logging: { level: LogLevel.Off },
-  });
+  toolServer = throwingOnToolError(
+    await FrontMcpInstance.createDirect({
+      info: { name: 'approval-webhook-tools', version: '1.0.0' },
+      apps: [opsApp(options)],
+      logging: { level: LogLevel.Off },
+    }),
+  );
   callbackServer = await FrontMcpInstance.createFetchHandler({
     info: { name: 'approval-webhook-callbacks', version: '1.0.0' },
     apps: [opsApp(options)],

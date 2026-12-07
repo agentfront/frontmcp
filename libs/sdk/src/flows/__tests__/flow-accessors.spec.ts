@@ -7,6 +7,7 @@ import 'reflect-metadata';
 
 import { type GetPromptResult, type ReadResourceResult } from '@frontmcp/protocol';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { FlowBase, type FlowCtxOf, type FlowMetadata, type ScopeEntry } from '../../common';
 import { FrontMcpContextStorage } from '../../context/frontmcp-context-storage';
 import { type DirectClient } from '../../direct/client.types';
@@ -189,7 +190,7 @@ describe('flow accessors in hooks', () => {
     expect(at('finally:execute')).toEqual({ at: 'finally:execute', error: undefined });
 
     seen.length = 0;
-    await expect(server.callTool('ledger', {})).rejects.toThrow('The ledger is unreachable');
+    await expect(rejectOnToolError(server.callTool('ledger', {}))).rejects.toThrow('The ledger is unreachable');
     const error = at('finally:execute')?.['error'];
     expect(error).toBeInstanceOf(PublicMcpError);
     expect((error as Error).message).toBe('The ledger is unreachable');
