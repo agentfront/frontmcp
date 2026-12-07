@@ -186,7 +186,7 @@ describe.each([1, 2] as const)('vault races on %s instance(s) sharing a store', 
     gates.verify.open();
 
     expect({ first: await first, second }).toEqual({
-      first: { ok: false, message: expect.stringContaining('already used') },
+      first: { ok: false, message: expect.stringContaining('already used'), reason: 'used' },
       second: { ok: true },
     });
     expect(await keptKey(servers[0])).toBe('crm_second');

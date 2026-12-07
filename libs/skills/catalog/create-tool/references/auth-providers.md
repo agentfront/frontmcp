@@ -331,7 +331,7 @@ const revoked = await this.authProviders.revokeAll(); // every user and session 
   `additionalIssuers`, pass it as `principalIssuer`: their credentials are kept under it.
 - Each change is reported to `this.get(CREDENTIAL_CHANGES).on(listener)` (from `@frontmcp/sdk`) as
   `{ type: 'set' | 'rotated' | 'revoked' | 'user-deleted', providers, caller, at }`. Events name providers, never a
-  credential.
+  credential. Uses are reported to `onUse(listener)` (see [Audit log](#audit-log)).
 - Each request reads the kept credential again, so a revoke on another instance is seen by the next request.
 - The four methods are part of `AuthProvidersAccessor`, the type of `this.authProviders`, so a test double typed as it
   implements them too (BC2-009). `AuthProvidersLifecycleAccessor` is a deprecated alias of it.
@@ -383,6 +383,47 @@ Two guards decide who can use a link (#1694):
   page is the one the MCP client asked. Turn it on where links can't be bound to a browser and your users' clients
   declare URL-mode elicitation (it needs `elicitation: { enabled: true }`). The link an `isError` result gives the
   model, for a client without URL-mode elicitation, asks for no code.
+
+## Audit log
+
+`authProvidersVault: { audit: true }` writes one `credential.audit` line, at info level, for each change to a
+caller's credentials and each use of one, on servers with `authProvidersVault`. It is off by default.
+
+```text
+INFO credential.audit {"type":"connect-refused","providers":["crm"],"outcome":"refused","reason":"signed_in_browser_required","issuer":"5e0c...","subject":"9051...","at":"2026-12-07T10:15:02.114Z"}
+```
+
+| `type`            | When                                                                         | `outcome` | `reason`                       |
+| ----------------- | ---------------------------------------------------------------------------- | --------- | ------------------------------ |
+| `set`             | `set()`, or a connect page kept what the user entered                        | `success` |                                |
+| `rotated`         | `rotate()`                                                                   | `success` |                                |
+| `revoked`         | `revoke()`, `revokeAll()`                                                    | `success` |                                |
+| `user-deleted`    | the vault's `deleteUser()`                                                   | `success` |                                |
+| `acquired`        | a provider's `factory` gave the caller a credential                          | `success` |                                |
+| `source-hit`      | `authProvidersVault.source` gave the caller's credential                     | `success` |                                |
+| `refreshed`       | a provider's `refresh` gave a new credential                                 | `success` |                                |
+| `factory-error`   | a `factory`, `refresh` or the source threw (`CredentialProviderFailedError`) | `failure` | `factory`, `refresh`, `source` |
+| `connect-used`    | a connect page kept the credential (after its `set` line)                    | `success` |                                |
+| `connect-refused` | a connect page refused to open or to take a value                            | `refused` | see below                      |
+
+- Fields: `type`, `providers`, `outcome`, `reason`, `errorId` (a `factory-error`'s error ID, as the client and the
+  warning show it), `issuer`, `subject`, `sessionId` (the session the server verified), `tenant` (with `auth.tenant`),
+  and `at` (ISO 8601). For a connect page, the caller is the user the link was made for.
+- `connect-refused` reasons: `signed_in_browser_required`, `used`, `exhausted`, `expired`,
+  `confirmation_code_mismatch`, `value_rejected` (by `connect.verify`), `no_connect_page`. A link whose signature
+  doesn't check is not logged: it names no provider or user.
+- Reads the vault or the request's cache answers are not logged: only a factory, the source or a refresh giving a
+  credential is.
+- No line carries a credential value, an error message, or a value a user entered.
+- `issuer`, `subject` and `sessionId` are hashed by default: the first 32 hex characters of HMAC-SHA-256 under a key
+  derived from the vault secret (`authProvidersVault.keys[0]`, else `VAULT_SECRET`, else a random key of the process,
+  which changes on restart). Find a user's lines with `credentialAuditId(sub, secret)` from `@frontmcp/sdk`.
+  `audit: { identifiers: 'clear' }` logs them as they are. `tenant` is never hashed.
+- The line is logged as the message `credential.audit` and the record as JSON, so a custom log transport can pick it
+  out by `record.message` and parse `record.args[0]`. Keep the log level at `info` or lower to see it.
+- To send events elsewhere, listen yourself: `this.get(CREDENTIAL_CHANGES).onUse(listener)` gets
+  `{ type, providers, caller, at, reason?, errorId? }` (a `CredentialUseEvent`) without waiting for the listener;
+  `on(listener)` gets the changes.
 
 ## Credentials kept outside the vault
 

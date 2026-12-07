@@ -12,6 +12,7 @@ import {
   type AuthProvidersRegistry,
   type AuthProvidersVault,
   type ConnectLinkRefusal,
+  type ConnectRefusalReason,
   type CredentialConnectConfig,
   type CredentialConnectResult,
   type CredentialPrincipal,
@@ -132,32 +133,34 @@ export class AuthProvidersConnect {
   /**
    * Turn what the user entered into their credential with the provider's `connect.verify`, use the link up, and keep
    * the credential for the user the link was made for. A refusal leaves the link usable, so the user can try again. A
-   * link that asks for a confirmation code takes `confirmationCode` first: a wrong one uses an attempt.
+   * link that asks for a confirmation code takes `confirmationCode` first: a wrong one uses an attempt. A refusal says
+   * why in `reason`.
    */
   async complete(
     link: AuthProvidersConnectLink,
     value: string,
     confirmationCode = '',
-  ): Promise<{ ok: true } | { ok: false; message: string }> {
+  ): Promise<{ ok: true } | { ok: false; message: string; reason: ConnectRefusalReason }> {
     const config = this.options.registry.get(link.provider);
     if (!config?.connect || config.scope !== 'user') {
-      return { ok: false, message: 'This provider has no connect page.' };
+      return { ok: false, message: 'This provider has no connect page.', reason: 'no_connect_page' };
     }
     const refused = await this.linkGuard.admit(link);
-    if (refused) return { ok: false, message: REFUSAL_MESSAGES[refused] };
+    if (refused) return { ok: false, message: REFUSAL_MESSAGES[refused], reason: refused };
     if (link.confirm && !confirmationCodeMatches(this.options.signingSecret, link.jti, confirmationCode)) {
-      return { ok: false, message: WRONG_CONFIRMATION_CODE };
+      return { ok: false, message: WRONG_CONFIRMATION_CODE, reason: 'confirmation_code_mismatch' };
     }
 
     const result = await this.verifyValue(config.connect, link, value);
-    if (!result || typeof result !== 'object') return { ok: false, message: 'Could not connect. Please try again.' };
-    if (!result.ok) return { ok: false, message: result.message };
+    if (!result || typeof result !== 'object')
+      return { ok: false, message: COULD_NOT_CONNECT, reason: 'value_rejected' };
+    if (!result.ok) return { ok: false, message: result.message, reason: 'value_rejected' };
     if (!credentialSchema.safeParse(result.credential).success) {
       this.options.logger.warn(`connect.verify of auth provider "${link.provider}" returned no known credential type`);
-      return { ok: false, message: 'Could not connect. Please try again.' };
+      return { ok: false, message: COULD_NOT_CONNECT, reason: 'value_rejected' };
     }
     const unredeemable = await this.linkGuard.redeem(link);
-    if (unredeemable) return { ok: false, message: REFUSAL_MESSAGES[unredeemable] };
+    if (unredeemable) return { ok: false, message: REFUSAL_MESSAGES[unredeemable], reason: unredeemable };
 
     await this.options.vault.replaceCredential(
       '',
@@ -192,6 +195,8 @@ export class AuthProvidersConnect {
     }
   }
 }
+
+const COULD_NOT_CONNECT = 'Could not connect. Please try again.';
 
 const WRONG_CONFIRMATION_CODE =
   'The confirmation code does not match this link. Enter the code your MCP client showed with it.';

@@ -86,6 +86,7 @@
   "ContainerProviderScopeError": "class",
   "Context": "class",
   "ContextExtensionNotAvailableError": "class",
+  "credentialAuditId": "function",
   "CredentialChanges": "class",
   "CredentialProviderAlreadyRegisteredError": "class",
   "CrossOriginRequestError": "class",

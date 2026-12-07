@@ -30,6 +30,11 @@ export type {
   CredentialChangeType,
   CredentialChangeEvent,
   CredentialChangeListener,
+  CredentialUseType,
+  CredentialUseEvent,
+  CredentialUseListener,
+  ConnectRefusalReason,
+  CredentialAuditOptions,
   CredentialSource,
   CredentialSourceRequest,
 } from './auth-providers.types';
