@@ -150,8 +150,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +331 and +333: ID-JAG identity assertions at the token endpoint (#1614)
   // Then +329 and +327: DPoP-bound access tokens (#1614)
   // Then -1 and +0: the auth chain on the joined stack, measured together (#1625, #1614)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_411_003 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_418_197 },
+  // Then +851 and +851: rate limits, tasks and stores take the Cloudflare D1 and Durable Object stores (#1632)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_411_854 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_419_048 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -227,7 +228,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +329: ID-JAG identity assertions at the token endpoint (#1614)
 // Then +312: DPoP-bound access tokens (#1614)
 // Then -5: the auth chain on the joined stack, measured together (#1625, #1614)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 818_797;
+// Then +644: rate limits, tasks and stores take the Cloudflare D1 and Durable Object stores (#1632)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 819_441;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
