@@ -285,7 +285,7 @@ describe('AuthProvidersVault', () => {
         'global',
       );
 
-      expect(await storage.keys('*')).toEqual(['custom:global:github']);
+      expect(await storage.keys('*')).toEqual(['custom:global:github', 'custom:global#index']);
     });
 
     it('logs what it stored', async () => {
@@ -550,7 +550,7 @@ describe('AuthProvidersVault', () => {
     });
 
     it('answers an empty list when the storage fails', async () => {
-      jest.spyOn(storage, 'keys').mockRejectedValue(new Error('fetch failed'));
+      jest.spyOn(storage, 'mget').mockRejectedValue(new Error('fetch failed'));
 
       expect(await vault.getAllCredentials('session-x', undefined, 'alice')).toEqual([]);
     });

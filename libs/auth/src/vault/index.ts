@@ -37,6 +37,11 @@ export type {
   CredentialAuditOptions,
   CredentialSource,
   CredentialSourceRequest,
+  CredentialRevokeReason,
+  CredentialRevokeContext,
+  CredentialRevokeFn,
+  CredentialRevokeRequest,
+  CredentialUpstreamRevoker,
 } from './auth-providers.types';
 
 // Schemas
@@ -92,6 +97,9 @@ export {
   type AuthProvidersVaultStorageOptions,
   type CredentialVaultLock,
 } from './auth-providers.vault';
+
+// Upstream revocation (the providers' onRevoke)
+export { createUpstreamRevoker, UPSTREAM_REVOKE_TIMEOUT_MS } from './credential-upstream-revoke';
 
 // Credential Loaders
 export { EagerCredentialLoader } from './credential-loaders/eager-loader';

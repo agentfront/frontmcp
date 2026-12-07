@@ -1671,3 +1671,27 @@ try {
 ```
 
 **Automatic fix:** no
+
+## BC2-074: revokeAll() and deleteUser() find credentials through a per-caller index
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x `this.authProviders.revokeAll()` and the vault's `deleteUser()` found a caller's credentials by listing the store's keys by pattern (`<vault key>:*`): a SCAN of the whole keyspace on Redis, which grows with every caller (#1674). In 2.0 the vault keeps an index per caller: a set under `<vault key>#index` (`authproviders:user:<hash>#index`, `authproviders:session:<hash>#index`, `authproviders:global#index`) that names the providers whose credential it keeps, written beside each credential and living as long as the longest of them. `revokeAll()` and `deleteUser()` read that set and the registered providers' names, and never list keys, on Redis, Redis Cluster (one key per command), Upstash, SQLite and memory; `StorageAdapter` gains the optional `addToSet()`, `removeFromSet()` and `setMembers()` for it. A credential kept by 1.x is not in the index: one of a registered provider is still found by its name, and any credential read is indexed then. Only a 1.x credential of a provider you no longer register is missed, unless `authProvidersVault.legacyKeyScan: true` lists keys by pattern as 1.x did. A store without sets (Cloudflare KV, the file system, an `{ adapter }` without `addToSet`) is always listed by pattern. Also new, not breaking: a provider's `onRevoke(credential, ctx)` revokes the credential upstream (RFC 7009) before the copies are deleted, and `strictRevoke` keeps them when it fails; `CredentialFailureStage` gains `'revoke'` and `CredentialUseType` gains `'revoke-error'`. Unchanged: what `revoke()`, `revokeAll()` and `deleteUser()` delete and return for registered providers, and `global` credentials stay. To change: a script that lists `authproviders:*` keys and reads each with GET skips the `#index` keys (on Redis they are sets, and GET answers WRONGTYPE); a server that removed providers while keeping their credentials sets `legacyKeyScan: true` until those expire (the longest `storedTtl`, else `defaultCacheTtl`), then removes it; a switch over `CredentialUseType` or `CredentialFailureStage` handles the new member.
+
+**Before:**
+
+```typescript
+// 1.x: revokeAll() and deleteUser() SCAN the whole Redis keyspace for authproviders:user:<hash>:*
+const revoked = await this.authProviders.revokeAll();
+```
+
+**After:**
+
+```typescript
+// 2.0: one SMEMBERS of authproviders:user:<hash>#index per caller, plus the registered providers
+const revoked = await this.authProviders.revokeAll();
+// 2.0: also find what 1.x kept for providers no longer registered, until it expires
+authProvidersVault: { legacyKeyScan: true, providers: [/* ... */] }
+```
+
+**Automatic fix:** no

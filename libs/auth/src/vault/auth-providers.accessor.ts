@@ -190,16 +190,18 @@ export interface AuthProvidersAccessor {
 
   /**
    * Delete the caller's kept credential for a provider, on every instance that shares the store, and report a
-   * `revoked` change. The next `get()` runs the provider's factory again.
+   * `revoked` change. The provider's `onRevoke` revokes it upstream first. The next `get()` runs the factory again.
    *
    * @throws CredentialChangeRefusedError as {@link AuthProvidersAccessor.set} does
-   * @throws CredentialProviderFailedError when `authProvidersVault.source` fails to delete it
+   * @throws CredentialProviderFailedError when `authProvidersVault.source` fails to delete it, or the `onRevoke` of a
+   *   provider with `strictRevoke` fails (then nothing is deleted)
    */
   revoke(providerName: string): Promise<void>;
 
   /**
    * Delete every `user` and `session` credential kept for the caller, and report a `revoked` change. `global`
-   * credentials stay.
+   * credentials stay. Each provider's `onRevoke` revokes its credential upstream first; when one with `strictRevoke`
+   * fails, nothing is deleted and the failure is thrown. The credentials are found through the vault's index.
    *
    * @returns The providers whose credential was deleted
    */

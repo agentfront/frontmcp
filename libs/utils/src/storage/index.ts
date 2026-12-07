@@ -11,6 +11,7 @@ export type {
   NamespacedStorage,
   RootStorage,
   SetOptions,
+  SetMemberOptions,
   SetEntry,
   MessageHandler,
   Unsubscribe,
@@ -164,3 +165,4 @@ export {
   isExpired,
   normalizeTTL,
 } from './utils/ttl';
+export { parseStoredSet, serializeStoredSet, storedSetTtlMs } from './utils/stored-set';

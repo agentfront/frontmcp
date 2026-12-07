@@ -29,6 +29,8 @@ export interface NormalizedProviderConfig<T extends Credential = Credential>
   refresh?: CredentialProviderConfig<T>['refresh'];
   refreshableByCaller?: boolean;
   toHeaders?: CredentialProviderConfig<T>['toHeaders'];
+  onRevoke?: CredentialProviderConfig<T>['onRevoke'];
+  strictRevoke?: boolean;
   origins?: string[];
   metadata?: Record<string, unknown>;
   required: boolean;
@@ -189,6 +191,8 @@ export class AuthProvidersRegistry {
       refresh: config.refresh,
       refreshableByCaller: config.refreshableByCaller,
       toHeaders: config.toHeaders,
+      onRevoke: config.onRevoke,
+      strictRevoke: config.strictRevoke,
       origins: config.origins,
       metadata: config.metadata,
       required: config.required ?? false,

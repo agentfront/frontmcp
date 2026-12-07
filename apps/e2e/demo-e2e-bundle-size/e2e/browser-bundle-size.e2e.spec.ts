@@ -140,9 +140,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +329 and +329: VAULT_SECRET_REQUIRED, the remedy of a vault on a shared store without VAULT_SECRET (BC2-025)
   // Then +2,210 and +2,214: credential values resolved in a request are redacted from the tool's answer (BC2-072)
   // Then +275 and +275: credential use events, and the opt-in authProvidersVault.audit log (#1672)
+  // Then +1,869 and +1,869: onRevoke, and the vault's per-caller index of credentials on stores with sets (#1674)
   // Then +1 and 0: the Vercel KV removal on the joined stack, measured together
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_409_006 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_416_202 },
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_410_875 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_418_071 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -209,7 +210,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +292: connect links bound to the signed-in browser, with an optional confirmation code (#1694)
 // Then +825: VaultSecretRequiredError and its VAULT_SECRET_REQUIRED remedy (BC2-025)
 // Then +493: credential factory, refresh and source errors logged without their message (#1675)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 815_063;
+// Then +1,812: onRevoke, and the vault's per-caller index of credentials on stores with sets (#1674)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 816_875;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

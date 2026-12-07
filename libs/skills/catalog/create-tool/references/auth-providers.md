@@ -333,8 +333,54 @@ const revoked = await this.authProviders.revokeAll(); // every user and session 
   `{ type: 'set' | 'rotated' | 'revoked' | 'user-deleted', providers, caller, at }`. Events name providers, never a
   credential. Uses are reported to `onUse(listener)` (see [Audit log](#audit-log)).
 - Each request reads the kept credential again, so a revoke on another instance is seen by the next request.
+- `revokeAll()` and `deleteUser()` find the caller's credentials through an index the vault keeps per caller (a set
+  under `<vault key>#index`) and the registered providers' names, never by listing keys: one read on Redis, Redis
+  Cluster, Upstash, SQLite and memory. See [Revoking upstream](#revoking-upstream) for credentials kept
+  before 2.0.
 - The four methods are part of `AuthProvidersAccessor`, the type of `this.authProviders`, so a test double typed as it
   implements them too (BC2-009). `AuthProvidersLifecycleAccessor` is a deprecated alias of it.
+
+## Revoking upstream
+
+Deleting FrontMCP's copy leaves the token valid at the provider. `onRevoke` revokes it there too, such as at an OAuth
+server's RFC 7009 revocation endpoint:
+
+```typescript
+{
+  name: 'github',
+  scope: 'user',
+  loading: 'lazy',
+  factory: async () => null,
+  onRevoke: async (credential, { signal }) => {
+    if (credential.type !== 'oauth') return;
+    const response = await fetch('https://auth.example.com/oauth/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Basic ${clientAuth}` },
+      body: new URLSearchParams({ token: credential.refreshToken ?? credential.accessToken, token_type_hint: 'refresh_token' }),
+      signal,
+    });
+    if (!response.ok) throw Object.assign(new Error('revocation refused'), { status: response.status });
+  },
+  strictRevoke: false, // default
+}
+```
+
+- It runs on `revoke()`, `revokeAll()` and the vault's `deleteUser()`, for each credential the vault keeps, expired or
+  not, before `authProvidersVault.source` and the vault delete their copies. Nothing kept, nothing called.
+- The context has `provider`, `scope`, `reason` (`'revoke'`, `'revoke-all'`, `'user-deleted'`), `caller`, the
+  provider's `metadata`, and a `signal` aborted after 10 seconds, when the run counts as failed.
+- A failure is logged at warn level without its message, as in BC2-073 (`The credential of auth provider "github"
+could not be revoked upstream [err_...] { name, code, status }`), reported as a `revoke-error` use (and audit line),
+  and the copies are still deleted.
+- With `strictRevoke: true`, a failure keeps every credential the call would delete and throws
+  `CredentialProviderFailedError` (stage `revoke`); calling again retries, so `onRevoke` must accept a token it
+  already revoked (RFC 7009 answers 200 for one).
+- A `global` provider is never revoked by a caller, so its `onRevoke` never runs.
+- Credentials kept before 2.0 are not in the index. Those of registered providers are still found (by name), and any
+  credential read is indexed. To also find those of providers you removed, set
+  `authProvidersVault: { legacyKeyScan: true }` until they expire (your longest `storedTtl`, else `defaultCacheTtl`):
+  it lists keys by pattern as 1.x did. A store without sets (Cloudflare KV, the file system, a custom adapter without
+  `addToSet`) is always listed that way.
 
 ## A connect page for a user credential
 
@@ -393,18 +439,19 @@ caller's credentials and each use of one, on servers with `authProvidersVault`. 
 INFO credential.audit {"type":"connect-refused","providers":["crm"],"outcome":"refused","reason":"signed_in_browser_required","issuer":"5e0c...","subject":"9051...","at":"2026-12-07T10:15:02.114Z"}
 ```
 
-| `type`            | When                                                                         | `outcome` | `reason`                       |
-| ----------------- | ---------------------------------------------------------------------------- | --------- | ------------------------------ |
-| `set`             | `set()`, or a connect page kept what the user entered                        | `success` |                                |
-| `rotated`         | `rotate()`                                                                   | `success` |                                |
-| `revoked`         | `revoke()`, `revokeAll()`                                                    | `success` |                                |
-| `user-deleted`    | the vault's `deleteUser()`                                                   | `success` |                                |
-| `acquired`        | a provider's `factory` gave the caller a credential                          | `success` |                                |
-| `source-hit`      | `authProvidersVault.source` gave the caller's credential                     | `success` |                                |
-| `refreshed`       | a provider's `refresh` gave a new credential                                 | `success` |                                |
-| `factory-error`   | a `factory`, `refresh` or the source threw (`CredentialProviderFailedError`) | `failure` | `factory`, `refresh`, `source` |
-| `connect-used`    | a connect page kept the credential (after its `set` line)                    | `success` |                                |
-| `connect-refused` | a connect page refused to open or to take a value                            | `refused` | see below                      |
+| `type`            | When                                                                         | `outcome` | `reason`                               |
+| ----------------- | ---------------------------------------------------------------------------- | --------- | -------------------------------------- |
+| `set`             | `set()`, or a connect page kept what the user entered                        | `success` |                                        |
+| `rotated`         | `rotate()`                                                                   | `success` |                                        |
+| `revoked`         | `revoke()`, `revokeAll()`                                                    | `success` |                                        |
+| `user-deleted`    | the vault's `deleteUser()`                                                   | `success` |                                        |
+| `acquired`        | a provider's `factory` gave the caller a credential                          | `success` |                                        |
+| `source-hit`      | `authProvidersVault.source` gave the caller's credential                     | `success` |                                        |
+| `refreshed`       | a provider's `refresh` gave a new credential                                 | `success` |                                        |
+| `factory-error`   | a `factory`, `refresh` or the source threw (`CredentialProviderFailedError`) | `failure` | `factory`, `refresh`, `source`         |
+| `revoke-error`    | a provider's `onRevoke` failed (see [Revoking upstream](#revoking-upstream)) | `failure` | `revoke`, `revoke-all`, `user-deleted` |
+| `connect-used`    | a connect page kept the credential (after its `set` line)                    | `success` |                                        |
+| `connect-refused` | a connect page refused to open or to take a value                            | `refused` | see below                              |
 
 - Fields: `type`, `providers`, `outcome`, `reason`, `errorId` (a `factory-error`'s error ID, as the client and the
   warning show it), `issuer`, `subject`, `sessionId` (the session the server verified), `tenant` (with `auth.tenant`),

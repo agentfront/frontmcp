@@ -14,6 +14,7 @@ import {
   AuthProvidersRegistry,
   AuthProvidersVault,
   connectAuthProvidersVaultStorage,
+  createUpstreamRevoker,
   CredentialCache,
   credentialUserOwner,
   InMemoryAuthorizationVault,
@@ -116,7 +117,7 @@ export function createAuthProvidersProviders(
     provide: AUTH_PROVIDERS_VAULT,
     scope: ProviderScope.GLOBAL,
     name: 'AuthProvidersVault',
-    useFactory: (logger: FrontMcpLogger, changes?: CredentialChanges) =>
+    useFactory: (logger: FrontMcpLogger, changes?: CredentialChanges, registry?: AuthProvidersRegistry) =>
       new AuthProvidersVault(store.storage, {
         namespace: options.namespace,
         defaultCacheTtl: options.defaultCacheTtl,
@@ -126,8 +127,13 @@ export function createAuthProvidersProviders(
         logger,
         onChange: (event) => changes?.emit(event),
         source: options.source,
+        legacyKeyScan: options.legacyKeyScan,
+        ...(registry && {
+          knownProviders: () => registry.getNames(),
+          upstreamRevoker: createUpstreamRevoker(registry, logger, changes && ((use) => changes.emitUse(use))),
+        }),
       }),
-    inject: () => [FrontMcpLogger, CREDENTIAL_CHANGES] as const,
+    inject: () => [FrontMcpLogger, CREDENTIAL_CHANGES, AUTH_PROVIDERS_REGISTRY] as const,
   });
 
   // 3. CredentialCache - one per request: built from the request context, so a session never keeps a revoked copy

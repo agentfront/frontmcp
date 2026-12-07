@@ -673,6 +673,11 @@ export {
   type CredentialAuditOptions,
   type CredentialSource,
   type CredentialSourceRequest,
+  type CredentialRevokeReason,
+  type CredentialRevokeContext,
+  type CredentialRevokeFn,
+  type CredentialRevokeRequest,
+  type CredentialUpstreamRevoker,
   type CacheStats,
   // Schemas
   credentialScopeSchema,
@@ -704,6 +709,9 @@ export {
   // Registry
   AuthProvidersRegistry,
   AUTH_PROVIDERS_REGISTRY,
+  // Upstream revocation
+  createUpstreamRevoker,
+  UPSTREAM_REVOKE_TIMEOUT_MS,
   type NormalizedProviderConfig,
   // Vault
   AuthProvidersVault,
