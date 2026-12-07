@@ -105,6 +105,23 @@ this.fetch(url, {
 });
 ```
 
+### Egress: where `this.fetch` may connect (since 2.0)
+
+`this.fetch` refuses, with `EgressDeniedError` (`EGRESS_DENIED`), a loopback, private (RFC 1918, IPv6 unique local), carrier-grade NAT, link-local or cloud metadata destination, and the names `localhost`, `*.localhost` and the metadata service names. A host name is checked after DNS, every address of the answer, and on Node.js the connection goes to the addresses that were checked; each redirect hop is checked the same way. Set the rules in `@FrontMcp({ fetch: { egress } })`:
+
+```typescript
+@FrontMcp({
+  fetch: {
+    egress: {
+      allow: ['orders.internal', '*.svc.cluster.local', '10.20.0.0/16'], // reached whatever their address; hosts are not resolved first
+      deny: ['10.20.9.0/24'], // refused over allow and allowPrivate
+    },
+  },
+})
+```
+
+`allowPrivate: true` opens loopback, private and carrier-grade NAT addresses; link-local and metadata addresses stay refused unless an `allow` entry names them. Behind a proxy dispatcher (`setGlobalDispatcher`, `NODE_USE_ENV_PROXY`) each hop is checked before it is sent and the connection resolves the name again. On Cloudflare Workers and other edge runtimes only the host rules and IP literals are checked (there is no DNS step), and in a browser only the first URL. A test that calls a local mock server through `this.fetch` needs `allowPrivate` or an `allow` entry.
+
 The configured `requestTimeout` (30s by default) applies when you pass no `signal` in the options, and so does the `Request`'s own signal; a `signal` passed in the options replaces both. `this.fetch()` is also aborted with `this.signal`, so a cancelled or timed-out call stops its requests.
 
 > Don't `try/catch` around the fetch and swallow errors — let infrastructure errors propagate to the framework. Only use `this.fail` for **business-logic** errors. See [`error-handling.md`](./error-handling.md).

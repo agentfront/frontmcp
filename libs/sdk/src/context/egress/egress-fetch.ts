@@ -1,0 +1,202 @@
+import type { LookupAddress } from 'node:dns';
+
+import { fetchHasOwnDispatcher } from '@frontmcp/auth';
+import { getRuntimeContext, isEdgeRuntime, isNode } from '@frontmcp/utils';
+
+import type { FetchEgressOptionsInterface } from '../../common/types/options/outbound-fetch';
+import { EgressDeniedError } from '../../errors';
+import { EgressPolicy } from './egress-policy';
+
+/** A `fetch` that `this.fetch()` sends a request with. */
+export type EgressSend = (input: RequestInfo | URL, init: RequestInit) => Promise<Response>;
+
+type ConnectCallback = (error: Error | null, socket: unknown) => void;
+type Connector = (options: { hostname: string }, callback: ConnectCallback) => void;
+type LookupCallback = (error: Error | null, address: string | LookupAddress[], family?: number) => void;
+
+interface UndiciParts {
+  Agent: new (options: { connect: Connector }) => object;
+  buildConnector(options: {
+    lookup?: (hostname: string, options: { all?: boolean }, callback: LookupCallback) => void;
+  }): Connector;
+}
+
+const MAX_REDIRECTS = 20;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const BODY_HEADERS = ['content-type', 'content-length', 'content-encoding', 'content-language', 'content-location'];
+const ORIGIN_BOUND_HEADERS = ['authorization', 'cookie', 'proxy-authorization'];
+
+const sendsByOptions = new WeakMap<FetchEgressOptionsInterface, EgressSend>();
+let defaultSend: EgressSend | undefined;
+
+/** The send of a server's `fetch.egress`, built once per options object; the defaults without one. */
+export function egressSendFor(options: FetchEgressOptionsInterface | undefined): EgressSend {
+  if (!options) return (defaultSend ??= createEgressSend(new EgressPolicy()));
+  let send = sendsByOptions.get(options);
+  if (!send) {
+    send = createEgressSend(new EgressPolicy(options));
+    sendsByOptions.set(options, send);
+  }
+  return send;
+}
+
+/** `send`, for a destination another check pinned already, refused first when `fetch.egress` refuses its host. */
+export function egressCheckedSend(options: FetchEgressOptionsInterface | undefined, send: EgressSend): EgressSend {
+  const policy = new EgressPolicy(options);
+  return (input, init) => {
+    const url = URL.parse(requestUrlOf(input));
+    if (url) assertHostAllowed(policy, url);
+    return send(input, init);
+  };
+}
+
+function createEgressSend(policy: EgressPolicy): EgressSend {
+  let pinningAgent: object | null | undefined;
+  return async (input, init) => {
+    const url = URL.parse(requestUrlOf(input));
+    if (!url || !isHttp(url)) return fetch(input, init);
+    assertHostAllowed(policy, url);
+    const agent = 'dispatcher' in init ? null : (pinningAgent ??= nodePinningAgent(policy));
+    if (!agent) return fetchCheckingEachHop(policy, input, init);
+    return withEgressRefusal(fetch(input, { ...init, dispatcher: agent } as RequestInit));
+  };
+}
+
+/**
+ * An undici agent that checks every connection it opens, on each redirect hop: the host, then each address its DNS
+ * answer holds, connecting to the addresses it checked. Null on a runtime without one: an edge or a browser, a server
+ * whose `fetch` goes through a dispatcher of its own (a proxy), or a build without undici.
+ */
+function nodePinningAgent(policy: EgressPolicy): object | null {
+  if (!isNode() || isEdgeRuntime() || fetchHasOwnDispatcher()) return null;
+  const undici = loadUndici();
+  if (!undici) return null;
+  const dns: typeof import('node:dns') = require('node:dns');
+  const connect = undici.buildConnector({});
+  const connectTo = (addresses: LookupAddress[]) =>
+    undici.buildConnector({
+      lookup: (_hostname, options, callback) => {
+        if (options.all) return callback(null, addresses);
+        callback(null, addresses[0].address, addresses[0].family);
+      },
+    });
+  return new undici.Agent({
+    connect: (options, callback) => {
+      const verdict = policy.hostVerdict(options.hostname);
+      if (verdict.kind === 'refused') return callback(refused(options.hostname, verdict.reason), null);
+      if (verdict.kind === 'allowed') return connect(options, callback);
+      dns.lookup(options.hostname, { all: true }, (error, addresses) => {
+        if (error) return callback(error, null);
+        const refusal = policy.addressesRefusal(options.hostname, addresses);
+        if (refusal) return callback(refused(options.hostname, refusal), null);
+        connectTo(addresses)(options, callback);
+      });
+    },
+  });
+}
+
+/** undici's agent and connector, without its entry point, which installs a global dispatcher when loaded. */
+function loadUndici(): UndiciParts | undefined {
+  const agentModule = 'undici/lib/dispatcher/agent.js';
+  const connectorModule = 'undici/lib/core/connect.js';
+  try {
+    return { Agent: require(agentModule), buildConnector: require(connectorModule) };
+  } catch {
+    return undefined;
+  }
+}
+
+const connectionRefusals = new Map<string, EgressDeniedError>();
+
+function refused(hostname: string, reason: string): EgressDeniedError {
+  const refusal = new EgressDeniedError(hostname, reason);
+  connectionRefusals.set(String(refusal), refusal);
+  if (connectionRefusals.size > 64) connectionRefusals.delete(connectionRefusals.keys().next().value as string);
+  return refusal;
+}
+
+async function withEgressRefusal(response: Promise<Response>): Promise<Response> {
+  try {
+    return await response;
+  } catch (error) {
+    const cause = (error as { cause?: { message?: unknown } }).cause;
+    if (cause instanceof EgressDeniedError) throw cause;
+    // fetch rewraps an error from another realm (a test sandbox) as new Error(String(error))
+    const rewrapped = typeof cause?.message === 'string' ? connectionRefusals.get(cause.message) : undefined;
+    throw rewrapped ?? error;
+  }
+}
+
+/**
+ * Where no agent can pin connections, each hop is checked before it is sent: its host, and on Node the addresses a
+ * lookup returns (the connection resolves again). A browser follows redirects itself, so only the first hop is checked.
+ */
+async function fetchCheckingEachHop(
+  policy: EgressPolicy,
+  input: RequestInfo | URL,
+  init: RequestInit,
+): Promise<Response> {
+  const requestedRedirect = init.redirect ?? (input instanceof Request ? input.redirect : 'follow');
+  const dispatcherInit = 'dispatcher' in init ? ({ dispatcher: init.dispatcher } as RequestInit) : undefined;
+  if (requestedRedirect !== 'follow' || getRuntimeContext().runtime === 'browser') {
+    await assertDestinationAllowed(policy, new URL(requestUrlOf(input)));
+    return fetch(input, init);
+  }
+  let request = new Request(input, { ...init, redirect: 'manual' });
+  const body = request.body ? await request.clone().arrayBuffer() : undefined;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    await assertDestinationAllowed(policy, new URL(request.url));
+    const response = await fetch(request, dispatcherInit);
+    const location = response.headers.get('location');
+    if (!REDIRECT_STATUSES.has(response.status) || location === null) return response;
+    await response.body?.cancel();
+    request = redirectedRequest(request, response.status, new URL(location, request.url), body);
+  }
+  throw new TypeError(`fetch failed: more than ${MAX_REDIRECTS} redirects`);
+}
+
+function redirectedRequest(request: Request, status: number, location: URL, body: ArrayBuffer | undefined): Request {
+  const becomesGet =
+    status === 303 ? request.method !== 'HEAD' : (status === 301 || status === 302) && request.method === 'POST';
+  const headers = new Headers(request.headers);
+  if (becomesGet) for (const name of BODY_HEADERS) headers.delete(name);
+  if (location.origin !== new URL(request.url).origin) for (const name of ORIGIN_BOUND_HEADERS) headers.delete(name);
+  return new Request(location, {
+    method: becomesGet ? 'GET' : request.method,
+    headers,
+    body: becomesGet ? undefined : body,
+    redirect: 'manual',
+    signal: request.signal,
+  });
+}
+
+function assertHostAllowed(policy: EgressPolicy, url: URL): void {
+  if (!isHttp(url)) return;
+  const verdict = policy.hostVerdict(url.hostname);
+  if (verdict.kind === 'refused') throw new EgressDeniedError(url.origin, verdict.reason);
+}
+
+async function assertDestinationAllowed(policy: EgressPolicy, url: URL): Promise<void> {
+  if (!isHttp(url) || policy.hostVerdict(url.hostname).kind === 'allowed') return;
+  assertHostAllowed(policy, url);
+  const addresses = await resolvedAddresses(url.hostname);
+  const refusal = addresses && policy.addressesRefusal(url.hostname, addresses);
+  if (refusal) throw new EgressDeniedError(url.origin, refusal);
+}
+
+/** The host's addresses on Node; undefined where the runtime resolves names itself, or the lookup fails. */
+async function resolvedAddresses(hostname: string): Promise<LookupAddress[] | undefined> {
+  if (!isNode() || isEdgeRuntime()) return undefined;
+  const dns: typeof import('node:dns') = require('node:dns');
+  return dns.promises.lookup(hostname, { all: true }).catch(() => undefined);
+}
+
+function isHttp(url: URL): boolean {
+  return url.protocol === 'http:' || url.protocol === 'https:';
+}
+
+function requestUrlOf(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input;
+  if (input instanceof URL) return input.href;
+  return input.url;
+}

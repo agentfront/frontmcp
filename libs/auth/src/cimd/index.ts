@@ -73,6 +73,7 @@ export {
   validateClientIdUrl,
   checkSsrfProtection,
   hasOnlyLocalhostRedirectUris,
+  fetchHasOwnDispatcher,
 } from './cimd.validator';
 
 // ============================================

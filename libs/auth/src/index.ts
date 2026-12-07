@@ -737,6 +737,7 @@ export {
   validateClientIdUrl,
   checkSsrfProtection,
   hasOnlyLocalhostRedirectUris,
+  fetchHasOwnDispatcher,
   // Cache
   InMemoryCimdCache,
   extractCacheHeaders,

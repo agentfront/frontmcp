@@ -658,9 +658,32 @@ In 1.x a server without `throttle` has no server-wide limit: one caller can send
 
 ## BC2-028: this.fetch refuses private, loopback and metadata addresses by default
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high
 
-Without an allow rule, `this.fetch` refuses loopback, private, link-local and cloud metadata destinations, checked after DNS and on each redirect (#1645).
+In 1.x `this.fetch` (and `fetch()` on a tool, resource, prompt, agent or job context) sends a request to any URL, including one built from model input: `http://127.0.0.1`, a private network, or the cloud metadata address `169.254.169.254` (#1645, #1634). 1.15.x shipped no opt-in egress policy, so there was no warning to look for. In 2.0 `this.fetch` refuses, with `EgressDeniedError` (`EGRESS_DENIED`, masked in production), a loopback, private (RFC 1918, IPv6 unique local), carrier-grade NAT, link-local or cloud metadata destination, and the names `localhost`, `*.localhost` and the metadata service names. A name is checked after DNS: every address of its answer must be allowed. On Node.js the connection goes to the addresses that were checked, so a second DNS answer cannot redirect it (no rebinding window), and each redirect hop is checked the same way. The new `fetch.egress` option sets the rules: `allowPrivate: true` opens loopback, private and carrier-grade NAT addresses (never link-local or metadata), `allow` lists hosts (`billing.internal`, `*.svc.cluster.local`, not resolved first), IP addresses and CIDRs to reach whatever their address, and `deny` lists hosts and CIDRs to refuse, over `allow` and `allowPrivate`. Where Node.js sends `fetch` through a dispatcher of its own (a proxy set with `setGlobalDispatcher` or `NODE_USE_ENV_PROXY`), or a request passes its own `dispatcher`, each hop is checked before it is sent and the connection resolves the name again. On Cloudflare Workers and other edge runtimes there is no DNS step: the host rules and IP literals are checked, a name that resolves to a private address is not caught. In a browser only the first URL is checked. Unchanged: public destinations, `forwardCallerTokenTo` and `forwardCustomHeadersTo`, the `origins` of `authProviders`, and requests made with the global `fetch` rather than `this.fetch`. To prepare: find each `this.fetch` that reaches a service on localhost, a private network or a cluster-internal name, and add the rule that names it: `fetch: { egress: { allow: ['orders.internal', '10.20.0.0/16'] } }`, or `allowPrivate: true` for a server that only calls internal services. Tests that call a local mock server through `this.fetch` need the same rule.
+
+**Before:**
+
+```typescript
+// 1.x: a tool fetches any URL
+await this.fetch('http://10.0.4.12/orders'); // sent
+await this.fetch('http://169.254.169.254/latest'); // sent
+```
+
+**After:**
+
+```typescript
+// 2.0: refused unless fetch.egress allows it
+await this.fetch('http://10.0.4.12/orders');       // EgressDeniedError: EGRESS_DENIED
+await this.fetch('http://169.254.169.254/latest'); // EgressDeniedError: EGRESS_DENIED
+// Allow the internal services the server needs
+@FrontMcp({
+  info, apps: [OrdersApp], auth,
+  fetch: { egress: { allow: ['orders.internal', '10.0.4.0/24'], deny: ['10.0.4.250'] } },
+})
+// Or every loopback and private address (link-local and metadata stay refused)
+@FrontMcp({ info, apps: [OrdersApp], auth, fetch: { egress: { allowPrivate: true } } })
+```
 
 **Automatic fix:** no
 

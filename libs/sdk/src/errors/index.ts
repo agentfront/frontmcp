@@ -399,6 +399,7 @@ export {
   ScopeConfigurationError,
   AuthModeRequiredError,
   InMemoryStateError,
+  EgressDeniedError,
   HaConfigurationError,
   InvokeStateMissingKeyError,
   SkillSessionError,

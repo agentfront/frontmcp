@@ -88,6 +88,7 @@ function startServer(providers: CredentialProviderConfig[]): Promise<DirectMcpSe
     apps: [DeskApp],
     logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
     authProvidersVault: { providers },
+    fetch: { egress: { allow: ['127.0.0.1'] } },
   } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
 }
 

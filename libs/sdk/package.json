@@ -200,6 +200,7 @@
     "js-yaml": "^4.3.2",
     "reflect-metadata": "^0.2.2",
     "semver": "^7.6.0",
+    "undici": "^7.24.5",
     "vectoriadb": "^2.3.4"
   },
   "devDependencies": {

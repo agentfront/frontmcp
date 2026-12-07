@@ -1,0 +1,110 @@
+/**
+ * `this.fetch()`'s send checks each connection it opens (#1645, BC2-028): the host, then the addresses its DNS answer
+ * holds, on every redirect hop, and connects to the addresses it checked. Where fetch goes through a dispatcher of its
+ * own (a proxy), each hop is checked before it is sent instead.
+ */
+import type * as Dns from 'node:dns';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+import { EgressDeniedError } from '../../../errors';
+import { egressSendFor } from '../egress-fetch';
+
+const dns = jest.requireActual<typeof Dns>('node:dns');
+let ownDispatcher = false;
+
+jest.mock('@frontmcp/auth', () => ({
+  ...jest.requireActual('@frontmcp/auth'),
+  fetchHasOwnDispatcher: () => ownDispatcher,
+}));
+
+const LOCAL_NAMES = ['internal.test', 'first.test', 'second.test'];
+
+let upstream: Server;
+let port: number;
+
+beforeAll(async () => {
+  upstream = createServer((request, response) => {
+    if (request.url === '/to-second') response.writeHead(302, { location: `http://second.test:${port}/ok` }).end();
+    else response.end(`ok ${request.method} ${request.headers.host}`);
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  port = (upstream.address() as AddressInfo).port;
+  const realLookup = dns.lookup;
+  jest.spyOn(dns, 'lookup').mockImplementation(((hostname: string, options: unknown, callback: unknown) => {
+    if (!LOCAL_NAMES.includes(hostname))
+      return (realLookup as (...args: unknown[]) => void)(hostname, options, callback);
+    (callback as (error: null, addresses: Dns.LookupAddress[]) => void)(null, [{ address: '127.0.0.1', family: 4 }]);
+  }) as typeof Dns.lookup);
+  jest
+    .spyOn(dns.promises, 'lookup')
+    .mockImplementation((async () => [{ address: '127.0.0.1', family: 4 }]) as unknown as typeof Dns.promises.lookup);
+});
+
+afterAll(async () => {
+  jest.restoreAllMocks();
+  await new Promise((resolve) => upstream.close(resolve));
+});
+
+describe.each([
+  ['an agent that pins connections', false],
+  ['a dispatcher of its own (each hop checked first)', true],
+])('egressSendFor() through %s', (_label, throughOwnDispatcher) => {
+  beforeEach(() => {
+    ownDispatcher = throughOwnDispatcher;
+  });
+
+  it('refuses a loopback IP literal by default, with EGRESS_DENIED', async () => {
+    const refusal = egressSendFor({})(`http://127.0.0.1:${port}/`, {});
+
+    await expect(refusal).rejects.toBeInstanceOf(EgressDeniedError);
+    await expect(refusal).rejects.toMatchObject({ code: 'EGRESS_DENIED' });
+  });
+
+  it('refuses a name that resolves to a loopback address', async () => {
+    await expect(egressSendFor({})(`http://internal.test:${port}/`, {})).rejects.toMatchObject({
+      code: 'EGRESS_DENIED',
+      message: expect.stringContaining('internal.test resolves to 127.0.0.1, a loopback address'),
+    });
+  });
+
+  it('reaches it with allowPrivate, keeping the name in Host', async () => {
+    const response = await egressSendFor({ allowPrivate: true })(`http://internal.test:${port}/`, {
+      method: 'POST',
+      body: 'x',
+    });
+
+    expect(await response.text()).toBe(`ok POST internal.test:${port}`);
+  });
+
+  it('checks each redirect hop: a host the allow list names may not redirect to one it does not', async () => {
+    await expect(
+      egressSendFor({ allow: ['first.test'] })(`http://first.test:${port}/to-second`, {}),
+    ).rejects.toMatchObject({
+      code: 'EGRESS_DENIED',
+      message: expect.stringContaining('second.test'),
+    });
+  });
+
+  it('follows a redirect to an allowed hop', async () => {
+    const response = await egressSendFor({ allow: ['first.test', 'second.test'] })(
+      `http://first.test:${port}/to-second`,
+      {},
+    );
+
+    expect(await response.text()).toBe(`ok GET second.test:${port}`);
+  });
+
+  it('refuses what a deny entry lists, over allowPrivate', async () => {
+    await expect(
+      egressSendFor({ allowPrivate: true, deny: ['127.0.0.0/8'] })(`http://internal.test:${port}/`, {}),
+    ).rejects.toMatchObject({ code: 'EGRESS_DENIED', message: expect.stringContaining('fetch.egress.deny') });
+  });
+});
+
+it('keeps one send per options object', () => {
+  const options = { allowPrivate: true };
+
+  expect(egressSendFor(options)).toBe(egressSendFor(options));
+  expect(egressSendFor(undefined)).toBe(egressSendFor(undefined));
+});

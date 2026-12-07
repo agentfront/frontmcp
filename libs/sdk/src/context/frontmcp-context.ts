@@ -18,6 +18,7 @@ import { randomUUID, sha256Hex } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../common/interfaces/logger.interface';
 import { type SessionIdPayload } from '../common/types';
+import { type FetchEgressOptionsInterface } from '../common/types/options/outbound-fetch';
 import { type ElicitOptions, type ElicitResult } from '../elicitation';
 import { checkedElicitAnswer } from '../elicitation/helpers/checked-elicit-answer';
 import { InvalidInputError } from '../errors/mcp.error';
@@ -117,6 +118,8 @@ export interface FrontMcpContextConfig {
   autoInjectTracingHeaders?: boolean;
   /** Default fetch request timeout in milliseconds (default: 30000) */
   requestTimeout?: number;
+  /** Where fetch() may connect (default: no loopback, private, link-local or cloud metadata address) */
+  egress?: FetchEgressOptionsInterface;
 }
 
 /**
@@ -279,7 +282,7 @@ export class FrontMcpContext {
   // =====================
 
   /** Context configuration */
-  readonly config: Required<FrontMcpContextConfig>;
+  readonly config: Required<Omit<FrontMcpContextConfig, 'egress'>> & Pick<FrontMcpContextConfig, 'egress'>;
 
   // =====================
   // Metadata
@@ -350,6 +353,7 @@ export class FrontMcpContext {
       forwardCustomHeadersTo: toOrigins(args.config?.forwardCustomHeadersTo),
       autoInjectTracingHeaders: args.config?.autoInjectTracingHeaders ?? true,
       requestTimeout: args.config?.requestTimeout ?? 30000,
+      egress: args.config?.egress,
     };
 
     // Defensive normalization: ensure customHeaders is always an object
@@ -800,6 +804,9 @@ export class FrontMcpContext {
    * - x-request-id header
    * - The request's x-frontmcp-* headers, only for origins in forwardCustomHeadersTo
    *
+   * Refuses, with EgressDeniedError, a destination `fetch.egress` refuses: by default a loopback, private, link-local
+   * or cloud metadata address, checked after DNS on each redirect hop.
+   *
    * @param input - Request URL or Request object
    * @param init - Request options
    * @param executionSignal - Aborts the request as well, on top of the caller's signal or the request timeout
@@ -815,7 +822,8 @@ export class FrontMcpContext {
 
     // Apply credential middleware if provider-based credentials requested
     let providerCredentialsUsed = false;
-    let send: (input: RequestInfo | URL, init: RequestInit) => Promise<Response> = fetch;
+    const egress = await import('./egress/egress-fetch.js');
+    let send = egress.egressSendFor(this.config.egress);
     if (init) {
       const creds = (init as FrontMcpFetchInit).credentials;
       if (isFrontMcpCredentials(creds)) {
@@ -826,7 +834,7 @@ export class FrontMcpContext {
             init as FrontMcpFetchInit,
           );
           effectiveInit = result.init;
-          if (result.send) send = result.send;
+          if (result.send) send = egress.egressCheckedSend(this.config.egress, result.send);
           // Preserve Request method/body when URL changes (e.g., queryApplier)
           if (result.url) {
             if (input instanceof Request) {
