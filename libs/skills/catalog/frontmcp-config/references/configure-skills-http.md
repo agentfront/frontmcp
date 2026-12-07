@@ -21,7 +21,7 @@ tags: [config, skills, skills-http, llm-txt, instructions, audit, injection, ann
 
   skillsConfig: {
     enabled: true, // turn on /skills, /llm.txt, skill:// resources
-    mcpResources: true, // expose skills as MCP resources (skill://index.json, skill://<skillPath>/SKILL.md)
+    mcpResources: true, // expose skills as MCP resources (skill://<skillPath>/SKILL.md) and the skills/list request
     resourceAnnotations: 'no-priority', // 'no-priority' (default) | 'full' | 'off'
     llmTxt: true, // serve /llm.txt
     llmFullTxt: false, // serve /llm_full.txt (full SKILL.md bodies)
@@ -74,7 +74,7 @@ The new top-level `instructions?: string` field on `@FrontMcp` is forwarded verb
 The `compact` line reads:
 
 ```text
-This server has 3 skills: the `skill://index.json` resource lists each skill's `SKILL.md` URI.
+This server has 3 skills: the `skills/list` request gives each skill's `SKILL.md` URI.
 ```
 
 With `mcpResources: false` it points at the `skills/*` methods instead:
@@ -83,7 +83,7 @@ With `mcpResources: false` it points at the `skills/*` methods instead:
 This server has 3 skills: find one with the `skills/search` request and load it with `skills/load`.
 ```
 
-With a read-only `externalProvider` the line names no number (`This server has skills: …`): the provider's skills are listed by `skill://index.json` and found by `skills/search`, not held by the registry, so they can't be counted. The line is sent even when the server declares no skill itself.
+With a read-only `externalProvider` the line names no number (`This server has skills: …`): the provider's skills are listed by `skills/list` and found by `skills/search`, not held by the registry, so they can't be counted. The line is sent even when the server declares no skill itself.
 
 On a server with the Skilled OpenAPI plugin, the line and the catalog summary point to the plugin's tools, which every client can call:
 
@@ -94,7 +94,7 @@ This server has 3 skills: load one by name with `load_skill`, or find one with `
 The summary is headed ``Available skills (load one by name with `load_skill`; `search_skill` finds others):``. `initialize` waits for the plugin's bundle to load first, so a client's first connection counts its skills (up to 1.11.0, a client that initialized before the bundle loaded got no line, and the line pointed to `skill://index.json`). While no bundle is loaded (its first pull failed, or hasn't finished), the line says so instead:
 
 ```text
-This server's skills have not loaded yet (<reason>). Ask for them again shortly; the server sends notifications/skills/list_changed once they load.
+This server's skills have not loaded yet (<reason>). Ask for them again shortly; the server sends notifications/resources/list_changed once they load.
 ```
 
 and the skill methods and resources answer the retryable `SKILL_BUNDLE_NOT_LOADED` error, as the plugin's tools do (below). Up to 1.11.0 they all answered as if the server had no skills, and a client kept that answer.
@@ -104,17 +104,17 @@ A plugin that registers skills at runtime does the same by providing a `SkillCat
 Its optional `notLoadedReason()` says why its skills aren't loaded once `ready()` has settled, and returns undefined once they are. While it gives a reason:
 
 - the instructions say the skills have not loaded yet, in place of the count or summary (not under `'off'`, or `'replace'` with server instructions);
-- `skills/list`, `skills/search` and `skill://index.json` answer `SkillBundleNotLoadedError` (exported from `@frontmcp/sdk`): JSON-RPC `-32603`, message `No skill bundle is loaded: <reason>`, `data: { code: 'SKILL_BUNDLE_NOT_LOADED', retryable: true }`. A partial list would be kept as the whole one, so they refuse even when the server has skills of its own;
+- `skills/list` and `skills/search` answer `SkillBundleNotLoadedError` (exported from `@frontmcp/sdk`): JSON-RPC `-32603`, message `No skill bundle is loaded: <reason>`, `data: { code: 'SKILL_BUNDLE_NOT_LOADED', retryable: true }`. A partial list would be kept as the whole one, so they refuse even when the server has skills of its own;
 - `skills/load` and a `skill://<skillPath>/SKILL.md` or file read answer it only for a skill not found; the server's own skills still load;
 - a tool that throws it answers `_meta: { code: 'SKILL_BUNDLE_NOT_LOADED', retryable: true }`.
 
-Each surface waits for `ready()` first, so a client that skips `initialize` (a stateless 2026-07-28 request, or a Worker's first request) also gets the plugin's skills, or the error. When the skills are registered, connected clients get `notifications/skills/list_changed`. A server without a source answers as before.
+Each surface waits for `ready()` first, so a client that skips `initialize` (a stateless 2026-07-28 request, or a Worker's first request) also gets the plugin's skills, or the error. When the skills are registered, connected clients get `notifications/resources/list_changed`. A server without a source answers as before.
 
 **Default change (1.10.16):** up to 1.10.15 the default was `'append'`, which lists every skill's name and description (up to 16 KB). Some clients copy the server's instructions into every tool's description, so a large catalog was repeated once per tool. Set `injectInstructions: 'append'` to get the full catalog back.
 
 The composed instructions count against `@FrontMcp({ instructionsBudget })`, 1024 characters by default: over it, the server logs a warning at startup and `frontmcp build` reports it in its manifest lint (see `frontmcp-deployment` → `build-manifest`).
 
-The catalog summary is built by `composeInitializeInstructions(...)` and `buildSkillsCatalogSummary(...)` (exported from `@frontmcp/sdk`). It is bounded at **16 KB** with a truncation footer. Its header and footer point clients at `skill://index.json` (SEP-2640 — singular scheme), which lists each skill's `skill://<skillPath>/SKILL.md` URI, unless a plugin's `SkillCatalogSource` gives its own `pointers` (above). `buildSkillsCatalogSummary(registry, { pointers })` takes them too. With `mcpResources: false` no `skill://` resource is served, so they point at the `skills/load` and `skills/search` methods instead, and `sep2640InInstructions` is ignored.
+The catalog summary is built by `composeInitializeInstructions(...)` and `buildSkillsCatalogSummary(...)` (exported from `@frontmcp/sdk`). It is bounded at **16 KB** with a truncation footer. Its header and footer point clients at the `skills/list` request (SEP-2640), which gives each skill's `skill://<skillPath>/SKILL.md` URI, unless a plugin's `SkillCatalogSource` gives its own `pointers` (above). `buildSkillsCatalogSummary(registry, { pointers })` takes them too. With `mcpResources: false` no `skill://` resource is served, so they point at the `skills/load` and `skills/search` methods instead, and `sep2640InInstructions` is ignored.
 
 > **Dynamic skills:** because the composer recomputes the summary on every `initialize` request, skills registered after server boot **are** picked up automatically. A skill registered with a `bundleVersion` (`registerSkillContent({ ..., bundleVersion })`, a Skilled OpenAPI bundle skill) carries it in `skills/list` and `skills/search` results; other skills' results have no such field (up to 1.11.0 neither method sent it). Their `skill://<skillPath>/SKILL.md` resources follow too: a skill registered or removed after boot (`this.scope.skills.registerSkillContent()` / `unregisterSkill()`, a skill-bundle plugin) is added to or dropped from `resources/list`, and clients get `notifications/resources/list_changed`. Up to 1.9.4 `resources/list` named only the skills present at startup.
 
@@ -157,7 +157,7 @@ It works on every transport and protocol revision (streamable HTTP, legacy SSE, 
 
 The provider is initialized (`initialize()`) before the server uses it. The value is checked by shape (`initialize`, `isReadOnly`, `search`, `load`, `list`, `count` and `syncSkills` functions), so a provider built against another copy of `@frontmcp/sdk` is accepted.
 
-A read-only provider's skills are also served over `skill://`: `skill://index.json` lists each one as `skill://<name>/SKILL.md`, and the `skill://{+skillPath}/SKILL.md` template reads it (a registered skill of the same name wins). `resources/list` names a concrete `SKILL.md` resource for registered skills only: an external store sends no change events and may hold many skills, so its skills are discovered through the index and read through the template. `setExternalProvider()` is declared on `this.scope.skills` (`SkillRegistryInterface`); up to 1.9.4 it was only on the `SkillRegistry` class and nothing installed a provider at startup.
+A read-only provider's skills are also served over `skill://`: `skills/list` lists each one as `skill://<name>/SKILL.md`, and the `skill://{+skillPath}/SKILL.md` template reads it (a registered skill of the same name wins). `resources/list` names a concrete `SKILL.md` resource for registered skills only: an external store sends no change events and may hold many skills, so its skills are discovered through the index and read through the template. `setExternalProvider()` is declared on `this.scope.skills` (`SkillRegistryInterface`); up to 1.9.4 it was only on the `SkillRegistry` class and nothing installed a provider at startup.
 
 ## Ranking Search with a Decision Model
 
@@ -277,7 +277,7 @@ See [`skill-audit-log`](../../frontmcp-extensibility/references/skill-audit-log.
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Local dev, no skills                      | `skillsConfig` unset                                                                                  |
 | Public server, hand-curated server prompt | `instructions: '...'`, `injectInstructions: 'off'`                                                    |
-| Server with many dynamic skills           | `injectInstructions: 'compact'` (default): clients read `skill://index.json` when they need a skill   |
+| Server with many dynamic skills           | `injectInstructions: 'compact'` (default): clients call `skills/list` when they need a skill          |
 | Clients must see every skill up front     | `injectInstructions: 'append'`, or `'prepend'` if skill guidance must lead the prompt                 |
 | Client that relies on resource `priority` | `resourceAnnotations: 'full'`                                                                         |
 | Multi-pod production                      | `cache: { enabled: true, redis: {...} }`, `audit: { signer: Rs256, store: StorageAdapterAuditStore }` |
