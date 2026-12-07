@@ -212,17 +212,21 @@ runtimes), `tool`, `argumentsHash` (SHA-256 of the arguments' canonical JSON), `
 its tool ran; `review` for a call a call-phase decision of the review or a budget refused before it reached its tool),
 `durationMs` and `resultBytes`. A call's result is kept
 only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`. A run a call's client
-signal stopped (credentials, client input, a missing capability) is kept too, as `tool_error` with the calls that ran,
-before `codecall.execute` answers the signal; that answer carries no `runId`. A resumed run such a signal stops is kept
-the same way, never `paused`: a later `codecall.resume` of it is refused with `RUN_NOT_PAUSED`, whose message says that
-running the script again with `codecall.execute` repeats every call, and whose remedy is to run, once the client has
-handled the signal (credentials or input), a script whose writes are idempotent or that checks first. A fresh
-`codecall.execute` does not replay the stopped run's journal: every call runs again, so a write that completed before
-the stop is repeated. Make such writes idempotent, or have the script check whether its work is already done before it
-writes. A request for client input on protocol 2026-07-28 (`INPUT_REQUIRED`), which the client answers by retrying the
-request, goes out only from a `codecall.execute` run in which no call with effects (a tool without `readOnlyHint`)
-besides the stopped one reached its tool. Otherwise, and always in a resumed run, the run ends `tool_error`, whose
-message says to call the tool on its own with `codecall.invoke`, and the request does not go out. Once a signal
+signal stopped (client input, credentials, a missing capability) is kept `paused` at that call, with the calls that
+completed before and beside it and their results, when it can pause (`runs.resume`, an owner, every call settled), and
+the signal goes out unchanged. The client's retry continues it: on protocol 2026-07-28 the `input_required` result's
+`requestState` carries the run and its pause, so the retry with the answers continues it; on 2025-11-25 the same
+`codecall.execute` (same script and `allowedTools`) from the same owner continues it while it waits, as does
+`codecall.resume` with its `runId`. The completed calls answer from the record and never run again; the stopped call
+runs again with the same idempotency key, then the rest of the script. Each call asks the client under keys of its own
+(`codecall/<runId>/<position>/elicitation-1`), so two calls of a `parallel()` never swap answers, and CodeCall's own
+question about a person's approval is kept and continued the same way. Of two retries, on any instance sharing the
+store, one continues the run and the other gets `RUN_NOT_PAUSED`; a retry of a run that expired or already went on is
+refused, and nothing runs again. A call that stopped for the client counts once against a budget. A run that cannot
+pause lets the signal out only from `codecall.execute` when no call with effects (a tool without `readOnlyHint`)
+besides the stopped ones reached its tool, so the retry runs the script again and repeats only reads; otherwise it
+ends `tool_error`, whose message says to call the tool on its own with `codecall.invoke`, and the signal does not go
+out. Instances that share a store set the same `VAULT_SECRET` (or `JWT_SECRET`), which signs `requestState`. Once a signal
 stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
 validation): it fails as a call made after the stop, and takes nothing from a budget.
 
