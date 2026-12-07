@@ -151,8 +151,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +329 and +327: DPoP-bound access tokens (#1614)
   // Then -1 and +0: the auth chain on the joined stack, measured together (#1625, #1614)
   // Then +851 and +851: rate limits, tasks and stores take the Cloudflare D1 and Durable Object stores (#1632)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_411_854 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_419_048 },
+  // Then +591 and +589: flows registered from @FrontMcp({ flows }) and @App({ flows }) (#1707)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_412_445 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_419_637 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -229,7 +230,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +312: DPoP-bound access tokens (#1614)
 // Then -5: the auth chain on the joined stack, measured together (#1625, #1614)
 // Then +644: rate limits, tasks and stores take the Cloudflare D1 and Durable Object stores (#1632)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 819_441;
+// Then +569: flows registered from @FrontMcp({ flows }) and @App({ flows }) (#1707)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 820_010;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
