@@ -5,7 +5,7 @@ description: Deploy an auto-updating FrontMCP server to Cloudflare Workers with 
 
 # Deploy to Cloudflare Workers (Managed / Skills-Only Model)
 
-> **⚠️ Status — experimental.** `@frontmcp/edge` `createEdgeMcp` **boots under
+> **Status.** `@frontmcp/edge` `createEdgeMcp` **boots under
 > `wrangler dev` and deploys and serves on real Cloudflare**, managed mode
 > included, with no bundler stubs: since 1.9.1 wrangler resolves the SDK's
 > `browser` build, and `createEdgeMcp` sets `serve: false` itself. The managed
@@ -17,8 +17,10 @@ description: Deploy an auto-updating FrontMCP server to Cloudflare Workers with 
 > `500 CONFIG_INVALID` and the worker log names the invalid fields. For the
 > simplest production path, the decorator build in
 > [`deploy-to-cloudflare.md`](./deploy-to-cloudflare.md) needs none of this.
-> The GitHub Action / `POST /_frontmcp/resync` / Durable Object stores / Frontegg
-> edge auth described below remain ROADMAP — not yet implemented. Pushing a
+> The Durable Object, D1 and KV stores are implemented (see "Stores on KV, D1 and
+> Durable Objects" in the `@frontmcp/edge` README). The GitHub Action /
+> `POST /_frontmcp/resync` / Frontegg edge auth described below remain ROADMAP —
+> not yet implemented. Pushing a
 > bundle to `POST /__skilled_openapi/push` (`managed.enableWebhook`) is implemented.
 
 The managed model hosts FrontMCP where the MCP surface is a small set of
