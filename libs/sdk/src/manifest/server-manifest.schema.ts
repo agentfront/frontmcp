@@ -1,4 +1,4 @@
-import { z } from '@frontmcp/lazy-zod';
+import { internalZ as z } from '@frontmcp/lazy-zod';
 
 /** The version of the `frontmcp.manifest.json` format. It changes when a field changes meaning or is removed. */
 export const SERVER_MANIFEST_VERSION = 1;

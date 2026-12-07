@@ -30,7 +30,6 @@ import type { Scope } from '../scope/scope.instance';
 import { assertNotReserved, computeReservedPaths } from '../server/custom-routes.helper';
 import { workflowWebhookRoutes, type WorkflowWebhookRoute } from '../workflow/trigger/workflow-webhook.routes';
 import { openPeopleSessionStore, peopleStoreBackend } from './people-session-store';
-import { PEOPLE_SIGN_IN_ROUTES, peopleLogoutRoute } from './people-sign-in.routes';
 import type { SseRouteStream } from './sse-route.stream';
 
 export interface HttpRouteEntry {
@@ -216,6 +215,8 @@ export async function attachHttpRoutes(
 
   const people =
     peopleOption === undefined ? undefined : await peopleAuthFor(scope, server, peopleOption, stores.sqlite);
+  // The sign-in routes load with the first server that has routes or people auth (#948)
+  const { PEOPLE_SIGN_IN_ROUTES, peopleLogoutRoute } = await import('./people-sign-in.routes.js');
   const builtInRoutes = [
     ...PEOPLE_SIGN_IN_ROUTES,
     ...(people ? [peopleLogoutRoute(people.options.cookiePath ?? '/')] : []),

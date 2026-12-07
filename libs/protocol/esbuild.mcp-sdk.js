@@ -15,7 +15,8 @@ const BUNDLED_ZOD = new Set(['zod', 'zod/v4']);
 const LAZY_SCHEMA_BUNDLES = new Set(['core']);
 const LAZY_ZOD = `const zod=require("@frontmcp/lazy-zod/zod");const{internalZ,lazyZ}=require("@frontmcp/lazy-zod");
 const lazy={};for(const name of Object.keys(zod))lazy[name]=typeof internalZ[name]==="function"?internalZ[name]:zod[name];
-module.exports=lazy;Object.defineProperty(lazy,${JSON.stringify(DEFERRED_SCHEMA)},{value:lazyZ});`;
+module.exports=lazy;Object.defineProperty(lazy,${JSON.stringify(DEFERRED_SCHEMA)},{value:lazyZ});
+Object.defineProperty(lazy,"__esModule",{value:true});`;
 const SDK_PACKAGE = /^@modelcontextprotocol\/(core|server|client|node)(\/.*)?$/;
 // Module-level values of the SDK that build protocol schemas when it loads, each built on first use instead (#948):
 // a core schema that spreads other schemas' shapes, and the elicitation key sets that read five schemas' shapes.

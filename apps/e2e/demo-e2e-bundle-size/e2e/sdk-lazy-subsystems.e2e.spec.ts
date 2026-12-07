@@ -196,6 +196,16 @@ describe('the discovery documents of a public-mode server (#948)', () => {
   });
 });
 
+describe('the people sign-in routes (#948)', () => {
+  it('are not built by a server without routes or people auth', () => {
+    const [load, start] = initializedModules('fetch:');
+
+    expect([...load.initialized, ...start.initialized]).not.toContain(
+      'libs/sdk/src/http-route/people-sign-in.routes.ts',
+    );
+  });
+});
+
 describe('the OAuth flows of a public-mode server', () => {
   it('load with the first request that reaches each one', () => {
     const [, start, authorize, token] = initializedModules(
