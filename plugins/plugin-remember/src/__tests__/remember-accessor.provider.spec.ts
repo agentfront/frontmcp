@@ -430,7 +430,7 @@ describe('RememberAccessor', () => {
 
       await customAccessor.set('key', 'value');
 
-      const keys = await store.keys('custom:*');
+      const keys = (await store.keys('custom:*')).filter((key) => !key.includes(':v2:owner:'));
       expect(keys.length).toBe(1);
       expect(keys[0]).toMatch(/^custom:v2:session:/);
     });
@@ -442,7 +442,7 @@ describe('RememberAccessor', () => {
 
       await accessor2.set('key', 'value');
 
-      const keys = await store.keys('remember:*');
+      const keys = (await store.keys('remember:*')).filter((key) => !key.includes(':v2:owner:'));
       expect(keys.length).toBe(1);
     });
   });

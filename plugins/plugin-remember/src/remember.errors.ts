@@ -41,3 +41,27 @@ export class RememberConfigurationError extends InternalMcpError {
     super(message, 'REMEMBER_CONFIGURATION');
   }
 }
+
+/** A `set()` that would take its owner past `quota.maxEntries` or `quota.maxBytes`. */
+export class RememberQuotaExceededError extends PublicMcpError {
+  override readonly name = 'RememberQuotaExceededError';
+
+  constructor(
+    readonly limit: 'maxEntries' | 'maxBytes',
+    readonly max: number,
+  ) {
+    super(
+      limit === 'maxEntries'
+        ? `Memory is full: at most ${max} values may be kept`
+        : `Memory is full: at most ${max} bytes may be kept`,
+      'REMEMBER_QUOTA_EXCEEDED',
+      413,
+      undefined,
+      { say: 'Forget memories that are no longer needed, then store this one again' },
+    );
+  }
+
+  override publicData(): { limit: string; max: number } {
+    return { limit: this.limit, max: this.max };
+  }
+}

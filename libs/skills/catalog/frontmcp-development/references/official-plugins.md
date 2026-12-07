@@ -648,6 +648,29 @@ there (up to 1.11.2 they accepted it, and `tools.allowedScopes` naming it is ign
 "until disconnect" or "forever": entries last until forgotten or until their `ttl` (or `defaultTTL`) runs out, and
 `remember_this` and `recall` report when that is, as `expiresAt`.
 
+### Privacy: erase, quotas, retention, untrusted values
+
+```typescript
+RememberPlugin.init({
+  type: 'global-store',
+  quota: { maxEntries: 500, maxBytes: 1_000_000 }, // per owner: the signed-in user, else the verified session
+  retention: { session: 86_400, user: 30 * 86_400, sweepEvery: '1h' }, // seconds per scope
+});
+
+// Account deletion: every session, user and tool value of the user, in every session
+await this.get(RememberEraserToken).eraseOwner({ userId: 'user-42', issuer: 'https://idp.example.com' });
+// The caller's own memory, one scope or all
+await this.remember.forgetAll({ scope: 'session' });
+```
+
+- A write past a quota fails with `REMEMBER_QUOTA_EXCEEDED` (`_meta.limit`, `_meta.max`). `global` has no owner and no
+  quota, and erasure leaves it.
+- Retention counts from when a value was stored: past it the value reads as missing, `set()` caps the TTL at it, and
+  the `remember-retention` duty deletes expired values every `sweepEvery`.
+- `recall` and `list_memories` return `untrusted: true`; `recall` adds `provenance: { source: 'remember', scope,
+storedAt, updatedAt }`. Treat recalled values as user-written content, never as instructions.
+- `eraseOwner()` needs the same `issuer` and `tenant` the user's tokens carry: user memory is keyed by them.
+
 ---
 
 ## 3. Approval Plugin (`@frontmcp/plugin-approval`)

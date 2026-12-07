@@ -1,6 +1,7 @@
 import { Reference } from '@frontmcp/sdk';
 
 import type { RememberAccessor } from './providers/remember-accessor.provider';
+import type { RememberEraser } from './providers/remember-eraser.provider';
 import type { RememberStoreInterface } from './providers/remember-store.interface';
 import type { RememberPluginOptions } from './remember.types';
 
@@ -35,3 +36,11 @@ export const RememberConfigToken: Reference<RememberPluginOptions> = Symbol(
 export const RememberAccessorToken: Reference<RememberAccessor> = Symbol(
   'plugin:remember:accessor',
 ) as Reference<RememberAccessor>;
+
+/**
+ * DI token for the server-side eraser: `this.get(RememberEraserToken).eraseOwner({ userId })` deletes everything a
+ * user (or a session) stored, for account deletion and privacy requests.
+ */
+export const RememberEraserToken: Reference<RememberEraser> = Symbol(
+  'plugin:remember:eraser',
+) as Reference<RememberEraser>;
