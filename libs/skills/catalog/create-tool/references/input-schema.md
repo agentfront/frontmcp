@@ -1,11 +1,11 @@
 ---
 name: input-schema
-description: Define the tool's input contract — raw Zod shapes, refinements, defaults, optional fields.
+description: Define the tool's input contract — raw Zod shapes, other Standard Schema libraries, JSON Schema, refinements, defaults, optional fields.
 ---
 
 # `inputSchema` reference
 
-The `inputSchema` field on `@Tool({...})` accepts a **Zod raw shape** — a plain object mapping field names to Zod types. The framework wraps it in `z.object(...)` internally and validates every call.
+The `inputSchema` field on `@Tool({...})` takes a **Zod raw shape** — a plain object mapping field names to Zod types. The framework wraps it in `z.object(...)` internally and validates every call. It also takes any Standard Schema or a JSON Schema object (see [Other schema libraries](#other-schema-libraries)).
 
 ## The raw-shape rule
 
@@ -29,6 +29,45 @@ The `inputSchema` field on `@Tool({...})` accepts a **Zod raw shape** — a plai
 ```
 
 See [`rules/input-schema-is-raw-shape.md`](../rules/input-schema-is-raw-shape.md). The wrapper is the framework's job — wrapping it yourself confuses the type inference and breaks `ToolInputOf<>`.
+
+## Other schema libraries
+
+`inputSchema` and `outputSchema` also take any [Standard Schema](https://standardschema.dev) (Valibot, ArkType, Effect Schema, ...) or a plain JSON Schema object. Zod stays the default and needs no extra package.
+
+```typescript
+import { toStandardJsonSchema } from '@valibot/to-json-schema';
+import { type } from 'arktype';
+import * as v from 'valibot';
+
+import { jsonSchema, Tool, ToolContext } from '@frontmcp/sdk';
+
+// Valibot: wrap the schema so it gives a JSON Schema for tools/list
+@Tool({
+  name: 'forecast_valibot',
+  inputSchema: toStandardJsonSchema(v.object({ city: v.pipe(v.string(), v.minLength(2)), days: v.optional(v.number()) })),
+  outputSchema: toStandardJsonSchema(v.object({ city: v.string(), days: v.number() })),
+})
+class ForecastValibotTool extends ToolContext {
+  async execute(input: { city: string; days?: number | undefined }) {
+    return { city: input.city, days: input.days ?? 1 };
+  }
+}
+
+// ArkType: its schemas give a JSON Schema themselves
+@Tool({ name: 'forecast_arktype', inputSchema: type({ city: 'string>=2', 'days?': 'number' }) })
+
+// Plain JSON Schema: jsonSchema<T>() types execute()'s input
+@Tool({
+  name: 'forecast_json',
+  inputSchema: jsonSchema<{ city: string }>({ type: 'object', properties: { city: { type: 'string' } }, required: ['city'] }),
+})
+```
+
+- Validation runs through the library's own `~standard.validate`, sync or async. Invalid arguments answer the same `INVALID_INPUT` result for every library, each issue with its `path` and `message`.
+- `tools/list` lists the library's JSON Schema (`~standard.jsonSchema`). For a schema that gives none, set `inputJsonSchema` (or `outputJsonSchema`); without it the server does not start (`ENTRY_SCHEMA_INVALID`, naming the tool).
+- The input's JSON Schema must describe an object, as MCP lists a tool's arguments as an object.
+- `execute()` is typed from the schema. A plain JSON Schema gives `Record<string, unknown>` unless wrapped in `jsonSchema<T>()`.
+- Jobs, agents and a workflow's `inputSchema` take the same schemas.
 
 ## Field types
 

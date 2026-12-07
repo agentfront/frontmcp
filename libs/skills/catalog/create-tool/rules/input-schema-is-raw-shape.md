@@ -1,6 +1,6 @@
 ---
 name: input-schema-is-raw-shape
-constraint: '`inputSchema` is a raw Zod shape, never `z.object(...)`.'
+constraint: 'With Zod, `inputSchema` is a raw Zod shape, never `z.object(...)`.'
 severity: required
 ---
 
@@ -8,7 +8,9 @@ severity: required
 
 ## The rule
 
-The top-level value of `inputSchema` is a plain object mapping field names to Zod types. The framework wraps it in `z.object(...)` internally and validates every call.
+With Zod, the top-level value of `inputSchema` is a plain object mapping field names to Zod types. The framework wraps it in `z.object(...)` internally and validates every call.
+
+A tool declared with another Standard Schema library (Valibot, ArkType, ...) or a plain JSON Schema passes that library's object schema as it is; see [Other schema libraries](../references/input-schema.md#other-schema-libraries).
 
 ## Good
 
@@ -48,9 +50,8 @@ inputSchema: z.union([z.object({...}), z.object({...})]),
 
 ## Why
 
-- **Type inference** — `ToolInputOf<{ inputSchema: typeof inputSchema }>` and the SDK's decorator inference both assume the raw-shape form. Wrapping breaks both.
-- **`@Tool` metadata** — the decorator reads `inputSchema` as a `Record<string, ZodType>` to compute the JSON schema published in `tools/list`. A wrapped `z.object` defeats this.
 - **Consistency** — every tool in the codebase uses the same form. A wrapped `inputSchema` is an outlier that confuses readers and breaks grep-based code search.
+- **Object input** — MCP lists a tool's arguments as an object. A top-level union or other non-object schema stops startup with `ENTRY_SCHEMA_INVALID`.
 
 If you legitimately need a union or transform for input, do it inside `execute()`:
 

@@ -16,6 +16,9 @@ description: Define the tool's output contract — Zod shape, primitives, media,
 | **Primitive literal** | Single value                                                                | `'string'`, `'number'`, `'boolean'`, `'date'`                      |
 | **Media literal**     | Binary / link content                                                       | `'image'`, `'audio'`, `'resource'`, `'resource_link'`              |
 | **Array of literals** | Multi-content response                                                      | `['string', 'image']` — text + image in one response               |
+| **Standard Schema**   | Structured JSON declared with Valibot, ArkType, ...                         | `type({ temp: 'number' })`, or a JSON Schema object                |
+
+A Standard Schema output validates synchronously and lists its `~standard.jsonSchema` (or `outputJsonSchema`); its undeclared keys follow the library, not `output.undeclaredKeys`.
 
 Two runtime facts that follow from the shape:
 

@@ -98,7 +98,8 @@ claude mcp add --transport http demo http://localhost:3000/mcp
 ```
 
 A tool is a class: `@Tool` describes it to the model, `inputSchema` validates its input with [Zod](https://zod.dev)
-(the SDK exports `z`), and `execute` returns the result. An `@App` groups tools, resources, prompts and providers, and
+(the SDK exports `z`) or any other [Standard Schema](https://standardschema.dev) library such as Valibot or ArkType, and
+`execute` returns the result. An `@App` groups tools, resources, prompts and providers, and
 `@FrontMcp` is the server. The [Quick Start](https://frontmcp.dev/learn) walks through each piece.
 
 <div align="center">
