@@ -292,6 +292,8 @@ export class AgentInstance<
     this.agentScope = new AgentScope(this.scope, this.id, metadata, this.record.provide, {
       ownerId: this.owner.id,
       providers: this.providerRegistry,
+      reachesParentTool: (name) =>
+        this.getModelTools().some((tool) => tool.kind === 'tool' && tool.via === 'parent-scope' && tool.name === name),
     });
 
     await this.agentScope.ready;
