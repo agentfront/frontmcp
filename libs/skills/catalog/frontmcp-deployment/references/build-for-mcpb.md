@@ -219,7 +219,7 @@ export default defineConfig({
 
 `frontmcp mcpb validate` checks the other side: every package `server/index.js` requires outside a `try`/`catch` must be
 a Node built-in or present in a `node_modules/` folder above it (`server/node_modules/`, or `node_modules/` at the
-archive root). A package FrontMCP itself loads only when a feature is configured (SQLite storage, Vercel KV,
+archive root). A package FrontMCP itself loads only when a feature is configured (SQLite storage, Upstash,
 observability, OpenTelemetry tracing, dynamic jobs, UI component transpiling) is a warning, not an error: list it in
 `build.dependencies.nativeAddons` if your server uses that feature.
 

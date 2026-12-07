@@ -60,7 +60,10 @@ What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 - [BC2-002](BREAKING_CHANGES.v2.md#bc2-002-express-cors-raw-body-and-content-type-are-not-peers-of-frontmcpsdk): express, cors, raw-body and content-type are not peers of @frontmcp/sdk
 - [BC2-051](BREAKING_CHANGES.v2.md#bc2-051-optional-parts-of-frontmcpsdk-are-optional-peer-dependencies): Optional parts of @frontmcp/sdk are optional peer dependencies
 - [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2
-- [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed (planned)
+- [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed
+
+**Vercel KV (BC2-052).** `@vercel/kv` is no longer a peer of any FrontMCP package. A server that used it installs
+`@upstash/redis` instead (`npm i @upstash/redis`); see "Removed options and APIs" for the config.
 
 Steps for packages:
 
@@ -499,7 +502,7 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
 
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
 - [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
-- [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed (planned)
+- [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed
 - [BC2-053](BREAKING_CHANGES.v2.md#bc2-053-the-pre-10-session-options-and-transportsessionmode-are-removed): The pre-1.0 session options and transport.sessionMode are removed (planned)
 - [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
 - [BC2-055](BREAKING_CHANGES.v2.md#bc2-055-the-orchestrated-auth-option-aliases-are-removed): The Orchestrated auth option aliases are removed (planned)
@@ -513,6 +516,28 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
 
 - `transport.http.preferEnvPort` (frontmcp.config) and ConfigPlugin's `applyPort`: removed by BC2-022, ignored with a
   notice.
+
+**Vercel KV storage (BC2-052).** Vercel moved every KV store to Upstash Redis, and FrontMCP 2.0 removes its Vercel KV
+storage. A config that still names it stops the server at startup with a message naming BC2-052. Use Upstash, over the
+same REST API: replace `'vercel-kv'` with `'upstash'`, a `vercelKv` block with `upstash`, and install
+`@upstash/redis`. Upstash reads `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`; a store Vercel migrated keeps
+its URL and token in `KV_REST_API_URL` and `KV_REST_API_TOKEN`, so pass those as `url` and `token`, or set the same
+values under the Upstash names. `frontmcp upgrade` makes these edits where the config is a literal.
+
+```typescript
+// 1.x
+@FrontMcp({ redis: { provider: 'vercel-kv' } })
+RememberPlugin.init({ type: 'vercel-kv' })
+await createStorage({ type: 'vercel-kv' })
+
+// 2.0
+@FrontMcp({ redis: { provider: 'upstash', url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] } })
+RememberPlugin.init({ type: 'upstash' })
+await createStorage({ type: 'upstash' })
+```
+
+To check: start the server once. The keys stay where they were (same `keyPrefix`), so sessions and cached entries are
+read as before. A server that reaches Redis over TCP can use `redis: { url: process.env.REDIS_URL }` instead.
 
 <!-- TODO: what to check, what to change, how to verify -->
 

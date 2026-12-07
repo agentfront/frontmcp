@@ -39,4 +39,4 @@ await limiter.reset('user:42', 60_000);
 
 ## Storage Requirements
 
-The limiter calls `mget`, `incr`, and `expire` on the storage adapter. Any backend that implements these operations (Memory, Redis, Vercel KV, Upstash) is compatible.
+The limiter calls `mget`, `incr`, and `expire` on the storage adapter. Any backend that implements these operations (Memory, Redis, Upstash) is compatible.

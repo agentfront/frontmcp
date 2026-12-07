@@ -70,7 +70,7 @@ After the common checklist, run the checklist for your deployment target.
 | Health & readiness endpoints (/healthz, /readyz)         | `references/health-readiness-endpoints.md` | Custom probes, Kubernetes, runtime-aware readiness  |
 | Standalone Node.js server with Docker                    | `references/production-node-server.md`     | Docker, health checks, Redis, scaling, CI/CD        |
 | Node.js SDK / direct client (npm package)                | `references/production-node-sdk.md`        | create()/connect() API, disposal, npm publishing    |
-| Vercel serverless / edge                                 | `references/production-vercel.md`          | Vercel config, edge runtime, cold starts, Vercel KV |
+| Vercel serverless / edge                                 | `references/production-vercel.md`          | Vercel config, edge runtime, cold starts, Upstash   |
 | Cloudflare Workers                                       | `references/production-cloudflare.md`      | Wrangler, Workers runtime, KV, Durable Objects      |
 | AWS Lambda                                               | `references/production-lambda.md`          | SAM template, cold starts, DynamoDB, API Gateway    |
 | CLI daemon (local MCP server)                            | `references/production-cli-daemon.md`      | Process manager, socket files, service registration |
@@ -95,7 +95,7 @@ After the common checklist, run the checklist for your deployment target.
 | Pattern            | Correct                                                   | Incorrect                                         | Why                                                                              |
 | ------------------ | --------------------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Checklist order    | Common checklist first, target-specific second            | Skip straight to vendor checklist                 | Common items (auth, rate limits, observability) gate all targets                 |
-| Storage            | Redis / Vercel KV in production                           | In-memory session/elicitation stores              | Memory stores reset on every cold start and don't span replicas                  |
+| Storage            | Redis / Upstash in production                             | In-memory session/elicitation stores              | Memory stores reset on every cold start and don't span replicas                  |
 | Health checks      | `/healthz` (liveness) + `/readyz` (readiness) endpoints   | Single `/health` endpoint that always returns 200 | Kubernetes/load balancers need separate liveness vs readiness signals            |
 | Secret loading     | Read from env vars (`process.env.X`)                      | Hardcode tokens / paste into config               | Hardcoded secrets leak via the build artefact and source control                 |
 | Build verification | Run `frontmcp doctor` + smoke test against built artefact | Trust local `dev` mode behaviour                  | Production targets (Vercel, Lambda, Cloudflare, browser) have different runtimes |
@@ -104,7 +104,7 @@ After the common checklist, run the checklist for your deployment target.
 
 | Problem                                       | Cause                                            | Solution                                                                                              |
 | --------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| Sessions disappear after a deploy             | Memory session store on a stateless platform     | Switch to Redis / Vercel KV; see `setup-redis` and `configure-session`                                |
+| Sessions disappear after a deploy             | Memory session store on a stateless platform     | Switch to Redis / Upstash; see `setup-redis` and `configure-session`                                  |
 | Liveness probe passes while requests fail     | `/healthz` doesn't exercise the request path     | Add `/readyz` that checks dependencies (DB, Redis, downstream APIs); see `health-readiness-endpoints` |
 | Cold-start latency above SLA                  | Heavy provider construction at request time      | Build shared clients once, in a GLOBAL provider; see `production-vercel` / `production-lambda`        |
 | Rate-limit exceeded under normal load         | Global throttle too tight, no per-tool overrides | Tune `throttle.requestsPerSecond`; add per-tool overrides; see `configure-throttle`                   |
@@ -196,7 +196,7 @@ Each reference has matching examples under [`examples/<reference>/`](./examples/
 | -------------------------------------------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`cold-start-optimization`](./examples/production-vercel/cold-start-optimization.md)         | Intermediate | Shows how to minimize cold start time by lazy-loading dependencies, avoiding heavy initialization at module scope, and caching expensive operations.  |
 | [`stateless-serverless-design`](./examples/production-vercel/stateless-serverless-design.md) | Advanced     | Shows a fully stateless server design that works on Vercel edge runtime with no Node.js-only APIs, using `@frontmcp/utils` for cross-platform crypto. |
-| [`vercel-edge-config`](./examples/production-vercel/vercel-edge-config.md)                   | Basic        | Shows how to configure a FrontMCP server for Vercel deployment with Vercel KV for session storage and correct route configuration.                    |
+| [`vercel-edge-config`](./examples/production-vercel/vercel-edge-config.md)                   | Basic        | Shows how to configure a FrontMCP server for Vercel deployment with Upstash for session storage and correct route configuration.                      |
 
 ### `health-readiness-endpoints`
 

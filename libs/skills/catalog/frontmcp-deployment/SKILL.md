@@ -1,6 +1,6 @@
 ---
 name: frontmcp-deployment
-description: 'Use when deploying, building for production, packaging, or shipping a FrontMCP server. Covers build targets (node, cli SEA binary, browser, embeddable SDK, mcpb archive for Claude Desktop, serverless) and deploying to Vercel (with Vercel KV), AWS Lambda (API Gateway, SAM, CDK), Cloudflare Workers (KV, D1, Durable Objects, v1.3 skills-only), and Node (multi-stage Docker, docker-compose, PM2, nginx), and mounting a server on a Next.js, Hono, Nuxt or SvelteKit route with the fetch handler. Also the frontmcp.deploy.yaml manifest plus GitHub Action push-resync, MCP client integration / .mcp.json for Claude Desktop, Claude Code, Cursor, and VS Code over stdio or HTTP, one shared local server for several stdio sessions (runShared), MCP protocol revisions (serving 2026-07-28 alongside 2024-11-05 through 2025-11-25), and listing a server in the MCP Registry (domain proof, SEP-2127 server card, AI Catalog). Triggers: deploy, build for production, dockerize, containerize, serverless, edge runtime, go live, ship it.'
+description: 'Use when deploying, building for production, packaging, or shipping a FrontMCP server. Covers build targets (node, cli SEA binary, browser, embeddable SDK, mcpb archive for Claude Desktop, serverless) and deploying to Vercel (with Upstash), AWS Lambda (API Gateway, SAM, CDK), Cloudflare Workers (KV, D1, Durable Objects, v1.3 skills-only), and Node (multi-stage Docker, docker-compose, PM2, nginx), and mounting a server on a Next.js, Hono, Nuxt or SvelteKit route with the fetch handler. Also the frontmcp.deploy.yaml manifest plus GitHub Action push-resync, MCP client integration / .mcp.json for Claude Desktop, Claude Code, Cursor, and VS Code over stdio or HTTP, one shared local server for several stdio sessions (runShared), MCP protocol revisions (serving 2026-07-28 alongside 2024-11-05 through 2025-11-25), and listing a server in the MCP Registry (domain proof, SEP-2127 server card, AI Catalog). Triggers: deploy, build for production, dockerize, containerize, serverless, edge runtime, go live, ship it.'
 tags:
   [router, deployment, node, vercel, lambda, cloudflare, cli, browser, sdk, guide, protocol, mcp-20260728, mcp-registry]
 category: deployment
@@ -57,7 +57,7 @@ Entry point for deploying and building FrontMCP servers. This skill helps you ch
 | Scenario                                                | Reference                          | Description                                                                                                                                      |
 | ------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Long-running server on VPS, Docker, or bare metal       | `deploy-to-node`                   | Node.js with stdio or HTTP transport, PM2/Docker for process management                                                                          |
-| Serverless with zero config and Vercel KV               | `deploy-to-vercel`                 | Vercel Functions with Streamable HTTP, Vercel KV for storage                                                                                     |
+| Serverless with zero config and Upstash                 | `deploy-to-vercel`                 | Vercel Functions with Streamable HTTP, Upstash for storage                                                                                       |
 | AWS serverless with API Gateway                         | `deploy-to-lambda`                 | Lambda + API Gateway with Streamable HTTP, DynamoDB or ElastiCache                                                                               |
 | Edge computing with global distribution                 | `deploy-to-cloudflare`             | Cloudflare Workers with KV or Durable Objects for storage                                                                                        |
 | Hosted FrontMCP (v1.3 skills-only model)                | `deploy-to-cloudflare-skills-only` | Cloudflare Worker as the MCP control plane; OpenAPI is capability inventory; agent uses 4 meta-tools + AgentScript; hot-reload via GitHub Action |
@@ -108,33 +108,33 @@ Beyond `frontmcp build`, the CLI provides commands for the full deployment lifec
 | Target     | Transport                   | Storage               | Cold Start | Stateful | Best For                         |
 | ---------- | --------------------------- | --------------------- | ---------- | -------- | -------------------------------- |
 | Node       | stdio, SSE, Streamable HTTP | Redis, SQLite, memory | None       | Yes      | Full-featured production servers |
-| Vercel     | Streamable HTTP (stateless) | Vercel KV             | ~250ms     | No       | Rapid deployment, hobby/startup  |
+| Vercel     | Streamable HTTP (stateless) | Upstash               | ~250ms     | No       | Rapid deployment, hobby/startup  |
 | Lambda     | Streamable HTTP (stateless) | DynamoDB, ElastiCache | ~500ms     | No       | AWS ecosystem, event-driven      |
 | Cloudflare | Streamable HTTP (stateless) | KV, Durable Objects   | ~5ms       | Limited  | Edge-first, global latency       |
 | CLI        | stdio                       | SQLite, memory        | None       | Yes      | Desktop tools, local agents      |
 | Browser    | In-process direct client    | memory                | None       | Yes      | Client-side AI, demos            |
 | SDK        | Programmatic                | Configurable          | None       | Yes      | Embedding in existing apps       |
 
-> **Note on storage:** Only `redis` and `vercel-kv` are SDK-native providers. DynamoDB, Cloudflare KV, D1, and Durable Objects are platform-side — wire them in your tools using the platform SDK / Workers bindings. The Cloudflare build adapter actively rejects `redis: { ... }` and `sqlite: { ... }` configs at build time because Workers has no Node TCP / fs.
+> **Note on storage:** Only `redis` and `upstash` are SDK-native providers. DynamoDB, Cloudflare KV, D1, and Durable Objects are platform-side — wire them in your tools using the platform SDK / Workers bindings. The Cloudflare build adapter actively rejects `redis: { ... }` and `sqlite: { ... }` configs at build time because Workers has no Node TCP / fs.
 >
 > **Note on browser:** "In-process direct client" means an in-memory `DirectClient` created via `connect()`/`create()` from `@frontmcp/sdk`. There is no separate "in-memory transport" — the client and server share the same JS heap.
 
 ## Cross-Cutting Patterns
 
-| Pattern               | Rule                                                                                                                                                                                                                                             |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Transport selection   | Stateful servers (Node, CLI) can use stdio or SSE; serverless must use Streamable HTTP (stateless)                                                                                                                                               |
-| Storage mapping       | SDK-native: `redis` (Node, Lambda+ElastiCache, CLI), `vercel-kv` (Vercel, can also work on Cloudflare via Upstash HTTP). Platform-side (you wire it in tools): DynamoDB, Cloudflare KV/D1/DO. Cloudflare build rejects `redis`/`sqlite` configs. |
-| Environment variables | Never hardcode secrets; use `.env` locally, platform secrets in production                                                                                                                                                                       |
-| Build command         | All targets: `frontmcp build --target <target>` produces optimized output                                                                                                                                                                        |
-| Entry point           | All targets require `export default` of the `@FrontMcp` class from `main.ts`                                                                                                                                                                     |
+| Pattern               | Rule                                                                                                                                                                                                                                            |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Transport selection   | Stateful servers (Node, CLI) can use stdio or SSE; serverless must use Streamable HTTP (stateless)                                                                                                                                              |
+| Storage mapping       | SDK-native: `redis` (Node, Lambda+ElastiCache, CLI), `upstash` (Vercel, can also work on Cloudflare vian Upstash HTTP). Platform-side (you wire it in tools): DynamoDB, Cloudflare KV/D1/DO. Cloudflare build rejects `redis`/`sqlite` configs. |
+| Environment variables | Never hardcode secrets; use `.env` locally, platform secrets in production                                                                                                                                                                      |
+| Build command         | All targets: `frontmcp build --target <target>` produces optimized output                                                                                                                                                                       |
+| Entry point           | All targets require `export default` of the `@FrontMcp` class from `main.ts`                                                                                                                                                                    |
 
 ## Common Patterns
 
 | Pattern            | Correct                                                 | Incorrect                   | Why                                                                          |
 | ------------------ | ------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------- |
 | Target selection   | Choose based on infrastructure constraints              | Choose based on familiarity | Each target has different transport, storage, and cold-start characteristics |
-| Serverless storage | Use platform-native storage (Vercel KV, DynamoDB)       | Use Redis on serverless     | Platform-native storage avoids VPC/connection overhead on cold starts        |
+| Serverless storage | Use platform-native storage (Upstash, DynamoDB)         | Use Redis on serverless     | Platform-native storage avoids VPC/connection overhead on cold starts        |
 | Environment config | Platform secrets (Vercel env, AWS SSM)                  | `.env` files in production  | Platform secrets are encrypted, rotatable, and not committed to git          |
 | Build verification | Run `frontmcp build --target <target>` before deploying | Deploy source code directly | Build step validates config, bundles dependencies, and optimizes output      |
 
@@ -160,7 +160,7 @@ Beyond `frontmcp build`, the CLI provides commands for the full deployment lifec
 | Problem                                                          | Cause                                                                                     | Solution                                                                                                                                                             |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Cold start timeout on serverless                                 | Bundle too large or heavy initialization                                                  | Lazy-load providers; reduce bundle with tree shaking; increase function timeout                                                                                      |
-| Session lost between requests                                    | Using memory storage on stateless serverless                                              | Switch to platform-native storage (Vercel KV, DynamoDB, etc.)                                                                                                        |
+| Session lost between requests                                    | Using memory storage on stateless serverless                                              | Switch to platform-native storage (Upstash, DynamoDB, etc.)                                                                                                          |
 | CORS errors on browser/web clients                               | HTTP CORS not configured                                                                  | Add CORS config via `configure-http` skill                                                                                                                           |
 | Build fails with missing module                                  | Node-only module in browser/edge build                                                    | Use conditional imports or `@frontmcp/utils` cross-platform utilities                                                                                                |
 | `TS2688: Cannot find type definition file for 'node'` under Yarn | An older CLI shelled out to `npx tsc`, which starts a process that never loads `.pnp.cjs` | Upgrade the CLI — the build now runs the project's own `typescript` with the current Node binary, or delegates to `yarn`/`pnpm`/`bun` when there is no local install |
@@ -240,11 +240,11 @@ Each reference has matching examples under [`examples/<reference>/`](./examples/
 
 ### `deploy-to-vercel`
 
-| Example                                                                               | Level        | Description                                                                                     |
-| ------------------------------------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------- |
-| [`vercel-mcp-endpoint-test`](./examples/deploy-to-vercel/vercel-mcp-endpoint-test.md) | Advanced     | Verify a Vercel-deployed FrontMCP server by testing health, tool listing, and tool invocation.  |
-| [`vercel-with-kv`](./examples/deploy-to-vercel/vercel-with-kv.md)                     | Basic        | Deploy a FrontMCP server to Vercel serverless functions with Vercel KV for session persistence. |
-| [`vercel-with-skills-cache`](./examples/deploy-to-vercel/vercel-with-skills-cache.md) | Intermediate | Deploy a FrontMCP server to Vercel with skills enabled and KV-backed skill caching.             |
+| Example                                                                               | Level        | Description                                                                                    |
+| ------------------------------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------- |
+| [`vercel-mcp-endpoint-test`](./examples/deploy-to-vercel/vercel-mcp-endpoint-test.md) | Advanced     | Verify a Vercel-deployed FrontMCP server by testing health, tool listing, and tool invocation. |
+| [`vercel-with-upstash`](./examples/deploy-to-vercel/vercel-with-upstash.md)           | Basic        | Deploy a FrontMCP server to Vercel serverless functions with Upstash for session persistence.  |
+| [`vercel-with-skills-cache`](./examples/deploy-to-vercel/vercel-with-skills-cache.md) | Intermediate | Deploy a FrontMCP server to Vercel with skills enabled and KV-backed skill caching.            |
 
 ### `mcp-client-integration`
 

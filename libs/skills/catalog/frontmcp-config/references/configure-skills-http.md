@@ -251,15 +251,15 @@ Memory cache is the default; for multi-pod deployments use Redis or another supp
 
 `skillsConfig.audit` enables a tamper-evident, hash-chained audit log of skill action executions (authority pass / authority fail / HTTP success / HTTP failure phases). Records are signed and chained so that any later mutation breaks verification.
 
-| Field                  | Type                          | Default   | Description                                                                                               |
-| ---------------------- | ----------------------------- | --------- | --------------------------------------------------------------------------------------------------------- |
-| `enabled`              | `boolean`                     | `false`   | Turn the audit writer on                                                                                  |
-| `signer`               | `SkillAuditSigner`            | dev HS256 | The signer used to sign each record. **Use `Rs256AuditSigner` in production.**                            |
-| `store`                | `SkillAuditStore`             | memory    | Where records are persisted. Use `StorageAdapterAuditStore` for Redis/Vercel KV/SQLite-backed persistence |
-| `metrics`              | `SkillAuditMetrics`           | unset     | Counts failed and dropped writes. Build it with `createSkillAuditMetrics({ createCounter })`              |
-| `subjectMode`          | `'plain' \| 'hash' \| 'omit'` | `'hash'`  | Redaction policy for the subject (e.g., user ID) embedded in each record                                  |
-| `subjectHashSecret`    | `string \| Uint8Array`        | derived   | HMAC key for `'hash'` (at least 32 bytes). Unset: derived from the signer's key material (see below)      |
-| `headAnchorIntervalMs` | `number`                      | unset     | Reserved for out-of-band head anchoring (tail-truncation detection); validated but not read yet           |
+| Field                  | Type                          | Default   | Description                                                                                             |
+| ---------------------- | ----------------------------- | --------- | ------------------------------------------------------------------------------------------------------- |
+| `enabled`              | `boolean`                     | `false`   | Turn the audit writer on                                                                                |
+| `signer`               | `SkillAuditSigner`            | dev HS256 | The signer used to sign each record. **Use `Rs256AuditSigner` in production.**                          |
+| `store`                | `SkillAuditStore`             | memory    | Where records are persisted. Use `StorageAdapterAuditStore` for Redis/Upstash/SQLite-backed persistence |
+| `metrics`              | `SkillAuditMetrics`           | unset     | Counts failed and dropped writes. Build it with `createSkillAuditMetrics({ createCounter })`            |
+| `subjectMode`          | `'plain' \| 'hash' \| 'omit'` | `'hash'`  | Redaction policy for the subject (e.g., user ID) embedded in each record                                |
+| `subjectHashSecret`    | `string \| Uint8Array`        | derived   | HMAC key for `'hash'` (at least 32 bytes). Unset: derived from the signer's key material (see below)    |
+| `headAnchorIntervalMs` | `number`                      | unset     | Reserved for out-of-band head anchoring (tail-truncation detection); validated but not read yet         |
 
 The audit module lives in `@frontmcp/adapters/skills`, which the SDK does not import. `@frontmcp/plugin-skilled-openapi` registers it when the plugin is installed; without the plugin, register it once at boot with `setSkillAuditFactory(() => auditModule)` (see `skill-audit-log`). With `audit.enabled` and no module registered, the server runs without the audit log in development and refuses to start when `NODE_ENV` is `production`; a `signer` and `store` do not replace the module.
 

@@ -2,25 +2,25 @@
 name: vercel-deployment-readme
 reference: readme-guide
 level: intermediate
-description: 'Generate a README for a FrontMCP server deployed to Vercel with Vercel KV storage.'
-tags: [setup, vercel-kv, vercel, readme, deployment]
+description: 'Generate a README for a FrontMCP server deployed to Vercel with Upstash storage.'
+tags: [setup, upstash, vercel, readme, deployment]
 features:
   - 'Vercel-specific deployment instructions with `frontmcp build --target vercel` and `vercel deploy`'
-  - 'Vercel KV environment variables (`KV_REST_API_URL`, `KV_REST_API_TOKEN`) noted as auto-injected'
+  - 'Upstash environment variables (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`) listed with where they come from'
   - '`vercel.json` configuration reference for route setup'
   - 'Consistent README structure adapted to the Vercel deployment target'
 ---
 
 # Vercel Deployment README
 
-Generate a README for a FrontMCP server deployed to Vercel with Vercel KV storage.
+Generate a README for a FrontMCP server deployed to Vercel with Upstash storage.
 
 ## Code
 
 ```markdown
 # My Vercel MCP Server
 
-A serverless FrontMCP MCP server running on Vercel with Vercel KV for session storage.
+A serverless FrontMCP MCP server running on Vercel with Upstash for session storage.
 
 ## Features
 
@@ -62,10 +62,10 @@ Set secrets via: `vercel env add REDIS_URL`
 
 ## Environment Variables
 
-| Variable            | Required | Description                              |
-| ------------------- | -------- | ---------------------------------------- |
-| `KV_REST_API_URL`   | Yes      | Vercel KV REST API URL (auto-injected)   |
-| `KV_REST_API_TOKEN` | Yes      | Vercel KV REST API token (auto-injected) |
+| Variable                   | Required | Description                                 |
+| -------------------------- | -------- | ------------------------------------------- |
+| `UPSTASH_REDIS_REST_URL`   | Yes      | Upstash REST URL (from the Upstash store)   |
+| `UPSTASH_REDIS_REST_TOKEN` | Yes      | Upstash REST token (from the Upstash store) |
 
 ## Development
 
@@ -81,7 +81,7 @@ MIT
 ## What This Demonstrates
 
 - Vercel-specific deployment instructions with `frontmcp build --target vercel` and `vercel deploy`
-- Vercel KV environment variables (`KV_REST_API_URL`, `KV_REST_API_TOKEN`) noted as auto-injected
+- Upstash environment variables (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`) listed with where they come from
 - `vercel.json` configuration reference for route setup
 - Consistent README structure adapted to the Vercel deployment target
 

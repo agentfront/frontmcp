@@ -41,7 +41,7 @@ takes the duty over once the lease runs out.
 
 - `@frontmcp/storage-sqlite` installed, where the leases live by default; it runs on Node's `node:sqlite`, or on
   `better-sqlite3`, an optional peer, when it is installed (see `setup-sqlite`). A server with a top-level `redis` keeps them in Redis instead.
-- For `scope: 'cluster'`, a top-level `redis` (a Redis provider, not Vercel KV): the one lease every machine shares
+- For `scope: 'cluster'`, a top-level `redis` (a Redis provider, not Upstash): the one lease every machine shares
   lives there. Without it the server refuses to start.
 - A distinctive server `info.name`: leases are per server name. Two servers with different names never share a lease;
   two different servers with the same name on one machine (two projects both called `demo`) share every duty of the same
@@ -429,7 +429,7 @@ Each run is a work span named by the duty, so with `observability.stalls` on, a 
 | --------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | The duty never runs                           | Not in `providers`; a `createContainer()` without `runBackground`; serverless | Register it; pass `runBackground: true`; run it in a long-lived process                       |
 | A cron duty did not run at startup            | It waits for its next scheduled time                                          | Nothing to fix; trigger the work another way when it must also run at startup                 |
-| `ClusterScopeNeedsRedisError` at startup      | A `'cluster'` duty and no top-level `redis` (or a Vercel KV one)              | Add `redis` to `@FrontMcp()` or `createContainer()`, or use `scope: 'machine'`                |
+| `ClusterScopeNeedsRedisError` at startup      | A `'cluster'` duty and no top-level `redis` (or an Upstash one)               | Add `redis` to `@FrontMcp()` or `createContainer()`, or use `scope: 'machine'`                |
 | `InvalidDutyCronError` at startup             | The `cron` expression can't be read, has a year field, or never matches       | Fix the expression: 5 fields, or 6 with seconds first                                         |
 | A cron duty runs an hour off                  | The expression is read in UTC                                                 | Set `timezone` to the IANA zone the schedule is meant in                                      |
 | `already runs elsewhere` with one server      | Another server on the machine has the same `info.name` and duty name          | Give the server a distinctive `info.name`, or the duty its own `name`                         |

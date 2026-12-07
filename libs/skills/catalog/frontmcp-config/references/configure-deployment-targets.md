@@ -118,7 +118,7 @@ frontmcp build --target vercel
 | ------------- | ---------------- | --------------------- | ----------------------- |
 | `node`        | HTTP, SSE, stdio | Redis, SQLite, memory | VPS, Docker, bare metal |
 | `distributed` | HTTP             | Redis (required)      | Multi-pod with HA       |
-| `vercel`      | HTTP             | Vercel KV             | Serverless with Vercel  |
+| `vercel`      | HTTP             | Upstash               | Serverless with Vercel  |
 | `lambda`      | HTTP             | DynamoDB, ElastiCache | AWS serverless          |
 | `cloudflare`  | HTTP             | KV, Durable Objects   | Edge computing          |
 | `browser`     | In-memory        | Memory                | Web browser             |

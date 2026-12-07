@@ -225,7 +225,7 @@ Only update:
 | Example                                                                            | Level        | Description                                                                                            |
 | ---------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------ |
 | [`node-server-readme`](../examples/readme-guide/node-server-readme.md)             | Basic        | Generate a README for a FrontMCP server deployed as a Docker/Node.js service with tools and resources. |
-| [`vercel-deployment-readme`](../examples/readme-guide/vercel-deployment-readme.md) | Intermediate | Generate a README for a FrontMCP server deployed to Vercel with Vercel KV storage.                     |
+| [`vercel-deployment-readme`](../examples/readme-guide/vercel-deployment-readme.md) | Intermediate | Generate a README for a FrontMCP server deployed to Vercel with Upstash storage.                       |
 
 > See all examples in [`examples/readme-guide/`](../examples/readme-guide/)
 

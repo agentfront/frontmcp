@@ -180,7 +180,7 @@ export interface SkillCatalogEntry {
    * frontmatter.
    */
   priority?: number;
-  /** Target-specific storage defaults (e.g., { node: 'redis-docker', vercel: 'vercel-kv' }) */
+  /** Target-specific storage defaults (e.g., { node: 'redis-docker', vercel: 'upstash' }) */
   storageDefault?: Record<string, string>;
   /** Tags for secondary filtering and search */
   tags: string[];

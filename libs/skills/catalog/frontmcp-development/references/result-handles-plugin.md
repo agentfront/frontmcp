@@ -35,7 +35,7 @@ encrypted, under keys derived from the handle and its owner, so it holds nothing
 ## Prerequisites
 
 - `@frontmcp/sdk` and `@frontmcp/plugin-result-handles` on the same version
-- A shared store (Redis, Vercel KV, Upstash or SQLite) when the server runs on more than one instance
+- A shared store (Redis, Upstash or SQLite) when the server runs on more than one instance
 
 ## Steps
 

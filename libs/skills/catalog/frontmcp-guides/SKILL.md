@@ -76,7 +76,7 @@ Before writing any code, answer these questions:
 ### 3. How is it secured?
 
 - Public (no auth), transparent (passthrough), local (self-contained), or remote (OAuth)? (see `configure-auth`)
-- What session storage? Memory (dev), Redis (prod), Vercel KV (serverless)? (see `configure-session`)
+- What session storage? Memory (dev), Redis (prod), Upstash (serverless)? (see `configure-session`)
 
 ### 4. Where does it deploy?
 

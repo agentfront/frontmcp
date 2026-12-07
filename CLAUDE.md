@@ -541,7 +541,7 @@ const store = new RedisElicitationStore(client, logger); // DON'T DO THIS
 
 **Factory Pattern Benefits:**
 
-- Automatic provider detection (Redis, Vercel KV, etc.)
+- Automatic provider detection (Redis, Upstash, etc.)
 - Consistent key prefix handling
 - Lazy-loading of dependencies (avoids bundling ioredis when not used)
 - Built-in error handling and logging
@@ -552,7 +552,7 @@ const store = new RedisElicitationStore(client, logger); // DON'T DO THIS
 
 1. Create a factory file (e.g., `my-store.factory.ts`)
 2. Use `RedisOptions` type for configuration
-3. Use type guards (`isRedisProvider()`, `isVercelKvProvider()`) for provider detection
+3. Use type guards (`isRedisProvider()`, `isUpstashProvider()`) for provider detection
 4. Lazy-require implementations: `const { MyStore } = require('./my.store')`
 5. Return store type information: `{ store, type: 'redis' | 'memory' }`
 6. Handle Edge runtime restrictions (throw if memory not supported)

@@ -1,19 +1,19 @@
 ---
-name: hybrid-vercel-kv-with-pubsub
+name: hybrid-upstash-with-pubsub
 reference: setup-redis
 level: advanced
-description: 'Use Vercel KV for session storage and a separate Redis instance for pub/sub resource subscriptions in distributed multi-instance deployments.'
-tags: [setup, vercel-kv, redis, vercel, session, hybrid]
+description: 'Use Upstash for session storage and a separate Redis instance for pub/sub resource subscriptions in distributed multi-instance deployments.'
+tags: [setup, upstash, redis, vercel, session, hybrid]
 features:
-  - 'Vercel KV handles sessions (`redis` config) while a real Redis handles pub/sub (`pubsub` config)'
-  - 'Vercel KV does not support pub/sub operations, so a separate Redis instance is required for distributed setups'
+  - 'Upstash handles sessions (`redis` config) while a real Redis handles pub/sub (`pubsub` config)'
+  - "The `redis` option's Upstash store has no pub/sub, so a separate Redis instance is required for distributed setups"
   - 'Resource subscriptions across multiple server instances rely on the `pubsub` config for cross-instance notifications (single-instance servers use in-memory subscriptions automatically)'
-  - "The `pubsub` field accepts `provider: 'redis'` only (no Vercel KV support)"
+  - "The `pubsub` field accepts `provider: 'redis'` only (no Upstash support)"
 ---
 
-# Hybrid Vercel KV with Redis Pub/Sub
+# Hybrid Upstash with Redis Pub/Sub
 
-Use Vercel KV for session storage and a separate Redis instance for pub/sub resource subscriptions in distributed multi-instance deployments.
+Use Upstash for session storage and a separate Redis instance for pub/sub resource subscriptions in distributed multi-instance deployments.
 
 > **Note:** Single-server deployments (stdio, binary, or single-instance HTTP) do not need pub/sub — resource subscriptions work in-memory out of the box.
 
@@ -32,7 +32,7 @@ import { FrontMcp } from '@frontmcp/sdk';
   ],
   transport: { protocol: 'modern' },
   redis: {
-    provider: 'vercel-kv',
+    provider: 'upstash',
     keyPrefix: 'mcp:',
   },
   pubsub: {
@@ -70,10 +70,10 @@ REDIS_PUBSUB_PASSWORD=secret
 
 ## What This Demonstrates
 
-- Vercel KV handles sessions (`redis` config) while a real Redis handles pub/sub (`pubsub` config)
-- Vercel KV does not support pub/sub operations, so a separate Redis instance is required for distributed setups
+- Upstash handles sessions (`redis` config) while a real Redis handles pub/sub (`pubsub` config)
+- The `redis` option's Upstash store has no pub/sub, so a separate Redis instance is required for distributed setups
 - Resource subscriptions across multiple server instances rely on the `pubsub` config for cross-instance notifications (single-instance servers use in-memory subscriptions automatically)
-- The `pubsub` field accepts `provider: 'redis'` only (no Vercel KV support)
+- The `pubsub` field accepts `provider: 'redis'` only (no Upstash support)
 
 ## Related
 

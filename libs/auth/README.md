@@ -18,7 +18,7 @@ Use the same version as `@frontmcp/sdk`. It needs Node.js 24 or later.
 | -------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@frontmcp/lazy-zod`       | Yes      | The option schemas. `@frontmcp/sdk` already brings it; it needs `zod` 4.                                                                                                                                                                                                                                |
 | `ioredis`                  | No       | Redis-backed stores: `tokenStorage: { redis }` in `local` and `remote` modes, `RedisSessionStore`, and others. The `redis` block takes `host`/`port`, a `url`, a Redis Cluster (`cluster: true`, or `cluster: { nodes }`), or a `client` you made (ioredis or node-redis), which FrontMCP never closes. |
-| `@vercel/kv`               | No       | `VercelKvSessionStore`.                                                                                                                                                                                                                                                                                 |
+| `@upstash/redis`           | No       | `UpstashSessionStore`.                                                                                                                                                                                                                                                                                  |
 | `@frontmcp/storage-sqlite` | No       | `tokenStorage: { sqlite }`.                                                                                                                                                                                                                                                                             |
 
 ## Usage
@@ -150,7 +150,7 @@ const { issuer } = await idp.start();
 - **Native sign-in** (`@frontmcp/auth/native`): `signInNative`, `getNativeTokens` and `signOutNative` for a CLI or desktop client, with `memoryTokenStore`, `fileTokenStore` or your own `NativeTokenStore`.
 - **Testing** (`@frontmcp/auth/testing`): `MockOAuthServer` and `TestTokenFactory`, with strict PKCE, resource indicators and several test users as options.
 - **Schemas** (`@frontmcp/auth/schemas`, since 1.15): `authOptionsSchema` and the other option, session and claim schemas, with the helpers that read them (`parseAuthOptions`, `detectPrincipal`, `encryptJson`), without the rest of the package. The root entry takes these from the subpath, so both hand back the same values. `@frontmcp/sdk` loads only this part for a server without auth.
-- **Storage**: memory, Redis, Vercel KV and SQLite stores for sessions, authorization codes and tokens, and encrypted storage for secrets (`EncryptedTypedStorage`, `TokenVault`). See [Local auth storage](https://frontmcp.dev/reference/auth/local#storage).
+- **Storage**: memory, Redis, Upstash and SQLite stores for sessions, authorization codes and tokens, and encrypted storage for secrets (`EncryptedTypedStorage`, `TokenVault`). See [Local auth storage](https://frontmcp.dev/reference/auth/local#storage).
 
 ## Docs
 

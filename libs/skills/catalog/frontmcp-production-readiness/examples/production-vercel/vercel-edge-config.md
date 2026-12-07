@@ -5,7 +5,7 @@ level: basic
 description: 'Checklist for verifying the Vercel Build Output API v3 artifact and edge config produced by `frontmcp build --target vercel`. **Note:** configuration authoring lives in `frontmcp-deployment → references/deploy-to-vercel.md`; this file is checklist-only.'
 tags:
   - production
-  - vercel-kv
+  - upstash
   - vercel
   - session
   - serverless
@@ -13,7 +13,7 @@ tags:
 features:
   - Verify `frontmcp build --target vercel` produced `.vercel/output/functions/index.func/handler.cjs`
   - No hand-written `vercel.json` `builds`/`routes` — the build adapter uses Build Output API v3
-  - "Verify Vercel KV (`provider: 'vercel-kv'`) is configured for session/cache state"
+  - "Verify Upstash (`provider: 'upstash'`) is configured for session/cache state"
   - Verify CORS origins include `VERCEL_URL` and any custom production domain
 ---
 
@@ -33,7 +33,7 @@ Checklist for verifying the Vercel Build Output API v3 artifact and edge config 
 
 ## Runtime config (`@FrontMcp` decorator)
 
-- [ ] `redis: { provider: 'vercel-kv' }` for session/cache state (in-memory is per-invocation only)
+- [ ] `redis: { provider: 'upstash' }` for session/cache state (in-memory is per-invocation only)
 - [ ] `cors.origin` is an explicit allowlist (`VERCEL_URL`, custom domain) — never `*` in production
 - [ ] No SQLite usage (no persistent filesystem on Vercel functions)
 - [ ] No `setInterval` / background timers — they don't survive freeze
@@ -48,7 +48,7 @@ Checklist for verifying the Vercel Build Output API v3 artifact and edge config 
 
 - [ ] All required env vars set in Vercel project settings (`Production` + `Preview` scopes)
 - [ ] No secrets committed to `vercel.json` or `.env`
-- [ ] `KV_REST_API_URL` / `KV_REST_API_TOKEN` linked from the KV integration
+- [ ] `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` set from the Upstash store
 
 ## Deploy & monitoring
 
@@ -60,7 +60,7 @@ Checklist for verifying the Vercel Build Output API v3 artifact and edge config 
 
 - Verify `frontmcp build --target vercel` produced `.vercel/output/functions/index.func/handler.cjs`
 - No hand-written `vercel.json` `builds`/`routes` — the build adapter uses Build Output API v3
-- Verify Vercel KV (`provider: 'vercel-kv'`) is configured for session/cache state
+- Verify Upstash (`provider: 'upstash'`) is configured for session/cache state
 - Verify CORS origins include `VERCEL_URL` and any custom production domain
 
 ## Related
