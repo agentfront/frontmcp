@@ -9,12 +9,13 @@ import {
   type EventSchemaType,
 } from '../metadata';
 import { FrontMcpEventTokens } from '../tokens';
+import { PARSE_ONCE } from '../utils/parse-once';
 
 const FUNCTION_EVENT = 'function-event';
 
 /** Validates what `@Event` or `event()` was given and returns the metadata with its defaults. */
 function parseEventMetadata(providedMetadata: unknown): EventMetadata {
-  const result = frontMcpEventMetadataSchema.safeParse(providedMetadata);
+  const result = frontMcpEventMetadataSchema.safeParse(providedMetadata, PARSE_ONCE);
   if (result.success) return result.data as EventMetadata;
   const [issue] = result.error.issues;
   throw new InvalidDecoratorMetadataError('Event', issue.path.join('.'), issue.message);

@@ -157,8 +157,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +135 and +135: remote mode's dcr policy and its per-IP registration limit (#1707)
   // Then +1,458 and +1,458: the built-in request, session, tool call and auth counters (#1707)
   // Then +5,189 and +5,190: idempotency keys, file-based registration and their follow-ups (#1638, #1639)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_419_535 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_426_728 },
+  // Then +943 and +949: configs and app metadata parsed with the schemas of the keys they set (#948)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_420_478 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_427_677 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -240,7 +241,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +134: remote mode's dcr policy and its per-IP registration limit (#1707)
 // Then +14: the built-in request, session, tool call and auth counters (#1707)
 // Then +8,448: idempotency keys, file-based registration and their follow-ups (#1638, #1639)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 828_636;
+// Then +262: configs and app metadata parsed with the schemas of the keys they set (#948)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 828_898;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

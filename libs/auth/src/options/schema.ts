@@ -21,6 +21,21 @@ export const authOptionsSchema = z.union([
   remoteAuthSchema,
 ]);
 
+const AUTH_OPTIONS_SCHEMA_OF_MODE = {
+  public: publicAuthOptionsSchema,
+  static: staticAuthOptionsSchema,
+  transparent: transparentAuthOptionsSchema,
+  local: localAuthSchema,
+  remote: remoteAuthSchema,
+} as const;
+
+/** The member of {@link authOptionsSchema} that parses `options` of this `mode`, so a parser builds only that one (#948). */
+export function authOptionsSchemaOfMode(mode: unknown) {
+  return typeof mode === 'string' && Object.hasOwn(AUTH_OPTIONS_SCHEMA_OF_MODE, mode)
+    ? AUTH_OPTIONS_SCHEMA_OF_MODE[mode as keyof typeof AUTH_OPTIONS_SCHEMA_OF_MODE]
+    : undefined;
+}
+
 // ============================================
 // TYPE EXPORTS
 // ============================================

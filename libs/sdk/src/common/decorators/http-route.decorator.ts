@@ -12,6 +12,7 @@ import {
   type HttpRouteMetadata,
   type HttpRouteTopicSource,
 } from '../metadata/http-route.metadata';
+import { PARSE_ONCE } from '../utils/parse-once';
 
 const httpRouteMetadataSchema = z
   .object({
@@ -68,7 +69,7 @@ const httpRouteMetadataSchema = z
  */
 export function HttpRoute(metadata: HttpRouteMetadata): (target: HttpRouteType) => void {
   return (target) => {
-    const result = httpRouteMetadataSchema.safeParse(metadata);
+    const result = httpRouteMetadataSchema.safeParse(metadata, PARSE_ONCE);
     if (!result.success) {
       const [issue] = result.error.issues;
       throw new InvalidDecoratorMetadataError('HttpRoute', issue.path.join('.') || 'metadata', issue.message);

@@ -5,6 +5,7 @@ import { type DutyInterface } from '../interfaces/duty.interface';
 import { dutyMetadataSchema, type DutyMetadata } from '../metadata/duty.metadata';
 import { defineDutyMetadata } from '../metadata/duty.resolved';
 import { FrontMcpProviderTokens } from '../tokens';
+import { PARSE_ONCE } from '../utils/parse-once';
 
 type DutyClass = abstract new (...args: never[]) => DutyInterface;
 
@@ -15,7 +16,7 @@ type DutyClass = abstract new (...args: never[]) => DutyInterface;
  */
 export function Duty(metadata: DutyMetadata): (target: DutyClass) => void {
   return (target) => {
-    const result = dutyMetadataSchema.safeParse(metadata);
+    const result = dutyMetadataSchema.safeParse(metadata, PARSE_ONCE);
     if (!result.success) {
       const [issue] = result.error.issues;
       throw new InvalidDecoratorMetadataError('Duty', issue.path.join('.'), issue.message);

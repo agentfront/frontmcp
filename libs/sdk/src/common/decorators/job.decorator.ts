@@ -15,6 +15,7 @@ import { frontMcpJobMetadataSchema, type JobMetadata } from '../metadata/job.met
 import { JobKind, type JobEsmTargetRecord, type JobRemoteRecord } from '../records/job.record';
 import { extendedJobMetadata, FrontMcpJobTokens } from '../tokens';
 import { captureCallerFile } from '../utils/caller-dir.utils';
+import { PARSE_ONCE } from '../utils/parse-once';
 import { validateRemoteUrl } from '../utils/validate-remote-url';
 import { type ToolInputOf, type ToolOutputOf } from './tool.decorator';
 
@@ -27,7 +28,7 @@ const JOB_DECORATOR_BASENAMES = ['job.decorator.ts', 'job.decorator.js', 'job.de
 function _FrontMcpJob(providedMetadata: JobMetadata): ClassDecorator {
   const declaringModule = captureCallerFile(JOB_DECORATOR_BASENAMES);
   return (target: any) => {
-    const metadata = frontMcpJobMetadataSchema.parse(providedMetadata);
+    const metadata = frontMcpJobMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     registerWorkerJob(target, providedMetadata, declaringModule);
     Reflect.defineMetadata(FrontMcpJobTokens.type, true, target);
     const extended = {};
@@ -61,7 +62,7 @@ function frontMcpJob<
 ): (handler: FrontMcpJobExecuteHandler<InSchema, OutSchema>) => () => FrontMcpJobExecuteHandler<InSchema, OutSchema> {
   const declaringModule = captureCallerFile(JOB_DECORATOR_BASENAMES);
   return (execute) => {
-    const metadata = frontMcpJobMetadataSchema.parse(providedMetadata);
+    const metadata = frontMcpJobMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     registerWorkerJob(execute, providedMetadata, declaringModule);
     const jobFunction = function () {
       return execute;

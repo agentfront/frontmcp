@@ -10,6 +10,7 @@ import { SkillKind, type SkillValueRecord } from '../records';
 import { type SkillEsmTargetRecord, type SkillRemoteRecord } from '../records/skill.record';
 import { extendedSkillMetadata, FrontMcpSkillTokens, skillCallerDir } from '../tokens';
 import { captureCallerDir } from '../utils/caller-dir.utils';
+import { PARSE_ONCE } from '../utils/parse-once';
 import { validateRemoteUrl } from '../utils/validate-remote-url';
 
 /** Basenames of THIS decorator file, skipped so the captured frame is the user's skill module. */
@@ -87,7 +88,7 @@ function FrontMcpSkill(providedMetadata: SkillMetadata): ClassDecorator {
   const callerDir = resolveCallerDir();
 
   return (target: object) => {
-    const metadata = skillMetadataSchema.parse(providedMetadata);
+    const metadata = skillMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     Reflect.defineMetadata(FrontMcpSkillTokens.type, true, target);
 
     const extended: Record<string, unknown> = {};
@@ -163,7 +164,7 @@ function FrontMcpSkill(providedMetadata: SkillMetadata): ClassDecorator {
  * ```
  */
 function frontMcpSkill(providedMetadata: SkillMetadata): SkillValueRecord {
-  const parsedMetadata = skillMetadataSchema.parse(providedMetadata);
+  const parsedMetadata = skillMetadataSchema.parse(providedMetadata, PARSE_ONCE);
 
   // Create a unique symbol for this skill
   const skillToken = Symbol(`skill:${parsedMetadata.name}`);

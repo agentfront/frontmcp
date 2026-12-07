@@ -5,6 +5,7 @@ import { type WorkerInterface } from '../interfaces/worker.interface';
 import { workerMetadataSchema, type WorkerMetadata } from '../metadata/worker.metadata';
 import { defineWorkerMetadata } from '../metadata/worker.resolved';
 import { FrontMcpProviderTokens } from '../tokens';
+import { PARSE_ONCE } from '../utils/parse-once';
 
 type WorkerClass = abstract new (...args: never[]) => WorkerInterface;
 
@@ -16,7 +17,7 @@ type WorkerClass = abstract new (...args: never[]) => WorkerInterface;
  */
 export function Worker(metadata: WorkerMetadata): (target: WorkerClass) => void {
   return (target) => {
-    const result = workerMetadataSchema.safeParse(metadata);
+    const result = workerMetadataSchema.safeParse(metadata, PARSE_ONCE);
     if (!result.success) {
       const [issue] = result.error.issues;
       throw new InvalidDecoratorMetadataError('Worker', issue.path.join('.'), issue.message);

@@ -5,12 +5,12 @@ import { idFromString } from '@frontmcp/utils';
 import { InvalidDecoratorMetadataError } from '../../errors/decorator.errors';
 import { defaultEsmNamespace, parsePackageSpecifier } from '../../esm-loader/package-specifier';
 import {
-  frontMcpLocalAppMetadataSchema,
   type EsmAppOptions,
   type LocalAppMetadata,
   type RemoteAppMetadata,
   type RemoteUrlAppOptions,
 } from '../metadata';
+import { safeParseSetAppKeys } from '../metadata/set-config-keys.parse';
 import { FrontMcpLocalAppTokens } from '../tokens';
 import { captureCallerDir } from '../utils/caller-dir.utils';
 import { validateRemoteUrl } from '../utils/validate-remote-url';
@@ -51,7 +51,7 @@ function FrontMcpApp(providedMetadata: LocalAppMetadata): ClassDecorator {
   return (target: Function) => {
     const withSourceDir =
       sourceDir && !providedMetadata.__sourceDir ? { ...providedMetadata, __sourceDir: sourceDir } : providedMetadata;
-    const { error, data: metadata } = frontMcpLocalAppMetadataSchema.safeParse(withSourceDir);
+    const { error, data: metadata } = safeParseSetAppKeys(withSourceDir);
     if (error) {
       const formatted = error.format();
       if (formatted.plugins) {
