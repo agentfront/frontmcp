@@ -567,4 +567,20 @@ describe('the outcomes of a connect page, as credential uses (#1672)', () => {
 
     expect(outcomes().at(-1)).toEqual({ type: 'connect-refused', providers: ['crm'], reason: 'exhausted' });
   });
+
+  it('reports a link opened after it expired, and still refuses it', async () => {
+    const connectPath = await connectPathFrom(server, await tokenFor('tess'));
+    const later = Date.now() + 11 * 60_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => later);
+    try {
+      const page = await submit(server, connectPath, 'crm_tess_t3ss', signedInBrowser(server, 'tess'));
+
+      expect(page).toContain('invalid or has expired');
+    } finally {
+      jest.restoreAllMocks();
+    }
+
+    expect(outcomes()).toEqual([{ type: 'connect-refused', providers: ['crm'], reason: 'expired' }]);
+    expect(uses[0].caller.user?.sub).toBe('tess');
+  });
 });

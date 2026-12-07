@@ -124,6 +124,18 @@ export class AuthProvidersConnect {
 
   /** The link a token carries, when this server signed it, it is a connect link, and it has not expired. */
   verify(token: string): AuthProvidersConnectLink | undefined {
+    const link = this.signedLinkOf(token);
+    return link && Date.now() < link.exp ? link : undefined;
+  }
+
+  /** The link a token carries when this server signed it and it has expired: refused, and reported as `expired`. */
+  expiredLink(token: string): AuthProvidersConnectLink | undefined {
+    const link = this.signedLinkOf(token);
+    return link && Date.now() >= link.exp ? link : undefined;
+  }
+
+  /** The connect link a token carries, when this server signed it, whether or not it has expired. */
+  private signedLinkOf(token: string): AuthProvidersConnectLink | undefined {
     let signed: string;
     try {
       signed = new TextDecoder().decode(base64urlDecode(token));
@@ -135,8 +147,7 @@ export class AuthProvidersConnect {
     if (typeof link.user?.sub !== 'string' || typeof link.account !== 'string') return undefined;
     if (link.confirm !== undefined && link.confirm !== true) return undefined;
     if (link.connection !== undefined && !isCredentialConnection(link.connection)) return undefined;
-    if (!Number.isFinite(link.exp) || Date.now() >= link.exp) return undefined;
-    return link;
+    return Number.isFinite(link.exp) ? link : undefined;
   }
 
   /** The label of the page's field. */

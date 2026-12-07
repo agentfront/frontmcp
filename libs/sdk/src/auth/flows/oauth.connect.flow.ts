@@ -177,6 +177,8 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       await this.handleProviderConnect(connectPages, connectLink, method, token, fields ?? {});
       return;
     }
+    const expiredLink = connectPages?.expiredLink(token);
+    if (expiredLink) this.noteConnect(expiredLink, 'expired');
 
     const localAuth = this.scope.auth as LocalPrimaryAuth;
     const payload = localAuth.secret ? this.verifyToken(token, localAuth) : null;
