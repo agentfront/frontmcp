@@ -38,5 +38,6 @@ class OpsContextApp {}
     requiredScopes: [],
     allowAnonymous: false,
   },
+  metrics: { enabled: true },
 })
 export default class Server {}

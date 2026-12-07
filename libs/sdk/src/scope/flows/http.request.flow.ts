@@ -57,6 +57,7 @@ import {
 } from '../../errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
 import { isLandingPageRequest, landingPageOptionsOf } from '../../landing-page/landing-page.request';
+import { countBuiltin } from '../../common/utils/builtin-counters';
 import { detectSkillsOnlyMode, SKILLS_ONLY_REQUEST } from '../../skill/skill-mode.utils';
 import { isProtocol20260728Request } from '../../transport/mcp-20260728';
 import { mcpRefusal, requestIdOf, type McpRefusalOptions } from '../../transport/mcp-refusal';
@@ -1102,6 +1103,21 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       }
       throw error;
     }
+  }
+
+  /** Count the request on `/metrics` by transport and HTTP status, and a 401 or 403 as an auth rejection. */
+  @Stage('metrics')
+  async metrics() {
+    const metrics = this.scope.metadata.metrics;
+    if (metrics?.enabled !== true) return;
+    const responded = this.state.get('statusCode' as never) as unknown;
+    const written = (this.rawInput.response as { statusCode?: unknown } | undefined)?.statusCode;
+    const status = typeof responded === 'number' ? responded : typeof written === 'number' ? written : 200;
+    countBuiltin(metrics, 'httpRequests', {
+      transport: this.state.get('intent') ?? 'unknown',
+      status: String(status),
+    });
+    if (status === 401 || status === 403) countBuiltin(metrics, 'authRejections', { status: String(status) });
   }
 
   @Stage('finalize')

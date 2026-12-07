@@ -1060,6 +1060,7 @@ export {
   MetricsObservabilityMissingError,
   MetricsPathConflictError,
   MetricsTokenNotConfiguredError,
+  BUILTIN_COUNTERS,
   type MetricsResponse,
   type MetricsRouteServer,
 } from './metrics';
