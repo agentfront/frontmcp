@@ -153,8 +153,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +851 and +851: rate limits, tasks and stores take the Cloudflare D1 and Durable Object stores (#1632)
   // Then +591 and +589: flows registered from @FrontMcp({ flows }) and @App({ flows }) (#1707)
   // Then +30 and +30: an agent's tools reach the tools its model may call (#1707)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_412_475 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_419_667 },
+  // Then +278 and +278: skillsConfig.embeddings, skill search by embeddings (#1707)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_412_753 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_419_945 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
