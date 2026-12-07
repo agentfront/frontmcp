@@ -178,6 +178,11 @@ describe('FrontMCP on Cloudflare Workers (workerd)', () => {
     expect(body.transport).toBe('web-fetch');
   });
 
+  it('answers the liveness probe to GET only: a POST goes on to the routes, as on the Node server', async () => {
+    const res = await fetch(`${BASE_URL}/healthz`, { method: 'POST', signal: AbortSignal.timeout(5000) });
+    expect(res.status).toBe(404);
+  });
+
   it('serves /metrics from @frontmcp/observability bundled into the worker (#768)', async () => {
     const res = await fetch(`${BASE_URL}/metrics`, { signal: AbortSignal.timeout(5000) });
     expect(res.status).toBe(200);
