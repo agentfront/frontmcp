@@ -20,35 +20,28 @@ jest.mock('../security/security-audit', () => {
 let capturedAdapterArgs: unknown[] = [];
 let capturedStartArgs: unknown[] = [];
 
-jest.mock('../adapters/express.host.adapter', () => {
-  return {
-    ExpressHostAdapter: class MockExpressHostAdapter {
-      constructor(...args: unknown[]) {
-        capturedAdapterArgs = args;
-      }
-      registerRoute() {}
-      registerMiddleware() {}
-      prepare() {}
-      getHandler() {
-        return {};
-      }
-      async start(...args: unknown[]) {
-        capturedStartArgs = args;
-        events.push('host:start');
-      }
-      async stop() {
-        events.push('host:stop');
-        if (hostStopFailure) throw hostStopFailure;
-      }
-    },
-  };
-});
+// A double of the built-in host
+class MockHostAdapter {
+  constructor(...args: unknown[]) {
+    capturedAdapterArgs = args;
+  }
+  registerRoute() {}
+  registerMiddleware() {}
+  prepare() {}
+  getHandler() {
+    return {};
+  }
+  async start(...args: unknown[]) {
+    capturedStartArgs = args;
+    events.push('host:start');
+  }
+  async stop() {
+    events.push('host:stop');
+    if (hostStopFailure) throw hostStopFailure;
+  }
+}
 
-// The built-in host, here the host double above
-const builtInHostDouble = (options: unknown): unknown => {
-  const { ExpressHostAdapter } = jest.requireMock('../adapters/express.host.adapter');
-  return new ExpressHostAdapter(options);
-};
+const builtInHostDouble = (options: unknown): unknown => new MockHostAdapter(options);
 const mockCreateNodeHttpHost = jest.fn(builtInHostDouble);
 jest.mock('#node-http-host', () => ({ createNodeHttpHost: (options: unknown) => mockCreateNodeHttpHost(options) }));
 
@@ -59,7 +52,7 @@ let capturedUserContent:
   | { options: unknown; startArgs?: unknown[]; refuseClient?: (req: unknown, res: unknown) => Promise<boolean> }
   | undefined;
 
-jest.mock('../adapters/user-content.listener', () => ({
+jest.mock('@frontmcp/host-express', () => ({
   UserContentListener: class MockUserContentListener {
     constructor(options: unknown, refuseClient?: (req: unknown, res: unknown) => Promise<boolean>) {
       capturedUserContent = { options, refuseClient };

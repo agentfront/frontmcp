@@ -5,10 +5,11 @@ import * as http from 'node:http';
 
 import 'reflect-metadata';
 
+import { expressHost } from '@frontmcp/host-express';
+
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
-import { hostKit } from '../../server/adapters/base.host.adapter';
 import { createWebFetchHandler } from '../../transport/web-fetch-handler';
 
 @Tool({ name: 'echo', title: 'Echo', description: 'Says <script>alert("x")</script> back', inputSchema: {} })
@@ -137,14 +138,10 @@ function fetchTarget(handler: (request: Request) => Promise<Response>): Target {
 
 const HOST_NAMES = ['the built-in host', 'the fetch handler', 'the Express host of @frontmcp/host-express'];
 
-/** The Express host, as `expressHost()` of `@frontmcp/host-express` builds it. */
-const expressHost = (_config: unknown, options?: object) =>
-  new (hostKit().loadExpressHost().ExpressHostAdapter)(options);
-
 async function targetsFor(config: FrontMcpConfigInput) {
   const builtIn = nodeTarget(await FrontMcpInstance.createRequestListener(config));
   const hostExpress = nodeTarget(
-    await FrontMcpInstance.createRequestListener({ ...config, http: { ...config.http, hostFactory: expressHost } }),
+    await FrontMcpInstance.createRequestListener({ ...config, http: { ...config.http, hostFactory: expressHost() } }),
   );
   const fetchHandler = await FrontMcpInstance.createFetchHandler(config);
   const targets = new Map<string, Target>([

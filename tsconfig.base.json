@@ -124,7 +124,6 @@
       "#langchain-openai": ["libs/sdk/src/agent/adapters/polyfills/node-langchain-openai.ts"],
       "#langchain-anthropic": ["libs/sdk/src/agent/adapters/polyfills/node-langchain-anthropic.ts"],
       "#sse-transport": ["libs/sdk/src/transport/adapters/polyfills/node-sse-transport.ts"],
-      "#express-host": ["libs/sdk/src/server/adapters/polyfills/node-express-host.ts"],
       "#host-kit": ["libs/sdk/src/server/adapters/host-kit.ts"],
       "#node-http-host": ["libs/sdk/src/server/adapters/polyfills/node-http-host.ts"],
       "#shared-server": ["libs/sdk/src/shared/index.ts"],

@@ -55,7 +55,6 @@ const EXPECT = {
   },
   'libs/sdk': {
     '#sse-transport': 'stub',
-    '#express-host': 'stub',
     '#host-kit': 'stub',
     '#node-http-host': 'stub',
     '#shared-server': 'stub',

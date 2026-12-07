@@ -6,7 +6,7 @@ import { HttpHostFeatureError } from '../../../errors/transport.errors';
 import { sdkHttpHandler } from '../../sdk-http-handler';
 import { createBuiltInHost } from '../host-kit';
 import { NodeHttpHostAdapter } from '../node-http.host.adapter';
-import { send } from './node-http.host.parity';
+import { send } from './http-exchange';
 
 const portOf = (host: NodeHttpHostAdapter): number =>
   (

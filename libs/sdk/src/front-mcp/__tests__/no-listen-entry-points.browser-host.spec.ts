@@ -4,9 +4,7 @@ import { App, Tool, ToolContext } from '../../common';
 import { connect } from '../../direct';
 import { FrontMcpInstance } from '../front-mcp';
 
-// The browser and worker builds resolve `#express-host` to this stub, whose constructor throws (#747), and
-// `#node-http-host` to one that has no host (#948).
-jest.mock('#express-host', () => jest.requireActual('../../server/adapters/polyfills/browser-express-host'));
+// The browser and worker builds resolve `#node-http-host` to a stub that has no host (#948).
 jest.mock('#node-http-host', () => jest.requireActual('../../server/adapters/polyfills/browser-node-http-host'));
 
 @Tool({ name: 'ping', inputSchema: {} })
@@ -21,7 +19,7 @@ class PingApp {}
 
 const config = { info: { name: 'browser-host', version: '1.0.0' }, apps: [PingApp] };
 
-describe('entry points that never listen, with the browser build of the Express host', () => {
+describe('entry points that never listen, with the browser build of the HTTP host', () => {
   it('createFetchHandler builds a handler that answers', async () => {
     const handler = await FrontMcpInstance.createFetchHandler(config);
 

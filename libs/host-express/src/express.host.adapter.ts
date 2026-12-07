@@ -1,37 +1,44 @@
-// server/adapters/express.host.adapter.ts
+// The Express host: Express middleware and routes, and the Express app from `getHandler()` (#1582).
 import * as http from 'node:http';
 
+import cors from 'cors';
 import express from 'express';
 
-import { type HttpMethod, type ServerRequest, type ServerRequestHandler, type ServerResponse } from '../../common';
-import { HttpHostFeatureError } from '../../errors/transport.errors';
-import { applyMachineIdHeader } from '../../ha/ha-headers';
-import { resolveSecurityHeaders } from '../middleware/csp.middleware';
-import { HostServerAdapter } from './base.host.adapter';
 import {
+  hostKit,
+  HostServerAdapter,
+  type HostAdapterOptions,
+  type HttpMethod,
+  type ServerRequest,
+  type ServerRequestHandler,
+  type ServerResponse,
+} from '@frontmcp/sdk';
+
+import { utf8JsonParser } from './utf8-json.parser';
+
+const {
   answerRequestError,
+  applyMachineIdHeader,
   DEFAULT_EXPRESS_BODY_LIMIT,
   HttpListener,
   isJson,
   isUrlencoded,
+  keepBodyBytes,
   planHostValidation,
   requestTimeouts,
+  resolveSecurityHeaders,
   SERVER_DRAIN_MS,
   withRequestTimeouts,
-  type DeriveHostValidation,
-  type ExpressHostAdapterOptions,
-  type HostValidation,
-  type RequestTimeouts,
-} from './host-adapter.shared';
-import { optionalPackage } from './optional-package';
-import { keepBodyBytes, utf8JsonParser } from './utf8-json.parser';
+} = hostKit();
 
-export {
-  DEFAULT_EXPRESS_BODY_LIMIT,
-  DEFAULT_HEADERS_TIMEOUT_MS,
-  DEFAULT_REQUEST_TIMEOUT_MS,
-  type ExpressHostAdapterOptions,
-} from './host-adapter.shared';
+type HostPlan = NonNullable<ReturnType<typeof planHostValidation>>;
+type HostValidation = HostPlan['initial'];
+type DeriveHostValidation = HostPlan['derive'];
+type RequestTimeouts = ReturnType<typeof requestTimeouts>;
+
+/** The request body limit of the Express host when `http.bodyLimit` is not set. */
+export { DEFAULT_EXPRESS_BODY_LIMIT };
+export type ExpressHostAdapterOptions = HostAdapterOptions;
 
 export class ExpressHostAdapter extends HostServerAdapter {
   private app = express();
@@ -71,9 +78,6 @@ export class ExpressHostAdapter extends HostServerAdapter {
     const corsOptions = options?.cors;
     const corsEnabled = corsOptions?.origin !== undefined && corsOptions.origin !== false;
     if (corsEnabled) {
-      // A peer of the SDK, loaded only with CORS on
-      const cors = optionalPackage(() => require('cors') as typeof import('cors'));
-      if (!cors) throw new HttpHostFeatureError('http.cors', 'install the cors package (npm i cors)');
       const configuredCors = cors({
         origin: corsOptions.origin,
         credentials: corsOptions.credentials ?? false,

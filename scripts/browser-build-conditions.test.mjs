@@ -6,7 +6,7 @@
 // at load) and @frontmcp/utils the Node runtime-context (`process.platform`) inside their ESM
 // bundles, so a plain Vite app died at load. A split must stay external, with each variant built
 // as its own entry point, so the consumer's bundler picks the variant. The SDK's own splits
-// (`#express-host`, `#sse-transport`) wrap SDK internals, so it instead ships a browser-conditioned
+// (`#node-http-host`, `#sse-transport`) wrap SDK internals, so it instead ships a browser-conditioned
 // bundle (`dist/browser`) exposed through a `browser` export condition.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

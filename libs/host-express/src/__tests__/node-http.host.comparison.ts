@@ -1,22 +1,16 @@
 // Generated requests, valid and malformed, sent to the Express host and the node:http host, answer by answer (#1584).
-// Shared by the comparison specs of Express 4 and Express 5. FRONTMCP_HOST_COMPARISON_CASES sets how many requests a
+// FRONTMCP_HOST_COMPARISON_CASES sets how many requests a
 // run sends (300 by default), FRONTMCP_HOST_COMPARISON_SEED the seed (1584 by default).
 import type * as http from 'node:http';
 import { isDeepStrictEqual } from 'node:util';
 import * as zlib from 'node:zlib';
 
-import type { ServerRequestHandler } from '../../../common';
-import { sdkHttpHandler } from '../../sdk-http-handler';
-import { isJson, isUrlencoded } from '../host-adapter.shared';
-import {
-  describeRequest,
-  normalized,
-  send,
-  type Answer,
-  type Exchange,
-  type HostPair,
-  type Register,
-} from './node-http.host.parity';
+import { hostKit, type ServerRequestHandler } from '@frontmcp/sdk';
+
+import { send, type Answer, type Exchange } from '../../../sdk/src/server/adapters/__tests__/http-exchange';
+import { describeRequest, normalized, type HostPair, type Register } from './node-http.host.parity';
+
+const { isJson, isUrlencoded } = hostKit();
 
 export const COMPARISON_CASES = Number(process.env['FRONTMCP_HOST_COMPARISON_CASES'] || 300);
 export const COMPARISON_SEED = Number(process.env['FRONTMCP_HOST_COMPARISON_SEED'] || 1584);
@@ -26,24 +20,19 @@ export const COMPARISON_OPTIONS = { bodyLimit: '2kb' };
 
 /** FrontMCP-style handlers that each answer with their name and the request they saw. */
 export const comparisonRoutes: Register = (host) => {
-  const answer = (route: string): ServerRequestHandler =>
-    sdkHttpHandler((req, res) => {
+  const answer =
+    (route: string): ServerRequestHandler =>
+    (req, res) => {
       res.status(200).json({ route, ...describeRequest(req) });
-    });
-  host.registerMiddleware(
-    '',
-    sdkHttpHandler((req, res, next) => {
-      if (req.path === '/echo') return res.json({ route: 'echo middleware', ...describeRequest(req) });
-      next();
-    }),
-  );
-  host.registerMiddleware(
-    '/oauth/provider/:providerId/callback',
-    sdkHttpHandler((req, res, next) => {
-      if (req.method === 'POST') return res.json({ route: 'callback middleware', ...describeRequest(req) });
-      next();
-    }),
-  );
+    };
+  host.registerMiddleware('', ((req, res, next) => {
+    if (req.path === '/echo') return res.json({ route: 'echo middleware', ...describeRequest(req) });
+    next();
+  }) satisfies ServerRequestHandler);
+  host.registerMiddleware('/oauth/provider/:providerId/callback', ((req, res, next) => {
+    if (req.method === 'POST') return res.json({ route: 'callback middleware', ...describeRequest(req) });
+    next();
+  }) satisfies ServerRequestHandler);
   host.registerRoute('GET', '/', answer('GET /'));
   host.registerRoute('GET', '/healthz', answer('GET /healthz'));
   host.registerRoute('GET', '/mcp', answer('GET /mcp'));

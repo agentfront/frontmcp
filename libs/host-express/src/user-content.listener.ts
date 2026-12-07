@@ -1,23 +1,25 @@
-// server/adapters/user-content.listener.ts
+// The `http.userContent` listener: static files beside the MCP listener, served through Express.
+import { realpath, stat } from 'node:fs/promises';
 import * as http from 'node:http';
 import * as path from 'node:path';
 
 import express from 'express';
 
-import { realpath, stat } from '@frontmcp/utils';
+import { hostKit, type UserContentOptions } from '@frontmcp/sdk';
 
-import type { UserContentOptions } from '../../common/types/options/http/interfaces';
-import { UserContentConfigurationError } from '../../errors/transport.errors';
-import { buildCspHeaderValue, getCspHeaderName } from '../middleware/csp.middleware';
-import { createHostValidationMiddleware } from '../middleware/host-validation.middleware';
-import { deriveAllowedHosts, shouldEnforceDerivedHosts } from '../security/resolve-allowed-hosts';
-import {
+const {
   assertSafeSocketDirectory,
+  buildCspHeaderValue,
   clearStaleSocket,
+  createHostValidationMiddleware,
+  deriveAllowedHosts,
   enforceOwnerOnly,
+  getCspHeaderName,
   hasSocketFileMode,
   listenOwnerOnly,
-} from '../security/unix-socket-guard';
+  shouldEnforceDerivedHosts,
+  UserContentConfigurationError,
+} = hostKit();
 
 const SERVER_DRAIN_MS = 5_000;
 

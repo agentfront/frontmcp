@@ -56,6 +56,9 @@ module.exports = {
     // Pinned so a spec's jest.mock and the code's lazy require resolve it the same way, built or not.
     '^@frontmcp/storage-sqlite$': '<rootDir>/../storage-sqlite/src/index.ts',
     '^@frontmcp/utils$': '<rootDir>/../utils/src/index.ts',
+    // @frontmcp/host-express on its source, with the SDK it imports on this source too, built or not
+    '^@frontmcp/host-express$': '<rootDir>/../host-express/src/index.ts',
+    '^@frontmcp/sdk$': '<rootDir>/src/index.ts',
     '^@frontmcp/utils/crypto/node$': '<rootDir>/../utils/src/crypto/node.ts',
   },
 };

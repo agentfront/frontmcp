@@ -125,11 +125,7 @@ export const isUrlencoded = (req: http.IncomingMessage): boolean =>
   headerContains(req, 'application/x-www-form-urlencoded');
 export const isJson = (req: http.IncomingMessage): boolean =>
   headerContains(req, 'application/json') && !isUrlencoded(req);
-
-// The `application/json` bodies body-parser's `json()` reads as UTF-8: no charset, or `charset=utf-8`.
-const UTF8_JSON_TYPE = /^application\/json(?:; ?charset=utf-8)?$/i;
-export const isUtf8Json = (req: http.IncomingMessage): boolean =>
-  UTF8_JSON_TYPE.test(req.headers['content-type'] ?? '');
+export { isUtf8Json } from './utf8-json.body';
 
 export type HostValidation = ReturnType<typeof createHostValidationMiddleware>;
 

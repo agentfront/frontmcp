@@ -1,5 +1,5 @@
-// The Express host on Express 4, the workspace's own, passes the host conformance cases but for its listed deviations.
-import { hostKit } from '@frontmcp/sdk';
+// The Express host of @frontmcp/host-express on Express 4, the workspace's own, passes the host conformance cases but for its listed deviations.
+import { ExpressHostAdapter } from '@frontmcp/host-express';
 
 import { describeHostConformance } from '../host-conformance';
 import { quietServerLogs } from './quiet-server-logs';
@@ -9,8 +9,6 @@ quietServerLogs();
 it('runs the Express host on Express 4', () => {
   expect((jest.requireActual('express') as { query?: unknown }).query).toBeInstanceOf(Function);
 });
-
-const { ExpressHostAdapter } = hostKit().loadExpressHost();
 
 describeHostConformance('the Express host on Express 4', {
   host: (options) => new ExpressHostAdapter(options),

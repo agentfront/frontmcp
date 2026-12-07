@@ -2,7 +2,7 @@
 import * as http from 'node:http';
 import { networkInterfaces } from 'node:os';
 
-import { ExpressHostAdapter } from '../../../../libs/sdk/src/server/adapters/express.host.adapter';
+import { ExpressHostAdapter } from '@frontmcp/host-express';
 
 describe('ExpressHostAdapter — derived host allow-list scope', () => {
   function checkHost(adapter: ExpressHostAdapter, host: string): number | 'allowed' {

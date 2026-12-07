@@ -11,20 +11,15 @@ import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import * as utils from '@frontmcp/utils';
-
 import {
   SocketInUseError,
   SocketPathConflictError,
   SocketPermissionError,
   UnsafeSocketDirectoryError,
-} from '../../../errors/transport.errors';
-import { ExpressHostAdapter } from '../express.host.adapter';
+} from '@frontmcp/sdk';
+import * as utils from '@frontmcp/utils';
 
-jest.mock('../base.host.adapter', () => {
-  class HostServerAdapter {}
-  return { HostServerAdapter };
-});
+import { ExpressHostAdapter } from '../express.host.adapter';
 
 jest.mock('@frontmcp/utils', () => {
   const actual = jest.requireActual('@frontmcp/utils');

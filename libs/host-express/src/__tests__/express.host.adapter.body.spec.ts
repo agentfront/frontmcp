@@ -5,12 +5,6 @@ import type express from 'express';
 
 import { ExpressHostAdapter } from '../express.host.adapter';
 
-// Mock base.host.adapter to break the import chain into ../../common (which pulls @frontmcp/auth)
-jest.mock('../base.host.adapter', () => {
-  class HostServerAdapter {}
-  return { HostServerAdapter };
-});
-
 type BodyRequest = {
   contentType?: string;
   contentEncoding?: string;

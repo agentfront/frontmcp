@@ -939,7 +939,7 @@ export type {
   HostValidation,
   RequestTimeouts,
 } from './server/adapters/host-adapter.shared';
-export type { ExpressHostModule, UserContentServer } from './server/adapters/host-kit';
+export type { UserContentServer } from './server/adapters/host-kit';
 export type { BodyReader } from './server/adapters/utf8-json.body';
 export type { Scope } from './scope/scope.instance';
 

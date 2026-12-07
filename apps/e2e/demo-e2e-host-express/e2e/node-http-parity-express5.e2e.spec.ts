@@ -1,7 +1,7 @@
 // The node:http host answers every request as the Express host does, with Express 5 installed (#948).
 import * as path from 'node:path';
 
-import { describeParityWithExpress } from '../../../../libs/sdk/src/server/adapters/__tests__/node-http.host.parity';
+import { describeParityWithExpress } from '../../../../libs/host-express/src/__tests__/node-http.host.parity';
 
 // Express 5 comes with @nestjs/platform-express; the workspace's own Express is 4
 jest.mock('express', () =>

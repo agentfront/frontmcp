@@ -9,6 +9,11 @@ export type BodyReader = (req: http.IncomingMessage, res: http.ServerResponse, n
 
 const FIRST_NON_WHITESPACE = /^[ \t\n\r]*([^ \t\n\r])/;
 
+// The `application/json` bodies body-parser's `json()` reads as UTF-8: no charset, or `charset=utf-8`.
+const UTF8_JSON_TYPE = /^application\/json(?:; ?charset=utf-8)?$/i;
+export const isUtf8Json = (req: http.IncomingMessage): boolean =>
+  UTF8_JSON_TYPE.test(req.headers['content-type'] ?? '');
+
 /**
  * body-parser's `json()` for UTF-8 bodies, read by `readBody` (its `raw()`, or the node:http host's) but decoded
  * without iconv-lite, which loads all its encodings.

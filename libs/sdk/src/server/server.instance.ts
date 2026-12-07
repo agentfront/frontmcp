@@ -1,6 +1,6 @@
 import type * as http from 'node:http';
 
-import { getRuntimeContext, isProduction } from '@frontmcp/utils';
+import { getRuntimeContext, isProduction, requireOptionalModule } from '@frontmcp/utils';
 
 import {
   FrontMcpServer,
@@ -19,9 +19,9 @@ import { keepsLegacyHealthRoute, registerHealthRoutes, type HealthService } from
 import { serverCardPath } from '../mcp-registry/mcp-registry.utils';
 import { registerMetricsRoutes, type MetricsService } from '../metrics';
 import { type HostServerAdapter } from './adapters/base.host.adapter';
+import { type UserContentServer } from './adapters/host-kit';
 import { HostNotices, type HostNoticeLog } from './adapters/host-notices';
 import { optionalPackage } from './adapters/optional-package';
-import { type UserContentListener } from './adapters/user-content.listener';
 import { wrapWithIpFilter, type CheckClientIpFn } from './custom-routes.helper';
 import { resolveHttpCors } from './middleware/cors-env';
 import { isSdkHttpHandler, sdkHttpHandler } from './sdk-http-handler';
@@ -43,6 +43,14 @@ import { writeHttpResponse } from './server.validation';
  */
 const DEFAULT_CORS: CorsOptions | undefined = undefined;
 
+/** What `http.userContent` loads from `@frontmcp/host-express`. */
+interface UserContentModule {
+  UserContentListener: new (
+    options: NonNullable<HttpOptions['userContent']>,
+    refuseClient?: (req: unknown, res: unknown) => Promise<boolean>,
+  ) => UserContentServer;
+}
+
 /** The server's HTTP options; without `bodyLimit`, the host adapter applies its default. */
 export type HttpServerOptions = Omit<HttpOptions, 'bodyLimit'> & Partial<Pick<HttpOptions, 'bodyLimit'>>;
 
@@ -55,7 +63,7 @@ export class FrontMcpServerInstance extends FrontMcpServer {
   private metricsRouteRegistered = false;
   private _metricsService?: MetricsService;
   private _metricsConfig?: MetricsOptionsInterface;
-  private userContent?: UserContentListener;
+  private userContent?: UserContentServer;
   private checkClientIp?: CheckClientIpFn;
   /** The host's one-time notices, written to the SDK's logger once it is set. */
   private readonly notices = new HostNotices(true);
@@ -221,13 +229,16 @@ export class FrontMcpServerInstance extends FrontMcpServer {
     const mainListener = this.config.socketPath ?? this.config.port;
     await this.host.start(mainListener, bindAddress);
     if (this.config.userContent) {
-      const expressHost = optionalPackage(() => require('#express-host') as typeof import('#express-host'), 'express');
-      if (!expressHost)
+      const hostExpress = optionalPackage(() =>
+        requireOptionalModule('@frontmcp/host-express', () => require('@frontmcp/host-express') as UserContentModule),
+      );
+      if (!hostExpress) {
         throw new HttpHostFeatureError(
           'http.userContent',
-          'it serves files through Express; install express (npm i express)',
+          'it serves files through Express; install npm i @frontmcp/host-express express',
         );
-      const { UserContentListener } = expressHost;
+      }
+      const { UserContentListener } = hostExpress;
       this.userContent = new UserContentListener(this.config.userContent, this.refuseClient());
       await this.userContent.start(mainListener, bindAddress);
       this.warnOfSharedContentHosts(bindAddress);

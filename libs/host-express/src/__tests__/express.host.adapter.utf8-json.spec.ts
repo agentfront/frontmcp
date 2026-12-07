@@ -3,14 +3,9 @@ import * as path from 'node:path';
 
 import type express from 'express';
 
-import type { ServerRequest } from '../../../common';
-import { ExpressHostAdapter } from '../express.host.adapter';
+import type { ServerRequest } from '@frontmcp/sdk';
 
-// Mock base.host.adapter to break the import chain into ../../common (which pulls @frontmcp/auth)
-jest.mock('../base.host.adapter', () => {
-  class HostServerAdapter {}
-  return { HostServerAdapter };
-});
+import { ExpressHostAdapter } from '../express.host.adapter';
 
 const resolveFrom = (name: string, from: string): string => require.resolve(name, { paths: [path.dirname(from)] });
 

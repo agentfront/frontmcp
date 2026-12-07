@@ -1,7 +1,6 @@
 // What a FrontMCP HTTP host is built from (`hostKit()`), for `@frontmcp/host-express` and hosts of your own.
 import type * as http from 'node:http';
 
-import type { UserContentOptions } from '../../common';
 import type { HostServerAdapter } from './base.host.adapter';
 import { type ExpressHostAdapterOptions } from './host-adapter.shared';
 import { NodeHttpHostAdapter } from './node-http.host.adapter';
@@ -39,24 +38,9 @@ export function createBuiltInHost(options?: ExpressHostAdapterOptions): HostServ
   return new NodeHttpHostAdapter(options);
 }
 
-/** The `http.userContent` listener: static files beside the MCP listener. */
+/** The `http.userContent` listener of `@frontmcp/host-express`: static files beside the MCP listener. */
 export interface UserContentServer {
   start(mainListener: number | string, bindAddress?: string): Promise<void>;
   stop(drainMs?: number): Promise<void>;
   address(): ReturnType<http.Server['address']> | undefined;
-}
-
-/** The SDK's Express host, as `@frontmcp/host-express` re-exports it. */
-export interface ExpressHostModule {
-  ExpressHostAdapter: new (options?: ExpressHostAdapterOptions) => HostServerAdapter;
-  UserContentListener: new (
-    options: UserContentOptions,
-    refuseClient?: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>,
-  ) => UserContentServer;
-  DEFAULT_EXPRESS_BODY_LIMIT: string;
-}
-
-/** The SDK's Express host and user-content listener; loads Express. */
-export function loadExpressHost(): ExpressHostModule {
-  return require('#express-host') as ExpressHostModule;
 }
