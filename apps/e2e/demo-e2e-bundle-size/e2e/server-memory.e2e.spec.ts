@@ -24,11 +24,20 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // Then -700 KB: zlib on first use, esbuild's interop in place, tool metadata parsed by set keys (#948)
 // Then -210 KB: flows keep the schemas they name unbuilt (#948)
 // Then +354 KB of headroom: when the JIT compiles under load moves the measure by up to 250 KB
-const LIVE_HEAP_MAX_BYTES = 25_400_000;
-// 32 MiB after the full GC of this measurement: twice the official SDK's 16 MiB (#948), but another doubling fails
-const NEW_SPACE_MAX_BYTES = 33_554_432;
-// 16 MiB before that GC: startup and the first tools/call leave new space at V8's default, as the official SDK does.
-// The GC promotes the 1.2-1.5 MB still young, which takes the survival since the last growth past 8 MiB (#948)
+// Then -310 KB: the MCP bundles build no schema when they load, and hand ES modules back as they are (#948)
+// Then -50 KB: what a public-mode HTTP server never runs moves to chunks/http-extras.js (#948)
+// Then -140 KB: a config's http and transport options parsed by the keys they set (#948)
+// Then -30 KB: the well-known discovery flows load with the first request each one takes (#948)
+// Then -80 KB: lazy-zod stand-ins keep fewer fields (#948)
+// Then -300 KB: the sign-in routes, the manifest schemas and the zod facade copy leave a plain server's startup (#948)
+// Then -310 KB: FrontMCP's own schemas parse without zod's JIT (#948)
+// Then +620 KB of headroom: Linux CI measures about 0.55 MB more than macOS (25.44 MB there for the 24.9 MB measured
+// here a step before), and macOS measures 23.9 MB here
+const LIVE_HEAP_MAX_BYTES = 24_800_000;
+// 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
+// the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
+const NEW_SPACE_MAX_BYTES = 16_777_216;
+// And 16 MiB before that GC: startup and the first tools/call leave new space at V8's default (#948)
 const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // require('@frontmcp/sdk') alone: 22.9 MB, its cold chunks and @frontmcp/auth unread (#948), plus 1.5 MB of headroom.
 // Then +1.3 MB: the MCP SDK v2 (#1475). New space doubles to 32 MiB while it runs. Then -254 KB: schemas built on first
@@ -38,7 +47,10 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then -260 KB: the SDK's namespace exported in place, without a getter per export (#948)
 // Then -330 KB: flows keep the schemas they name unbuilt (#948)
 // Then +188 KB of headroom: when the JIT compiles under load moves the measure
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_600_000;
+// Then -1.28 MB: the MCP bundles build no schema at load, lazy-zod stand-ins keep fewer fields, and the manifest
+// schemas and the zod facade copy leave startup (#948)
+// Then +480 KB of headroom: Linux CI measures about 0.5 MB more than macOS, which measures 18.3 MB here
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_000_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;
