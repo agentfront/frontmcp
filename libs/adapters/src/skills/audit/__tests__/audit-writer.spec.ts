@@ -93,6 +93,23 @@ describe('SkillAuditWriter', () => {
     expect(result).toEqual({ ok: true, verified: 2 });
   });
 
+  it('writes a skill-search record with the skills shown, and a skill-load record per skill read', async () => {
+    const { writer, store } = makeWriter();
+    const read = { subject: 'user-1', bundleId: 'acme:prod', bundleVersion: '1.0.0' };
+    await writer.writeSkillSearch({ ...read, input: { query: 'bill a customer' } }, ['billing', 'refunds']);
+    await writer.writeSkillLoad({ ...read, skillId: 'billing', input: { skillId: 'billing' } });
+
+    const all = await store.read();
+    expect(
+      all.map(({ phase, actionId, skillId, resultSkillIds }) => ({ phase, actionId, skillId, resultSkillIds })),
+    ).toEqual([
+      { phase: 'skill-search', actionId: 'search_skill', skillId: '', resultSkillIds: ['billing', 'refunds'] },
+      { phase: 'skill-load', actionId: 'load_skill', skillId: 'billing', resultSkillIds: undefined },
+    ]);
+    expect(JSON.stringify(all)).not.toContain('bill a customer');
+    expect(verifyChain(all, TRUSTED, defaultAuditSignatureVerifier)).toEqual({ ok: true, verified: 2 });
+  });
+
   it('writes failure records with truncated error messages', async () => {
     const { writer, store } = makeWriter();
     await writer.writeAuthorityPass(ctx);

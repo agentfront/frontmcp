@@ -123,4 +123,33 @@ describe('skillsConfig.audit with the plugin installed', () => {
       ),
     ).toEqual({ ok: true, verified: 4 });
   });
+
+  it('records which skills a search_skill showed and a load_skill read, with the query only as a hash', async () => {
+    const before = (await store.read()).length;
+    await server.callTool('search_skill', { query: 'look up an invoice' }, { authContext: CALLER });
+    await server.callTool('load_skill', { skillId: 'invoices' }, { authContext: CALLER });
+
+    const records = (await recordsAfter(before + 2)).slice(before);
+
+    expect(records).toEqual([
+      expect.objectContaining({
+        phase: 'skill-search',
+        actionId: 'search_skill',
+        skillId: '',
+        resultSkillIds: ['invoices'],
+        bundleId: 'acme:billing',
+        bundleVersion: '1.0.0',
+        inputHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+      }),
+      expect.objectContaining({ phase: 'skill-load', actionId: 'load_skill', skillId: 'invoices' }),
+    ]);
+    expect(JSON.stringify(records)).not.toContain('look up an invoice');
+    expect(
+      verifyChain(
+        await store.read(),
+        [{ keyId: KEY_ID, alg: 'HS256', secret: new TextEncoder().encode(SIGNING_SECRET) }],
+        defaultAuditSignatureVerifier,
+      ),
+    ).toEqual({ ok: true, verified: before + 2 });
+  });
 });

@@ -3,6 +3,7 @@
 import { BundleStore } from '@frontmcp/adapters/skills';
 import { InternalMcpError, PublicMcpError, ScopeEntry, Tool, ToolContext } from '@frontmcp/sdk';
 
+import { SkillReadAudit } from '../audit/skill-read-audit';
 import { needsConfirmation } from '../executor/action-confirmation';
 import { HiddenOpRegistry } from '../registry/hidden-op.registry';
 import { AuthorityGuard } from '../security/authority-guard';
@@ -67,6 +68,7 @@ export default class LoadSkillTool extends ToolContext {
       authInfo: this.authInfo,
     });
     const hiddenOps = this.get(HiddenOpRegistry);
+    const audit = SkillReadAudit.of(this, this.logger);
 
     const load = async (skillId: string): Promise<LoadSkillResult> => {
       // Caller-visible: skill id was not registered, or the caller may not see it
@@ -78,6 +80,7 @@ export default class LoadSkillTool extends ToolContext {
       const skill = result.skill;
       if (!(await visibility.isVisible(skillId)) || !(await visibility.isVisible(skill.id))) throw notFound();
       const actions = skill.actions ? await visibility.visibleActions(skill.id, skill.actions, hiddenOps) : undefined;
+      audit?.load(input, skill.id);
       return {
         skill: {
           id: skill.id,

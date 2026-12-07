@@ -3,6 +3,7 @@
 import { BundleStore } from '@frontmcp/adapters/skills';
 import { ScopeEntry, Tool, ToolContext } from '@frontmcp/sdk';
 
+import { SkillReadAudit } from '../audit/skill-read-audit';
 import { AuthorityGuard } from '../security/authority-guard';
 import { SkillVisibility } from '../security/skill-visibility';
 import { SkilledOpenApiConfig } from '../skilled-openapi.symbols';
@@ -59,6 +60,10 @@ export default class SearchSkillTool extends ToolContext {
       authInfo: this.authInfo,
     });
     const results = (await visibility.filterVisible(found, (r) => r.metadata.id ?? r.metadata.name)).slice(0, limit);
+    SkillReadAudit.of(this, this.logger)?.search(
+      input,
+      results.map((r) => r.metadata.id ?? r.metadata.name),
+    );
 
     return {
       skills: results.map((r) => ({
