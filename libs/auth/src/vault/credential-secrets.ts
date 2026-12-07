@@ -8,7 +8,10 @@ export const REDACTED_CREDENTIAL_VALUE = '[REDACTED]';
 /** Values shorter than this are not looked for in tool results, so ordinary words are not cut out of them. */
 export const MIN_REDACTED_SECRET_LENGTH = 8;
 
-/** Per credential type, its secret members: `true` for the whole member, `false` for its members named as secrets. */
+/**
+ * Per credential type, its secret members: `true` for the whole member, `false` for its members named as secrets. The
+ * `data` of a `custom` credential is opaque, so every value in it counts as secret.
+ */
 const SECRET_MEMBERS: Record<Credential['type'], Record<string, boolean>> = {
   oauth: { accessToken: true, refreshToken: true, idToken: true },
   oauth_pkce: { accessToken: true, refreshToken: true, idToken: true },
@@ -17,7 +20,7 @@ const SECRET_MEMBERS: Record<Credential['type'], Record<string, boolean>> = {
   bearer: { token: true },
   private_key: { keyData: true, passphrase: true },
   mtls: { privateKey: true, passphrase: true },
-  custom: { data: false, headers: true },
+  custom: { data: true, headers: true },
   ssh_key: { privateKey: true, passphrase: true },
   service_account: { credentials: false },
 };
@@ -84,22 +87,60 @@ export function withRedactedSerialization<T extends Credential>(credential: T): 
 const AUTHORIZATION_VALUE = /\b(Bearer|Basic|Token)([ \t]+)[\w.~+/=-]{8,}/gi;
 const JWT_LIKE = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/g;
 const URL_PASSWORD = /(\/\/[^\s/:@]+:)[^\s/@]+@/g;
-const NAMED_VALUE = /(^|[^\w-])([\w-]+)(["']?[ \t]*[:=][ \t]*["']?)([^\s"',;&}]+)/g;
+/** A name and the separator after it, as in `api_key=` or `"token": `, at the start of a word. */
+const NAME_AND_SEPARATOR = /(?<![\w-])([\w-]+)["']?[ \t]*[:=][ \t]*/g;
+/** The value after a separator: quoted (to the closing quote, escapes included) or up to a delimiter. */
+const NAMED_VALUE = /"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?|[^\s"',;&}]+/y;
+
+/** Whether a quoted value ends with its closing quote, not an escaped one. */
+function closesQuote(value: string, quote: string): boolean {
+  if (value.length < 2 || !value.endsWith(quote)) return false;
+  let backslashes = 0;
+  for (let index = value.length - 2; index > 0 && value[index] === '\\'; index--) backslashes++;
+  return backslashes % 2 === 0;
+}
+
+/** A value redacted; a quoted one keeps its quotes. */
+function redactedValue(value: string): string {
+  const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
+  if (!quote) return REDACTED_CREDENTIAL_VALUE;
+  return `${quote}${REDACTED_CREDENTIAL_VALUE}${closesQuote(value, quote) ? quote : ''}`;
+}
+
+/**
+ * Each value named like a secret replaced. Only a secret's value is consumed, so the value of any other name (a URL,
+ * say) is searched too, in one pass.
+ */
+function redactNamedValues(text: string): string {
+  const names = new RegExp(NAME_AND_SEPARATOR);
+  const values = new RegExp(NAMED_VALUE);
+  let redacted = '';
+  let copiedUpTo = 0;
+  for (let match = names.exec(text); match; match = names.exec(text)) {
+    if (!isSecretName(match[1])) continue;
+    values.lastIndex = names.lastIndex;
+    const value = values.exec(text)?.[0];
+    if (!value) continue;
+    redacted += text.slice(copiedUpTo, names.lastIndex) + redactedValue(value);
+    copiedUpTo = names.lastIndex += value.length;
+  }
+  return redacted + text.slice(copiedUpTo);
+}
 
 /**
  * The text with credential values replaced by {@link REDACTED_CREDENTIAL_VALUE}: the secret values of the credentials
  * given, and values that look like one (an `Authorization` value, a JWT, a URL's password, a value named like a secret
- * as in `api_key=...` or `"token": "..."`). For text that can carry a credential, such as an upstream error message.
+ * as in `api_key=...` or `"token": "..."`, also inside another value such as a URL). For text that can carry a
+ * credential, such as an upstream error message.
  */
 export function redactCredentialText(text: string, credentials: readonly Credential[] = []): string {
   const secrets = credentials.flatMap(credentialSecretsOf).sort((a, b) => b.length - a.length);
   let redacted = text;
   for (const secret of secrets) redacted = redacted.split(secret).join(REDACTED_CREDENTIAL_VALUE);
-  return redacted
-    .replace(AUTHORIZATION_VALUE, `$1$2${REDACTED_CREDENTIAL_VALUE}`)
-    .replace(JWT_LIKE, REDACTED_CREDENTIAL_VALUE)
-    .replace(URL_PASSWORD, `$1${REDACTED_CREDENTIAL_VALUE}@`)
-    .replace(NAMED_VALUE, (match, before: string, name: string, separator: string) =>
-      isSecretName(name) ? `${before}${name}${separator}${REDACTED_CREDENTIAL_VALUE}` : match,
-    );
+  return redactNamedValues(
+    redacted
+      .replace(AUTHORIZATION_VALUE, `$1$2${REDACTED_CREDENTIAL_VALUE}`)
+      .replace(JWT_LIKE, REDACTED_CREDENTIAL_VALUE)
+      .replace(URL_PASSWORD, `$1${REDACTED_CREDENTIAL_VALUE}@`),
+  );
 }

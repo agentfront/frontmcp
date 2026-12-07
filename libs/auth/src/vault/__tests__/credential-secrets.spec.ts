@@ -36,12 +36,22 @@ describe('credentialSecretsOf', () => {
     ]);
   });
 
-  it('takes only the members named as secrets of custom data and service account keys', () => {
+  it('takes every value of custom data, whatever its name, since the data is opaque', () => {
     const custom: Credential = {
       type: 'custom',
-      customType: 'signed',
-      data: { region: 'eu-west-1-long', clientSecret: 'client-secret-placeholder', nested: { apiKey: 'nested-key-1' } },
+      customType: 'http',
+      data: { Authorization: 'Token custom-auth-placeholder', nested: { value: ['nested-value-1'] }, port: 443 },
     };
+
+    expect(credentialSecretsOf(custom).sort()).toEqual(['Token custom-auth-placeholder', 'nested-value-1']);
+    expect(JSON.stringify(withRedactedSerialization(custom))).not.toContain('custom-auth-placeholder');
+    expect(redactedCredential(custom)).toEqual({
+      ...custom,
+      data: { Authorization: REDACTED_CREDENTIAL_VALUE, nested: { value: [REDACTED_CREDENTIAL_VALUE] }, port: 443 },
+    });
+  });
+
+  it('takes only the members named as secrets of service account keys', () => {
     const account: Credential = {
       type: 'service_account',
       provider: 'gcp',
@@ -53,7 +63,6 @@ describe('credentialSecretsOf', () => {
       },
     };
 
-    expect(credentialSecretsOf(custom).sort()).toEqual(['client-secret-placeholder', 'nested-key-1']);
     expect(credentialSecretsOf(account)).toEqual(['private-key-placeholder']);
   });
 
@@ -120,6 +129,25 @@ describe('redactCredentialText', () => {
     );
   });
 
+  it('replaces a whole quoted value, spaces and escaped quotes included', () => {
+    expect(redactCredentialText('password="correct horse battery staple" user=ann')).toBe(
+      'password="[REDACTED]" user=ann',
+    );
+    expect(redactCredentialText('{\'secret\': \'two words\', "token": "a\\"b c"}')).toBe(
+      '{\'secret\': \'[REDACTED]\', "token": "[REDACTED]"}',
+    );
+  });
+
+  it('replaces a value named as a secret inside the value of another name', () => {
+    expect(redactCredentialText('url=https://api.example.test/?api_key=topsecret123&page=2')).toBe(
+      'url=https://api.example.test/?api_key=[REDACTED]&page=2',
+    );
+    expect(redactCredentialText('{"next": "https://x.test/?a=1&token=tk-placeholder"}')).toBe(
+      '{"next": "https://x.test/?a=1&token=[REDACTED]"}',
+    );
+    expect(redactCredentialText('callback=api_key=ak-placeholder')).toBe('callback=api_key=[REDACTED]');
+  });
+
   it('keeps text that names no secret as it is', () => {
     const text = 'GitHub answered 503: Service Unavailable (tokenUrl=https://github.com/login, user_id=42)';
 
@@ -128,9 +156,13 @@ describe('redactCredentialText', () => {
 
   it('runs in linear time on long input', () => {
     const long = `${'a'.repeat(200_000)} ${'token'.repeat(20_000)}= ${'-'.repeat(200_000)}`;
+    const chained = 'a=b'.repeat(100_000);
+    const quoted = `token="${'\\'.repeat(200_000)}`;
     const started = Date.now();
 
     redactCredentialText(long);
+    redactCredentialText(chained);
+    redactCredentialText(quoted);
 
     expect(Date.now() - started).toBeLessThan(1000);
   });

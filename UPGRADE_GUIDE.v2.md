@@ -317,7 +317,8 @@ Credential values in tool results and logs (BC2-072):
 
 - What to check: tools that return, throw or log what `this.authProviders.get()`, `getMany()`, `headers()` or
   `refresh()` gave them, and code that serializes a resolved credential, such as a cache key built from
-  `JSON.stringify(resolved.credential)`.
+  `JSON.stringify(resolved.credential)`. Every value in a `custom` credential's `data` counts as secret, so a tool that
+  answers a plain value kept there (a region, an account name) answers it from configuration instead.
 - What to change: send credentials with `this.fetch(url, { credentials: { provider } })` or `headers()`, and keep their
   values out of results and error messages. A cache key hashes a spread copy (`{ ...resolved.credential }`) or the
   member it needs. A server whose tools must answer with a credential sets
