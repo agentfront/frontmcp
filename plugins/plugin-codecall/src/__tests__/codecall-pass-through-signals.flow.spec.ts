@@ -194,7 +194,8 @@ describe('CodeCall run storage and a signal that stops the run', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('keeps the run and its completed calls, then answers the signal unchanged', async () => {
+  it('keeps the run paused at the stopped call with its completed calls, then answers the signal unchanged', async () => {
+    notesWritten = 0;
     const keep = jest.spyOn(CodeCallRunStore.prototype, 'keep');
     const client = await connect(
       { info: { name: 'codecall-kept-stop', version: '1.0.0' }, apps: [KeptOpsApp], logging: { level: LogLevel.Off } },
@@ -211,22 +212,19 @@ describe('CodeCall run storage and a signal that stops the run', () => {
       expect(keep).toHaveBeenCalledTimes(1);
       const [, run] = keep.mock.calls[0];
       expect(run).toMatchObject({
-        status: 'tool_error',
-        stoppedForClient: true,
-        journal: [
-          { tool: 'notes.write', outcome: 'success' },
-          { tool: 'github.deploy', outcome: 'failure' },
-        ],
+        status: 'paused',
+        journal: [{ tool: 'notes.write', outcome: 'success', result: { written: true } }],
+        pause: { call: { position: 2, tool: 'github.deploy' }, client: { code: 'TOOL_CREDENTIALS_REQUIRED' } },
       });
+      expect(run.journal).toHaveLength(1);
       const runId = await keep.mock.results[0].value;
       expect(runId).toEqual(expect.any(String));
 
-      const resumed = (await client.callTool('codecall.resume', { runId })) as CallToolResult;
+      const resumed = await answeredCodeOf(client.callTool('codecall.resume', { runId }));
 
-      expect(resumed).toMatchObject({ isError: true, _meta: { code: 'RUN_NOT_PAUSED' } });
-      expect(JSON.stringify(resumed.content)).toMatch(/needed the client .* repeats every call/);
-      expect(JSON.stringify(resumed.content)).toMatch(/whose writes are idempotent, or that checks whether each write/);
-      expect(JSON.stringify(resumed.content)).not.toMatch(/Once that is done, run the script again/);
+      // The resume runs the stopped call again, which still needs the credential; the write is not repeated
+      expect(resumed).toBe('TOOL_CREDENTIALS_REQUIRED');
+      expect(notesWritten).toBe(1);
     } finally {
       await client.close();
     }

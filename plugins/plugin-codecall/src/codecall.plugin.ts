@@ -113,6 +113,7 @@ function runStoreProvider(runs: CodeCallRunsOptions): ProviderType {
         maxRecordBytes,
         resume,
         claims: records.namespace('claims'),
+        links: records.namespace('links'),
         perOwner: { counters: records.namespace('owners'), maxRecords: maxRecordsPerOwner, windowSeconds: ttlSeconds },
         capacity: { storage: records, maxEntries },
       });

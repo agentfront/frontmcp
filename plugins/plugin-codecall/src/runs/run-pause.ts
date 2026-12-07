@@ -106,6 +106,23 @@ export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): C
 }
 
 /**
+ * The call a run a client signal stopped pauses at: the first call, by position, that failed with a signal (the others
+ * are moot, and run again). It pauses there when every call of the run settled, the calls a retry answers from the
+ * record are replayable, and replaying them stays clear of Enclave's detectors.
+ */
+export function clientPendingCallOf(journal: RunJournal, stopped: Iterable<number>): CodeCallJournalEntry | undefined {
+  const { replay } = journal;
+  const first = Math.min(...stopped);
+  if (!replay || !journal.replayable || !Number.isFinite(first)) return undefined;
+  const pending = journal.entriesSoFar().find((entry) => entry.position === first);
+  if (!pending) return undefined;
+  const beside = journal.entriesSoFar().filter((entry) => entry !== pending);
+  if (!beside.every((entry) => pausableBeside(entry, pending, journal))) return undefined;
+  const { lastIndex, prefix } = replayExtentOf(journal, pending);
+  return replay.replaysWithinDetectors(lastIndex, prefix) ? pending : undefined;
+}
+
+/**
  * Whether the run could still pause at the call its call-phase hooks are asked about now, or at the call at
  * `callIndex` stopped as it enters its tool: it keeps what a replay needs, and its calls so far stay clear of Enclave's
  * detectors. Calls still running count for it: the run waits for them before it stops (see `RunStops`), and only a
@@ -172,7 +189,39 @@ export function pausedRunOf(
   now = Date.now(),
 ): PausedRun | undefined {
   const pending = pendingCallOf(answer, journal);
-  if (!pending) return undefined;
+  return pending && pausedAt(pending, { run, answer, journal, script, limits, previous, now });
+}
+
+/** What a run a client signal stopped is kept as, as {@link pausedRunOf} keeps it, at {@link clientPendingCallOf}. */
+export function clientPausedRunOf(
+  run: CodeCallRunInput,
+  journal: RunJournal,
+  stop: { positions: Iterable<number>; code: string },
+  script: { script: string; allowedTools?: string[] },
+  limits: CodeCallRunsOptions['pause'],
+  previous?: RunReplaySource,
+  now = Date.now(),
+): PausedRun | undefined {
+  const pending = clientPendingCallOf(journal, stop.positions);
+  const client = { code: stop.code };
+  return pending && pausedAt(pending, { run, answer: 'tool_error', journal, script, limits, previous, now, client });
+}
+
+interface PauseInput {
+  run: CodeCallRunInput;
+  answer: CodeCallRunStatus;
+  journal: RunJournal;
+  script: { script: string; allowedTools?: string[] };
+  limits: CodeCallRunsOptions['pause'];
+  previous?: RunReplaySource;
+  now: number;
+  client?: { code: string };
+}
+
+function pausedAt(
+  pending: CodeCallJournalEntry,
+  { run, answer, journal, script, limits, previous, now, client }: PauseInput,
+): PausedRun | undefined {
   const expiresAt = Math.min(
     now + limits.waitSeconds * 1000,
     Date.parse(run.startedAt) + limits.lifetimeSeconds * 1000,
@@ -188,6 +237,7 @@ export function pausedRunOf(
     ...(script.allowedTools && { allowedTools: script.allowedTools }),
     ...(resumed.arguments && { arguments: resumed.arguments }),
     ...(needsReplayedCalls(journal, pending) && { needsReplayedCalls: true }),
+    ...(client && { client }),
   };
   return {
     run: { ...run, status: 'paused', journal: [...entries], clock, random, outputs, pause },

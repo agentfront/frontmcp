@@ -12,7 +12,7 @@ import { isKeptValueCall } from '../kept-values/kept-value-script';
 import type CodeCallConfig from '../providers/code-call.config';
 import { extractionThresholdOf, MAX_ITERATIONS_PER_LOOP } from '../providers/code-call.config';
 import { refusalsEndedWith } from '../review/run-review';
-import { isRefusedBeforeTool } from '../runs/call-stage';
+import { isClientStop, isRefusedBeforeTool } from '../runs/call-stage';
 import { RunJournal } from '../runs/run-journal';
 import { callOrReplay, journaledReviewHooks, replayedEnvironment, type RunReplay } from '../runs/run-replay';
 import { findScriptPolicyIssues } from '../security/script-policy';
@@ -415,7 +415,7 @@ export default class EnclaveService {
           ...(typeof code === 'string' ? { code } : {}),
           ...(toolCall && { callIndex: toolCall.callIndex }),
         });
-        if (toolCall) await this.releaseRefusal(journal, toolCall.callIndex, error);
+        if (toolCall) await this.releaseFailure(journal, toolCall.callIndex, error);
         throw error;
       }
     });
@@ -501,11 +501,16 @@ export default class EnclaveService {
 
   /**
    * Hands the script the failure of a call the call flow refused before its tool ran (its input, or a budget as it
-   * entered the tool). In a run that can pause, it waits first while the run's other calls, a `parallel()`'s, settle,
-   * so a run that stops at it records each of them (see `RunStops`); a failure the script never gets, because another
-   * call's `needs_approval` stopped the run meanwhile, is moot, and its call is asked again on resume.
+   * entered the tool), or of a call once a client signal stopped the run. In a run that can pause, it waits first while
+   * the run's other calls, a `parallel()`'s, settle, so a run that stops at it records each of them (see `RunStops`); a
+   * refusal the script never gets, because another call's `needs_approval` stopped the run meanwhile, is moot, and its
+   * call is asked again on resume.
    */
-  private async releaseRefusal(journal: RunJournal, callIndex: number, error: unknown): Promise<void> {
+  private async releaseFailure(journal: RunJournal, callIndex: number, error: unknown): Promise<void> {
+    if (isClientStop(error)) {
+      if (journal.holdsStops) await journal.stops.hold(callIndex, false);
+      return;
+    }
     if (!isRefusedBeforeTool(error)) return;
     if (journal.holdsStops && (await journal.stops.hold(callIndex, false)) === 'moot') {
       journal.markMoot(callIndex + 1);
