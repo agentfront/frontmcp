@@ -95,6 +95,83 @@ new_classes = ["FrontMcpSession"]
 
 If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions.
 
+## Stores on KV, D1 and Durable Objects
+
+The SDK's stores take a `@frontmcp/utils` store, and three of them run on a Worker's own storage. Each finds its binding in the Worker's `env`, which the handler records on every request (`setWorkerBindings(env)`), so the config names only the store:
+
+| Store              | `type`                      | Default binding  | Consistency                                                            | Counters and compare-and-set                                                    | Expiry                                      |
+| ------------------ | --------------------------- | ---------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------- |
+| One Durable Object | `cloudflare-durable-object` | `FRONTMCP_STORE` | Strong: one instance runs every call, one at a time                    | Atomic                                                                          | Any TTL; an alarm deletes expired keys      |
+| A D1 database      | `cloudflare-d1`             | `FRONTMCP_DB`    | Strong: every statement runs on the database's primary                 | Atomic: each operation is one SQL statement                                     | Any TTL; expired rows deleted once a minute |
+| A KV namespace     | `cloudflare-kv`             | `FRONTMCP_KV`    | Eventual: a write can take 60 seconds or more to reach other locations | None: counters, conditional writes and `ttl()` throw `StorageNotSupportedError` | 60 seconds or more                          |
+
+Which store suits which use:
+
+| What is kept                            | Option                                                                          | Durable Object     | D1  | KV                                                    |
+| --------------------------------------- | ------------------------------------------------------------------------------- | ------------------ | --- | ----------------------------------------------------- |
+| Sessions                                | `sessions: {}` (the session Durable Object, above)                              | Yes                | No  | No                                                    |
+| Pending sign-ins, codes, refresh tokens | `auth.tokenStorage: { adapter }`, or the auth store (`deployments[].authStore`) | Yes                | Yes | No: a code is redeemed once with a compare-and-delete |
+| Rate-limit counts and concurrency slots | `throttle.storage`                                                              | Yes (the best fit) | Yes | No: no atomic counter                                 |
+| Background tasks                        | `tasks.storage`                                                                 | Yes                | Yes | No: a status change is a compare-and-set              |
+| `authProviders` credentials             | `authProvidersVault.storage: { adapter }`                                       | Yes                | Yes | No: a refresh takes a lock                            |
+| Remember                                | `RememberPlugin.init({ type: 'storage', storage })`                             | Yes                | Yes | Yes, when a stale read is acceptable                  |
+| Cached tool results                     | `CachePlugin.init({ type: 'storage', storage })`                                | Yes                | Yes | Yes (the best fit)                                    |
+
+```ts
+// src/main.ts, built with frontmcp build --target cloudflare
+import { CloudflareD1StorageAdapter, CloudflareDurableObjectStorageAdapter } from '@frontmcp/edge';
+import CachePlugin from '@frontmcp/plugin-cache';
+import RememberPlugin from '@frontmcp/plugin-remember';
+import { FrontMcp } from '@frontmcp/sdk';
+
+@FrontMcp({
+  info: { name: 'help-desk', version: '1.0.0' },
+  apps: [HelpDeskApp],
+  auth: { mode: 'local', tokenStorage: { adapter: new CloudflareDurableObjectStorageAdapter() } },
+  authProvidersVault: { providers: [github], storage: { adapter: new CloudflareD1StorageAdapter() } },
+  throttle: { enabled: true, storage: { type: 'cloudflare-durable-object' } },
+  tasks: { enabled: true, storage: { type: 'cloudflare-d1' } },
+  plugins: [
+    RememberPlugin.init({ type: 'storage', storage: { type: 'cloudflare-d1' } }),
+    CachePlugin.init({ type: 'storage', storage: { type: 'cloudflare-kv' } }),
+  ],
+})
+export default class HelpDesk {}
+```
+
+```js
+// frontmcp.config.js: the build writes the three bindings into wrangler.toml and exports the store's class
+module.exports = {
+  entry: './src/main.ts',
+  deployments: [{ target: 'cloudflare', storage: { kv: {}, d1: {}, durableObject: {} } }],
+};
+```
+
+```toml
+# wrangler.toml, as the build writes it
+[[durable_objects.bindings]]
+name = "FRONTMCP_STORE"
+class_name = "FrontMcpStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["FrontMcpStore"]
+
+[[kv_namespaces]]
+binding = "FRONTMCP_KV"
+
+[[d1_databases]]
+binding = "FRONTMCP_DB"
+database_name = "frontmcp"
+```
+
+- **Ids.** `storage.kv.id` and `storage.d1.databaseId` name existing resources; left out, wrangler creates them on the first deploy. `binding`, `databaseName` and the Durable Object's `className` change the defaults.
+- **The D1 table** (`frontmcp_kv`, or `cloudflareD1: { table }`) is created on first use; no migration is needed. The adapter doesn't use D1's Sessions API, so every query goes to the primary, also with read replication on.
+- **One Durable Object instance** serves every call of a store, which keeps it simple and atomic but caps it near Cloudflare's limit for one object (about 1,000 requests a second). Split heavy stores with `cloudflareDurableObject: { name }`, or move them to D1.
+- **Other bindings.** `{ binding: 'NAME' }` in `cloudflareKv`, `cloudflareD1` or `cloudflareDurableObject` reads another binding; `{ namespace }` / `{ database }` take the binding object itself.
+- **With `createEdgeMcp()`**, export `mcp.StorageDurableObject` and declare the bindings in `wrangler.toml` yourself.
+- **Outside a Worker request**, a store reads the `env` last recorded; call `setWorkerBindings(env)` first in a queue consumer or a Cron handler of your own.
+
 ## Managed mode
 
 `managed` pulls a signed [Skilled OpenAPI](https://frontmcp.dev/reference/plugins/skilled-openapi) bundle (OpenAPI specs compiled into MCP skills and tools) from a bundle server, and serves it next to your apps, so the server's capabilities change without a redeploy. A Worker has no timers between requests, so the bundle is refreshed by a Cron Trigger, which calls the returned `scheduled()` handler:
@@ -247,20 +324,21 @@ It returns:
 | `SessionDurableObject`          | The Durable Object class for `sessions`. Export it only when you use it                                |
 | `PushReplayDurableObject`       | The Durable Object class for `managed.enableWebhook`, as above                                         |
 | `scheduled(event?, env?, ctx?)` | With `managed` only: the Cron Trigger handler, which pulls the bundle and throws when it isn't applied |
+| `StorageDurableObject`          | The Durable Object class of the `cloudflare-durable-object` store, as above                            |
 
 ### `createDecoratedWorker(options)`
 
-What `frontmcp build --target cloudflare` puts in `index.js` when `frontmcp.config` sets `deployments[].sessions` or `deployments[].authStore`. It serves the `@FrontMcp` server the entry imported, as the build's own entry does, and returns `fetch`, `SessionDurableObject` and `AuthStoreDurableObject`.
+What `frontmcp build --target cloudflare` puts in `index.js` when `frontmcp.config` sets `deployments[].sessions`, `deployments[].authStore` or `deployments[].storage`. It serves the `@FrontMcp` server the entry imported, as the build's own entry does, records each request's `env` before the server is built, and returns `fetch`, `SessionDurableObject`, `AuthStoreDurableObject` and `StorageDurableObject`.
 
-| Option      | Type           | Description                                                                                                                                                       |
-| ----------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sessions`  | `{ binding? }` | Keep each session in a Durable Object (default binding `FRONTMCP_SESSIONS`)                                                                                       |
-| `authStore` | `{ binding? }` | Keep `local` and `remote` auth's pending sign-ins, codes and refresh tokens in one Durable Object every isolate reaches (default binding `FRONTMCP_AUTH_STORE`) |
-| `bridgeEnv` | `(env) => void` | Copies the Worker's string bindings into `process.env` inside the Durable Objects                                                                                |
+| Option      | Type            | Description                                                                                                                                                     |
+| ----------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessions`  | `{ binding? }`  | Keep each session in a Durable Object (default binding `FRONTMCP_SESSIONS`)                                                                                     |
+| `authStore` | `{ binding? }`  | Keep `local` and `remote` auth's pending sign-ins, codes and refresh tokens in one Durable Object every isolate reaches (default binding `FRONTMCP_AUTH_STORE`) |
+| `bridgeEnv` | `(env) => void` | Copies the Worker's string bindings into `process.env` inside the Durable Objects                                                                               |
 
 The auth store is used only when `@FrontMcp` doesn't set `auth.tokenStorage` itself. Set `JWT_SECRET` as a secret too, so every isolate signs and checks tokens with the same key.
 
-Other exports: `kvBundleCacheFromEnv`, `createKvBundleCache`, `kvSkillIndexCacheFromEnv`, `createKvSkillIndexCache`, `buildManagedOpenApiPluginOptions`, and the `EdgeMcp`, `EdgeMcpConfig`, `ManagedEdgeOptions`, `EdgePushReplayStore` and `EdgePushReplayStoreFactory` types.
+Other exports: `StorageDurableObject`, `CloudflareKvStorageAdapter`, `CloudflareD1StorageAdapter`, `CloudflareDurableObjectStorageAdapter` and `setWorkerBindings` (from `@frontmcp/utils`), `kvBundleCacheFromEnv`, `createKvBundleCache`, `kvSkillIndexCacheFromEnv`, `createKvSkillIndexCache`, `buildManagedOpenApiPluginOptions`, and the `EdgeMcp`, `EdgeMcpConfig`, `ManagedEdgeOptions`, `EdgePushReplayStore` and `EdgePushReplayStoreFactory` types.
 
 ## Docs
 

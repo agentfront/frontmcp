@@ -1537,13 +1537,13 @@
             },
             {
               "name": "worker-with-kv-storage",
-              "description": "Deploy a FrontMCP server to Cloudflare Workers with KV namespace for session and state storage.",
+              "description": "Deploy a FrontMCP server to Cloudflare Workers that caches in KV, remembers in D1 and counts rate limits in a Durable Object.",
               "level": "intermediate",
-              "tags": ["deployment", "cloudflare", "cli", "session", "worker", "kv"],
+              "tags": ["deployment", "cloudflare", "cli", "worker", "kv", "d1", "durable-objects"],
               "features": [
-                "Binding a KV namespace in `wrangler.toml` with `[[kv_namespaces]]`",
-                "Using `wrangler secret put` for sensitive values instead of `[vars]` (which are visible in plaintext)",
-                "Creating the KV namespace via CLI and copying the ID into the configuration"
+                "Listing the KV namespace, D1 database and Durable Object in `deployments[].storage`, so the build writes their bindings",
+                "Picking each store by `type`: `'cloudflare-kv'`, `'cloudflare-d1'`, `'cloudflare-durable-object'`",
+                "Using `wrangler secret put` for sensitive values instead of `[vars]` (which are visible in plaintext)"
               ]
             }
           ]
