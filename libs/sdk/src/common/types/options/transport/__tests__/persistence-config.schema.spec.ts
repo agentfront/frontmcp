@@ -42,9 +42,9 @@ describe('persistenceConfigSchema (issue #401)', () => {
     }
   });
 
-  it('rejects a config that sets both vercel-kv and sqlite', () => {
+  it('rejects a config that sets both upstash and sqlite', () => {
     const result = persistenceConfigSchema.safeParse({
-      redis: { provider: 'vercel-kv' },
+      redis: { provider: 'upstash' },
       sqlite: { path: '/tmp/sessions.sqlite' },
     });
     expect(result.success).toBe(false);

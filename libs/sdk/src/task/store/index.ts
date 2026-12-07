@@ -3,7 +3,7 @@ export { StorageTaskStore } from './storage-task.store';
 export {
   createTaskStore,
   createMemoryTaskStore,
-  resolvesToVercelKvTaskBackend,
+  resolvesToUpstashTaskBackend,
   TaskStoreNotSupportedError,
   type TaskStoreOptions,
   type TaskStoreResult,

@@ -7,7 +7,7 @@ import type { FrontMcpContext } from '@frontmcp/sdk';
 import { RememberAccessor } from '../providers/remember-accessor.provider';
 import RememberRedisProvider from '../providers/remember-redis.provider';
 import type { RememberStoreInterface } from '../providers/remember-store.interface';
-import RememberVercelKvProvider from '../providers/remember-vercel-kv.provider';
+import RememberUpstashProvider from '../providers/remember-upstash.provider';
 import type { RememberPluginOptions } from '../remember.types';
 
 class RawTextServer {
@@ -49,14 +49,16 @@ function isNxOption(flag: unknown): boolean {
   return typeof flag === 'object' && flag !== null && (flag as { nx?: boolean }).nx === true;
 }
 
-const vercelKvServer = new RawTextServer();
-const createVercelKvClient = jest.fn((config: { url: string; token: string }) => {
+const upstashServer = new RawTextServer();
+const mockUpstashClient = jest.fn((config: { url: string; token: string }) => {
   void config;
-  return vercelKvServer;
+  return upstashServer;
 });
 
-jest.mock('@vercel/kv', () => ({
-  createClient: (config: { url: string; token: string }) => createVercelKvClient(config),
+jest.mock('@upstash/redis', () => ({
+  Redis: function Redis(config: { url: string; token: string }) {
+    return mockUpstashClient(config);
+  },
 }));
 
 const context = {
@@ -117,45 +119,48 @@ describe('remember stores keep a stored value intact', () => {
     });
   });
 
-  describe('RememberVercelKvProvider', () => {
+  describe('RememberUpstashProvider', () => {
     beforeEach(() => {
-      vercelKvServer.entries.clear();
-      createVercelKvClient.mockClear();
+      upstashServer.entries.clear();
+      mockUpstashClient.mockClear();
     });
 
     it('builds a client that returns values as stored, from options or from the environment', async () => {
-      await new RememberVercelKvProvider({ url: 'https://kv.example.com', token: 'token' }).exists('key');
-      expect(createVercelKvClient).toHaveBeenLastCalledWith({
+      await new RememberUpstashProvider({ url: 'https://kv.example.com', token: 'token' }).exists('key');
+      expect(mockUpstashClient).toHaveBeenLastCalledWith({
         url: 'https://kv.example.com',
         token: 'token',
         automaticDeserialization: false,
       });
 
-      const previousEnvironment = { url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] };
-      process.env['KV_REST_API_URL'] = 'https://env.kv.example.com';
-      process.env['KV_REST_API_TOKEN'] = 'env-token';
+      const previousEnvironment = {
+        url: process.env['UPSTASH_REDIS_REST_URL'],
+        token: process.env['UPSTASH_REDIS_REST_TOKEN'],
+      };
+      process.env['UPSTASH_REDIS_REST_URL'] = 'https://env.kv.example.com';
+      process.env['UPSTASH_REDIS_REST_TOKEN'] = 'env-token';
       try {
-        await new RememberVercelKvProvider().exists('key');
-        expect(createVercelKvClient).toHaveBeenLastCalledWith({
+        await new RememberUpstashProvider().exists('key');
+        expect(mockUpstashClient).toHaveBeenLastCalledWith({
           url: 'https://env.kv.example.com',
           token: 'env-token',
           automaticDeserialization: false,
         });
       } finally {
-        restoreEnvironment('KV_REST_API_URL', previousEnvironment.url);
-        restoreEnvironment('KV_REST_API_TOKEN', previousEnvironment.token);
+        restoreEnvironment('UPSTASH_REDIS_REST_URL', previousEnvironment.url);
+        restoreEnvironment('UPSTASH_REDIS_REST_TOKEN', previousEnvironment.token);
       }
     });
 
     it('returns a stored string as the same string', async () => {
-      const store = new RememberVercelKvProvider({ url: 'https://kv.example.com', token: 'token' });
+      const store = new RememberUpstashProvider({ url: 'https://kv.example.com', token: 'token' });
       await store.setValue('json', jsonLookingText);
 
       expect(await store.getValue('json')).toBe(jsonLookingText);
     });
 
     it('lists keys once when the scan cursor comes back as the string "0", as Upstash returns it', async () => {
-      const store = new RememberVercelKvProvider({ url: 'https://kv.example.com', token: 'token' });
+      const store = new RememberUpstashProvider({ url: 'https://kv.example.com', token: 'token' });
       await store.setValue('first', 1);
       await store.setValue('second', 2);
 
@@ -163,7 +168,7 @@ describe('remember stores keep a stored value intact', () => {
     });
 
     it.each([false, true])('lets remember read back what it wrote (encryption %p)', async (encrypted) => {
-      const store = new RememberVercelKvProvider({ url: 'https://kv.example.com', token: 'token' });
+      const store = new RememberUpstashProvider({ url: 'https://kv.example.com', token: 'token' });
       const remember = accessorOver(store, encrypted);
       await remember.set('preferences', { theme: 'dark' });
 

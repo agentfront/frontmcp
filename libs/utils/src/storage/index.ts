@@ -2,7 +2,7 @@
  * @frontmcp/utils - Storage Module
  *
  * Unified storage abstraction with pluggable backends.
- * Supports Memory (dev), Redis (prod), Vercel KV (edge), and Upstash (edge + pub/sub).
+ * Supports Memory (dev), Redis (prod), and Upstash (edge + pub/sub).
  */
 
 // Core types
@@ -108,6 +108,8 @@ export {
   StoragePatternError,
   StorageNotConnectedError,
   EncryptedStorageError,
+  VercelKvRemovedError,
+  vercelKvRemovedMessage,
 } from './errors';
 
 // TypedStorage
@@ -134,6 +136,7 @@ export {
   VercelKvStorageAdapter,
   createVercelKvClient,
   UpstashStorageAdapter,
+  createUpstashClient,
   FileSystemStorageAdapter,
   LocalStorageAdapter,
   IndexedDBStorageAdapter,
@@ -141,6 +144,7 @@ export {
 export type {
   CreateRedisClientOptions,
   VercelKvConnection,
+  UpstashConnection,
   FileSystemAdapterOptions,
   LocalStorageAdapterOptions,
   IndexedDBAdapterOptions,

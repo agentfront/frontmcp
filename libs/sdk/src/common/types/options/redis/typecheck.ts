@@ -7,9 +7,9 @@ import type {
   PubsubOptionsInterface,
   RedisOptionsInterface,
   RedisProviderOptionsInterface,
-  VercelKvProviderOptionsInterface,
+  UpstashProviderOptionsInterface,
 } from './interfaces';
-import type { pubsubOptionsSchema, redisOptionsSchema, redisProviderSchema, vercelKvProviderSchema } from './schema';
+import type { pubsubOptionsSchema, redisOptionsSchema, redisProviderSchema, upstashProviderSchema } from './schema';
 
 type IsAssignable<T, U> = T extends U ? true : false;
 type AssertTrue<T extends true> = T;
@@ -21,16 +21,16 @@ type _RedisProviderCheck = AssertTrue<IsAssignable<RedisProviderOptionsInterface
 type _RedisProviderReverseCheck = AssertTrue<IsAssignable<_RedisProviderSchemaInput, RedisProviderOptionsInterface>>;
 type _RedisProviderKeysCheck = AssertTrue<HasSameKeys<RedisProviderOptionsInterface, _RedisProviderSchemaInput>>;
 
-// Vercel KV provider checks (bidirectional assignability + exact key parity)
-type _VercelKvSchemaInput = z.input<typeof vercelKvProviderSchema>;
-type _VercelKvCheck = AssertTrue<IsAssignable<VercelKvProviderOptionsInterface, _VercelKvSchemaInput>>;
-type _VercelKvReverseCheck = AssertTrue<IsAssignable<_VercelKvSchemaInput, VercelKvProviderOptionsInterface>>;
-type _VercelKvKeysCheck = AssertTrue<HasSameKeys<VercelKvProviderOptionsInterface, _VercelKvSchemaInput>>;
+// Upstash provider checks (bidirectional assignability + exact key parity)
+type _UpstashSchemaInput = z.input<typeof upstashProviderSchema>;
+type _UpstashCheck = AssertTrue<IsAssignable<UpstashProviderOptionsInterface, _UpstashSchemaInput>>;
+type _UpstashReverseCheck = AssertTrue<IsAssignable<_UpstashSchemaInput, UpstashProviderOptionsInterface>>;
+type _UpstashKeysCheck = AssertTrue<HasSameKeys<UpstashProviderOptionsInterface, _UpstashSchemaInput>>;
 
 // Combined Redis options (union) - each interface member must be assignable to schema input
 type _RedisSchemaInput = z.input<typeof redisOptionsSchema>;
 type _RedisProviderAssignable = AssertTrue<IsAssignable<RedisProviderOptionsInterface, _RedisSchemaInput>>;
-type _VercelKvAssignable = AssertTrue<IsAssignable<VercelKvProviderOptionsInterface, _RedisSchemaInput>>;
+type _UpstashAssignable = AssertTrue<IsAssignable<UpstashProviderOptionsInterface, _RedisSchemaInput>>;
 
 // Pubsub options (union) - each interface member must be assignable to schema input
 type _PubsubSchemaInput = z.input<typeof pubsubOptionsSchema>;

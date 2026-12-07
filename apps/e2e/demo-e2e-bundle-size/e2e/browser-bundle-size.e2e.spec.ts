@@ -131,8 +131,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +892 and +892: the 2.0 host (#1582), with the warning for a removed or unknown future flag
   // Then -55 and -47: schemas the SDK and @frontmcp/guard define at load are built on first use (#1623)
   // Then -955 and -955: the 2.0 host, optional peers and lazy schemas on the joined stack, measured together
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_404_340 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_411_536 },
+  // Then +409 and +407: the redis option's Upstash provider in place of Vercel KV, and the refusal naming BC2-052
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_404_749 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_411_943 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -192,7 +193,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then -18: the secure defaults of #1633, #1624, #1645 and #1693 on the joined stack, measured together
 // Then +158: MissingPackageError, the error a missing optional peer raises (#1646)
 // Then +10: the 2.0 host, optional peers and lazy schemas on the joined stack, measured together
-const VITE_INITIAL_CHUNK_MAX_BYTES = 812_635;
+// Then +458: the redis option's Upstash provider in place of Vercel KV, and the refusal naming BC2-052
+const VITE_INITIAL_CHUNK_MAX_BYTES = 813_093;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
@@ -207,8 +209,8 @@ const NEVER_BUNDLED: Record<string, RegExp> = {
   'people sign-in': /^libs\/auth\/dist\/browser\/people\//,
   'shared server identity': /^libs\/auth\/dist\/browser\/shared-server\//,
   'auth pages': /^libs\/auth\/dist\/browser\/ui\//,
-  'Redis and Vercel KV auth stores':
-    /^libs\/auth\/dist\/browser\/(session\/(redis|vercel-kv)-session\.store|cimd\/cimd-redis\.cache)\.mjs$/,
+  'Redis and Upstash auth stores':
+    /^libs\/auth\/dist\/browser\/(session\/(redis|upstash)-session\.store|cimd\/cimd-redis\.cache)\.mjs$/,
 };
 
 const sdkModule = (pattern: string) => new RegExp(`^libs/sdk/dist/browser/(${pattern})`);

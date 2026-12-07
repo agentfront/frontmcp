@@ -2,35 +2,35 @@
  * Session Store Factory
  *
  * Factory functions for creating session stores based on configuration.
- * Supports Redis, Vercel KV, and SQLite providers.
+ * Supports Redis, Upstash, and SQLite providers.
  * Uses @frontmcp/utils storage adapters internally.
  */
 
 // Static, not a lazy `require()`: `@frontmcp/auth` is a hard dependency, and a lazy require in
 // the ESM build becomes an opaque `__require("@frontmcp/auth")` that a worker bundler (wrangler)
 // cannot see, so a Cloudflare Worker failed with `No such module "@frontmcp/auth"` (#680). The
-// backends these stores talk to (ioredis, @vercel/kv) are still loaded lazily by @frontmcp/utils.
-import { RedisSessionStore, VercelKvSessionStore, type SessionStore } from '@frontmcp/auth';
+// backends these stores talk to (ioredis, @upstash/redis) are still loaded lazily by @frontmcp/utils.
+import { RedisSessionStore, UpstashSessionStore, type SessionStore } from '@frontmcp/auth';
 import { redisAdapterOptionsOf, RedisStorageAdapter, type StorageAdapter } from '@frontmcp/utils';
 
 import {
   isRedisConnectionOptions,
-  isVercelKvProvider,
+  isUpstashProvider,
   redisConnectionOfOptions,
   type FrontMcpLogger,
   type PubsubOptions,
   type RedisConnectionOptions,
   type RedisOptions,
   type SqliteOptionsInput,
-  type VercelKvProviderOptions,
+  type UpstashProviderOptions,
 } from '../../common';
-import { VercelKvAsyncInitRequiredError } from '../../errors/sdk.errors';
+import { UpstashAsyncInitRequiredError } from '../../errors/sdk.errors';
 import { requireOptionalModule } from '../../scope/optional-dependency.util';
 
 /**
  * Discriminated input for `createSessionStore`. A SQLite-backed session
  * store is requested with `{ sqlite: SqliteOptionsInput, ... }`; any
- * other shape is treated as a Redis/Vercel KV configuration.
+ * other shape is treated as a Redis/Upstash configuration.
  */
 export type SessionStoreFactoryOptions =
   | RedisOptions
@@ -49,7 +49,7 @@ function isSqliteSessionStoreOptions(
 /**
  * Create a session store based on configuration
  *
- * @param options - Storage configuration (Redis, Vercel KV, or SQLite)
+ * @param options - Storage configuration (Redis, Upstash, or SQLite)
  * @param logger - Optional logger instance
  * @returns A session store instance
  *
@@ -62,10 +62,10 @@ function isSqliteSessionStoreOptions(
  * });
  * ```
  *
- * @example Vercel KV
+ * @example Upstash
  * ```typescript
  * const store = await createSessionStore({
- *   provider: 'vercel-kv',
+ *   provider: 'upstash',
  * });
  * ```
  *
@@ -87,8 +87,8 @@ export async function createSessionStore(
     );
   }
 
-  if (isVercelKvProvider(options)) {
-    return createVercelKvSessionStore(options, logger);
+  if (isUpstashProvider(options)) {
+    return createUpstashSessionStore(options, logger);
   }
 
   if (isRedisConnectionOptions(options)) {
@@ -119,13 +119,13 @@ function redisSessionStoreConfig(options: RedisConnectionOptions) {
 }
 
 /**
- * Create a Vercel KV session store
+ * Create an Upstash session store
  */
-async function createVercelKvSessionStore(
-  options: VercelKvProviderOptions,
+async function createUpstashSessionStore(
+  options: UpstashProviderOptions,
   logger?: FrontMcpLogger,
 ): Promise<SessionStore> {
-  const store = new VercelKvSessionStore(
+  const store = new UpstashSessionStore(
     {
       url: options.url,
       token: options.token,
@@ -135,7 +135,7 @@ async function createVercelKvSessionStore(
     logger,
   );
 
-  // Pre-connect for Vercel KV
+  // Pre-connect for Upstash
   await store.connect();
 
   return store;
@@ -143,16 +143,16 @@ async function createVercelKvSessionStore(
 
 /**
  * Create a session store synchronously (for backwards compatibility)
- * Note: For Vercel KV, use createSessionStore() instead as it requires async connect
+ * Note: For Upstash, use createSessionStore() instead as it requires async connect
  *
  * @param options - Storage configuration (Redis only)
  * @param logger - Optional logger instance
  * @returns A session store instance
  */
 export function createSessionStoreSync(options: RedisOptions, logger?: FrontMcpLogger): SessionStore {
-  if (isVercelKvProvider(options)) {
-    throw new VercelKvAsyncInitRequiredError(
-      'Vercel KV session store requires async initialization. Use createSessionStore() instead.',
+  if (isUpstashProvider(options)) {
+    throw new UpstashAsyncInitRequiredError(
+      'Upstash session store requires async initialization. Use createSessionStore() instead.',
     );
   }
 
@@ -163,16 +163,16 @@ export function createSessionStoreSync(options: RedisOptions, logger?: FrontMcpL
 /**
  * Create a pub/sub store for resource subscriptions
  *
- * Pub/Sub requires Redis - Vercel KV does not support pub/sub operations.
- * Use this when you need resource subscriptions with Vercel KV for sessions.
+ * Pub/Sub requires Redis - the Upstash session store does not carry pub/sub operations.
+ * Use this when you need resource subscriptions with Upstash for sessions.
  *
  * @param options - Pub/sub configuration (Redis only)
  * @returns A Redis storage adapter with pub/sub support
  *
  * @example Hybrid config
  * ```typescript
- * // Use Vercel KV for sessions, Redis for pub/sub
- * const sessionStore = await createSessionStore({ provider: 'vercel-kv' });
+ * // Use Upstash for sessions, Redis for pub/sub
+ * const sessionStore = await createSessionStore({ provider: 'upstash' });
  * const pubsubStore = createPubsubStore({ host: 'localhost', port: 6379 });
  * ```
  */

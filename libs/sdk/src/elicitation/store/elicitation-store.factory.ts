@@ -4,8 +4,8 @@
  * Factory functions for creating elicitation stores using @frontmcp/utils storage.
  * Supports Memory, Redis, and Upstash backends with automatic detection.
  *
- * Note: Vercel KV is NOT supported for elicitation because it doesn't support pub/sub
- * operations which are required for cross-node result routing.
+ * Note: the `redis` option's Upstash store is NOT supported for elicitation: it runs without pub/sub, which
+ * cross-node result routing requires. `storage: { type: 'upstash', upstash: { enablePubSub: true } }` is.
  *
  * @module elicitation/store/elicitation-store.factory
  */
@@ -13,7 +13,7 @@
 import { createMemoryStorage, createStorage, getEnv, type RootStorage, type StorageConfig } from '@frontmcp/utils';
 
 import {
-  isVercelKvProvider,
+  isUpstashProvider,
   redisStorageConfigOf,
   type FrontMcpLogger,
   type RedisOptionsInput,
@@ -153,7 +153,7 @@ export interface ElicitationStoreResult {
    * **Undefined for SQLite-backed stores** — `better-sqlite3` doesn't
    * expose a key-value `StorageAdapter`, so this field is intentionally
    * absent on the SQLite path. Callers reading `.storage` must guard
-   * for `undefined`. For Redis / Vercel KV / Upstash / memory backends
+   * for `undefined`. For Redis / Upstash / memory backends
    * the adapter is still returned (these all implement the unified
    * `StorageAdapter` contract).
    */
@@ -226,7 +226,7 @@ function detectStorageType(
  * });
  * ```
  *
- * @throws {ElicitationNotSupportedError} If Vercel KV is configured (no pub/sub support)
+ * @throws {ElicitationNotSupportedError} If the redis option names Upstash (no pub/sub there)
  * @throws {ElicitationNotSupportedError} If running on Edge runtime without distributed storage
  * @throws {ElicitationNotSupportedError} If pub/sub is required but not supported
  */
@@ -291,11 +291,11 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
     if (typeof redisOptions === 'string') {
       throw new ElicitationNotSupportedError(`Invalid Redis configuration: ${redisOptions}`);
     }
-    if (isVercelKvProvider(redisOptions)) {
+    if (isUpstashProvider(redisOptions)) {
       throw new ElicitationNotSupportedError(
-        'Vercel KV is not supported for elicitation stores. ' +
-          'Elicitation requires pub/sub for cross-node result routing, which Vercel KV does not support. ' +
-          'Use Redis provider instead: { provider: "redis", host: "...", port: ... }',
+        "The redis option's Upstash store is not supported for elicitation stores: it runs without pub/sub, which " +
+          'cross-node result routing requires. Use Redis, or ' +
+          "storage: { type: 'upstash', upstash: { enablePubSub: true } }.",
       );
     }
     finalStorageConfig = redisStorageConfigOf(redisOptions);
@@ -305,18 +305,6 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
       port,
       client: client !== undefined,
     });
-  }
-
-  // Check for Vercel KV - not supported for elicitation (no pub/sub)
-  // The ambient KV_REST_API_URL only selects Vercel KV when nothing else was
-  // configured; it must not shadow an explicit Redis/Upstash backend.
-  const explicitBackend = Boolean(storageConfig || redis);
-  if (finalStorageConfig?.type === 'vercel-kv' || (!explicitBackend && getEnv('KV_REST_API_URL'))) {
-    throw new ElicitationNotSupportedError(
-      'Vercel KV is not supported for elicitation stores. ' +
-        'Elicitation requires pub/sub for cross-node result routing, which Vercel KV does not support. ' +
-        'Use Redis or Upstash instead.',
-    );
   }
 
   // Edge runtime requires distributed storage

@@ -1,5 +1,5 @@
 /**
- * The Redis and Vercel KV stores keep Remember's entries under the plugin's `keyPrefix` once (#767).
+ * The Redis and Upstash stores keep Remember's entries under the plugin's `keyPrefix` once (#767).
  * Up to 1.9.1 they added the prefix to keys that already carried it (`remember:remember:v2:…`); those
  * entries are still read from there, and nothing is copied on read, so a rollback still finds them.
  */
@@ -12,7 +12,7 @@ import type { FrontMcpContext } from '@frontmcp/sdk';
 import { RememberAccessor } from '../providers/remember-accessor.provider';
 import RememberRedisProvider from '../providers/remember-redis.provider';
 import type { RememberStoreInterface } from '../providers/remember-store.interface';
-import RememberVercelKvProvider from '../providers/remember-vercel-kv.provider';
+import RememberUpstashProvider from '../providers/remember-upstash.provider';
 
 class GlobRedisServer {
   readonly entries = new Map<string, string>();
@@ -76,10 +76,12 @@ class GlobRedisServer {
   }
 }
 
-let vercelKvServer = new GlobRedisServer();
+let upstashServer = new GlobRedisServer();
 
-jest.mock('@vercel/kv', () => ({
-  createClient: () => vercelKvServer,
+jest.mock('@upstash/redis', () => ({
+  Redis: function Redis() {
+    return upstashServer;
+  },
 }));
 
 const context = {
@@ -107,15 +109,15 @@ const stores: Array<[string, () => { server: GlobRedisServer; store: RememberSto
     },
   ],
   [
-    'RememberVercelKvProvider',
+    'RememberUpstashProvider',
     () => {
-      vercelKvServer = new GlobRedisServer();
-      const store = new RememberVercelKvProvider({
+      upstashServer = new GlobRedisServer();
+      const store = new RememberUpstashProvider({
         url: 'https://kv.example.com',
         token: 'token',
         keyPrefix: 'remember:',
       });
-      return { server: vercelKvServer, store };
+      return { server: upstashServer, store };
     },
   ],
 ];

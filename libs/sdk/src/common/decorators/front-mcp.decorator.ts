@@ -52,6 +52,25 @@ function loadFrontMcpInstance() {
   return import('../../front-mcp/front-mcp.js').then(({ FrontMcpInstance }) => FrontMcpInstance);
 }
 
+interface ConfigIssue {
+  path: PropertyKey[];
+  message: string;
+  errors?: ConfigIssue[][];
+}
+
+/** The issue of an option 2.0 removed (its message names the BC2 entry), searched inside union branches too. */
+function removedOptionIssue(issues: readonly ConfigIssue[], base: PropertyKey[] = []): ConfigIssue | undefined {
+  for (const issue of issues) {
+    const path = [...base, ...issue.path];
+    if (issue.message.includes(' is removed (BC2-')) return { path, message: issue.message };
+    for (const branch of issue.errors ?? []) {
+      const found = removedOptionIssue(branch, path);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Decorator that marks a class as a FrontMcp Server and provides metadata
  */
@@ -74,6 +93,8 @@ export function FrontMcp(providedMetadata: FrontMcpMetadataInput): ClassDecorato
       isBuildExtract ? withoutStores(withSourceDir) : withSourceDir,
     );
     if (error) {
+      const removed = removedOptionIssue(error.issues);
+      if (removed) throw new InvalidDecoratorMetadataError('FrontMcp', removed.path.join('.'), removed.message);
       const formatted = error.format();
       if (formatted.apps) {
         throw new InvalidDecoratorMetadataError('FrontMcp', 'apps', JSON.stringify(formatted.apps, null, 2));

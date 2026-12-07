@@ -5,7 +5,7 @@
 import { TypedStorage } from '../../typed-storage';
 import { COMPARE_AND_DELETE_SCRIPT } from '../../utils/compare-and-delete';
 import type { BaseStorageAdapter } from '../base';
-import { UpstashStorageAdapter } from '../upstash';
+import { createUpstashClient, UpstashStorageAdapter } from '../upstash';
 import { VercelKvStorageAdapter } from '../vercel-kv';
 
 type RestReply = string | number | null | RestReply[];
@@ -174,5 +174,39 @@ describe('UpstashStorageAdapter pub/sub over the REST API', () => {
     await adapter.publish('events', JSON_OBJECT);
 
     await expect(received).resolves.toBe(JSON_OBJECT);
+  });
+});
+
+describe('createUpstashClient', () => {
+  const savedEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...savedEnv };
+    jest.restoreAllMocks();
+  });
+
+  it('connects to UPSTASH_REDIS_REST_URL and reads values back as stored', async () => {
+    const fakeRest = createFakeRedisRest();
+    const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(fakeRest.handleFetch);
+    process.env['UPSTASH_REDIS_REST_URL'] = restOptions.url;
+    process.env['UPSTASH_REDIS_REST_TOKEN'] = restOptions.token;
+    const client = await createUpstashClient<{
+      set(key: string, value: string): Promise<unknown>;
+      get(key: string): Promise<unknown>;
+    }>();
+
+    await client.set('object', JSON_OBJECT);
+
+    await expect(client.get('object')).resolves.toBe(JSON_OBJECT);
+    expect(String(fetch.mock.calls[0][0])).toContain('fake-redis.example.com');
+  });
+
+  it('refuses to build a client without a url and token', async () => {
+    delete process.env['UPSTASH_REDIS_REST_URL'];
+    delete process.env['UPSTASH_REDIS_REST_TOKEN'];
+
+    await expect(createUpstashClient({ url: restOptions.url })).rejects.toThrow(
+      'Pass url and token, or set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.',
+    );
   });
 });

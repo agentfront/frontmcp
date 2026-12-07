@@ -4,7 +4,7 @@ export type { RememberStoreInterface } from './remember-store.interface';
 // Providers (legacy - kept for backward compatibility)
 export { default as RememberMemoryProvider } from './remember-memory.provider';
 export { default as RememberRedisProvider } from './remember-redis.provider';
-export { default as RememberVercelKvProvider } from './remember-vercel-kv.provider';
+export { default as RememberUpstashProvider } from './remember-upstash.provider';
 
 // New unified storage provider (recommended)
 export {

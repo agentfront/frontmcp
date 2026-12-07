@@ -1,4 +1,4 @@
-import { getEnv, type StorageConfig } from '@frontmcp/utils';
+import { type StorageConfig } from '@frontmcp/utils';
 
 import { type RedisOptionsInput } from '../../common';
 
@@ -8,12 +8,10 @@ export function isExplicitStorage(storage?: StorageConfig): storage is StorageCo
 }
 
 /**
- * True when the task backend would resolve to Vercel KV (no pub/sub, so unusable
- * for tasks): an explicit `provider: 'vercel-kv'`, or — with no explicit backend —
- * the ambient `KV_REST_API_URL` Vercel injects.
+ * True when the task backend would be the `redis` option's Upstash store, which runs without pub/sub and so cannot
+ * back tasks. An explicit `storage` wins: `{ type: 'upstash', upstash: { enablePubSub: true } }` does back them.
  */
-export function resolvesToVercelKvTaskBackend(redis?: RedisOptionsInput, storage?: StorageConfig): boolean {
-  if (isExplicitStorage(storage)) return storage.type === 'vercel-kv';
-  if (redis) return 'provider' in redis && redis.provider === 'vercel-kv';
-  return Boolean(getEnv('KV_REST_API_URL'));
+export function resolvesToUpstashTaskBackend(redis?: RedisOptionsInput, storage?: StorageConfig): boolean {
+  if (isExplicitStorage(storage)) return false;
+  return Boolean(redis && 'provider' in redis && redis.provider === 'upstash');
 }

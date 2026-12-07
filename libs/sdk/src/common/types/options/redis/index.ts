@@ -9,7 +9,7 @@ export type {
   RedisUrlOptionsInterface,
   RedisClusterNodesOptionsInterface,
   RedisClientOptionsInterface,
-  VercelKvProviderOptionsInterface,
+  UpstashProviderOptionsInterface,
   RedisOptionsInterface,
   PubsubOptionsInterface,
 } from './interfaces';
@@ -17,7 +17,7 @@ export type {
 export {
   storageProviderSchema,
   redisProviderSchema,
-  vercelKvProviderSchema,
+  upstashProviderSchema,
   redisUrlSchema,
   redisClusterSchema,
   redisClusterNodesSchema,
@@ -26,7 +26,7 @@ export {
   redisOptionsSchema,
   pubsubOptionsSchema,
   isRedisProvider,
-  isVercelKvProvider,
+  isUpstashProvider,
   isPubsubConfigured,
 } from './schema';
 
@@ -34,7 +34,7 @@ export type {
   ParsedRedisUrl,
   RedisProviderOptions,
   RedisClientProviderOptions,
-  VercelKvProviderOptions,
+  UpstashProviderOptions,
   RedisOptions,
   RedisOptionsInput,
   PubsubOptions,

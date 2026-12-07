@@ -4,7 +4,7 @@ import 'reflect-metadata';
 
 import RememberMemoryProvider from '../providers/remember-memory.provider';
 import RememberRedisProvider from '../providers/remember-redis.provider';
-import RememberVercelKvProvider from '../providers/remember-vercel-kv.provider';
+import RememberUpstashProvider from '../providers/remember-upstash.provider';
 import { RememberConfigurationError } from '../remember.errors';
 import RememberPlugin from '../remember.plugin';
 import { RememberAccessorToken, RememberConfigToken, RememberStoreToken } from '../remember.symbols';
@@ -22,16 +22,9 @@ jest.mock('ioredis', () => {
   }));
 });
 
-// Mock @vercel/kv
-jest.mock('@vercel/kv', () => ({
-  kv: {
-    set: jest.fn(),
-    get: jest.fn(),
-    del: jest.fn(),
-    exists: jest.fn(),
-    keys: jest.fn().mockResolvedValue([]),
-  },
-  createClient: jest.fn().mockReturnValue({
+// Mock @upstash/redis
+jest.mock('@upstash/redis', () => ({
+  Redis: jest.fn().mockReturnValue({
     set: jest.fn(),
     get: jest.fn(),
     del: jest.fn(),
@@ -203,24 +196,31 @@ describe('RememberPlugin', () => {
       });
     });
 
-    describe('type: vercel-kv', () => {
-      it('should create vercel-kv provider', () => {
+    describe('type: upstash', () => {
+      it('should create upstash provider', () => {
         const providers = RememberPlugin.dynamicProviders({
-          type: 'vercel-kv',
-          url: 'https://kv.vercel.com',
+          type: 'upstash',
+          url: 'https://kv.upstash.io',
           token: 'secret-token',
         });
-        const storeProvider = providers.find((p) => p.name === 'remember:store:vercel-kv') as ValueProvider;
+        const storeProvider = providers.find((p) => p.name === 'remember:store:upstash') as ValueProvider;
 
         expect(storeProvider).toBeDefined();
         expect(storeProvider.provide).toBe(RememberStoreToken);
-        expect(storeProvider.useValue).toBeInstanceOf(RememberVercelKvProvider);
+        expect(storeProvider.useValue).toBeInstanceOf(RememberUpstashProvider);
       });
 
-      it('should create vercel-kv provider with default settings', () => {
-        const providers = RememberPlugin.dynamicProviders({ type: 'vercel-kv' });
-        const storeProvider = providers.find((p) => p.name === 'remember:store:vercel-kv');
+      it('should create upstash provider with default settings', () => {
+        const providers = RememberPlugin.dynamicProviders({ type: 'upstash' });
+        const storeProvider = providers.find((p) => p.name === 'remember:store:upstash');
         expect(storeProvider).toBeDefined();
+      });
+
+      it("refuses type 'vercel-kv', naming BC2-052 and type: 'upstash'", () => {
+        const options = { type: 'vercel-kv' } as never;
+
+        expect(() => RememberPlugin.dynamicProviders(options)).toThrow(RememberConfigurationError);
+        expect(() => new RememberPlugin(options)).toThrow(/type 'vercel-kv' is removed \(BC2-052\).*type: 'upstash'/);
       });
     });
 
@@ -235,7 +235,7 @@ describe('RememberPlugin', () => {
         expect(typeof storeProvider.useFactory).toBe('function');
       });
 
-      it('should create Vercel KV provider when global config is vercel-kv', () => {
+      it('should create Upstash provider when global config is upstash', () => {
         const providers = RememberPlugin.dynamicProviders({
           type: 'global-store',
           keyPrefix: 'test:',
@@ -245,14 +245,14 @@ describe('RememberPlugin', () => {
 
         const mockConfig = {
           redis: {
-            provider: 'vercel-kv',
-            url: 'https://kv.vercel.com',
+            provider: 'upstash',
+            url: 'https://kv.upstash.io',
             token: 'secret-token',
           },
         };
 
         const result = storeProvider.useFactory(mockConfig);
-        expect(result).toBeInstanceOf(RememberVercelKvProvider);
+        expect(result).toBeInstanceOf(RememberUpstashProvider);
       });
 
       it('should create Redis provider when global config is redis', () => {

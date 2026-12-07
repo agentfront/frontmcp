@@ -76,7 +76,7 @@ export { RememberAccessor } from './providers/remember-accessor.provider';
 export { RememberConfigurationError, RememberIdentityError, RememberScopeNotAllowedError } from './remember.errors';
 export { default as RememberMemoryProvider } from './providers/remember-memory.provider';
 export { default as RememberRedisProvider } from './providers/remember-redis.provider';
-export { default as RememberVercelKvProvider } from './providers/remember-vercel-kv.provider';
+export { default as RememberUpstashProvider } from './providers/remember-upstash.provider';
 
 // Tools
 export { RememberThisTool, RecallTool, ForgetTool, ListMemoriesTool } from './tools';

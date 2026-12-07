@@ -46,9 +46,9 @@ interface GuardStorageOptions {
   fallback?: string;
 }
 
-/** Vercel KV, reached over HTTPS, is the one Redis option that needs no TCP socket. */
-function isVercelKv(redis: unknown): boolean {
-  return (redis as { provider?: unknown } | undefined)?.provider === 'vercel-kv';
+/** Upstash, reached over HTTPS, is the one Redis option that needs no TCP socket. */
+function isUpstash(redis: unknown): boolean {
+  return (redis as { provider?: unknown } | undefined)?.provider === 'upstash';
 }
 
 /** The store's own Redis, else the server's: the option that names it, and its value. */
@@ -56,9 +56,9 @@ function redisOf(ownRedis: unknown, ownRedisOption: string, server: ServerBacken
   return ownRedis ? [ownRedisOption, ownRedis] : ['redis', server.redis];
 }
 
-/** A Redis, else the server's SQLite, for a store that a Vercel KV stops (it has no pub/sub to run on). */
+/** A Redis, else the server's SQLite, for a store a browser would open: Upstash, over HTTPS, is not one. */
 function redisElseSqlite([option, redis]: [string, unknown], server: ServerBackends): string | undefined {
-  if (redis) return isVercelKv(redis) ? undefined : option;
+  if (redis) return isUpstash(redis) ? undefined : option;
   return server.sqlite ? 'sqlite' : undefined;
 }
 

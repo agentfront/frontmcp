@@ -14,7 +14,6 @@ import RememberPlugin from '../remember.plugin';
 import type { RememberPluginOptionsInput } from '../remember.types';
 
 jest.mock('ioredis', () => jest.fn().mockImplementation(() => ({ on: jest.fn(), quit: jest.fn() })));
-jest.mock('@vercel/kv', () => ({ kv: {}, createClient: jest.fn() }));
 jest.mock('@frontmcp/utils', () => {
   const actual = jest.requireActual('@frontmcp/utils');
   return { ...actual, getRuntimeContext: jest.fn(actual.getRuntimeContext) };
@@ -112,9 +111,9 @@ describe('RememberPlugin in a browser', () => {
     expect(redisClient).not.toHaveBeenCalled();
   });
 
-  it('starts a memory store, and a global-store on Vercel KV, with the top-level redis left in the config', async () => {
+  it('starts a memory store, and a global-store on Upstash, with the top-level redis left in the config', async () => {
     await startWith({ type: 'memory' }, { redis });
-    expect(globalStoreFactory().useFactory({ redis: { provider: 'vercel-kv' } })).toBeDefined();
+    expect(globalStoreFactory().useFactory({ redis: { provider: 'upstash' } })).toBeDefined();
 
     expect(redisClient).not.toHaveBeenCalled();
   });

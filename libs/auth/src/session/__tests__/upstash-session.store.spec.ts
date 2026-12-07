@@ -1,11 +1,11 @@
 import type { StoredSession } from '../transport-session.types';
-import { VercelKvSessionStore } from '../vercel-kv-session.store';
+import { UpstashSessionStore } from '../upstash-session.store';
 
 const mockStoredValues = new Map<string, string>();
 
 jest.mock('@frontmcp/utils', () => ({
   ...jest.requireActual('@frontmcp/utils'),
-  VercelKvStorageAdapter: jest.fn().mockImplementation(() => ({
+  UpstashStorageAdapter: jest.fn().mockImplementation(() => ({
     connect: jest.fn(async () => undefined),
     get: jest.fn(async (key: string) => mockStoredValues.get(key) ?? null),
     set: jest.fn(async (key: string, value: string) => {
@@ -33,7 +33,7 @@ function createStoredSession(): StoredSession {
   };
 }
 
-describe('VercelKvSessionStore', () => {
+describe('UpstashSessionStore', () => {
   const connection = { url: 'https://kv.example.com', token: 'token' };
 
   beforeEach(() => {
@@ -41,7 +41,7 @@ describe('VercelKvSessionStore', () => {
   });
 
   it('reads back a session stored as a JSON string', async () => {
-    const store = new VercelKvSessionStore(connection);
+    const store = new UpstashSessionStore(connection);
     const storedSession = createStoredSession();
 
     await store.set('session-1', storedSession);
@@ -53,7 +53,7 @@ describe('VercelKvSessionStore', () => {
   });
 
   it('reads back a signed session', async () => {
-    const store = new VercelKvSessionStore({
+    const store = new UpstashSessionStore({
       ...connection,
       security: { enableSigning: true, signingSecret: 'test-signing-secret-with-enough-length' },
     });
@@ -70,7 +70,7 @@ describe('VercelKvSessionStore', () => {
   ])(
     'applies security.maxLifetimeMs to a session created %pms ago that has no maxLifetimeAt',
     async (ageMs, expected) => {
-      const store = new VercelKvSessionStore({ ...connection, security: { maxLifetimeMs: 60_000 } });
+      const store = new UpstashSessionStore({ ...connection, security: { maxLifetimeMs: 60_000 } });
       mockStoredValues.set('session-1', JSON.stringify({ ...createStoredSession(), createdAt: Date.now() - ageMs }));
 
       const result = await store.get('session-1');
@@ -81,7 +81,7 @@ describe('VercelKvSessionStore', () => {
   );
 
   it('refuses and removes an unsigned session when signing is enabled', async () => {
-    const store = new VercelKvSessionStore({
+    const store = new UpstashSessionStore({
       ...connection,
       security: { enableSigning: true, signingSecret: 'test-signing-secret-with-enough-length' },
     });

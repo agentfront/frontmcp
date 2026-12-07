@@ -13,7 +13,6 @@ import CachePlugin from '../cache.plugin';
 import type { CachePluginOptions } from '../cache.types';
 
 jest.mock('ioredis', () => jest.fn().mockImplementation(() => ({ on: jest.fn(), quit: jest.fn() })));
-jest.mock('@vercel/kv', () => ({ kv: {}, createClient: jest.fn() }));
 jest.mock('@frontmcp/utils', () => {
   const actual = jest.requireActual('@frontmcp/utils');
   return { ...actual, getRuntimeContext: jest.fn(actual.getRuntimeContext) };
@@ -99,9 +98,9 @@ describe('CachePlugin in a browser', () => {
     expect(redisClient).not.toHaveBeenCalled();
   });
 
-  it('starts a memory cache, and a global-store on Vercel KV, with the top-level redis left in the config', async () => {
+  it('starts a memory cache, and a global-store on Upstash, with the top-level redis left in the config', async () => {
     await startWith({ type: 'memory' }, { redis });
-    await startWith({ type: 'global-store' }, { redis: { provider: 'vercel-kv' } });
+    await startWith({ type: 'global-store' }, { redis: { provider: 'upstash' } });
 
     expect(redisClient).not.toHaveBeenCalled();
   });

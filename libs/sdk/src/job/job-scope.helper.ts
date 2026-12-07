@@ -112,7 +112,7 @@ const CANCEL_POLL_MS = 1_000;
 
 /**
  * The store jobs use: memory (undefined) with `jobs.store: false`; `jobs.store` when it names a backend, else the
- * server's top-level `redis` (unless it is Vercel KV, which has no key listing) with keys under its `keyPrefix` +
+ * server's top-level `redis` (unless it is Upstash, which the job stores cannot open over REST) with keys under its `keyPrefix` +
  * `jobs:`, else its top-level `sqlite`, else memory.
  */
 export function resolveJobsStore(
@@ -122,7 +122,7 @@ export function resolveJobsStore(
   if (store === false) return undefined;
   if (store?.redis || store?.sqlite) return store;
   const redis = topLevel.redis;
-  if (redis && !isVercelKv(redis)) {
+  if (redis && !isUpstash(redis)) {
     const keyPrefix = store?.keyPrefix ?? (redis.keyPrefix === undefined ? undefined : `${redis.keyPrefix}jobs:`);
     return { ...store, redis, ...(keyPrefix === undefined ? {} : { keyPrefix }) };
   }
@@ -139,13 +139,13 @@ export function jobsServerStore(
   if (store?.sqlite) return 'jobs.store.sqlite';
   // The job stores open `jobs.store.redis` with the Redis client whatever its provider
   if (store?.redis) return 'jobs.store.redis';
-  if (topLevel.redis && !isVercelKv(topLevel.redis)) return 'redis';
+  if (topLevel.redis && !isUpstash(topLevel.redis)) return 'redis';
   return topLevel.sqlite ? 'sqlite' : undefined;
 }
 
-/** Vercel KV has no key listing for jobs to keep runs in, so jobs pass over a top-level one. */
-function isVercelKv(redis: RedisOptionsInput): boolean {
-  return 'provider' in redis && redis.provider === 'vercel-kv';
+/** The job stores speak the Redis protocol, which Upstash's REST API does not serve, so jobs pass over a top-level one. */
+function isUpstash(redis: RedisOptionsInput): boolean {
+  return 'provider' in redis && redis.provider === 'upstash';
 }
 
 export interface RegisterJobCapabilitiesArgs {

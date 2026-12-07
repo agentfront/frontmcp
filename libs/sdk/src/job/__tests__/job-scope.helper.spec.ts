@@ -33,11 +33,11 @@ describe('resolveJobsStore', () => {
     expect(resolveJobsStore(undefined, { sqlite })).toEqual({ sqlite });
   });
 
-  it('skips a top-level Vercel KV, which has no keys or sets, for the sqlite or memory store', () => {
-    const vercelKv = { provider: 'vercel-kv' as const };
+  it('skips a top-level Upstash, which has no keys or sets, for the sqlite or memory store', () => {
+    const upstash = { provider: 'upstash' as const };
 
-    expect(resolveJobsStore(undefined, { redis: vercelKv, sqlite })).toEqual({ sqlite });
-    expect(resolveJobsStore(undefined, { redis: vercelKv })).toBeUndefined();
+    expect(resolveJobsStore(undefined, { redis: upstash, sqlite })).toEqual({ sqlite });
+    expect(resolveJobsStore(undefined, { redis: upstash })).toBeUndefined();
   });
 
   it('keeps runs in memory with jobs.store: false, whatever the top-level redis or sqlite', () => {
@@ -50,22 +50,22 @@ describe('resolveJobsStore', () => {
 });
 
 describe('jobsServerStore', () => {
-  const vercelKv = { provider: 'vercel-kv' as const };
+  const upstash = { provider: 'upstash' as const };
 
   it('names the option whose Redis or SQLite the jobs would open', () => {
     expect(jobsServerStore({ sqlite }, { redis })).toBe('jobs.store.sqlite');
     expect(jobsServerStore({ redis }, { sqlite })).toBe('jobs.store.redis');
     expect(jobsServerStore({ keyPrefix: 'j:' }, { redis, sqlite })).toBe('redis');
-    expect(jobsServerStore(undefined, { redis: vercelKv, sqlite })).toBe('sqlite');
+    expect(jobsServerStore(undefined, { redis: upstash, sqlite })).toBe('sqlite');
   });
 
   it('names jobs.store.redis whatever its provider: the job stores open it with the Redis client', () => {
-    expect(jobsServerStore({ redis: vercelKv }, { sqlite })).toBe('jobs.store.redis');
+    expect(jobsServerStore({ redis: upstash }, { sqlite })).toBe('jobs.store.redis');
   });
 
-  it('names none with jobs.store: false, on a top-level Vercel KV or with nothing set', () => {
+  it('names none with jobs.store: false, on a top-level Upstash or with nothing set', () => {
     expect(jobsServerStore(false, { redis, sqlite })).toBeUndefined();
-    expect(jobsServerStore(undefined, { redis: vercelKv })).toBeUndefined();
+    expect(jobsServerStore(undefined, { redis: upstash })).toBeUndefined();
     expect(jobsServerStore(undefined, {})).toBeUndefined();
   });
 });
