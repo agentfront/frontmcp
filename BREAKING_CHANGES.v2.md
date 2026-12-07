@@ -1848,3 +1848,30 @@ HTTP/1.1 200 OK
 ```
 
 **Automatic fix:** no
+
+## BC2-110: An authorities refusal names the entry only
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a `tools/call`, `resources/read` or `prompts/get` that a tool's, resource's or prompt's `authorities` refused answered `AUTHORITY_DENIED` with the whole denial, in every environment: the message named the policy ("roles.any: user has none of 'admin', 'superadmin'") and `_meta` / `data` carried `entryType`, `entryName`, `deniedBy` and `denial` (the path, the expected and the actual values), which tells a caller how the server's policies are built. In 2.0 every server answers with the code and the entry only, in every environment, as a refused `completion/complete` completes nothing (#1751): the message is `Access denied to Tool "<name>"`, and `_meta` / `data` hold `code`, `errorId`, `timestamp` and, when `authorities.scopeMapping` names scopes that would grant the entry, `requiredScopes`, which a client can ask for. The server log says why. The code (`AUTHORITY_DENIED`, `-32003` outside `tools/call`) and a refusal the caller cannot act on being answered as an unknown tool (BC2-030) are unchanged. To prepare: a client or test that reads `deniedBy` or `denial` from the answer reads `requiredScopes` instead, or nothing; read the reason in the server log.
+
+**Before:**
+
+```typescript
+// 1.x, any environment: tools/call of an admin-only tool
+{ "isError": true, "content": [{ "type": "text", "text": "Access denied to Tool \"ops:purge\": roles.any: user has none of 'admin', 'superadmin'" }],
+  "_meta": { "code": "AUTHORITY_DENIED", "entryType": "Tool", "entryName": "ops:purge",
+    "deniedBy": "roles.any: user has none of 'admin', 'superadmin'",
+    "denial": { "kind": "roles", "path": "roles.any", "expected": ["admin", "superadmin"], "actual": [] },
+    "requiredScopes": ["admin:all"], "errorId": "err_41", "timestamp": "..." } }
+```
+
+**After:**
+
+```typescript
+// 2.0, any environment
+{ "isError": true, "content": [{ "type": "text", "text": "Access denied to Tool \"ops.purge\"" }],
+  "_meta": { "code": "AUTHORITY_DENIED", "requiredScopes": ["admin:all"], "errorId": "err_41", "timestamp": "..." } }
+```
+
+**Automatic fix:** no

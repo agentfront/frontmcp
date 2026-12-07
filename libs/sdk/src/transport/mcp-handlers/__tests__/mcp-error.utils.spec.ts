@@ -76,19 +76,16 @@ describe('protocolErrorOf', () => {
     });
   });
 
-  it('answers an authorities refusal -32003 with its denial data and data.code', () => {
+  it('answers an authorities refusal -32003 with data.code and no denial (#1751)', () => {
     const denied = new AuthorityDeniedError({ entryType: 'Tool', entryName: 'delete_user', deniedBy: 'roles' });
 
     const error = protocolError(denied);
 
     expect(error.code).toBe(-32003);
-    expect(error.data).toMatchObject({
-      entryType: 'Tool',
-      entryName: 'delete_user',
-      deniedBy: 'roles',
-      code: 'AUTHORITY_DENIED',
-      errorId: expect.any(String),
-    });
+    expect(error.message).toContain('Access denied to Tool "delete_user"');
+    expect(error.message).not.toContain('roles');
+    expect(error.data).toMatchObject({ code: 'AUTHORITY_DENIED', errorId: expect.any(String) });
+    expect(error.data).not.toHaveProperty('deniedBy');
   });
 
   it('answers a public error with its message and a code from its status', () => {
