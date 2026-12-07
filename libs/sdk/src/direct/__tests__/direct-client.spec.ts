@@ -681,21 +681,14 @@ describe('DirectClientImpl', () => {
     });
 
     it('listSkills should call MCP client with correct request', async () => {
-      mockMcpClient.request.mockResolvedValueOnce({
-        skills: [],
-        total: 0,
-        hasMore: false,
-      });
+      mockMcpClient.request.mockResolvedValueOnce({ skills: [] });
 
-      await client.listSkills({ offset: 10, limit: 20 });
+      await client.listSkills({ cursor: 'b2Zmc2V0OjEw' });
 
       expect(mockMcpClient.request).toHaveBeenCalledWith(
         {
           method: 'skills/list',
-          params: {
-            offset: 10,
-            limit: 20,
-          },
+          params: { cursor: 'b2Zmc2V0OjEw' },
         },
         expect.anything(),
       );

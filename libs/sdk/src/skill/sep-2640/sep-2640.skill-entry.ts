@@ -19,8 +19,8 @@ import { SKILL_MD_MIME_TYPE } from './sep-2640.constants';
 import {
   findExternalProviderSkill,
   getSepServedSkills,
-  publishedSkillContent,
   readSkillFileByPath,
+  renderServedSkillMd,
   renderSkillMd,
   type SkillFileReadResult,
 } from './sep-2640.resource-helpers';
@@ -164,7 +164,8 @@ function resourceDirectoryOf(instance: SkillInstance, kind: (typeof RESOURCE_DIR
 
 /**
  * The paths, relative to the skill directory, of every file a skill serves besides its `SKILL.md`: its
- * resource directories, a skill directory's other files, and the references and examples its content carries.
+ * resource directories and a skill directory's other files, or for a skill declared in code, the references and
+ * examples its content carries.
  * Each directory and file read from disk is recorded in `watched` with its stamp.
  */
 export async function listSkillFilePaths(
@@ -185,6 +186,7 @@ export async function listSkillFilePaths(
       if (file.toLowerCase() === 'skill.md' || (RESOURCE_DIRECTORIES as readonly string[]).includes(top)) continue;
       paths.add(file);
     }
+    return [...paths].sort();
   }
   for (const reference of content.resolvedReferences ?? []) {
     if (reference.filename) paths.add(`references/${reference.filename}`);
@@ -278,7 +280,7 @@ async function servedSkill(
   content: SkillContent,
   authInfo: unknown,
 ): Promise<ServedSkill> {
-  const skillMd = await renderSkillMd(scope, publishedSkillContent(skill, content), authInfo);
+  const skillMd = await renderServedSkillMd(scope, skill, content, authInfo);
   const skillMdFile = servedFile('SKILL.md', skillMdUriOf(skill), SKILL_MD_MIME_TYPE, textBytes(skillMd));
   return { skillMd, files: [skillMdFile, ...(await otherFilesOf(skill))] };
 }

@@ -649,7 +649,7 @@ function availabilityRemedy(entryType: string, availability: unknown, missingAxe
  */
 export class ResourceNotFoundError extends PublicMcpError {
   readonly uri: string;
-  readonly mcpErrorCode = MCP_ERROR_CODES.RESOURCE_NOT_FOUND;
+  readonly mcpErrorCode: number = MCP_ERROR_CODES.RESOURCE_NOT_FOUND;
 
   constructor(uri: string) {
     super(`Resource not found: ${uri}`, 'RESOURCE_NOT_FOUND', 404);

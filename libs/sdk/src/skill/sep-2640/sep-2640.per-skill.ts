@@ -36,8 +36,8 @@ import type { ResourceContext } from '../../common/interfaces';
 import { ResourceKind } from '../../common/records/resource.record';
 import type ResourceRegistry from '../../resource/resource.registry';
 import type { SkillRegistryInterface } from '../skill.registry';
-import { SEP_2640_META_NAMESPACE, SKILL_MD_MIME_TYPE, SKILL_MD_PRIORITY } from './sep-2640.constants';
-import { findAndLoadSkillByPath, publishedSkillContent, renderSkillMd } from './sep-2640.resource-helpers';
+import { SKILL_MD_MIME_TYPE, SKILL_MD_PRIORITY } from './sep-2640.constants';
+import { findAndLoadSkillByPath, renderServedSkillMd } from './sep-2640.resource-helpers';
 import { buildSkillUri } from './sep-2640.uri';
 
 /**
@@ -67,7 +67,6 @@ function skillExtensionMetadata(skill: SkillEntry): Record<string, unknown> {
  *   - `annotations.audience` = `["assistant"]`, unless `resourceAnnotations` is `'off'`
  *   - `annotations.priority` = 0.8 (the SEP-recommended SKILL.md priority), only when `resourceAnnotations` is `'full'`
  *   - `annotations.lastModified` (when supplied — populated for file-backed skills), unless `resourceAnnotations` is `'off'`
- *   - `_meta.io.modelcontextprotocol.skills/path` = the skill's `<skill-path>`
  *
  * The function is bound to the scope so `resources/read` invocation
  * resolves through the active SkillRegistry.
@@ -82,10 +81,6 @@ export function buildPerSkillResourceRecord(
   const uri = buildSkillUri(skillPathSegments, 'SKILL.md');
   const annotations = skillMdAnnotations(opts.resourceAnnotations ?? 'no-priority', opts.lastModified);
 
-  const meta: Record<string, unknown> = {
-    [`${SEP_2640_META_NAMESPACE}path`]: skillPath,
-  };
-
   const metadata: ResourceMetadata = {
     ...skillExtensionMetadata(skill),
     uri,
@@ -93,7 +88,6 @@ export function buildPerSkillResourceRecord(
     description: skill.getDescription(),
     mimeType: SKILL_MD_MIME_TYPE,
     ...(annotations && { annotations }),
-    _meta: meta,
     // The skill's own `availableWhen`, so `resources/list` and `resources/read` offer its SKILL.md
     // on the surfaces that offer the skill, and answer others as for an unknown resource.
     ...(skill.metadata.availableWhen !== undefined && { availableWhen: skill.metadata.availableWhen }),
@@ -110,7 +104,7 @@ export function buildPerSkillResourceRecord(
         {
           uri,
           mimeType: SKILL_MD_MIME_TYPE,
-          text: await renderSkillMd(scope, publishedSkillContent(instance, loadResult.skill), ctx.getAuthInfo()),
+          text: await renderServedSkillMd(scope, instance, loadResult.skill, ctx.getAuthInfo()),
         },
       ],
     };
@@ -142,7 +136,7 @@ function skillMdAnnotations(
  *
  * This is in addition to — not a replacement for — the SKILL.md template
  * (`Sep2640SkillMdResource`). Hosts may discover skills either via
- * `resources/list` (concrete) or `skill://index.json` (discovery doc).
+ * `resources/list` (concrete) or `skills/list`.
  *
  * The resources follow the skill registry: a skill registered after startup gets its resource, one
  * that is removed loses it, and a replaced skill's resource takes the new skill's metadata.

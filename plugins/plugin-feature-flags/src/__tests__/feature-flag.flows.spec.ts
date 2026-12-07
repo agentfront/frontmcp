@@ -371,10 +371,10 @@ describe('FeatureFlagPlugin through real flows (GHSA-gf7p-j3hr-h5h4)', () => {
 
     it('hides a disabled skill from skills/list', async () => {
       const { skills } = await client.listSkills();
-      const ids = skills.map((skill) => skill.id);
+      const names = skills.map((skill) => skill.frontmatter['name']);
 
-      expect(ids).toContain('enabled-skill');
-      expect(ids).not.toContain('disabled-skill');
+      expect(names).toContain('enabled-skill');
+      expect(names).not.toContain('disabled-skill');
     });
 
     it('refuses skills/load on a disabled skill', async () => {
@@ -399,16 +399,6 @@ describe('FeatureFlagPlugin through real flows (GHSA-gf7p-j3hr-h5h4)', () => {
 
       expect(uris).toContain('skill://enabled-skill/SKILL.md');
       expect(uris).not.toContain('skill://disabled-skill/SKILL.md');
-    });
-
-    it('leaves a disabled skill out of skill://index.json', async () => {
-      const index = JSON.parse(textOf(await client.readResource('skill://index.json'))) as {
-        skills: Array<{ name: string }>;
-      };
-      const names = index.skills.map((entry) => entry.name);
-
-      expect(names).toContain('enabled-skill');
-      expect(names).not.toContain('disabled-skill');
     });
 
     it('refuses to read the SKILL.md of a disabled skill', async () => {

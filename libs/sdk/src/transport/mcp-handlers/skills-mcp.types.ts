@@ -141,19 +141,13 @@ export type SkillsLoadResult = z.infer<typeof SkillsLoadResultSchema> & {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Request schema for skills/list custom MCP method.
+ * Request schema for `skills/list` (SEP-2640).
  */
 export const SkillsListRequestSchema = z.object({
   method: z.literal('skills/list'),
   params: z
     .object({
-      offset: z.number().min(0).optional().describe('Number of skills to skip'),
-      limit: z.number().min(1).max(100).optional().describe('Maximum skills to return'),
-      tags: z.array(z.string()).optional().describe('Filter by specific tags'),
-      sortBy: z.enum(['name', 'priority', 'createdAt']).optional().describe('Field to sort by'),
-      sortOrder: z.enum(['asc', 'desc']).optional().describe('Sort order'),
-      includeHidden: z.boolean().optional().describe('Include hidden skills'),
-      cursor: z.string().optional().describe('Opaque cursor from a previous nextCursor (SEP-2640)'),
+      cursor: z.string().optional().describe('Opaque cursor from a previous nextCursor'),
     })
     .optional(),
 });
@@ -187,24 +181,10 @@ const cacheFieldsShape = {
 };
 
 /**
- * Response schema for skills/list validation.
+ * Response schema for `skills/list`: one SEP-2640 entry per skill.
  */
 export const SkillsListResultSchema = z.object({
-  skills: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      description: z.string(),
-      tags: z.array(z.string()).optional(),
-      priority: z.number().optional(),
-      bundleVersion: z.string().optional().describe('Version of the bundle a runtime-registered skill came from'),
-      uri: sep2640EntryShape.uri.optional(),
-      frontmatter: sep2640EntryShape.frontmatter.optional(),
-      resources: sep2640EntryShape.resources.optional(),
-    }),
-  ),
-  total: z.number(),
-  hasMore: z.boolean(),
+  skills: z.array(z.object(sep2640EntryShape)),
   nextCursor: z.string().optional(),
   ...cacheFieldsShape,
 });
@@ -234,19 +214,10 @@ export const SkillsGetRequestSchema = z.object({
 export type SkillsGetRequest = z.infer<typeof SkillsGetRequestSchema>;
 
 /**
- * Response schema for `skills/get`: the skill's SEP-2640 entry, with the same extra keys a
- * `skills/list` entry carries.
+ * Response schema for `skills/get`: the skill's SEP-2640 entry, as its `skills/list` entry has it.
  */
 export const SkillsGetResultSchema = z.object({
-  skill: z.object({
-    ...sep2640EntryShape,
-    id: z.string().optional(),
-    name: z.string().optional(),
-    description: z.string().optional(),
-    tags: z.array(z.string()).optional(),
-    priority: z.number().optional(),
-    bundleVersion: z.string().optional(),
-  }),
+  skill: z.object(sep2640EntryShape),
   ...cacheFieldsShape,
 });
 

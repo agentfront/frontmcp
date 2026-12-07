@@ -283,8 +283,8 @@ export interface SkillsConfigOptions {
    * MCP resource templates. Set to `false` to expose skills only via the
    * HTTP endpoints (`/llm.txt`, `/llm_full.txt`, `/skills`).
    *
-   * When enabled (default), the following resources are registered:
-   * - `skill://index.json`               — discovery index (agentskills.io schema)
+   * When enabled (default), the following resources are registered, with
+   * the `skills/list`, `skills/get` and `resources/directory/read` methods:
    * - `skill://{+skillPath}/SKILL.md`    — raw SKILL.md (frontmatter + body)
    * - `skill://{+skillPath}/{+filePath}` — any file inside the skill directory
    *
@@ -384,7 +384,7 @@ export interface SkillsConfigOptions {
    *
    * - `'compact'` (default): `instructions` and channel hints, then one line
    *   with the number of skills the caller may see and where to read them
-   *   (`skill://index.json`, or the `skills/search` and `skills/load`
+   *   (`skills/list`, or the `skills/search` and `skills/load`
    *   methods when `mcpResources` is false). No line when the caller sees no
    *   skill; no count when a read-only `externalProvider` serves skills.
    *   Some clients copy the instructions into every tool description,

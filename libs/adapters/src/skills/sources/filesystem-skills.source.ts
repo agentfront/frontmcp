@@ -3,7 +3,7 @@
 // Watches a `skills/` directory and emits upsert/delete events for each
 // subdirectory whose contents change. Hosts wire these events into the SDK's
 // `SkillRegistry.registerSkillContent` so plain-disk skills participate in
-// `notifications/skills/list_changed` like SaaS-pull skills already do (xmcp /
+// `notifications/resources/list_changed` like SaaS-pull skills already do (xmcp /
 // mcp-skillset parity, addresses the "watch + reload" gap StaticSource fills
 // only for single-file bundles).
 //

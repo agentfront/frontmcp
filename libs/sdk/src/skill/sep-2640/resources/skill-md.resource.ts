@@ -3,8 +3,8 @@
 import { type ReadResourceResult } from '@frontmcp/protocol';
 
 import { ResourceTemplate } from '../../../common';
-import { ResourceContext, type ResourceCompletionResult, type SkillContent } from '../../../common/interfaces';
-import { ResourceNotFoundError } from '../../../errors';
+import { ResourceContext, type ResourceCompletionResult } from '../../../common/interfaces';
+import { SkillResourceNotFoundError } from '../../errors/skill-resource-not-found.error';
 import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
 import { filterServableSkills, isSkillServable } from '../../skill-filter.helper';
 import { SKILL_MD_MIME_TYPE } from '../sep-2640.constants';
@@ -14,7 +14,7 @@ import {
   findExternalProviderSkill,
   findSkillByPath,
   getSepVisibleSkills,
-  publishedSkillContent,
+  renderServedSkillMd,
   renderSkillMd,
 } from '../sep-2640.resource-helpers';
 
@@ -55,21 +55,19 @@ export class Sep2640SkillMdResource extends ResourceContext<Params> {
   }
 
   async execute(uri: string, params: Params): Promise<ReadResourceResult> {
-    const raw = await renderSkillMd(this.scope, await this.readSkill(params.skillPath), this.getAuthInfo());
-
     return {
       contents: [
         {
           uri,
           mimeType: SKILL_MD_MIME_TYPE,
-          text: raw,
+          text: await this.readSkillMd(params.skillPath),
         },
       ],
     };
   }
 
-  /** A registered skill at `skillPath`, or else one a read-only external provider serves there. */
-  private async readSkill(skillPath: string): Promise<SkillContent> {
+  /** The `SKILL.md` of the registered skill at `skillPath`, or else of one a read-only external provider serves there. */
+  private async readSkillMd(skillPath: string): Promise<string> {
     const entry = findSkillByPath(this.scope, skillPath);
     const authInfo = this.getAuthInfo() as Record<string, unknown>;
     const uri = `skill://${skillPath}/SKILL.md`;
@@ -77,19 +75,16 @@ export class Sep2640SkillMdResource extends ResourceContext<Params> {
       const external = await findExternalProviderSkill(this.scope, skillPath);
       if (external) {
         // Judged as a registered skill is: not found when the caller may not see it, else its authorities
-        if (!(await isSkillServable(this.scope, external.entry))) throw new ResourceNotFoundError(uri);
+        if (!(await isSkillServable(this.scope, external.entry))) throw new SkillResourceNotFoundError(uri);
         await assertSkillReadable(this.scope, external.entry, authInfo, uri);
-        return external.content;
+        return renderSkillMd(this.scope, external.content, authInfo);
       }
     }
     // A hidden skill is judged before it loads, so a caller it is not for can't tell a failed load from an unknown skill
     if (entry?.metadata.hideFromDiscovery === true) await assertSkillReadable(this.scope, entry, authInfo, uri);
     const { loadResult, instance } = await findAndLoadSkillByPath(this.scope, skillPath);
-    // Deny direct reads of authority-gated skills (mirrors a denied tool call:
-    // AuthorityDeniedError, MCP code -32003). No-op when the skill has no
-    // `authorities` or no engine is configured.
+    // An authority-gated skill the caller may not use reads as unknown (-32602)
     await assertSkillReadable(this.scope, instance, authInfo, uri);
-    // A deprecated alias serves the SKILL.md it served before
-    return skillPath === instance.getSkillPath() ? publishedSkillContent(instance, loadResult.skill) : loadResult.skill;
+    return renderServedSkillMd(this.scope, instance, loadResult.skill, authInfo);
   }
 }

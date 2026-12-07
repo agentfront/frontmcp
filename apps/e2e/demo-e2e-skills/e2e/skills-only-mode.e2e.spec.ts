@@ -147,7 +147,7 @@ test.describe('MCP Skills-Only Mode E2E', () => {
       }
     });
 
-    test('should point the client at the skill index in its instructions', async ({ server }) => {
+    test('should point the client at skills/list in its instructions', async ({ server }) => {
       const client = await server
         .createClientBuilder()
         .withTransport('streamable-http')
@@ -155,7 +155,7 @@ test.describe('MCP Skills-Only Mode E2E', () => {
         .buildAndConnect();
 
       try {
-        expect(client.instructions).toMatch(/^This server has \d+ skills: the `skill:\/\/index\.json` resource/);
+        expect(client.instructions).toMatch(/^This server has \d+ skills: the `skills\/list` request/);
         expect(client.instructions).not.toContain('**review-pr**');
       } finally {
         await client.disconnect();

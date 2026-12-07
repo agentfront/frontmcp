@@ -86,7 +86,6 @@ describe('App.esm() skills and agents', () => {
     const srv = await createGateway();
 
     expect((await skillUris(srv)).sort()).toEqual([
-      'skill://index.json',
       'skill://review/SKILL.md',
       'skill://summarize/SKILL.md',
       'skill://triage/SKILL.md',
@@ -208,13 +207,9 @@ describe('App.esm() skills and agents across versions', () => {
     const toolNames = (await srv.listTools()).tools.map((tool) => tool.name);
     expect(toolNames).not.toContain('invoke_planner');
     expect(scopeOf(srv).agents.findByName('planner')).toBeUndefined();
-    expect((await skillUris(srv)).sort()).toEqual(['skill://index.json', 'skill://triage/SKILL.md']);
+    expect((await skillUris(srv)).sort()).toEqual(['skill://triage/SKILL.md']);
     expect(scopeOf(srv).skills.findByName('review')).toBeUndefined();
-    expect(listChanged().sort()).toEqual([
-      'notifications/resources/list_changed',
-      'notifications/skills/list_changed',
-      'notifications/tools/list_changed',
-    ]);
+    expect(listChanged().sort()).toEqual(['notifications/resources/list_changed', 'notifications/tools/list_changed']);
   });
 
   it('serves the first agent and skill that a new version brings to a server that had none', async () => {

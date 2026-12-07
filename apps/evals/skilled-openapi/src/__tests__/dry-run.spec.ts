@@ -76,7 +76,7 @@ describe('the harness against the server', () => {
         'search_skill',
       ]);
       expect(session.instructions).toContain('load_skill');
-      expect(searchSkill?.description).toContain('**Reports**');
+      expect(searchSkill?.description).toContain('**reports**');
       expect(searchSkill?.description).not.toMatch(/\bplan\b/i);
     } finally {
       await session.close();

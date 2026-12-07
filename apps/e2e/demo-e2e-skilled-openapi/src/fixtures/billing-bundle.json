@@ -17,7 +17,7 @@
   "skills": [
     {
       "id": "billing-admin",
-      "name": "Billing administration",
+      "name": "billing-admin",
       "description": "Look up and void invoices, and check the billing service. For administrators only.",
       "instructions": "# Billing administration\n\nLook up an invoice with getInvoice, void it with voidInvoice, and check the service with adminPing.",
       "tags": ["admin"],
@@ -26,7 +26,7 @@
     },
     {
       "id": "invoices",
-      "name": "Invoices",
+      "name": "invoices",
       "description": "Issue, query, and refund invoices on the demo billing service.",
       "instructions": "# Invoices skill\n\nCreate an invoice with createInvoice, read it with getInvoice, read several with listInvoices, list its history with listInvoiceEvents, and refund it with refundInvoice. Refunds above 100 need an administrator.",
       "tags": ["billing", "invoices"],
@@ -34,7 +34,7 @@
     },
     {
       "id": "reports",
-      "name": "Reports",
+      "name": "reports",
       "description": "Revenue and usage reports for the billing account.",
       "instructions": "# Reports skill\n\nRead the revenue report with getRevenueReport, export it with exportRevenueReport, read the account balance with getAccountBalance, and the account plan with getAccountPlan.",
       "tags": ["reports"],

@@ -12,7 +12,7 @@ import 'reflect-metadata';
 import type { FrontMcpLogger, ResourceFunctionRecord, ScopeEntry, SkillEntry } from '../../../common';
 import { ResourceKind } from '../../../common/records/resource.record';
 import type ResourceRegistry from '../../../resource/resource.registry';
-import { SEP_2640_META_NAMESPACE, SKILL_MD_MIME_TYPE, SKILL_MD_PRIORITY } from '../sep-2640.constants';
+import { SKILL_MD_MIME_TYPE, SKILL_MD_PRIORITY } from '../sep-2640.constants';
 import { buildPerSkillResourceRecord, registerPerSkillResources } from '../sep-2640.per-skill';
 
 function makeSkill(overrides: Partial<SkillEntry> & { name: string; description: string }): SkillEntry {
@@ -79,7 +79,7 @@ describe('buildPerSkillResourceRecord', () => {
     expect(rec.metadata.annotations?.lastModified).toBe('2026-05-05T12:00:00Z');
   });
 
-  it('emits the SEP-2640 _meta namespace key for skill path', () => {
+  it('serves a nested skill at its full path, with no _meta key', () => {
     const skill = makeSkill({ name: 'refunds', description: 'Process refunds' });
     Object.defineProperty(skill, 'getSkillPathSegments', {
       value: () => ['acme', 'billing', 'refunds'],
@@ -88,7 +88,7 @@ describe('buildPerSkillResourceRecord', () => {
 
     const rec = buildPerSkillResourceRecord(fakeScope, skill);
     expect(rec.metadata.uri).toBe('skill://acme/billing/refunds/SKILL.md');
-    expect(rec.metadata._meta?.[`${SEP_2640_META_NAMESPACE}path`]).toBe('acme/billing/refunds');
+    expect(rec.metadata._meta).toBeUndefined();
   });
 
   it('propagates the skill authorities onto the resource metadata so the resource flow enforces it', () => {

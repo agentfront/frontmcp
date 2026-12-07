@@ -14,17 +14,18 @@ import type { ScopeEntry, SkillEntry } from '../../common';
 import type { SkillLoadResult } from '../../common/entries/skill.entry';
 import type { SkillContent } from '../../common/interfaces';
 import type { SkillMetadata } from '../../common/metadata/skill.metadata';
-import { PublicMcpError, ResourceNotFoundError } from '../../errors';
+import { PublicMcpError } from '../../errors';
 import { SkillBundleNotLoadedError } from '../errors/skill-bundle-not-loaded.error';
-import { assertSkillAuthorized, filterSkillsByAuthorities } from '../skill-authorities.helper';
+import { SkillResourceNotFoundError } from '../errors/skill-resource-not-found.error';
+import { filterSkillsByAuthorities } from '../skill-authorities.helper';
 import { findSkillCatalogSource, readySkillCatalog } from '../skill-catalog-source';
 import { externalSkillEntry } from '../skill-external-entry';
 import { isSkillServable } from '../skill-filter.helper';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
 import { serializeSkillMd } from './sep-2640.builders';
-import { warnSkillAliasRead } from './sep-2640.deprecations';
-import { isAgentSkillName, skillAliases } from './sep-2640.skill-name';
+import { brokenAgentSkillRule } from './sep-2640.skill-name';
+import { buildSkillUri } from './sep-2640.uri';
 
 /**
  * Get all skills visible under MCP that the SEP-2640 transport binding
@@ -51,13 +52,14 @@ export function getSepServedSkills(scope: ScopeEntry): SkillEntry[] {
 
 /**
  * Skills a read-only external provider (`skillsConfig.externalProvider`) serves that no registered skill
- * shadows. They have no directory or nested path, so each is addressed by its name.
+ * shadows and whose name and description follow the Agent Skills rules. They have no directory or nested path,
+ * so each is addressed by its name.
  */
 export async function getExternalProviderSkills(scope: ScopeEntry): Promise<SkillMetadata[]> {
   const registry = scope.skills;
   if (registry?.getExternalProvider()?.isReadOnly() !== true) return [];
   const { skills } = await registry.listSkills({ limit: Number.MAX_SAFE_INTEGER });
-  return skills.filter((metadata) => !registry.findByName(metadata.name));
+  return skills.filter((metadata) => !registry.findByName(metadata.name) && !brokenAgentSkillRule(metadata));
 }
 
 /**
@@ -72,7 +74,10 @@ export async function findExternalProviderSkill(
   return content && { content, entry: externalSkillEntry(scope, content) };
 }
 
-/** The skill a read-only external provider serves at a single-segment `skillPath`, unless a registered skill owns it. */
+/**
+ * The skill a read-only external provider serves at a single-segment `skillPath`, unless a registered skill owns it
+ * or its name or description breaks the Agent Skills rules.
+ */
 export async function loadExternalProviderSkill(
   scope: ScopeEntry,
   skillPath: string,
@@ -80,7 +85,8 @@ export async function loadExternalProviderSkill(
   const registry = scope.skills;
   if (registry?.getExternalProvider()?.isReadOnly() !== true) return undefined;
   if (skillPath.includes('/') || registry.findByName(skillPath)) return undefined;
-  return (await registry.loadSkill(skillPath))?.skill;
+  const skill = (await registry.loadSkill(skillPath))?.skill;
+  return skill && !brokenAgentSkillRule(skill) ? skill : undefined;
 }
 
 /**
@@ -89,13 +95,6 @@ export async function loadExternalProviderSkill(
  * Falls back to lookup-by-name when no skill matches the full path —
  * supporting clients that pass `skill://my-skill/SKILL.md` for skills
  * registered without an explicit `metadata.skillPath`.
- *
- * A single-segment path may also be a deprecated alias: the id of such a skill (`skills/search` and the
- * Skilled OpenAPI meta-tools report skills by id), or the name or id of a skill registered at runtime
- * whose name breaks the Agent Skills rules, which is published under a name derived from its id
- * (`Invoices` at `skill://invoices/SKILL.md`). Aliases read, are never listed, log a deprecation warning
- * once, and stop resolving in 2.0. The registry refuses a skill whose id is another skill's path, so an
- * alias names one skill.
  */
 export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntry | undefined {
   const registry = scope.skills;
@@ -111,24 +110,7 @@ export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntr
   const segments = skillPath.split('/').filter((s) => s.length > 0);
   if (segments.length === 0) return undefined;
   const lastSegment = segments[segments.length - 1];
-  const byName = visible.find((s) => s.name === lastSegment && s.getSkillPath() === lastSegment);
-  if (byName) return byName;
-
-  if (segments.length !== 1) return undefined;
-  const byAlias = visible.find((s) => skillAliases(s).includes(lastSegment));
-  if (byAlias) warnSkillAliasRead(scope.logger, lastSegment, byAlias.getSkillPath());
-  return byAlias;
-}
-
-/**
- * A skill's content as its own `SKILL.md` URI serves it: named by the last segment of its path, which
- * differs from its registry name only for a skill registered at runtime under a name the Agent Skills
- * rules refuse.
- */
-export function publishedSkillContent(skill: SkillEntry, content: SkillContent): SkillContent {
-  const segments = skill.getSkillPathSegments();
-  const name = segments[segments.length - 1];
-  return content.name === name || isAgentSkillName(content.name) ? content : { ...content, name };
+  return visible.find((s) => s.name === lastSegment && s.getSkillPath() === lastSegment);
 }
 
 /**
@@ -150,7 +132,7 @@ export async function findAndLoadSkillByPath(
   }
 
   if (!entry || !(await isSkillServable(scope, entry))) {
-    throw new ResourceNotFoundError(`skill://${skillPath}/SKILL.md`);
+    throw new SkillResourceNotFoundError(`skill://${skillPath}/SKILL.md`);
   }
 
   const loadResult = await registry.loadSkill(entry.metadata.id ?? entry.name);
@@ -159,26 +141,21 @@ export async function findAndLoadSkillByPath(
   }
   // The content goes with the registration the caller is checked against: one replaced meanwhile is not served
   if (findSkillByPath(scope, skillPath) !== entry) {
-    throw new ResourceNotFoundError(`skill://${skillPath}/SKILL.md`);
+    throw new SkillResourceNotFoundError(`skill://${skillPath}/SKILL.md`);
   }
 
   return { loadResult, instance: entry as SkillInstance };
 }
 
-/**
- * Refuse a read of a skill the caller may not use. A skill hidden from discovery, which 1.15.0 served to no one,
- * answers as not found, so a caller it is not for learns nothing of it; any other skill answers as a denied call
- * (AuthorityDeniedError, -32003), as before.
- */
+/** Refuse a read of a skill the caller may not use as not found, so a caller it is not for learns nothing of it. */
 export async function assertSkillReadable(
   scope: ScopeEntry,
   skill: SkillEntry,
   authInfo: Record<string, unknown>,
   uri: string,
 ): Promise<void> {
-  if (skill.metadata.hideFromDiscovery !== true) return assertSkillAuthorized(scope, skill, authInfo);
   const [authorized] = await filterSkillsByAuthorities(scope, [skill], authInfo);
-  if (!authorized) throw new ResourceNotFoundError(uri);
+  if (!authorized) throw new SkillResourceNotFoundError(uri);
 }
 
 /**
@@ -190,6 +167,40 @@ export async function renderSkillMd(scope: ScopeEntry, skill: SkillContent, auth
   if (!catalogActions || !skill.actions?.length) return serializeSkillMd(skill);
   const actions = await catalogActions.visibleTo(skill, authInfo);
   return serializeSkillMd(skill, undefined, { hint: catalogActions.hint, actions });
+}
+
+/** A skill directory's `SKILL.md` as read for each loaded version of its content. */
+const publishedSkillMds = new WeakMap<SkillContent, Promise<string>>();
+
+/**
+ * The `SKILL.md` a skill serves: a skill directory's file as it is on disk, unless a plugin's skill source lists
+ * actions in it, or else the one its content renders.
+ */
+export async function renderServedSkillMd(
+  scope: ScopeEntry,
+  skill: SkillEntry,
+  content: SkillContent,
+  authInfo: unknown,
+): Promise<string> {
+  const publishedDir = (skill as Partial<SkillInstance>).getPublishedDir?.();
+  if (!publishedDir || (content.actions?.length && findSkillCatalogSource(scope)?.actions)) {
+    return renderSkillMd(scope, content, authInfo);
+  }
+  let skillMd = publishedSkillMds.get(content);
+  if (!skillMd) {
+    skillMd = readPublishedSkillMd(skill, publishedDir);
+    publishedSkillMds.set(content, skillMd);
+    skillMd.catch(() => publishedSkillMds.delete(content));
+  }
+  return skillMd;
+}
+
+async function readPublishedSkillMd(skill: SkillEntry, publishedDir: string): Promise<string> {
+  const skillMd = await readFileInside(joinPath(publishedDir, 'SKILL.md'), publishedDir);
+  if (skillMd === undefined) {
+    throw new SkillResourceNotFoundError(buildSkillUri(skill.getSkillPathSegments(), 'SKILL.md'));
+  }
+  return skillMd.toString('utf-8');
 }
 
 /**
@@ -241,7 +252,7 @@ export async function readSkillFileByPath(instance: SkillInstance, filePath: str
   // Case-insensitive: macOS / Windows filesystems treat `skill.md`,
   // `Skill.MD`, etc. as the same file, so the URI guard must too.
   if (!filePath || filePath.toLowerCase() === 'skill.md') {
-    throw new ResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
+    throw new SkillResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
   }
 
   // Decode each split segment AND reject embedded separators inside the
@@ -269,19 +280,19 @@ export async function readSkillFileByPath(instance: SkillInstance, filePath: str
     if (decoded.toLowerCase() === 'skill.md') {
       // Hard block: SKILL.md is reserved for the dedicated SKILL.md route.
       // Case-insensitive to match macOS / Windows filesystem semantics.
-      throw new ResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
+      throw new SkillResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
     }
     segments.push(decoded);
   }
 
-  // ── Resolved-entry lookup (works for inline + file-backed) ────────────
+  // ── Resolved-entry lookup (inline + code-declared; a skill directory serves its files as they are on disk) ──
   // Try matching against `resolvedReferences` / `resolvedExamples` first.
   // This handles two cases at once:
   //   • Inline (filesystem-agnostic) bundles whose entry carries `content`.
   //   • File-backed skills where entries are organized by reference subdir
   //     (e.g. `examples/getting-started/basic-setup.md`) but the SEP-2640
   //     URI references them by leaf name (`examples/basic-setup.md`).
-  if (segments[0] === 'references' || segments[0] === 'examples') {
+  if (!instance.getPublishedDir() && (segments[0] === 'references' || segments[0] === 'examples')) {
     const tail = segments.slice(1).join('/');
     const resolved = await tryResolvedSubFile(instance, segments[0], tail);
     if (resolved !== undefined) {
@@ -294,7 +305,7 @@ export async function readSkillFileByPath(instance: SkillInstance, filePath: str
   if (!baseDir) {
     // No base dir AND no resolved-entry match — the skill genuinely
     // doesn't expose this file.
-    throw new ResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
+    throw new SkillResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
   }
 
   // A skill declared in code serves only the resource directories it declares, never its module's folder
@@ -335,7 +346,7 @@ export async function readSkillFileByPath(instance: SkillInstance, filePath: str
   if (!candidatePath) {
     // Top-level file (e.g. LICENSE, README) — only a skill directory has them, and it must stay inside it
     if (!publishedDir) {
-      throw new ResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
+      throw new SkillResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
     }
     candidatePath = pathResolve(publishedDir, ...segments);
     if (!isInside(candidatePath, publishedDir)) {
@@ -359,12 +370,12 @@ export async function readSkillFileByPath(instance: SkillInstance, filePath: str
     // failures, etc. surface as 5xx via the framework error handler;
     // masking them as 404 hides genuine misconfiguration from operators.
     if (isFileMissingError(err)) {
-      throw new ResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
+      throw new SkillResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
     }
     throw err;
   }
   if (buffer === undefined) {
-    throw new ResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
+    throw new SkillResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
   }
 
   if (!isTextMimeType(mimeType)) {
@@ -375,11 +386,9 @@ export async function readSkillFileByPath(instance: SkillInstance, filePath: str
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   const content = buf.toString('utf-8');
 
-  // Strip frontmatter from markdown sub-files so the body is what hosts
-  // present to the model. Top-level SKILL.md is served raw by a different
-  // resource — see `Sep2640SkillMdResource`.
+  // A skill directory serves its files byte-for-byte; a skill declared in code serves its markdown without frontmatter
   const isMarkdown = filePath.endsWith('.md') || filePath.endsWith('.markdown');
-  const body = isMarkdown ? parseSkillMdFrontmatter(content).body : content;
+  const body = isMarkdown && !publishedDir ? parseSkillMdFrontmatter(content).body : content;
 
   return { kind: 'text', content: body, mimeType };
 }
@@ -519,7 +528,7 @@ async function readFileInside(filePath: string, root: string): Promise<Buffer | 
 /**
  * Classify a file-read failure as a "missing file/dir" error vs. anything
  * else. Only ENOENT (and the related ENOTDIR for path-component-not-dir)
- * should map to `ResourceNotFoundError`; permission errors, EISDIR, and
+ * should map to `SkillResourceNotFoundError`; permission errors, EISDIR, and
  * generic I/O failures must surface to the caller so misconfiguration is
  * visible to operators rather than silently appearing as a 404.
  */

@@ -1,6 +1,5 @@
 /**
- * SEP-2640 builders tests — index document construction and SKILL.md
- * round-trip serialisation.
+ * SEP-2640 builders tests — SKILL.md round-trip serialisation.
  */
 
 import 'reflect-metadata';
@@ -8,78 +7,9 @@ import 'reflect-metadata';
 import * as yaml from 'js-yaml';
 
 import type { SkillContent } from '../../../common/interfaces';
-import {
-  buildArchiveIndexEntry,
-  buildResourceTemplateIndexEntry,
-  buildSkillIndex,
-  buildSkillMdIndexEntry,
-  serializeSkillMd,
-} from '../sep-2640.builders';
-import { SKILL_INDEX_SCHEMA_URI } from '../sep-2640.constants';
+import { serializeSkillMd } from '../sep-2640.builders';
 
 describe('SEP-2640 builders', () => {
-  describe('buildSkillMdIndexEntry', () => {
-    it('builds a flat skill-md entry', () => {
-      const entry = buildSkillMdIndexEntry({ name: 'git-workflow', description: 'Git workflow' });
-      expect(entry).toEqual({
-        type: 'skill-md',
-        name: 'git-workflow',
-        description: 'Git workflow',
-        url: 'skill://git-workflow/SKILL.md',
-      });
-    });
-
-    it('builds a nested skill-md entry', () => {
-      const entry = buildSkillMdIndexEntry({
-        name: 'refunds',
-        description: 'Refund handling',
-        skillPathSegments: ['acme', 'billing', 'refunds'],
-      });
-      expect(entry.url).toBe('skill://acme/billing/refunds/SKILL.md');
-      expect(entry.name).toBe('refunds');
-    });
-  });
-
-  describe('buildResourceTemplateIndexEntry', () => {
-    it('builds a template entry', () => {
-      const entry = buildResourceTemplateIndexEntry('Per-product docs', 'skill://docs/{product}/SKILL.md');
-      expect(entry.type).toBe('mcp-resource-template');
-      expect(entry.name).toBeUndefined();
-      expect(entry.url).toBe('skill://docs/{product}/SKILL.md');
-    });
-  });
-
-  describe('buildArchiveIndexEntry', () => {
-    it('builds an archive entry', () => {
-      const entry = buildArchiveIndexEntry('Packed refunds skill', 'skill://acme/billing/refunds.zip', 'refunds');
-      expect(entry.type).toBe('archive');
-      expect(entry.url).toBe('skill://acme/billing/refunds.zip');
-      expect(entry.name).toBe('refunds');
-    });
-
-    it('omits name when not provided', () => {
-      const entry = buildArchiveIndexEntry('A bundle', 'skill://x.zip');
-      expect(entry.name).toBeUndefined();
-    });
-  });
-
-  describe('buildSkillIndex', () => {
-    it('wraps entries with the SEP schema URI', () => {
-      const doc = buildSkillIndex([
-        buildSkillMdIndexEntry({ name: 'a', description: 'A' }),
-        buildSkillMdIndexEntry({ name: 'b', description: 'B' }),
-      ]);
-      expect(doc.$schema).toBe(SKILL_INDEX_SCHEMA_URI);
-      expect(doc.skills).toHaveLength(2);
-    });
-
-    it('produces valid JSON', () => {
-      const doc = buildSkillIndex([buildSkillMdIndexEntry({ name: 'a', description: 'A' })]);
-      const round = JSON.parse(JSON.stringify(doc));
-      expect(round).toEqual(doc);
-    });
-  });
-
   describe('serializeSkillMd', () => {
     it('emits frontmatter with required fields first', () => {
       const skill: SkillContent = {

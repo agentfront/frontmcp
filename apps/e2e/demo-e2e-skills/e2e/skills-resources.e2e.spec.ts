@@ -2,15 +2,18 @@
  * E2E Tests for SEP-2640 `skill://` MCP Resources
  *
  * Tests the resource-based skill access via the singular `skill://` URI scheme:
- * - skill://index.json                — discovery index (agentskills.io schema)
+ * - skills/list                       — each skill's SEP-2640 entry (`uri`, `frontmatter`, `resources`)
  * - skill://{skillPath}/SKILL.md      — raw SKILL.md (frontmatter + body)
  * - skill://{skillPath}/{filePath}    — any file inside the skill directory
  * - Auto-complete for skill paths
  * - The annotations of each SKILL.md resource in resources/list (`skillsConfig.resourceAnnotations`)
  */
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
+
 import { expect, test, type Resource } from '@frontmcp/testing';
 
-import type { JsonRpcRequest, JsonRpcResponse } from './helpers/skills-protocol';
+import { listSkills, type JsonRpcRequest, type JsonRpcResponse } from './helpers/skills-protocol';
 
 interface CompletionPayload {
   completion?: { values: string[]; total?: number; hasMore?: boolean };
@@ -23,10 +26,6 @@ function extractResourceText(result: unknown): string {
   const text = raw?.raw?.contents?.[0]?.text;
   if (!text) throw new Error('No text content in resource result');
   return text;
-}
-
-function extractResourceJson<T>(result: unknown): T {
-  return JSON.parse(extractResourceText(result)) as T;
 }
 
 async function requestCompletion(
@@ -56,15 +55,14 @@ async function requestCompletion(
   return completionResult.completion;
 }
 
-interface SkillIndexEntry {
-  type: 'skill-md' | 'mcp-resource-template' | 'archive';
-  name?: string;
-  description: string;
-  url: string;
+interface ListedSkill {
+  uri: string;
+  frontmatter: { name: string; description: string };
+  resources: Array<{ uri: string; digest: string; size: number }>;
 }
-interface SkillIndexDocument {
-  $schema: string;
-  skills: SkillIndexEntry[];
+
+async function listedSkills(mcp: Parameters<typeof listSkills>[0]): Promise<ListedSkill[]> {
+  return (await listSkills(mcp)).skills as ListedSkill[];
 }
 
 async function listSkillMdResources(mcp: { resources: { list(): Promise<Resource[]> } }): Promise<Resource[]> {
@@ -89,28 +87,24 @@ test.describe('SEP-2640 Skills Resources E2E', () => {
       expect(uriTemplates).toContain('skill://{+skillPath}/{+filePath}');
     });
 
-    test('should list skill://index.json as a static resource', async ({ mcp }) => {
+    test('should list no skill://index.json resource', async ({ mcp }) => {
       const resources = await mcp.resources.list();
       const uris = resources.map((r: { uri: string }) => r.uri);
-      expect(uris).toContain('skill://index.json');
+      expect(uris).not.toContain('skill://index.json');
     });
   });
 
   test.describe('initialize instructions', () => {
-    test('point clients at a skill:// URI the server actually serves', async ({ mcp }) => {
-      const pointedAt = mcp.instructions.match(/`(skills?:\/\/[^`]+)`/)?.[1];
-      expect(pointedAt).toBe('skill://index.json');
-
-      const result = await mcp.resources.read(pointedAt ?? '');
-      expect(result).toBeSuccessful();
+    test('point clients at skills/list and at no skill:// URI', async ({ mcp }) => {
+      expect(mcp.instructions).toContain('`skills/list`');
+      expect(mcp.instructions).not.toMatch(/skills?:\/\//);
     });
 
     test('default to one line that counts the skills instead of listing them', async ({ mcp }) => {
-      const index = extractResourceJson<SkillIndexDocument>(await mcp.resources.read('skill://index.json'));
-      const skillMdCount = index.skills.filter((entry) => entry.type === 'skill-md').length;
+      const skills = await listedSkills(mcp);
 
       expect(mcp.instructions).toBe(
-        `This server has ${skillMdCount} skills: the \`skill://index.json\` resource lists each skill's \`SKILL.md\` URI.`,
+        `This server has ${skills.length} skills: the \`skills/list\` request gives each skill's \`SKILL.md\` URI.`,
       );
     });
   });
@@ -124,49 +118,32 @@ test.describe('SEP-2640 Skills Resources E2E', () => {
     });
   });
 
-  test.describe('skill://index.json', () => {
-    test('should return the SEP-2640 discovery document', async ({ mcp }) => {
-      const result = await mcp.resources.read('skill://index.json');
-      expect(result).toBeSuccessful();
+  test.describe('skills/list', () => {
+    test('lists each skill as its SEP-2640 entry alone', async ({ mcp }) => {
+      const result = await listSkills(mcp);
+      const skills = result.skills as ListedSkill[];
+      const names = skills.map((skill) => skill.frontmatter.name);
 
-      const doc = extractResourceJson<SkillIndexDocument>(result);
-      expect(doc.$schema).toBe('https://schemas.agentskills.io/discovery/0.2.0/schema.json');
-      expect(Array.isArray(doc.skills)).toBe(true);
-      expect(doc.skills.length).toBeGreaterThan(0);
-
-      const names = doc.skills.filter((s) => s.type === 'skill-md').map((s) => s.name);
-      expect(names).toContain('review-pr');
-      expect(names).toContain('deploy-app');
-      expect(names).toContain('notify-team');
-      expect(names).toContain('mcp-only-workflow');
+      expect(result).not.toHaveProperty('total');
+      expect(Object.keys(skills[0]).sort()).toEqual(['frontmatter', 'resources', 'uri']);
+      expect(names).toEqual(expect.arrayContaining(['review-pr', 'deploy-app', 'notify-team', 'mcp-only-workflow']));
+      expect(skills.find((skill) => skill.frontmatter.name === 'review-pr')?.uri).toBe('skill://review-pr/SKILL.md');
     });
 
-    test('should include skill-md type and full URLs', async ({ mcp }) => {
-      const result = await mcp.resources.read('skill://index.json');
-      const doc = extractResourceJson<SkillIndexDocument>(result);
-
-      const reviewPr = doc.skills.find((s) => s.name === 'review-pr');
-      expect(reviewPr).toEqual(
-        expect.objectContaining({
-          type: 'skill-md',
-          url: 'skill://review-pr/SKILL.md',
-          description: expect.any(String),
-        }),
-      );
-    });
-
-    test('should not include http-only skills', async ({ mcp }) => {
-      const result = await mcp.resources.read('skill://index.json');
-      const doc = extractResourceJson<SkillIndexDocument>(result);
-      const names = doc.skills.map((s) => s.name);
+    test('should not include http-only or hidden skills', async ({ mcp }) => {
+      const names = (await listedSkills(mcp)).map((skill) => skill.frontmatter.name);
       expect(names).not.toContain('http-only-workflow');
+      expect(names).not.toContain('hidden-internal');
     });
 
-    test('should not include hidden skills', async ({ mcp }) => {
-      const result = await mcp.resources.read('skill://index.json');
-      const doc = extractResourceJson<SkillIndexDocument>(result);
-      const names = doc.skills.map((s) => s.name);
-      expect(names).not.toContain('hidden-internal');
+    test('serves no skill://index.json, answering -32602', async ({ mcp }) => {
+      const response = await mcp.raw.request({
+        jsonrpc: '2.0' as const,
+        id: nextRequestId++,
+        method: 'resources/read',
+        params: { uri: 'skill://index.json' },
+      });
+      expect(response.error?.code).toBe(-32602);
     });
   });
 
@@ -276,13 +253,11 @@ test.describe('SEP-2640 Skills Resources E2E', () => {
 
   test.describe('Concurrent Access', () => {
     test('should handle concurrent resource reads', async ({ mcp }) => {
-      const [index, reviewPr, deployApp] = await Promise.all([
-        mcp.resources.read('skill://index.json'),
+      const [reviewPr, deployApp] = await Promise.all([
         mcp.resources.read('skill://review-pr/SKILL.md'),
         mcp.resources.read('skill://deploy-app/SKILL.md'),
       ]);
 
-      expect(index).toBeSuccessful();
       expect(reviewPr).toBeSuccessful();
       expect(deployApp).toBeSuccessful();
     });
@@ -301,5 +276,35 @@ test.describe("SEP-2640 Skills Resources E2E with resourceAnnotations: 'full'", 
     for (const resource of await listSkillMdResources(mcp)) {
       expect(resource.annotations).toMatchObject({ audience: ['assistant'], priority: 0.8 });
     }
+  });
+});
+
+test.describe('A skillDir() skill served byte-for-byte', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-skills/src/main.ts',
+    project: 'demo-e2e-skills',
+    publicMode: true,
+    env: { SKILL_DIR_FIXTURE: '1' },
+  });
+
+  const fixtureDir = resolve(__dirname, '../src/apps/skills/skills/release-notes');
+
+  test('reads SKILL.md and a reference as the files on disk', async ({ mcp }) => {
+    const skillMd = extractResourceText(await mcp.resources.read('skill://release-notes/SKILL.md'));
+    const checklist = extractResourceText(await mcp.resources.read('skill://release-notes/references/checklist.md'));
+
+    expect(skillMd).toBe(readFileSync(resolve(fixtureDir, 'SKILL.md'), 'utf-8'));
+    expect(checklist).toBe(readFileSync(resolve(fixtureDir, 'references/checklist.md'), 'utf-8'));
+  });
+
+  test('lists the frontmatter of the file in skills/list', async ({ mcp }) => {
+    const entry = (await listedSkills(mcp)).find((skill) => skill.uri === 'skill://release-notes/SKILL.md');
+
+    expect(entry?.frontmatter).toEqual({
+      name: 'release-notes',
+      description: 'Write the release notes for a version',
+      license: 'MIT',
+      metadata: { owner: 'docs' },
+    });
   });
 });

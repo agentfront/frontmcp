@@ -165,16 +165,13 @@ describe('skillsConfig.externalProvider', () => {
     expect(found.skills.map((entry) => entry.name)).toContain('remote-skill');
   });
 
-  it("lists a read-only provider's skills in skill://index.json and reads their SKILL.md", async () => {
+  it("lists a read-only provider's skills in skills/list and reads their SKILL.md", async () => {
     client = await connectWith([DeskApp], new InMemoryExternalProvider({ mode: 'read-only' }));
 
-    const index = await client.readResource('skill://index.json');
+    const listed = await client.listSkills();
     const skillMd = await client.readResource('skill://remote-skill/SKILL.md');
 
-    const listed = JSON.parse(String((index.contents[0] as { text?: string }).text)) as {
-      skills: Array<{ name: string; url: string }>;
-    };
-    expect(listed.skills.map((entry) => entry.url)).toEqual(
+    expect(listed.skills.map((entry) => entry.uri)).toEqual(
       expect.arrayContaining(['skill://local-skill/SKILL.md', 'skill://remote-skill/SKILL.md']),
     );
     expect((skillMd.contents[0] as { text?: string }).text).toContain('Do the remote thing.');
@@ -190,7 +187,7 @@ describe('skillsConfig.externalProvider', () => {
 });
 
 describe('skillsConfig.externalProvider in the default initialize instructions', () => {
-  const indexLine = "This server has skills: the `skill://index.json` resource lists each skill's `SKILL.md` URI.";
+  const indexLine = "This server has skills: the `skills/list` request gives each skill's `SKILL.md` URI.";
 
   async function instructionsWith(apps: Array<typeof DeskApp>): Promise<string> {
     const instance = await FrontMcpInstance.createForGraph({
@@ -204,11 +201,11 @@ describe('skillsConfig.externalProvider in the default initialize instructions',
     return composeCallerInstructions(scope, { ctx: { authInfo: {} } });
   }
 
-  it("counts no skill, as skill://index.json also lists the provider's", async () => {
+  it("counts no skill, as skills/list also lists the provider's", async () => {
     await expect(instructionsWith([DeskApp])).resolves.toBe(indexLine);
   });
 
-  it('points at skill://index.json on a server that declares no skill itself', async () => {
+  it('points at skills/list on a server that declares no skill itself', async () => {
     await expect(instructionsWith([BareApp])).resolves.toBe(indexLine);
   });
 });

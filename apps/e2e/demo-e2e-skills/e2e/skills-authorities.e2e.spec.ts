@@ -3,9 +3,9 @@
  *
  * Boots the skills fixture in authorities mode (transparent IdP + authorities
  * engine, AUTHORITIES_MODE=1) and verifies the `admin-gated` skill is:
- *   - DENIED on direct load/read for an unauthorized caller
- *     (skills/load + skill://admin-gated/SKILL.md → error / -32003), and
- *   - HIDDEN from discovery (skills/search, skill://index.json) for an
+ *   - DENIED on direct load for an unauthorized caller (skills/load → -32003),
+ *     and read as an unknown skill at skill://admin-gated/SKILL.md (-32602), and
+ *   - HIDDEN from discovery (skills/search, skills/list) for an
  *     unauthorized caller,
  * while an `admin` caller can both discover and load it. Skills WITHOUT
  * authorities (e.g. review-pr) remain visible and loadable for everyone.
@@ -19,9 +19,8 @@ interface JsonRpcRequest {
   params: Record<string, unknown>;
 }
 
-interface SkillIndexDocument {
-  $schema: string;
-  skills: Array<{ type: string; name?: string; description: string; url: string }>;
+interface SkillsListResult {
+  skills: Array<{ uri: string; frontmatter: { name: string } }>;
 }
 
 let reqId = 5000;
@@ -74,10 +73,10 @@ describe('Skill Authorities E2E', () => {
     return { jsonrpc: '2.0', id: reqId++, method, params };
   }
 
-  function indexDoc(read: { raw?: { contents?: Array<{ text?: string }> } }): SkillIndexDocument {
-    const text = read?.raw?.contents?.[0]?.text;
-    if (!text) throw new Error('no index text');
-    return JSON.parse(text) as SkillIndexDocument;
+  async function namesListed(client: McpTestClient): Promise<string[]> {
+    const res = await client.raw.request(rpc('skills/list', {}));
+    expect(res.error).toBeUndefined();
+    return (res.result as unknown as SkillsListResult).skills.map((skill) => skill.frontmatter.name);
   }
 
   // ============================================================
@@ -124,15 +123,11 @@ describe('Skill Authorities E2E', () => {
       await client.disconnect();
     });
 
-    it('denies a non-admin from reading the gated SKILL.md (-32003)', async () => {
+    it('answers a non-admin reading the gated SKILL.md as for an unknown skill (-32602)', async () => {
       const client = await connectWithClaims({ sub: 'viewer', roles: ['viewer'] });
       const res = await client.resources.read('skill://admin-gated/SKILL.md');
       expect(res).toBeError();
-      // The `skill://` resource-read path now preserves the FORBIDDEN code:
-      // `AuthorityDeniedError.toJsonRpcError()` (-32003) is surfaced via
-      // `toSdkMcpError` in the read-resource handler, matching the skills/load
-      // path instead of flattening to a generic -32603.
-      expect(res.error?.code).toBe(-32003);
+      expect(res.error?.code).toBe(-32602);
       await client.disconnect();
     });
 
@@ -145,7 +140,7 @@ describe('Skill Authorities E2E', () => {
   });
 
   // ============================================================
-  // Discovery filtering (skills/search + skill://index.json)
+  // Discovery filtering (skills/search + skills/list)
   // ============================================================
 
   describe('Discovery filtering', () => {
@@ -167,22 +162,18 @@ describe('Skill Authorities E2E', () => {
       await client.disconnect();
     });
 
-    it('hides the gated skill from skill://index.json for a non-admin', async () => {
+    it('hides the gated skill from skills/list for a non-admin', async () => {
       const client = await connectWithClaims({ sub: 'viewer', roles: ['viewer'] });
-      const res = await client.resources.read('skill://index.json');
-      expect(res).toBeSuccessful();
-      const names = indexDoc(res as never).skills.map((s) => s.name);
+      const names = await namesListed(client);
       expect(names).not.toContain('admin-gated');
       // Unrestricted skills still listed.
       expect(names).toContain('review-pr');
       await client.disconnect();
     });
 
-    it('shows the gated skill in skill://index.json for an admin', async () => {
+    it('shows the gated skill in skills/list for an admin', async () => {
       const client = await connectWithClaims({ sub: 'admin', roles: ['admin'] });
-      const res = await client.resources.read('skill://index.json');
-      expect(res).toBeSuccessful();
-      const names = indexDoc(res as never).skills.map((s) => s.name);
+      const names = await namesListed(client);
       expect(names).toContain('admin-gated');
       await client.disconnect();
     });

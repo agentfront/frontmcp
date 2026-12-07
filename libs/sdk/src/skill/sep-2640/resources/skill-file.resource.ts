@@ -4,7 +4,7 @@ import { type ReadResourceResult } from '@frontmcp/protocol';
 
 import { ResourceTemplate } from '../../../common';
 import { ResourceContext, type ResourceCompletionResult } from '../../../common/interfaces';
-import { ResourceNotFoundError } from '../../../errors';
+import { SkillResourceNotFoundError } from '../../errors/skill-resource-not-found.error';
 import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
 import { filterServableSkills, isSkillServable } from '../../skill-filter.helper';
 import type { SkillInstance } from '../../skill.instance';
@@ -86,7 +86,7 @@ export class Sep2640SkillFileResource extends ResourceContext<Params> {
     // request slips through here for SKILL.md, defer rather than serve the
     // wrong content.
     if (params.filePath === 'SKILL.md' || params.filePath.endsWith('/SKILL.md')) {
-      throw new ResourceNotFoundError(uri);
+      throw new SkillResourceNotFoundError(uri);
     }
 
     // Find the instance to read from. We don't go through findAndLoadSkillByPath
@@ -95,16 +95,14 @@ export class Sep2640SkillFileResource extends ResourceContext<Params> {
     if (!entry) {
       // Fallback: attempt a load to surface the same error users see for SKILL.md
       await findAndLoadSkillByPath(this.scope, params.skillPath);
-      throw new ResourceNotFoundError(uri);
+      throw new SkillResourceNotFoundError(uri);
     }
     if (!(await isSkillServable(this.scope, entry))) {
-      throw new ResourceNotFoundError(uri);
+      throw new SkillResourceNotFoundError(uri);
     }
 
     const instance = entry as SkillInstance;
-    // Deny reads of files inside an authority-gated skill the caller can't
-    // access (mirrors a denied tool call: AuthorityDeniedError, code -32003).
-    // A hidden skill the caller may not use answers as an unknown skill's files do: not found, naming its SKILL.md
+    // A skill the caller may not use answers as an unknown skill's files do: not found, naming its SKILL.md
     const skillMdUri = `skill://${params.skillPath}/SKILL.md`;
     await assertSkillReadable(this.scope, instance, this.getAuthInfo() as Record<string, unknown>, skillMdUri);
     const result = await readSkillFileByPath(instance, params.filePath);

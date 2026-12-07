@@ -6,7 +6,6 @@ import 'reflect-metadata';
 
 import {
   buildSkillUri,
-  isSkillIndexUri,
   isSkillUri,
   parseSkillUri,
   parseSkillUriWithKnownSkill,
@@ -26,18 +25,6 @@ describe('SEP-2640 URI helpers', () => {
       expect(isSkillUri('https://example.com/skill')).toBe(false);
       expect(isSkillUri('file:///path/SKILL.md')).toBe(false);
       expect(isSkillUri('')).toBe(false);
-    });
-  });
-
-  describe('isSkillIndexUri', () => {
-    it('matches the well-known index URI exactly', () => {
-      expect(isSkillIndexUri('skill://index.json')).toBe(true);
-    });
-
-    it('does not match other URIs', () => {
-      expect(isSkillIndexUri('skill://index.json/')).toBe(false);
-      expect(isSkillIndexUri('skill://my-skill/SKILL.md')).toBe(false);
-      expect(isSkillIndexUri('skill://index')).toBe(false);
     });
   });
 
@@ -96,10 +83,6 @@ describe('SEP-2640 URI helpers', () => {
       const parsed = parseSkillUri('skill://my-skill/scripts/extract.py');
       expect(parsed?.isSkillMd).toBe(false);
       expect(parsed?.filePathSegments).toEqual([]);
-    });
-
-    it('rejects index URI', () => {
-      expect(parseSkillUri('skill://index.json')).toBeUndefined();
     });
 
     it('rejects non-skill schemes', () => {
