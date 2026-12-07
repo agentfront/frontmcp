@@ -10,6 +10,10 @@ import { mayAccessRun } from '../job-run-access';
   description: 'Get the execution status of a job run by runId.',
   inputSchema: {
     runId: z.string().describe('Run ID returned from execute_job or execute_workflow'),
+    runToken: z
+      .string()
+      .optional()
+      .describe('The runToken the start answered: proves an anonymous caller started the run'),
   },
   outputSchema: {
     runId: z.string(),
@@ -33,7 +37,7 @@ import { mayAccessRun } from '../job-run-access';
   },
 })
 export default class GetJobStatusTool extends ToolContext {
-  async execute(input: { runId: string }) {
+  async execute(input: { runId: string; runToken?: string }) {
     const scope = this.scope as unknown as { _jobExecutionManager?: JobExecutionManager };
     const executionManager = scope._jobExecutionManager;
 
@@ -45,7 +49,7 @@ export default class GetJobStatusTool extends ToolContext {
     // A run record carries the job's inputs and results, so reads are scoped to
     // whoever started it. A foreign runId reads exactly like an unknown one, so
     // the error cannot be used to probe for live runs (GHSA-58v2-gpcc-jmqv).
-    if (!record || !(await mayAccessRun(this.scope, record, 'read', this.authInfo))) {
+    if (!record || !(await mayAccessRun(this.scope, record, 'read', this.authInfo, input.runToken))) {
       return this.fail(new JobRunNotFoundError(input.runId));
     }
 

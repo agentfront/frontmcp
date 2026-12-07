@@ -1,4 +1,5 @@
-import { type AuthoritiesContextBuilder } from '@frontmcp/auth';
+import { isAnonymousSubject, type AuthoritiesContextBuilder } from '@frontmcp/auth';
+import { base64urlEncode, randomBytes, sha256Base64url, timingSafeEqual } from '@frontmcp/utils';
 
 import { type ScopeEntry } from '../common';
 import { type JobPermission } from '../common/metadata/job.metadata';
@@ -30,9 +31,31 @@ export function runOwnerOf(
 }
 
 /**
+ * A run token for an anonymous caller (no subject, or an `anon:` one), who has no other proof of starting the run:
+ * a 2026-07-28 request is a new anonymous caller each time. It is answered once, at start; the run keeps its hash.
+ */
+export function issueRunToken(
+  authInfo: Partial<Record<string, unknown>> | undefined,
+  builder: AuthoritiesContextBuilder | undefined,
+): { runToken: string; runTokenHash: string } | undefined {
+  if (!isAnonymousSubject(runOwnerOf(authInfo, builder).ownerSub)) return undefined;
+  const runToken = `frun_${base64urlEncode(randomBytes(32))}`;
+  return { runToken, runTokenHash: sha256Base64url(runToken) };
+}
+
+/** Whether `runToken` is the one the run was started with, compared in constant time. */
+function holdsRunToken(record: JobRunRecord, runToken: string | undefined): boolean {
+  if (!record.runTokenHash || !runToken) return false;
+  const encoder = new TextEncoder();
+  const presented = encoder.encode(sha256Base64url(runToken));
+  const stored = encoder.encode(record.runTokenHash);
+  return presented.length === stored.length && timingSafeEqual(presented, stored);
+}
+
+/**
  * Whether the caller may read (`'read'`) or cancel (`'delete'`) a run. The caller who started it may: a
  * match on the owning issuer and subject, or on the session for a run without one (anonymous and public
- * servers). Anyone else may only when the job or workflow declares `permissions` for that action and the
+ * servers), or the run token it got at start (`runToken`). Anyone else may only when the job or workflow declares `permissions` for that action and the
  * caller passes them, so a job with no such rule keeps its runs private (GHSA-58v2-gpcc-jmqv). A run another
  * scope started is not reachable here, even when the scopes share a store.
  */
@@ -41,6 +64,7 @@ export async function mayAccessRun(
   record: JobRunRecord | WorkflowRunRecord,
   action: 'read' | 'delete',
   authInfo: Partial<Record<string, unknown>>,
+  runToken?: string,
 ): Promise<boolean> {
   if (record.scopeId !== undefined && record.scopeId !== scope.id) return false;
   const builder = scope.authoritiesContextBuilder;
@@ -50,6 +74,7 @@ export async function mayAccessRun(
   } else if (record.sessionId && record.sessionId === authInfo['sessionId']) {
     return true;
   }
+  if (holdsRunToken(record, runToken)) return true;
   const permissions = permissionsOfRun(scope, record);
   if (!permissions?.some((rule) => rule.action === action)) return false;
   return JobPermissionGuard.check(permissions, action, authInfo, builder);

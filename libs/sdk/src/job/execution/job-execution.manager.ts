@@ -143,6 +143,8 @@ export interface ExecuteJobOptions {
    * has ended.
    */
   progressTarget?: JobProgressTarget;
+  /** The hash of the run token ({@link issueRunToken}) a caller without a subject reads its run with. */
+  runTokenHash?: string;
 }
 
 export interface ExecuteWorkflowOptions extends ExecuteJobOptions {
@@ -242,6 +244,7 @@ export class JobExecutionManager {
       jobName: job.name,
       sessionId: opts.sessionId,
       ...runOwnerOf(opts.authInfo, opts.authoritiesContextBuilder),
+      ...(opts.runTokenHash && { runTokenHash: opts.runTokenHash }),
       state: 'pending',
       input,
       startedAt: Date.now(),
@@ -378,6 +381,7 @@ export class JobExecutionManager {
       workflowName: workflow.name,
       sessionId: opts.sessionId,
       ...runOwnerOf(opts.authInfo, opts.authoritiesContextBuilder),
+      ...(opts.runTokenHash && { runTokenHash: opts.runTokenHash }),
       state: 'pending',
       input: storedInput,
       startedAt: Date.now(),

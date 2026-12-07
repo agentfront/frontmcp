@@ -3,6 +3,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { Tool, ToolContext } from '../../common';
 import { JobNotAuthorizedError, JobsDisabledError } from '../../errors';
 import type { JobExecutionManager } from '../../job/execution/job-execution.manager';
+import { issueRunToken } from '../../job/job-run-access';
 
 @Tool({
   name: 'execute_workflow',
@@ -21,6 +22,10 @@ import type { JobExecutionManager } from '../../job/execution/job-execution.mana
     runId: z.string(),
     state: z.string(),
     result: z.unknown().optional(),
+    runToken: z
+      .string()
+      .optional()
+      .describe('For a caller without a signed-in user: pass it to read or cancel the run later. Keep it secret.'),
   },
 })
 export default class ExecuteWorkflowTool extends ToolContext {
@@ -39,6 +44,7 @@ export default class ExecuteWorkflowTool extends ToolContext {
       return this.fail(new JobNotAuthorizedError(input.name));
     }
 
+    const token = issueRunToken(this.authInfo, this.scope.authoritiesContextBuilder);
     const result = await executionManager.executeWorkflow(workflow, jobRegistry, {
       background: input.background,
       sessionId: this.authInfo.sessionId,
@@ -46,8 +52,9 @@ export default class ExecuteWorkflowTool extends ToolContext {
       context: this.context,
       authoritiesContextBuilder: this.scope.authoritiesContextBuilder,
       workflowInput: input.input,
+      ...(token && { runTokenHash: token.runTokenHash }),
     });
 
-    return result;
+    return { ...result, ...(token && { runToken: token.runToken }) };
   }
 }
