@@ -539,7 +539,7 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
     agentContext.mark('validateInput');
 
     try {
-      agentContext.input = agent.parseInput(input);
+      agentContext.input = await agent.parseInput(input);
       this.logger.verbose('validateInput:done');
     } catch (err) {
       if (err instanceof z.ZodError) {

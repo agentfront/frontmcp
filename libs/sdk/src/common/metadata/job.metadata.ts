@@ -1,5 +1,6 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
+import { type JsonSchemaObject } from '../../schema/entry-schema.types';
 import { type JobContext } from '../interfaces/job.interface';
 import { type RawZodShape } from '../types';
 import { type ToolInputType, type ToolOutputType } from './tool.metadata';
@@ -142,14 +143,24 @@ export interface JobMetadata<
   description?: string;
 
   /**
-   * Zod schema describing the expected input payload. REQUIRED.
+   * The expected input: a Zod raw shape, any Standard Schema (Zod, Valibot, ArkType, ...) or a JSON Schema object. REQUIRED.
    */
   inputSchema: InSchema;
 
   /**
-   * Zod schema describing the expected output payload. REQUIRED.
+   * The JSON Schema the job lists for `inputSchema`, for a Standard Schema that gives none itself.
+   */
+  inputJsonSchema?: JsonSchemaObject;
+
+  /**
+   * The expected output: an output literal, a Zod schema or raw shape, any other Standard Schema or a JSON Schema object. REQUIRED.
    */
   outputSchema: OutSchema;
+
+  /**
+   * The JSON Schema the job lists for `outputSchema`, for a Standard Schema that gives none itself.
+   */
+  outputJsonSchema?: JsonSchemaObject;
 
   /**
    * How long one attempt may run, in milliseconds, before it ends with `JobTimeoutError`; a run whose
@@ -201,7 +212,9 @@ export const frontMcpJobMetadataSchema = z
     name: z.string().min(1),
     description: z.string().optional(),
     inputSchema: z.instanceof(Object),
+    inputJsonSchema: z.record(z.string(), z.unknown()).optional(),
     outputSchema: z.instanceof(Object),
+    outputJsonSchema: z.record(z.string(), z.unknown()).optional(),
     timeout: z.number().int().min(0).max(MAX_JOB_TIMER_MS, timerLimitMessage('timeout')).optional(),
     cleanup: jobCleanupSchema.optional(),
     runner: jobRunnerSchema.optional(),

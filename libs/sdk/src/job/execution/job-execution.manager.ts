@@ -368,7 +368,7 @@ export class JobExecutionManager {
   ): Promise<PreparedWorkflowRun> {
     await this.assertMaySubmit(workflow.metadata.permissions, workflow.name, opts);
     // Checked before the run exists, so bad input leaves no run behind
-    const workflowInput = parseWorkflowInput(workflow, opts.workflowInput);
+    const workflowInput = await parseWorkflowInput(workflow, opts.workflowInput);
     // A detached run's runner parses the input itself, once, as a detached job's attempt does: it gets the caller's
     const storedInput = workflow.metadata.runner === 'detached' ? (opts.workflowInput ?? {}) : workflowInput;
     const record: WorkflowRunRecord = {
@@ -557,7 +557,7 @@ export class JobExecutionManager {
     let workflowInput: Record<string, unknown>;
     try {
       // The caller's input, parsed here once, as a detached job's attempt parses its own
-      workflowInput = parseWorkflowInput(workflow, record.input as Record<string, unknown> | undefined);
+      workflowInput = await parseWorkflowInput(workflow, record.input as Record<string, unknown> | undefined);
     } catch (error) {
       await this.endRun(record, toJobError(error));
       return;
@@ -801,7 +801,7 @@ export class JobExecutionManager {
         scopeId,
       );
       const contextProviders = context ? await jobContextProviders(job, context) : undefined;
-      const instance = job.create(job.parseInput(record.input), {
+      const instance = job.create(await job.parseInput(record.input), {
         authInfo: {},
         contextProviders,
         attempt: record.attempt,

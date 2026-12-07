@@ -6,7 +6,7 @@ import * as v from 'valibot';
 
 import { z } from '@frontmcp/lazy-zod';
 
-import { Tool, ToolContext } from '../../';
+import { Agent, AgentContext, Job, JobContext, Tool, ToolContext } from '../../';
 import { jsonSchema } from '../../../schema/json-schema';
 
 // Type-level tests, verified by `nx typecheck sdk`: each ts-expect-error must match a real type error.
@@ -93,7 +93,59 @@ function _testTypedJsonSchemaWrongParam() {
   void TypedJsonSchemaWrongParam;
 }
 
+@Job({
+  name: 'valibot-job',
+  inputSchema: toStandardJsonSchema(v.object({ city: v.string() })),
+  outputSchema: type({ hours: 'number' }),
+})
+class ValibotJob extends JobContext {
+  async execute(input: { city: string }) {
+    return { hours: input.city.length };
+  }
+}
+
+@Agent({
+  name: 'arktype-agent',
+  inputSchema: type({ topic: 'string' }),
+  llm: { provider: 'openai', model: 'gpt-4', apiKey: 'test-key' },
+})
+class ArkTypeAgent extends AgentContext {
+  override async execute(input: { topic: string }) {
+    return { result: input.topic };
+  }
+}
+
+function _testJobWrongParam() {
+  // @ts-expect-error - execute() param { city: number } does not match the Valibot input { city: string }
+  @Job({ name: 'job-wrong', inputSchema: toStandardJsonSchema(v.object({ city: v.string() })), outputSchema: {} })
+  class JobWrongParam extends JobContext {
+    async execute(input: { city: number }) {
+      return input;
+    }
+  }
+  void JobWrongParam;
+}
+
+function _testAgentWrongParam() {
+  // @ts-expect-error - execute() param { topic: number } does not match the ArkType input { topic: string }
+  @Agent({
+    name: 'agent-wrong',
+    inputSchema: type({ topic: 'string' }),
+    llm: { provider: 'openai', model: 'gpt-4', apiKey: 'test-key' },
+  })
+  class AgentWrongParam extends AgentContext {
+    override async execute(input: { topic: number }) {
+      return { result: input.topic };
+    }
+  }
+  void AgentWrongParam;
+}
+
 void ZodObjectTool;
+void ValibotJob;
+void ArkTypeAgent;
+void _testJobWrongParam;
+void _testAgentWrongParam;
 void ValibotTool;
 void ArkTypeTool;
 void JsonSchemaTool;
@@ -102,7 +154,7 @@ void _testValibotWrongParam;
 void _testArkTypeWrongReturn;
 void _testTypedJsonSchemaWrongParam;
 
-describe('Tool decorator type safety with Standard Schema and JSON Schema', () => {
+describe('Tool, job and agent decorator type safety with Standard Schema and JSON Schema', () => {
   it('type assertions are verified by tsc (nx typecheck sdk)', () => {
     expect(ZodObjectTool).toBeDefined();
   });

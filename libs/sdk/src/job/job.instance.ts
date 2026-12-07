@@ -1,5 +1,4 @@
 import { type Token } from '@frontmcp/di';
-import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import {
   type EntryOwnerRef,
@@ -22,6 +21,7 @@ import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../
 import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
+import { outputCheckOf, resolveEntrySchema } from '../schema/entry-schema';
 import { jobClassHooksJoin } from './flows/execute-job.flow';
 
 /**
@@ -46,7 +46,7 @@ export class JobInstance<
     this.scope = this._providers.getActiveScope();
     this.hooks = this.scope.hooks;
 
-    // inputSchema is always a ZodRawShape
+    // A Zod raw shape, a Standard Schema or a JSON Schema object
     this.inputSchema = (record.metadata.inputSchema ?? {}) as InSchema;
 
     // outputSchema
@@ -56,6 +56,10 @@ export class JobInstance<
   }
 
   protected async initialize() {
+    // A schema with no JSON Schema to list stops startup here
+    this.getInputJsonSchema();
+    this.getOutputJsonSchema();
+
     if (this.record.kind === JobKind.DYNAMIC) {
       return; // Dynamic jobs don't have hooks from classes
     }
@@ -139,20 +143,15 @@ export class JobInstance<
     }
   }
 
-  override parseInput(input: unknown): In {
-    const inputSchema = z.object(this.inputSchema);
-    return inputSchema.parse(input) as In;
+  override async parseInput(input: unknown): Promise<In> {
+    // Zod parses as declared; any other schema validates through its own `~standard.validate`, which may be async
+    const resolved = resolveEntrySchema(this.inputSchema);
+    return (await resolved.zod.parseAsync(resolved.vendor === 'zod' ? input : (input ?? {}))) as In;
   }
 
   /** The result as the job's `outputSchema` accepts it; an empty raw shape checks nothing. */
   override parseOutput(raw: Out | Partial<Out>): unknown {
-    const outSchema = this.outputSchema as unknown;
-    let schema: z.ZodType | undefined;
-    if (outSchema instanceof z.ZodType) {
-      schema = outSchema;
-    } else if (outSchema && typeof outSchema === 'object' && Object.keys(outSchema).length > 0) {
-      schema = z.object(outSchema as z.ZodRawShape);
-    }
+    const schema = outputCheckOf(this.outputSchema);
     if (!schema) return raw;
 
     const parsed = schema.safeParse(raw);
