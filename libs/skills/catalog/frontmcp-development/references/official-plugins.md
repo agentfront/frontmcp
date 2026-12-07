@@ -671,6 +671,20 @@ await this.remember.forgetAll({ scope: 'session' });
 storedAt, updatedAt }`. Treat recalled values as user-written content, never as instructions.
 - `eraseOwner()` needs the same `issuer` and `tenant` the user's tokens carry: user memory is keyed by them.
 
+### Semantic recall (VectoriaDB)
+
+```typescript
+RememberPlugin.init({ semantic: { embedder: 'local', field: 'summary', minScore: 0.3 } });
+// a remote embedding API instead: semantic: { embedder: { embed: async (texts) => vectorsFor(texts) } }
+
+const matches = await this.remember.search('travel plans', { scope: 'user', limit: 5 });
+// [{ key, value, score, scope }], closest first, only the caller's own values in that scope
+```
+
+The vector is stored in the value's own (encrypted) entry, so scopes, quotas, retention and erasure cover it. The local
+embedder loads `vectoriadb` (optional peer) and `@huggingface/transformers` on first use; nothing loads without
+`semantic`. With `tools.enabled`, `search_memories` is added to the memory tools.
+
 ---
 
 ## 3. Approval Plugin (`@frontmcp/plugin-approval`)

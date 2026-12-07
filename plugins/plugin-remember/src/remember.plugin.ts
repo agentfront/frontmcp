@@ -22,6 +22,7 @@ import { RememberEraser } from './providers/remember-eraser.provider';
 import RememberMemoryProvider from './providers/remember-memory.provider';
 import RememberRedisProvider from './providers/remember-redis.provider';
 import { retentionSweepDuty } from './providers/remember-retention.duty';
+import { embedderOf } from './providers/remember-semantic';
 import { RememberStorageProvider } from './providers/remember-storage.provider';
 import RememberUpstashProvider from './providers/remember-upstash.provider';
 import { RememberConfigurationError } from './remember.errors';
@@ -152,7 +153,7 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
    * `list_memories`, under `tools.prefix`.
    */
   static override dynamicTools = (options: RememberPluginOptionsInput): readonly ToolType[] =>
-    options.tools?.enabled ? createRememberTools(options.tools.prefix) : [];
+    options.tools?.enabled ? createRememberTools(options.tools.prefix, options.semantic !== undefined) : [];
 
   /** A store on Redis, which a browser refuses at startup (#1033): Upstash, over HTTPS, is not one. */
   static override browserStores = (
@@ -358,12 +359,13 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
       });
     }
 
+    const embedder = config.semantic ? embedderOf(config.semantic) : undefined;
     providers.push({
       name: 'remember:accessor',
       provide: RememberAccessorToken,
       scope: ProviderScope.CONTEXT,
       inject: () => [RememberStoreToken, FRONTMCP_CONTEXT, RememberConfigToken, FrontMcpLogger] as const,
-      useFactory: (store, ctx, cfg, logger) => createRememberAccessor(store, ctx, cfg, logger),
+      useFactory: (store, ctx, cfg, logger) => createRememberAccessor(store, ctx, cfg, logger, embedder),
     });
 
     return providers;

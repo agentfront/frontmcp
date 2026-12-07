@@ -66,6 +66,10 @@ export type {
   RememberOwner,
   RememberQuotaOptions,
   RememberRetentionOptions,
+  RememberEmbedder,
+  RememberSemanticOptions,
+  RememberSearchOptions,
+  RememberSearchResult,
   RememberListOptions,
   BrandedPayload,
   ApprovalPayload,
@@ -96,7 +100,7 @@ export { default as RememberRedisProvider } from './providers/remember-redis.pro
 export { default as RememberUpstashProvider } from './providers/remember-upstash.provider';
 
 // Tools
-export { RememberThisTool, RecallTool, ForgetTool, ListMemoriesTool } from './tools';
+export { RememberThisTool, RecallTool, ForgetTool, ListMemoriesTool, SearchMemoriesTool } from './tools';
 
 // Context Extension Types & Helper Functions
 // TypeScript types for this.remember are declared in remember.context-extension.ts
