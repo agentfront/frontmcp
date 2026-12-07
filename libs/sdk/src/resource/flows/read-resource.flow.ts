@@ -40,7 +40,7 @@ import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import { SkillResourceNotFoundError } from '../../skill/errors/skill-resource-not-found.error';
-import { isSkillUri } from '../../skill/sep-2640/sep-2640.uri';
+import { SKILL_URI_SCHEME } from '../../skill/sep-2640/sep-2640.constants';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
 import { isWidgetToolEnabled } from '../../tool/ui/widget-enabled';
@@ -314,7 +314,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
   }
 
   private isServedSkillUri(uri: string): boolean {
-    return typeof uri === 'string' && isSkillUri(uri) && this.scope.skills?.servesSkills?.() === true;
+    return typeof uri === 'string' && uri.startsWith(SKILL_URI_SCHEME) && this.scope.skills?.servesSkills?.() === true;
   }
 
   /** Whether `uri` names a tool's widget, kept for 'finalize'; any other `ui://` URI is looked up as a resource. */
