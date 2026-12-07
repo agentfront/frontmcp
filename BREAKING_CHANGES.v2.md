@@ -1330,9 +1330,23 @@ await this.callTool('billing.refund', input);
 
 ## BC2-046: Concurrent identical cache misses run once
 
-**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low
 
-Concurrent identical calls that miss the cache wait for one execution (single-flight), in the memory and Redis stores: the 1.15.x option `singleFlight: true` becomes the default (#1643).
+In 1.x each of several concurrent identical calls that miss the cache runs the tool, unless the plugin sets `singleFlight: true` (1.15, #1628), and a plugin registered without `singleFlight`, `keyBy` or `partition` logs a notice at startup. In 2.0 single-flight is on by default (#1643), in the memory and Redis stores: the first call runs the tool, and identical calls wait for the entry it stores, on Redis across instances through a lock. A wait ends after `waitMs` (10 seconds by default), and the call then runs the tool itself; when the first call fails, a waiting call runs the tool too. Calls with other arguments, another caller or another `keyBy` value run on their own, and a hit is served as before. `singleFlight: false` keeps each miss running, and `singleFlight: { waitMs }` sets the wait. To prepare: set `singleFlight: true` on 1.15 and run your tests, or set `singleFlight: false` for a cached tool whose concurrent calls must each run.
+
+**Before:**
+
+```typescript
+// 1.x: three concurrent identical misses run the tool three times
+CachePlugin.init({ type: 'redis', config: { host: 'cache', port: 6379 } });
+```
+
+**After:**
+
+```typescript
+// 2.0: they run it once; singleFlight: false keeps each miss running
+CachePlugin.init({ type: 'redis', config: { host: 'cache', port: 6379 }, singleFlight: false });
+```
 
 **Automatic fix:** no
 

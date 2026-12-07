@@ -140,10 +140,10 @@ function generationTtlOf(options: CachePluginOptions, scope: ScopeEntry): number
 /** How long a call waits for an identical one to store its result, by default. */
 const DEFAULT_SINGLE_FLIGHT_WAIT_MS = 10_000;
 
-/** The single flight `singleFlight` asks for, or undefined when it is off; a wait that is not positive is refused. */
+/** The single flight `singleFlight` asks for (on unless `false`); a wait that is not positive is refused. */
 function singleFlightOf(options: CachePluginOptions): SingleFlight | undefined {
-  const { singleFlight } = options;
-  if (!singleFlight) return undefined;
+  const { singleFlight = true } = options;
+  if (singleFlight === false) return undefined;
   const waitMs = singleFlight === true ? undefined : singleFlight.waitMs;
   if (waitMs !== undefined && !(Number.isInteger(waitMs) && waitMs > 0)) {
     throw new CachePluginConfigurationError(
@@ -157,19 +157,17 @@ function singleFlightOf(options: CachePluginOptions): SingleFlight | undefined {
 let defaultsNoticeGiven = false;
 
 /**
- * At startup, once per process and as information (nothing needs changing), say which two 1.x defaults change in
- * 2.0, for a plugin registered without `singleFlight`, `keyBy` or `partition`.
+ * At startup, once per process and as information (nothing needs changing), say that the 1.x key changes in 2.0, for
+ * a plugin registered without `keyBy` or `partition`.
  */
 function logDefaultsChangingIn2(options: CachePluginOptions, logger: FrontMcpLogger): void {
-  const keepsDefaults =
-    options.singleFlight === undefined && options.keyBy === undefined && options.partition === undefined;
+  const keepsDefaults = options.keyBy === undefined && options.partition === undefined;
   if (!keepsDefaults || defaultsNoticeGiven) return;
   defaultsNoticeGiven = true;
   logger.info(
-    'CachePlugin keeps two 1.x defaults that change in 2.0: concurrent identical cache misses each run the tool ' +
-      '(2.0 runs them once, #1643), and the key holds the caller alone (2.0 adds their tenant and a hash of their ' +
-      'granted scopes and authorities, #1644, so 1.x entries are missed once). Set singleFlight: true and ' +
-      'keyBy: keyByGrants (from @frontmcp/plugin-cache) to switch now, or singleFlight: false to keep each miss running.',
+    'CachePlugin keeps the 1.x key, which holds the caller alone (2.0 adds their tenant and a hash of their ' +
+      'granted scopes and authorities, #1644, so 1.x entries are missed once). Set ' +
+      'keyBy: keyByGrants (from @frontmcp/plugin-cache) to switch now.',
   );
 }
 

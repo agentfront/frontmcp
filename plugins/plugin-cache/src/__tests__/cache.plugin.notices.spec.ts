@@ -1,6 +1,6 @@
 /**
- * At startup, the cache plugin says once per process which two 1.x defaults change in 2.0 (#1643, #1644), when it is
- * registered without `singleFlight`, `keyBy` or `partition`.
+ * At startup, the cache plugin says once per process that the 1.x key changes in 2.0 (#1644), when it is registered
+ * without `keyBy` or `partition`.
  */
 import 'reflect-metadata';
 
@@ -19,10 +19,9 @@ function startWith(options: CachePluginOptions, logger: { info: jest.Mock }): vo
 }
 
 describe('CachePlugin notices', () => {
-  it('gives one notice naming both 2.0 changes, once, and none when an option is set', () => {
+  it('gives one notice naming the key change, once, and none when an option is set', () => {
     const logger = { info: jest.fn() };
 
-    startWith({ type: 'memory', singleFlight: false }, logger);
     startWith({ type: 'memory', keyBy: keyByGrants }, logger);
     startWith({ type: 'memory', partition: 'caller' }, logger);
     expect(logger.info).not.toHaveBeenCalled();
@@ -31,7 +30,7 @@ describe('CachePlugin notices', () => {
     startWith({ type: 'redis-client', client: {} as never }, logger);
 
     expect(logger.info).toHaveBeenCalledTimes(1);
-    expect(logger.info.mock.calls[0][0]).toEqual(expect.stringContaining('#1643'));
     expect(logger.info.mock.calls[0][0]).toEqual(expect.stringContaining('#1644'));
+    expect(logger.info.mock.calls[0][0]).not.toEqual(expect.stringContaining('singleFlight'));
   });
 });
