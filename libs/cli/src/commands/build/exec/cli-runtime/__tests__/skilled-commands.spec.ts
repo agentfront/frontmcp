@@ -6,7 +6,7 @@ import { Command, CommanderError } from 'commander';
 
 import { mkdtemp, rm, writeFile } from '@frontmcp/utils';
 
-import { registerSkilledCommands, SKILLED_OPENAPI_TOOLS, type ListedSkill, type SkilledClient, type SkillsListJson } from '../skilled-commands';
+import { registerSkilledCommands, SKILLED_OPENAPI_TOOLS, type ListedSkill, type SkilledClient } from '../skilled-commands';
 
 type ToolAnswer = Awaited<ReturnType<SkilledClient['callTool']>>;
 
@@ -524,14 +524,14 @@ describe('registerSkilledCommands', () => {
       expect(calls).toEqual([]);
     });
 
-    it("reads a skill's SKILL.md by its name, encoded", async () => {
-      const uri = 'skill://Billing%20administration/SKILL.md';
-      const { stdout, reads } = await run(['skills', 'read', 'Billing administration'], {
-        resources: { [uri]: '---\nname: Billing administration\n---\n# Admin' },
+    it("reads an unlisted skill's SKILL.md at the URI its path gives, encoded", async () => {
+      const uri = 'skill://acme/billing%20admin/SKILL.md';
+      const { stdout, reads } = await run(['skills', 'read', 'acme/billing admin'], {
+        resources: { [uri]: '---\nname: billing-admin\n---\n# Admin' },
       });
 
       expect(reads).toEqual([uri]);
-      expect(stdout).toBe('---\nname: Billing administration\n---\n# Admin');
+      expect(stdout).toBe('---\nname: billing-admin\n---\n# Admin');
     });
 
     it('exits 1 when the skill to read is not found, without the MCP error prefix', async () => {
@@ -541,51 +541,32 @@ describe('registerSkilledCommands', () => {
       expect(stderr).toBe('Error: Resource not found: skill://refunds/SKILL.md');
     });
 
-    const listed = (id: string, name: string, description: string): ListedSkill => ({
-      id,
-      name,
-      description,
-      uri: `skill://${id}/SKILL.md`,
-      frontmatter: { name: id, description },
-      resources: [],
+    const listed = (skillPath: string, description: string): ListedSkill => ({
+      uri: `skill://${skillPath}/SKILL.md`,
+      frontmatter: { name: skillPath.split('/').pop(), description },
+      resources: [{ uri: `skill://${skillPath}/SKILL.md`, digest: 'sha256:00', size: 1 }],
     });
     const catalog = [
-      listed('invoices', 'Invoices', 'Look up invoices.'),
-      listed('reports', 'Reports', 'Revenue reports.'),
-      listed('billing-admin', 'Billing administration', 'Admin tasks.'),
+      listed('invoices', 'Look up invoices.'),
+      listed('reports', 'Revenue reports.'),
+      listed('acme/billing-admin', 'Admin tasks.'),
     ];
 
     it('lists the skills the caller can use, from every page of skills/list', async () => {
       const { stdout, reads } = await run(['skills', 'list'], { skills: catalog });
 
       expect(stdout).toBe(
-        'Invoices\n  Look up invoices.\n\nReports\n  Revenue reports.\n\nBilling administration\n  Admin tasks.' +
+        'invoices\n  Look up invoices.\n\nreports\n  Revenue reports.\n\nbilling-admin\n  Admin tasks.' +
           '\n\nLoad one: mymcp load_skill <name>',
       );
       expect(reads).toEqual([]);
     });
 
-    it('prints the 1.15.0 skill://index.json document with --output json, each entry adding its skills/list fields', async () => {
-      // What `skills list --output json` printed in 1.15.0: the index document, verbatim
-      const index = {
-        $schema: 'https://schemas.agentskills.io/discovery/0.2.0/schema.json',
-        skills: [
-          { type: 'skill-md', name: 'Invoices', description: 'Look up invoices.', url: 'skill://invoices/SKILL.md' },
-          { type: 'mcp-resource-template', description: 'More', url: 'skill://{+skillPath}/SKILL.md' },
-        ],
-      };
-      const resources = { 'skill://index.json': JSON.stringify(index) };
+    it('prints the skills/list entries of every page with --output json, and reads no resource', async () => {
+      const { stdout, reads } = await run(['--output', 'json', 'skills', 'list'], { skills: catalog });
 
-      const { stdout } = await run(['--output', 'json', 'skills', 'list'], { skills: catalog, resources });
-      const printed = JSON.parse(stdout) as Required<SkillsListJson>;
-      const without115Fields = {
-        ...printed,
-        skills: printed.skills.map(({ id: _id, uri: _uri, frontmatter: _frontmatter, resources: _resources, ...entry }) => entry),
-      };
-
-      expect(without115Fields).toEqual(index);
-      expect(printed.skills[0]).toEqual({ ...index.skills[0], ...catalog[0], ...index.skills[0] });
-      expect(printed.skills[1]).toEqual(index.skills[1]);
+      expect(JSON.parse(stdout)).toEqual({ skills: catalog });
+      expect(reads).toEqual([]);
     });
 
     it('says when there are no skills to list', async () => {
@@ -594,15 +575,15 @@ describe('registerSkilledCommands', () => {
       expect(stdout).toBe('No skills found.');
     });
 
-    it("reads a listed skill's SKILL.md at the URI its name gives, as 1.15.0 did", async () => {
-      const uri = 'skill://Billing%20administration/SKILL.md';
-      const { stdout, reads } = await run(['skills', 'read', 'Billing administration'], {
+    it("reads a listed skill's SKILL.md at the URI its entry publishes, by its name", async () => {
+      const uri = 'skill://acme/billing-admin/SKILL.md';
+      const { stdout, reads } = await run(['skills', 'read', 'billing-admin'], {
         skills: catalog,
-        resources: { [uri]: '---\nname: Billing administration\n---\n# Admin' },
+        resources: { [uri]: '---\nname: billing-admin\n---\n# Admin' },
       });
 
       expect(reads).toEqual([uri]);
-      expect(stdout).toBe('---\nname: Billing administration\n---\n# Admin');
+      expect(stdout).toBe('---\nname: billing-admin\n---\n# Admin');
     });
 
     it('leaves out the command of a meta-tool the CLI does not offer', async () => {

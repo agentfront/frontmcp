@@ -23,14 +23,14 @@ const bundle = {
   skills: [
     {
       id: 'invoices',
-      name: 'Invoices',
+      name: 'invoices',
       description: 'Issue and refund billing invoices.',
       instructions: '# Invoices',
       operationIds: [],
     },
     {
       id: 'reports',
-      name: 'Reports',
+      name: 'reports',
       description: 'Build billing reports.',
       instructions: '# Reports',
       operationIds: [],
@@ -52,7 +52,7 @@ authBindings:
     kind: none
 skills:
   - id: invoices
-    name: Invoices
+    name: invoices
     description: Issue and refund billing invoices.
     instructions: "# Invoices"
     operationIds: []

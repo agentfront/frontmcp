@@ -51,7 +51,7 @@ const bundle = {
   skills: [
     {
       id: 'reports',
-      name: 'Reports',
+      name: 'reports',
       description: 'Invoices and revenue reports.',
       instructions: '# Reports',
       operationIds: ['getInvoice', 'getRevenueReport'],
@@ -59,7 +59,7 @@ const bundle = {
     },
     {
       id: 'invoices',
-      name: 'Invoices',
+      name: 'invoices',
       description: 'Look up invoices.',
       instructions: '# Invoices',
       operationIds: ['getInvoice'],

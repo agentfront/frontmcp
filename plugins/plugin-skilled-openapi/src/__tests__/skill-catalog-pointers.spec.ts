@@ -25,7 +25,7 @@ const bundle = {
   skills: [
     {
       id: 'invoices',
-      name: 'Invoices',
+      name: 'invoices',
       description: 'Look up customer invoices.',
       instructions: '# Invoices\nUse getInvoice.',
       operationIds: ['getInvoice'],
@@ -95,7 +95,7 @@ describe('Skilled OpenAPI: where the skill catalog points (#1067)', () => {
     try {
       expect(client.getInstructions()).toBe(
         'Available skills (load one by name with `load_skill`; `search_skill` finds others):\n\n' +
-          '- **Invoices**: Look up customer invoices.',
+          '- **invoices**: Look up customer invoices.',
       );
     } finally {
       await close();
@@ -110,7 +110,7 @@ describe('Skilled OpenAPI: where the skill catalog points (#1067)', () => {
 
       expect(description).toContain(
         'Available skills (load one by name with `load_skill`; `search_skill` finds others):\n\n' +
-          '- **Invoices**: Look up customer invoices.',
+          '- **invoices**: Look up customer invoices.',
       );
       expect(description).not.toContain('skill://index.json');
     } finally {

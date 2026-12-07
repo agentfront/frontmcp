@@ -52,7 +52,7 @@ const bundle = {
   skills: [
     {
       id: 'account',
-      name: 'Account',
+      name: 'account',
       description: 'Read the account.',
       instructions: '# Account',
       operationIds: ['getBalance', 'getUsage'],

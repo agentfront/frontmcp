@@ -242,7 +242,7 @@ describe('a managed edge Cron run in an isolate that has served no request', () 
     skills: [
       {
         id: 'invoices',
-        name: 'Invoices',
+        name: 'invoices',
         description: 'Create invoices.',
         instructions: '# Invoices',
         operationIds: [],
@@ -473,7 +473,7 @@ describe('a managed edge whose confirm option names an action', () => {
     skills: [
       {
         id: 'invoices',
-        name: 'Invoices',
+        name: 'invoices',
         description: 'Look up and void invoices.',
         instructions: '# Invoices',
         operationIds: ['getInvoice', 'voidInvoice'],

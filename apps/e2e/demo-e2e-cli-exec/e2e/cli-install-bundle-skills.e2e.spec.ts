@@ -31,14 +31,14 @@ function bundleAt(version: string, skills: Array<Record<string, unknown>>): Reco
 
 const INVOICES_SKILL = {
   id: 'invoices',
-  name: 'Invoices',
+  name: 'invoices',
   description: 'Look up invoices.',
   instructions: '# Invoices\n\nFind an invoice by its id.',
   operationIds: ['getInvoice'],
 };
 const GUARDED_SKILL = {
   id: 'guarded',
-  name: 'Guarded action',
+  name: 'guarded-action',
   description: 'Check an invoice before acting on it.',
   instructions: '# Guarded action\n\nRead the invoice first.',
   operationIds: ['getInvoice'],
@@ -46,7 +46,7 @@ const GUARDED_SKILL = {
 const ADMIN_SKILL = {
   ...INVOICES_SKILL,
   id: 'admin',
-  name: 'Admin',
+  name: 'admin',
   requiredAuthorities: { roles: { any: ['admin'] } },
 };
 
@@ -116,7 +116,7 @@ describe('install -p claude for a CLI whose server serves a Skilled OpenAPI bund
     expect(exitCode).toBe(0);
     expect(stdout).toContain('[install:claude] dry-run plan');
     expect(stdout).toContain('  shipped skills: billing-guide');
-    expect(stdout).toContain('  bundle skills (bundle 1.0.0): guarded-action (Guarded action), invoices (Invoices)');
+    expect(stdout).toContain('  bundle skills (bundle 1.0.0): guarded-action, invoices');
     expect(stdout).toContain(`+ ${path.join(pluginDir(), 'skills', 'guarded-action', 'SKILL.md')}`);
     expect(await fileExists(pluginDir())).toBe(false);
   });
@@ -135,7 +135,7 @@ describe('install -p claude for a CLI whose server serves a Skilled OpenAPI bund
     expect(await skillMd('billing-guide')).toContain('Invoices are due in 30 days.');
 
     const guarded = await skillMd('guarded-action');
-    expect(guarded).toMatch(/^---\nname: Guarded action\ndescription: Check an invoice before acting on it\.\n/);
+    expect(guarded).toMatch(/^---\nname: guarded-action\ndescription: Check an invoice before acting on it\.\n/);
     expect(guarded).toContain('metadata:\n  source: "skilled-openapi-bundle"\n  bundle-version: "1.0.0"\n');
     expect(guarded).toContain(
       `from version 1.0.0 of the server's skill bundle. Don't edit it: after the bundle changes, run ` +
@@ -181,7 +181,7 @@ describe('install -p claude for a CLI whose server serves a Skilled OpenAPI bund
         ...INVOICES_SKILL,
         instructions: '# Invoices\n\nFind an invoice by its id, then check its status.',
       };
-      const refunds = { ...INVOICES_SKILL, id: 'refunds', name: 'Refunds', description: 'Refund invoices.' };
+      const refunds = { ...INVOICES_SKILL, id: 'refunds', name: 'refunds', description: 'Refund invoices.' };
       await writeFile(
         project.bundlePath,
         JSON.stringify({
@@ -215,7 +215,7 @@ describe('install -p claude for a CLI whose server serves a Skilled OpenAPI bund
       expect(await fileExists(path.join(pluginDir(), 'skills', 'guarded-action'))).toBe(false);
       expect(await skillMd('invoices')).toContain('then check its status.');
       expect(await skillMd('invoices')).toContain('bundle-version: "1.1.0"');
-      expect(await skillMd('refunds')).toContain('name: Refunds');
+      expect(await skillMd('refunds')).toContain('name: refunds');
       expect(await skillMd('billing-guide')).toBe('edited by hand');
       const manifest = JSON.parse(await readFile(path.join(pluginDir(), '.claude-plugin', 'plugin.json')));
       expect(manifest.skills).toEqual(['billing-guide', 'invoices', 'refunds']);

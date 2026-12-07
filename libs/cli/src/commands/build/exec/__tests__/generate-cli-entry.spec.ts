@@ -1473,6 +1473,7 @@ describe('generateCliEntry', () => {
 
       expect(source).toContain("'list'");
       expect(source).toContain('listSkills');
+      expect(source).toContain('(frontmatter.name || s.uri)');
       expect(source).toContain('skills search <query>');
       expect(source).toContain('skills read <name>');
     });

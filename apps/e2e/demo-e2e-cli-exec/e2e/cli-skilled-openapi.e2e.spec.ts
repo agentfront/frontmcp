@@ -102,7 +102,7 @@ describe("a CLI for a server whose only tools are the Skilled OpenAPI plugin's",
       const { stdout, exitCode } = run(['search_skill', 'look up an invoice']);
 
       expect(exitCode).toBe(0);
-      expect(stdout).toMatch(/Invoices \(invoices\) {2}score \d\.\d\d\n {2}Look up invoices\./);
+      expect(stdout).toMatch(/invoices \(invoices\) {2}score \d\.\d\d\n {2}Look up invoices\./);
       expect(stdout).toContain(`Load one: ${APP_NAME} load_skill <skillId>`);
     });
 
@@ -111,13 +111,13 @@ describe("a CLI for a server whose only tools are the Skilled OpenAPI plugin's",
 
       expect(exitCode).toBe(0);
       expect(JSON.parse(stdout)).toEqual({
-        skills: [expect.objectContaining({ skillId: 'invoices', name: 'Invoices', bundleVersion: '1.0.0' })],
+        skills: [expect.objectContaining({ skillId: 'invoices', name: 'invoices', bundleVersion: '1.0.0' })],
       });
     });
 
     it('serves skills search and the 1.11.0 search-skill --query alike', () => {
-      expect(run(['skills', 'search', 'invoices']).stdout).toContain('Invoices (invoices)');
-      expect(run(['search-skill', '--query', 'invoices']).stdout).toContain('Invoices (invoices)');
+      expect(run(['skills', 'search', 'invoices']).stdout).toContain('invoices (invoices)');
+      expect(run(['search-skill', '--query', 'invoices']).stdout).toContain('invoices (invoices)');
     });
 
     it('exits 2 without a query', () => {
@@ -133,7 +133,7 @@ describe("a CLI for a server whose only tools are the Skilled OpenAPI plugin's",
       const { stdout, exitCode } = run(['load_skill', 'invoices']);
 
       expect(exitCode).toBe(0);
-      expect(stdout).toContain('Invoices (invoices)\nLook up invoices.\n\n# Invoices\n\nFind an invoice by its id.');
+      expect(stdout).toContain('invoices (invoices)\nLook up invoices.\n\n# Invoices\n\nFind an invoice by its id.');
       expect(stdout).toContain('Actions (2):');
       expect(stdout).toContain(
         `  getInvoice: Get an invoice by id.\n    ${APP_NAME} execute getInvoice --input '{"id":"<id>"}'`,
@@ -162,9 +162,9 @@ describe("a CLI for a server whose only tools are the Skilled OpenAPI plugin's",
     });
 
     it("reads a skill's SKILL.md with skills read, and exits 1 for one it does not find", () => {
-      expect(run(['skills', 'read', 'Invoices'])).toMatchObject({
+      expect(run(['skills', 'read', 'invoices'])).toMatchObject({
         exitCode: 0,
-        stdout: expect.stringContaining('name: Invoices'),
+        stdout: expect.stringContaining('name: invoices'),
       });
       const missing = run(['skills', 'read', 'refunds']);
       expect(missing.exitCode).toBe(1);
@@ -176,8 +176,20 @@ describe("a CLI for a server whose only tools are the Skilled OpenAPI plugin's",
       const { stdout, exitCode } = run(['skills', 'list']);
 
       expect(exitCode).toBe(0);
-      expect(stdout).toContain('Invoices\n  Look up invoices.');
-      expect(stdout).not.toContain('Admin');
+      expect(stdout).toContain('invoices\n  Look up invoices.');
+      expect(stdout).not.toContain('Billing administration.');
+    });
+
+    it('prints the skills/list entries with --output json', () => {
+      const { stdout, exitCode } = run(['--output', 'json', 'skills', 'list']);
+      const printed = JSON.parse(stdout) as { skills: Array<Record<string, unknown>> };
+
+      expect(exitCode).toBe(0);
+      expect(printed.skills.map((skill) => skill['uri'])).toEqual(['skill://invoices/SKILL.md']);
+      expect(printed.skills[0]).toMatchObject({
+        frontmatter: expect.objectContaining({ name: 'invoices' }),
+        resources: expect.any(Array),
+      });
     });
   });
 
@@ -340,20 +352,23 @@ describe("a CLI for a server whose only tools are the Skilled OpenAPI plugin's",
     });
 
     it('serves the commands from the bundle it loaded, after the file is gone', async () => {
-      expect(run(['skills', 'list']).stdout).toContain('Invoices');
+      expect(run(['skills', 'list']).stdout).toContain('invoices\n  Look up invoices.');
       // An in-process command reads the bundle file at start; only the daemon still has the bundle
       await rename(project.bundlePath, movedBundlePath());
 
-      expect(run(['skills', 'list'])).toMatchObject({ exitCode: 0, stdout: expect.stringContaining('Invoices') });
-      expect(run(['skills', 'read', 'Invoices']).stdout).toContain('name: Invoices');
-      expect(run(['search_skill', 'invoices']).stdout).toContain('Invoices (invoices)');
+      expect(run(['skills', 'list'])).toMatchObject({
+        exitCode: 0,
+        stdout: expect.stringContaining('invoices\n  Look up invoices.'),
+      });
+      expect(run(['skills', 'read', 'invoices']).stdout).toContain('name: invoices');
+      expect(run(['search_skill', 'invoices']).stdout).toContain('invoices (invoices)');
       expect(run(['load_skill', 'invoices']).stdout).toContain(`${APP_NAME} execute getInvoice`);
     });
 
     it('leaves a command without the daemon to read the bundle itself', () => {
       expect(run(['daemon', 'stop'])).toMatchObject({ exitCode: 0 });
 
-      expect(run(['skills', 'list']).stdout).not.toContain('Invoices');
+      expect(run(['skills', 'list']).stdout).not.toContain('Look up invoices.');
     });
   });
 });
@@ -394,7 +409,7 @@ describe('a CLI for a server with tools of its own beside the Skilled OpenAPI pl
   it('serves the skills group and its own tools', () => {
     expect(run(['skills', 'search', 'invoices'])).toMatchObject({
       exitCode: 0,
-      stdout: expect.stringContaining('Invoices (invoices)'),
+      stdout: expect.stringContaining('invoices (invoices)'),
     });
     expect(run(['skills', 'load', 'invoices']).stdout).toContain('skilled-mixed-demo skills execute getInvoice');
     expect(run(['ping'])).toMatchObject({ exitCode: 0, stdout: expect.stringContaining('pong') });
