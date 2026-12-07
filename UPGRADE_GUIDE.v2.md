@@ -58,11 +58,17 @@
 What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 
 - [BC2-002](BREAKING_CHANGES.v2.md#bc2-002-express-cors-raw-body-and-content-type-are-not-peers-of-frontmcpsdk): express, cors, raw-body and content-type are not peers of @frontmcp/sdk
-- [BC2-051](BREAKING_CHANGES.v2.md#bc2-051-optional-parts-of-frontmcpsdk-are-optional-peer-dependencies): Optional parts of @frontmcp/sdk are optional peer dependencies (planned)
+- [BC2-051](BREAKING_CHANGES.v2.md#bc2-051-optional-parts-of-frontmcpsdk-are-optional-peer-dependencies): Optional parts of @frontmcp/sdk are optional peer dependencies
 - [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2
 - [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed (planned)
 
-<!-- TODO: what to check, what to change, how to verify -->
+Steps for packages:
+
+1. **Check what you use** ([BC2-051](BREAKING_CHANGES.v2.md#bc2-051-optional-parts-of-frontmcpsdk-are-optional-peer-dependencies)): a `cron` duty or workflow needs `croner`; Redis storage (`redis` config, `REDIS_URL` or `REDIS_HOST`) needs `ioredis`; `skills/search` needs `vectoriadb`.
+2. **Add them:** list each one in your own `dependencies` (`npm i croner ioredis vectoriadb`, only the ones you use).
+3. **Verify:** start the server and run a search or a scheduled run. A missing package fails with an error that names it and the install command.
+
+<!-- TODO: what to check, what to change, how to verify (other entries) -->
 
 ### What your MCP client sees
 

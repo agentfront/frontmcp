@@ -51,7 +51,7 @@ FrontMCP needs Node.js 24 or later. `frontmcp init` turns on `experimentalDecora
 `tsconfig.json`. Import `reflect-metadata` once, at the top of your entry file, before anything from FrontMCP.
 
 The SDK has no required peer dependencies: its built-in host serves HTTP, CORS included, on `node:http`. The optional
-ones turn on features:
+ones turn on features, and a feature used without its package fails with an error naming the package to install:
 
 | Install                                                                          | To                                            |
 | -------------------------------------------------------------------------------- | --------------------------------------------- |
@@ -60,6 +60,9 @@ ones turn on features:
 | `openai` or `@anthropic-ai/sdk`                                                  | Run an `@Agent` on OpenAI or Anthropic models |
 | `@enclave-vm/core`                                                               | Run dynamic jobs (scripts) in a sandbox       |
 | `@frontmcp/host-express`, `express`, `cors`                                      | Serve on Express, or serve `http.userContent` |
+| `ioredis`                                                                        | Keep sessions, tasks and events in Redis      |
+| `croner`                                                                         | Run a duty or a workflow on a cron schedule   |
+| `vectoriadb`                                                                     | Search skills (`skills/search`)               |
 
 ## A server in one file
 

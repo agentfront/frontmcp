@@ -1,0 +1,25 @@
+{
+  "name": "demo-e2e-optional-peers",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "apps/e2e/demo-e2e-optional-peers/fixture",
+  "projectType": "application",
+  "tags": ["scope:demo", "type:e2e", "feature:optional-peers"],
+  "targets": {
+    "test": {
+      "executor": "@nx/jest:jest",
+      "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-optional-peers"],
+      "dependsOn": [{ "projects": ["sdk"], "target": "build" }],
+      "options": {
+        "jestConfig": "apps/e2e/demo-e2e-optional-peers/jest.e2e.config.ts",
+        "runInBand": true
+      }
+    },
+    "typecheck-e2e": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc --noEmit -p tsconfig.e2e.json",
+        "cwd": "apps/e2e/demo-e2e-optional-peers"
+      }
+    }
+  }
+}

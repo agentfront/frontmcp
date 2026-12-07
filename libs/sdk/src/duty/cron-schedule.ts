@@ -2,6 +2,7 @@ import { type NamespacedStorage } from '@frontmcp/utils';
 
 import { type DutyCron } from '../common/metadata/duty.metadata';
 import { isIanaTimeZone } from '../common/utils/time-zone.utils';
+import { importOptionalPeer } from '../utils/dynamic-import.utils';
 
 /** What a schedule asks of croner's `Cron`. */
 interface CronTimes {
@@ -31,10 +32,11 @@ export class CronSchedule {
  * declares a cron.
  *
  * @throws Error whose message is the reason the expression or its time zone can't be read
+ * @throws MissingPackageError when croner is not installed
  */
 export async function loadCronSchedule({ expression, timezone }: DutyCron): Promise<CronSchedule> {
   if (!isIanaTimeZone(timezone)) throw new Error(`"${timezone}" is not an IANA time zone`);
-  const { Cron } = await import('croner');
+  const { Cron } = await importOptionalPeer('croner', 'A cron schedule', () => import('croner'));
   const cron = readOrExplain(() => new Cron(expression, { timezone, mode: '5-or-6-parts' }));
   if (cron.getPattern() === undefined) throw new Error('a date is not a cron expression');
   if (cron.nextRun() === null) throw new Error('it never matches a date');

@@ -1329,9 +1329,23 @@ In 1.x a workflow runs the steps that are ready together as a batch, so a step o
 
 ## BC2-051: Optional parts of @frontmcp/sdk are optional peer dependencies
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-Plugins, UI and widget tooling, storage drivers, the managed-mode package and OpenAPI tooling become optional peers, loaded on demand with an install hint (#1646). Code that relies on them being installed through the SDK adds them itself.
+In 1.x `@frontmcp/sdk` depends on `croner` (cron schedules), `ioredis` (Redis storage) and `vectoriadb` (skill search), so every install carries them. In 2.0 they are optional peer dependencies (#1646): a package manager installs them only when your project lists them. With the HTTP peers gone too (BC2-002), the packages `npm i @frontmcp/sdk` resolves drop from 121 to 37 (counted from a lockfile of the SDK's own dependency tree). A feature used without its package fails where it needs it and names the package: a duty or a workflow on a `cron` schedule stops startup with `MissingPackageError` (`MISSING_PACKAGE`, `A cron schedule needs the croner package: install it with npm i croner`), `skills/search` answers `-32603` with `Skill search needs the vectoriadb package: install it with npm i vectoriadb`, and Redis storage (`redis` config, `REDIS_URL` or `REDIS_HOST`) throws `ioredis is required for Redis storage adapter. Install it with: npm install ioredis`. `frontmcp create` adds `ioredis` to a Node project that uses Redis. Unchanged: a server that uses none of these features runs as before, and `@frontmcp/uipack` (UI and widget tooling), `jose`, `js-yaml` and `semver` stay dependencies, because `tools/list`, auth and config loading use them on every server. To prepare: add `croner` if a duty or workflow uses `cron`, `ioredis` if the server stores anything in Redis, and `vectoriadb` if clients search skills.
+
+**Before:**
+
+```typescript
+// 1.x: installed with the SDK
+npm i @frontmcp/sdk
+```
+
+**After:**
+
+```typescript
+// 2.0: add the ones your server uses
+npm i @frontmcp/sdk croner ioredis vectoriadb
+```
 
 **Automatic fix:** no
 

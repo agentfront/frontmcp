@@ -14,7 +14,7 @@ import {
   openLeaseStore,
   type LeaseScope,
 } from '../../duty/lease-store';
-import { InvalidInputError, JobNotAuthorizedError } from '../../errors';
+import { InvalidInputError, JobNotAuthorizedError, MissingPackageError } from '../../errors';
 import { WorkflowTriggerConfigError } from '../../errors/workflow.errors';
 import { type JobExecutionManager } from '../../job/execution/job-execution.manager';
 import { type JobRegistryInterface } from '../../job/job.registry';
@@ -48,6 +48,7 @@ export interface WorkflowSchedulesOptions {
 export async function loadWorkflowSchedule(workflow: WorkflowEntry): Promise<CronSchedule> {
   const { cron, timezone } = resolveWorkflowSchedule(workflow);
   return loadCronSchedule({ expression: cron, timezone }).catch((error: Error) => {
+    if (error instanceof MissingPackageError) throw error;
     throw new WorkflowTriggerConfigError(workflow.name, `schedule.cron "${cron}" can't be read: ${error.message}`);
   });
 }

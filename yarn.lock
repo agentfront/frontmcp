@@ -2933,7 +2933,10 @@ __metadata:
     "@frontmcp/storage-sqlite": 1.15.2
     "@opentelemetry/api": ^1.9.0
     "@opentelemetry/sdk-trace-base": ^2.8.0
+    croner: ^11.0.0
+    ioredis: ^5.8.0
     openai: ^4.0.0 || ^5.0.0 || ^6.0.0
+    vectoriadb: ^2.3.4
   peerDependenciesMeta:
     "@anthropic-ai/sdk":
       optional: true
@@ -2949,7 +2952,13 @@ __metadata:
       optional: true
     "@opentelemetry/sdk-trace-base":
       optional: true
+    croner:
+      optional: true
+    ioredis:
+      optional: true
     openai:
+      optional: true
+    vectoriadb:
       optional: true
   languageName: unknown
   linkType: soft

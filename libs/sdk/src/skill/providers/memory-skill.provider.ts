@@ -6,7 +6,7 @@ import { sha256Hex } from '@frontmcp/utils';
 
 import { type SkillContent } from '../../common/interfaces';
 import { type SkillMetadata, type SkillVisibility } from '../../common/metadata';
-import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
+import { importOptionalPeer, importWithRequireFallback } from '../../utils/dynamic-import.utils';
 import { type SkillIndexCache, type SkillIndexScoring } from '../skill-index-cache.interface';
 import {
   negativeQueryShare,
@@ -152,9 +152,11 @@ export class MemorySkillProvider implements MutableSkillStorageProvider {
 
   private async createVectorDB(): Promise<TFIDFVectoria<SkillDocumentMetadata>> {
     // Loaded with the first search, so a server that never searches skills never loads it.
-    const vectoriadb = await importWithRequireFallback(
-      () => import('vectoriadb'),
-      () => require('vectoriadb') as typeof import('vectoriadb'),
+    const vectoriadb = await importOptionalPeer('vectoriadb', 'Skill search', () =>
+      importWithRequireFallback(
+        () => import('vectoriadb'),
+        () => require('vectoriadb') as typeof import('vectoriadb'),
+      ),
     );
     const { TFIDFVectoria } = vectoriadb;
     // `scoring` is read by newer vectoriadb versions; older ones ignore the
