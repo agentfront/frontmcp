@@ -135,7 +135,7 @@ module.exports.default = module.exports;
     // so rspack doesn't fail when they're not installed; only ship them on
     // Vercel when the user actually has them in their package.json (i.e.,
     // they wired up an agent). If absent, the lazy require never fires.
-    const runtimeDeps = ['@vercel/kv', 'esbuild', '@swc/core', 'openai', '@anthropic-ai/sdk'];
+    const runtimeDeps = ['esbuild', '@swc/core', 'openai', '@anthropic-ai/sdk'];
 
     // Read package.json to get the exact versions
     const pkgJsonPath = path.join(cwd, 'package.json');

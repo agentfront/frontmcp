@@ -128,7 +128,7 @@ export async function bundleForServerless(
       rules: [],
       parser: {
         javascript: {
-          // Handle dynamic requires like require('@vercel/kv') inside functions
+          // Handle dynamic requires like require('@upstash/redis') inside functions
           // by wrapping them instead of externalizing them
           dynamicImportMode: 'eager',
           exprContextCritical: false,

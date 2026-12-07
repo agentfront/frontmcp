@@ -70,7 +70,6 @@
             "jose",
             "reflect-metadata",
             "zod",
-            "@vercel/kv",
             "#import-computed"
           ]
         }
@@ -113,7 +112,6 @@
             "jose",
             "reflect-metadata",
             "zod",
-            "@vercel/kv",
             "#import-computed"
           ]
         }

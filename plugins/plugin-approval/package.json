@@ -57,13 +57,7 @@
   },
   "peerDependencies": {
     "@frontmcp/lazy-zod": "1.15.2",
-    "@frontmcp/sdk": "1.15.2",
-    "@vercel/kv": "^2.0.0 || ^3.0.0"
-  },
-  "peerDependenciesMeta": {
-    "@vercel/kv": {
-      "optional": true
-    }
+    "@frontmcp/sdk": "1.15.2"
   },
   "devDependencies": {
     "@frontmcp/sdk": "1.15.2",

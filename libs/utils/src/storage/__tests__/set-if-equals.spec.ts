@@ -6,7 +6,6 @@ import { FileSystemStorageAdapter } from '../adapters/filesystem';
 import { MemoryStorageAdapter } from '../adapters/memory';
 import { RedisStorageAdapter } from '../adapters/redis';
 import { UpstashStorageAdapter } from '../adapters/upstash';
-import { VercelKvStorageAdapter } from '../adapters/vercel-kv';
 import { StorageNotSupportedError } from '../errors';
 import { createRootStorage } from '../namespace';
 import type { CloudflareKvNamespace, StorageAdapter } from '../types';
@@ -24,7 +23,6 @@ function createScriptedRedis() {
 }
 
 const mockUpstashRedis = createScriptedRedis();
-const mockVercelRedis = createScriptedRedis();
 
 jest.mock('@upstash/redis', () => ({
   Redis: jest.fn(() => ({
@@ -34,16 +32,6 @@ jest.mock('@upstash/redis', () => ({
     ),
   })),
 }));
-
-jest.mock('@vercel/kv', () => {
-  const client = {
-    exists: jest.fn().mockResolvedValue(0),
-    eval: jest.fn(async (script: string, keys: string[], args: string[]) =>
-      mockVercelRedis.runScript(script, keys[0], args[0], args[1]),
-    ),
-  };
-  return { kv: client, createClient: jest.fn(() => client) };
-});
 
 describe('setIfEquals()', () => {
   describe('memory adapter', () => {
@@ -131,20 +119,6 @@ describe('setIfEquals()', () => {
       await expect(adapter.setIfEquals('board', 'v0', 'v2')).resolves.toBe(false);
       await expect(adapter.setIfEquals('board', 'v1', 'v2')).resolves.toBe(true);
       expect(mockUpstashRedis.values.get('app:board')).toBe('v2');
-    });
-
-    it('runs the script on Vercel KV', async () => {
-      const adapter = new VercelKvStorageAdapter({
-        url: 'https://example.kv.vercel',
-        token: 'token',
-        keyPrefix: 'app:',
-      });
-      await adapter.connect();
-      mockVercelRedis.values.set('app:board', 'v1');
-
-      await expect(adapter.setIfEquals('board', 'v0', 'v2')).resolves.toBe(false);
-      await expect(adapter.setIfEquals('board', 'v1', 'v2')).resolves.toBe(true);
-      expect(mockVercelRedis.values.get('app:board')).toBe('v2');
     });
 
     it('compares with GET and writes with SET inside the script', () => {

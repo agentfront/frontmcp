@@ -120,14 +120,10 @@
   "peerDependencies": {
     "@frontmcp/lazy-zod": "1.15.2",
     "@frontmcp/storage-sqlite": "1.15.2",
-    "@vercel/kv": "^3.0.0",
     "ioredis": "^5.0.0"
   },
   "peerDependenciesMeta": {
     "@frontmcp/storage-sqlite": {
-      "optional": true
-    },
-    "@vercel/kv": {
       "optional": true
     },
     "ioredis": {

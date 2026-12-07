@@ -25,7 +25,7 @@ describe('externalizeOptionalPackages (#642)', () => {
 
   it('externalizes an optional package that is not installed, including subpaths', async () => {
     expect(await run(fn, '@frontmcp/observability', os.tmpdir())).toBe('commonjs @frontmcp/observability');
-    expect(await run(fn, '@vercel/kv/foo', os.tmpdir())).toBe('commonjs @vercel/kv/foo');
+    expect(await run(fn, '@upstash/redis/foo', os.tmpdir())).toBe('commonjs @upstash/redis/foo');
   });
 
   it('leaves unrelated requests to the bundler', async () => {
@@ -37,11 +37,11 @@ describe('externalizeOptionalPackages (#642)', () => {
   it('bundles an optional package when it is installed', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'frontmcp-ext-'));
     try {
-      const pkg = path.join(dir, 'node_modules', '@vercel', 'kv');
+      const pkg = path.join(dir, 'node_modules', '@upstash', 'redis');
       await ensureDir(pkg);
-      await writeFile(path.join(pkg, 'package.json'), '{"name":"@vercel/kv","version":"0.0.0","main":"index.js"}');
-      await writeFile(path.join(pkg, 'index.js'), 'exports.kv = {};');
-      expect(await run(externalizeOptionalPackages(dir), '@vercel/kv', dir)).toBeUndefined();
+      await writeFile(path.join(pkg, 'package.json'), '{"name":"@upstash/redis","version":"0.0.0","main":"index.js"}');
+      await writeFile(path.join(pkg, 'index.js'), 'exports.Redis = class {};');
+      expect(await run(externalizeOptionalPackages(dir), '@upstash/redis', dir)).toBeUndefined();
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -67,7 +67,7 @@ describe('bundleForServerless (#642)', () => {
   try { return require('@frontmcp/storage-sqlite'); } catch { return undefined; }
 }
 function kv() {
-  try { return require('@vercel/kv'); } catch { return undefined; }
+  try { return require('@upstash/redis'); } catch { return undefined; }
 }
 function obs() {
   try { return require('@frontmcp/observability') && require('@opentelemetry/sdk-trace-base'); } catch { return undefined; }
@@ -84,7 +84,7 @@ module.exports = { env: () => process.env.NODE_ENV, optional, kv, obs, sqlite };
     const bundle = await readFile(path.join(dir, 'handler.cjs'));
     expect(bundle).toContain('process.env.NODE_ENV');
     expect(bundle).not.toMatch(/env:\s*\(\)\s*=>\s*"production"/);
-    for (const pkg of ['@frontmcp/storage-sqlite', '@vercel/kv', '@frontmcp/observability', 'better-sqlite3']) {
+    for (const pkg of ['@frontmcp/storage-sqlite', '@upstash/redis', '@frontmcp/observability', 'better-sqlite3']) {
       expect(bundle).toContain(`require("${pkg}")`);
     }
 
