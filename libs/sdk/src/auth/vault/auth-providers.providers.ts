@@ -168,7 +168,8 @@ export function createAuthProvidersProviders(
       const signedIn = user && !isAnonymousSubject(user.sub) ? user : undefined;
       const principal = signedIn && principalOf(signedIn.sub, ctx);
       const userKey = principal ? userKeyOf(principal) : undefined;
-      const factoryContext: CredentialFactoryContext = {
+      // A `global` provider's factory gets none of this but `vault` (LazyCredentialLoader): its credential is the server's
+      const factoryContext = {
         sessionId: sessionScopeIdentity(ctx) ?? `${UNIDENTIFIED_SESSION_PREFIX}${randomUUID()}`,
         userSub: signedIn?.sub,
         ...(userKey !== undefined && { userKey }),
@@ -177,7 +178,7 @@ export function createAuthProvidersProviders(
         // appId and toolId are not available in FrontMcpContext,
         // they can be set by the tool flow when calling the accessor
         vault: baseVault,
-      };
+      } satisfies CredentialFactoryContext;
 
       const caller: CredentialChangeCaller = {
         ...(principal && { user: principal }),

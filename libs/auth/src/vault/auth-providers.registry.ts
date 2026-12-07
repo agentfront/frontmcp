@@ -27,6 +27,7 @@ export interface NormalizedProviderConfig<T extends Credential = Credential>
   storedTtl?: number;
   factory: CredentialProviderConfig<T>['factory'];
   refresh?: CredentialProviderConfig<T>['refresh'];
+  refreshableByCaller?: boolean;
   toHeaders?: CredentialProviderConfig<T>['toHeaders'];
   origins?: string[];
   metadata?: Record<string, unknown>;
@@ -186,6 +187,7 @@ export class AuthProvidersRegistry {
       storedTtl: config.storedTtl,
       factory: config.factory,
       refresh: config.refresh,
+      refreshableByCaller: config.refreshableByCaller,
       toHeaders: config.toHeaders,
       origins: config.origins,
       metadata: config.metadata,

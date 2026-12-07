@@ -100,7 +100,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     private readonly vault: AuthProvidersVault,
     private readonly cache: CredentialCache,
     private readonly loader: LazyCredentialLoader,
-    private readonly context: CredentialFactoryContext,
+    private readonly context: CredentialFactoryContext & { sessionId: string },
     private readonly logger?: AuthLogger,
     /** Whose credentials `set()`, `rotate()`, `revoke()` and `revokeAll()` report changing. */
     private readonly caller: CredentialChangeCaller = {},
@@ -120,6 +120,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
       this.logger?.debug(`Provider "${providerName}" is not registered`);
       return null;
     }
+    if (options?.forceRefresh) this.assertRefreshableByCaller(providerName, config);
 
     // 2. Check cache (unless force refresh)
     if (!options?.forceRefresh) {
@@ -209,6 +210,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
       this.logger?.debug(`Cannot refresh: provider "${providerName}" not registered`);
       return null;
     }
+    this.assertRefreshableByCaller(providerName, config);
 
     try {
       const mark = await this.changeMarkOf(config);
@@ -545,6 +547,20 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
         .catch((error: unknown) => vaultFailures.push({ provider, error }));
     }
     return vaultFailures;
+  }
+
+  /** Refuse a request's refresh of a `global` provider's shared credential, unless the provider opts in. */
+  private assertRefreshableByCaller(
+    providerName: string,
+    config: Pick<NormalizedProviderConfig, 'scope' | 'refreshableByCaller'>,
+  ): void {
+    if (config.scope === 'global' && config.refreshableByCaller !== true) {
+      throw new CredentialChangeRefusedError(
+        providerName,
+        'refresh',
+        'its scope is global, so it belongs to the server, not the caller; set refreshableByCaller: true on the provider to let a request refresh it',
+      );
+    }
   }
 
   /** The provider, when the caller's credential for it can be changed: one kept for this user or session. */

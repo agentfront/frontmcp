@@ -10,7 +10,7 @@ import type { Credential } from '../../session';
 import type { AuthProvidersRegistry, NormalizedProviderConfig } from '../auth-providers.registry';
 import type { CredentialFactoryContext, ResolvedCredential } from '../auth-providers.types';
 import { CredentialCache } from '../credential-cache';
-import { extractCredentialExpiry } from '../credential-helpers';
+import { extractCredentialExpiry, factoryContextFor } from '../credential-helpers';
 
 /**
  * Result of eager loading
@@ -102,7 +102,7 @@ export class EagerCredentialLoader {
   ): Promise<T | null> {
     try {
       return await config.factory({
-        ...context,
+        ...factoryContextFor(config.scope, context),
         metadata: config.metadata,
       });
     } catch (error) {

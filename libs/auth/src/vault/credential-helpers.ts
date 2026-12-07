@@ -5,6 +5,7 @@
  */
 
 import type { Credential } from '../session';
+import type { CredentialFactoryContext, CredentialScope } from './auth-providers.types';
 
 /**
  * Extract expiry time from a credential.
@@ -22,4 +23,9 @@ export function extractCredentialExpiry(credential: Credential): number | undefi
     default:
       return undefined;
   }
+}
+
+/** What a provider's factory and refresh get of the request: nothing of the caller for a `global` provider. */
+export function factoryContextFor(scope: CredentialScope, context: CredentialFactoryContext): CredentialFactoryContext {
+  return scope === 'global' ? { vault: context.vault } : context;
 }
