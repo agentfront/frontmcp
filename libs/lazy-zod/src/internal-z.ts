@@ -9,17 +9,26 @@ import { isLazy } from './utils';
 const BUILT_WITH_PARENT: unique symbol = Symbol('builtWithParent');
 
 const NO_ARGS: readonly unknown[] = Object.freeze([]);
+const JITLESS = Object.freeze({ jitless: true });
 
-/** A stand-in keeps what it is built from in fields: a closure per stand-in would cost more than the stand-in. */
+/**
+ * A stand-in keeps what it is built from in fields: a closure per stand-in would cost more than the stand-in. A process
+ * defines thousands, so each keeps only its arguments and what it chains from, and whether it is built with its
+ * parent is its class's (#948).
+ */
 abstract class InternalLazySchema extends LazyZodSchema {
-  readonly [BUILT_WITH_PARENT]: boolean;
+  declare readonly [BUILT_WITH_PARENT]: boolean;
   private args: readonly unknown[];
 
-  protected constructor(args: readonly unknown[], builtWithParent: boolean) {
-    super(InternalLazySchema.buildOnce);
+  protected constructor(args: readonly unknown[]) {
+    super();
     // Most calls pass nothing (`z.string()`, `.optional()`): they share one empty list
     this.args = args.length === 0 ? NO_ARGS : args;
-    this[BUILT_WITH_PARENT] = builtWithParent;
+  }
+
+  override materialize(): ZodTypeAny {
+    if (this._resolved === undefined) this._resolved = this.build(InternalLazySchema.buildOnce);
+    return this._resolved;
   }
 
   private static buildOnce(this: InternalLazySchema): ZodTypeAny {
@@ -34,8 +43,21 @@ abstract class InternalLazySchema extends LazyZodSchema {
     return withoutRecursionWalk(() => factory.call(this));
   }
 
+  /**
+   * FrontMCP's own schemas parse without zod's JIT: it compiles a function per object schema on its first parse, whose
+   * source and garbage cost a server more than the parses it speeds up (#948). A caller's `jitless` wins.
+   */
+  override hotPathMethod(real: ZodTypeAny, key: string): (...args: unknown[]) => unknown {
+    const method = (real as unknown as Record<string, (data: unknown, params?: object) => unknown>)[key];
+    return (...args: unknown[]) => {
+      const [data, params] = args as [unknown, object | undefined];
+      return method.call(real, data, params === undefined ? JITLESS : { jitless: true, ...params });
+    };
+  }
+
   override chain(method: string, args: unknown[]): unknown {
-    return wrapLazy(new ChainedStandIn(this, method, args, this[BUILT_WITH_PARENT] && args.every(holdsOnlyLeaves)));
+    const Chained = this[BUILT_WITH_PARENT] && args.every(holdsOnlyLeaves) ? LeafChainedStandIn : ChainedStandIn;
+    return wrapLazy(new Chained(this, method, args));
   }
 }
 
@@ -44,9 +66,8 @@ class FactoryStandIn extends InternalLazySchema {
   constructor(
     private readonly factory: SchemaFactory,
     args: readonly unknown[],
-    builtWithParent: boolean,
   ) {
-    super(args, builtWithParent);
+    super(args);
   }
 
   protected buildWith(args: readonly unknown[]): ZodTypeAny {
@@ -61,9 +82,8 @@ class ChainedStandIn extends InternalLazySchema {
     parent: InternalLazySchema,
     private readonly method: string,
     args: readonly unknown[],
-    builtWithParent: boolean,
   ) {
-    super(args, builtWithParent);
+    super(args);
     this.parent = parent;
   }
 
@@ -73,6 +93,17 @@ class ChainedStandIn extends InternalLazySchema {
     this.parent = undefined;
     return built;
   }
+}
+
+/** The stand-ins built with their parent: their arguments hold leaves only, which the parent's build builds too. */
+class LeafFactoryStandIn extends FactoryStandIn {}
+class LeafChainedStandIn extends ChainedStandIn {}
+for (const [StandIn, builtWithParent] of [
+  [InternalLazySchema, false],
+  [LeafFactoryStandIn, true],
+  [LeafChainedStandIn, true],
+] as const) {
+  Object.defineProperty(StandIn.prototype, BUILT_WITH_PARENT, { value: builtWithParent });
 }
 
 function targetOf(value: unknown): LazyZodSchema | undefined {
@@ -138,14 +169,10 @@ function instanceOfPassingStandIns(this: object, ...args: unknown[]): ZodTypeAny
   return schema;
 }
 
-const deferEveryFactory: StandInFactory = (name, args, factory) =>
-  wrapLazy(
-    new FactoryStandIn(
-      name === 'instanceof' ? instanceOfPassingStandIns : factory,
-      args,
-      LEAF_FACTORIES.has(name) && args.every(holdsOnlyLeaves),
-    ),
-  );
+const deferEveryFactory: StandInFactory = (name, args, factory) => {
+  const StandIn = LEAF_FACTORIES.has(name) && args.every(holdsOnlyLeaves) ? LeafFactoryStandIn : FactoryStandIn;
+  return wrapLazy(new StandIn(name === 'instanceof' ? instanceOfPassingStandIns : factory, args));
+};
 
 /** FrontMCP's own `z`: every factory returns a stand-in that builds its leaf children with it. Not public API. */
 export const internalZ: typeof realZ = createLazyZ(

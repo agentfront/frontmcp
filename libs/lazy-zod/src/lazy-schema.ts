@@ -24,11 +24,12 @@ const HOT_PATH_METHODS = new Set(['parse', 'safeParse', 'parseAsync', 'safeParse
  * like the schema they eventually materialize to.
  */
 export class LazyZodSchema {
-  private _resolved: ZodTypeAny | undefined;
-  private _materialize: (() => ZodTypeAny) | undefined;
+  // Declared, not initialized: a stand-in gets these slots when it is given a factory or built (#948)
+  declare protected _resolved: ZodTypeAny | undefined;
+  declare private _materialize: (() => ZodTypeAny) | undefined;
 
-  constructor(materialize: () => ZodTypeAny) {
-    this._materialize = materialize;
+  constructor(materialize?: () => ZodTypeAny) {
+    if (materialize) this._materialize = materialize;
   }
 
   /** Materialize (and memoize) the underlying real zod schema, then drop the factory and what it captured. */
@@ -43,6 +44,11 @@ export class LazyZodSchema {
 
   protected build(factory: () => ZodTypeAny): ZodTypeAny {
     return withRecursionWalk(factory);
+  }
+
+  /** What `parse`, `safeParse`, `parseAsync` or `safeParseAsync` of the stand-in calls: `real`'s, bound to it. */
+  hotPathMethod(real: ZodTypeAny, key: string): (...args: unknown[]) => unknown {
+    return (real as unknown as Record<string, (...a: unknown[]) => unknown>)[key].bind(real);
   }
 
   /** True once the underlying schema has been constructed. */
@@ -102,7 +108,7 @@ const lazyHandler: ProxyHandler<LazyZodSchema> = {
     if (typeof key === 'string' && HOT_PATH_METHODS.has(key)) {
       return (...args: unknown[]) => {
         const real = target.materialize();
-        const bound = (real as unknown as Record<string, (...a: unknown[]) => unknown>)[key].bind(real);
+        const bound = target.hotPathMethod(real, key);
         Object.defineProperty(target, key, {
           value: bound,
           writable: true,
