@@ -56,6 +56,7 @@ export type {
   StdioIdentityClaims,
   StdioIdentityResolver,
   StdioIdentityOptions,
+  DpopOptions,
 } from '@frontmcp/auth';
 
 // ============================================

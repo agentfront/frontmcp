@@ -279,7 +279,7 @@ auth: {
 },
 ```
 
-The ID-JAG is accepted only when its `typ` is `oauth-id-jag+jwt`, it is signed with an asymmetric algorithm by a key of a listed issuer (`jwks` inline or `jwksUri`), its `aud` is exactly this server's issuer (one value), it has `exp`, `iat`, `jti` and `sub`, its `client_id` is the client that authenticated, and its `resource`, if any, is this server; anything else answers `400 invalid_grant`. The client authenticates as registered (`dcr.clients`, a DCR client or a CIMD client; a public client by its `client_id`) and must list the grant in its `grantTypes`, else `401 invalid_client` or `400 unauthorized_client`. The token's `sub` is the ID-JAG's `sub` after the issuer's `subjectPrefix` (set one per issuer when several are trusted, so their subjects can't collide; an `anon:` or `client:` subject is refused), with its `client_id`, `email`, `name` and `tenant`; its scopes are the ID-JAG's `scope` within `allowedScopes`, narrowed by a request `scope`. Its audience is this server, and no refresh token is issued: the client presents the same ID-JAG again until it expires (draft §4.4.3). An ID-JAG bound to a key (`cnf`) is refused. Discovery lists the grant in `grant_types_supported` and `authorization_grant_profiles_supported: ['urn:ietf:params:oauth:grant-profile:id-jag']` only with `idJag` set.
+The ID-JAG is accepted only when its `typ` is `oauth-id-jag+jwt`, it is signed with an asymmetric algorithm by a key of a listed issuer (`jwks` inline or `jwksUri`), its `aud` is exactly this server's issuer (one value), it has `exp`, `iat`, `jti` and `sub`, its `client_id` is the client that authenticated, and its `resource`, if any, is this server; anything else answers `400 invalid_grant`. The client authenticates as registered (`dcr.clients`, a DCR client or a CIMD client; a public client by its `client_id`) and must list the grant in its `grantTypes`, else `401 invalid_client` or `400 unauthorized_client`. The token's `sub` is the ID-JAG's `sub` after the issuer's `subjectPrefix` (set one per issuer when several are trusted, so their subjects can't collide; an `anon:` or `client:` subject is refused), with its `client_id`, `email`, `name` and `tenant`; its scopes are the ID-JAG's `scope` within `allowedScopes`, narrowed by a request `scope`. Its audience is this server, and no refresh token is issued: the client presents the same ID-JAG again until it expires (draft §4.4.3). An ID-JAG bound to a key (`cnf.jkt`) is redeemed only with a DPoP proof by that key (see `auth.dpop`), and the token is bound to it. Discovery lists the grant in `grant_types_supported` and `authorization_grant_profiles_supported: ['urn:ietf:params:oauth:grant-profile:id-jag']` only with `idJag` set.
 
 **CIMD** (`cimd`): `cache.type: 'redis'` with `cache.redis` (`{ url }` or `{ host, port, … }`) caches client metadata documents in Redis, connected at startup (it was always in memory up to 1.9.2). With `cimd.enabled: false`, a CIMD URL client id that isn't registered is refused (`CimdDisabledError`, 400 page) even with `requireRegisteredClients: false`. A document declares `token_endpoint_auth_method: 'none'` (the default, a public client) or `'private_key_jwt'` (a confidential client authenticated by its key, below). A public document holds no shared secret, so `client_secret_basic` / `client_secret_post` are refused at `/oauth/authorize` (400 page) and at the token endpoint (`invalid_client`). Its `grant_types` must include `authorization_code` (the default), and its `scope` and `grant_types` are enforced as above. Up to 1.11.2 only `redirect_uris` was checked.
 
@@ -525,6 +525,27 @@ class MyApp {}
 ```
 
 When `NODE_ENV=development`, FrontMCP relaxes token validation to support local identity provider instances (e.g., a local Keycloak or mock OAuth server). Tokens are still validated, but HTTPS requirements and strict issuer checks are loosened.
+
+## DPoP-Bound Tokens (`auth.dpop`, from 2.0)
+
+DPoP (RFC 9449, the MCP DPoP extension SEP-1932, still a draft) binds an access token to a key the client holds, so a leaked token is useless without it. Set `auth.dpop` in `transparent`, `local` or `remote` mode:
+
+```typescript
+auth: {
+  mode: 'transparent',
+  provider: 'https://auth.example.com',
+  expectedAudience: 'https://mcp.example.com/mcp',
+  dpop: { required: true, algorithms: ['ES256', 'PS256'] }, // both optional
+},
+```
+
+- A token bound to a key (`cnf.jkt`) is accepted only with `Authorization: DPoP <token>` and a `DPoP` proof by that key for this request: `typ` `dpop+jwt`, an allowed asymmetric algorithm, a public key in the header, `htm` and `htu` this request's method and URL (query ignored), `iat` within `proofMaxAgeSeconds` (default and maximum 300), `ath` the token's hash, and a `jti` not seen before. Anything else answers 401 with `WWW-Authenticate: DPoP error="invalid_dpop_proof", algs="...", resource_metadata="..."`.
+- A bound token sent as a bearer token is refused with `invalid_token`, also on a server without `auth.dpop` (BC2-080), and so is an unbound token sent with the `DPoP` scheme. `required: true` refuses every token that is not bound.
+- Each proof counts once. Local and remote mode keep the proof ids in the `tokenStorage` (Redis or SQLite are shared by every instance); transparent mode in the server's `redis` when it names a Redis server, else in memory, which holds within one instance.
+- The protected resource metadata lists `dpop_signing_alg_values_supported` (and `dpop_bound_access_tokens_required: true` with `required`), and every 401 and 403 carries a `DPoP` challenge beside the Bearer one. The server issues no `DPoP-Nonce`.
+- In local and remote mode, a token request with a `DPoP` proof for the token endpoint gets a token bound to its key (`token_type: 'DPoP'`, `cnf.jkt`), for every grant; a public client's refresh token is bound to the key too, so a refresh needs a proof by it. A wrong proof answers `400 invalid_dpop_proof`; without `auth.dpop` the header is ignored. An ID-JAG with `cnf.jkt` is redeemed only with a proof by that key. Discovery lists `dpop_signing_alg_values_supported`.
+
+The client side is in `@frontmcp/auth`: `DpopKey.generate()` makes a non-extractable key pair, `key.proof(method, url, { accessToken, nonce })` signs a proof, and `dpopFetch(key, accessToken)` is a `fetch` for an MCP client transport that sends the token with the `DPoP` scheme and a fresh proof on every request, and retries once when a server answers `use_dpop_nonce` with a `DPoP-Nonce`.
 
 ## Stdio Callers (`auth.stdio`, from 2.0)
 

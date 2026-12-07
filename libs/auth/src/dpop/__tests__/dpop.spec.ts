@@ -1,0 +1,132 @@
+import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
+
+import {
+  buildDpopChallenge,
+  dpopAccessTokenHash,
+  dpopFetch,
+  DpopKey,
+  DpopProofError,
+  dpopTargetUri,
+  verifyDpopProof,
+  type DpopProofCheck,
+} from '../dpop';
+
+const URL_ = 'https://mcp.example.com/mcp';
+
+let privateKey: CryptoKey;
+let publicJwk: JWK;
+
+beforeAll(async () => {
+  const pair = await generateKeyPair('ES256', { extractable: true });
+  privateKey = pair.privateKey;
+  publicJwk = await exportJWK(pair.publicKey);
+});
+
+function proof(
+  claims: Record<string, unknown> = {},
+  header: Record<string, unknown> = {},
+  iatOffsetSeconds = 0,
+): Promise<string> {
+  return new SignJWT({ jti: `j-${Math.random()}`, htm: 'POST', htu: URL_, ath: dpopAccessTokenHash('tok'), ...claims })
+    .setProtectedHeader({ alg: 'ES256', typ: 'dpop+jwt', jwk: publicJwk, ...header })
+    .setIssuedAt(Math.floor(Date.now() / 1000) + iatOffsetSeconds)
+    .sign(privateKey);
+}
+
+async function refusal(check: Partial<DpopProofCheck> & { proof: string }): Promise<string | undefined> {
+  try {
+    await verifyDpopProof({ method: 'POST', url: URL_, accessToken: 'tok', ...check });
+    return undefined;
+  } catch (error) {
+    return error instanceof DpopProofError ? error.reason : String(error);
+  }
+}
+
+describe('verifyDpopProof', () => {
+  it('accepts a proof for this request and returns its key thumbprint, ignoring the query', async () => {
+    const key = await DpopKey.generate();
+    const verified = await verifyDpopProof({
+      proof: await key.proof('post', `${URL_}?x=1`, { accessToken: 'tok' }),
+      method: 'POST',
+      url: `${URL_}?y=2`,
+      accessToken: 'tok',
+      expectedJkt: key.thumbprint,
+    });
+    expect(verified.jkt).toBe(key.thumbprint);
+  });
+
+  it.each([
+    ['wrong_type', () => proof({}, { typ: 'JWT' })],
+    ['unsupported_algorithm', () => proof()],
+    ['stale', () => proof({}, {}, -301)],
+    ['stale', () => proof({}, {}, 301)],
+    ['wrong_method', () => proof({ htm: 'GET' })],
+    ['wrong_url', () => proof({ htu: 'https://mcp.example.com/other' })],
+    ['wrong_token_hash', () => proof({ ath: dpopAccessTokenHash('other') })],
+    ['missing_claim', () => proof({ jti: undefined })],
+    ['invalid_key', () => proof({}, { jwk: { ...publicJwk, d: 'secret' } })],
+    ['malformed', async () => 'not-a-jwt'],
+  ])('refuses with %s', async (reason, make) => {
+    const check = reason === 'unsupported_algorithm' ? { algorithms: ['PS256'] } : {};
+    expect(await refusal({ proof: await make(), ...check })).toBe(reason);
+  });
+
+  it('refuses a proof by another key than the token is bound to, and a proof seen before', async () => {
+    const claimed = new Set<string>();
+    const claimOnce = async (key: string) => !claimed.has(key) && !!claimed.add(key);
+    const once = await proof();
+
+    expect(await refusal({ proof: once, expectedJkt: 'someone-else' })).toBe('wrong_key');
+    expect(await refusal({ proof: once, claimOnce })).toBeUndefined();
+    expect(await refusal({ proof: once, claimOnce })).toBe('replayed');
+  });
+});
+
+describe('DPoP helpers', () => {
+  it('compares target URIs by origin and path', () => {
+    expect(dpopTargetUri('https://MCP.example.com:443/mcp?q=1#f')).toBe('https://mcp.example.com/mcp');
+    expect(dpopTargetUri('not a url')).toBeUndefined();
+  });
+
+  it('builds a DPoP challenge with algs and the resource metadata', () => {
+    expect(
+      buildDpopChallenge({
+        algorithms: ['ES256', 'PS256'],
+        resourceMetadataUrl: 'https://mcp.example.com/.well-known/oauth-protected-resource',
+        error: 'invalid_dpop_proof',
+        errorDescription: 'bad "proof"',
+      }),
+    ).toBe(
+      'DPoP error="invalid_dpop_proof", error_description="bad proof", algs="ES256 PS256", ' +
+        'resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"',
+    );
+  });
+
+  it('sends the token with the DPoP scheme and a proof, and retries once with the nonce the server asks for', async () => {
+    const key = await DpopKey.generate();
+    const seen: Array<{ authorization: string | null; nonce: unknown }> = [];
+    const server = jest.fn(async (request: Request) => {
+      const proofHeader = request.headers.get('dpop') ?? '';
+      const payload = JSON.parse(Buffer.from(proofHeader.split('.')[1] ?? '', 'base64url').toString()) as {
+        nonce?: string;
+      };
+      seen.push({ authorization: request.headers.get('authorization'), nonce: payload.nonce });
+      if (payload.nonce !== 'n-1') {
+        return new Response('{}', {
+          status: 401,
+          headers: { 'www-authenticate': 'DPoP error="use_dpop_nonce"', 'dpop-nonce': 'n-1' },
+        });
+      }
+      return new Response('{}', { status: 200 });
+    });
+    const send = dpopFetch(key, 'tok', server as unknown as typeof fetch);
+
+    const response = await send(URL_, { method: 'POST', body: '{}' });
+
+    expect(response.status).toBe(200);
+    expect(seen).toEqual([
+      { authorization: 'DPoP tok', nonce: undefined },
+      { authorization: 'DPoP tok', nonce: 'n-1' },
+    ]);
+  });
+});

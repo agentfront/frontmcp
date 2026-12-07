@@ -1,6 +1,7 @@
 /**
  * A local-mode authorization server for agents (#1614). IDP_JWKS (the enterprise identity provider's public keys,
- * JSON) turns on ID-JAG redemption for `enterprise-agent`, which authenticates with AGENT_SECRET.
+ * JSON) turns on ID-JAG redemption for `enterprise-agent`, which authenticates with AGENT_SECRET and may also use the
+ * client_credentials grant. DPoP-bound tokens are on; DPOP_REQUIRED=1 refuses bearer tokens.
  */
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
@@ -17,6 +18,8 @@ const idpJwks = process.env['IDP_JWKS'];
   auth: {
     mode: 'local',
     allowedScopes: ['chat.read', 'chat.history'],
+    clientCredentials: true,
+    dpop: { required: process.env['DPOP_REQUIRED'] === '1' },
     ...(idpJwks && {
       idJag: { issuers: [{ issuer: 'https://idp.agent-auth.example.test', jwks: JSON.parse(idpJwks) }] },
     }),
@@ -26,7 +29,8 @@ const idpJwks = process.env['IDP_JWKS'];
           clientId: 'enterprise-agent',
           clientSecret: process.env['AGENT_SECRET'] ?? 'agent-auth-e2e-value',
           tokenEndpointAuthMethod: 'client_secret_basic',
-          grantTypes: ['urn:ietf:params:oauth:grant-type:jwt-bearer'],
+          grantTypes: ['urn:ietf:params:oauth:grant-type:jwt-bearer', 'client_credentials'],
+          scope: 'chat.read',
         },
       ],
     },

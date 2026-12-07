@@ -148,8 +148,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then -1,577 and -1,578: the final Skills extension, the cache defaults and the removals (#1647, #1643, #1644)
   // Then +447 and +445: a stdio caller's identity from auth.stdio (#1625)
   // Then +331 and +333: ID-JAG identity assertions at the token endpoint (#1614)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_410_675 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_417_870 },
+  // Then +329 and +327: DPoP-bound access tokens (#1614)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_411_004 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_418_197 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -223,7 +224,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then -221: the final Skills extension, the cache defaults and the removals (#1647, #1643, #1644)
 // Then +320: a stdio caller's identity from auth.stdio (#1625)
 // Then +329: ID-JAG identity assertions at the token endpoint (#1614)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 818_490;
+// Then +312: DPoP-bound access tokens (#1614)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 818_802;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
