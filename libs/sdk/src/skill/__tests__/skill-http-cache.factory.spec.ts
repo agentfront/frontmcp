@@ -1,4 +1,5 @@
 import type { ScopeEntry } from '../../common';
+import { skillsConfigCacheOptionsSchema } from '../../common/types/options/skills-http/schema';
 import { createSkillHttpCache } from '../cache/skill-http-cache.factory';
 import { disposeAllCaches, getSkillHttpCache } from '../cache/skill-http-cache.holder';
 
@@ -22,16 +23,16 @@ function mockKvClient(config: { automaticDeserialization?: boolean }) {
 
 const mockCreateClient = jest.fn(mockKvClient);
 
-jest.mock('@vercel/kv', () => ({ createClient: mockCreateClient, kv: mockKvClient({}) }));
+jest.mock('@upstash/redis', () => ({ Redis: mockCreateClient }));
 
-describe('createSkillHttpCache with the vercel-kv provider', () => {
+describe('createSkillHttpCache with the upstash provider', () => {
   const originalEnv = { ...process.env };
 
   beforeEach(() => {
     mockStoredValues.clear();
     mockCreateClient.mockClear();
-    process.env['KV_REST_API_URL'] = 'https://kv.example.com';
-    process.env['KV_REST_API_TOKEN'] = 'token';
+    process.env['UPSTASH_REDIS_REST_URL'] = 'https://kv.example.com';
+    process.env['UPSTASH_REDIS_REST_TOKEN'] = 'token';
   });
 
   afterEach(() => {
@@ -39,27 +40,19 @@ describe('createSkillHttpCache with the vercel-kv provider', () => {
   });
 
   it('creates the client without automatic JSON deserialization (#716)', async () => {
-    const { type } = await createSkillHttpCache({ redis: { provider: 'vercel-kv' } });
+    const { type } = await createSkillHttpCache({ redis: { provider: 'upstash' } });
 
     expect(type).toBe('redis');
     expect(mockCreateClient).toHaveBeenCalledWith({
       url: 'https://kv.example.com',
       token: 'token',
-      cache: undefined,
       automaticDeserialization: false,
     });
   });
 
-  it('leaves the fetch cache mode unset, which Cloudflare Workers require (#711)', async () => {
-    await createSkillHttpCache({ redis: { provider: 'vercel-kv' } });
-
-    const [config] = mockCreateClient.mock.calls[0] as unknown as [Record<string, unknown>];
-    expect(config).toHaveProperty('cache', undefined);
-  });
-
   it('connects to the url and token passed in the options before the environment (#711)', async () => {
     await createSkillHttpCache({
-      redis: { provider: 'vercel-kv', url: 'https://options-kv.example.com', token: 'options-token' },
+      redis: { provider: 'upstash', url: 'https://options-kv.example.com', token: 'options-token' },
     });
 
     expect(mockCreateClient).toHaveBeenCalledWith(
@@ -68,7 +61,7 @@ describe('createSkillHttpCache with the vercel-kv provider', () => {
   });
 
   it('reads cached entries back from the stored JSON strings', async () => {
-    const { cache } = await createSkillHttpCache({ redis: { provider: 'vercel-kv' } });
+    const { cache } = await createSkillHttpCache({ redis: { provider: 'upstash' } });
 
     await cache.setLlmTxt('# Skills');
     await cache.setSkill('skill-1', { name: 'skill-1' });
@@ -77,22 +70,22 @@ describe('createSkillHttpCache with the vercel-kv provider', () => {
     await expect(cache.getSkill('skill-1')).resolves.toEqual({ name: 'skill-1' });
   });
 
-  it('falls back to the memory cache when the KV environment variables are missing', async () => {
-    delete process.env['KV_REST_API_URL'];
+  it('falls back to the memory cache when the Upstash environment variables are missing', async () => {
+    delete process.env['UPSTASH_REDIS_REST_URL'];
 
-    const { type } = await createSkillHttpCache({ redis: { provider: 'vercel-kv' } });
+    const { type } = await createSkillHttpCache({ redis: { provider: 'upstash' } });
 
     expect(type).toBe('memory');
     expect(mockCreateClient).not.toHaveBeenCalled();
   });
 
   it("warns through the scope's logger when a scope's configured cache falls back to memory", async () => {
-    delete process.env['KV_REST_API_URL'];
+    delete process.env['UPSTASH_REDIS_REST_URL'];
     const warn = jest.fn();
     const scope = {
       metadata: {
         id: 'kv-fallback-scope',
-        skillsConfig: { cache: { enabled: true, redis: { provider: 'vercel-kv' } } },
+        skillsConfig: { cache: { enabled: true, redis: { provider: 'upstash' } } },
       },
       logger: { warn, verbose: jest.fn() },
     } as unknown as ScopeEntry;
@@ -104,4 +97,13 @@ describe('createSkillHttpCache with the vercel-kv provider', () => {
       await disposeAllCaches();
     }
   });
+
+  it.each(['vercel-kv', '@vercel/kv'])(
+    "refuses the removed provider '%s' in skillsConfig.cache, naming BC2-052",
+    (provider) => {
+      const result = skillsConfigCacheOptionsSchema.safeParse({ enabled: true, redis: { provider } });
+
+      expect(result.error?.issues[0]?.message).toMatch(/provider '.*' is removed \(BC2-052\).*provider: 'upstash'/);
+    },
+  );
 });

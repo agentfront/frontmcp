@@ -183,7 +183,8 @@ describe('DurableObjectStorageClient', () => {
   it('carries a sign-in across isolates: pending on one, its code redeemed once on another', async () => {
     const durableObject = new AuthStoreDurableObject({ storage: fakeStorage() });
     const env = { FRONTMCP_AUTH_STORE: bindingTo(durableObject) };
-    const isolate = () => new StorageAuthorizationStore(new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => env));
+    const isolate = () =>
+      new StorageAuthorizationStore(new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => env));
     const authorizeIsolate = isolate();
     const callbackIsolate = isolate();
     const tokenIsolate = isolate();
@@ -272,7 +273,9 @@ describe('DurableObjectStorageClient', () => {
     );
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: { name: 'TypeError', message: 'The auth store call is not JSON.' } });
+    expect(await response.json()).toEqual({
+      error: { name: 'TypeError', message: 'The auth store call is not JSON.' },
+    });
   });
 
   it('needs the Durable Object state storage', () => {
@@ -315,7 +318,7 @@ describe('withAuthTokenStorage', () => {
 
   it('keeps a token storage the server names itself, and says so', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const config = { ...base, auth: { mode: 'local', tokenStorage: { redis: { provider: 'vercel-kv' } } } } as never;
+    const config = { ...base, auth: { mode: 'local', tokenStorage: { redis: { provider: 'upstash' } } } } as never;
 
     expect(withAuthTokenStorage(config, adapter)).toBe(config);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('auth store Durable Object'));

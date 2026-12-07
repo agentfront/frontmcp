@@ -1,5 +1,5 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { UpstashStorageAdapter, VercelKvStorageAdapter, type StorageAdapter } from '@frontmcp/utils';
+import { UpstashStorageAdapter, vercelKvRemovedMessage, type StorageAdapter } from '@frontmcp/utils';
 
 import { tokenStorageSqliteSchema } from '../options/shared.schemas';
 import { createTokenStorageAdapter } from '../session/token-storage.factory';
@@ -22,15 +22,26 @@ const vaultStorageAdapterSchema = z.custom<StorageAdapter>(
   { message: 'authProvidersVault.storage.adapter must implement StorageAdapter from @frontmcp/utils' },
 );
 
+const VERCEL_KV_VAULT_REMOVED = vercelKvRemovedMessage(
+  'authProvidersVault.storage.vercelKv',
+  '{ upstash: { url, token } }',
+);
+
+function namesVercelKv(input: unknown): boolean {
+  return typeof input === 'object' && input !== null && 'vercelKv' in input;
+}
+
 /** `authProvidersVault.storage` in full, checked when the vault connects it, so a server without it never loads this. */
-export const authProvidersVaultStorageSchema = z.union([
-  z.literal('memory'),
-  z.object({ redis: redisConfigSchema }).strict(),
-  z.object({ vercelKv: restKvSchema }).strict(),
-  z.object({ upstash: restKvSchema.extend({ enablePubSub: z.boolean().optional() }) }).strict(),
-  z.object({ sqlite: tokenStorageSqliteSchema }).strict(),
-  z.object({ adapter: vaultStorageAdapterSchema }).strict(),
-]);
+export const authProvidersVaultStorageSchema = z.union(
+  [
+    z.literal('memory'),
+    z.object({ redis: redisConfigSchema }).strict(),
+    z.object({ upstash: restKvSchema.extend({ enablePubSub: z.boolean().optional() }) }).strict(),
+    z.object({ sqlite: tokenStorageSqliteSchema }).strict(),
+    z.object({ adapter: vaultStorageAdapterSchema }).strict(),
+  ],
+  { error: (issue) => (namesVercelKv(issue.input) ? VERCEL_KV_VAULT_REMOVED : undefined) },
+);
 
 /** The connected store `authProvidersVault.storage` names, and whether the server closes it (not a given adapter). */
 export interface ConnectedVaultStorage {
@@ -45,9 +56,6 @@ export async function connectAuthProvidersVaultStorage(
   config: AuthProvidersVaultStorage,
 ): Promise<ConnectedVaultStorage> {
   const storage = authProvidersVaultStorageSchema.parse(config) as AuthProvidersVaultStorage;
-  if (typeof storage === 'object' && 'vercelKv' in storage) {
-    return connected(new VercelKvStorageAdapter(storage.vercelKv));
-  }
   if (typeof storage === 'object' && 'upstash' in storage) {
     return connected(new UpstashStorageAdapter(storage.upstash));
   }

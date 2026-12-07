@@ -152,9 +152,9 @@ export default class App {}
 
       const { stderr, stdout, exitCode } = runFrontmcp(tmp, ['build', '--target', 'cloudflare']);
       expect(exitCode).not.toBe(0);
-      // An ioredis config can't be told apart from vercel-kv here; the build says only the
-      // literal `redis: { provider: 'vercel-kv' }` runs on Workers (#680)
-      expect(stdout + stderr).toMatch(/`redis` is configured.*Only the HTTP vercel-kv provider runs on Workers/is);
+      // An ioredis config can't be told apart from upstash here; the build says only the
+      // literal `redis: { provider: 'upstash' }` runs on Workers (#680)
+      expect(stdout + stderr).toMatch(/`redis` is configured.*Only the HTTP upstash provider runs on Workers/is);
     });
 
     it('aborts the build when redis is spread into the config from a parenthesized ternary', async () => {

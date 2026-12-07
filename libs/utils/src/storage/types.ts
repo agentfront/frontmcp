@@ -2,7 +2,7 @@
  * Unified Storage Abstraction Types
  *
  * Provides a common interface for key-value storage backends.
- * Supports Memory (dev), Redis (prod), Vercel KV (edge), and Upstash (edge + pub/sub).
+ * Supports Memory (dev), Redis (prod), and Upstash (edge + pub/sub).
  */
 
 import type { RedisClusterConfig, RedisClusterNode, RedisClusterOption } from './redis-client/types';
@@ -195,7 +195,7 @@ export interface StorageAdapter {
 
   /**
    * Give a key at least `ttlSeconds` to live: set its TTL when it has none or a shorter one, never shortening it.
-   * Atomic where the backend can check and set in one step (memory, Redis, Upstash, Vercel KV); elsewhere a read of the
+   * Atomic where the backend can check and set in one step (memory, Redis, Upstash); elsewhere a read of the
    * TTL then `expire`, which never lowers the TTL it read.
    *
    * @returns true if this call set the TTL, false if the key was missing or already lived as long
@@ -323,7 +323,7 @@ export interface StorageAdapter {
 
   /**
    * Publish a message to a channel.
-   * Not all adapters support pub/sub (e.g., Vercel KV doesn't).
+   * Not all adapters support pub/sub (e.g., Cloudflare KV doesn't).
    *
    * @param channel - Channel name
    * @param message - Message string
@@ -334,7 +334,7 @@ export interface StorageAdapter {
 
   /**
    * Subscribe to a channel.
-   * Not all adapters support pub/sub (e.g., Vercel KV doesn't).
+   * Not all adapters support pub/sub (e.g., Cloudflare KV doesn't).
    *
    * @param channel - Channel name
    * @param handler - Function called when message is received
@@ -631,7 +631,7 @@ export interface SqliteAdapterOptions {
 /**
  * Storage backend type.
  */
-export type StorageType = 'memory' | 'redis' | 'vercel-kv' | 'upstash' | 'cloudflare-kv' | 'sqlite' | 'auto';
+export type StorageType = 'memory' | 'redis' | 'upstash' | 'cloudflare-kv' | 'sqlite' | 'auto';
 
 /**
  * Configuration for createStorage factory.
@@ -641,7 +641,6 @@ export interface StorageConfig {
    * Storage backend type.
    * - 'memory': In-memory (development/testing)
    * - 'redis': Redis (production)
-   * - 'vercel-kv': Vercel KV (edge deployment, no pub/sub)
    * - 'upstash': Upstash Redis (edge deployment, with pub/sub)
    * - 'sqlite': A local SQLite file, shared by the processes on one machine (no pub/sub)
    * - 'auto': Auto-detect based on environment variables
@@ -658,11 +657,6 @@ export interface StorageConfig {
    * Redis adapter options (when type='redis').
    */
   redis?: RedisAdapterOptions;
-
-  /**
-   * Vercel KV adapter options (when type='vercel-kv').
-   */
-  vercelKv?: VercelKvAdapterOptions;
 
   /**
    * Cloudflare KV adapter options (when type='cloudflare-kv').

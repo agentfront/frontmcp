@@ -6,7 +6,7 @@
  */
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import type { StorageAdapter, UpstashAdapterOptions, VercelKvAdapterOptions } from '@frontmcp/utils';
+import type { StorageAdapter, UpstashAdapterOptions } from '@frontmcp/utils';
 
 import type { TokenStorageSqliteConfig } from '../options/interfaces';
 import type { AuthorizationVault, Credential } from '../session';
@@ -332,7 +332,7 @@ export interface VaultStorageKey {
  * Where `authProvidersVault` keeps credentials, in any auth mode:
  *
  * - `'memory'` — this process only.
- * - `{ redis }`, `{ vercelKv }`, `{ upstash }`, `{ sqlite }` — shared by every instance on that store, and kept across
+ * - `{ redis }`, `{ upstash }`, `{ sqlite }` — shared by every instance on that store, and kept across
  *   restarts.
  * - `{ adapter }` — a `StorageAdapter` you built, such as `@frontmcp/edge`'s Durable Object store. You connect and
  *   close it; the server connects it if needed and never closes it.
@@ -340,7 +340,6 @@ export interface VaultStorageKey {
 export type AuthProvidersVaultStorage =
   | 'memory'
   | { redis: RedisConfig }
-  | { vercelKv: VercelKvAdapterOptions }
   | { upstash: UpstashAdapterOptions }
   | { sqlite: TokenStorageSqliteConfig }
   | { adapter: StorageAdapter };

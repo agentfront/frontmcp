@@ -59,13 +59,13 @@ describe('ResultHandlesPlugin in a browser', () => {
     });
   });
 
-  it('keeps a memory, an auto-detected or a Vercel KV storage', () => {
+  it('keeps a memory, an auto-detected or an Upstash storage', () => {
     const declared = (options: ResultHandlesPluginOptionsInput) =>
       ResultHandlesPlugin.browserStores(options).map(({ option }) => option);
 
     expect(declared({})).toEqual([undefined]);
     expect(declared({ storage: { type: 'memory' } })).toEqual([undefined]);
-    expect(declared({ storage: { type: 'vercel-kv' } })).toEqual([undefined]);
+    expect(declared({ storage: { type: 'upstash' } })).toEqual([undefined]);
   });
 });
 

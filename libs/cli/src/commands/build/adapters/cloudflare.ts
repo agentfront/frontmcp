@@ -1,6 +1,8 @@
 import { createRequire } from 'module';
 import * as path from 'path';
 
+import { vercelKvRemovedMessage } from '@frontmcp/utils';
+
 import type { CloudflareDeployment, DeploymentTarget } from '../../../config/frontmcp-config.types';
 import type { AdapterBuildContext, AdapterTemplate } from '../types';
 import { securityHeadersEnvSetupLines } from '../../../config/security-headers-env';
@@ -31,16 +33,16 @@ const POPULATE_PROCESS_ENV_FLAG = 'nodejs_compat_populate_process_env';
 const OPT_OUT_PROCESS_ENV_FLAG = 'nodejs_compat_do_not_populate_process_env';
 
 /**
- * The Upstash client behind `redis: { provider: 'vercel-kv' }` sends
+ * The Upstash client behind `redis: { provider: 'upstash' }` sends
  * `cache: 'no-store'`, which Workers reject before this date (#710).
  */
-const VERCEL_KV_MIN_COMPATIBILITY_DATE = '2024-11-11';
+const UPSTASH_MIN_COMPATIBILITY_DATE = '2024-11-11';
 
 /**
  * Late enough for `nodejs_compat` to turn on `nodejs_compat_v2` (2024-09-23)
- * and for Vercel KV / Upstash to run. A wrangler.toml keeps the date it pins.
+ * and for Upstash to run. A wrangler.toml keeps the date it pins.
  */
-const DEFAULT_COMPATIBILITY_DATE = VERCEL_KV_MIN_COMPATIBILITY_DATE;
+const DEFAULT_COMPATIBILITY_DATE = UPSTASH_MIN_COMPATIBILITY_DATE;
 
 const DEFAULT_WORKER_NAME = 'frontmcp-worker';
 
@@ -316,16 +318,25 @@ ${bridgeCall}    if (!handlerPromise) {
       typeof decoratorConfig['redis'] === 'object' &&
       decoratorConfig['redis'] !== null;
     const sqliteSeen = sqliteIsLiteral || !!info?.keysSeenInSource?.includes('sqlite');
-    // `provider: 'vercel-kv'` talks to an HTTP endpoint (fetch), so it runs on
+    // `provider: 'upstash'` talks to an HTTP endpoint (fetch), so it runs on
     // Workers; only the TCP clients (ioredis) are incompatible. The evaluated
     // config says which provider it is; when the entry could not be evaluated,
-    // a literal `redis: { provider: 'vercel-kv' }` in the source says it too
+    // a literal `redis: { provider: 'upstash' }` in the source says it too
     // (#680 — that config used to be refused with advice to write itself). A
     // `redis` key whose value cannot be read either way is still rejected.
-    const redisIsHttp = redisIsLiteral
-      ? (decoratorConfig?.['redis'] as Record<string, unknown>)['provider'] === 'vercel-kv'
-      : decoratorConfig === undefined && info?.redisProviderInSource === 'vercel-kv';
-    const redisSeen = !redisIsHttp && (redisIsLiteral || !!info?.keysSeenInSource?.includes('redis'));
+    const redisProvider = redisIsLiteral
+      ? (decoratorConfig?.['redis'] as Record<string, unknown>)['provider']
+      : decoratorConfig === undefined
+        ? info?.redisProviderInSource
+        : undefined;
+    const redisIsHttp = redisProvider === 'upstash';
+    const redisIsVercelKv = redisProvider === 'vercel-kv';
+    const redisSeen =
+      !redisIsHttp && !redisIsVercelKv && (redisIsLiteral || !!info?.keysSeenInSource?.includes('redis'));
+
+    if (redisIsVercelKv) {
+      errors.push(vercelKvRemovedMessage("redis.provider 'vercel-kv'", "redis: { provider: 'upstash' }"));
+    }
 
     if (sqliteSeen) {
       errors.push(
@@ -340,12 +351,12 @@ ${bridgeCall}    if (!handlerPromise) {
         redisIsLiteral || decoratorConfig !== undefined || info?.redisProviderInSource !== undefined
           ? 'ioredis-style `redis` storage is not supported on --target cloudflare (no Node net). ' +
               'Even an env-gated `redis: process.env.X ? {...} : undefined` still ships the Node-only ' +
-              "branch in the worker bundle. Use `redis: { provider: 'vercel-kv' }` (HTTP), or move the redis " +
+              "branch in the worker bundle. Use `redis: { provider: 'upstash' }` (HTTP), or move the redis " +
               'config behind a build-time `define` so the bundler can dead-code-eliminate it.'
           : // The entry could not be evaluated, so the build cannot tell which provider `redis` is.
             '`redis` is configured, but the build could not evaluate the entry to see which provider ' +
-              "it uses, and the source does not spell it out as `redis: { provider: 'vercel-kv' }`. " +
-              'Only the HTTP vercel-kv provider runs on Workers (ioredis needs Node net): write the ' +
+              "it uses, and the source does not spell it out as `redis: { provider: 'upstash' }`. " +
+              'Only the HTTP upstash provider runs on Workers (ioredis needs Node net): write the ' +
               'provider as that literal in @FrontMcp({...}), or fix what keeps the entry from loading.',
       );
     }
@@ -402,9 +413,9 @@ ${bridgeCall}    if (!handlerPromise) {
         (info?.existingConfig && readWranglerCompatibilityDate(info.existingConfig)) ??
         (info?.deployment as CloudflareDeployment | undefined)?.wrangler?.compatibilityDate ??
         DEFAULT_COMPATIBILITY_DATE;
-      if (compatibilityDate < VERCEL_KV_MIN_COMPATIBILITY_DATE) {
+      if (compatibilityDate < UPSTASH_MIN_COMPATIBILITY_DATE) {
         warnings.push(
-          `redis: { provider: 'vercel-kv' } needs compatibility_date ${VERCEL_KV_MIN_COMPATIBILITY_DATE} or later on Workers ` +
+          `redis: { provider: 'upstash' } needs compatibility_date ${UPSTASH_MIN_COMPATIBILITY_DATE} or later on Workers ` +
             `(its Upstash client sends cache: 'no-store', which earlier dates reject), but the Worker runs with ` +
             `${compatibilityDate}: every storage call will fail. Raise compatibility_date in wrangler.toml.`,
         );

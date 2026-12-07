@@ -11,7 +11,7 @@ import { getRuntimeContext } from '#runtime-context';
 
 import { requireOptionalModule } from '../optional-module';
 import { MemoryStorageAdapter } from './adapters/memory';
-import { StorageConfigError } from './errors';
+import { StorageConfigError, VercelKvRemovedError } from './errors';
 import { createNamespacedStorage, createRootStorage } from './namespace';
 import type { RootStorage, SqliteAdapterOptions, StorageAdapter, StorageConfig, StorageType } from './types';
 
@@ -63,8 +63,29 @@ function warnNoDistributedStorage(): void {
   noDistributedStorageWarned = true;
   console.warn(
     '[storage] Warning: No distributed storage backend detected in production. ' +
-      'Using in-memory storage. Set REDIS_URL, UPSTASH_REDIS_REST_URL, or KV_REST_API_URL.',
+      'Using in-memory storage. Set REDIS_URL, or UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.',
   );
+}
+
+/** Whether this process already said that the Vercel KV variables are no longer read. */
+let vercelKvVariablesWarned = false;
+
+/** Warn once that auto-detection no longer reads KV_REST_API_URL / KV_REST_API_TOKEN (BC2-052). */
+function warnVercelKvVariablesIgnored(): void {
+  if (vercelKvVariablesWarned || !getEnv('KV_REST_API_URL') || !getEnv('KV_REST_API_TOKEN')) return;
+  vercelKvVariablesWarned = true;
+  console.warn(
+    '[storage] Warning: KV_REST_API_URL and KV_REST_API_TOKEN are no longer read (BC2-052): FrontMCP 2.0 has no ' +
+      'Vercel KV storage. Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN to the same values and install ' +
+      '@upstash/redis to keep the store.',
+  );
+}
+
+/** A config that still names Vercel KV fails, whatever its fallback (BC2-052). */
+function refuseVercelKv(config: StorageConfig): void {
+  const legacy = config as { type?: unknown; vercelKv?: unknown };
+  if (legacy.type === 'vercel-kv') throw new VercelKvRemovedError("storage type 'vercel-kv'", "type: 'upstash'");
+  if (legacy.vercelKv !== undefined) throw new VercelKvRemovedError('storage vercelKv', 'upstash: { url, token }');
 }
 
 /**
@@ -72,20 +93,15 @@ function warnNoDistributedStorage(): void {
  *
  * Detection order:
  * 1. Upstash (UPSTASH_REDIS_REST_URL)
- * 2. Vercel KV (KV_REST_API_URL)
- * 3. Redis (REDIS_URL or REDIS_HOST)
- * 4. Memory (fallback)
+ * 2. Redis (REDIS_URL or REDIS_HOST)
+ * 3. Memory (fallback)
  */
 function detectStorageType(): StorageType {
   // Check for Upstash
   if (getEnv('UPSTASH_REDIS_REST_URL') && getEnv('UPSTASH_REDIS_REST_TOKEN')) {
     return 'upstash';
   }
-
-  // Check for Vercel KV
-  if (getEnv('KV_REST_API_URL') && getEnv('KV_REST_API_TOKEN')) {
-    return 'vercel-kv';
-  }
+  warnVercelKvVariablesIgnored();
 
   // Check for Redis
   if (getEnv('REDIS_URL') || getEnv('REDIS_HOST')) {
@@ -109,12 +125,6 @@ async function createAdapter(type: StorageType, config: StorageConfig): Promise<
       // Dynamic import to avoid bundling ioredis
       const { RedisStorageAdapter } = await import('./adapters/redis.js');
       return new RedisStorageAdapter(config.redis);
-    }
-
-    case 'vercel-kv': {
-      // Dynamic import to avoid bundling @vercel/kv
-      const { VercelKvStorageAdapter } = await import('./adapters/vercel-kv.js');
-      return new VercelKvStorageAdapter(config.vercelKv);
     }
 
     case 'upstash': {
@@ -190,6 +200,7 @@ async function createAdapter(type: StorageType, config: StorageConfig): Promise<
  * ```
  */
 export async function createStorage(config: StorageConfig = {}): Promise<RootStorage> {
+  refuseVercelKv(config);
   let type = config.type ?? 'auto';
   const fallback = config.fallback ?? (isProduction() ? 'error' : 'memory');
 

@@ -8,7 +8,7 @@
 
 import {
   createRedisConnection,
-  createVercelKvClient,
+  createUpstashClient,
   deleteRedisKeys,
   scanRedisKeys,
   type FrontMcpRedisClient,
@@ -27,11 +27,11 @@ import {
 /**
  * Redis configuration options for the cache.
  *
- * Supports 'redis' (uses ioredis under the hood) and 'vercel-kv' providers.
+ * Supports 'redis' (uses ioredis under the hood) and 'upstash' (`@upstash/redis` over REST) providers.
  */
 export interface SkillHttpCacheRedisOptions {
   /** Redis provider type */
-  provider: 'redis' | 'vercel-kv' | '@vercel/kv';
+  provider: 'redis' | 'upstash';
   /** Redis host */
   host?: string;
   /** Redis port */
@@ -46,9 +46,9 @@ export interface SkillHttpCacheRedisOptions {
   cluster?: RedisClusterOption;
   /** A Redis client you made, in place of host/port (`redis` provider); FrontMCP never closes it */
   client?: RedisClientInput;
-  /** Vercel KV REST URL (`vercel-kv` provider); defaults to `KV_REST_API_URL` */
+  /** Upstash REST URL (`upstash` provider); defaults to `UPSTASH_REDIS_REST_URL` */
   url?: string;
-  /** Vercel KV REST token (`vercel-kv` provider); defaults to `KV_REST_API_TOKEN` */
+  /** Upstash REST token (`upstash` provider); defaults to `UPSTASH_REDIS_REST_TOKEN` */
   token?: string;
 }
 
@@ -96,7 +96,7 @@ export interface SkillHttpCacheResult {
 function hasRedisProvider(redis: SkillHttpCacheRedisOptions | undefined): boolean {
   if (!redis?.provider) return false;
   const provider = redis.provider;
-  return provider === 'redis' || provider === 'vercel-kv' || provider === '@vercel/kv';
+  return provider === 'redis' || provider === 'upstash';
 }
 
 /**
@@ -162,8 +162,8 @@ async function createRedisCache(
   // Create a Redis client based on provider
   const provider = redis.provider;
 
-  if (provider === 'vercel-kv' || provider === '@vercel/kv') {
-    const client = await createVercelKvClient<RedisClient>({ url: redis.url, token: redis.token });
+  if (provider === 'upstash') {
+    const client = await createUpstashClient<RedisClient>({ url: redis.url, token: redis.token });
     return new RedisSkillHttpCache({
       getClient: async () => client,
       keyPrefix,
