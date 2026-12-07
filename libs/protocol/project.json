@@ -99,6 +99,7 @@
           "node scripts/strip-dist-from-pkg.js libs/protocol/dist/package.json && node scripts/fix-protocol-esm-reexports.js",
           "node scripts/inject-esm-require-banner.js libs/protocol/dist/esm",
           "node libs/protocol/esbuild.mcp-sdk.js libs/protocol/dist/mcp",
+          "node scripts/cjs-interop-in-place.mjs libs/protocol/dist/index.js",
           "node scripts/escape-non-ascii.mjs libs/protocol/dist"
         ],
         "parallel": false

@@ -10,6 +10,20 @@ import { createBuiltInHost } from '../host-kit';
 import { NodeHttpHostAdapter } from '../node-http.host.adapter';
 import { send, type Exchange } from './http-exchange';
 
+// The bytes the host's gunzip decoders put out: the host loads zlib with its first compressed body
+const mockDecoded = { bytes: 0 };
+jest.mock('node:zlib', () => {
+  const actual = jest.requireActual<typeof import('node:zlib')>('node:zlib');
+  return {
+    ...actual,
+    createGunzip: (options?: import('node:zlib').ZlibOptions) => {
+      const decoder = actual.createGunzip(options);
+      decoder.on('data', (chunk: Buffer) => (mockDecoded.bytes += chunk.length));
+      return decoder;
+    },
+  };
+});
+
 const portOf = (host: NodeHttpHostAdapter): number =>
   ((host as unknown as { listener: { server: http.Server } }).listener.server.address() as { port: number }).port;
 
@@ -155,13 +169,7 @@ describe('the built-in host with a compressed body', () => {
     const port = await started();
     const limit = 4 * 1024 * 1024;
     const compressed = zlib.gzipSync(Buffer.alloc(50 * 1024 * 1024, 0x20));
-    let decodedBytes = 0;
-    const createGunzip = zlib.createGunzip;
-    jest.spyOn(zlib, 'createGunzip').mockImplementation((options) => {
-      const decoder = createGunzip(options);
-      decoder.on('data', (chunk: Buffer) => (decodedBytes += chunk.length));
-      return decoder;
-    });
+    mockDecoded.bytes = 0;
     const startedAt = Date.now();
 
     const answer = await send(port, jsonPost('gzip', compressed));
@@ -169,8 +177,8 @@ describe('the built-in host with a compressed body', () => {
     expect(compressed.length).toBeLessThan(100 * 1024);
     expect(answer.status).toBe(413);
     expect(JSON.parse(answer.body)).toMatchObject({ error: { data: { limit } } });
-    expect(decodedBytes).toBeGreaterThan(limit);
-    expect(decodedBytes).toBeLessThanOrEqual(limit + 64 * 1024);
+    expect(mockDecoded.bytes).toBeGreaterThan(limit);
+    expect(mockDecoded.bytes).toBeLessThanOrEqual(limit + 64 * 1024);
     expect(Date.now() - startedAt).toBeLessThan(2000);
   });
 });

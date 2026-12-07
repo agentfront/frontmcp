@@ -7,6 +7,8 @@ import {
   safeParseSetAppKeys,
   safeParseSetConfigKeys,
 } from '../set-config-keys.parse';
+import { ALWAYS_PARSED_TOOL_KEYS, parseSetToolKeys } from '../set-tool-keys.parse';
+import { frontMcpToolMetadataSchema } from '../tool.metadata';
 
 const minimalApps = [{ name: 'remote-app', urlType: 'url', url: 'https://example.com' }];
 
@@ -130,5 +132,37 @@ describe('safeParseSetAppKeys', () => {
     });
 
     expect(keys.sort()).toEqual([...ALWAYS_PARSED_APP_KEYS].sort());
+  });
+});
+
+describe('parseSetToolKeys', () => {
+  const inputSchema = {};
+
+  it.each([
+    ['a name and input alone', { name: 'add', inputSchema }],
+    [
+      'annotations, a rate limit and a passthrough key',
+      { name: 'add', inputSchema, annotations: { readOnlyHint: true }, rateLimit: { maxRequests: 5 }, custom: 1 },
+    ],
+  ])('parses %s as frontMcpToolMetadataSchema does', (_, input) => {
+    expect(parseSetToolKeys(input)).toEqual(frontMcpToolMetadataSchema.parse(input));
+  });
+
+  it('refuses a tool without a name with the error frontMcpToolMetadataSchema gives', () => {
+    const input = { inputSchema, tags: [''] };
+
+    expect(() => parseSetToolKeys(input)).toThrow(frontMcpToolMetadataSchema.safeParse(input).error?.message);
+  });
+
+  it('names every tool key that parses to a value or an error when it is left out', () => {
+    const { shape } = frontMcpToolMetadataSchema as unknown as {
+      shape: Record<string, { safeParse(value: undefined): { success: boolean; data?: unknown } }>;
+    };
+    const keys = Object.keys(shape).filter((key) => {
+      const result = shape[key].safeParse(undefined);
+      return !result.success || result.data !== undefined;
+    });
+
+    expect(keys.sort()).toEqual([...ALWAYS_PARSED_TOOL_KEYS].sort());
   });
 });

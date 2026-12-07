@@ -29,6 +29,7 @@ import { enabledOptionSchema, type EnabledOption } from './enabled.metadata';
 import { toolIdempotencySchema, type ToolIdempotency } from './idempotency.metadata';
 import { inputPolicySchema, type InputPolicy } from './input-policy';
 import { outputPolicySchema, type OutputPolicy } from './output-policy';
+import { parseShapes } from './parse-shapes';
 import { type ToolUIConfig } from './tool-ui.metadata';
 
 // ============================================
@@ -621,45 +622,47 @@ const toolExampleSchema = z.object({
   output: z.unknown().optional(),
 });
 
-export const frontMcpToolMetadataSchema = z
-  .object({
-    id: z.string().optional(),
-    name: z.string().min(1),
-    aliases: z
-      .array(
-        z
-          .string()
-          .min(1, 'A tool alias must not be empty')
-          .max(64, 'A tool alias must be at most 64 characters, like a tool name'),
-      )
-      .optional(),
-    title: z.string().optional(),
-    description: z.string().optional(),
-    inputSchema: z.instanceof(Object),
-    inputJsonSchema: z.record(z.string(), z.unknown()).optional(),
-    outputSchema: toolOutputSchema.optional(),
-    outputJsonSchema: z.record(z.string(), z.unknown()).optional(),
-    tags: z.array(z.string().min(1)).optional(),
-    annotations: mcpToolAnnotationsSchema.optional(),
-    icons: z.array(IconSchema).optional(),
-    _meta: z.record(z.string(), z.unknown()).optional(),
-    visibility: z.enum(['public', 'hidden', 'internal']).optional(),
-    hideFromDiscovery: z.boolean().optional().default(false),
-    examples: z.array(toolExampleSchema).optional(),
-    ui: z.looseObject({}).optional(),
-    authProviders: z.array(toolAuthProviderMappingSchema).optional(),
-    rateLimit: rateLimitConfigSchema.optional(),
-    concurrency: concurrencyConfigSchema.optional(),
-    timeout: timeoutConfigSchema.optional(),
-    idempotent: toolIdempotencySchema.optional(),
-    availableWhen: entryAvailabilitySchema.optional(),
-    enabled: enabledOptionSchema.optional(),
-    execution: z
-      .object({
-        taskSupport: z.enum(['required', 'optional', 'forbidden']).optional(),
-      })
-      .optional(),
-    output: outputPolicySchema.optional(),
-    input: inputPolicySchema.optional(),
-  } satisfies RawZodShape<ToolMetadata, ExtendFrontMcpToolMetadata>)
-  .passthrough();
+const frontMcpToolMetadataShape = {
+  id: z.string().optional(),
+  name: z.string().min(1),
+  aliases: z
+    .array(
+      z
+        .string()
+        .min(1, 'A tool alias must not be empty')
+        .max(64, 'A tool alias must be at most 64 characters, like a tool name'),
+    )
+    .optional(),
+  title: z.string().optional(),
+  description: z.string().optional(),
+  inputSchema: z.instanceof(Object),
+  inputJsonSchema: z.record(z.string(), z.unknown()).optional(),
+  outputSchema: toolOutputSchema.optional(),
+  outputJsonSchema: z.record(z.string(), z.unknown()).optional(),
+  tags: z.array(z.string().min(1)).optional(),
+  annotations: mcpToolAnnotationsSchema.optional(),
+  icons: z.array(IconSchema).optional(),
+  _meta: z.record(z.string(), z.unknown()).optional(),
+  visibility: z.enum(['public', 'hidden', 'internal']).optional(),
+  hideFromDiscovery: z.boolean().optional().default(false),
+  examples: z.array(toolExampleSchema).optional(),
+  ui: z.looseObject({}).optional(),
+  authProviders: z.array(toolAuthProviderMappingSchema).optional(),
+  rateLimit: rateLimitConfigSchema.optional(),
+  concurrency: concurrencyConfigSchema.optional(),
+  timeout: timeoutConfigSchema.optional(),
+  idempotent: toolIdempotencySchema.optional(),
+  availableWhen: entryAvailabilitySchema.optional(),
+  enabled: enabledOptionSchema.optional(),
+  execution: z
+    .object({
+      taskSupport: z.enum(['required', 'optional', 'forbidden']).optional(),
+    })
+    .optional(),
+  output: outputPolicySchema.optional(),
+  input: inputPolicySchema.optional(),
+} satisfies RawZodShape<ToolMetadata, ExtendFrontMcpToolMetadata>;
+
+export const frontMcpToolMetadataSchema = z.object(frontMcpToolMetadataShape).passthrough();
+
+parseShapes.tool = frontMcpToolMetadataShape;

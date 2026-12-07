@@ -1,6 +1,6 @@
 /**
  * @FrontMcp and @App parse their metadata with the schemas of the keys it sets and of its auth mode alone (#948): the
- * built SDK stores what the full schemas return, and refuses what they refuse with their errors.
+ * built SDK stores what the full schemas return, and refuses what they refuse with their errors. @Tool does the same.
  *
  * Needs the packages built: `nx run-many -t build -p sdk plugin-webmcp`.
  */
@@ -55,5 +55,30 @@ describe('the metadata @FrontMcp and @App store', () => {
     ]);
 
     expect(result).toEqual({ config: true, app: true, appPath: ['auth'] });
+  });
+});
+
+describe('the metadata @Tool stores', () => {
+  it('is what frontMcpToolMetadataSchema returns, and a tool it refuses gets that schema’s error', () => {
+    const result = run([
+      `const metadata = { name: 'add', inputSchema: {}, annotations: { readOnlyHint: true }, custom: 1 };`,
+      `class Add {}`,
+      `sdk.Tool(metadata)(Add);`,
+      `const expected = sdk.frontMcpToolMetadataSchema.parse(metadata);`,
+      `const stored = {};`,
+      `for (const key of Object.keys(expected)) {`,
+      `  const token = sdk.FrontMcpToolTokens[key];`,
+      `  stored[key] = token ? Reflect.getMetadata(token, Add) : Reflect.getMetadata(sdk.extendedToolMetadata, Add)[key];`,
+      `}`,
+      `const refused = { inputSchema: {}, tags: [''] };`,
+      `let error;`,
+      `try { sdk.Tool(refused)(class Refused {}); } catch (e) { error = e.message; }`,
+      `process.stdout.write(JSON.stringify({`,
+      `  same: JSON.stringify(stored) === JSON.stringify(expected),`,
+      `  sameError: error === sdk.frontMcpToolMetadataSchema.safeParse(refused).error.message,`,
+      `}));`,
+    ]);
+
+    expect(result).toEqual({ same: true, sameError: true });
   });
 });

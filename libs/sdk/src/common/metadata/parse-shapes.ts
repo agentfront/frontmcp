@@ -7,4 +7,5 @@ export const parseShapes: {
     transform: (value: never) => unknown;
   };
   app?: Readonly<Record<string, unknown>>;
+  tool?: Readonly<Record<string, unknown>>;
 } = {};

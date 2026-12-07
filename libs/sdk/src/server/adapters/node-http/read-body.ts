@@ -1,7 +1,7 @@
 // A request body for the node:http host, read with raw-body's limits and errors, without raw-body (#1582).
 import type * as http from 'node:http';
 import type { Readable } from 'node:stream';
-import * as zlib from 'node:zlib';
+import type * as Zlib from 'node:zlib';
 
 export type BodyError = Error & { status?: number; statusCode?: number; expose?: boolean; type?: string };
 export type BodyCallback = (error: BodyError | null, body: Buffer) => void;
@@ -13,11 +13,14 @@ export function clientError(status: number, message: string, fields: Record<stri
   return Object.assign(new Error(message), { expose: true, status, statusCode: status, ...fields });
 }
 
+// zlib loads with the first compressed body, not with the host (#948)
+const zlib = (): typeof Zlib => require('node:zlib') as typeof Zlib;
+
 /** The decoders body-parser 2 uses for a Content-Encoding. */
-const DECODERS = new Map<string, () => zlib.Gunzip | zlib.Inflate | zlib.BrotliDecompress>([
-  ['gzip', () => zlib.createGunzip()],
-  ['deflate', () => zlib.createInflate()],
-  ['br', () => zlib.createBrotliDecompress()],
+const DECODERS = new Map<string, () => Zlib.Gunzip | Zlib.Inflate | Zlib.BrotliDecompress>([
+  ['gzip', () => zlib().createGunzip()],
+  ['deflate', () => zlib().createInflate()],
+  ['br', () => zlib().createBrotliDecompress()],
 ]);
 
 /**

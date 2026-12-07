@@ -130,7 +130,12 @@
     "build": {
       "executor": "nx:run-commands",
       "dependsOn": ["build-cjs", "build-esm", "build-browser", "build-browser-esm"],
-      "inputs": ["production", "^production", "{workspaceRoot}/scripts/build-subpath-reexports.mjs"],
+      "inputs": [
+        "production",
+        "^production",
+        "{workspaceRoot}/scripts/build-subpath-reexports.mjs",
+        "{workspaceRoot}/scripts/cjs-interop-in-place.mjs"
+      ],
       "options": {
         "commands": [
           "npx esbuild libs/sdk/src/esm-loader/import-computed.ts --format=cjs --platform=node --outfile=libs/sdk/dist/esm-loader/import-computed.js",
@@ -138,6 +143,7 @@
           "node scripts/build-subpath-reexports.mjs libs/sdk",
           "node scripts/strip-dist-from-pkg.js libs/sdk/dist/package.json",
           "node scripts/inject-esm-require-banner.js libs/sdk/dist/esm libs/sdk/dist/browser",
+          "node scripts/cjs-interop-in-place.mjs libs/sdk/dist/index.js libs/sdk/dist/chunks/http.js",
           "node scripts/escape-non-ascii.mjs libs/sdk/dist"
         ],
         "parallel": false
