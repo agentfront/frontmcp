@@ -253,6 +253,11 @@ Public, remote and local modes.
 - [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
 
+Steps for BC2-010 and BC2-028:
+
+1. **Provider origins** ([BC2-010](BREAKING_CHANGES.v2.md#bc2-010-authproviders-credentials-go-only-to-the-origins-their-provider-lists)): in 1.15 logs, find `authProvidersVault provider "<name>" lists no origins`. For each provider it names that a tool passes to `this.fetch(url, { credentials: { provider } })`, set `origins` to the origins of those URLs (`https://api.example.com`, or `https://*.example.com` for every subdomain). A provider read only through `get()` or `headers()` needs nothing. Without `origins`, the request fails with `CREDENTIAL_ORIGIN_NOT_ALLOWED`.
+2. **Egress** ([BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default)): a provider whose origin is on localhost or a private network also needs `fetch.egress` to allow it (see Production defaults, step 3).
+
 <!-- TODO: what to check, what to change, how to verify -->
 
 ### Rate limits

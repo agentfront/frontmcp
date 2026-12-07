@@ -1,23 +1,36 @@
 /**
- * Where an `authProviders` credential may go: the `origins` its provider lists. Loaded only for a provider that lists
- * them.
+ * Where an `authProviders` credential may go: the `origins` its provider lists, and nowhere for a provider without them.
+ * Loaded on the first `this.fetch()` with `credentials: { provider }`.
  */
 import type { LookupAddress } from 'node:dns';
 
 import { isEdgeRuntime, pinnedFetch } from '@frontmcp/utils';
 
 import { fetchHasOwnDispatcher } from '../cimd/cimd.validator';
+import { AuthInternalError } from '../errors/auth-internal.error';
 import type { CredentialSend } from './fetch-credential-middleware';
 
-/** Thrown when a provider's `origins` do not list the origin a request with its credential goes to. */
-export class CredentialOriginNotAllowedError extends Error {
+/**
+ * Thrown when `this.fetch()` would send a provider's credential to an origin its `origins` do not list, or for a
+ * provider that lists no `origins`. Masked in production; the code stays.
+ */
+export class CredentialOriginNotAllowedError extends AuthInternalError {
   constructor(providerName: string, origin: string, reason?: string) {
     super(
       `fetch(): the credential of auth provider "${providerName}" is not sent to ${origin}: ` +
         (reason ?? `add it to the provider's origins to allow it`),
+      'CREDENTIAL_ORIGIN_NOT_ALLOWED',
     );
-    this.name = 'CredentialOriginNotAllowedError';
   }
+}
+
+/** The refusal of `this.fetch()` with the credential of a provider that lists no `origins`: it goes nowhere. */
+export function providerWithoutOriginsError(providerName: string, url: string): CredentialOriginNotAllowedError {
+  return new CredentialOriginNotAllowedError(
+    providerName,
+    originOrUrl(url),
+    'the provider lists no origins; set origins in its authProvidersVault entry to the origins its credential is for',
+  );
 }
 
 /**

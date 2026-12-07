@@ -260,7 +260,6 @@ export async function registerAuthProvidersVault(
   if (options.source !== undefined && typeof options.source?.get !== 'function') {
     throw new AuthInvalidInputError('authProvidersVault.source must implement CredentialSource: get(request) at least');
   }
-  noteProvidersWithoutOrigins(options, logger);
   noteUnappliedProviderOptions(options, logger);
   const { close, ...store } = await vaultStoreOf(options, tokenStorage, logger);
   try {
@@ -287,18 +286,6 @@ function noteUnappliedProviderOptions(options: AuthProvidersVaultOptions, logger
     if (unapplied.length === 0) continue;
     logger.warn(
       `authProvidersVault provider "${provider.name}" sets options not applied yet: ${unapplied.join('; ')}.`,
-    );
-  }
-}
-
-/** Say once at startup, per provider without `origins`, that `this.fetch()` sends its credential to any origin. */
-function noteProvidersWithoutOrigins(options: AuthProvidersVaultOptions, logger: FrontMcpLogger): void {
-  for (const provider of options.providers ?? []) {
-    if (provider.origins !== undefined) continue;
-    logger.warn(
-      `authProvidersVault provider "${provider.name}" lists no origins, so this.fetch() sends its credential to any ` +
-        'origin a tool asks for. Set origins to the origins it is meant for; 2.0 requires them ' +
-        '(https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-010-authproviders-credentials-go-only-to-the-origins-their-provider-lists).',
     );
   }
 }

@@ -126,8 +126,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +350 and +349: a production server gets a server-wide rate and concurrency limit per caller (#1633)
   // Then +2,437 and +2,437: a production server lists the state it keeps in memory at startup (#1624)
   // Then +437 and +436: this.fetch applies fetch.egress, loaded on its first request (#1645)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_404_405 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_411_593 },
+  // Then +52 and +52: a provider without origins sends its credential nowhere through this.fetch (#1693)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_404_457 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_411_645 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -183,7 +184,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +136: a production server gets a server-wide rate and concurrency limit per caller (#1633)
 // Then +288: a production server lists the state it keeps in memory at startup (#1624)
 // Then +496: this.fetch applies fetch.egress, loaded on its first request (#1645)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 812_311;
+// Then +174: a provider without origins sends its credential nowhere through this.fetch (#1693)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 812_485;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

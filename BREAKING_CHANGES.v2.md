@@ -238,7 +238,7 @@ const accessor: AuthProvidersAccessor = { ...accessorOf115, set, rotate, revoke,
 
 **Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
 
-In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's credential to any URL the tool passes, unless the provider lists `origins` in `authProvidersVault`; with `origins`, a request to any other origin, or to a loopback, private or link-local address it does not list, is refused. At startup, 1.15 logs one notice per provider without `origins`. In 2.0 (#1693) a provider without `origins` sends its credential nowhere through `this.fetch()`. To prepare: give each provider the origins its credential is meant for (`https://api.example.com`, or `https://*.example.com` for every subdomain).
+In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's credential to any URL the tool passes, unless the provider lists `origins` in `authProvidersVault`; with `origins`, a request to any other origin, or to a loopback, private or link-local address it does not list, is refused. At startup 1.15 logs, per provider without `origins`: `authProvidersVault provider "<name>" lists no origins, so this.fetch() sends its credential to any origin a tool asks for`. In 2.0 (#1693) a provider without `origins` sends its credential nowhere through `this.fetch()`: the request is refused before the credential is resolved, with `CredentialOriginNotAllowedError` (now an `@frontmcp/auth` error with the code `CREDENTIAL_ORIGIN_NOT_ALLOWED`, masked in production), whose message names `origins`. The refusal comes on first use, since only the tool's code knows which providers it passes to `this.fetch()`; the startup notice is gone. Unchanged: a provider read only through `this.authProviders.get()` or `headers()` needs no `origins`, a provider with `origins` works as in 1.15, and loopback, private and link-local addresses are still refused unless an entry lists the exact origin (`fetch.egress`, BC2-028, also applies). `providerHeadersCredentials()` takes `originsOf` as a required argument. To prepare: for each provider the 1.15 notice names, find the `this.fetch()` calls that pass it and list their origins: `https://api.example.com`, or `https://*.example.com` for every subdomain; a provider no `this.fetch()` passes needs nothing.
 
 **Before:**
 
@@ -250,8 +250,10 @@ In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's cred
 **After:**
 
 ```typescript
-// 2.0, and 1.15 with origins: the credential goes only to the listed origins
+// 2.0: the credential goes only to the listed origins; without origins, this.fetch() refuses it
 { name: 'crm', scope: 'user', loading: 'lazy', factory, origins: ['https://api.crm.example'] }
+// this.fetch('https://api.crm.example/contacts', { credentials: { provider: 'crm' } }) sends it
+// this.fetch('https://other.example/', { credentials: { provider: 'crm' } }) -> CREDENTIAL_ORIGIN_NOT_ALLOWED
 ```
 
 **Automatic fix:** no
