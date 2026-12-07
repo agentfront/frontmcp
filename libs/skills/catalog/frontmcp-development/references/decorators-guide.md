@@ -618,7 +618,9 @@ plugin provider that injects `ScopeEntry` can still register one at run time: `a
 
 Give it a name of its own: a class registered under the name of a flow another class registered, a built-in one such as
 `tools:list-tools` included, is refused with `FlowNameConflictError`, and the registered flow stays (BC2-012).
-Registering the same class again is allowed. To change a built-in flow, hook its stages.
+Registering the same class again is allowed. To change a built-in flow, hook its stages. One flow class declared by two
+apps, or by an app and `@FrontMcp({ flows })`, fails startup with `FlowOwnerConflictError`: a flow runs with one owner's
+providers and hooks. A lazy app cannot declare flows.
 
 ---
 

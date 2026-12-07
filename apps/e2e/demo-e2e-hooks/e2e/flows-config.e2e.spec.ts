@@ -11,10 +11,10 @@ test.describe('Flows in the config E2E', () => {
     expect(await response.json()).toEqual({ status: 'up', registeredBy: 'FrontMcp.flows' });
   });
 
-  test("runs a flow @App registered, with the app's provider", async ({ mcp }) => {
+  test("runs a flow @App registered, with the app's providers, a per-request one included", async ({ mcp }) => {
     const result = await mcp.tools.call('ticket_owner', {});
 
     expect(result).toBeSuccessful();
-    expect(result.json()).toEqual({ ticket: 'T-7', owner: 'desk-team' });
+    expect(result.json()).toEqual({ ticket: 'T-7', owner: 'desk-team', visit: expect.any(Number) });
   });
 });

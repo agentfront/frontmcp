@@ -180,7 +180,8 @@ export interface LocalAppMetadata {
    * `@Flow` classes the scope serving this app registers at startup, after the built-in flows. They are the app's:
    * `this.get()` in a stage finds its providers, and its plugins' hooks run. A flow with `middleware` is mounted on
    * the HTTP server. Run one with
-   * `scope.runFlow(name, input)`; a name another flow took fails startup with `FlowNameConflictError`.
+   * `scope.runFlow(name, input)`; a name another flow took fails startup with `FlowNameConflictError`, and a flow class
+   * another app (or the server) also declares with `FlowOwnerConflictError`. A lazy app cannot declare flows.
    */
   flows?: FlowType[];
 

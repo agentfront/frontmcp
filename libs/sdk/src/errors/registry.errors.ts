@@ -146,6 +146,18 @@ export class FlowNameConflictError extends InternalMcpError {
   }
 }
 
+/** Thrown at startup when one flow class is registered for two owners (two apps, or an app and the server). */
+export class FlowOwnerConflictError extends InternalMcpError {
+  constructor(flowName: string, registeredOwner: string, replacingOwner: string) {
+    super(
+      `Flow "${flowName}" is already registered for ${registeredOwner}, so ${replacingOwner} cannot register it too. ` +
+        "A flow runs with one owner's providers and plugin hooks: declare it in one place, or give each owner a " +
+        'flow of its own.',
+      'FLOW_OWNER_CONFLICT',
+    );
+  }
+}
+
 /**
  * Thrown when a hook has an unsupported owner kind.
  */

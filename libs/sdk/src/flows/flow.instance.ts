@@ -235,7 +235,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     record: FlowRecord,
     deps: Set<Reference>,
     globalProviders: ProviderRegistry,
-    private readonly ownerAppId?: string,
+    readonly ownerAppId?: string,
   ) {
     super(scope, record);
     this.deps = [...deps];
@@ -586,6 +586,17 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     const mergedDeps = new Map(deps);
     for (const [token, instance] of views.context) {
       mergedDeps.set(token, instance as Type);
+    }
+    // An app's flow (`@App({ flows })`) gets its app's per-request providers too; the server's still win
+    const ownerProviders =
+      this.ownerAppId === undefined
+        ? undefined
+        : scope.apps.getApps().find((app) => app.id === this.ownerAppId)?.providers;
+    if (ownerProviders) {
+      const appViews = await ownerProviders.buildViews(sessionKey, new Map(mergedDeps), this.globalProviders);
+      for (const [token, instance] of appViews.context) {
+        if (!mergedDeps.has(token)) mergedDeps.set(token, instance as Type);
+      }
     }
 
     // The class's stage map is shared by every run: a run that merges hooks clones it first.

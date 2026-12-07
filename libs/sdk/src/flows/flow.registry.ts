@@ -12,7 +12,12 @@ import {
 } from '../common';
 import { FrontMcpContextStorage } from '../context';
 import { inProcessRequestContext, startsOwnRequest, type InProcessRequestMetadata } from '../context/metadata.utils';
-import { FlowNameConflictError, FlowNotRegisteredError, RegistryDependencyNotRegisteredError } from '../errors';
+import {
+  FlowNameConflictError,
+  FlowNotRegisteredError,
+  FlowOwnerConflictError,
+  RegistryDependencyNotRegisteredError,
+} from '../errors';
 import type ProviderRegistry from '../provider/provider.registry';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
 import { FlowInstance } from './flow.instance';
@@ -61,6 +66,7 @@ export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName
   protected async initialize(): Promise<void> {
     const readyArr: Promise<void>[] = [];
     for (const token of this.tokens) {
+      this.checkNameTaken(this.defs.get(token)!);
       const instance = this.initializeOne(token);
       readyArr.push(instance.ready);
     }
@@ -78,13 +84,20 @@ export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName
 
   /**
    * A class registered under the name of a flow another class runs, a built-in one included, is refused with
-   * `FlowNameConflictError` (BC2-012). Registering the same class again is allowed.
+   * `FlowNameConflictError` (BC2-012). Registering the same class again is allowed for the same owner; for another
+   * owner (another app, or an app and the server) it is refused with `FlowOwnerConflictError`, since a flow runs with
+   * one owner's providers and hooks.
    */
-  private checkNameTaken(rec: FlowRecord): void {
+  private checkNameTaken(rec: FlowRecord, ownerAppId?: string): void {
     const name = rec.metadata.name;
-    const registered = this.instances.get(name)?.record.provide;
-    if (registered === undefined || registered === rec.provide) return;
-    throw new FlowNameConflictError(name, tokenName(registered), tokenName(rec.provide));
+    const registered = this.instances.get(name);
+    if (registered === undefined) return;
+    if (registered.record.provide !== rec.provide) {
+      throw new FlowNameConflictError(name, tokenName(registered.record.provide), tokenName(rec.provide));
+    }
+    if (registered.ownerAppId !== ownerAppId) {
+      throw new FlowOwnerConflictError(name, flowOwnerLabel(registered.ownerAppId), flowOwnerLabel(ownerAppId));
+    }
   }
 
   /**
@@ -96,7 +109,7 @@ export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName
     for (const raw of rawFlows) {
       const rec = normalizeFlow(raw);
       const provide = rec.provide;
-      this.checkNameTaken(rec);
+      this.checkNameTaken(rec, ownerAppId);
       this.tokens.add(provide);
       this.defs.set(provide, rec);
       this.graph.set(provide, new Set());
@@ -210,4 +223,9 @@ export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName
       return undefined;
     }
   }
+}
+
+/** Who a flow is registered for, in an error message. */
+function flowOwnerLabel(ownerAppId: string | undefined): string {
+  return ownerAppId === undefined ? 'the server' : `app "${ownerAppId}"`;
 }

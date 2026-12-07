@@ -6,7 +6,8 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 
-import { App, Flow, FlowBase, FlowHooksOf, LogLevel, Provider, type FlowPlan } from '../../common';
+import { App, Flow, FlowBase, FlowHooksOf, LogLevel, Provider, ProviderScope, type FlowPlan } from '../../common';
+import { FlowOwnerConflictError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
 
@@ -35,8 +36,32 @@ class DeskOwnerFlow extends FlowBase<never> {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', providers: [DeskOwner], flows: [DeskOwnerFlow] })
+const requestFlowName = 'e2e:desk-request' as const;
+let requestsBuilt = 0;
+
+@Provider({ name: 'DeskRequest', scope: ProviderScope.CONTEXT })
+class DeskRequest {
+  readonly number = ++requestsBuilt;
+}
+
+@Flow({ name: requestFlowName, plan, inputSchema: z.object({}), access: 'public' } as never)
+class DeskRequestFlow extends FlowBase<never> {
+  @(FlowHooksOf(requestFlowName as never).Stage('answer' as never))
+  async answer() {
+    this.respond({ request: this.get(DeskRequest).number } as never);
+  }
+}
+
+@App({
+  id: 'desk',
+  name: 'Desk',
+  providers: [DeskOwner, DeskRequest],
+  flows: [DeskOwnerFlow, DeskRequestFlow],
+})
 class DeskApp {}
+
+@App({ id: 'other-desk', name: 'Other Desk', providers: [DeskOwner], flows: [DeskOwnerFlow] })
+class OtherDeskApp {}
 
 describe('flows in the server and app config', () => {
   let scope: Scope;
@@ -63,6 +88,28 @@ describe('flows in the server and app config', () => {
 
   it("runs a flow @App registered, with the app's providers", async () => {
     await expect(scope.runFlowForOutput(appFlowName as never, {} as never)).resolves.toEqual({ owner: 'desk-team' });
+  });
+
+  it("runs a flow @App registered with the app's per-request providers, built for each run", async () => {
+    const first = (await scope.runFlowForOutput(requestFlowName as never, {} as never)) as { request: number };
+    const second = (await scope.runFlowForOutput(requestFlowName as never, {} as never)) as { request: number };
+
+    expect(first.request).toBeGreaterThan(0);
+    expect(second.request).not.toBe(first.request);
+  });
+
+  it.each([
+    ['two apps', { apps: [DeskApp, OtherDeskApp] }, /registered for app "desk", so app "other-desk"/],
+    ['an app and the server', { apps: [DeskApp], flows: [DeskOwnerFlow] }, /registered for the server, so app "desk"/],
+  ])('refuses one flow class declared by %s', async (_label, config, message) => {
+    const failure = FrontMcpInstance.createForGraph({
+      info: { name: 'flows-config-owners', version: '1.0.0' },
+      logging: { level: LogLevel.Off },
+      ...config,
+    } as never);
+
+    await expect(failure).rejects.toThrow(FlowOwnerConflictError);
+    await expect(failure).rejects.toThrow(message);
   });
 
   it('refuses a class that is not a @Flow', async () => {
