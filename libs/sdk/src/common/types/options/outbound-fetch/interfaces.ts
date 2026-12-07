@@ -34,4 +34,29 @@ export interface OutboundFetchOptionsInterface {
    * @default 30000
    */
   requestTimeout?: number;
+
+  /**
+   * Where `this.fetch()` may connect. By default it refuses loopback, private, link-local and cloud metadata
+   * addresses, checked after DNS on each redirect hop, and connects to the address it checked.
+   */
+  egress?: FetchEgressOptionsInterface;
+}
+
+/**
+ * The destinations `this.fetch()` may reach. A `deny` entry wins over an `allow` entry, which wins over the defaults.
+ * An entry is a host (`api.internal`, or `*.internal` for its subdomains), an IP address or a CIDR (`10.0.0.0/8`).
+ */
+export interface FetchEgressOptionsInterface {
+  /**
+   * Reach loopback, private (RFC 1918, IPv6 unique local) and carrier-grade NAT addresses. Link-local and cloud
+   * metadata addresses stay refused unless an `allow` entry names them.
+   * @default false
+   */
+  allowPrivate?: boolean;
+
+  /** Destinations reached whatever their address. A host listed here is not resolved first. @default [] */
+  allow?: string[];
+
+  /** Destinations always refused. @default [] */
+  deny?: string[];
 }

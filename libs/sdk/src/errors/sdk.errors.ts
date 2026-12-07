@@ -86,6 +86,16 @@ export class InMemoryStateError extends InternalMcpError {
 }
 
 /**
+ * Thrown by `this.fetch()` for a destination `fetch.egress` refuses: a loopback, private, link-local or cloud metadata
+ * address by default, or one a `deny` entry lists. Masked in production; the code stays.
+ */
+export class EgressDeniedError extends InternalMcpError {
+  constructor(destination: string, reason: string) {
+    super(`this.fetch() refused ${destination}: ${reason}`, 'EGRESS_DENIED');
+  }
+}
+
+/**
  * Thrown when HA (High Availability) configuration is invalid or missing.
  */
 export class HaConfigurationError extends InternalMcpError {

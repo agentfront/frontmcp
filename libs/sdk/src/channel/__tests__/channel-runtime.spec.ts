@@ -60,7 +60,7 @@ class AuditChannel extends ChannelContext {
   async onEvent(): Promise<ChannelNotification> {
     const first = await this.callTool('which_session', {});
     const second = await this.callTool('which_session', {});
-    await this.fetch('http://127.0.0.1:9/trace');
+    await this.fetch('https://trace.example.com/trace');
     seen = {
       requestId: this.context.requestId,
       sessionId: this.context.sessionId,

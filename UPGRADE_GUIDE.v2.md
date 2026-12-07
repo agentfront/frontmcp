@@ -211,14 +211,15 @@ What a production server must set, and what it gets without asking.
 
 - [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly
 - [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default
-- [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default (planned)
+- [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default
 
 Steps:
 
 1. **Auth** ([BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly)): find each `@FrontMcp` (and each `@App` of a `splitByApp` server) without `auth`. Add the mode you mean: `auth: { mode: 'public' }` keeps the server open to anyone, as 1.x served it; `transparent`, `local`, `remote` or `static` require a token.
 2. **Rate limit** ([BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default)): a production server now allows each caller 600 requests a minute and 20 calls at once. If one of your callers needs more, set `throttle.global` and `throttle.globalConcurrency`, or `throttle: { enabled: false }`. Behind a load balancer, set `FRONTMCP_TRUST_PROXY=1` so anonymous callers are not counted as one. With several instances, give `throttle.storage` a Redis store.
-3. **Verify:** start the server with `NODE_ENV=production`. It refuses to start with `AUTH_MODE_REQUIRED` while a server or app has no `auth`; its log line `GuardManager initialized` shows `hasGlobalRateLimit: true` and `hasGlobalConcurrency: true`.
+3. **Outbound requests** ([BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default)): `this.fetch` now refuses loopback, private, link-local and cloud metadata addresses, after DNS and on each redirect hop. Find each `this.fetch` that reaches localhost, a private network or a cluster-internal name, and list it: `fetch: { egress: { allow: ['orders.internal', '10.20.0.0/16'] } }`, or `fetch: { egress: { allowPrivate: true } }` for loopback and private addresses. Tests that call a local mock server through `this.fetch` need the same rule. 1.15.x had no egress check, so no warning in its logs points at these calls: search the code for `this.fetch(`.
 4. **State kept in memory** (not breaking): a production server now logs once, at startup, each store it keeps in memory (sessions, sign-ins, rate-limit counts, tasks and others) with the option that moves it to a shared store. Set those stores, or `storage: { memory: 'acknowledged' }` to keep memory on purpose; `storage: { memory: 'error' }` refuses to start instead (`IN_MEMORY_STATE`).
+5. **Verify:** start the server with `NODE_ENV=production`. It refuses to start with `AUTH_MODE_REQUIRED` while a server or app has no `auth`; its log line `GuardManager initialized` shows `hasGlobalRateLimit: true` and `hasGlobalConcurrency: true`. A `this.fetch` that the rules refuse fails with `EGRESS_DENIED`.
 
 ### Authentication
 
@@ -249,7 +250,7 @@ Public, remote and local modes.
 - [BC2-009](BREAKING_CHANGES.v2.md#bc2-009-authprovidersaccessor-requires-the-credential-lifecycle-methods): AuthProvidersAccessor requires the credential lifecycle methods
 - [BC2-010](BREAKING_CHANGES.v2.md#bc2-010-authproviders-credentials-go-only-to-the-origins-their-provider-lists): authProviders credentials go only to the origins their provider lists
 - [BC2-025](BREAKING_CHANGES.v2.md#bc2-025-the-authproviders-vault-requires-vault_secret): The authProviders vault requires VAULT_SECRET (planned)
-- [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default (planned)
+- [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
 
 <!-- TODO: what to check, what to change, how to verify -->

@@ -2923,6 +2923,7 @@ __metadata:
     reflect-metadata: "npm:^0.2.2"
     semver: "npm:^7.6.0"
     typescript: "npm:^5.9.3"
+    undici: "npm:^7.24.5"
     vectoriadb: "npm:^2.3.4"
   peerDependencies:
     "@anthropic-ai/sdk": ^0.30.0 || ^0.78.0 || ^0.104.0
