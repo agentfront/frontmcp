@@ -116,6 +116,9 @@ export const E2E_PORT_RANGES = {
   // Dev tunnel E2E tests (50830-50839)
   'demo-e2e-dev-tunnel': { start: 50830, size: 10 },
 
+  // Connected-service recipes E2E tests (50840-50849)
+  'demo-e2e-recipes': { start: 50840, size: 10 },
+
   // Mock servers and utilities (50900-50999)
   'mock-oauth': { start: 50900, size: 10 },
   'mock-api': { start: 50910, size: 10 },
