@@ -617,6 +617,7 @@ export type {
   SkillDecisionCandidate,
   SkillDecisionOptions,
   SkillDecisionRequest,
+  SkillEmbeddingOptions,
   SkillIndexCache,
   SkillIndexScoring,
   SkillValidationReport,

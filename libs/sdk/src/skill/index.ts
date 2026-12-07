@@ -267,6 +267,7 @@ export type {
   SkillDecisionOptions,
   SkillDecisionRequest,
 } from './decision/skill-decision.types';
+export type { SkillEmbeddingOptions } from './providers/skill-embedding.index';
 
 // A plugin's runtime skills: what the initialize instructions wait for, and how the catalog points to its tools
 export { SkillCatalogSourceToken } from './skill-catalog-source';
