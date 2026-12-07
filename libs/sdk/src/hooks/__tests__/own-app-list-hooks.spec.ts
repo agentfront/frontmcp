@@ -114,6 +114,21 @@ class UncoveredList extends DynamicPlugin<{ label: string }> {
   }
 }
 
+/** Reads its second tool, behind a filter that asks for two: the filter and the hook see the same slice. */
+@Plugin({ name: 'second-tool' })
+class SecondTool {
+  @ListToolsHook.Did('findTools', { filter: (ctx) => (ctx.state.tools ?? []).length >= 2 })
+  readSecond(ctx: FlowCtxOf<'tools:list-tools'>) {
+    seen['second:tools'] = [(ctx.state.tools ?? [])[1].tool.name];
+  }
+}
+
+@App({ id: 'solo', name: 'Solo', tools: [toolNamed('solo_tool')], plugins: [SecondTool] })
+class SoloApp {}
+
+@App({ id: 'pair', name: 'Pair', tools: [toolNamed('pair_one'), toolNamed('pair_two')], plugins: [SecondTool] })
+class PairApp {}
+
 @App({
   id: 'billing',
   name: 'Billing',
@@ -245,6 +260,20 @@ describe("an app's plugin hooks see only that app's entries", () => {
 
     expect(tools.map((tool) => tool.name).slice(0, 2)).toEqual(['grow', 'grow']);
     expect(tools.map((tool) => tool.name).slice(2)).toEqual(['internal_health', 'restart']);
+  });
+
+  it("checks a list hook's filter on the app's own slice, the state the hook gets", async () => {
+    server = await serve([SoloApp, OpsApp]);
+    const { tools } = await server.listTools();
+
+    expect(seen['second:tools']).toBeUndefined();
+    expect(tools.map((tool) => tool.name)).toEqual(['internal_health', 'restart', 'solo_tool']);
+
+    await server.dispose();
+    server = await serve([PairApp, OpsApp]);
+    await server.listTools();
+
+    expect(seen['second:tools']).toEqual(['pair_two']);
   });
 
   it('scopes the prompts list the same way', async () => {

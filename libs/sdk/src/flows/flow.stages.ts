@@ -15,11 +15,16 @@ export type StageEntry<C> = {
 
 export type StageMap<C> = Record<string, StageEntry<C>[]>;
 
-/** Runs one hook a plugin, app or entry injected into a flow (`run`), so the run's observers can wrap it. */
+/**
+ * Runs one hook a plugin, app or entry injected into a flow, so the run's observers can wrap it: `run` when its
+ * `filter` passes (`admitted`), else `skip`. A list flow checks `admitted` on the state the hook itself gets.
+ */
 export type HookRunner = (
   hook: { stage: string; target: unknown; metadata: HookMetadata },
-  run: () => Promise<void>,
+  steps: { admitted: () => Promise<boolean>; run: () => Promise<void>; skip: () => Promise<void> },
 ) => Promise<void>;
+
+const runAdmittedHook: HookRunner = async (_hook, { admitted, run, skip }) => ((await admitted()) ? run() : skip());
 
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
@@ -113,7 +118,7 @@ export function mergeHookMetasIntoStageMap<C>(
   table: StageMap<C>,
   metas: HookMetadata[],
   orderStart = 100_000,
-  runHook: HookRunner = (_hook, run) => run(),
+  runHook: HookRunner = runAdmittedHook,
 ) {
   let order = orderStart;
 
@@ -142,10 +147,14 @@ export function mergeHookMetasIntoStageMap<C>(
             : target?.[m.method as keyof typeof target].bind(target);
 
         if (typeof impl !== 'function') return skipHook();
-        if (m.filter && !(await m.filter(ctx))) return skipHook();
 
-        return runHook({ stage: resolved, target, metadata: m }, async () =>
-          m.type === 'around' ? impl.call(target, ctx, next) : impl.call(target, ctx),
+        return runHook(
+          { stage: resolved, target, metadata: m },
+          {
+            admitted: async () => !m.filter || !!(await m.filter(ctx)),
+            run: async () => (m.type === 'around' ? impl.call(target, ctx, next) : impl.call(target, ctx)),
+            skip: async () => skipHook(),
+          },
         );
       },
     };

@@ -617,24 +617,27 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     const traceObserver = trace && recordHookTrace(trace);
     // A list flow runs each app's hooks on that app's entries only (BC2-042)
     const listSlices = (FlowClass as typeof FlowBase).listHookSlices;
-    const runHook: HookRunner = ({ stage, target, metadata }, unsliced) => {
-      const run =
-        listSlices && runsOnOwnSlice(metadata)
-          ? () => runOnOwnSlice(context.state, scope, name, listSlices, metadata, unsliced)
-          : unsliced;
-      const installed = observersOf(currentContext);
-      const observers = traceObserver ? [...installed, traceObserver] : installed;
-      if (observers.length === 0) return run();
-      const hook = {
-        flowName: name,
-        stage,
-        type: metadata.type,
-        owner: hookOwnerName(metadata),
-        method: metadata.method,
-        target,
-        flowContext: context,
+    const runHook: HookRunner = ({ stage, target, metadata }, { admitted, run, skip }) => {
+      const observed = () => {
+        const installed = observersOf(currentContext);
+        const observers = traceObserver ? [...installed, traceObserver] : installed;
+        if (observers.length === 0) return run();
+        const hook = {
+          flowName: name,
+          stage,
+          type: metadata.type,
+          owner: hookOwnerName(metadata),
+          method: metadata.method,
+          target,
+          flowContext: context,
+        };
+        return runObservedHook(observers, hook, run, (error, observer) => this.logObserverFailure(observer, error));
       };
-      return runObservedHook(observers, hook, run, (error, observer) => this.logObserverFailure(observer, error));
+      // The filter reads the same slice the hook gets
+      const runIfAdmitted = async () => ((await admitted()) ? observed() : skip());
+      return listSlices && runsOnOwnSlice(metadata)
+        ? runOnOwnSlice(context.state, scope, name, listSlices, metadata, runIfAdmitted)
+        : runIfAdmitted();
     };
     const answer = (output: FlowOutputOf<Name> | undefined) => (trace ? withHookTrace(output, trace) : output);
 
