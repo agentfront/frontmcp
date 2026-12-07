@@ -1,6 +1,3 @@
-import { PublicMcpError } from '../../errors';
-import type { SkillsExtensionEntry } from '../../skill/sep-2640/sep-2640.skill-entry';
-import { assertSkillCatalogLoaded } from '../../skill/skill-catalog-source';
 import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -11,52 +8,19 @@ import {
   type SkillsGetResult,
 } from './skills-mcp.types';
 
-/**
- * MCP handler for `skills/get` (SEP-2640): one skill's entry by its `SKILL.md` URI, listed or hidden
- * from discovery, with the fields its `skills/list` entry has. A URI that serves no skill the caller may
- * see answers invalid params (-32602).
- */
+/** MCP handler for `skills/get` (SEP-2640): runs the `skills:get` flow. */
 export default function skillsGetRequestHandler({
   scope,
 }: McpHandlerOptions): McpHandler<SkillsGetRequest, SkillsGetResult> {
   const logger = scope.logger.child('skills-get-request-handler');
 
-  const notServed = (uri: string) => new PublicMcpError(`No skill is served at ${uri}`, 'INVALID_PARAMS', 400);
-
-  /** The entry of the skill served at `uri` that this caller may see, as its listing entry has it. */
-  const findEntry = async (uri: string, ctx: object | undefined): Promise<SkillsGetResult['skill'] | undefined> => {
-    const [
-      { canonicalUri, findSkillBySkillMdUri, isSkillShownTo, providerSkillEntry, registeredSkillEntry },
-      { parseSkillUri },
-    ] = await Promise.all([
-      import('../../skill/sep-2640/sep-2640.skill-entry.js'),
-      import('../../skill/sep-2640/sep-2640.uri.js'),
-    ]);
-    const authInfo = (ctx as { authInfo?: unknown } | undefined)?.authInfo;
-    const registry = scope.skills;
-    const skill = findSkillBySkillMdUri(scope, uri);
-    if (skill && registry) {
-      if (!(await isSkillShownTo(scope, skill, authInfo, withMcpSurface(scope, ctx ?? {})))) return undefined;
-      return registeredSkillEntry(scope, skill, authInfo);
-    }
-    const name = parseSkillUri(uri)?.skillName;
-    const entry: SkillsExtensionEntry | undefined = name
-      ? await providerSkillEntry(scope, name, authInfo, withMcpSurface(scope, ctx ?? {}))
-      : undefined;
-    return entry && canonicalUri(entry.uri) === canonicalUri(uri) ? entry : undefined;
-  };
-
   return {
     requestSchema: SkillsGetRequestSchema,
     responseSchema: SkillsGetResultSchema,
     handler: async (request: SkillsGetRequest, ctx) => {
-      const { uri } = request.params;
-      logger.verbose(`skills/get: ${uri}`);
+      logger.verbose(`skills/get: ${request.params.uri}`);
       try {
-        await assertSkillCatalogLoaded(scope);
-        const skill = await findEntry(uri, ctx);
-        if (!skill) throw notServed(uri);
-        return { skill };
+        return await scope.runFlowForOutput('skills:get', { request, ctx: withMcpSurface(scope, ctx ?? {}) });
       } catch (error) {
         throw protocolErrorOf(error, answerContextOf(request.method, ctx, { logger }));
       }
