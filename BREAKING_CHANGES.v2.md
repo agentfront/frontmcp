@@ -596,9 +596,30 @@ auth: { mode: 'remote', provider: 'https://login.example.com/tenant', clientId: 
 
 ## BC2-025: The authProviders vault requires VAULT_SECRET
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-`authProvidersVault` stops deriving its encryption key from `JWT_SECRET` when `VAULT_SECRET` is not set; 1.x already warns once (`libs/sdk/src/auth/vault/auth-providers.providers.ts`). Set `VAULT_SECRET` to the value of `JWT_SECRET` to keep reading stored credentials.
+In 1.x `authProvidersVault` encrypts the credentials it keeps in a shared store (an `authProvidersVault.storage` other than `'memory'`, or a Redis or SQLite `auth.tokenStorage`) with a key derived from `VAULT_SECRET`, else from `JWT_SECRET` (with a startup warning since 1.15), else from a random key of the process. So rotating the secret tokens are signed with made every stored credential unreadable. In 2.0 the key comes from `authProvidersVault.keys`, else `VAULT_SECRET` with the comma-separated `VAULT_SECRET_PREVIOUS`, and never from `JWT_SECRET`. A production server (`NODE_ENV=production`) whose vault keeps credentials in a shared store with neither refuses to start with `VaultSecretRequiredError` (`VAULT_SECRET_REQUIRED`), whose message names `VAULT_SECRET`, before it connects the store. Development and tests start with a random key of the process and a warning that names `VAULT_SECRET` (and, when `JWT_SECRET` is set, says to set `VAULT_SECRET` to its value), so their credentials do not survive a restart. Unchanged: a vault on a store of its own process (`storage: 'memory'`, `useSharedStorage: false`, or no Redis or SQLite `auth.tokenStorage`) needs no secret; connect links are still signed with a key derived for them alone from `VAULT_SECRET`, else `JWT_SECRET`, else a random key; the key derivation is the same, so a credential 1.x wrote under `JWT_SECRET` is read with `VAULT_SECRET` set to that value. To prepare, in 1.x already: set `VAULT_SECRET` to the value of `JWT_SECRET` on every instance. To move to a new secret later, deploy `VAULT_SECRET=<new>` with `VAULT_SECRET_PREVIOUS=<old>`, which reads what the old secret wrote and encrypts it again under the new one.
+
+**Before:**
+
+```typescript
+// 1.x, NODE_ENV=production: JWT_SECRET set, VAULT_SECRET not set
+@FrontMcp({ auth: { mode: 'local', tokenStorage: { redis: { host: 'redis' } } }, authProvidersVault: { providers } })
+// starts; credentials in Redis are encrypted with a key derived from JWT_SECRET
+// warn: authProvidersVault encrypts the credentials in auth.tokenStorage with a key derived from JWT_SECRET ...
+```
+
+**After:**
+
+```typescript
+// 2.0, NODE_ENV=production, the same server: it does not start
+// VaultSecretRequiredError (VAULT_SECRET_REQUIRED): VAULT_SECRET is required in production: authProvidersVault
+// keeps credentials in auth.tokenStorage, encrypted with a key derived from VAULT_SECRET (or authProvidersVault.keys) ...
+// 2.0: set VAULT_SECRET to the value JWT_SECRET has, and every stored credential reads as before
+VAULT_SECRET=<the value of JWT_SECRET>
+// 2.0, later: a new secret, which reads what the old one wrote and encrypts it again
+VAULT_SECRET=<new>  VAULT_SECRET_PREVIOUS=<the value of JWT_SECRET>
+```
 
 **Automatic fix:** no
 

@@ -151,7 +151,7 @@ function ringOf(pepper: string | undefined, previousPeppers: string[]): RingKey[
   if (previousPeppers.length > 0 && !pepper) {
     // A random active key would re-encrypt what the previous secrets open, and a restart could not read it again
     throw new AuthInvalidInputError(
-      'VAULT_SECRET_PREVIOUS needs a current secret: set VAULT_SECRET (or JWT_SECRET) to the secret to encrypt with',
+      'VAULT_SECRET_PREVIOUS needs a current secret: set VAULT_SECRET to the secret to encrypt with',
     );
   }
   const activeKey = pepper ? encryptionKeyFrom(pepper) : randomBytes(32);

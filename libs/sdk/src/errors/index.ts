@@ -345,6 +345,7 @@ export {
   NoProviderIdError,
   TokenLeakDetectedError,
   JwtSecretRequiredError,
+  VaultSecretRequiredError,
   JwtSecretWeakError,
   SigningKeyInvalidError,
   SessionSecretRequiredError,
