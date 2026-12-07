@@ -249,7 +249,7 @@ export function createSkillStorageProvider(
         ...memory,
         ...(defaultTopK !== undefined && { defaultTopK }),
         ...(defaultMinScore !== undefined && { defaultMinScore }),
-        ...(strategy === 'ml' && { embeddings: { modelName, cacheDir } }),
+        embeddings: strategy === 'ml' ? { modelName, cacheDir } : undefined,
         ...(logger && { logger }),
         toolValidator,
       });
