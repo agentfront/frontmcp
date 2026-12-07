@@ -33,6 +33,8 @@ const upstreamClientSecret = process.env['UPSTREAM_CLIENT_SECRET'];
 const endpointsMode = process.env['UPSTREAM_ENDPOINTS'] ?? 'explicit';
 // Provider claims to add to FrontMCP's token, comma-separated (`providerConfig.forwardClaims`); none by default.
 const forwardClaims = process.env['UPSTREAM_FORWARD_CLAIMS']?.split(',').filter(Boolean);
+// `REMOTE_DCR=1`: a production registration policy for MCP clients (`dcr`), its initial access token from the env.
+const remoteDcr = process.env['REMOTE_DCR'] === '1';
 
 @FrontMcp({
   info: { name: 'Demo Remote OAuth Proxy', version: '0.1.0' },
@@ -63,6 +65,14 @@ const forwardClaims = process.env['UPSTREAM_FORWARD_CLAIMS']?.split(',').filter(
       ...(endpointsMode === 'appended' && { discoveryEnabled: false }),
       ...(forwardClaims && { forwardClaims }),
     },
+    ...(remoteDcr && {
+      dcr: {
+        enabled: true,
+        allowedRedirectUris: ['https://client.example.com/callback'],
+        initialAccessToken: process.env['REMOTE_DCR_TOKEN'],
+        rateLimit: { maxRequests: 3 },
+      },
+    }),
   },
   transport: {
     protocol: {

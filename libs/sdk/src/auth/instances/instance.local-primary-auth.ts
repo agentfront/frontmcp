@@ -52,6 +52,7 @@ import {
   type VerifyResult,
 } from '@frontmcp/auth';
 import { TokenNotAvailableError } from '@frontmcp/auth/schemas';
+import { createGuardManager, type GuardManager, type RateLimitResult } from '@frontmcp/guard';
 import {
   getEnv,
   isProduction,
@@ -542,12 +543,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return this.dcrClientRegistryImpl;
   }
 
-  /**
-   * Resolved local-AS DCR config. Only `local` mode carries `dcr`; every other
-   * mode returns `undefined`, preserving the historical behavior exactly.
-   */
-  getDcrConfig(): DcrRegistryConfig | undefined {
-    if (isLocalMode(this.options)) {
+  /** The `dcr` policy of `local` and `remote` mode; `undefined` in every other mode. */
+  getDcrConfig(): (DcrRegistryConfig & { rateLimit?: { maxRequests: number; windowMs?: number } }) | undefined {
+    if (isLocalMode(this.options) || isRemoteMode(this.options)) {
       return this.options.dcr;
     }
     return undefined;
@@ -564,6 +562,26 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       return dcr.enabled;
     }
     return !isProduction();
+  }
+
+  /** The process-local limiter of `dcr.rateLimit` for a server without `throttle`. */
+  private dcrRateLimiter?: Promise<GuardManager>;
+
+  /** Count a registration request against `dcr.rateLimit`, per client IP; `undefined` when no limit is set. */
+  async checkDcrRegistrationRate(clientIp: string | undefined): Promise<RateLimitResult | undefined> {
+    const limit = this.getDcrConfig()?.rateLimit;
+    if (!limit) return undefined;
+    const manager =
+      this.scope.rateLimitManager ??
+      (await (this.dcrRateLimiter ??= createGuardManager({
+        config: { enabled: true, storage: { type: 'memory' } },
+        logger: this.logger,
+      })));
+    return manager.checkRateLimit(
+      'oauth:register',
+      { maxRequests: limit.maxRequests, windowMs: limit.windowMs ?? 60_000, partitionBy: 'ip' },
+      { sessionId: 'anonymous', clientIp },
+    );
   }
 
   /** Provider configurations (indexed by provider ID) */
