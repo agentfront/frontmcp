@@ -263,7 +263,11 @@ describe('authProvidersVault.source', () => {
 
     const revokeAll = await server.callTool('change', { change: 'revoke-all' }, asAlice);
 
-    expect(revokeAll.structuredContent).toEqual({ changed: null, failed: 'billing connection is locked' });
+    // The source's own message is logged only at debug (#1675)
+    expect(revokeAll.structuredContent).toEqual({
+      changed: null,
+      failed: 'authProvidersVault.source failed on the credential of auth provider "billing"',
+    });
     expect({
       crm: await keyOf('crm'),
       billing: await keyOf('billing'),

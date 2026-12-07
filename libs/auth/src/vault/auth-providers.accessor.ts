@@ -41,6 +41,8 @@ export interface AuthProvidersAccessor {
    * @param options - Retrieval options: `forceRefresh`. `scopes` and `timeout` are accepted but not applied yet
    * @returns Resolved credential or null if not available
    * @throws CredentialChangeRefusedError with `forceRefresh` on a `global` provider without `refreshableByCaller: true`
+   * @throws CredentialProviderFailedError when the provider's factory or `authProvidersVault.source` throws: a fixed
+   *   message with an error ID; the original's message is logged only at debug level (BC2-073)
    *
    * @example
    * ```typescript
@@ -109,7 +111,7 @@ export interface AuthProvidersAccessor {
    * Uses the provider's refresh function if available, otherwise calls factory.
    *
    * @param providerName - Provider name to refresh
-   * @returns New credential or null if refresh failed
+   * @returns New credential, or null if the refresh failed (logged without its message above debug level, BC2-073)
    * @throws CredentialChangeRefusedError for a `global` provider without `refreshableByCaller: true`: its credential is
    *   shared by every caller, so the stored value is left unchanged
    *
@@ -191,6 +193,7 @@ export interface AuthProvidersAccessor {
    * `revoked` change. The next `get()` runs the provider's factory again.
    *
    * @throws CredentialChangeRefusedError as {@link AuthProvidersAccessor.set} does
+   * @throws CredentialProviderFailedError when `authProvidersVault.source` fails to delete it
    */
   revoke(providerName: string): Promise<void>;
 

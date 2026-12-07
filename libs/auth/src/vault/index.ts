@@ -59,6 +59,7 @@ export {
   redactedCredential,
   credentialSecretsOf,
   withRedactedSerialization,
+  redactCredentialText,
 } from './credential-secrets';
 
 // Cache

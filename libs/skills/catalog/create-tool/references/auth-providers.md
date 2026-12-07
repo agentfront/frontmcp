@@ -276,6 +276,41 @@ const accessToken = resolved?.credential.type === 'oauth' ? resolved.credential.
 - A server whose tools must answer with a credential (a token-minting tool) sets
   `authProvidersVault: { redactToolResults: false }`.
 
+## When a factory, refresh or source throws (2.0, BC2-073)
+
+Upstream errors can carry tokens, keys or personal data in their message, so their message never reaches the client
+and is logged only at debug level.
+
+- `get()`, `headers()`, `this.fetch({ credentials })`, `revoke()` and `revokeAll()` throw `CredentialProviderFailedError`
+  (from `@frontmcp/auth`, code `CREDENTIAL_PROVIDER_FAILED`, status 502) in place of the error a provider's `factory`
+  or `authProvidersVault.source` threw. It has `provider`, `stage` (`'factory'`, `'refresh'` or `'source'`) and
+  `failure`: the original's `{ name, code, status }`.
+- The client gets a fixed message with the error ID, in production and development alike:
+  `The credential of auth provider "crm" could not be loaded (error ID: err_3f9c...)`.
+- `refresh()` still answers `null` when the refresh throws; `getMany()` leaves a failed
+  provider out.
+- What is logged, at warn level: the same text with the error ID, and `{ name, code, status }`; never the message:
+
+  ```text
+  WARN The credential of auth provider "crm" could not be loaded [err_3f9c...] { name: 'Error', code: 'E_UPSTREAM', status: 401 }
+  ```
+
+- To see the message, run with `FRONTMCP_LOG_LEVEL=debug` (or `@FrontMcp({ logging: { level: LogLevel.Debug } })`).
+  The debug line has the same error ID, and credential values replaced with `[REDACTED]`: those of the credential a
+  refresh was given, and values that look like one (`Bearer ...`, a JWT, a URL's password, `api_key=...`,
+  `"token": "..."`). Other values are not recognised, so keep production at `info`.
+- The vault's own storage errors are logged the same way.
+- To answer the user something specific, catch the error and read `failure.status`:
+
+  ```typescript
+  try {
+    await this.authProviders.get('crm');
+  } catch (error) {
+    if (error instanceof CredentialProviderFailedError && error.failure.status === 401) this.fail('Reconnect the CRM');
+    throw error;
+  }
+  ```
+
 ## Changing the caller's credential
 
 `set`, `rotate`, `revoke` and `revokeAll` change what is kept for the caller, on every instance that shares

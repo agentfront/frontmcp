@@ -1638,3 +1638,36 @@ authProvidersVault: { redactToolResults: false, providers: [/* ... */] }
 ```
 
 **Automatic fix:** no
+
+## BC2-073: Credential factory, refresh and source errors are logged and answered without their message
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x an error that an `authProvidersVault` provider's `factory` or `refresh`, or `authProvidersVault.source`, threw was logged at warn level with its message and stack, and a factory or source error came out of `this.authProviders.get()` as it was: the client got its message in development (`TOOL_EXECUTION_ERROR`), and the server's error log printed it in production. Upstream messages can carry tokens, keys or personal data (#1675). In 2.0 `get()`, `headers()`, `this.fetch(url, { credentials: { provider } })`, `revoke()` and `revokeAll()` throw `CredentialProviderFailedError` in place of it: code `CREDENTIAL_PROVIDER_FAILED`, status 502, with `provider`, `stage` (`'factory'`, `'refresh'` or `'source'`) and `failure` (`{ name, code, status }` of the original). Its message is fixed and names only the provider, and the client gets it with the error ID in production and development alike: `The credential of auth provider "crm" could not be loaded (error ID: err_...)`. The server logs one warning with the same text, the error ID and `{ name, code, status }`; the original message is logged only at debug level, with credential values replaced with `[REDACTED]`: those of the credential a refresh was given, and values that look like one (`Bearer ...`, a JWT, a URL's password, `api_key=...`, `"token": "..."`). The vault's storage errors are logged the same way, and the `CredentialStorageError` a failed vault read throws names the storage error's class instead of quoting its message. `EagerLoadResult.failed` holds the `CredentialProviderFailedError`. Unchanged: `refresh()` still answers null when the refresh throws, `getMany()` still leaves a failed provider out, and a factory that returns null is not an error. To change: code that caught the factory's or the source's own error (by class, message or one of its properties) catches `CredentialProviderFailedError`, or reads code `CREDENTIAL_PROVIDER_FAILED`, and handles the upstream detail inside the factory; a test that pinned the factory's message in a tool's answer reads the new one. To see the original messages while debugging, run with `FRONTMCP_LOG_LEVEL=debug` (or `logging: { level: LogLevel.Debug }`); keep production at `info`, since only values that look like a credential are redacted at debug level.
+
+**Before:**
+
+```typescript
+// 1.x
+factory: async () => {
+  throw new Error(`CRM refused api_key=${key}`); // logged at warn, with the key
+},
+// the tool's answer in development: Tool "sync" execution failed: CRM refused api_key=...
+```
+
+**After:**
+
+```typescript
+// 2.0: the same factory
+// the tool's answer: The credential of auth provider "crm" could not be loaded (error ID: err_3f9c...)
+// warn:  The credential of auth provider "crm" could not be loaded [err_3f9c...] { name: 'Error', status: 401 }
+// debug: The credential of auth provider "crm" could not be loaded [err_3f9c...]: CRM refused api_key=[REDACTED]
+try {
+  await this.authProviders.get('crm');
+} catch (error) {
+  if (error instanceof CredentialProviderFailedError && error.failure.status === 401) this.fail('Reconnect the CRM');
+  throw error;
+}
+```
+
+**Automatic fix:** no
