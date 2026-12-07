@@ -131,10 +131,12 @@ describe('@frontmcp/auth on a public-mode HTTP server (#948)', () => {
       `  const handler = await sdk.FrontMcpInstance.createFetchHandler({ info: { name: 'lazy-auth', version: '1.0.0' }, apps: [Calc], auth: { mode: 'public' }, logging: { level: sdk.LogLevel.Off } });`,
       `  const post = (body, extra = {}) => handler(new Request('http://localhost/', { method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(body) }));`,
       `  await (await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'lazy-auth', version: '1' } } })).text();`,
-      `  const call = await (await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'add', arguments: { a: 2, b: 3 } } })).text();`,
+      `  const answer = await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'add', arguments: { a: 2, b: 3 } } });`,
+      `  const realResponse = answer instanceof Response;`,
+      `  const call = await answer.text();`,
       `  const afterCall = authLoaded();`,
       `  const unsigned = await post({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, { authorization: 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl' });`,
-      `  process.stdout.write(JSON.stringify({ answered: call.includes('"value":"5"'), afterCall, unsignedStatus: unsigned.status, afterBearer: authLoaded() }));`,
+      `  process.stdout.write(JSON.stringify({ answered: call.includes('"value":"5"'), realResponse, afterCall, unsignedStatus: unsigned.status, afterBearer: authLoaded() }));`,
       `})();`,
     ].join('\n');
     const result = JSON.parse(
@@ -144,7 +146,13 @@ describe('@frontmcp/auth on a public-mode HTTP server (#948)', () => {
       }),
     );
 
-    expect(result).toEqual({ answered: true, afterCall: false, unsignedStatus: 200, afterBearer: true });
+    expect(result).toEqual({
+      answered: true,
+      realResponse: true,
+      afterCall: false,
+      unsignedStatus: 200,
+      afterBearer: true,
+    });
   });
 });
 

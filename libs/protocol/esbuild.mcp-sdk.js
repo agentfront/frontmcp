@@ -16,15 +16,22 @@ const lazy={};for(const name of Object.keys(zod))lazy[name]=typeof internalZ[nam
 module.exports=lazy;`;
 const SDK_PACKAGE = /^@modelcontextprotocol\/(core|server|client|node)(\/.*)?$/;
 
-// Each bundle by the SDK modules it holds; a second module of a bundle is read the first time one of its exports is
+const OWN_SOURCES = path.join(__dirname, 'src', 'mcp-sdk');
+// The SDK's Responses and Headers: plain ones inside a request the Node transport handles (src/mcp-sdk/node-web.ts)
+const NODE_WEB_GLOBALS = 'var{Response,Headers}=require("./web.js");';
+
+// Each bundle by the SDK modules it holds; a second module of a bundle is read the first time one of its exports is.
+// web and node are FrontMCP's own: the Node transport without @hono/node-server and Node's fetch implementation (#948)
 const BUNDLES = {
   core: { from: '@modelcontextprotocol/core/internal' },
   server: {
     from: '@modelcontextprotocol/server',
     lazy: { StdioServerTransport: '@modelcontextprotocol/server/stdio' },
+    banner: NODE_WEB_GLOBALS,
   },
   'server-ajv': { from: '@modelcontextprotocol/server/validators/ajv' },
-  node: { from: '@modelcontextprotocol/node' },
+  web: { file: path.join(OWN_SOURCES, 'node-web.ts') },
+  node: { file: path.join(OWN_SOURCES, 'node-streamable-http.ts') },
   client: {
     from: '@modelcontextprotocol/client',
     lazy: { StdioClientTransport: '@modelcontextprotocol/client/stdio' },
@@ -77,6 +84,9 @@ function vendorPlugin(name, owner) {
     name: 'mcp-sdk-vendor',
     setup(build) {
       build.onResolve({ filter: /.*/, namespace: NAMESPACE }, (args) => ({ path: args.path, external: true }));
+      build.onResolve({ filter: /^\.\/node-web$/ }, () =>
+        name === 'web' ? undefined : { path: './web.js', external: true },
+      );
       build.onResolve({ filter: /^[^./]/ }, (args) => {
         if (args.kind === 'entry-point') return undefined;
         if (SHIMS[args.path]) return { path: args.path, namespace: NAMESPACE, pluginData: 'shim' };
@@ -108,14 +118,19 @@ function vendorPlugin(name, owner) {
 async function buildMcpSdk(outdir) {
   mkdirSync(outdir, { recursive: true });
   for (const [name, bundle] of Object.entries(BUNDLES)) {
-    const owner = bundle.from.split('/').slice(0, 2).join('/');
+    const owner = bundle.from?.split('/').slice(0, 2).join('/') ?? '@modelcontextprotocol/server';
     await esbuild.build({
-      stdin: {
-        contents: entrySource(bundle),
-        resolveDir: process.cwd(),
-        loader: 'js',
-        sourcefile: `mcp-sdk/${name}.js`,
-      },
+      ...(bundle.file
+        ? { entryPoints: [bundle.file] }
+        : {
+            stdin: {
+              contents: entrySource(bundle),
+              resolveDir: process.cwd(),
+              loader: 'js',
+              sourcefile: `mcp-sdk/${name}.js`,
+            },
+          }),
+      ...(bundle.banner ? { banner: { js: bundle.banner } } : {}),
       outfile: path.join(outdir, `${name}.js`),
       bundle: true,
       format: 'cjs',

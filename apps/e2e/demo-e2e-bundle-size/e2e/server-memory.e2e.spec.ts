@@ -39,6 +39,8 @@ interface Measurement {
   modules: number;
   /** The packages of the server's loaded modules, by name. */
   packages: string[];
+  /** Whether Node's fetch implementation was loaded, with the `report-undici.cjs` preload. */
+  undiciLoaded?: boolean;
 }
 
 function freePort(): Promise<number> {
@@ -113,7 +115,9 @@ async function post(port: number, body: unknown, sessionId?: string | null): Pro
 }
 
 /** Starts the one-tool server and makes its first `tools/call`, which must answer 5. */
-async function startAndCall(execArgv: string[] = []): Promise<{ server: ChildProcess; firstCallMs: number }> {
+async function startAndCall(
+  execArgv: string[] = [],
+): Promise<{ server: ChildProcess; firstCallMs: number; port: number; sessionId: string | null }> {
   const port = await freePort();
   const started = performance.now();
   const server = fork(
@@ -149,7 +153,7 @@ async function startAndCall(execArgv: string[] = []): Promise<{ server: ChildPro
     const reply = await jsonRpcReply(call);
     expect(reply).toMatchObject({ id: 2, result: { content: [{ type: 'text', text: '5' }] } });
     expect((reply.result as { isError?: boolean }).isError).not.toBe(true);
-    return { server, firstCallMs: performance.now() - started };
+    return { server, firstCallMs: performance.now() - started, port, sessionId };
   } catch (error) {
     // The caller gets no child to stop when the first call fails
     server.kill('SIGKILL');
@@ -203,6 +207,40 @@ describe('a one-tool server after its first tools/call', () => {
     );
     expect(firstCallMs).toBeLessThanOrEqual(FIRST_CALL_MAX_MS);
     expect(modules).toBeLessThanOrEqual(SERVER_MODULES_MAX);
+  });
+});
+
+describe('the Streamable HTTP transport of a Node server (#948)', () => {
+  let server: ChildProcess | undefined;
+
+  afterEach(() => {
+    server?.kill('SIGKILL');
+  });
+
+  it("answers its first tools/call without loading Node's fetch implementation", async () => {
+    ({ server } = await startAndCall(['--require', resolve(__dirname, 'helpers', 'report-undici.cjs')]));
+
+    const { undiciLoaded } = await measure(server);
+    expect(undiciLoaded).toBe(false);
+  });
+
+  it('keeps a GET event stream open until the client leaves', async () => {
+    let port: number;
+    let sessionId: string | null;
+    ({ server, port, sessionId } = await startAndCall());
+    const left = new AbortController();
+
+    const stream = await fetch(`http://127.0.0.1:${port}/`, {
+      headers: { accept: 'text/event-stream', 'mcp-session-id': sessionId ?? '', 'mcp-protocol-version': '2025-11-25' },
+      signal: left.signal,
+    });
+
+    expect(stream.status).toBe(200);
+    expect(stream.headers.get('content-type')).toContain('text/event-stream');
+    left.abort();
+    // The server still answers once the stream's client has gone
+    const ping = await post(port, { jsonrpc: '2.0', id: 3, method: 'ping' }, sessionId);
+    expect(await jsonRpcReply(ping)).toMatchObject({ id: 3, result: {} });
   });
 });
 

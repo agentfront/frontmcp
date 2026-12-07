@@ -24,7 +24,7 @@ describe("@frontmcp/protocol's MCP SDK bundles", () => {
   it('are ASCII, so V8 keeps their source one byte per character', () => {
     const bundles = readdirSync(MCP_SDK_BUNDLES).filter((file) => file.endsWith('.js'));
 
-    expect(bundles.sort()).toEqual(['client.js', 'core.js', 'node.js', 'server-ajv.js', 'server.js']);
+    expect(bundles.sort()).toEqual(['client.js', 'core.js', 'node.js', 'server-ajv.js', 'server.js', 'web.js']);
     for (const bundle of bundles) {
       expect(readFileSync(join(MCP_SDK_BUNDLES, bundle), 'latin1')).not.toMatch(/[^\x00-\x7f]/);
     }
@@ -42,7 +42,7 @@ describe("@frontmcp/protocol's MCP SDK bundles", () => {
     ]);
 
     expect(result).toEqual({
-      atLoad: { bundles: ['core.js', 'server.js'], packages: [] },
+      atLoad: { bundles: ['core.js', 'server.js', 'web.js'], packages: [] },
       withValidator: [],
       withoutValidator: ['server-ajv.js'],
       zod: { bundled: ['zod.js'], packageFiles: 0 },
@@ -84,7 +84,7 @@ describe("@frontmcp/protocol's MCP SDK bundles", () => {
     ]);
 
     expect(result).toEqual({
-      withClient: { bundles: ['client.js', 'core.js', 'server.js'], crossSpawn: [] },
+      withClient: { bundles: ['client.js', 'core.js', 'server.js', 'web.js'], crossSpawn: [] },
       isClass: true,
       crossSpawn: ['index.js'],
       packages: [],
