@@ -699,3 +699,7 @@ export interface RemoteUrlAppOptions extends RemoteOptions {
   /** Include/exclude filter for selectively importing primitives */
   filter?: AppFilterConfig;
 }
+
+// An app's `auth.stdio.identity` may be a `StdioIdentityResolver`, and tsc names it in this file's declarations by
+// this re-export; without one it writes a path into the repository's auth build that a consumer cannot resolve.
+export type { StdioIdentityResolver } from '@frontmcp/auth';

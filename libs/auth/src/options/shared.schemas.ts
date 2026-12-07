@@ -9,7 +9,12 @@ import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import type { RawZodShape } from '../common/zod-utils';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
-import type { ConnectLinkConfig, SecureStoreCustomBackend } from './interfaces';
+import type {
+  ConnectLinkConfig,
+  SecureStoreCustomBackend,
+  StdioIdentityOptions,
+  StdioIdentityResolver,
+} from './interfaces';
 
 // ============================================
 // PUBLIC ACCESS CONFIG
@@ -901,3 +906,15 @@ export const tenantResolverSchema = z.custom<TenantResolver>(
 export const principalResolverSchema = z.custom<PrincipalResolver>((value) => typeof value === 'function', {
   message: 'auth.principal must be a function (claims, detected) => Partial<AuthPrincipal> | undefined',
 });
+
+/** `auth.stdio`: who calls a server over stdio, where no request carries a token. */
+export const stdioIdentitySchema = z.object({
+  identity: z.union([
+    z.literal('env'),
+    z.literal('os-user'),
+    z.custom<StdioIdentityResolver>((value) => typeof value === 'function', {
+      message: "auth.stdio.identity must be 'env', 'os-user' or a function (env) => claims",
+    }),
+  ]),
+  token: z.string().min(1).optional(),
+} satisfies RawZodShape<StdioIdentityOptions>);

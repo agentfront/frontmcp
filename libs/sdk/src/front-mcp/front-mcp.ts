@@ -18,6 +18,7 @@ import {
 } from '../common';
 import { withoutStores } from '../common/metadata/front-mcp-stores';
 import { type SqliteOptionsInput } from '../common/types/options/sqlite/schema';
+import { authInfoFromAuthorization } from '../common/utils/auth-info.utils';
 import { DirectMcpServerImpl, type DirectMcpServer, type DirectServerOptions } from '../direct';
 import {
   ContainerDisposedError,
@@ -1034,6 +1035,9 @@ export class FrontMcpInstance implements FrontMcpInterface {
    *
    * One connection serves every revision: `initialize` opens a session, a 2026-07-28 request is served statelessly.
    *
+   * Callers are anonymous unless `auth.stdio` names one, read once at startup: a token from `FRONTMCP_STDIO_TOKEN`
+   * verified as an HTTP bearer is, the OS user, or claims a function builds. A failure stops the server.
+   *
    * Log lines go to stderr and to a file under `~/.frontmcp/logs/`, never to stdout, which carries the JSON-RPC
    * frames. Without a `logging` option they are written as with `logging: {}`: at `FRONTMCP_LOG_LEVEL`, or `info`.
    *
@@ -1215,6 +1219,9 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
       // Generate session ID for stdio connection
       const sessionId = `stdio:${randomUUID()}`;
+      const { resolveStdioAuthorization } = await import('../auth/stdio-identity.js');
+      const callerAuthorization = await resolveStdioAuthorization(scope);
+      const callerAuthInfo = callerAuthorization && authInfoFromAuthorization(callerAuthorization);
 
       // Register handlers with auth context injection
       const handlers = createMcpHandlers({ scope, serverOptions, composeInstructions });
@@ -1227,7 +1234,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
           const existingAuthInfo = ctx?.['authInfo'] as Record<string, unknown> | undefined;
           const enrichedCtx = {
             ...ctx,
-            authInfo: { ...existingAuthInfo, sessionId },
+            authInfo: { ...existingAuthInfo, ...callerAuthInfo, sessionId },
           };
           // The cast is safe: request type matches handler.requestSchema
 
@@ -1244,7 +1251,11 @@ export class FrontMcpInstance implements FrontMcpInterface {
       const overIpc = isIpcStdioRequested();
       const stdioTransport = overIpc ? new IpcServerTransport() : new StdioServerTransport();
       // The router serves MCP 2026-07-28 messages itself and passes the rest to the session-era server.
-      const transport = new StdioRevisionRouter(stdioTransport, { scope, principal: sessionId });
+      const transport = new StdioRevisionRouter(stdioTransport, {
+        scope,
+        principal: sessionId,
+        authorization: callerAuthorization,
+      });
       startupCleanups.push(() => transport.close());
       await mcpServer.connect(transport);
       // The transport now owns stdin/stdout — the guard must stay set even on a

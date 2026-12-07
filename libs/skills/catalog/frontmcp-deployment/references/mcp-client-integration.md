@@ -142,6 +142,11 @@ The most common transport. The MCP client spawns your server as a child process 
   When stdin ends, the requests still in flight are answered first (for up to
   2 seconds), so `cat requests.jsonl | node dist/main.js` gets every reply.
   `lifecycle: { exitWhenOrphaned: false }` turns this off
+- **Caller identity** — callers are anonymous unless `auth.stdio` names one
+  (from 2.0): `identity: 'env'` verifies the token in `FRONTMCP_STDIO_TOKEN`
+  (set it in the client config's `env`) with the server's auth mode,
+  `'os-user'` names the OS user, a function builds claims from the environment.
+  See `configure-auth`
 
 ### npx (published npm package)
 

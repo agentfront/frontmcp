@@ -64,8 +64,8 @@ export interface RuntimeMatrixOptions {
 
 export interface RuntimeConnectOptions {
   /**
-   * Bearer token the client sends, on the in-process, HTTP and Workers runtimes. Stdio has no request headers;
-   * a stdio caller's identity from its environment arrives with #1625, so stdio refuses a token.
+   * Bearer token the client sends, on the in-process, HTTP and Workers runtimes. Stdio has no request headers: the
+   * server process gets it as `FRONTMCP_STDIO_TOKEN`, which a server with `auth.stdio.identity: 'env'` verifies.
    */
   token?: string;
   /** Client name and version sent in `initialize`. */
@@ -107,6 +107,7 @@ export class RuntimeStartError extends Error {
   }
 }
 
+const STDIO_TOKEN_ENV = 'FRONTMCP_STDIO_TOKEN';
 const DEFAULT_CLIENT_INFO = { name: 'frontmcp-runtime-matrix', version: '1.0.0' };
 const DEFAULT_STARTUP_TIMEOUT_MS = 120_000;
 const HEALTH_CHECK_PATH = '/healthz';
@@ -226,13 +227,13 @@ function startStdio(options: RuntimeMatrixOptions): StartedRuntime {
   return {
     runtime: 'stdio',
     connect: async (connectOptions = {}) => {
-      if (connectOptions.token) {
-        throw new Error(
-          '[runtime: stdio] a stdio server takes no bearer token; its caller identity from the environment arrives with ' +
-            'agentfront/frontmcp#1625. Skip token tests on stdio for now.',
-        );
-      }
-      const transport = new StdioClientTransport({ command: stdio.command, args: stdio.args, cwd: stdio.cwd, env });
+      const processEnv = connectOptions.token ? { ...env, [STDIO_TOKEN_ENV]: connectOptions.token } : env;
+      const transport = new StdioClientTransport({
+        command: stdio.command,
+        args: stdio.args,
+        cwd: stdio.cwd,
+        env: processEnv,
+      });
       return clients.track(connectClient(transport, connectOptions));
     },
     stop: () => clients.closeAll(),

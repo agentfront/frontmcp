@@ -5,6 +5,7 @@ import {
   authInfoFromAuthorization,
   normalizeEntryPrefix,
   normalizeScopeBase,
+  type Authorization,
   type AuthorizationAuthInfo,
 } from '../common';
 import { PublicMcpError, SessionVerificationFailedError, UnauthorizedError } from '../errors';
@@ -17,6 +18,18 @@ import type { Scope } from '../scope/scope.instance';
  */
 export async function authInfoForToken(scope: Scope, token: string): Promise<Partial<AuthorizationAuthInfo>> {
   if (scope.auth instanceof DirectPublicAuth) return {};
+  const authorization = await verifyTokenAsLocalRequest(scope, token);
+  if (isAnonymousSubject(authorization.user.sub)) return {};
+  return authInfoFromAuthorization(authorization);
+}
+
+/**
+ * Verify `token` as `session:verify` verifies the Bearer token of a request to `localhost`: the server's auth mode
+ * decides, exactly as over HTTP.
+ *
+ * @throws UnauthorizedError when the auth refuses the token, PublicMcpError when it lacks the required scopes
+ */
+export async function verifyTokenAsLocalRequest(scope: Scope, token: string): Promise<Authorization> {
   const mcpPath = `${normalizeEntryPrefix(scope.entryPath)}${normalizeScopeBase(scope.routeBase)}` || '/';
   const request = {
     method: 'POST',
@@ -33,6 +46,5 @@ export async function authInfoForToken(scope: Scope, token: string): Promise<Par
   if (verified.kind === 'forbidden') {
     throw new PublicMcpError('The auth token lacks the scopes the server requires', 'INSUFFICIENT_SCOPE', 403);
   }
-  if (isAnonymousSubject(verified.authorization.user.sub)) return {};
-  return authInfoFromAuthorization(verified.authorization);
+  return verified.authorization;
 }

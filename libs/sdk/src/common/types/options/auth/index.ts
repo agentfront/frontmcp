@@ -53,6 +53,9 @@ export type {
   AuthExtraResult,
   AuthExtraHandler,
   AuthExtrasMap,
+  StdioIdentityClaims,
+  StdioIdentityResolver,
+  StdioIdentityOptions,
 } from '@frontmcp/auth';
 
 // ============================================

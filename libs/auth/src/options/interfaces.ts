@@ -930,6 +930,35 @@ export type AuthExtraHandler = (
 export type AuthExtrasMap = Record<string, AuthExtraHandler>;
 
 // ============================================
+// STDIO IDENTITY
+// ============================================
+
+/** The claims a stdio caller's identity carries, as a verified token's payload would: `sub` and any others. */
+export interface StdioIdentityClaims {
+  sub: string;
+  [claim: string]: unknown;
+}
+
+/** Builds a stdio caller's identity from the process environment; `undefined` leaves the caller anonymous. */
+export type StdioIdentityResolver = (
+  env: Readonly<Record<string, string | undefined>>,
+) => StdioIdentityClaims | undefined | Promise<StdioIdentityClaims | undefined>;
+
+/**
+ * Who calls a server over stdio, where no request carries a token. Read once at startup; a failure stops the server.
+ * - `'env'`: a token verified exactly as an HTTP bearer is, by the server's auth mode. It is `token`, else the
+ *   `FRONTMCP_STDIO_TOKEN` environment variable.
+ * - `'os-user'`: the local OS user, unverified (`sub` is `os-user:<name>`, with no scopes or roles). Only a mode that
+ *   admits anonymous callers accepts it.
+ * - a function of the environment: its claims are used as a verified token's (a keychain, a CLI's stored login).
+ */
+export interface StdioIdentityOptions {
+  identity: 'env' | 'os-user' | StdioIdentityResolver;
+  /** The token `'env'` verifies. @default process.env.FRONTMCP_STDIO_TOKEN */
+  token?: string;
+}
+
+// ============================================
 // AUTH MODE INTERFACES
 // ============================================
 
@@ -965,6 +994,11 @@ export interface PublicAuthOptionsInterface {
    * @default 'auto'
    */
   foreignTokens?: 'auto' | 'reject' | 'anonymous';
+  /**
+   * The identity of a caller over stdio (`FrontMcpInstance.runStdio`), which presents no token.
+   * @default none: stdio callers are anonymous
+   */
+  stdio?: StdioIdentityOptions;
 }
 
 /**
@@ -984,6 +1018,11 @@ export interface StaticAuthOptionsInterface {
   /** Realm reported in the WWW-Authenticate challenge. @default 'mcp' */
   realm?: string;
   publicAccess?: PublicAccessConfig;
+  /**
+   * The identity of a caller over stdio (`FrontMcpInstance.runStdio`), which presents no token.
+   * @default none: stdio callers are anonymous
+   */
+  stdio?: StdioIdentityOptions;
 }
 
 export interface TransparentAuthOptionsInterface {
@@ -1045,6 +1084,11 @@ export interface TransparentAuthOptionsInterface {
   allowAnonymous?: boolean;
   anonymousScopes?: string[];
   publicAccess?: PublicAccessConfig;
+  /**
+   * The identity of a caller over stdio (`FrontMcpInstance.runStdio`), which presents no token.
+   * @default none: stdio callers are anonymous
+   */
+  stdio?: StdioIdentityOptions;
 }
 
 /** The sign-in details a transparent-mode server publishes in its protected resource metadata. */
@@ -1235,6 +1279,11 @@ export interface LocalAuthOptionsInterface {
    * @see AuthExtraHandler
    */
   extras?: AuthExtrasMap;
+  /**
+   * The identity of a caller over stdio (`FrontMcpInstance.runStdio`), which presents no token.
+   * @default none: stdio callers are anonymous
+   */
+  stdio?: StdioIdentityOptions;
 }
 
 export interface RemoteAuthOptionsInterface {
@@ -1294,6 +1343,11 @@ export interface RemoteAuthOptionsInterface {
    * See {@link LocalAuthOptionsInterface.extras}.
    */
   extras?: AuthExtrasMap;
+  /**
+   * The identity of a caller over stdio (`FrontMcpInstance.runStdio`), which presents no token.
+   * @default none: stdio callers are anonymous
+   */
+  stdio?: StdioIdentityOptions;
 }
 
 // ============================================
