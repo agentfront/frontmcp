@@ -55,3 +55,12 @@ export {
   SUSPEND_AFTER_FAILURES,
   pollLeaseMs,
 } from './event';
+export { SkillsExtensionClient, SkillVerificationError, skillEntryProblems } from './skill-client';
+export {
+  EventsClient,
+  createEventWebhookReceiver,
+  EventRequestError,
+  EventSubscriptionTerminatedError,
+  DuplicateEventSubscriptionError,
+  NoCompatibleDeliveryModeError,
+} from './event-client';

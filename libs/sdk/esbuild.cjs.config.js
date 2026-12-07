@@ -46,6 +46,7 @@ const COLD_CHUNKS = {
   'direct-client': sourcePaths('direct/'),
   ha: sourcePaths('ha/', 'transport/bus/', 'transport/relay/'),
   'storage-sqlite': ['libs/storage-sqlite/'],
+  clients: sourcePaths('event-client/', 'skill-client/'),
 };
 
 const LAZY_AUTH = 'lazy-auth';

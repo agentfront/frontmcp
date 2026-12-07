@@ -150,4 +150,19 @@
       'pollLeaseMs',
     ],
   );
+  defineLazyExports(
+    () => require('./skill-client'),
+    ['SkillsExtensionClient', 'SkillVerificationError', 'skillEntryProblems'],
+  );
+  defineLazyExports(
+    () => require('./event-client'),
+    [
+      'EventsClient',
+      'createEventWebhookReceiver',
+      'EventRequestError',
+      'EventSubscriptionTerminatedError',
+      'DuplicateEventSubscriptionError',
+      'NoCompatibleDeliveryModeError',
+    ],
+  );
 }
