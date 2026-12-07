@@ -1,6 +1,6 @@
 // common/types/options/clients/schema.ts
 
-import { z } from '@frontmcp/lazy-zod';
+import { internalZ as z } from '@frontmcp/lazy-zod';
 import { validatePattern } from '@frontmcp/utils';
 
 import type { RawZodShape } from '../../common.types';
