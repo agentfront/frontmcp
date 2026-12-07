@@ -46,6 +46,7 @@ const keyProvider = (name: string, scope: CredentialProviderConfig['scope']): Cr
   scope,
   loading: 'lazy',
   factory: async () => ({ type: 'api_key', key: `${name}-key`, headerName: 'X-Api-Key' }),
+  origins: [`https://${name}.example`],
 });
 
 const alice = { authContext: { sessionId: 'alice-session', user: { sub: 'alice' } } };
