@@ -39,6 +39,7 @@ import {
   FlowControl,
   FlowHooksOf,
   GLOBAL_RATE_LIMIT_CHECKED,
+  IDEMPOTENCY_REPLAY_META,
   isOrchestratedMode,
   resolveAllowNonFinite,
   resolveOutputBudget,
@@ -100,6 +101,9 @@ import { isTaskRunContext } from '../../task/helpers/task-run-context';
 import { TASK_DEFAULTS, toWireShape, type TaskRecord } from '../../task/task.types';
 import { linkedAbortController } from '../../utils/abort.utils';
 import { appOwnerIdOf, hookOwnerIdOf, isServerEntryOwner } from '../../utils/lineage.utils';
+import { idempotencyOwner, resolveIdempotencyKey } from '../idempotency/idempotency-key';
+import { type IdempotencyClaim } from '../idempotency/idempotency-ledger';
+import { claimIdempotentCall, isFailedResult } from '../idempotency/idempotent-call';
 import { listedSurfaceOf } from '../tool-call-gate';
 import { resolveStructuredContentValidation, toolInputPolicies, toolOutputPolicies } from '../tool-output-policy';
 import { asElicitationFallback, isReturnedCallToolResult } from '../tool.utils';
@@ -199,6 +203,8 @@ const stateSchema = z.object({
   progressToken: z.union([z.string(), z.number()]).optional(),
   // JSON-RPC request ID (for elicitation routing)
   jsonRpcRequestId: z.union([z.string(), z.number()]).optional(),
+  // The call's idempotency key: a dispatcher's, the client's `_meta['frontmcp/idempotency-key']`, or its task's
+  idempotencyKey: z.string().optional(),
   // Semaphore ticket for concurrency control (set by acquireSemaphore, used by releaseSemaphore)
   semaphoreTicket: z.any().optional(),
   // Aborts the tool's this.signal: linked to the request's signal, and fired on an execution timeout
@@ -391,12 +397,16 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const taskRequest =
       params.task && typeof params.task === 'object' ? (params.task as Record<string, unknown>) : undefined;
 
+    const taskId = isTaskRunContext(ctx) ? (ctx as { taskId?: string }).taskId : undefined;
+    const idempotencyKey = resolveIdempotencyKey(ctx, params._meta, taskId);
+
     this.state.set({
       input: params,
       authInfo: ctx.authInfo,
       progressToken,
       jsonRpcRequestId,
       taskRequest,
+      idempotencyKey,
     });
     this.logger.verbose('parseInput:done');
   }
@@ -1128,7 +1138,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       // These are used by the elicit() method when throwing ElicitationFallbackRequired
       context._toolNameInternal = tool.metadata.id ?? tool.metadata.name;
       context._toolInputInternal = input.arguments;
-      context.idempotencyKey = (ctx as { idempotencyKey?: string }).idempotencyKey;
+      context.idempotencyKey = this.state.idempotencyKey;
       context._jsonRpcRequestIdInternal = this.state.jsonRpcRequestId;
       // A hook that answers with `respond(value)` ends the call before validateOutput records the output
       context._onRespondInternal = (value) => this.state.set('rawOutput', value);
@@ -1365,6 +1375,21 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // Code in the tool (and whatever it awaits) sees this tool as `getRunningTool()`, including after
     // it calls other tools, which run as themselves; and the surface of this call as
     // `getCallSurface()`, so what it does for the caller (CodeCall, the skill tools) is judged for it.
+    const idempotency = await claimIdempotentCall({
+      tool,
+      key: toolContext.idempotencyKey,
+      owner: idempotencyOwner(toolContext.tryGetContext()),
+      arguments: this.state.required.input.arguments,
+      serverTtlSeconds: this.scope.metadata.idempotency?.ttl,
+      ledger: () => (this.scope as Scope).idempotencyLedger(),
+    });
+    if (idempotency?.replay) {
+      toolContext.output = idempotency.output;
+      this.state.set('resultMeta', { ...this.state.resultMeta, [IDEMPOTENCY_REPLAY_META]: { replayed: true } });
+      this.logger.verbose('execute:done (idempotent replay)');
+      return;
+    }
+
     const running = runOnSurface(callSurfaceOf(this.input.ctx), () =>
       runAsTool({ name: tool.name, fullName: tool.fullName }, async () => {
         await this.input.ctx.beforeExecute?.();
@@ -1375,15 +1400,19 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
     try {
       await (timeoutMs ? withTimeout(() => running, timeoutMs, tool.metadata.name) : running);
+      await this.settleIdempotentCall(idempotency, toolContext.output);
       this.logger.verbose('execute:done');
     } catch (error) {
       // `this.respond(value)` set the output and ends execute(), which validateOutput and finalize treat as returned
       if (error instanceof FlowControl && error.type === 'respond') {
+        await this.settleIdempotentCall(idempotency, toolContext.output);
         this.logger.verbose('execute:done (respond)');
         return;
       }
       const redaction = redactHandedOutCredentialsInError(this.credentialsRequest(), error);
       if (redaction?.firstInRequest) this.warnRedactedCredentials(redaction.providers, 'threw an error carrying');
+      // A timed-out call may still finish: its key stays held until the lease ends, so a repeat cannot run it twice
+      if (!(error instanceof ExecutionTimeoutError)) await idempotency?.release();
       // FlowControl is a control-flow signal (this.fail / this.handled
       // from inside the tool). Re-throw without wrapping so callers (HTTP /
       // Direct / CLI) can extract the originating error from `originalError`
@@ -1513,6 +1542,19 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       // must reach the client as INVALID_OUTPUT, not wrapped with its stack.
       // Any FrontMCP error (a guard's limit included) keeps its own code; anything else is TOOL_EXECUTION_ERROR.
       throw entryFailure(error, (cause) => new ToolExecutionError(tool.metadata.name, cause));
+    }
+  }
+
+  /** Keep a successful result for the call's key, or free the key of a failed one so the call can be sent again. */
+  private async settleIdempotentCall(claim: IdempotencyClaim | undefined, output: unknown): Promise<void> {
+    if (!claim || claim.replay) return;
+    try {
+      await (isFailedResult(output) ? claim.release() : claim.complete(output));
+    } catch (error) {
+      this.logger.warn('execute: could not store the idempotent result; a repeat runs the tool again', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      await claim.release().catch(() => undefined);
     }
   }
 

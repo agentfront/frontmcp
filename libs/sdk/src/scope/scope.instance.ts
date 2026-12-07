@@ -98,6 +98,7 @@ import SkillRegistry from '../skill/skill.registry';
 import { LiveSurface } from '../surface/live-surface';
 import type { InProcessTaskRunner, TaskRegistry, TaskStore, TaskStoreResult } from '../task';
 import { resolvesToUpstashTaskBackend } from '../task/store/task-backend.utils';
+import type { IdempotencyLedger } from '../tool/idempotency/idempotency-ledger';
 import { describeUnlistedOutputSchemas } from '../tool/tool-output-policy';
 import { ToolInstance } from '../tool/tool.instance';
 import ToolRegistry from '../tool/tool.registry';
@@ -231,6 +232,8 @@ export class Scope extends ScopeEntry {
 
   /** Lazy-initialized elicitation store for distributed elicitation support */
   private _elicitationStore?: ElicitationStore;
+  private idempotencySqlite?: SqliteOptionsInput & { path: string };
+  private idempotencyLedgerPromise?: Promise<IdempotencyLedger>;
   /** Backend type for the elicitation store (used by the orphan-sqlite WARN guard). */
   private elicitationBackendType?: 'memory' | 'redis' | 'upstash' | 'sqlite' | 'auto';
   private _persistentQuestions?: PersistentQuestions;
@@ -433,6 +436,7 @@ export class Scope extends ScopeEntry {
     // The resolved config flows into transport persistence + tasks +
     // elicitation so every consumer sees the same path.
     const resolvedTopLevelSqlite = await this.resolveTopLevelSqlite();
+    this.idempotencySqlite = resolvedTopLevelSqlite;
 
     // TransportService — pass the bus for distributed mode.
     // Auto-thread top-level `sqlite` into transport persistence when the user
@@ -1948,6 +1952,21 @@ export class Scope extends ScopeEntry {
    */
   get elicitationStore(): ElicitationStore | undefined {
     return this._elicitationStore;
+  }
+
+  /** The store of `idempotent` tools' results, opened on the first call that needs it and closed with the scope. */
+  idempotencyLedger(): Promise<IdempotencyLedger> {
+    this.idempotencyLedgerPromise ??= (async () => {
+      const { openIdempotencyLedger } = await import('../tool/idempotency/idempotency-store.js');
+      const { ledger, close } = await openIdempotencyLedger({
+        idempotency: this.metadata.idempotency,
+        redis: this.metadata.redis,
+        sqlite: this.idempotencySqlite,
+      });
+      this.onDispose(close);
+      return ledger;
+    })();
+    return this.idempotencyLedgerPromise;
   }
 
   get persistentQuestions(): PersistentQuestions | undefined {

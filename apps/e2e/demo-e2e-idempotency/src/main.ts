@@ -1,0 +1,27 @@
+import { FrontMcp, LogLevel } from '@frontmcp/sdk';
+
+import { PaymentsApp } from './apps/payments';
+
+const port = parseInt(process.env['PORT'] ?? '3116', 10);
+const idpProviderUrl = process.env['IDP_PROVIDER_URL'];
+const idempotencyFile = process.env['IDEMPOTENCY_SQLITE'];
+
+@FrontMcp({
+  info: { name: 'Demo E2E Idempotency', version: '0.1.0' },
+  apps: [PaymentsApp],
+  logging: { level: LogLevel.Warn },
+  http: { port },
+  auth: idpProviderUrl
+    ? {
+        mode: 'transparent',
+        provider: idpProviderUrl,
+        providerConfig: { name: 'mock-idp', dcrEnabled: false },
+        expectedAudience: process.env['IDP_EXPECTED_AUDIENCE'] ?? idpProviderUrl,
+        requiredScopes: [],
+        allowAnonymous: false,
+      }
+    : { mode: 'public', sessionTtl: 3600, anonymousScopes: ['anonymous'] },
+  idempotency: idempotencyFile ? { store: { sqlite: { path: idempotencyFile } } } : undefined,
+  transport: { protocol: { json: true, legacy: true, strictSession: false } },
+})
+export default class Server {}

@@ -69,6 +69,10 @@
           "description": "tool({...})(handler) — when to pick over a class, register, ctx parameter."
         },
         {
+          "name": "idempotency",
+          "description": "this.idempotencyKey on every call, and @Tool({ idempotent }) to replay a repeated call's result instead of running it twice."
+        },
+        {
           "name": "input-schema",
           "description": "Define the tool's input contract — raw Zod shapes, other Standard Schema libraries, JSON Schema, refinements, defaults, optional fields."
         },

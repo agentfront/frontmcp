@@ -85,11 +85,12 @@ export abstract class ToolContext<
   declare readonly signal?: AbortSignal;
 
   /**
-   * A key for this call that stays the same each time the call is replayed, and differs for every other call: set for
-   * a call a CodeCall script makes, from the run and the call's position in it, so a resumed run's call has the key
-   * its first try had. Undefined for a client's own `tools/call`, which cannot set it: only an in-process dispatcher
-   * sets it, as `idempotencyKey` on the call context it runs `tools:call-tool` with. Pass it to the system the tool
-   * writes to, the way payment APIs take an `Idempotency-Key`, so a call that is sent again has its effect once.
+   * This call's idempotency key: the same each time the call is sent again, another for every other call. A client
+   * sends it in the request's `_meta['frontmcp/idempotency-key']`; FrontMCP sets it for the calls it makes again itself
+   * (a CodeCall script's call, from the run and the call's position; a task's run, from the task id; the re-run after
+   * an elicitation answer, from the first try), and `this.callTool(name, args, { idempotencyKey })` passes one on.
+   * Undefined when none was sent. Pass it to the system the tool writes to, the way payment APIs take an
+   * `Idempotency-Key`; or set `idempotent` on the tool, and FrontMCP replays the stored result for a repeated key.
    *
    * @example
    * ```typescript

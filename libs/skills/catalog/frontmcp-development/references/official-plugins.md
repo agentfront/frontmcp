@@ -978,6 +978,11 @@ class FileWriteTool extends ToolContext {
 
 When `approval.required` is `true`, the plugin automatically intercepts tool execution and checks approval status before allowing the tool to run.
 
+A refused call never runs, so the client sends it again once the user approves. Give such tools `idempotent: true` and
+have the client send `_meta['frontmcp/idempotency-key']`: the call sent after the approval runs once, and any repeat
+of it (a retry after a timeout) gets the stored result instead of a second run. See `create-tool`'s `idempotency`
+reference.
+
 ---
 
 ## 4. Cache Plugin (`@frontmcp/plugin-cache`)

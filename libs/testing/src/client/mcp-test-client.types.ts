@@ -394,6 +394,10 @@ export interface ToolCallOptions {
    * `notifications.collectProgress()` is active, so the server streams progress.
    */
   progressToken?: string | number;
+  /** Sent as `_meta['frontmcp/idempotency-key']`: an `idempotent` tool replays its result for a repeated key. */
+  idempotencyKey?: string;
+  /** More request `_meta` fields to send with the call. */
+  meta?: Record<string, unknown>;
 }
 
 export interface ProgressUpdate {

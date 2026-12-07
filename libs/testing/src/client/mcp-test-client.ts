@@ -550,7 +550,10 @@ export class McpTestClient {
       options: ToolCallOptions = {},
     ): Promise<ToolResultWrapper> => {
       await this.learnToolSchemas();
-      const response = await this.callTool(name, args, this.progressTokenFor(options));
+      const response = await this.callTool(name, args, this.progressTokenFor(options), {
+        ...options.meta,
+        ...(options.idempotencyKey !== undefined && { 'frontmcp/idempotency-key': options.idempotencyKey }),
+      });
       return this.wrapToolResult(response, await this.widgetResourceUriFor(name, response));
     },
   };
@@ -1304,11 +1307,13 @@ export class McpTestClient {
     name: string,
     args?: Record<string, unknown>,
     progressToken?: string | number,
+    meta: Record<string, unknown> = {},
   ): Promise<McpResponse<CallToolResult>> {
+    const requestMeta = { ...meta, ...(progressToken !== undefined && { progressToken }) };
     return this.request<CallToolResult>('tools/call', {
       name,
       arguments: args ?? {},
-      ...(progressToken !== undefined && { _meta: { progressToken } }),
+      ...(Object.keys(requestMeta).length > 0 && { _meta: requestMeta }),
     });
   }
 

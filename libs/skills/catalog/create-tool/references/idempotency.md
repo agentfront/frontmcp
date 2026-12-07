@@ -1,0 +1,102 @@
+---
+name: idempotency
+description: this.idempotencyKey on every call, and @Tool({ idempotent }) to replay a repeated call's result instead of running it twice.
+---
+
+# Idempotency keys
+
+A destructive or payment-like tool must not run twice when a client sends the same call again (a retry after a
+timeout, a call sent again after an approval). FrontMCP gives every call an idempotency key when one exists, and an
+`idempotent` tool replays its stored result for a repeated key.
+
+## Where the key comes from
+
+`this.idempotencyKey` is set, in this order, from:
+
+1. FrontMCP's own repeats: a CodeCall script's call (from the run and the call's position), the re-run after an
+   elicitation answer (the first try's key), and `this.callTool(name, args, { idempotencyKey })`.
+2. The client: `_meta['frontmcp/idempotency-key']` on `tools/call`. MCP defines no idempotency field, so FrontMCP
+   documents this one. It takes 1 to 255 printable ASCII characters; anything else is refused with `-32602`.
+3. A task's run (`params.task`): derived from the task id, so a resumed task keeps it.
+
+Without any of these it is `undefined`.
+
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "charge_card",
+    "arguments": { "amount": 40, "currency": "EUR" },
+    "_meta": { "frontmcp/idempotency-key": "order-1842" }
+  }
+}
+```
+
+## Pass it on
+
+The key works with any tool: hand it to the system the tool writes to.
+
+```typescript
+async execute(input: Input) {
+  return this.get(Payments).charge(input, { idempotencyKey: this.idempotencyKey });
+}
+```
+
+## Replay with `idempotent`
+
+```typescript
+@Tool({
+  name: 'charge_card',
+  inputSchema: { amount: z.number().positive(), currency: z.string().length(3) },
+  idempotent: { ttl: 600 }, // seconds; `true` uses idempotency.ttl, else 24 hours
+})
+class ChargeCardTool extends ToolContext {
+  async execute(input: { amount: number; currency: string }) {
+    return this.get(Payments).charge(input);
+  }
+}
+```
+
+For a call with a key, the first call claims it and runs. Then:
+
+| A later call with the same key            | Answer                                                                           |
+| ----------------------------------------- | -------------------------------------------------------------------------------- |
+| same caller, tool and arguments, finished | the stored result, with `_meta['frontmcp/idempotency']: { replayed: true }`      |
+| same caller and tool, other arguments     | `isError` result, `_meta.code: IDEMPOTENCY_KEY_CONFLICT`                         |
+| while the first call still runs           | `isError` result, `_meta.code: IDEMPOTENCY_KEY_IN_PROGRESS`; send it again later |
+| another caller                            | runs: results are kept per caller                                                |
+
+- Only a successful result is stored. A failed call (thrown, `this.fail()`, an `isError` result) frees the key, so the
+  same call can be sent again. A timed-out call keeps the key until its lease ends (its `timeout.executeMs` plus 30
+  seconds, else 5 minutes), because it may still finish.
+- The caller is the signed-in user, else the verified session. An anonymous call without a session has the key but no
+  replay, so nobody else can read its result.
+- Arguments are compared by their canonical JSON (key order does not matter).
+
+## Where results are kept
+
+```typescript
+@FrontMcp({
+  idempotency: {
+    store: { redis: { provider: 'redis', host: 'localhost' } }, // or { sqlite: { path } }, or false for memory
+    ttl: 3600, // default for tools that set `idempotent: true`
+  },
+})
+```
+
+Without `idempotency.store`, the server's `redis` is used, then its `sqlite`, then memory. Memory serves one process
+only: run more than one instance with Redis (or SQLite on one machine) so a repeat sent to another instance is
+replayed too. The store opens on the first call that needs it.
+
+## With the approval plugin
+
+A call the approval plugin refuses never runs, so it claims no key. When the user approves, the client sends the
+same call again with the same key: it runs once, and any later repeat gets the stored result.
+
+## Testing
+
+```typescript
+const first = await mcp.tools.call('charge_card', { amount: 40, currency: 'EUR' }, { idempotencyKey: 'order-1' });
+const repeat = await mcp.tools.call('charge_card', { amount: 40, currency: 'EUR' }, { idempotencyKey: 'order-1' });
+expect(repeat.raw._meta).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
+```
