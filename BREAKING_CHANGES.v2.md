@@ -1546,3 +1546,44 @@ authProvidersVault: { confirmationCode: true, providers: [/* ... */] }
 ```
 
 **Automatic fix:** no
+
+## BC2-071: Global authProviders credentials are independent of the caller
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x the context passed to an `authProvidersVault` provider's `factory` and `refresh` carried the current caller (`sessionId`, `userSub`, `userKey`, `userEmail`, `userName`) whatever the provider's scope, so a `global` factory that picked a credential by `userSub` stored the first caller's credential for every caller until its TTL; and any request could call `this.authProviders.refresh(name)` or `get(name, { forceRefresh: true })` on a `global` provider and replace the credential every caller shares (#1692). In 2.0 a `global` provider's `factory` and `refresh` get only `vault`, `metadata` and, on refresh, `existingCredential`: `sessionId`, `userSub`, `userKey`, `userEmail`, `userName`, `appId` and `toolId` are absent, and `CredentialFactoryContext.sessionId` is optional in the type. A request's `refresh(name)` or `get(name, { forceRefresh: true })` of a `global` provider throws `CredentialChangeRefusedError` (code `CREDENTIAL_CHANGE_REFUSED`) before anything runs, and the stored credential is unchanged, unless the provider sets `refreshableByCaller: true`. Unchanged: `user` and `session` providers, whose factory gets the caller and whose caller can refresh them; a `global` credential that is missing or expired is still acquired by the factory on the next `get()`; `set()`, `rotate()` and `revoke()` of a `global` provider were already refused. Also new: the `refresh` function gets the provider's `metadata`, as the factory does. To change: a `global` factory that reads the caller moves to `scope: 'user'` (or `'session'`), or reads its secret from the environment or a secret manager; a factory that reads `ctx.sessionId` as a string handles `undefined`; a `global` provider whose tools refresh it on a 401 sets `refreshableByCaller: true`.
+
+**Before:**
+
+```typescript
+// 1.x
+authProvidersVault: {
+  providers: [{
+    name: 'billing',
+    scope: 'global',
+    loading: 'lazy',
+    factory: async ({ userSub }) => ({ type: 'bearer', token: await tokenOf(userSub) }), // first caller's, for everyone
+  }],
+}
+await this.authProviders.refresh('billing'); // any request replaces the shared credential
+```
+
+**After:**
+
+```typescript
+// 2.0: a global factory gets no caller; userSub is undefined here
+authProvidersVault: {
+  providers: [
+    { name: 'billing', scope: 'global', loading: 'lazy',
+      factory: async () => ({ type: 'bearer', token: process.env.BILLING_API_KEY! }) },
+    { name: 'search', scope: 'global', loading: 'lazy', refreshableByCaller: true,
+      factory: async () => ({ type: 'bearer', token: await mintSearchToken() }) },
+    { name: 'crm', scope: 'user', loading: 'lazy',
+      factory: async ({ userSub }) => ({ type: 'bearer', token: await tokenOf(userSub) }) },
+  ],
+}
+await this.authProviders.refresh('billing'); // throws CredentialChangeRefusedError; the stored key is unchanged
+await this.authProviders.refresh('search');  // allowed: refreshableByCaller: true
+```
+
+**Automatic fix:** no

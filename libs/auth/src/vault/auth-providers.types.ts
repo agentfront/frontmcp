@@ -19,7 +19,8 @@ import type { RedisConfig } from '../session/transport-session.types';
 /**
  * Credential scope determines caching and storage behavior.
  *
- * - `global`: Shared across all sessions and users. Stored with global key.
+ * - `global`: Shared across all sessions and users. Stored with global key. Its factory gets no caller identity, and a
+ *   request can refresh it only with `refreshableByCaller: true`.
  * - `user`: Scoped to a specific user. Persists across sessions for same user.
  * - `session`: Scoped to a specific session. Lost when session ends.
  */
@@ -93,12 +94,14 @@ export interface ResolvedCredential<T extends Credential = Credential> {
 // ============================================
 
 /**
- * Context passed to credential factories
+ * Context passed to credential factories and refresh functions. A `global` provider's credential is the server's, shared
+ * by every caller, so its factory and refresh get only `vault`, `metadata` and, on refresh, `existingCredential`: the
+ * caller's fields (`sessionId`, `userSub`, `userKey`, `userEmail`, `userName`, `appId`, `toolId`) are absent.
  */
 export interface CredentialFactoryContext {
-  /** Current session ID */
-  sessionId: string;
-  /** User subject identifier (from JWT sub claim) */
+  /** Current session ID; absent for a `global` provider */
+  sessionId?: string;
+  /** User subject identifier (from JWT sub claim); absent for a `global` provider */
   userSub?: string;
   /**
    * The caller's subject qualified by issuer and/or tenant, when `user`-scoped credentials are kept for that rather
@@ -107,13 +110,13 @@ export interface CredentialFactoryContext {
    * apart from every bare subject's.
    */
   userKey?: string;
-  /** User email */
+  /** User email; absent for a `global` provider */
   userEmail?: string;
-  /** User name */
+  /** User name; absent for a `global` provider */
   userName?: string;
-  /** App ID requesting the credential */
+  /** App ID requesting the credential; absent for a `global` provider */
   appId?: string;
-  /** Tool ID requesting the credential (if available) */
+  /** Tool ID requesting the credential (if available); absent for a `global` provider */
   toolId?: string;
   /** Existing credential (for refresh operations) */
   existingCredential?: Credential;
@@ -210,6 +213,14 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
   refresh?: CredentialRefreshFn<T>;
 
   /**
+   * Let a request refresh this `global` provider's credential, with `this.authProviders.refresh(name)` or
+   * `get(name, { forceRefresh: true })`, replacing the value every caller shares (default: false). Unset, both throw
+   * `CredentialChangeRefusedError` and the stored credential is unchanged; the factory still runs when the credential
+   * is missing or expired. Not read for `user` and `session` providers, whose caller can always refresh their own.
+   */
+  refreshableByCaller?: boolean;
+
+  /**
    * Optional headers generator from credential.
    * If not provided, uses default header generation logic.
    */
@@ -250,6 +261,7 @@ export const credentialProviderConfigSchema = z
     // Functions validated at runtime, not via Zod (Zod 4 compatibility)
     factory: z.any(),
     refresh: z.any().optional(),
+    refreshableByCaller: z.boolean().optional(),
     toHeaders: z.any().optional(),
     origins: z.array(z.string()).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),

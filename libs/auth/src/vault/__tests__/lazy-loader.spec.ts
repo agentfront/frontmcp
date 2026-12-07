@@ -69,6 +69,21 @@ describe('LazyCredentialLoader in-flight loads', () => {
     expect((await Promise.all([alice, bob])).map(tokenOf)).toEqual(['shared/alice', 'shared/bob']);
   });
 
+  it('share one factory call of a global provider between callers, and give it none of them', async () => {
+    const loader = new LazyCredentialLoader();
+    const { config, calls, release } = heldProvider();
+    const global = { ...config, scope: 'global' as const };
+
+    const alice = loader.load(global, callerContext('session-a', 'alice'));
+    const bob = loader.load(global, callerContext('session-b', 'bob'));
+    const loadingForCarol = loader.isLoading('github', callerContext('session-c', 'carol'));
+    release();
+
+    expect((await Promise.all([alice, bob])).map(tokenOf)).toEqual(['undefined/anonymous', 'undefined/anonymous']);
+    expect(calls).toEqual([{ vault: expect.anything(), metadata: undefined }]);
+    expect(loadingForCarol).toBe(true);
+  });
+
   it('report a load in flight for its caller only, until it settles', async () => {
     const loader = new LazyCredentialLoader();
     const { config, release } = heldProvider();

@@ -134,10 +134,13 @@ function mockResolved(
   };
 }
 
+/** The request context the accessor loads credentials for. */
+type CallerContext = CredentialFactoryContext & { sessionId: string };
+
 /**
  * Create a mock CredentialFactoryContext.
  */
-function mockContext(overrides: Partial<CredentialFactoryContext> = {}): CredentialFactoryContext {
+function mockContext(overrides: Partial<CredentialFactoryContext> = {}): CallerContext {
   return {
     sessionId: 'session-123',
     userSub: 'user-456',
@@ -574,7 +577,7 @@ describe('AuthProvidersAccessorImpl', () => {
   let baseVault: jest.Mocked<AuthorizationVault>;
   let cache: CredentialCache;
   let loader: LazyCredentialLoader;
-  let context: CredentialFactoryContext;
+  let context: CallerContext;
   let logger: AuthLogger;
 
   beforeEach(async () => {

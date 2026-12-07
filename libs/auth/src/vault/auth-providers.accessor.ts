@@ -35,6 +35,7 @@ export interface AuthProvidersAccessor {
    * @param providerName - Registered provider name (e.g., 'github', 'google')
    * @param options - Retrieval options: `forceRefresh`. `scopes` and `timeout` are accepted but not applied yet
    * @returns Resolved credential or null if not available
+   * @throws CredentialChangeRefusedError with `forceRefresh` on a `global` provider without `refreshableByCaller: true`
    *
    * @example
    * ```typescript
@@ -104,6 +105,8 @@ export interface AuthProvidersAccessor {
    *
    * @param providerName - Provider name to refresh
    * @returns New credential or null if refresh failed
+   * @throws CredentialChangeRefusedError for a `global` provider without `refreshableByCaller: true`: its credential is
+   *   shared by every caller, so the stored value is left unchanged
    *
    * @example
    * ```typescript

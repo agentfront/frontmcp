@@ -34,7 +34,7 @@ const github: CredentialProviderConfig = {
   scope: 'session',
   loading: 'lazy',
   factory: async (context: CredentialFactoryContext) => {
-    issued.sessions.push(context.sessionId);
+    issued.sessions.push(context.sessionId ?? 'none');
     return { type: 'bearer', token: issued.next };
   },
 };

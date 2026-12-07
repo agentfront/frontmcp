@@ -598,9 +598,11 @@ The `authProviders` accessor (from `@frontmcp/auth`) exposes:
 - `get(provider)` -- get the credential/token for a provider (`null` when the factory returns none).
 - `headers(provider)` -- get pre-formatted auth headers for HTTP requests (`{}` when there is none).
 - `has(provider)` -- check if a provider's credential is available.
-- `refresh(provider)` -- force refresh the credential (the provider's `refresh`, else its `factory`).
+- `refresh(provider)` -- force refresh the credential (the provider's `refresh`, else its `factory`). On a `global`
+  provider it throws `CredentialChangeRefusedError` unless the provider sets `refreshableByCaller: true` (BC2-071).
 
-The factory gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`. The server keeps the credential it
+The factory of a `user` or `session` provider gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`; a
+`global` provider's factory and `refresh` get none of them, only `vault` and `metadata` (BC2-071). The server keeps the credential it
 returns, per scope: a `global` one for every caller, a `user` one for that user in any session, a `session`
 one for that verified session; a signed-in caller without a verified session gets one `session` credential for all
 its requests, kept by its `sub` together with its token's issuer when that is not the server's own (transparent mode

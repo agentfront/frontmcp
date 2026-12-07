@@ -1,4 +1,15 @@
-import { App, Tool, ToolContext } from '@frontmcp/sdk';
+import { App, Tool, ToolContext, z } from '@frontmcp/sdk';
+
+const CALLER_FIELDS = ['sessionId', 'userSub', 'userKey', 'userEmail', 'userName', 'appId', 'toolId'];
+
+/** The caller fields each provider's factory or refresh got on its latest call (e2e/local-auth-global-providers). */
+export const callerFieldsSeen: Record<string, string[]> = {};
+
+export function recordCallerFields(provider: string, context: object): void {
+  callerFieldsSeen[provider] = CALLER_FIELDS.filter(
+    (field) => (context as Record<string, unknown>)[field] !== undefined,
+  );
+}
 
 @Tool({ name: 'read-github-credential', description: 'Read the GitHub credential of the caller', inputSchema: {} })
 class ReadGithubCredentialTool extends ToolContext {
@@ -20,9 +31,38 @@ class ReadGithubCredentialScopedTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'read-provider',
+  description: 'Read a provider credential, and the caller fields its factory got',
+  inputSchema: { provider: z.string() },
+})
+class ReadProviderTool extends ToolContext {
+  async execute({ provider }: { provider: string }) {
+    const resolved = await this.authProviders.get(provider);
+    const token = resolved?.credential.type === 'bearer' ? resolved.credential.token : null;
+    return { token, callerFields: callerFieldsSeen[provider] ?? null };
+  }
+}
+
+@Tool({
+  name: 'refresh-provider',
+  description: 'Refresh a provider credential, answering the refusal code when it is refused',
+  inputSchema: { provider: z.string() },
+})
+class RefreshProviderTool extends ToolContext {
+  async execute({ provider }: { provider: string }) {
+    try {
+      const resolved = await this.authProviders.refresh(provider);
+      return { token: resolved?.credential.type === 'bearer' ? resolved.credential.token : null };
+    } catch (error) {
+      return { refused: (error as { code?: string }).code ?? String(error) };
+    }
+  }
+}
+
 @App({
   name: 'AuthProviders',
   description: 'Reads a credential of authProvidersVault',
-  tools: [ReadGithubCredentialTool, ReadGithubCredentialScopedTool],
+  tools: [ReadGithubCredentialTool, ReadGithubCredentialScopedTool, ReadProviderTool, RefreshProviderTool],
 })
 export class AuthProvidersApp {}

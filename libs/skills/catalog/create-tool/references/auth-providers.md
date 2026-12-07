@@ -34,8 +34,11 @@ Declare which OAuth (or static-credential) providers a tool requires. Credential
 export default class Server {}
 ```
 
-- The factory gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`, and returns a credential
-  (`bearer`, `oauth`, `api_key`, `basic`, `custom`, …) or `null`.
+- The factory of a `user` or `session` provider gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`,
+  and returns a credential (`bearer`, `oauth`, `api_key`, `basic`, `custom`, …) or `null`.
+- A `global` provider holds one credential for the server, such as an API key, so its `factory` and `refresh` get no
+  caller: only `vault`, `metadata` and, on refresh, `existingCredential` (since 2.0, BC2-071). Read the secret from
+  the environment or a secret manager, never from who calls.
 - The factory runs on first access whatever `loading` says: `loading: 'eager'` and a provider's own `required` are
   accepted but not applied yet, and startup names a provider that sets them. A tool's
   `authProviders: [{ name, required }]` is what refuses a call without the credential. Likewise
@@ -68,6 +71,10 @@ export default class Server {}
   `authProvidersVault` setting; a waiter refreshes without the lock after twice that. On a store without an atomic
   set-if-absent (Cloudflare KV, or an adapter without `expireIfEquals`), refreshes run one at a time per instance only,
   with a debug log.
+- A request can't refresh a `global` provider's shared credential: `refresh(name)` and
+  `get(name, { forceRefresh: true })` throw `CredentialChangeRefusedError` and leave the stored credential as it was,
+  unless the provider sets `refreshableByCaller: true` (since 2.0, BC2-071). The factory still runs when the
+  credential is missing or expired.
 - `origins: ['https://api.example.com', 'https://*.example.com']` on a provider limits where
   `this.fetch(url, { credentials: { provider } })` sends its credential: any other origin, or a loopback, private or
   link-local address not listed exactly, is refused with `CredentialOriginNotAllowedError`. On Node.js a host a
