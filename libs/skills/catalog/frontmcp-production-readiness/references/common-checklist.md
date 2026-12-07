@@ -168,7 +168,7 @@ These checks apply to ALL deployment targets. Run them first, then proceed to yo
 - [ ] `/llm.txt` and `/skills` endpoints are tested for correct responses
 - [ ] Skill audit log enabled (`skillsConfig.audit.enabled: true`) for production
 - [ ] Audit signer is RS256 with a key rotation policy (`Rs256AuditSigner` + bundle-signing key)
-- [ ] Audit store is persistent (`StorageAdapterAuditStore` with Redis / Vercel KV / SQLite)
+- [ ] Audit store is persistent (`StorageAdapterAuditStore` with Redis / Upstash / SQLite)
 - [ ] Audit chain verifier (`verifyChain`) runs in CI on the latest tail
 - [ ] Single-writer constraint respected (v1.2.0): writes routed to a single elected leader pod
 - [ ] `instructions` is set or `skillsConfig.injectInstructions` tuned for clients

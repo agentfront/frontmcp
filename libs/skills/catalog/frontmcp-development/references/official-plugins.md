@@ -242,7 +242,7 @@ CodeCallPlugin.init({
     maxRecordBytes: 256 * 1024, // journal entries past it are left out and counted in omittedEntries
     resume: false, // true keeps each call's result in its journal entry
     maxRecordsPerOwner: 100, // new runs one owner keeps records of within ttlSeconds
-    storage: { type: 'auto' }, // createStorage(): memory, redis, vercel-kv, upstash, cloudflare-kv or sqlite
+    storage: { type: 'auto' }, // createStorage(): memory, redis, upstash, cloudflare-kv or sqlite
     namespace: 'codecall-runs',
   },
 });
@@ -463,9 +463,9 @@ class ProdServer {}
 })
 class ClientServer {}
 
-// Vercel KV
+// Upstash
 @FrontMcp({
-  plugins: [RememberPlugin.init({ type: 'vercel-kv' })],
+  plugins: [RememberPlugin.init({ type: 'upstash' })],
 })
 class VercelServer {}
 
@@ -484,13 +484,13 @@ class GlobalStoreServer {}
   scope included.
 - `redis` -- Dedicated Redis connection. Plugin manages the client lifecycle.
 - `redis-client` -- Bring your own ioredis client instance.
-- `vercel-kv` -- Vercel KV (Redis-compatible). Uses `@vercel/kv` package.
+- `upstash` -- Upstash (Redis-compatible). Uses `@upstash/redis` package.
 - `global-store` -- Reuses the Redis connection from `@FrontMcp({ redis: {...} })`.
 
 A browser build (`create()` in a web page, WebMCP) has no TCP socket for Redis. There `redis`, `redis-client` and
 `global-store` on a Redis `redis` fail startup, before anything connects, with `BrowserStoreUnavailableError`
 (`BROWSER_STORE_UNAVAILABLE`), the one error that names the server's own stores too; the message names `type: 'memory'`.
-Vercel KV, over HTTPS, is allowed, but its token is then in the page's bundle, readable by every visitor: use one that
+Upstash, over HTTPS, is allowed, but its token is then in the page's bundle, readable by every visitor: use one that
 only allows what every visitor may do. `ioredis` loads only when a Redis store is built, so a page on memory or Vercel
 KV does not bundle it, and on Node a `type: 'redis'` store connects when the first server that installs it starts; the
 servers that share one `init()` share its client. Up to 1.10 the plugin opened the Redis client anyway, and its calls
@@ -506,7 +506,7 @@ Every type takes `defaultTTL`, in seconds: an entry stored without its own `ttl`
 Up to 1.9.0 the memory and Redis stores (`global-store` on Redis included) ignored it, so those entries never expired;
 entries written before the upgrade keep no expiry until they are written again. It must be a whole number of seconds; `0` means no default expiry, and a negative or fractional value fails startup with `RememberConfigurationError`.
 The entry records that deadline as `expiresAt`, which `set()`, `getEntry()`, `remember_this` and `recall` report, and
-`update()` without a `ttl` keeps it. Up to 1.9.0 it recorded none, so they reported no expiry, and on Vercel KV an
+`update()` without a `ttl` keeps it. Up to 1.9.0 it recorded none, so they reported no expiry, and on Upstash an
 `update()` without a `ttl` gave the entry a full `defaultTTL` again. An entry stored before the upgrade still reads
 normally; its next `update()` without a `ttl` gives it `defaultTTL` from then.
 
@@ -603,7 +603,7 @@ version segment is what makes that safe -- a purge pattern of `remember:session:
 live `remember:v2:session:*` key. `global` is not versioned and not purged: neither its keys nor
 its key derivation changed.
 
-The Redis and Vercel KV stores keep each key under `keyPrefix` once. Releases up to 1.9.1 added it
+The Redis and Upstash stores keep each key under `keyPrefix` once. Releases up to 1.9.1 added it
 twice there (`remember:remember:v2:…`); such an entry is still listed and read in place (TTL kept).
 Reading never copies it, so a rollback to 1.9.1 still finds it; writing or forgetting the key removes it.
 
@@ -845,7 +845,7 @@ authInfo.extra.approvalContext = { type: 'project', identifier: resolvedProjectI
 5. Otherwise refused with state `pending` (or `expired`).
 
 Releases up to 1.8.7 refused every call of an `alwaysPrompt` tool, approved or not. The built-in store
-uses up an approval with the storage's atomic `deleteIfEquals()` (memory, Redis, Upstash, Vercel KV, SQLite),
+uses up an approval with the storage's atomic `deleteIfEquals()` (memory, Redis, Upstash, SQLite),
 so a denial or new approval recorded in the meantime is kept. On a backend without it (Cloudflare KV, or a
 `storageInstance` on IndexedDB, localStorage or files), using up an `alwaysPrompt` approval throws
 `ApprovalConfigurationError`, naming the storage types that can, and the approval is left in place; up to
@@ -1048,7 +1048,7 @@ class GlobalCacheServer {}
 - `redis` -- Dedicated Redis connection with native TTL support. Plugin manages the client.
 - `redis-client` -- Bring your own ioredis client instance; its `keyPrefix` option goes on every cache key.
 - `global-store` -- Reuses the Redis connection from `@FrontMcp({ redis: {...} })`, with its `keyPrefix` on every
-  cache key in every form of `redis` (a host, a URL, a cluster, Vercel KV, or a `client`), so servers that share one
+  cache key in every form of `redis` (a host, a URL, a cluster, Upstash, or a `client`), so servers that share one
   Redis and set different prefixes never serve each other's entries.
 
 Any other `type` (`'memcached'`) throws `CachePluginConfigurationError` from `init()`, listing these four. Up to 1.11.2
@@ -1057,7 +1057,7 @@ it started a server that cached in memory.
 In a browser build these refuse Redis as RememberPlugin's do: `redis`, `redis-client` and `global-store` on a Redis
 `redis` fail startup with `BrowserStoreUnavailableError`, in the server's one refusal, naming `type: 'memory'` (up to
 1.10 `redis` and `redis-client` threw from `init()`). `ioredis` loads only when a Redis cache is built, so a page on
-memory or Vercel KV does not bundle it. A Vercel KV `global-store` works from a page, but its token is then in the
+memory or Upstash does not bundle it. An Upstash `global-store` works from a page, but its token is then in the
 bundle, readable by every visitor: use one that only allows what every visitor may do.
 
 A build (`frontmcp build`) reads the server without building the cache store: a `global-store` builds without the
@@ -1605,7 +1605,7 @@ Every option, the folded form, `result_query` and its errors: see `result-handle
 | Pattern                  | Correct                                                            | Incorrect                                                                       | Why                                                                                                      |
 | ------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | Plugin registration      | `plugins: [RememberPlugin.init({ type: 'memory' })]`               | `plugins: [new RememberPlugin({ type: 'memory' })]`                             | Official plugins use `DynamicPlugin.init()` static method; direct instantiation bypasses provider wiring |
-| Remember storage in prod | `RememberPlugin.init({ type: 'redis', config: { host: '...' } })`  | `RememberPlugin.init({ type: 'memory' })` in production                         | Memory storage loses data on restart; use Redis or Vercel KV for persistence                             |
+| Remember storage in prod | `RememberPlugin.init({ type: 'redis', config: { host: '...' } })`  | `RememberPlugin.init({ type: 'memory' })` in production                         | Memory storage loses data on restart; use Redis or Upstash for persistence                               |
 | Cache TTL units          | `defaultTTL: 3600` (seconds)                                       | `defaultTTL: 3600000` (milliseconds)                                            | Cache TTL is in seconds, not milliseconds; 3600000 = 41 days                                             |
 | Feature flag gating      | `@Tool({ featureFlag: 'my-flag' })` on the tool decorator          | Checking `this.featureFlags.isEnabled()` inside `execute()` and returning early | Decorator-level gating hides the tool from `list_tools`; manual check still exposes it                   |
 | Dashboard (beta)         | Avoid in production — plugin is in beta and may not work correctly | `DashboardPlugin.init({})` in production                                        | Dashboard plugin is unstable; use only for local development experimentation                             |

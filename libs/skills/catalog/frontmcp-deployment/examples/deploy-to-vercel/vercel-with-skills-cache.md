@@ -2,22 +2,22 @@
 name: vercel-with-skills-cache
 reference: deploy-to-vercel
 level: intermediate
-description: Deploy a FrontMCP server to Vercel with skills enabled and KV-backed skill caching. The CLI handles the Build Output API v3 emission for you — your job is to configure the server and provision Vercel KV.
+description: Deploy a FrontMCP server to Vercel with skills enabled and KV-backed skill caching. The CLI handles the Build Output API v3 emission for you — your job is to configure the server and provision Upstash.
 tags:
   - deployment
-  - vercel-kv
+  - upstash
   - vercel
   - cache
   - skills
 features:
-  - Enabling skills cache backed by Vercel KV with a 60-second TTL
+  - Enabling skills cache backed by Upstash with a 60-second TTL
   - Setting environment variables via `vercel env add` instead of hardcoding in source
   - Letting the CLI emit the Build Output API v3 structure rather than hand-authoring `api/frontmcp.ts`
 ---
 
 # Vercel Deployment with Skills Cache
 
-Deploy a FrontMCP server to Vercel with skills enabled and KV-backed skill caching. The CLI handles the Build Output API v3 emission for you — your job is to configure the server and provision Vercel KV.
+Deploy a FrontMCP server to Vercel with skills enabled and KV-backed skill caching. The CLI handles the Build Output API v3 emission for you — your job is to configure the server and provision Upstash.
 
 ## Code
 
@@ -31,13 +31,13 @@ class MyApp {}
 @FrontMcp({
   info: { name: 'my-server', version: '1.0.0' },
   apps: [MyApp],
-  redis: { provider: 'vercel-kv' },
+  redis: { provider: 'upstash' },
   skillsConfig: {
     enabled: true,
     cache: {
       enabled: true,
-      // Reads KV_REST_API_URL / KV_REST_API_TOKEN; pass url and token to set them here instead
-      redis: { provider: 'vercel-kv' },
+      // Reads UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN; pass url and token to set them here instead
+      redis: { provider: 'upstash' },
       ttlMs: 60000,
     },
   },
@@ -46,10 +46,10 @@ export default class MyServer {}
 ```
 
 ```bash
-# Set environment variables via Vercel CLI (or link KV in the dashboard
-# to inject KV_REST_API_URL/KV_REST_API_TOKEN automatically)
-vercel env add KV_REST_API_URL "https://your-kv-store.kv.vercel-storage.com"
-vercel env add KV_REST_API_TOKEN "your-token"
+# Set environment variables via Vercel CLI (or connect the Upstash store
+# from the Vercel Marketplace, which adds its REST URL and token)
+vercel env add UPSTASH_REDIS_REST_URL "https://your-db.upstash.io"
+vercel env add UPSTASH_REDIS_REST_TOKEN "your-token"
 vercel env add NODE_ENV production
 vercel env add LOG_LEVEL info
 ```
@@ -75,7 +75,7 @@ vercel domains add mcp.example.com
 
 ## What This Demonstrates
 
-- Enabling skills cache backed by Vercel KV with a 60-second TTL
+- Enabling skills cache backed by Upstash with a 60-second TTL
 - Setting environment variables via `vercel env add` instead of hardcoding in source
 - Letting the CLI emit the Build Output API v3 structure rather than hand-authoring `api/frontmcp.ts`
 

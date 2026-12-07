@@ -48,7 +48,7 @@ export default class Server {}
 - A kept credential lasts until it expires (its `expiresAt`). One without an expiry lasts for the provider's
   `cacheTtl`, which defaults to `authProvidersVault.defaultCacheTtl` (one hour). Then the factory runs again.
 - `authProvidersVault.storage` picks the store in any auth mode, `transparent` included: `'memory'`, `{ redis }`,
-  `{ vercelKv }`, `{ upstash }`, `{ sqlite }`, or `{ adapter }` (a `StorageAdapter` you built and close, such as
+  `{ upstash }`, `{ sqlite }`, or `{ adapter }` (a `StorageAdapter` you built and close, such as
   `@frontmcp/edge`'s Durable Object store). It wins over `auth.tokenStorage` and `useSharedStorage`, and is encrypted
   the same way.
 - Without `storage`, with a Redis or SQLite `auth.tokenStorage` (`local` and `remote` modes), the credentials go to that store,
@@ -62,7 +62,7 @@ export default class Server {}
   store: the first takes a lock in the vault store (set only when absent, with a TTL) and calls the provider's
   `refresh` (else its `factory`) with a copy of the credential the vault keeps as `existingCredential`; the others wait
   and answer what it kept. The result is written only while the vault still keeps the credential it was refreshed
-  from (one compare-and-set step on memory, Redis, Upstash, Vercel KV and SQLite stores), so a later refresh never
+  from (one compare-and-set step on memory, Redis, Upstash and SQLite stores), so a later refresh never
   replaces a newer refresh token, and a `set()`, `rotate()` or `revoke()` that lands meanwhile wins. A lock lasts at
   most `lockTtl` (default 15 seconds), an optional constructor option of `AuthProvidersVault`, not an `@FrontMcp` or
   `authProvidersVault` setting; a waiter refreshes without the lock after twice that. On a store without an atomic

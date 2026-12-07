@@ -1,6 +1,6 @@
 ---
 name: setup-redis
-description: Provision and configure Redis or Vercel KV for session storage and distributed state
+description: Provision and configure Redis or Upstash for session storage and distributed state
 ---
 
 # Configure Redis for Session Storage and Distributed State
@@ -26,7 +26,7 @@ description: Provision and configure Redis or Vercel KV for session storage and 
 - Deploying a read-only MCP server with no sessions, subscriptions, or stateful tools
 - Using resource subscriptions on a single server instance -- subscriptions work in-memory out of the box
 
-> **Decision:** Use this skill to provision and connect Redis (Docker, existing instance, or Vercel KV); use `configure-session` to tune session-specific options after Redis is available.
+> **Decision:** Use this skill to provision and connect Redis (Docker, existing instance, or Upstash); use `configure-session` to tune session-specific options after Redis is available.
 
 > **Package:** `ioredis` is an optional peer of `@frontmcp/sdk`. Install it in a Node project that uses Redis (`npm i ioredis`); `frontmcp create` adds it when you pick Redis.
 
@@ -70,13 +70,13 @@ docker compose exec redis redis-cli ping
 # Expected output: PONG
 ```
 
-### Option B: Vercel KV (Vercel deployments)
+### Option B: Upstash (Vercel deployments)
 
-Vercel KV is a managed Redis-compatible store. No Docker or external Redis is needed.
+Upstash is a managed Redis reached over a REST API, through `@upstash/redis`. No Docker or external Redis is needed. It replaces Vercel KV, which FrontMCP 2.0 removes (BC2-052).
 
-1. Enable KV in the Vercel dashboard: Project Settings > Storage > Create KV Database.
-2. Vercel automatically injects `KV_REST_API_URL` and `KV_REST_API_TOKEN` environment variables.
-3. No manual connection string is needed -- the SDK detects Vercel KV environment variables automatically when `provider: 'vercel-kv'` is set.
+1. Install the client: `npm install @upstash/redis`.
+2. Create an Upstash Redis database from the Vercel Marketplace (Storage > Upstash for Redis) or in the Upstash console, and connect it to the project.
+3. Set the store's REST URL and token as `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` in the Vercel project, or pass them as `url` and `token`. A store Vercel moved from KV keeps its `KV_REST_API_URL` and `KV_REST_API_TOKEN`: pass those as `url` and `token`.
 
 ### Option C: Existing Redis Instance
 
@@ -218,7 +218,7 @@ export default class Server {}
 
 **Who owns the client:** you do. FrontMCP runs its commands on it (connecting a node-redis client that isn't open yet), never calls `quit()`/`disconnect()`/`close()` on it, and attaches no listeners to it. For pub/sub it opens copies with `duplicate()`; those are FrontMCP's and it closes them. Close your client after the server has stopped. `client` is code-only: it can't be written in a JSON config file.
 
-### For Vercel KV
+### For Upstash
 
 ```typescript
 import 'reflect-metadata';
@@ -231,8 +231,8 @@ import { FrontMcp } from '@frontmcp/sdk';
     /* ... */
   ],
   redis: {
-    provider: 'vercel-kv', // 'vercel-kv' literal (required)
-    // url and token are auto-detected from KV_REST_API_URL / KV_REST_API_TOKEN env vars
+    provider: 'upstash', // 'upstash' literal (required)
+    // url and token are auto-detected from UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN env vars
     keyPrefix: 'mcp:', // string (default: 'mcp:')
     defaultTtlMs: 3600000, // number (default: 3600000)
   },
@@ -240,15 +240,15 @@ import { FrontMcp } from '@frontmcp/sdk';
 export default class Server {}
 ```
 
-Jobs can't keep their runs in Vercel KV, since the job stores speak the Redis protocol: a `jobs.store.redis` with `provider: 'vercel-kv'` stops startup with `JobStoreNotSupportedError` (`JOB_STORE_NOT_SUPPORTED`), where up to 1.10 it connected to a Redis on localhost. A top-level Vercel KV `redis` is passed over by the jobs, which keep their runs in the top-level `sqlite`, or in memory.
+Jobs can't keep their runs in Upstash, since the job stores speak the Redis protocol: a `jobs.store.redis` with `provider: 'upstash'` stops startup with `JobStoreNotSupportedError` (`JOB_STORE_NOT_SUPPORTED`), where up to 1.10 it connected to a Redis on localhost. A top-level Upstash `redis` is passed over by the jobs, which keep their runs in the top-level `sqlite`, or in memory.
 
 If you need to pass explicit credentials (e.g., in testing or non-Vercel environments):
 
 ```typescript
 redis: {
-  provider: 'vercel-kv',
-  url: process.env['KV_REST_API_URL'],               // string (optional, default from env)
-  token: process.env['KV_REST_API_TOKEN'],           // string (optional, default from env)
+  provider: 'upstash',
+  url: process.env['UPSTASH_REDIS_REST_URL'],               // string (optional, default from env)
+  token: process.env['UPSTASH_REDIS_REST_TOKEN'],           // string (optional, default from env)
   keyPrefix: 'mcp:',
 },
 ```
@@ -257,9 +257,9 @@ redis: {
 
 You do not call any factory yourself. The SDK constructs the session store internally from the `redis` field on the `@FrontMcp` decorator. The framework handles:
 
-- Lazy-loading `ioredis` or `@vercel/kv` to avoid bundling unused dependencies
+- Lazy-loading `ioredis` or `@upstash/redis` to avoid bundling unused dependencies
 - Automatic key prefix namespacing (appends `session:` to the base prefix you supply)
-- Pre-connection for Vercel KV
+- Pre-connection for Upstash
 - Falling back to an in-memory store when no `redis` (or `sqlite`) config is provided (single-instance dev only)
 
 In other words, the only public API you interact with is the `redis: { ... }` block in the decorator config from Step 2. There is no `createSessionStore` helper exported from `@frontmcp/sdk` -- session store wiring is an internal concern of the framework.
@@ -292,9 +292,9 @@ export default class Server {}
 
 > **Single-server note:** If you run a single server instance (stdio, binary, or single-instance HTTP), resource subscriptions work in-memory without any Redis or pub/sub configuration. Skip this step for local development and single-server deployments.
 
-For **distributed multi-instance** deployments where subscription state must be shared across server instances, you need pub/sub. Pub/sub requires a real Redis instance -- Vercel KV does not support pub/sub operations.
+For **distributed multi-instance** deployments where subscription state must be shared across server instances, you need pub/sub. Pub/sub requires a real Redis instance: the `pubsub` option takes Redis only, and the `redis` option's Upstash store runs without pub/sub.
 
-For a hybrid setup (Vercel KV for sessions, Redis for pub/sub):
+For a hybrid setup (Upstash for sessions, Redis for pub/sub):
 
 ```typescript
 @FrontMcp({
@@ -303,7 +303,7 @@ For a hybrid setup (Vercel KV for sessions, Redis for pub/sub):
     /* ... */
   ],
   redis: {
-    provider: 'vercel-kv',
+    provider: 'upstash',
     keyPrefix: 'mcp:',
   },
   pubsub: {
@@ -316,9 +316,9 @@ For a hybrid setup (Vercel KV for sessions, Redis for pub/sub):
 export default class Server {}
 ```
 
-The `pubsub` field accepts the same shape as `redis` but only supports `provider: 'redis'` or the legacy format (no Vercel KV support for pub/sub).
+The `pubsub` field accepts the same shape as `redis` but only supports `provider: 'redis'` or the legacy format (no Upstash support for pub/sub).
 
-If only a Redis provider is configured (no Vercel KV), the SDK falls back to using the `redis` config for both sessions and pub/sub automatically. A separate `pubsub` config is only needed when using Vercel KV for sessions.
+If only a Redis provider is configured (no Upstash), the SDK falls back to using the `redis` config for both sessions and pub/sub automatically. A separate `pubsub` config is only needed when using Upstash for sessions.
 
 ## Step 5 -- Transport Persistence Auto-Configuration
 
@@ -333,7 +333,7 @@ Jobs use the global redis too when `jobs.store` names no backend: their runs and
 
 Background tasks, elicitation and persistent questions take the global redis as well. Each one stays in memory with its switch, while the others keep using Redis: `tasks.store: false`, `elicitation.store: false`, `elicitation.persistent.storage: { type: 'memory' }`, `jobs.store: false` (and `transport.persistence: false` for sessions). In the browser build every store that would connect to Redis (these, `throttle.storage`, `auth.tokenStorage`, `auth.secureStore`, `skillsConfig.cache.redis` and the plugins' stores) stops startup with one `BrowserStoreUnavailableError` naming each store's switch, since a page has no TCP socket; leave `redis` out of the browser build's config. `throttle.storage` is the exception twice over: with `fallback: 'memory'` (the default outside production) the guard starts on per-instance counters with one warning, and a `redis: { client }` you built is used as it is.
 
-> **Upstash or Vercel KV from a page exposes its token.** They are reached over HTTPS, so the browser build allows them, but the REST token (`UPSTASH_REDIS_REST_TOKEN`, `KV_REST_API_TOKEN`, or `token` in the config) goes into the page's bundle, where every visitor can read it and use it on the whole database. From a page, use only a token scoped to what every visitor may do (Upstash's read-only token, for example), or keep the store behind your server.
+> **Upstash from a page exposes its token.** They are reached over HTTPS, so the browser build allows them, but the REST token (`UPSTASH_REDIS_REST_TOKEN`, `UPSTASH_REDIS_REST_TOKEN`, or `token` in the config) goes into the page's bundle, where every visitor can read it and use it on the whole database. From a page, use only a token scoped to what every visitor may do (Upstash's read-only token, for example), or keep the store behind your server.
 
 This means you do not need to configure `transport.persistence` separately when using the top-level `redis` field.
 
@@ -347,9 +347,9 @@ REDIS_HOST=localhost
 REDIS_PORT=6379
 REDIS_PASSWORD=
 
-# Vercel KV (auto-injected on Vercel, manual for local testing)
-# KV_REST_API_URL=https://your-kv.kv.vercel-storage.com
-# KV_REST_API_TOKEN=your-token
+# Upstash (set in the Vercel project, and here for local testing)
+# UPSTASH_REDIS_REST_URL=https://your-db.upstash.io
+# UPSTASH_REDIS_REST_TOKEN=your-token
 
 # Pub/Sub (only if different from main Redis)
 # REDIS_PUBSUB_HOST=localhost
@@ -425,34 +425,34 @@ throttle: {
 
 ## Common Patterns
 
-| Pattern                | Recommended                                                                                | Less explicit                                           | Why                                                                                                                                                                                        |
-| ---------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Redis provider field   | `redis: { provider: 'redis', host: '...', port: 6379 }`                                    | `redis: { host: '...', port: 6379 }` without `provider` | Both forms are type-safe (the SDK's `RedisOptions` union accepts both shapes), but explicit `provider: 'redis'` improves clarity and intent                                                |
-| Environment variables  | `host: process.env['REDIS_HOST'] ?? 'localhost'`                                           | Hardcoding `host: 'redis.internal'` in source           | Hardcoded values break across environments (dev, staging, prod); always read from env with a sensible fallback                                                                             |
-| Vercel KV credentials  | Let Vercel auto-inject `KV_REST_API_URL` and `KV_REST_API_TOKEN`                           | Manually setting KV tokens in the `redis` config object | Auto-injection is safer and ensures tokens rotate correctly; manual values risk stale or committed secrets                                                                                 |
-| Docker persistence     | `command: redis-server --appendonly yes` in docker-compose                                 | Running Redis without `--appendonly` in development     | Without AOF persistence, data is lost on container restart; `--appendonly yes` preserves data across restarts                                                                              |
-| Pub/sub with Vercel KV | Separate `pubsub: { provider: 'redis', ... }` alongside `redis: { provider: 'vercel-kv' }` | Expecting Vercel KV to handle pub/sub                   | Vercel KV does not support pub/sub; a real Redis instance is required for distributed resource subscriptions (single-instance servers use in-memory subscriptions and do not need pub/sub) |
+| Pattern               | Recommended                                                                              | Less explicit                                           | Why                                                                                                                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Redis provider field  | `redis: { provider: 'redis', host: '...', port: 6379 }`                                  | `redis: { host: '...', port: 6379 }` without `provider` | Both forms are type-safe (the SDK's `RedisOptions` union accepts both shapes), but explicit `provider: 'redis'` improves clarity and intent                                                               |
+| Environment variables | `host: process.env['REDIS_HOST'] ?? 'localhost'`                                         | Hardcoding `host: 'redis.internal'` in source           | Hardcoded values break across environments (dev, staging, prod); always read from env with a sensible fallback                                                                                            |
+| Upstash credentials   | Read `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` from the environment        | Writing the token into the `redis` config object        | Environment variables keep tokens out of the source and let them rotate; written values risk stale or committed secrets                                                                                   |
+| Docker persistence    | `command: redis-server --appendonly yes` in docker-compose                               | Running Redis without `--appendonly` in development     | Without AOF persistence, data is lost on container restart; `--appendonly yes` preserves data across restarts                                                                                             |
+| Pub/sub with Upstash  | Separate `pubsub: { provider: 'redis', ... }` alongside `redis: { provider: 'upstash' }` | Expecting Upstash to handle pub/sub                     | The `redis` option's Upstash store has no pub/sub; a real Redis instance is required for distributed resource subscriptions (single-instance servers use in-memory subscriptions and do not need pub/sub) |
 
 ## Verification Checklist
 
 ### Provisioning
 
-- [ ] Redis is reachable (`redis-cli ping` returns `PONG`, or Vercel KV dashboard shows the store is active)
+- [ ] Redis is reachable (`redis-cli ping` returns `PONG`, or Upstash dashboard shows the store is active)
 - [ ] Docker container is running and healthy (`docker compose ps` shows `healthy` status)
 - [ ] For existing instances: host, port, password, and TLS settings are correct
 
 ### Configuration
 
-- [ ] The `redis` block is present in the `@FrontMcp` decorator with a valid `provider` field (`'redis'` or `'vercel-kv'`)
+- [ ] The `redis` block is present in the `@FrontMcp` decorator with a valid `provider` field (`'redis'` or `'upstash'`)
 - [ ] Environment variables (`REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`) are set in `.env`
 - [ ] `.env` file is listed in `.gitignore` -- credentials are never committed
-- [ ] For Vercel KV: `provider: 'vercel-kv'` is set and KV environment variables are present
+- [ ] For Upstash: `provider: 'upstash'` is set and KV environment variables are present
 
 ### Runtime
 
 - [ ] The server starts without Redis connection errors in the logs
 - [ ] `redis-cli keys "mcp:*"` shows keys after at least one MCP request through HTTP transport
-- [ ] For pub/sub: a separate `pubsub` config pointing to real Redis is provided when using Vercel KV for sessions
+- [ ] For pub/sub: a separate `pubsub` config pointing to real Redis is provided when using Upstash for sessions
 
 ## Troubleshooting
 
@@ -461,7 +461,7 @@ throttle: {
 | `ECONNREFUSED 127.0.0.1:6379`                                                                     | Redis is not running or Docker container is stopped              | Start the container with `docker compose up -d redis` or check the Redis service status                           |
 | `NOAUTH Authentication required`                                                                  | Password is set on Redis but not provided in config              | Add `password` to the `redis` config or set `REDIS_PASSWORD` environment variable                                 |
 | `ERR max number of clients reached`                                                               | Too many open connections from the application                   | Set `maxRetriesPerRequest` or use connection pooling; check for connection leaks                                  |
-| Vercel KV `401 Unauthorized`                                                                      | Missing or invalid KV tokens in the environment                  | Verify `KV_REST_API_URL` and `KV_REST_API_TOKEN` in the Vercel dashboard and redeploy                             |
+| Upstash `401 Unauthorized`                                                                        | Missing or invalid Upstash tokens in the environment             | Verify `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` in the Vercel dashboard and redeploy               |
 | Sessions lost after container restart                                                             | Redis running without append-only persistence                    | Add `--appendonly yes` to the Redis command in docker-compose or use a managed Redis with persistence enabled     |
 | Startup fails with `GuardStorageUnavailableError`                                                 | `throttle.storage` Redis is unreachable; rate limits fail closed | Bring Redis up, or set `throttle.storage.fallback: 'memory'` to start with per-instance counters                  |
 | Startup fails with `redis needs host or url`                                                      | Both come from variables that are unset where the server starts  | Set `REDIS_URL` (or `REDIS_HOST`) in that environment                                                             |
@@ -469,25 +469,25 @@ throttle: {
 | `None of startup nodes is available` on a TLS cluster                                             | A client of your own resolves hostnames, so TLS checks an IP     | Let FrontMCP open it (`cluster: true`), or pass `dnsLookup: (address, cb) => cb(null, address)` to your `Cluster` |
 | `redis.db is 1, but a Redis Cluster has database 0 only`                                          | `db` set beside `cluster`                                        | Drop `db` (a cluster has database 0 only)                                                                         |
 | `redis.client carries its own connection; drop host beside it`                                    | `client` and connection fields together                          | Keep one: the `client`, or `host`/`url`/`cluster`                                                                 |
-| Startup fails with `JobStoreNotSupportedError`                                                    | `jobs.store.redis` is Vercel KV, which the job stores cannot use | Point `jobs.store.redis` at a Redis server, or use `jobs.store.sqlite` or `jobs.store: false`                     |
+| Startup fails with `JobStoreNotSupportedError`                                                    | `jobs.store.redis` is Upstash, which the job stores cannot use   | Point `jobs.store.redis` at a Redis server, or use `jobs.store.sqlite` or `jobs.store: false`                     |
 | Clients get 404 for a session they just used (load-balanced)                                      | Instances run with different `MCP_SESSION_SECRET` values         | Set the same `MCP_SESSION_SECRET` on every instance                                                               |
 | A 2026-07-28 tool repeats its first question; log shows `rejected requestState` / `bad-signature` | `VAULT_SECRET`/`JWT_SECRET` unset or different per instance      | Set `VAULT_SECRET` to the same value on every instance                                                            |
 
 ## Examples
 
-| Example                                                                                   | Level        | Description                                                                                                                                   |
-| ----------------------------------------------------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`docker-redis-local-dev`](../examples/setup-redis/docker-redis-local-dev.md)             | Basic        | Provision Redis with Docker Compose and connect a FrontMCP server for local session storage.                                                  |
-| [`hybrid-vercel-kv-with-pubsub`](../examples/setup-redis/hybrid-vercel-kv-with-pubsub.md) | Advanced     | Use Vercel KV for session storage and a separate Redis instance for pub/sub resource subscriptions in distributed multi-instance deployments. |
-| [`vercel-kv-serverless`](../examples/setup-redis/vercel-kv-serverless.md)                 | Intermediate | Configure a FrontMCP server with Vercel KV as the session store for serverless deployment.                                                    |
-| [`redis-cluster-elasticache`](../examples/setup-redis/redis-cluster-elasticache.md)       | Intermediate | Run several FrontMCP instances on an AWS ElastiCache cluster (cluster mode on, TLS) with `cluster: true`.                                     |
-| [`bring-your-own-redis-client`](../examples/setup-redis/bring-your-own-redis-client.md)   | Advanced     | Hand FrontMCP an ioredis or node-redis client you built, and keep its lifecycle.                                                              |
+| Example                                                                                 | Level        | Description                                                                                                                                 |
+| --------------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`docker-redis-local-dev`](../examples/setup-redis/docker-redis-local-dev.md)           | Basic        | Provision Redis with Docker Compose and connect a FrontMCP server for local session storage.                                                |
+| [`hybrid-upstash-with-pubsub`](../examples/setup-redis/hybrid-upstash-with-pubsub.md)   | Advanced     | Use Upstash for session storage and a separate Redis instance for pub/sub resource subscriptions in distributed multi-instance deployments. |
+| [`upstash-serverless`](../examples/setup-redis/upstash-serverless.md)                   | Intermediate | Configure a FrontMCP server with Upstash as the session store for serverless deployment.                                                    |
+| [`redis-cluster-elasticache`](../examples/setup-redis/redis-cluster-elasticache.md)     | Intermediate | Run several FrontMCP instances on an AWS ElastiCache cluster (cluster mode on, TLS) with `cluster: true`.                                   |
+| [`bring-your-own-redis-client`](../examples/setup-redis/bring-your-own-redis-client.md) | Advanced     | Hand FrontMCP an ioredis or node-redis client you built, and keep its lifecycle.                                                            |
 
 > See all examples in [`examples/setup-redis/`](../examples/setup-redis/)
 
 ## Upgrading to 1.14
 
-- `redis` (and every option that takes one) also takes `cluster` and `client`; existing host/port, url, legacy and Vercel KV configs behave as before.
+- `redis` (and every option that takes one) also takes `cluster` and `client`; existing host/port, url, legacy and Upstash configs behave as before.
 - `@frontmcp/auth`'s `RedisConfig` (`auth.tokenStorage` / `auth.secureStore` `{ redis }`, `RedisSessionStore`) takes the same forms, so its `host` is optional now: code that reads `config.redis.host` checks it first, or uses `isRedisConnection()` from `@frontmcp/utils`.
 - The parsed `RedisOptions` gains a client form (`{ provider: 'redis', client, keyPrefix, defaultTtlMs }`), so after `provider === 'redis'` `host` may be undefined. `isRedisProvider()` still narrows to the host form; `isRedisConnection()` covers every form.
 - `createRedisClient()` from `@frontmcp/utils` is deprecated: `createRedisConnection()` takes the same settings plus `cluster` and `client`, and returns `{ client, owned, kind, isCluster }`.

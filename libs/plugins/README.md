@@ -70,7 +70,7 @@ and use it everywhere.
 
 | Plugin    | Main exports                      | What it does                                                                                                               | Docs                                                                  |
 | --------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Cache     | `CachePlugin`                     | Answers repeated tool calls from a store (memory, Redis or Vercel KV) instead of running the tool again. Tools opt in.     | [Cache](https://frontmcp.dev/reference/plugins/cache)                 |
+| Cache     | `CachePlugin`                     | Answers repeated tool calls from a store (memory, Redis or Upstash) instead of running the tool again. Tools opt in.       | [Cache](https://frontmcp.dev/reference/plugins/cache)                 |
 | CodeCall  | `CodeCallPlugin`                  | Puts many tools behind a few `codecall.*` meta-tools: the model searches your tools and runs short scripts that call them. | [CodeCall](https://frontmcp.dev/reference/plugins/codecall)           |
 | Dashboard | `DashboardPlugin`, `DashboardApp` | A web page and an MCP endpoint at `/dashboard` that show the server's apps, tools, resources and prompts.                  | [The dashboard](https://frontmcp.dev/reference/plugins#the-dashboard) |
 | Remember  | `RememberPlugin`                  | `this.remember`, an encrypted key-value memory for tools, kept per session, user or tool, or shared by everyone.           | [Remember](https://frontmcp.dev/reference/plugins/remember)           |

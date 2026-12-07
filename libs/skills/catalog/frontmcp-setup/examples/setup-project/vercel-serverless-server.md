@@ -2,18 +2,18 @@
 name: vercel-serverless-server
 reference: setup-project
 level: intermediate
-description: 'Configure a FrontMCP server for Vercel deployment with Vercel KV storage and modern transport protocol.'
-tags: [setup, vercel-kv, redis, vercel, session, transport]
+description: 'Configure a FrontMCP server for Vercel deployment with Upstash storage and modern transport protocol.'
+tags: [setup, upstash, redis, vercel, session, transport]
 features:
   - "`transport: { protocol: 'modern' }` for streamable HTTP with strict sessions on Vercel"
-  - "`redis: { provider: 'vercel-kv' }` for managed Redis-compatible storage without external provisioning"
+  - "`redis: { provider: 'upstash' }` for managed Redis-compatible storage without external provisioning"
   - 'Building with `frontmcp build --target vercel` for serverless output'
-  - 'Vercel KV credentials are auto-injected via environment variables'
+  - 'Upstash credentials come from `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`'
 ---
 
 # Vercel Serverless Deployment Setup
 
-Configure a FrontMCP server for Vercel deployment with Vercel KV storage and modern transport protocol.
+Configure a FrontMCP server for Vercel deployment with Upstash storage and modern transport protocol.
 
 ## Code
 
@@ -58,7 +58,7 @@ import { UsersApp } from './apps/users.app';
   info: { name: 'my-vercel-server', version: '0.1.0' },
   apps: [UsersApp],
   transport: { protocol: 'modern' },
-  redis: { provider: 'vercel-kv' },
+  redis: { provider: 'upstash' },
 })
 export default class Server {}
 ```
@@ -74,18 +74,18 @@ vercel deploy --prebuilt
 ```
 
 ```env
-# .env.local (Vercel auto-injects KV_REST_API_URL and KV_REST_API_TOKEN)
-# No manual Redis config needed for Vercel KV
+# .env.local (set the same two in the Vercel project)
+# No manual Redis config needed for Upstash
 ```
 
 ## What This Demonstrates
 
 - `transport: { protocol: 'modern' }` for streamable HTTP with strict sessions on Vercel
-- `redis: { provider: 'vercel-kv' }` for managed Redis-compatible storage without external provisioning
+- `redis: { provider: 'upstash' }` for managed Redis-compatible storage without external provisioning
 - Building with `frontmcp build --target vercel` for serverless output
-- Vercel KV credentials are auto-injected via environment variables
+- Upstash credentials come from `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`
 
 ## Related
 
 - See `setup-project` for all deployment target configurations (Lambda, Cloudflare)
-- See `setup-redis` for detailed Vercel KV setup and hybrid pub/sub configuration
+- See `setup-redis` for detailed Upstash setup and hybrid pub/sub configuration

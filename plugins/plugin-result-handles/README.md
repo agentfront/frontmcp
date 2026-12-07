@@ -198,22 +198,22 @@ handle.
 
 ## Options
 
-| Option               | Default                           | Description                                                                                                                     |
-| -------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `thresholdBytes`     | `16384`                           | Answers larger than this fold, and no `result_query` slice is larger. At least 1024.                                            |
-| `ttlSeconds`         | `600`                             | How long a folded answer can be read.                                                                                           |
-| `preview`            | `{ items: 5, chars: 500 }`        | The first `items` of each list and `chars` of each string the preview keeps.                                                    |
-| `foldPolicy`         | every answer                      | `(toolName, answer, { bytes, fullName, request }) => boolean`: which answers over the threshold fold.                           |
-| `storage`            | `{ type: 'auto' }`                | Where folded answers are kept, passed to `createStorage()` from `@frontmcp/utils`: memory, Redis, Vercel KV, Upstash or SQLite. |
-| `namespace`          | `'result-handles'`                | The key prefix of folded answers in the storage.                                                                                |
-| `resources`          | off                               | Fold `resources/read` answers too: `true`, or `(uri, answer, { bytes, fullName, request }) => boolean`.                         |
-| `slidingTtl`         | `false`                           | Each read of a handle starts its `ttlSeconds` again, so a handle in use stays readable, up to `maxLifetimeSeconds`.             |
-| `maxLifetimeSeconds` | a day, at least `ttlSeconds`      | With `slidingTtl`, how long after it was folded a handle stays readable, however often it is read.                              |
-| `maxStoredBytes`     | 64 MiB, at least `thresholdBytes` | The most bytes of folded answers each copy of the plugin keeps; past it the caller that holds the most loses its oldest.        |
+| Option               | Default                           | Description                                                                                                              |
+| -------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `thresholdBytes`     | `16384`                           | Answers larger than this fold, and no `result_query` slice is larger. At least 1024.                                     |
+| `ttlSeconds`         | `600`                             | How long a folded answer can be read.                                                                                    |
+| `preview`            | `{ items: 5, chars: 500 }`        | The first `items` of each list and `chars` of each string the preview keeps.                                             |
+| `foldPolicy`         | every answer                      | `(toolName, answer, { bytes, fullName, request }) => boolean`: which answers over the threshold fold.                    |
+| `storage`            | `{ type: 'auto' }`                | Where folded answers are kept, passed to `createStorage()` from `@frontmcp/utils`: memory, Redis, Upstash or SQLite.     |
+| `namespace`          | `'result-handles'`                | The key prefix of folded answers in the storage.                                                                         |
+| `resources`          | off                               | Fold `resources/read` answers too: `true`, or `(uri, answer, { bytes, fullName, request }) => boolean`.                  |
+| `slidingTtl`         | `false`                           | Each read of a handle starts its `ttlSeconds` again, so a handle in use stays readable, up to `maxLifetimeSeconds`.      |
+| `maxLifetimeSeconds` | a day, at least `ttlSeconds`      | With `slidingTtl`, how long after it was folded a handle stays readable, however often it is read.                       |
+| `maxStoredBytes`     | 64 MiB, at least `thresholdBytes` | The most bytes of folded answers each copy of the plugin keeps; past it the caller that holds the most loses its oldest. |
 
 Invalid options throw a `ResultHandlesConfigurationError` from `init()`, naming each problem.
 
-With `storage: { type: 'auto' }` the store is Redis, Vercel KV or Upstash when their environment variables are set,
+With `storage: { type: 'auto' }` the store is Redis or Upstash when their environment variables are set,
 and memory otherwise. Memory keeps answers in one process, so use a shared store when the server runs on several
 instances:
 

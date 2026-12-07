@@ -285,7 +285,7 @@ when it is already recorded, throws when it can't tell).
 
 On Node, the plugin keeps the `jti`s in the process's memory by default; with
 several replicas, set the `saas` source's `pushReplayStorage` to a shared store
-(`{ type: 'redis', redis: { url } }`, or `upstash`, `vercel-kv`, `sqlite`).
+(`{ type: 'redis', redis: { url } }`, or `upstash`, `sqlite`).
 
 This path is bundled by **wrangler** (not `frontmcp build`), so you maintain
 `wrangler.toml` yourself — it needs a `[[kv_namespaces]] binding = "BUNDLE_CACHE"`

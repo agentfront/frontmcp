@@ -40,7 +40,7 @@ runs it again after a wait when it returns or throws, and aborts its `signal` at
 
 - For `scope: 'machine'` and `'workspace'`: `@frontmcp/storage-sqlite` installed, where the leases live by default. A
   server with a top-level `redis` keeps them in Redis instead.
-- For `scope: 'cluster'`: a top-level `redis` (a Redis provider, not Vercel KV). Without it the server refuses to start.
+- For `scope: 'cluster'`: a top-level `redis` (a Redis provider, not Upstash). Without it the server refuses to start.
 - `scope: 'process'` needs neither.
 - A run mode that keeps the process alive (see Keeping a Worker Alive).
 
@@ -403,7 +403,7 @@ To run a worker that is always on:
 | The worker never starts                       | Not in `providers`; a `createContainer()` without `runBackground`; serverless | Register it; pass `runBackground: true`; run it in a long-lived process                             |
 | It stops after a few minutes without requests | The shared local server (with no session attached) or a daemon exited idle    | `idleTimeoutMs: false` for `runShared()`, `--idle-timeout 0` for the daemon, or a long-lived server |
 | `already runs elsewhere` with one server      | Another server on the machine has the same `info.name` and worker name        | Give the server a distinctive `info.name`, or the worker its own `name`                             |
-| `ClusterScopeNeedsRedisError` at startup      | A `'cluster'` worker and no top-level `redis` (or a Vercel KV one)            | Add `redis` to `@FrontMcp()` or `createContainer()`, or use `scope: 'machine'`                      |
+| `ClusterScopeNeedsRedisError` at startup      | A `'cluster'` worker and no top-level `redis` (or an Upstash one)             | Add `redis` to `@FrontMcp()` or `createContainer()`, or use `scope: 'machine'`                      |
 | It restarts in a loop                         | `run()` returns right away, or throws on every start                          | Keep `run()` pending until `signal` aborts; read the logged cause; raise `restart.minDelayMs`       |
 | Shutdown takes `shutdownHookTimeoutMs`        | `run()` does not end when `signal` aborts                                     | Pass `signal` on, or return on its `abort` event                                                    |
 | `/readyz` is `not_ready` because of a worker  | A `restart: false` worker ended on an error                                   | Fix the cause and restart the server, or let it restart (remove `restart: false`)                   |

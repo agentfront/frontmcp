@@ -100,5 +100,5 @@ class GreetingTool extends ToolContext {
 
 ## Related
 
-- See `official-plugins` for Redis storage, Vercel KV, memory scopes, and all Remember API methods
+- See `official-plugins` for Redis storage, Upstash, memory scopes, and all Remember API methods
 - See `create-plugin-hooks` for building custom plugins with lifecycle hooks

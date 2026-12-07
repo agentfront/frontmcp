@@ -15,7 +15,6 @@ It needs Node.js 24 or later. The crypto, async context, event emitter, environm
 | Optional peer    | Enables                                                                                                                |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `ioredis`        | `createStorage({ type: 'redis' })`, `RedisStorageAdapter` and `createRedisConnection()` (single node or Redis Cluster) |
-| `@vercel/kv`     | `createStorage({ type: 'vercel-kv' })`                                                                                 |
 | `@upstash/redis` | `createStorage({ type: 'upstash' })`                                                                                   |
 
 ## Usage
@@ -51,7 +50,7 @@ await storage.get('ticket:T-1'); // 'open'
 | PKCE             | `generateCodeVerifier`, `generateCodeChallenge`, `verifyCodeChallenge`, `generatePkcePair` (RFC 7636)                                                                     |
 | Webhooks         | `signWebhookMessage`, `webhookSignatureHeaders`, `verifyWebhookSignature`, `isStandardWebhookSecret`, `generateWebhookMessageId` (Standard Webhooks)                      |
 | Encryption, keys | `encryptValue`, `decryptValue`, `signData`, `verifyData`, `KeyPersistence`, `createKeyPersistence`                                                                        |
-| Storage          | `createStorage`, `createMemoryStorage`, `TypedStorage`, `EncryptedTypedStorage`, and adapters for memory, Redis, Vercel KV, Upstash and the file system                   |
+| Storage          | `createStorage`, `createMemoryStorage`, `TypedStorage`, `EncryptedTypedStorage`, and adapters for memory, Redis, Upstash and the file system                              |
 | File system      | `readFile`, `writeFile`, `mkdir`, `stat`, `fileExists`, `readJSON`, `writeJSON`, `ensureDir`, `isDirEmpty`, `runCmd` and more. Node.js only; `fs` loads on first use.     |
 | Processes        | `spawnOwned`, `reapOrphans`, `watchParent`, `watchPath`, `stopProcessTree`, `signalProcessTree`. Node.js only; `child_process` loads on first use.                        |
 | Environment      | `getEnv`, `isProduction`, `isDevelopment`, `isEdgeRuntime`, `isServerless`, `getRuntimeContext`, `isNode`, `isBrowser`                                                    |

@@ -392,7 +392,7 @@ when no such subscription exists, so a client can repeat it. An anonymous caller
 In memory by default: they end with the process. With `events.store.sqlite: { path }` or `events.store.redis` they
 are kept, and shared by every process of the server. A kept store holds webhook secrets, so it needs a secret to
 encrypt them with: `MCP_EVENTS_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`. Without one the server
-refuses to start. Vercel KV is refused: it has no atomic compare-and-set. On Cloudflare Workers `events.store.sqlite`
+refuses to start. Upstash is refused: it has no atomic compare-and-set. On Cloudflare Workers `events.store.sqlite`
 runs in a Durable Object, on the object's own SQLite database (see `setup-sqlite`).
 
 `scope.events.subscriptions` is the server's `EventSubscriptions`, with its `store` (`get`, `listByEvent`,
@@ -1473,7 +1473,7 @@ unknown keys.
 
 | Field        | Type            | Default                                 | Notes                                    |
 | ------------ | --------------- | --------------------------------------- | ---------------------------------------- |
-| `redis?`     | Redis options   | None                                    | A Redis server. Vercel KV is refused     |
+| `redis?`     | Redis options   | None                                    | A Redis server. Upstash is refused       |
 | `sqlite?`    | `{ path, ... }` | None                                    | A SQLite file; `path` is required        |
 | `keyPrefix?` | `string`        | `mcp:events:<hash of the server name>:` | The prefix of every key the store writes |
 

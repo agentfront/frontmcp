@@ -1,6 +1,6 @@
 # @frontmcp/guard
 
-Rate limiting, concurrency limits, execution timeouts and IP filtering for FrontMCP. `@frontmcp/sdk` uses it for the `throttle` option of `@FrontMcp` and the `rateLimit`, `concurrency` and `timeout` options of tools and agents, so in a FrontMCP server you set those options and don't import this package. Install it directly to use the limiters on their own. They keep their counters behind the `StorageAdapter` interface of `@frontmcp/utils`, so they work with memory, Redis, Vercel KV, Upstash and Cloudflare KV storage.
+Rate limiting, concurrency limits, execution timeouts and IP filtering for FrontMCP. `@frontmcp/sdk` uses it for the `throttle` option of `@FrontMcp` and the `rateLimit`, `concurrency` and `timeout` options of tools and agents, so in a FrontMCP server you set those options and don't import this package. Install it directly to use the limiters on their own. They keep their counters behind the `StorageAdapter` interface of `@frontmcp/utils`, so they work with memory, Redis, Upstash and Cloudflare KV storage.
 
 [![npm](https://img.shields.io/npm/v/@frontmcp/guard.svg)](https://www.npmjs.com/package/@frontmcp/guard) [![License](https://img.shields.io/npm/l/@frontmcp/guard.svg)](https://github.com/agentfront/frontmcp/blob/main/LICENSE)
 
@@ -124,7 +124,7 @@ An allowed check counts the request. `RateLimitResult` has:
 
 ## Concurrency control
 
-`DistributedSemaphore` limits how many executions run at once for a key. The key has `maxConcurrent` slots, each stored as its own key. An execution claims a free slot with a write-if-absent that carries its ticket's time to live (TTL, 300 seconds by default), and renews the TTL every third of it until it calls `release()`. So the slot is held for as long as the execution runs, and the TTL only frees the slot of a process that died without releasing it. Releasing or renewing only touches a slot that still holds the same ticket, so the storage needs an atomic compare-and-delete and compare-and-expire: memory, Redis, Upstash or Vercel KV. With another adapter, `acquire()` throws `GuardStorageUnsupportedError`, and `createGuardManager` does too when `globalConcurrency` or `defaultConcurrency` is set.
+`DistributedSemaphore` limits how many executions run at once for a key. The key has `maxConcurrent` slots, each stored as its own key. An execution claims a free slot with a write-if-absent that carries its ticket's time to live (TTL, 300 seconds by default), and renews the TTL every third of it until it calls `release()`. So the slot is held for as long as the execution runs, and the TTL only frees the slot of a process that died without releasing it. Releasing or renewing only touches a slot that still holds the same ticket, so the storage needs an atomic compare-and-delete and compare-and-expire: memory, Redis, Upstash. With another adapter, `acquire()` throws `GuardStorageUnsupportedError`, and `createGuardManager` does too when `globalConcurrency` or `defaultConcurrency` is set.
 
 When every slot is taken, a caller can wait for one, polling every 100 ms at first and backing off to once a second. If the storage supports publish/subscribe (memory, Redis, and Upstash with publish/subscribe turned on), a released slot wakes waiting callers at once.
 
@@ -330,8 +330,7 @@ The guard keeps everything behind the `StorageAdapter` interface of `@frontmcp/u
 | --------------------------------------- | ------------------------------------------------------------------------------------ |
 | Memory (`type: 'memory'`, the default)  | Development, tests and single-process servers. Each process counts on its own        |
 | Redis (`type: 'redis'`)                 | Several instances sharing limits. Publish/subscribe wakes callers waiting for a slot |
-| Vercel KV (`type: 'vercel-kv'`)         | Servers on Vercel                                                                    |
-| Upstash (`type: 'upstash'`)             | Serverless functions: Redis over HTTP, with optional publish/subscribe               |
+| Upstash (`type: 'upstash'`)             | Serverless functions and Vercel: Redis over HTTP, with optional publish/subscribe    |
 | Cloudflare KV (`type: 'cloudflare-kv'`) | Cloudflare Workers, with the KV namespace passed in                                  |
 
 `storage` is a `StorageConfig`, such as `{ type: 'redis', redis: { config: { host, port } } }` or `{ type: 'redis', redis: { url } }`. Without `type` it's `'auto'`, which picks a backend from environment variables.
