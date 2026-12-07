@@ -54,6 +54,9 @@ export type {
   AuthExtraResult,
   AuthExtraHandler,
   AuthExtrasMap,
+  StdioIdentityClaims,
+  StdioIdentityResolver,
+  StdioIdentityOptions,
 } from './interfaces';
 
 // ============================================
@@ -81,6 +84,7 @@ export {
   upstreamProviderSchema,
   localDcrClientSchema,
   localDcrConfigSchema,
+  stdioIdentitySchema,
 } from './shared.schemas';
 
 export type {

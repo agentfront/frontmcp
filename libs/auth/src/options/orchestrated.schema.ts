@@ -23,6 +23,7 @@ import {
   principalResolverSchema,
   publicAccessConfigSchema,
   secureStoreConfigSchema,
+  stdioIdentitySchema,
   tenantResolverSchema,
   tokenRefreshConfigSchema,
   tokenStorageConfigSchema,
@@ -108,6 +109,7 @@ const sharedAuthFields = {
   // under splitByApp). Both optional; omitting them serves the built-in pages.
   ui: authUiMapSchema.optional(),
   extras: authExtrasMapSchema.optional(),
+  stdio: stdioIdentitySchema.optional(),
 };
 
 // ============================================

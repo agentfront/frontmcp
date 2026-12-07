@@ -76,6 +76,12 @@ export class StdioJsonRpcProcess {
     return this.child.exitCode !== null || this.child.signalCode !== null;
   }
 
+  /** Resolve with the exit code once the process exits by itself. */
+  async whenExited(): Promise<number | null> {
+    if (this.hasExited()) return this.child.exitCode;
+    return new Promise<number | null>((resolve) => this.child.once('exit', (code) => resolve(code)));
+  }
+
   /** Send SIGTERM, leaving stdin open, and resolve with the exit code. */
   async terminate(): Promise<number | null> {
     if (this.hasExited()) return this.child.exitCode;

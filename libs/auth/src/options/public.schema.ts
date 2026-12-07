@@ -6,7 +6,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import type { RawZodShape } from '../common/zod-utils';
 import type { PublicAuthOptionsInterface } from './interfaces';
-import { publicAccessConfigSchema } from './shared.schemas';
+import { publicAccessConfigSchema, stdioIdentitySchema } from './shared.schemas';
 
 // ============================================
 // PUBLIC MODE
@@ -63,6 +63,7 @@ export const publicAuthOptionsSchema = z.object({
    * @default 'auto'
    */
   foreignTokens: z.enum(['auto', 'reject', 'anonymous']).optional(),
+  stdio: stdioIdentitySchema.optional(),
 } satisfies RawZodShape<PublicAuthOptionsInterface>);
 
 // ============================================

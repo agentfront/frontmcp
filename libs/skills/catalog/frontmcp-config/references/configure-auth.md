@@ -502,6 +502,39 @@ class MyApp {}
 
 When `NODE_ENV=development`, FrontMCP relaxes token validation to support local identity provider instances (e.g., a local Keycloak or mock OAuth server). Tokens are still validated, but HTTPS requirements and strict issuer checks are loosened.
 
+## Stdio Callers (`auth.stdio`, from 2.0)
+
+Over stdio no request carries a token, so every caller is anonymous unless `auth.stdio` names one. It is read once at startup, in any mode; a failure stops the server with a message on stderr, before it answers anything:
+
+```typescript
+@FrontMcp({
+  auth: {
+    mode: 'transparent',
+    provider: 'https://auth.example.com',
+    expectedAudience: 'https://mcp.example.com/mcp',
+    stdio: { identity: 'env' }, // verifies FRONTMCP_STDIO_TOKEN as an HTTP bearer token
+  },
+})
+```
+
+| `identity`  | The caller                                                                                                                                                                                                                 |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'env'`     | A token verified exactly as an HTTP bearer is, by the configured mode: `auth.stdio.token`, else the `FRONTMCP_STDIO_TOKEN` variable. Missing, invalid or expired stops the server.                                         |
+| `'os-user'` | The local OS user, unverified: `sub` is `os-user:<name>`, `iss` is `urn:frontmcp:os-user`, with no scopes or roles. Only a mode that admits anonymous callers accepts it (public, `allowAnonymous`, `allowDefaultPublic`). |
+| a function  | `(env) => claims \| undefined`, sync or async: the claims are served as a verified token's (`sub` required). `undefined` leaves the caller anonymous. For a keychain or a CLI's stored login.                              |
+
+The claims then go through the same steps as a token's over HTTP: `this.auth`, the authorities (`claimsMapping`), `auth.principal`, `auth.tenant`, per-user memory and credentials, and task ownership. The MCP client passes the token in the server's `env`:
+
+```json
+{
+  "mcpServers": {
+    "tasks": { "command": "npx", "args": ["-y", "tasks-mcp", "--stdio"], "env": { "FRONTMCP_STDIO_TOKEN": "<token>" } }
+  }
+}
+```
+
+In tests, `startRuntime('stdio', ...)` and `describeRuntimes` from `@frontmcp/testing` pass `connect({ token })` to the server process as `FRONTMCP_STDIO_TOKEN`.
+
 ## Signing a CLI or Desktop Client In (`@frontmcp/auth/native`)
 
 The modes above are the server's half. A command-line or desktop client that signs its user in at an authorization server (FrontMCP in `local` or `remote` mode, or your identity provider in front of a `transparent` server) uses `signInNative` from `@frontmcp/auth/native` (RFC 8252):

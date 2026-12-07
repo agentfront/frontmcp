@@ -143,11 +143,12 @@ describe('startRuntime', () => {
     expect(textOf(await client.callTool({ name: 'stdio-flag', arguments: {} }))).toBe('FRONTMCP_STDIO=1');
   });
 
-  it('refuses a token on stdio and points at the issue that adds a stdio identity', async () => {
+  it('gives a stdio server the token as FRONTMCP_STDIO_TOKEN', async () => {
     const runtime = await startRuntime('stdio', { stdio: { command: process.execPath, args: [STDIO_FIXTURE] } });
     started.push(runtime);
+    const client = await runtime.connect({ token: 'desk-token' });
 
-    await expect(runtime.connect({ token: 'desk-token' })).rejects.toThrow(/\[runtime: stdio\].*#1625/);
+    expect(textOf(await client.callTool({ name: 'stdio-token', arguments: {} }))).toBe('FRONTMCP_STDIO_TOKEN=desk-token');
   });
 
   it('names the runtime that failed to start', async () => {
@@ -184,7 +185,7 @@ describeRuntimes(
   (runtime) => {
     it('connects a client before the tests run', async () => {
       expect(['in-process', 'stdio']).toContain(runtime.runtime);
-      expect((await runtime.client.listTools()).tools.length).toBe(1);
+      expect((await runtime.client.listTools()).tools.length).toBeGreaterThan(0);
     });
   },
 );

@@ -9,6 +9,7 @@ import {
   flatRemoteProviderFields,
   principalResolverSchema,
   publicAccessConfigSchema,
+  stdioIdentitySchema,
   tenantResolverSchema,
 } from './shared.schemas';
 
@@ -88,6 +89,7 @@ export const transparentAuthOptionsSchema = z.object({
    * Public access config for anonymous users (when allowAnonymous=true)
    */
   publicAccess: publicAccessConfigSchema.optional(),
+  stdio: stdioIdentitySchema.optional(),
 } satisfies RawZodShape<TransparentAuthOptionsInterface>);
 
 // ============================================
