@@ -36,32 +36,3 @@ export interface PlatformDetectionConfigInterface {
    */
   customOnly?: boolean;
 }
-
-/**
- * The pre-1.0 session options: the shape of the old `@FrontMcp({ session })` option, replaced by
- * `transport` in v1.0.
- *
- * @deprecated Nothing reads these options. Whether the server keeps sessions follows
- * `transport.protocol` (`'stateless-api'` serves without them), and platform detection is
- * `transport.platformDetection`. A server config that still sets `session` is accepted and ignored,
- * with a startup warning. Removed in the next major.
- */
-export interface SessionOptionsInterface {
-  /**
-   * @deprecated Ignored — nothing reads it — and removed in the next major. Use `transport.protocol`:
-   * whether the server keeps sessions follows it (`'stateless-api'` serves without them).
-   *
-   * It once chose where nested provider tokens were kept: `'stateless'` embedded them in the JWT.
-   * That no longer happens whatever this says: FrontMCP never embeds provider tokens in the tokens it
-   * issues, and the ones it keeps stay server-side in `auth.tokenStorage` (memory, SQLite or Redis).
-   * A server config that still sets `session.sessionMode` to anything but `'stateful'` gets a startup
-   * warning.
-   */
-  sessionMode?: SessionMode | ((issuer: string) => Promise<SessionMode> | SessionMode);
-
-  /**
-   * @deprecated Ignored here; set `transport.platformDetection` instead. A server config that still
-   * sets `session.platformDetection` gets a startup warning. Removed in the next major.
-   */
-  platformDetection?: PlatformDetectionConfigInterface;
-}

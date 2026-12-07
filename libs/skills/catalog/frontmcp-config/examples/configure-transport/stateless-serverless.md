@@ -5,7 +5,7 @@ level: basic
 description: 'Configure stateless transport for Vercel, Lambda, or Cloudflare deployments.'
 tags: [config, vercel, lambda, cloudflare, session, transport]
 features:
-  - 'Serving without sessions: whether the server keeps sessions follows `transport.protocol` (`sessionMode` has no effect)'
+  - 'Serving without sessions: whether the server keeps sessions follows `transport.protocol` (`sessionMode` is removed in 2.0)'
   - "Using the `'stateless-api'` preset: no SSE, no streaming, pure request/response"
   - 'Each request is standalone with no server-side state between invocations'
   - 'Required for serverless targets (Vercel, Lambda, Cloudflare Workers)'
@@ -56,7 +56,7 @@ class Server {}
 
 ## What This Demonstrates
 
-- Serving without sessions: whether the server keeps sessions follows `transport.protocol` (`sessionMode` has no effect)
+- Serving without sessions: whether the server keeps sessions follows `transport.protocol` (`sessionMode` is removed in 2.0)
 - Using the `'stateless-api'` preset: no SSE, no streaming, pure request/response
 - Each request is standalone with no server-side state between invocations
 - Required for serverless targets (Vercel, Lambda, Cloudflare Workers)

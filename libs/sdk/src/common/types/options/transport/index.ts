@@ -21,7 +21,6 @@ export type {
   TransportSessionsOptions,
   // Session types (re-exported from session options)
   SessionMode,
-  SessionModeOption,
   PlatformMappingEntry,
   PlatformDetectionConfig,
   // Distributed mode types

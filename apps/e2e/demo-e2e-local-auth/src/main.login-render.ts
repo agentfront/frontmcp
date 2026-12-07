@@ -49,7 +49,6 @@ const DESK_KEY = 'desk-test-key';
       fields['deskKey'] === DESK_KEY ? { ok: true, sub: 'operator' } : { ok: false, message: 'Unknown desk key' },
   },
   transport: {
-    sessionMode: 'stateful',
     protocol: { sse: true, streamable: true, json: true, stateless: false, legacy: false, strictSession: false },
   },
 })

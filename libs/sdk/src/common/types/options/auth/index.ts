@@ -53,11 +53,6 @@ export type {
   AuthExtraResult,
   AuthExtraHandler,
   AuthExtrasMap,
-  // Deprecated compat aliases
-  OrchestratedLocalOptionsInterface,
-  OrchestratedRemoteOptionsInterface,
-  OrchestratedAuthOptionsInterface,
-  OrchestratedType,
 } from '@frontmcp/auth';
 
 // ============================================
@@ -139,14 +134,7 @@ export type { TransparentAuthOptions, TransparentAuthOptionsInput } from '@front
 // ============================================
 // LOCAL / REMOTE MODE SCHEMAS
 // ============================================
-export {
-  localAuthSchema,
-  remoteAuthSchema,
-  loginConfigSchema,
-  authenticateFnSchema,
-  orchestratedLocalSchema,
-  orchestratedRemoteSchema,
-} from '@frontmcp/auth/schemas';
+export { localAuthSchema, remoteAuthSchema, loginConfigSchema, authenticateFnSchema } from '@frontmcp/auth/schemas';
 export type {
   LocalAuthOptions,
   LocalAuthOptionsInput,
@@ -154,12 +142,6 @@ export type {
   RemoteAuthOptionsInput,
   LocalOrRemoteAuthOptions,
   LocalOrRemoteAuthOptionsInput,
-  OrchestratedLocalOptions,
-  OrchestratedLocalOptionsInput,
-  OrchestratedRemoteOptions,
-  OrchestratedRemoteOptionsInput,
-  OrchestratedAuthOptions,
-  OrchestratedAuthOptionsInput,
 } from '@frontmcp/auth';
 
 // ============================================

@@ -21,6 +21,8 @@ const AUTO_FIXES_IN_TWO: Record<string, string> = {
   'BC2-043': 'serving-mode-hybrid',
   'BC2-044': 'esm-app-namespace',
   'BC2-052': 'vercel-kv-to-upstash',
+  'BC2-053': 'removed-session-options',
+  'BC2-055': 'orchestrated-auth-aliases',
   'BC2-056': 'plugin-tool-names',
 };
 

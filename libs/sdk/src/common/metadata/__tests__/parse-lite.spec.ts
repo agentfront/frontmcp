@@ -244,7 +244,6 @@ describe('parseFrontMcpConfigLite — validates every key the server validates',
   });
 
   it.each([
-    ['session', { sessionMode: 'stateful' }],
     ['clients', { 'codex*': { structured: 'only' } }],
     ['observability', true],
     ['registry', { name: 'com.acme/weather', description: 'Weather' }],

@@ -41,7 +41,6 @@ const port = parseInt(process.env['PORT'] ?? '3122', 10);
     anonymousScopes: ['anonymous'],
   },
   transport: {
-    sessionMode: 'stateful',
     protocol: {
       sse: true,
       streamable: true,

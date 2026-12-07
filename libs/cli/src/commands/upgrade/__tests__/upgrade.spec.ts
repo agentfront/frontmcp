@@ -241,6 +241,8 @@ describe('frontmcp upgrade', () => {
       ['BC2-043 serving-mode-hybrid', [path.join('src', 'widget.ts')]],
       ['BC2-044 esm-app-namespace', [path.join('src', 'apps.ts')]],
       ['BC2-052 vercel-kv-to-upstash', [path.join('src', 'redis.ts')]],
+      ['BC2-053 removed-session-options', []],
+      ['BC2-055 orchestrated-auth-aliases', []],
       ['BC2-056 plugin-tool-names', []],
     ]);
     const after = { ...readProject(root), ...readFiles(root, TWO_FIXTURE) };
@@ -277,6 +279,8 @@ describe('frontmcp upgrade', () => {
       ['BC2-043', 1],
       ['BC2-044', 1],
       ['BC2-052', 1],
+      ['BC2-053', 0],
+      ['BC2-055', 0],
       ['BC2-056', 0],
     ]);
     expect(result.manualEntries.every((entry) => entry.id.startsWith('BC2-'))).toBe(true);

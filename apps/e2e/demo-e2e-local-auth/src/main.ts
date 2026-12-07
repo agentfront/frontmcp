@@ -78,7 +78,6 @@ const apiKeyLoginFields = process.env['LOGIN_API_KEY_FIELDS'] === '1';
     }),
   },
   transport: {
-    sessionMode: 'stateful',
     protocol: {
       sse: true,
       streamable: true,

@@ -79,7 +79,6 @@ const NO_CREDENTIAL_KEY_PREFIX = 'sk-test-no-credential-';
     },
   },
   transport: {
-    sessionMode: 'stateful',
     protocol: {
       sse: true,
       streamable: true,

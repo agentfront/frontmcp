@@ -28,25 +28,6 @@ export class RemoteConnectionError extends InternalMcpError {
   }
 }
 
-/**
- * For a remote MCP server that disconnects unexpectedly.
- *
- * @deprecated Nothing in FrontMCP throws it. Removed in the next major.
- */
-export class RemoteDisconnectError extends InternalMcpError {
-  readonly appId: string;
-  readonly reason?: string;
-
-  constructor(appId: string, reason?: string) {
-    super(
-      `Remote MCP server "${appId}" disconnected unexpectedly${reason ? `: ${reason}` : ''}`,
-      'REMOTE_DISCONNECT_ERROR',
-    );
-    this.appId = appId;
-    this.reason = reason;
-  }
-}
-
 // ═══════════════════════════════════════════════════════════════════
 // TIMEOUT ERRORS
 // ═══════════════════════════════════════════════════════════════════
@@ -144,27 +125,6 @@ export class RemoteAuthError extends PublicMcpError {
   }
 }
 
-/**
- * For a failed authorization to a remote resource/tool (invalid/insufficient credentials).
- *
- * @deprecated Nothing in FrontMCP throws it. Removed in the next major.
- */
-export class RemoteAuthorizationError extends PublicMcpError {
-  readonly appId: string;
-  readonly resource?: string;
-  readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
-
-  constructor(appId: string, resource?: string) {
-    super(
-      `Access denied to remote server "${appId}"${resource ? ` for "${resource}"` : ''}`,
-      'REMOTE_AUTHORIZATION_ERROR',
-      403,
-    );
-    this.appId = appId;
-    this.resource = resource;
-  }
-}
-
 // ═══════════════════════════════════════════════════════════════════
 // EXECUTION ERRORS
 // ═══════════════════════════════════════════════════════════════════
@@ -236,41 +196,6 @@ export class RemotePromptGetError extends PublicMcpError {
 // TRANSPORT ERRORS
 // ═══════════════════════════════════════════════════════════════════
 
-/**
- * For a transport that fails to initialize.
- *
- * @deprecated Nothing in FrontMCP throws it. Removed in the next major.
- */
-export class RemoteTransportError extends InternalMcpError {
-  readonly appId: string;
-  readonly transportType: string;
-  readonly originalError?: Error;
-
-  constructor(appId: string, transportType: string, originalError?: Error) {
-    super(
-      `Transport "${transportType}" initialization failed for "${appId}": ${originalError?.message || 'Unknown error'}`,
-      'REMOTE_TRANSPORT_ERROR',
-    );
-    this.appId = appId;
-    this.transportType = transportType;
-    this.originalError = originalError;
-  }
-}
-
-/**
- * For a transport type that is not supported.
- *
- * @deprecated Nothing in FrontMCP throws it. Removed in the next major.
- */
-export class RemoteUnsupportedTransportError extends PublicMcpError {
-  readonly transportType: string;
-
-  constructor(transportType: string) {
-    super(`Unsupported remote transport type: "${transportType}"`, 'REMOTE_UNSUPPORTED_TRANSPORT', 400);
-    this.transportType = transportType;
-  }
-}
-
 // ═══════════════════════════════════════════════════════════════════
 // CAPABILITY ERRORS
 // ═══════════════════════════════════════════════════════════════════
@@ -292,50 +217,9 @@ export class RemoteCapabilityDiscoveryError extends InternalMcpError {
   }
 }
 
-/**
- * For a remote server that doesn't support a required capability.
- *
- * @deprecated Nothing in FrontMCP throws it. Removed in the next major.
- */
-export class RemoteCapabilityNotSupportedError extends PublicMcpError {
-  readonly appId: string;
-  readonly capability: string;
-
-  constructor(appId: string, capability: string) {
-    super(
-      `Remote server "${appId}" does not support capability: ${capability}`,
-      'REMOTE_CAPABILITY_NOT_SUPPORTED',
-      400,
-    );
-    this.appId = appId;
-    this.capability = capability;
-  }
-}
-
 // ═══════════════════════════════════════════════════════════════════
 // CONFIGURATION ERRORS
 // ═══════════════════════════════════════════════════════════════════
-
-/**
- * For an invalid remote app configuration.
- *
- * @deprecated Nothing in FrontMCP throws it. Removed in the next major.
- */
-export class RemoteConfigurationError extends PublicMcpError {
-  readonly appId: string;
-  readonly configField?: string;
-  readonly details?: string;
-
-  constructor(appId: string, configField?: string, details?: string) {
-    const message = configField
-      ? `Invalid configuration for remote app "${appId}": field "${configField}"${details ? ` - ${details}` : ''}`
-      : `Invalid configuration for remote app "${appId}"${details ? `: ${details}` : ''}`;
-    super(message, 'REMOTE_CONFIGURATION_ERROR', 400);
-    this.appId = appId;
-    this.configField = configField;
-    this.details = details;
-  }
-}
 
 /**
  * Error thrown when remote app is not connected

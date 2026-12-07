@@ -1310,16 +1310,3 @@ export type AuthOptionsInterface =
 export type LocalOrRemoteAuthOptionsInterface = LocalAuthOptionsInterface | RemoteAuthOptionsInterface;
 
 export type AuthMode = 'public' | 'static' | 'transparent' | 'local' | 'remote';
-
-// ============================================
-// BACKWARDS COMPAT ALIASES (deprecated)
-// ============================================
-
-/** @deprecated Use LocalAuthOptionsInterface */
-export type OrchestratedLocalOptionsInterface = LocalAuthOptionsInterface;
-/** @deprecated Use RemoteAuthOptionsInterface */
-export type OrchestratedRemoteOptionsInterface = RemoteAuthOptionsInterface;
-/** @deprecated Use LocalOrRemoteAuthOptionsInterface */
-export type OrchestratedAuthOptionsInterface = LocalOrRemoteAuthOptionsInterface;
-/** @deprecated Removed - modes are now 'local' | 'remote' */
-export type OrchestratedType = 'local' | 'remote';

@@ -96,7 +96,6 @@ if (machineClientSecret) {
     ...(machineClientSecret ? { allowedScopes: ['read', 'write'] } : {}),
   },
   transport: {
-    sessionMode: 'stateful',
     protocol: {
       sse: true,
       streamable: true,
