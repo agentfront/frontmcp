@@ -88,6 +88,7 @@ Every option is optional. `RememberPlugin.init()` and `plugins: [RememberPlugin]
 | `quota.maxBytes`       | `number`                                                                            |                                                      | The most bytes (as stored) one owner keeps across those scopes.                                 |
 | `retention.<scope>`    | `number` (seconds)                                                                  |                                                      | The longest a value of that scope is kept, from when it was stored, whatever its `ttl`.         |
 | `retention.sweepEvery` | `number` (ms) \| `string`                                                           | `'1h'`                                               | How often the retention duty deletes values past their retention.                               |
+| `semantic`             | `{ embedder?, model?, cacheDir?, field?, minScore? }`                               |                                                      | Semantic recall with `search()`. See [Semantic recall](#semantic-recall).                       |
 | `skipLegacyPurge`      | `boolean`                                                                           | `false`                                              | Don't delete entries written by older versions of the plugin, whose keys can no longer be read. |
 | `legacyPurgeDelayMs`   | `number`                                                                            | `86400000` (24 hours)                                | How long after the current key layout first reached the store to wait before that purge.        |
 
@@ -120,16 +121,17 @@ starts, before anything connects. The message names `type: 'memory'`. Upstash, o
 `this.remember` is available in tools, resources, prompts and agents. Every method takes a `scope` option, which
 defaults to `'session'`.
 
-| Method                         | Returns                               | Description                                                                                                             |
-| ------------------------------ | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `set(key, value, options?)`    | `Promise<RememberEntry>`              | Stores a JSON-serializable `value`. Options: `scope`, `ttl` (seconds), `brand`, `metadata`.                             |
-| `get(key, options?)`           | `Promise<T \| undefined>`             | The value, or `options.defaultValue` when there is none or it expired.                                                  |
-| `getEntry(key, options?)`      | `Promise<RememberEntry \| undefined>` | The value with its `brand`, `metadata`, `createdAt`, `updatedAt` and `expiresAt`.                                       |
-| `update(key, value, options?)` | `Promise<boolean>`                    | Replaces the value, keeping its metadata, and its expiry unless you pass `ttl`. `false` when there's nothing to update. |
-| `knows(key, options?)`         | `Promise<boolean>`                    | Whether `get()` would find a value.                                                                                     |
-| `forget(key, options?)`        | `Promise<void>`                       | Deletes the value.                                                                                                      |
-| `forgetAll(options?)`          | `Promise<number>`                     | Deletes everything this caller stored, in one `scope` or in `session`, `user` and `tool`. Returns how many values.      |
-| `list(options?)`               | `Promise<string[]>`                   | The keys in a scope. `options.pattern` filters them with `*` and `?`.                                                   |
+| Method                         | Returns                               | Description                                                                                                                     |
+| ------------------------------ | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `set(key, value, options?)`    | `Promise<RememberEntry>`              | Stores a JSON-serializable `value`. Options: `scope`, `ttl` (seconds), `brand`, `metadata`.                                     |
+| `get(key, options?)`           | `Promise<T \| undefined>`             | The value, or `options.defaultValue` when there is none or it expired.                                                          |
+| `getEntry(key, options?)`      | `Promise<RememberEntry \| undefined>` | The value with its `brand`, `metadata`, `createdAt`, `updatedAt` and `expiresAt`.                                               |
+| `update(key, value, options?)` | `Promise<boolean>`                    | Replaces the value, keeping its metadata, and its expiry unless you pass `ttl`. `false` when there's nothing to update.         |
+| `knows(key, options?)`         | `Promise<boolean>`                    | Whether `get()` would find a value.                                                                                             |
+| `forget(key, options?)`        | `Promise<void>`                       | Deletes the value.                                                                                                              |
+| `search(query, options?)`      | `Promise<RememberSearchResult[]>`     | With `semantic`: the caller's values in a `scope` closest in meaning to `query` (`key`, `value`, `score`). `limit`, `minScore`. |
+| `forgetAll(options?)`          | `Promise<number>`                     | Deletes everything this caller stored, in one `scope` or in `session`, `user` and `tool`. Returns how many values.              |
+| `list(options?)`               | `Promise<string[]>`                   | The keys in a scope. `options.pattern` filters them with `*` and `?`.                                                           |
 
 `this.get(RememberAccessorToken)` returns the same accessor, and `this.tryGet(RememberAccessorToken)` returns it or
 `undefined` where the plugin isn't installed.
@@ -166,6 +168,27 @@ conversation-sized state a `ttl`.
 To find a signed-in user's session values, the plugin writes a small index entry beside each one (and beside every
 value when `quota` or `retention` is set), under `<keyPrefix>v2:owner:`.
 
+## Semantic recall
+
+```typescript
+RememberPlugin.init({
+  semantic: { embedder: 'local' }, // VectoriaDB's embedding service: npm install vectoriadb @huggingface/transformers
+  // or a remote API: semantic: { embedder: { embed: (texts) => myEmbeddingApi(texts) } }
+});
+
+await this.remember.set('drink', 'Prefers espresso, never tea', { scope: 'user' });
+const [best] = await this.remember.search('what coffee do I like?', { scope: 'user', limit: 3 });
+// best: { key: 'drink', value: 'Prefers espresso, never tea', score: 0.71, scope: 'user' }
+```
+
+- Each `set()` and `update()` embeds the value (or `semantic.field` of an object value) and keeps the vector in the
+  value's own entry: encryption, scopes, quotas, retention and erasure apply to it as to the value.
+- `search()` reads only the caller's values in the scope it names, so it never returns another caller's.
+- `semantic.minScore` (default `0.3`) is the lowest cosine similarity returned.
+- With `tools.enabled`, the plugin also registers `search_memories` (`query`, `scope?`, `limit?`).
+- Nothing is loaded unless `semantic` is set. `vectoriadb` is an optional peer dependency, loaded on the first value
+  the local embedder embeds; your own `embed()` needs no package.
+
 ## Encryption
 
 With encryption on (the default), each value is encrypted with AES-256-GCM, with a key derived (HKDF-SHA256) from a
@@ -183,12 +206,13 @@ Set `REMEMBER_SECRET`, or `encryption.customKey`, to the same value on every ins
 
 With `tools.enabled: true`, the plugin registers four tools, named with `tools.prefix` if you set one:
 
-| Tool            | Arguments                                                |
-| --------------- | -------------------------------------------------------- |
-| `remember_this` | `key`, `value`, `scope?`, `ttl?`, `brand?`               |
-| `recall`        | `key`, `scope?`                                          |
-| `forget`        | `key`, `scope?`                                          |
-| `list_memories` | `scope?`, `pattern?`, `limit?` (default 50, at most 100) |
+| Tool              | Arguments                                                                 |
+| ----------------- | ------------------------------------------------------------------------- |
+| `remember_this`   | `key`, `value`, `scope?`, `ttl?`, `brand?`                                |
+| `recall`          | `key`, `scope?`                                                           |
+| `forget`          | `key`, `scope?`                                                           |
+| `list_memories`   | `scope?`, `pattern?`, `limit?` (default 50, at most 100)                  |
+| `search_memories` | `query`, `scope?`, `limit?` (default 5, at most 20); only with `semantic` |
 
 Their `scope` is `session` (the default), `user` or `global`. They don't offer `tool` scope: it belongs to the tool
 that runs the call, so `recall` would never find what `remember_this` stored there. Up to 1.11.2 they accepted it.

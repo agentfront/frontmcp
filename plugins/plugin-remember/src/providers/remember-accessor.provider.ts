@@ -13,9 +13,10 @@ import {
 import { escapeGlob, NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
 
 import { deserializeAndDecrypt, encryptAndSerialize, getKeySourceForScope } from '../remember.crypto';
-import { RememberIdentityError, RememberQuotaExceededError } from '../remember.errors';
+import { RememberConfigurationError, RememberIdentityError, RememberQuotaExceededError } from '../remember.errors';
 import { scheduleLegacyRememberPurge } from '../remember.legacy-purge';
 import type {
+  RememberEmbedder,
   RememberEntry,
   RememberForgetAllOptions,
   RememberForgetOptions,
@@ -24,6 +25,8 @@ import type {
   RememberListOptions,
   RememberPluginOptions,
   RememberScope,
+  RememberSearchOptions,
+  RememberSearchResult,
   RememberSetOptions,
 } from '../remember.types';
 import { RememberEraser } from './remember-eraser.provider';
@@ -34,7 +37,16 @@ import {
   STORAGE_LAYOUT_VERSION,
   type RememberIndexEntry,
 } from './remember-owner-index';
+import { compactVector, cosineSimilarity, DEFAULT_MIN_SCORE, embeddingText } from './remember-semantic';
 import type { RememberStoreInterface } from './remember-store.interface';
+
+/** An entry as stored: with the value's embedding when semantic recall is on. */
+type StoredEntry<T> = RememberEntry<T> & { embedding?: number[] };
+
+/** The entry without what only the store keeps (its embedding). */
+function publicEntry<T>({ embedding: _embedding, ...entry }: StoredEntry<T>): RememberEntry<T> {
+  return entry;
+}
 
 /** The owner the retention sweep finds `global` values under: they belong to no caller. */
 const GLOBAL_OWNER = 'global';
@@ -110,6 +122,7 @@ export class RememberAccessor {
     ctx: FrontMcpContext,
     config: RememberPluginOptions,
     logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
+    private readonly embedder?: RememberEmbedder,
   ) {
     this.store = store;
     this.ctx = ctx;
@@ -158,9 +171,10 @@ export class RememberAccessor {
       metadata: options.metadata,
     };
 
+    const stored = await this.withEmbedding(entry);
     const serialized = this.encryptionEnabled
-      ? await encryptAndSerialize(entry, this.getKeySource(scope))
-      : JSON.stringify(entry);
+      ? await encryptAndSerialize(stored, this.getKeySource(scope))
+      : JSON.stringify(stored);
 
     const indexEntry: RememberIndexEntry = { key: storageKey, bytes: byteLength(serialized), createdAt: now, scope };
     await this.assertWithinQuota(scope, indexEntry);
@@ -192,7 +206,8 @@ export class RememberAccessor {
    */
   async getEntry<T>(key: string, options: { scope?: RememberScope } = {}): Promise<RememberEntry<T> | undefined> {
     const scope = options.scope ?? 'session';
-    return this.readScopedEntry<T>(key, scope);
+    const entry = await this.readScopedEntry<T>(key, scope);
+    return entry && publicEntry(entry);
   }
 
   /**
@@ -250,27 +265,65 @@ export class RememberAccessor {
    */
   async list(options: RememberListOptions = {}): Promise<string[]> {
     const scope = options.scope ?? 'session';
-    const keys = await this.listReadableKeys(scope, options.pattern);
+    const keys = (await this.scopeEntries(scope, options.pattern)).map(([key]) => key);
     // TODO(3.0): remove the 1.x tool-name fallback.
     const legacyToolName = scope === 'tool' ? legacyToolNameOf(this.toolName) : undefined;
     if (!legacyToolName) return keys;
-    const legacyKeys = await this.listReadableKeys(scope, options.pattern, legacyToolName);
+    const legacyKeys = (await this.scopeEntries(scope, options.pattern, legacyToolName)).map(([key]) => key);
     return [...new Set([...keys, ...legacyKeys])];
   }
 
-  /** The keys of `scope` (of `toolName`'s tool memory, for the tool scope) that `get()` would return a value for. */
-  private async listReadableKeys(scope: RememberScope, pattern = '*', toolName = this.toolName): Promise<string[]> {
+  /**
+   * The caller's values in a scope closest in meaning to `query`, best first: cosine similarity of their embeddings,
+   * at least `minScore`. Needs the plugin's `semantic` option; only values stored while it was on have an embedding.
+   */
+  async search<T = unknown>(query: string, options: RememberSearchOptions = {}): Promise<RememberSearchResult<T>[]> {
+    const semantic = this.config.semantic;
+    if (!semantic || !this.embedder) {
+      throw new RememberConfigurationError(
+        'RememberPlugin search() needs the semantic option: RememberPlugin.init({ semantic: {} })',
+      );
+    }
+    const scope = options.scope ?? 'session';
+    const minScore = options.minScore ?? semantic.minScore ?? DEFAULT_MIN_SCORE;
+    const entries = await this.scopeEntries<T>(scope);
+    const [queryVector] = await this.embedder.embed([query]);
+    return entries
+      .flatMap(([key, entry]) => {
+        const score = entry.embedding ? cosineSimilarity(queryVector, entry.embedding) : -Infinity;
+        return score >= minScore ? [{ key, value: entry.value, score, scope }] : [];
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, options.limit ?? 5);
+  }
+
+  /** The readable, unexpired entries of a scope (of `toolName`'s tool memory, for the tool scope), by key. */
+  private async scopeEntries<T>(
+    scope: RememberScope,
+    pattern = '*',
+    toolName = this.toolName,
+  ): Promise<Array<[string, StoredEntry<T>]>> {
     const scopePrefix = this.buildScopePrefix(scope, toolName);
     // An id may hold `*`, which encoding keeps: the ids are matched literally, and the prefix checked again.
     const literalPrefix = this.keyPrefix + escapeGlob(scopePrefix.slice(this.keyPrefix.length));
     const storageKeys = (await this.store.keys(literalPrefix + pattern)).filter((storageKey) =>
       storageKey.startsWith(scopePrefix),
     );
-    const entries = await Promise.all(storageKeys.map((storageKey) => this.readEntry(storageKey, scope, toolName)));
+    const entries = await Promise.all(storageKeys.map((storageKey) => this.readEntry<T>(storageKey, scope, toolName)));
+    return storageKeys.flatMap((storageKey, index) => {
+      const entry = entries[index];
+      return entry ? [[storageKey.slice(scopePrefix.length), entry] as [string, StoredEntry<T>]] : [];
+    });
+  }
 
-    return storageKeys
-      .filter((_storageKey, index) => entries[index] !== undefined)
-      .map((storageKey) => storageKey.slice(scopePrefix.length));
+  /** The entry with its value's embedding, when semantic recall is on and the value has text to embed. */
+  private async withEmbedding<T>(entry: RememberEntry<T>): Promise<StoredEntry<T>> {
+    const semantic = this.config.semantic;
+    if (!semantic || !this.embedder) return entry;
+    const text = embeddingText(entry.value, semantic.field);
+    if (text === undefined) return entry;
+    const [vector] = await this.embedder.embed([text]);
+    return { ...entry, embedding: compactVector(vector) };
   }
 
   /**
@@ -301,9 +354,10 @@ export class RememberAccessor {
     };
 
     const storageKey = this.buildStorageKey(key, scope);
+    const stored = await this.withEmbedding(entry);
     const serialized = this.encryptionEnabled
-      ? await encryptAndSerialize(entry, this.getKeySource(scope))
-      : JSON.stringify(entry);
+      ? await encryptAndSerialize(stored, this.getKeySource(scope))
+      : JSON.stringify(stored);
 
     const writtenAt = Date.now();
     // Deleting here could remove a concurrent set(); reads already treat the passed deadline as missing.
@@ -458,7 +512,7 @@ export class RememberAccessor {
    * The entry of `key` in `scope`. Tool-scoped memory stored by 1.x, under the tool's `owner:name` name (and
    * encrypted for it), is read when the 2.0 name has no entry.
    */
-  private async readScopedEntry<T>(key: string, scope: RememberScope): Promise<RememberEntry<T> | undefined> {
+  private async readScopedEntry<T>(key: string, scope: RememberScope): Promise<StoredEntry<T> | undefined> {
     const entry = await this.readEntry<T>(this.buildStorageKey(key, scope), scope);
     if (entry || scope !== 'tool') return entry;
     // TODO(3.0): remove the 1.x tool-name fallback.
@@ -599,7 +653,7 @@ export class RememberAccessor {
     storageKey: string,
     scope: RememberScope,
     toolName = this.toolName,
-  ): Promise<RememberEntry<T> | undefined> {
+  ): Promise<StoredEntry<T> | undefined> {
     const stored = await this.store.getValue<unknown>(storageKey);
     if (!stored) return undefined;
     // Entries a Redis or Upstash store wrote before it JSON-encoded strings come back already parsed.
@@ -640,6 +694,7 @@ export function createRememberAccessor(
   ctx: FrontMcpContext,
   config: RememberPluginOptions,
   logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
+  embedder?: RememberEmbedder,
 ): RememberAccessor {
-  return new RememberAccessor(store, ctx, config, logger);
+  return new RememberAccessor(store, ctx, config, logger, embedder);
 }
