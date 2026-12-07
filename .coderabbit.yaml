@@ -278,3 +278,15 @@ reviews:
 
     # Per-project local Nx cache
     - "!**/tsconfig.tsbuildinfo"
+
+    # Tests, fixtures and docs are left out of review so a large stacked PR stays
+    # within the review file limit; source files are always reviewed.
+    - "!**/__tests__/**"
+    - "!**/*.spec.ts"
+    - "!**/*.test.ts"
+    - "!**/*.snap"
+    - "!apps/e2e/**"
+    - "!**/*.md"
+    - "!libs/skills/catalog/**"
+    - "!**/*.json"
+    - "!security-tests"
