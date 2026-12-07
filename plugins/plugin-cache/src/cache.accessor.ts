@@ -31,8 +31,8 @@ declare module '@frontmcp/sdk' {
 }
 
 /**
- * `this.cache` in a tool, resource, prompt or agent: invalidates cache entries before they expire. On Redis or Vercel
- * KV this holds for every server instance that shares the store.
+ * `this.cache` in a tool, resource, prompt or agent: invalidates cache entries before they expire. On Redis or
+ * Upstash this holds for every server instance that shares the store.
  */
 export class CacheAccessor {
   constructor(

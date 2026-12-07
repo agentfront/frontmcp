@@ -263,7 +263,7 @@ export class StorageAuthorizationStore implements AuthorizationStore {
       throw new StorageNotSupportedError(
         'deleteIfEquals',
         'this storage adapter',
-        'Use the memory, Redis, Upstash, Vercel KV or SQLite adapter, so an authorization code or refresh token is redeemed once.',
+        'Use the memory, Redis, Upstash or SQLite adapter, so an authorization code or refresh token is redeemed once.',
       );
     }
     return this.base.deleteIfEquals(key, expectedValue);

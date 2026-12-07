@@ -146,7 +146,7 @@ export class GuardStorageUnsupportedError extends GuardError {
     const reason = cause instanceof Error ? cause.message : 'it has no atomic compare-and-delete';
     super(
       'Concurrency limits need storage with an atomic compare-and-delete and compare-and-expire ' +
-        `(memory, Redis, Upstash, Vercel KV or SQLite): ${reason}`,
+        `(memory, Redis, Upstash or SQLite): ${reason}`,
       'GUARD_STORAGE_UNSUPPORTED',
       500,
     );

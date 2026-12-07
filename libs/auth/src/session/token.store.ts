@@ -15,7 +15,7 @@
  * await memoryAdapter.connect();
  * const store = new StorageTokenStore(memoryAdapter);
  *
- * // With any backend (Redis, Vercel KV, Upstash)
+ * // With any backend (Redis, Upstash)
  * const storage = await createStorage({ type: 'auto' });
  * const store = new StorageTokenStore(storage);
  * ```

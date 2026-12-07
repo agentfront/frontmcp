@@ -84,7 +84,7 @@ describe('ApprovalStorageStore.consumeApproval()', () => {
 
     const consumed = store.consumeApproval(record, SESSION_ID);
     await expect(consumed).rejects.toBeInstanceOf(ApprovalConfigurationError);
-    await expect(consumed).rejects.toThrow("type 'memory', 'redis', 'upstash', 'vercel-kv' or 'sqlite'");
+    await expect(consumed).rejects.toThrow("type 'memory', 'redis', 'upstash' or 'sqlite'");
     await expect(store.getApprovals(TOOL_ID, SESSION_ID)).resolves.toEqual([record]);
   });
 

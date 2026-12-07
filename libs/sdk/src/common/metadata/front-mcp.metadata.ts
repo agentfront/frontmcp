@@ -154,13 +154,13 @@ export interface FrontMcpBaseMetadata {
   /**
    * Shared storage configuration
    * Used by transport persistence and auth token storage.
-   * Supports both Redis and Vercel KV providers.
+   * Supports Redis and Upstash providers.
    */
   redis?: RedisOptionsInput;
 
   /**
    * Pub/Sub configuration (Redis-only)
-   * Required for resource subscriptions when using Vercel KV for sessions.
+   * Required for resource subscriptions when using Upstash for sessions.
    * Falls back to `redis` config if not specified and redis is configured with Redis provider.
    */
   pubsub?: PubsubOptionsInput;
@@ -503,7 +503,7 @@ export interface FrontMcpBaseMetadata {
     allowDynamicRegistration?: boolean;
     /**
      * Where runs and dynamic definitions are kept: Redis, or a SQLite file the processes on one machine
-     * share (`@frontmcp/storage-sqlite`). Without one, the top-level `redis` (unless Vercel KV), then
+     * share (`@frontmcp/storage-sqlite`). Without one, the top-level `redis` (unless Upstash), then
      * the top-level `sqlite`, then memory. `false` keeps them in memory although the server has a top-level
      * `redis` or `sqlite`.
      */

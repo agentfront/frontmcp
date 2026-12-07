@@ -5,7 +5,7 @@
  * Data is lost on restart.
  *
  * For production, use StorageAuthorizationVault with a persistent
- * storage adapter (Redis, Vercel KV, Upstash, etc.).
+ * storage adapter (Redis, Upstash, etc.).
  *
  * @example
  * ```typescript
@@ -45,7 +45,7 @@ export interface InMemoryAuthorizationVaultOptions {
  * Data is lost on restart.
  *
  * For production, use StorageAuthorizationVault with a persistent
- * storage adapter (Redis, Vercel KV, Upstash, etc.).
+ * storage adapter (Redis, Upstash, etc.).
  */
 export class InMemoryAuthorizationVault extends StorageAuthorizationVault {
   private readonly memoryAdapter: MemoryStorageAdapter;

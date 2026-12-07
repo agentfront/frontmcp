@@ -9,7 +9,7 @@ import {
 } from '../transport';
 import { toLegacyProtocolFlags } from '../transport/schema';
 
-// Helper to safely access redis properties (handles union type with Vercel KV)
+// Helper to safely access redis properties (handles union type with Upstash)
 function getRedisProperty<K extends string>(redis: unknown, key: K): unknown {
   if (!redis || typeof redis !== 'object') return undefined;
   return (redis as Record<string, unknown>)[key];

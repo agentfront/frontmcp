@@ -84,7 +84,7 @@ export class MemoryReplayNonceStore implements ReplayNonceStore {
 }
 
 /**
- * A {@link ReplayNonceStore} on a `@frontmcp/utils` storage that every replica reaches (Redis, Upstash, Vercel KV,
+ * A {@link ReplayNonceStore} on a `@frontmcp/utils` storage that every replica reaches (Redis, Upstash,
  * SQLite). A nonce is written once, with the TTL, only when absent; the write that stored its own claim id won.
  */
 export class StorageReplayNonceStore implements ReplayNonceStore {

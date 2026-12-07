@@ -492,7 +492,7 @@ export class RememberAccessor {
   ): Promise<RememberEntry<T> | undefined> {
     const stored = await this.store.getValue<unknown>(storageKey);
     if (!stored) return undefined;
-    // Entries a Redis or Vercel KV store wrote before it JSON-encoded strings come back already parsed.
+    // Entries a Redis or Upstash store wrote before it JSON-encoded strings come back already parsed.
     const raw = typeof stored === 'string' ? stored : JSON.stringify(stored);
 
     const entry = this.encryptionEnabled

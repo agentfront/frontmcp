@@ -69,7 +69,7 @@ export interface SkillAuditConfig {
   /**
    * Pluggable store. When omitted, an in-memory store is used. Suitable for
    * dev / single-pod deployments only. Production hosts should wire a
-   * `StorageAdapterAuditStore` against their Redis/SQLite/Vercel KV adapter.
+   * `StorageAdapterAuditStore` against their Redis/SQLite/Upstash adapter.
    */
   store?: SkillAuditStore;
 
