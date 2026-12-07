@@ -11,6 +11,10 @@ import { jobExecutionManagerOf, mayAccessRun } from '../job-run-access';
     "a job's cleanup runs, and a workflow starts no more steps.",
   inputSchema: {
     runId: z.string().describe('Run ID returned from execute_job or execute_workflow'),
+    runToken: z
+      .string()
+      .optional()
+      .describe('The runToken the start answered: proves an anonymous caller started the run'),
   },
   outputSchema: {
     runId: z.string(),
@@ -18,7 +22,7 @@ import { jobExecutionManagerOf, mayAccessRun } from '../job-run-access';
   },
 })
 export default class CancelJobTool extends ToolContext {
-  async execute(input: { runId: string }) {
+  async execute(input: { runId: string; runToken?: string }) {
     const executionManager = jobExecutionManagerOf(this.scope);
     if (!executionManager) {
       return this.fail(new JobsDisabledError('job'));
@@ -26,7 +30,7 @@ export default class CancelJobTool extends ToolContext {
 
     // A run the caller may not cancel reads like an unknown one (GHSA-58v2-gpcc-jmqv)
     const record = await executionManager.getStatus(input.runId);
-    if (!record || !(await mayAccessRun(this.scope, record, 'delete', this.authInfo))) {
+    if (!record || !(await mayAccessRun(this.scope, record, 'delete', this.authInfo, input.runToken))) {
       return this.fail(new JobRunNotFoundError(input.runId));
     }
 
