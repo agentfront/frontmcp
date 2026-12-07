@@ -16,6 +16,7 @@ import {
   type ScopeEntry,
 } from '../common';
 import { withoutStores } from '../common/metadata/front-mcp-stores';
+import { parseSetConfigKeys } from '../common/metadata/set-config-keys.parse';
 import { type SqliteOptionsInput } from '../common/types/options/sqlite/schema';
 import { authInfoFromAuthorization } from '../common/utils/auth-info.utils';
 import { DirectMcpServerImpl, type DirectMcpServer, type DirectServerOptions } from '../direct';
@@ -49,7 +50,6 @@ import { markDirectOnly } from './direct-only.flag';
 import { createMcpGlobalProviders } from './front-mcp.providers';
 import { markManifestMode } from './manifest-mode.flag';
 import { checkSessionSecret, MISSING_SESSION_SECRET_WARNING, missingSessionSecretProbe } from './session-secret.check';
-import { parseSetConfigKeys } from '../common/metadata/set-config-keys.parse';
 import {
   DEFAULT_SHUTDOWN_DEADLINE_MS,
   exitOnShutdownSignals,
@@ -379,13 +379,18 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /**
    * Dispose every scope, then shut the server's shared providers down: what an in-process server (`connect()`) does
-   * once its last client is gone. Each runs once, whichever path asks first.
+   * once its last client is gone. Each runs once, whichever path asks first. The providers shut down even when a
+   * scope fails to dispose; the first such failure is thrown afterwards.
    *
    * @internal
    */
   async disposeScopes(): Promise<void> {
-    await Promise.all((this.scopes?.getScopes() ?? []).map((scope) => (scope as Scope).dispose()));
+    const disposed = await Promise.allSettled(
+      (this.scopes?.getScopes() ?? []).map((scope) => (scope as Scope).dispose()),
+    );
     await this.shutdownServerProviders();
+    const failed = disposed.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+    if (failed) throw failed.reason;
   }
 
   /** Run the shared server providers' `onShutdown()` (after every scope's), then release them; once. */

@@ -14,11 +14,22 @@ function scopeOf(rec: ProviderRecord): ProviderScope {
   return rec.metadata?.scope ?? ProviderScope.GLOBAL;
 }
 
+/** Each token's last declaration, where its first stood: a later declaration replaces an earlier one, as in 1.x. */
+function lastDeclarations(list: readonly ProviderType[]): Array<{ item: ProviderType; rec: ProviderRecord }> {
+  const byToken = new Map<Token, { item: ProviderType; rec: ProviderRecord }>();
+  for (const item of list) {
+    const rec = normalizeProvider(item);
+    byToken.set(rec.provide, { item, rec });
+  }
+  return [...byToken.values()];
+}
+
 /**
  * A server's providers (`@FrontMcp({ providers })`) by where they are built: `shared` once for the server, before any
  * endpoint, and `perEndpoint` in each endpoint's scope. A provider built per request (CONTEXT-scoped) stays in each
  * endpoint's scope, which builds it per request as before; so does one marked `perEndpoint: true`. `framework` holds
- * those that provide a token each scope provides itself (`frameworkTokens`): the scope's own wins, as in 1.x.
+ * those that provide a token each scope provides itself (`frameworkTokens`): the scope's own wins, as in 1.x. A token
+ * declared twice is split by its last declaration only.
  */
 export function splitServerProviders(
   list: readonly ProviderType[],
@@ -26,8 +37,7 @@ export function splitServerProviders(
 ): { shared: ProviderType[]; perEndpoint: ProviderType[]; framework: ProviderType[] } {
   const framework = new Set(frameworkTokens);
   const split = { shared: [] as ProviderType[], perEndpoint: [] as ProviderType[], framework: [] as ProviderType[] };
-  for (const item of list) {
-    const rec = normalizeProvider(item);
+  for (const { item, rec } of lastDeclarations(list)) {
     if (framework.has(rec.provide)) split.framework.push(item);
     else if (scopeOf(rec) === ProviderScope.GLOBAL && !isPerEndpoint(rec)) split.shared.push(item);
     else split.perEndpoint.push(item);
