@@ -7,6 +7,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { getEnv } from '@frontmcp/utils';
 
 import type { HttpMethod, ServerRequestHandler } from '../../../interfaces';
+import { parseShapes } from '../../../metadata/parse-shapes';
 import { HEADER_GLOB_PATTERN, refusedHeadersMatchedBy } from '../../../utils/forward-headers.utils';
 import type { RawZodShape } from '../../common.types';
 import type { CorsOptions, HttpFetchRouteHandler, HttpOptionsInterface, LandingPageOptions } from './interfaces';
@@ -187,7 +188,7 @@ export const defaultHttpPort = (): number => resolveHttpPort();
 /**
  * HTTP options Zod schema.
  */
-export const httpOptionsSchema = z.object({
+const httpOptionsShape = {
   // Read when the options are parsed, through `getEnv`, not when this module loads: a browser
   // bundle has no `process`, and reading it at load stopped the page (#681). `PORT` wins over a
   // `port` set here (BC2-022): see `resolveHttpPort`.
@@ -270,7 +271,11 @@ export const httpOptionsSchema = z.object({
   landingPage: z.union([z.boolean(), landingPageOptionsSchema]).optional(),
   /** A second listener for static user content; see `UserContentOptions`. */
   userContent: userContentSchema.optional(),
-} satisfies RawZodShape<HttpOptionsInterface>);
+} satisfies RawZodShape<HttpOptionsInterface>;
+
+export const httpOptionsSchema = z.object(httpOptionsShape);
+
+parseShapes.http = httpOptionsShape;
 
 /**
  * HTTP configuration type (with defaults applied).

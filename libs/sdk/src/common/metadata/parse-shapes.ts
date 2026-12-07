@@ -8,4 +8,6 @@ export const parseShapes: {
   };
   app?: Readonly<Record<string, unknown>>;
   tool?: Readonly<Record<string, unknown>>;
+  http?: Readonly<Record<string, unknown>>;
+  transport?: Readonly<Record<string, unknown>>;
 } = {};

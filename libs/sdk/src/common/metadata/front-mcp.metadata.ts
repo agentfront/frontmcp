@@ -1181,12 +1181,12 @@ parseShapes.config = {
 };
 
 /** The server's schema checks the value of `key`, which CLI mode keeps as given: the server's defaults would change it. */
-function checkedAsServer(key: keyof typeof frontMcpBaseSchema.shape) {
+function checkedAsServer(key: keyof typeof frontMcpBaseShape) {
   return z
     .unknown()
     .superRefine((value, ctx) => {
       if (value === undefined) return;
-      const issues = frontMcpBaseSchema.shape[key].safeParse(value).error?.issues ?? [];
+      const issues = frontMcpBaseShape[key].safeParse(value).error?.issues ?? [];
       for (const issue of issues) ctx.addIssue({ ...issue });
     })
     .optional();
@@ -1239,12 +1239,12 @@ const frontMcpLiteSchema = z.object({
   extApps: checkedAsServer('extApps'),
   ui: checkedAsServer('ui'),
   // The CLI host picks the stores and runners of its tasks and jobs from these
-  redis: frontMcpBaseSchema.shape.redis,
-  sqlite: frontMcpBaseSchema.shape.sqlite,
-  jobs: frontMcpBaseSchema.shape.jobs,
-  idempotency: frontMcpBaseSchema.shape.idempotency,
-  tasks: frontMcpBaseSchema.shape.tasks,
-  events: frontMcpBaseSchema.shape.events,
+  redis: frontMcpBaseShape.redis,
+  sqlite: frontMcpBaseShape.sqlite,
+  jobs: frontMcpBaseShape.jobs,
+  idempotency: frontMcpBaseShape.idempotency,
+  tasks: frontMcpBaseShape.tasks,
+  events: frontMcpBaseShape.events,
   throttle: checkedAsServer('throttle'),
   health: checkedAsServer('health'),
   metrics: checkedAsServer('metrics'),

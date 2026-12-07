@@ -1,8 +1,13 @@
+import { httpOptionsSchema } from '../../types/options/http/schema';
+import { transportOptionsSchema } from '../../types/options/transport/schema';
 import { frontMcpLocalAppMetadataSchema } from '../app.metadata';
 import { frontMcpMetadataSchema } from '../front-mcp.metadata';
 import {
   ALWAYS_PARSED_APP_KEYS,
   ALWAYS_PARSED_CONFIG_KEYS,
+  ALWAYS_PARSED_HTTP_KEYS,
+  ALWAYS_PARSED_TRANSPORT_KEYS,
+  configsParsedAgain,
   parseSetConfigKeys,
   safeParseSetAppKeys,
   safeParseSetConfigKeys,
@@ -39,8 +44,21 @@ describe('parseSetConfigKeys', () => {
       'split by app',
       { info: { name: 'demo', version: '1.0.0' }, apps: minimalApps, splitByApp: true, auth: { mode: 'public' } },
     ],
-  ])('parses %s as frontMcpMetadataSchema does', (_, input) => {
+    [
+      'http options and a transport that set a few keys',
+      {
+        info: { name: 'demo', version: '1.0.0' },
+        apps: minimalApps,
+        http: { port: 3001, cors: { origin: ['https://a.example.com'] }, unknownKey: 1 },
+        transport: { protocol: 'modern', sse: { enabled: true } },
+      },
+    ],
+    ['http options with the port alone', { info: { name: 'demo', version: '1.0.0' }, apps: minimalApps, http: {} }],
+  ])('parses %s as frontMcpMetadataSchema does, without building it', (_, input) => {
+    const parsedAgain = configsParsedAgain;
+
     expect(parseSetConfigKeys(input as never)).toEqual(frontMcpMetadataSchema.parse(input));
+    expect(configsParsedAgain).toBe(parsedAgain);
   });
 
   it('fails where frontMcpMetadataSchema fails', () => {
@@ -88,6 +106,12 @@ describe('parseSetConfigKeys', () => {
       { info: { name: 'demo', version: '1.0.0' }, apps: minimalApps, auth: { mode: 'public', issuer: 3 } },
     ],
     ['a bad option', { info: { name: 'demo', version: '1.0.0' }, apps: minimalApps, http: { port: 'eighty' } }],
+    ['a bad nested option', { info: { name: 'demo', version: '1.0.0' }, apps: minimalApps, http: { cors: 'yes' } }],
+    ['http that is no object', { info: { name: 'demo', version: '1.0.0' }, apps: minimalApps, http: 3000 }],
+    [
+      'a bad transport key',
+      { info: { name: 'demo', version: '1.0.0' }, apps: minimalApps, transport: { protocol: 1 } },
+    ],
     ['a removed option', { info: { name: 'demo', version: '1.0.0' }, apps: minimalApps, session: {} }],
     ['no config', undefined],
   ])('refuses %s with the error frontMcpMetadataSchema gives', (_, input) => {
@@ -95,6 +119,24 @@ describe('parseSetConfigKeys', () => {
 
     expect(parsed.success).toBe(false);
     expect(parsed.error?.issues).toEqual(frontMcpMetadataSchema.safeParse(input).error?.issues);
+  });
+});
+
+describe.each([
+  ['http', httpOptionsSchema, ALWAYS_PARSED_HTTP_KEYS],
+  ['transport', transportOptionsSchema, ALWAYS_PARSED_TRANSPORT_KEYS],
+])('the %s options of a config', (_, schema, always) => {
+  it('name every key that parses to a value or an error when it is left out', () => {
+    const shape = schema.shape as unknown as Record<
+      string,
+      { safeParse(value: undefined): { success: boolean; data?: unknown } }
+    >;
+    const keys = Object.keys(shape).filter((key) => {
+      const result = shape[key].safeParse(undefined);
+      return !result.success || result.data !== undefined;
+    });
+
+    expect(keys.sort()).toEqual([...always].sort());
   });
 });
 

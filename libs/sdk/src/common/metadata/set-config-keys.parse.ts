@@ -21,14 +21,76 @@ export const ALWAYS_PARSED_CONFIG_KEYS: ReadonlySet<string> = new Set([
   'splitByApp',
 ]);
 
+/** The keys of the http options that parse to a value or an error when a config's `http` leaves them out. */
+export const ALWAYS_PARSED_HTTP_KEYS: ReadonlySet<string> = new Set(['port', 'entryPath', 'bodyLimit']);
+
+/** The keys of the transport options that parse to a value or an error when a config's `transport` leaves them out. */
+export const ALWAYS_PARSED_TRANSPORT_KEYS: ReadonlySet<string> = new Set(['protocol', 'distributedMode']);
+
+/**
+ * A parser that does what `z.object(shape).safeParse(value)` does, building only the keys `value` sets and those of
+ * `always` (#948). Each key set's schema is built once.
+ */
+function nestedSetKeysParser(shapeOf: () => Readonly<Shape>, always: ReadonlySet<string>) {
+  const schemas = new Map<string, ReturnType<typeof z.object>>();
+  return (value: unknown) => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+    const values = value as Record<string, unknown>;
+    const shape = shapeOf();
+    const keys = Object.keys(shape).filter((key) => always.has(key) || values[key] !== undefined);
+    const cacheKey = keys.join(',');
+    let schema = schemas.get(cacheKey);
+    if (!schema) {
+      schema = z.object(picked(shape, keys));
+      schemas.set(cacheKey, schema);
+    }
+    return schema.safeParse(value, ONCE);
+  };
+}
+
+/**
+ * A config member that parses its value with `parse`, or `{}` when the config leaves it out and `orEmpty` is set. A
+ * value it refuses fails the config's parse, which `frontMcpMetadataSchema` then reports.
+ */
+function nestedMember(parse: ReturnType<typeof nestedSetKeysParser>, orEmpty: boolean) {
+  return z
+    .unknown()
+    .optional()
+    .transform((value, ctx) => {
+      const parsed = parse(value === undefined && orEmpty ? {} : value);
+      if (parsed?.success) return parsed.data;
+      ctx.addIssue({ code: 'custom', message: 'refused by the set-keys parse' });
+      return z.NEVER;
+    });
+}
+
+// `http` parses as `httpOptionsSchema.optional()`, and `transport` to `transportOptionsSchema.parse({})` when left out
+const nestedMembers = (): Shape => ({
+  http: nestedMember(
+    nestedSetKeysParser(() => parseShapes.http as NonNullable<typeof parseShapes.http>, ALWAYS_PARSED_HTTP_KEYS),
+    false,
+  ),
+  transport: nestedMember(
+    nestedSetKeysParser(
+      () => parseShapes.transport as NonNullable<typeof parseShapes.transport>,
+      ALWAYS_PARSED_TRANSPORT_KEYS,
+    ),
+    true,
+  ),
+});
+let nested: Shape | undefined;
+
 const configShapes = () => parseShapes.config as NonNullable<typeof parseShapes.config>;
 let configKeys: readonly string[] | undefined;
 const schemasBySetKeys = new Map<string, ReturnType<typeof buildSetKeysSchema>>();
 
 function buildSetKeysSchema(keys: readonly string[], authMode: unknown) {
   const modeSchema = authOptionsSchemaOfMode(authMode);
+  nested ??= nestedMembers();
+  const withNested = (shape: Shape): Shape =>
+    Object.fromEntries(Object.entries(shape).map(([key, member]) => [key, (nested as Shape)[key] ?? member]));
   const withAuth = (shape: Shape): Shape =>
-    modeSchema && 'auth' in shape ? { ...shape, auth: modeSchema.optional() } : shape;
+    withNested(modeSchema && 'auth' in shape ? { ...shape, auth: modeSchema.optional() } : shape);
   const { base, multiApp, splitByApp, transform } = configShapes();
   return z
     .union([
@@ -52,6 +114,9 @@ function setKeysSchemaOf(input: object) {
   return schema;
 }
 
+/** How many configs the set-keys schemas refused and `frontMcpMetadataSchema` parsed again, which a valid one never is. */
+export let configsParsedAgain = 0;
+
 /**
  * What `frontMcpMetadataSchema.safeParse(input)` returns. It builds the schemas of the options `input` sets, the keys
  * of {@link ALWAYS_PARSED_CONFIG_KEYS} and, for `auth`, its mode's schema alone (#948). A config it refuses is parsed
@@ -60,9 +125,9 @@ function setKeysSchemaOf(input: object) {
 export function safeParseSetConfigKeys(input: unknown): ReturnType<typeof frontMcpMetadataSchema.safeParse> {
   if (typeof input !== 'object' || input === null) return frontMcpMetadataSchema.safeParse(input, ONCE);
   const parsed = setKeysSchemaOf(input).safeParse(input, ONCE);
-  return parsed.success
-    ? (parsed as ReturnType<typeof frontMcpMetadataSchema.safeParse>)
-    : frontMcpMetadataSchema.safeParse(input, ONCE);
+  if (parsed.success) return parsed as ReturnType<typeof frontMcpMetadataSchema.safeParse>;
+  configsParsedAgain++;
+  return frontMcpMetadataSchema.safeParse(input, ONCE);
 }
 
 /** What `frontMcpMetadataSchema.parse(input)` returns, building only the schemas of the options `input` sets. */

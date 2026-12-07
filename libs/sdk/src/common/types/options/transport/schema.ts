@@ -6,6 +6,7 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { isServerless } from '@frontmcp/utils';
 
+import { parseShapes } from '../../../metadata/parse-shapes';
 import { type RawZodShape } from '../../common.types';
 import { redisOptionsSchema } from '../redis';
 // Import session types for internal use (already exported from session folder)
@@ -254,7 +255,7 @@ export const eventStoreConfigSchema = z.object({
  *
  * Uses the TransportOptionsInterface for type sync validation.
  */
-export const transportOptionsSchema = z.object({
+const transportOptionsShape = {
   // ============================================
   // Session Lifecycle
   // ============================================
@@ -359,7 +360,11 @@ export const transportOptionsSchema = z.object({
       missingSessionStatus: z.union([z.literal(200), z.literal(400)]).optional(),
     } satisfies RawZodShape<TransportSessionsOptions>)
     .optional(),
-} satisfies RawZodShape<TransportOptionsInterface>);
+} satisfies RawZodShape<TransportOptionsInterface>;
+
+export const transportOptionsSchema = z.object(transportOptionsShape);
+
+parseShapes.transport = transportOptionsShape;
 
 // ============================================
 // TYPE EXPORTS
