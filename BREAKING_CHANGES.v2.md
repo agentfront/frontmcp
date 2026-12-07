@@ -1608,3 +1608,33 @@ await this.authProviders.refresh('search');  // allowed: refreshableByCaller: tr
 ```
 
 **Automatic fix:** no
+
+## BC2-072: Credentials stay out of tool results, and serialize redacted
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a tool could return or throw a credential it read with `this.authProviders.get()` (`return { token: resolved.credential.accessToken }`), and `JSON.stringify()` or a logger printed every token of a resolved credential, so a credential reached the client, the model or the logs by mistake (#1673). In 2.0 a credential value that `this.authProviders.get()`, `getMany()`, `headers()`, `refresh()` or `this.fetch(url, { credentials: { provider } })` resolved during a request is replaced with `[REDACTED]` wherever the tool's answer carries it: `content` text, `structuredContent` and `_meta`, and the message, stack and `data` of an error the tool throws or passes to `this.fail()`. The server logs one warning per request that names the tool and the provider, never the value. The values looked for are a credential's secret members (tokens, keys, passwords, private keys, passphrases, the `Basic` value of a `basic` credential, and the members named as secrets in `custom` data and `service_account` keys) that are at least 8 characters long; a request that resolved no credential is not scanned. Also, the credential `get()`, `getMany()` and `refresh()` return serializes redacted: `JSON.stringify()` and `util.inspect()` show `[REDACTED]` for those members. Reading a member (`resolved.credential.accessToken`) still gives the value, and a spread (`{ ...resolved.credential }`) is a plain copy that serializes it. Unchanged: what `headers()` returns, what `this.fetch()` sends upstream, and what `set()` and `rotate()` keep, a credential `get()` returned included. To change: send credentials with `this.fetch(url, { credentials: { provider } })` or `headers()` and keep them out of what a tool returns or throws. Code that hashes `JSON.stringify(resolved.credential)`, for a cache key, hashes a spread copy instead: the redacted text is the same for every caller. A server whose tools must answer with a credential (a token-minting tool) sets `authProvidersVault: { redactToolResults: false }`.
+
+**Before:**
+
+```typescript
+// 1.x
+const github = await this.authProviders.get('github');
+this.logger.info('github credential', github); // the log shows the token
+return { token: github?.credential.type === 'oauth' ? github.credential.accessToken : null }; // so does the client
+```
+
+**After:**
+
+```typescript
+// 2.0: the same tool answers { token: '[REDACTED]' }, and the server warns once:
+//   Tool "whoami" answered with the credential of authProviders provider "github"; it was replaced with [REDACTED]. ...
+this.logger.info('github credential', github); // { ..., credential: { type: 'oauth', accessToken: '[REDACTED]', ... } }
+// 2.0: send the credential instead of returning it
+const response = await this.fetch('https://api.github.com/user', { credentials: { provider: 'github' } });
+return await response.json();
+// 2.0: a server whose tools must answer with credentials
+authProvidersVault: { redactToolResults: false, providers: [/* ... */] }
+```
+
+**Automatic fix:** no

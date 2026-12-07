@@ -130,6 +130,7 @@ describe('breaking-changes catalog', () => {
       'libs/sdk/src/skill/sep-2640/sep-2640.deprecations.ts',
       'libs/sdk/src/auth/vault/auth-providers.providers.ts',
       'libs/sdk/src/common/metadata/ui-serving-mode.ts',
+      'libs/sdk/src/tool/flows/call-tool.flow.ts',
     ];
     const linked = noticeFiles.flatMap((file) =>
       [...fs.readFileSync(path.join(REPO_ROOT, file), 'utf8').matchAll(/#(bc2-[\w-]+)/g)].map((match) => match[1]),

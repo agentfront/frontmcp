@@ -123,7 +123,7 @@ async function restartWith(source: CredentialSource, providers = [crm]): Promise
     info: { name: 'vault-source', version: '1.0.0' },
     apps: [DeskApp],
     logging: { level: LogLevel.Off },
-    authProvidersVault: { providers, source },
+    authProvidersVault: { redactToolResults: false, providers, source },
   } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
 }
 
@@ -134,7 +134,7 @@ beforeEach(async () => {
     info: { name: 'vault-source', version: '1.0.0' },
     apps: [DeskApp],
     logging: { level: LogLevel.Off },
-    authProvidersVault: { providers: [crm], source: platform },
+    authProvidersVault: { redactToolResults: false, providers: [crm], source: platform },
   } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
 });
 
@@ -189,7 +189,7 @@ describe('authProvidersVault.source', () => {
       info: { name: 'vault-source', version: '1.0.0' },
       apps: [DeskApp],
       logging: { level: LogLevel.Off },
-      authProvidersVault: { providers: [crm], source: { get: async () => null } },
+      authProvidersVault: { redactToolResults: false, providers: [crm], source: { get: async () => null } },
     } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
 
     await server.callTool('change', { change: 'set', key: 'crm-in-vault' }, asAlice);

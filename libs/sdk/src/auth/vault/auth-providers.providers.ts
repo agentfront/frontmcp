@@ -55,6 +55,7 @@ import {
 import { CREDENTIAL_CACHE } from './credential-cache';
 import type { CredentialChanges } from './credential-changes';
 import { CREDENTIAL_CHANGES } from './credential-changes.token';
+import { noteHandedOutCredential } from './credential-exposure';
 
 /**
  * Token for lazy loader (internal use)
@@ -193,6 +194,9 @@ export function createAuthProvidersProviders(
         logger,
         caller,
         options.source,
+        options.redactToolResults === false
+          ? undefined
+          : (providerName, credential) => noteHandedOutCredential(ctx, providerName, credential),
       );
     },
     inject: () =>

@@ -28,6 +28,7 @@ import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { getAuthorizedAppIds, incrementalTicketAudience } from '../../auth/authorized-apps.utils';
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
+import { redactHandedOutCredentials, redactHandedOutCredentialsInError } from '../../auth/vault/credential-exposure';
 import { argumentsAsParsed } from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
@@ -251,7 +252,17 @@ const plan = {
   ],
   execute: ['validateInput', 'execute', 'validateOutput'],
   // After 'finalize' answers: hooks on these stages read and replace `state.output`
-  finalize: ['releaseSemaphore', 'releaseQuota', 'applyUI', 'finalize', 'fitAnswer', 'shapeAnswer', 'meterAnswer'],
+  finalize: [
+    'releaseSemaphore',
+    'releaseQuota',
+    'applyUI',
+    'finalize',
+    // Before fitAnswer, so a cut never leaves part of a credential behind
+    'redactCredentials',
+    'fitAnswer',
+    'shapeAnswer',
+    'meterAnswer',
+  ],
 } as const satisfies FlowPlan<string>;
 
 declare global {
@@ -1369,6 +1380,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         this.logger.verbose('execute:done (respond)');
         return;
       }
+      const redaction = redactHandedOutCredentialsInError(this.credentialsRequest(), error);
+      if (redaction?.firstInRequest) this.warnRedactedCredentials(redaction.providers, 'threw an error carrying');
       // FlowControl is a control-flow signal (this.fail / this.handled
       // from inside the tool). Re-throw without wrapping so callers (HTTP /
       // Direct / CLI) can extract the originating error from `originalError`
@@ -1890,6 +1903,32 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // Respond with the properly formatted MCP result; the stages after this one may replace it
     this.answer(result);
     this.logger.verbose('finalize:done');
+  }
+
+  /** Replace in the answer each credential value `this.authProviders` handed out during the request (#1673). */
+  @Stage('redactCredentials')
+  async redactCredentials() {
+    const { output } = this.state;
+    if (!output) return;
+    const redaction = redactHandedOutCredentials(this.credentialsRequest(), output);
+    if (!redaction) return;
+    if (redaction.firstInRequest) this.warnRedactedCredentials(redaction.providers, 'answered with');
+    this.answer(redaction.value);
+  }
+
+  /** The request context `this.authProviders` noted its handed-out credentials on. */
+  private credentialsRequest(): object | undefined {
+    return this.state.toolContext?.tryGetContext() ?? this.tryGetContext();
+  }
+
+  private warnRedactedCredentials(providers: string[], what: string): void {
+    const named = providers.map((provider) => `"${provider}"`).join(', ');
+    this.logger.warn(
+      `Tool "${this.toolName}" ${what} the credential of authProviders provider ${named}; it was replaced with ` +
+        '[REDACTED]. Send credentials with this.fetch(url, { credentials: { provider } }) or this.authProviders.headers() ' +
+        'and keep them out of results, or set authProvidersVault.redactToolResults: false ' +
+        '(https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-072-credentials-stay-out-of-tool-results-and-serialize-redacted).',
+    );
   }
 
   /**

@@ -69,7 +69,7 @@ beforeEach(async () => {
       providerConfig: { jwks: { keys: [jwk] }, additionalIssuers: [ADDITIONAL] },
       expectedAudience: RESOURCE,
     },
-    authProvidersVault: { providers: [crm] },
+    authProvidersVault: { redactToolResults: false, providers: [crm] },
   } as FrontMcpConfigInput);
 });
 

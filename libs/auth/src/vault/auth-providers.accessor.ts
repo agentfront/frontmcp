@@ -30,7 +30,12 @@ import type { GetCredentialOptions, ResolvedCredential } from './auth-providers.
  */
 export interface AuthProvidersAccessor {
   /**
-   * Get a credential by provider name.
+   * Get a credential by provider name. Prefer `this.fetch(url, { credentials: { provider } })` or
+   * {@link AuthProvidersAccessor.headers}, which keep the value out of your code.
+   *
+   * The credential reads as it is, but `JSON.stringify()` and `util.inspect()` show its secret members as `[REDACTED]`;
+   * a spread (`{ ...resolved.credential }`) is a plain copy. Unless `authProvidersVault.redactToolResults` is `false`,
+   * its values are also replaced with `[REDACTED]` in the tool's result and error, with a warning (BC2-072).
    *
    * @param providerName - Registered provider name (e.g., 'github', 'google')
    * @param options - Retrieval options: `forceRefresh`. `scopes` and `timeout` are accepted but not applied yet
