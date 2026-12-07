@@ -30,9 +30,15 @@ import type {
   GetCredentialOptions,
   ResolvedCredential,
 } from './auth-providers.types';
-import { UNIDENTIFIED_SESSION_PREFIX, type AuthProvidersVault, type CredentialVaultLock } from './auth-providers.vault';
+import {
+  UNIDENTIFIED_SESSION_PREFIX,
+  type AuthProvidersVault,
+  type CredentialOutsideVault,
+  type CredentialVaultLock,
+  type RevokedUpstream,
+} from './auth-providers.vault';
 import type { CredentialCache } from './credential-cache';
-import { credentialNameOf, namedConnectionOf } from './credential-connection';
+import { credentialNameOf, namedConnectionOf, parseCredentialName } from './credential-connection';
 import { credentialFailureOf, logCredentialError } from './credential-failure';
 import { extractCredentialExpiry } from './credential-helpers';
 import type { LazyCredentialLoader } from './credential-loaders/lazy-loader';
@@ -342,10 +348,24 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     const target = this.targetOf(providerName, options?.connection, 'revoke');
     const config = this.changeableProvider(providerName, 'revoke');
     await this.oneChangeAtATime(async () => {
-      await this.vault.revokeUpstream(this.context.sessionId, target.name, config.scope, this.userId, this.caller);
+      const revokedUpstream = await this.vault.revokeUpstream(
+        this.context.sessionId,
+        target.name,
+        config.scope,
+        this.userId,
+        this.caller,
+        this.outsideVault(),
+      );
       await this.deleteFromSource([this.sourceRequest(target, config.scope)], 'revoke');
       this.cache.invalidate(target.name);
-      await this.vault.revokeCredential(this.context.sessionId, target.name, config.scope, this.userId, this.caller);
+      await this.vault.revokeCredential(
+        this.context.sessionId,
+        target.name,
+        config.scope,
+        this.userId,
+        this.caller,
+        revokedUpstream,
+      );
     });
   }
 
@@ -360,12 +380,15 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     // A caller with neither a user nor a verified session keeps nothing in the vault: only the credential source is asked
     const inVault = this.userId !== undefined || !this.context.sessionId.startsWith(UNIDENTIFIED_SESSION_PREFIX);
     return this.oneChangeAtATime(async () => {
-      if (inVault) await this.vault.revokeAllUpstream(this.context.sessionId, this.userId, this.caller);
+      const revokedUpstream = inVault
+        ? await this.vault.revokeAllUpstream(this.context.sessionId, this.userId, this.caller, this.outsideVault())
+        : undefined;
       const failures = await this.deleteFromSource(requests, 'revoke');
       // No change mark is written for such a caller, so this request's own loads still running are dropped here
       if (!inVault) this.revocations++;
       if (failures.length > 0) {
-        const all = [...failures, ...(await this.revokeDeletedFromSource(requests, failures, inVault))];
+        const vaultFailures = await this.revokeDeletedFromSource(requests, failures, inVault, revokedUpstream);
+        const all = [...failures, ...vaultFailures];
         throw all.length === 1
           ? all[0].error
           : new AggregateError(
@@ -374,7 +397,9 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
             );
       }
       this.cache.invalidateAll();
-      return inVault ? this.vault.revokeAllCredentials(this.context.sessionId, this.userId, this.caller) : [];
+      return inVault
+        ? this.vault.revokeAllCredentials(this.context.sessionId, this.userId, this.caller, revokedUpstream)
+        : [];
     });
   }
 
@@ -601,23 +626,44 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     return current && this.isValid(current) && !sameCredential(current.credential, refreshing) ? current : null;
   }
 
-  /** After the source deleted some of the caller's credentials and not others: revoke the deleted ones here too. */
+  /**
+   * After the source deleted some of the caller's credentials and not others: revoke the deleted ones here too, every
+   * connection of a provider whose connections the source deleted.
+   */
   private async revokeDeletedFromSource(
     requests: CredentialSourceRequest[],
     failures: SourceDeleteFailure[],
     inVault: boolean,
+    revokedUpstream: RevokedUpstream | undefined,
   ): Promise<SourceDeleteFailure[]> {
     const failed = new Set(failures.map(({ provider }) => provider));
     const vaultFailures: SourceDeleteFailure[] = [];
-    for (const { provider, scope } of requests) {
+    for (const { provider, scope, allConnections } of requests) {
       if (failed.has(provider)) continue;
-      this.cache.invalidate(provider);
+      for (const name of this.cache.keys()) {
+        if (parseCredentialName(name).provider === provider) this.cache.invalidate(name);
+      }
       if (!inVault) continue;
-      await this.vault
-        .revokeCredential(this.context.sessionId, provider, scope, this.userId, this.caller)
-        .catch((error: unknown) => vaultFailures.push({ provider, error }));
+      const { sessionId } = this.context;
+      const revoking = allConnections
+        ? this.vault.revokeConnections(sessionId, provider, scope, this.userId, this.caller, revokedUpstream)
+        : this.vault.revokeCredential(sessionId, provider, scope, this.userId, this.caller, revokedUpstream);
+      await revoking.catch((error: unknown) => vaultFailures.push({ provider, error }));
     }
     return vaultFailures;
+  }
+
+  /** The credential source as the vault asks it for a credential to revoke upstream: by the provider's own scope. */
+  private outsideVault(): CredentialOutsideVault | undefined {
+    const source = this.source;
+    if (!source) return undefined;
+    return async ({ provider, connection, scope }) => {
+      if (this.registry.get(provider)?.scope !== scope) return null;
+      const credential = await this.askSource(this.sourceRequest({ provider, connection }, scope), (request) =>
+        source.get(request),
+      );
+      return isLive(credential) ? credential : null;
+    };
   }
 
   /** Refuse a request's refresh of a `global` provider's shared credential, unless the provider opts in. */
@@ -775,15 +821,28 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
       return failures;
     }
     for (const request of requests) {
-      if (isLive(await this.askSource(request, (asked) => source.get(asked)))) {
-        throw new CredentialChangeRefusedError(
-          request.provider,
-          operation,
-          'authProvidersVault.source keeps it and has no delete(), so it would be read again',
-        );
+      for (const asked of await this.eachConnectionOf(request)) {
+        if (isLive(await this.askSource(asked, (each) => source.get(each)))) {
+          throw new CredentialChangeRefusedError(
+            request.provider,
+            operation,
+            'authProvidersVault.source keeps it and has no delete(), so it would be read again',
+          );
+        }
       }
     }
     return [];
+  }
+
+  /**
+   * A request for each connection it stands for: one `allConnections` request is one for the default connection and
+   * one for each named connection the vault lists, since `get()` takes one connection.
+   */
+  private async eachConnectionOf(request: CredentialSourceRequest): Promise<CredentialSourceRequest[]> {
+    if (!request.allConnections) return [request];
+    const { allConnections: _all, ...defaultConnection } = request;
+    const named = await this.vault.connectionsOf(this.context.sessionId, request.provider, request.scope, this.userId);
+    return [defaultConnection, ...named.map((connection) => ({ ...defaultConnection, connection }))];
   }
 
   /** The caller's credential from the credential source, or null when there is no source or it has none. */

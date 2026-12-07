@@ -156,6 +156,17 @@ describe("onStoreError: 'fail'", () => {
     expect(factory).toHaveBeenCalledTimes(2);
   });
 
+  it('throws from set() and rotate() when the store cannot be written', async () => {
+    const { store, accessor, uses } = await setUp('fail');
+    store.failing.add('write');
+
+    const error = await storeErrorOf(accessor().set('crm', { type: 'bearer', token: TOKEN }));
+
+    expect(error).toMatchObject({ provider: 'crm', store: 'redis', operation: 'write' });
+    expect((await storeErrorOf(accessor().rotate('crm', { type: 'bearer', token: TOKEN }))).operation).toBe('write');
+    expect(uses).toEqual([]);
+  });
+
   it('throws when the per-caller index cannot be written', async () => {
     const { store, accessor } = await setUp('fail');
     store.failing.add('index');

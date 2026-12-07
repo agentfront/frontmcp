@@ -227,3 +227,46 @@ describe('a named connection', () => {
     expect(await accessor.get('unregistered', { connection: 'work' })).toBeNull();
   });
 });
+
+describe('revokeAll() and a credential source', () => {
+  it('drops every connection of a provider the source deleted, and keeps those of one it could not', async () => {
+    const source: CredentialSource = {
+      get: async () => null,
+      delete: async ({ provider: name }) => {
+        if (name === 'jira') throw new Error('source unavailable');
+      },
+    };
+    const env = await setUp([provider(), provider({ name: 'jira' })], source);
+    await env.accessor.set('crm', apiKey('crm-default-placeholder'));
+    await env.accessor.set('crm', apiKey('crm-work-placeholder'), { connection: 'work' });
+    await env.accessor.set('jira', apiKey('jira-work-placeholder'), { connection: 'work' });
+    expect(await env.accessor.get('crm', { connection: 'work' })).not.toBeNull();
+
+    await expect(env.accessor.revokeAll()).rejects.toThrow();
+
+    expect(await env.accessor.get('crm', { connection: 'work' })).toBeNull();
+    expect(await env.accessorOf().get('crm', { connection: 'work' })).toBeNull();
+    expect(await env.accessorOf().get('crm')).toBeNull();
+    expect((await env.accessorOf().get('jira', { connection: 'work' }))?.credential).toMatchObject({
+      key: 'jira-work-placeholder',
+    });
+  });
+
+  it('is refused while a source without delete() keeps a named connection the vault lists', async () => {
+    const kept = new Map([['crm:work', apiKey('crm-work-from-source')]]);
+    const source: CredentialSource = {
+      get: async ({ provider: name, connection }) => kept.get(credentialNameOf(name, connection)) ?? null,
+    };
+    const env = await setUp([provider()], source);
+    expect((await env.accessor.get('crm', { connection: 'work' }))?.credential).toMatchObject({
+      key: 'crm-work-from-source',
+    });
+
+    await expect(env.accessor.revokeAll()).rejects.toThrow(CredentialChangeRefusedError);
+    expect((await env.accessorOf().get('crm', { connection: 'work' }))?.credential).toMatchObject({
+      key: 'crm-work-from-source',
+    });
+    kept.clear();
+    await env.accessor.revokeAll();
+  });
+});

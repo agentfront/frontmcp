@@ -17,6 +17,7 @@ export function createUpstreamRevoker(
 ): CredentialUpstreamRevoker {
   return {
     revokes: (provider) => typeof registry.get(provider)?.onRevoke === 'function',
+    strict: (provider) => registry.get(provider)?.strictRevoke === true,
     revoke: async ({ provider, connection, scope, credential, caller, reason }: CredentialRevokeRequest) => {
       const config = registry.get(provider);
       const onRevoke = config?.onRevoke;

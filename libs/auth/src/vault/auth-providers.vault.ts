@@ -15,6 +15,7 @@ import {
 import type { AuthLogger } from '../common/auth-logger.interface';
 import {
   AuthInvalidInputError,
+  CredentialProviderFailedError,
   CredentialStorageError,
   type CredentialStoreOperation,
   type CredentialStoreUnavailableError,
@@ -103,6 +104,20 @@ interface CredentialSlot {
   connection?: string;
   scope: CredentialScope;
 }
+
+/** Where a credential not kept in the vault may be: a credential source asked for it by provider and connection. */
+export type CredentialOutsideVault = (slot: {
+  provider: string;
+  connection?: string;
+  scope: CredentialScope;
+}) => Promise<Credential | null>;
+
+/**
+ * What an upstream revocation saw in each slot it handled, by key: the record it revoked (or could not read and
+ * skipped), or null for an empty slot. The local delete that follows deletes only that record, so a credential set
+ * meanwhile is never deleted without being revoked upstream.
+ */
+export type RevokedUpstream = ReadonlyMap<string, string | null>;
 
 /** A caller's credentials of one scope: those under the vault key. */
 interface CredentialOwner {
@@ -275,12 +290,12 @@ export class AuthProvidersVault {
     const ttlMs = appCredential.expiresAt === undefined ? lifetimeMs : appCredential.expiresAt - Date.now();
     const ttlSeconds = ttlMs > 0 ? Math.min(Math.ceil(ttlMs / 1000), MAX_TTL_SECONDS) : undefined;
     const sealed = this.keyRing.seal({ storageKey: key, appCredential } satisfies StoredCredential);
+    if (ttlSeconds !== undefined) await this.indexBeforeWrite(slot, ttlSeconds);
     const swapped = await this.swapIfKept(key, raw, ttlSeconds === undefined ? undefined : { sealed, ttlSeconds });
     if (swapped === undefined) {
       await this.write(slot, appCredential, lifetimeMs);
       return undefined;
     }
-    if (swapped) await this.index(slot, ttlSeconds);
     if (swapped && raw === null && ttlSeconds !== undefined && !(await unchanged())) {
       await this.storage.deleteIfEquals?.(key, sealed).catch(() => undefined);
       this.logger?.debug(`Not storing the refreshed credential "${providerId}": it was revoked meanwhile`);
@@ -306,13 +321,19 @@ export class AuthProvidersVault {
     change: { type: 'set' | 'rotated'; caller: CredentialChangeCaller; storedTtl?: number },
   ): Promise<void> {
     const slot = this.slotOf(sessionId, providerId, scope, userId);
-    await this.markChange(slot.vaultKey);
-    await this.write(slot, this.appCredentialOf(slot.provider, credential), change.storedTtl);
+    try {
+      await this.markChange(slot.vaultKey);
+      await this.write(slot, this.appCredentialOf(slot.provider, credential), change.storedTtl);
+    } catch (error) {
+      if (this.failsOnStoreError) throw this.storeFailure(error, slot.provider, 'write');
+      throw error;
+    }
     await this.reportChange(change.type, [slot.provider], change.caller, slot.connection);
   }
 
   /**
-   * Delete the caller's kept credential for a provider, and report it as `revoked`
+   * Delete the caller's kept credential for a provider, and report it as `revoked`. Given what `revokeUpstream()` saw,
+   * a credential set since then is kept, and this throws: calling again revokes it upstream too.
    */
   async revokeCredential(
     sessionId: string,
@@ -320,16 +341,58 @@ export class AuthProvidersVault {
     scope: CredentialScope,
     userId: UserStoreOwner | undefined,
     caller: CredentialChangeCaller,
+    revokedUpstream?: RevokedUpstream,
   ): Promise<void> {
     const slot = this.slotOf(sessionId, providerId, scope, userId);
     await this.markChange(slot.vaultKey);
-    if (!(await this.deleteSlot(slot))) throw new CredentialStorageError(stillKeptMessage([providerId]));
+    if (!(await this.deleteSlot(slot, this.revokedRecordOf(slot, revokedUpstream)))) {
+      throw new CredentialStorageError(stillKeptMessage([providerId]));
+    }
     await this.reportChange('revoked', [slot.provider], caller, slot.connection);
   }
 
   /**
+   * Delete every connection of a provider the caller keeps (the default one and each named one), and report them as
+   * `revoked`; as {@link revokeCredential} with what `revokeAllUpstream()` saw.
+   */
+  async revokeConnections(
+    sessionId: string,
+    provider: string,
+    scope: CredentialScope,
+    userId: UserStoreOwner | undefined,
+    caller: CredentialChangeCaller,
+    revokedUpstream?: RevokedUpstream,
+  ): Promise<void> {
+    const owner: CredentialOwner = { vaultKey: this.buildVaultKey(sessionId, scope, userId), scope };
+    const slots = (await this.slotsUnder([owner])).filter((slot) => slot.provider === provider);
+    await this.markChange(owner.vaultKey);
+    await this.deleteSlotsAndReport(
+      [slotNamed(owner.vaultKey, provider, scope), ...slots],
+      'revoked',
+      caller,
+      revokedUpstream,
+    );
+  }
+
+  /** The named connections of a provider the vault lists for the caller, kept or not. */
+  async connectionsOf(
+    sessionId: string,
+    provider: string,
+    scope: CredentialScope,
+    userId?: UserStoreOwner,
+  ): Promise<string[]> {
+    const owner: CredentialOwner = { vaultKey: this.buildVaultKey(sessionId, scope, userId), scope };
+    return (await this.slotsUnder([owner])).flatMap((slot) =>
+      slot.provider === provider && slot.connection !== undefined ? [slot.connection] : [],
+    );
+  }
+
+  /**
    * Revoke the caller's kept credential for a provider at its upstream (the provider's `onRevoke`), before
-   * `revokeCredential()` deletes it here. A failure is logged and reported; with `strictRevoke` it is thrown.
+   * `revokeCredential()` deletes it here; one the vault does not keep is taken from `outside` (the credential source).
+   * A failure is logged and reported; with `strictRevoke` it is thrown, as it is for a kept one no key decrypts.
+   *
+   * @returns What it saw, for `revokeCredential()`
    */
   async revokeUpstream(
     sessionId: string,
@@ -337,8 +400,9 @@ export class AuthProvidersVault {
     scope: CredentialScope,
     userId: UserStoreOwner | undefined,
     caller: CredentialChangeCaller,
-  ): Promise<void> {
-    await this.revokeKeptUpstream([this.slotOf(sessionId, providerId, scope, userId)], caller, 'revoke');
+    outside?: CredentialOutsideVault,
+  ): Promise<RevokedUpstream | undefined> {
+    return this.revokeKeptUpstream([this.slotOf(sessionId, providerId, scope, userId)], caller, 'revoke', outside);
   }
 
   /** {@link revokeUpstream} for every credential `revokeAllCredentials()` deletes. */
@@ -346,9 +410,11 @@ export class AuthProvidersVault {
     sessionId: string,
     userId: UserStoreOwner | undefined,
     caller: CredentialChangeCaller,
-  ): Promise<void> {
-    if (!this.upstreamRevoker) return;
-    await this.revokeKeptUpstream(await this.slotsUnder(this.ownersOf(sessionId, userId)), caller, 'revoke-all');
+    outside?: CredentialOutsideVault,
+  ): Promise<RevokedUpstream | undefined> {
+    if (!this.upstreamRevoker) return undefined;
+    const slots = await this.slotsUnder(this.ownersOf(sessionId, userId));
+    return this.revokeKeptUpstream(slots, caller, 'revoke-all', outside);
   }
 
   /**
@@ -361,10 +427,11 @@ export class AuthProvidersVault {
     sessionId: string,
     userId: UserStoreOwner | undefined,
     caller: CredentialChangeCaller,
+    revokedUpstream?: RevokedUpstream,
   ): Promise<string[]> {
     const owners = this.ownersOf(sessionId, userId);
     await Promise.all(owners.map(({ vaultKey }) => this.markChange(vaultKey)));
-    return this.deleteAndReport(owners, 'revoked', caller);
+    return this.deleteAndReport(owners, 'revoked', caller, revokedUpstream);
   }
 
   /**
@@ -379,12 +446,12 @@ export class AuthProvidersVault {
       vaultKey: this.buildVaultKey('', 'user', credentialUserOwner(principal)),
       scope: 'user',
     };
-    if (this.upstreamRevoker) {
-      await this.revokeKeptUpstream(await this.slotsUnder([owner]), { user: principal }, 'user-deleted');
-    }
+    const revokedUpstream = this.upstreamRevoker
+      ? await this.revokeKeptUpstream(await this.slotsUnder([owner]), { user: principal }, 'user-deleted')
+      : undefined;
     await this.source?.deleteUser?.(principal);
     await this.markChange(owner.vaultKey);
-    return this.deleteAndReport([owner], 'user-deleted', { user: principal });
+    return this.deleteAndReport([owner], 'user-deleted', { user: principal }, revokedUpstream);
   }
 
   /**
@@ -650,9 +717,22 @@ export class AuthProvidersVault {
     owners: CredentialOwner[],
     type: 'revoked' | 'user-deleted',
     caller: CredentialChangeCaller,
+    revokedUpstream?: RevokedUpstream,
   ): Promise<string[]> {
-    const kept = await this.keptIn(await this.slotsUnder(owners));
-    const deletes = await Promise.allSettled(kept.map(({ slot }) => this.deleteSlot(slot)));
+    return this.deleteSlotsAndReport(await this.slotsUnder(owners), type, caller, revokedUpstream);
+  }
+
+  /** {@link deleteAndReport} for the slots given. */
+  private async deleteSlotsAndReport(
+    slots: CredentialSlot[],
+    type: 'revoked' | 'user-deleted',
+    caller: CredentialChangeCaller,
+    revokedUpstream: RevokedUpstream | undefined,
+  ): Promise<string[]> {
+    const kept = await this.keptIn([...new Map(slots.map((slot) => [slot.key, slot])).values()]);
+    const deletes = await Promise.allSettled(
+      kept.map(({ slot }) => this.deleteSlot(slot, this.revokedRecordOf(slot, revokedUpstream))),
+    );
     const touched = uniqueProviders(kept);
     const remaining = uniqueProviders(
       kept.filter((_, index) => {
@@ -666,26 +746,34 @@ export class AuthProvidersVault {
   }
 
   /**
-   * Run the upstream revocation of every kept credential among the slots, together. Every one is tried; when one with
-   * `strictRevoke` failed, its error is thrown (an AggregateError for several) and nothing is deleted here.
+   * Run the upstream revocation of every kept credential among the slots, together; a slot the vault keeps nothing in
+   * is revoked with the credential `outside` gives for it. Every one is tried; when one with `strictRevoke` failed, or
+   * keeps a record no key decrypts, its error is thrown (an AggregateError for several) and nothing is deleted here.
+   *
+   * @returns What each slot of a provider with `onRevoke` held, for the delete that follows
    */
   private async revokeKeptUpstream(
     slots: CredentialSlot[],
     caller: CredentialChangeCaller,
     reason: CredentialRevokeReason,
-  ): Promise<void> {
+    outside?: CredentialOutsideVault,
+  ): Promise<RevokedUpstream | undefined> {
     const revoker = this.upstreamRevoker;
-    if (!revoker) return;
-    const kept = await this.keptIn(slots.filter(({ provider }) => revoker.revokes(provider)));
+    if (!revoker) return undefined;
+    const revocable = slots.filter(({ provider }) => revoker.revokes(provider));
+    const kept = new Map((await this.keptIn(revocable)).map(({ slot, raw }) => [slot.key, raw]));
+    const seen = new Map<string, string | null>();
     const outcomes = await Promise.allSettled(
-      kept.map(async ({ slot, raw }) => {
-        const record = await this.openRecord(slot.key, raw);
-        if (!record) return;
+      revocable.map(async (slot) => {
+        const raw = kept.get(slot.key) ?? null;
+        seen.set(slot.key, raw);
+        const credential = raw === null ? await this.outsideCredential(slot, outside) : await this.revocable(slot, raw);
+        if (!credential) return;
         await revoker.revoke({
           provider: slot.provider,
           ...(slot.connection !== undefined && { connection: slot.connection }),
           scope: slot.scope,
-          credential: record.credential,
+          credential,
           caller,
           reason,
         });
@@ -699,6 +787,47 @@ export class AuthProvidersVault {
         'onRevoke failed for several credentials; none was deleted, and calling again retries',
       );
     }
+    return seen;
+  }
+
+  /** The credential of a kept record to revoke upstream; with `strictRevoke`, one no key decrypts throws. */
+  private async revocable(slot: CredentialSlot, raw: string): Promise<Credential | undefined> {
+    const record = await this.openRecord(slot.key, raw);
+    if (record) return record.credential;
+    if (!this.upstreamRevoker?.strict?.(slot.provider)) return undefined;
+    const failure = new CredentialProviderFailedError(slot.provider, 'revoke', { name: 'CredentialUnreadable' });
+    this.logger?.warn(
+      `${failure.message} [${failure.errorId}]: the vault keeps it, but none of its keys decrypts it, so it is not ` +
+        'deleted (strictRevoke); list the secret it was written under in authProvidersVault.keys',
+    );
+    throw failure;
+  }
+
+  /** The credential `outside` keeps for a slot; a failure counts only for a provider with `strictRevoke`. */
+  private async outsideCredential(
+    slot: CredentialSlot,
+    outside: CredentialOutsideVault | undefined,
+  ): Promise<Credential | null> {
+    if (!outside) return null;
+    const { provider, connection, scope } = slot;
+    try {
+      return await outside({ provider, ...(connection !== undefined && { connection }), scope });
+    } catch (error) {
+      if (this.upstreamRevoker?.strict?.(provider)) throw error;
+      return null;
+    }
+  }
+
+  /**
+   * The record a slot may be deleted as, after an upstream revocation: the one it saw (null for none), for a provider
+   * with `onRevoke`; undefined (any) for another provider, or without a revocation.
+   */
+  private revokedRecordOf(
+    slot: CredentialSlot,
+    revokedUpstream: RevokedUpstream | undefined,
+  ): string | null | undefined {
+    if (!revokedUpstream || !this.upstreamRevoker?.revokes(slot.provider)) return undefined;
+    return revokedUpstream.get(slot.key) ?? null;
   }
 
   /** The caller's `session` credentials, and with a user, their `user` ones. */
@@ -737,15 +866,49 @@ export class AuthProvidersVault {
     });
   }
 
-  /** Delete a credential, and once it reads back as gone, take it out of its caller's index: whether it is gone. */
-  private async deleteSlot(slot: CredentialSlot): Promise<boolean> {
-    await this.storage.delete(slot.key);
+  /**
+   * Delete a credential, and once it reads back as gone, take it out of its caller's index: whether it is gone. With
+   * `expected`, only that record is deleted (null: only an empty slot counts as gone).
+   */
+  private async deleteSlot(slot: CredentialSlot, expected?: string | null): Promise<boolean> {
+    if (expected === undefined) await this.storage.delete(slot.key);
+    else if (expected !== null) await this.deleteIfHolds(slot.key, expected);
     this.indexedOnRead.delete(slot.key);
     if (await this.storage.exists(slot.key)) return false;
     await this.withSets((sets) => sets.removeFromSet(this.indexKey(slot.vaultKey), [slot.name])).catch(
       (error: unknown) => logCredentialError(this.logger, 'Failed to update the credential index', error),
     );
     return true;
+  }
+
+  /** Delete the key while it holds `expected`; atomically on a store with `deleteIfEquals`. */
+  private async deleteIfHolds(key: string, expected: string): Promise<void> {
+    if (this.storage.deleteIfEquals) {
+      try {
+        await this.storage.deleteIfEquals(key, expected);
+        return;
+      } catch (error) {
+        if (!(error instanceof StorageNotSupportedError)) throw error;
+      }
+    }
+    if ((await this.storage.get(key)) === expected) await this.storage.delete(key);
+  }
+
+  /**
+   * Add a credential about to be written to its caller's index, so revocation always finds it. A failure throws, unless
+   * the credential is found without the index (the default connection of a registered provider) and `onStoreError`
+   * is not `'fail'`: then it is logged.
+   */
+  private async indexBeforeWrite(slot: CredentialSlot, ttlSeconds: number | undefined): Promise<void> {
+    try {
+      await this.withSets((sets) =>
+        sets.addToSet(this.indexKey(slot.vaultKey), [slot.name], ttlSeconds === undefined ? undefined : { ttlSeconds }),
+      );
+    } catch (error) {
+      const foundWithoutIndex = slot.connection === undefined && this.knownProviders?.().includes(slot.provider);
+      if (this.failsOnStoreError || !foundWithoutIndex) throw error;
+      logCredentialError(this.logger, 'Failed to update the credential index', error);
+    }
   }
 
   /** Add a credential to its caller's index, which lives as long as it: `ttlSeconds`, or no expiry; `fail` throws. */
@@ -918,9 +1081,9 @@ export class AuthProvidersVault {
 
     const sealed = this.keyRing.seal({ storageKey: slot.key, appCredential } satisfies StoredCredential);
     const ttlSeconds = ttlMs === undefined ? undefined : Math.min(Math.ceil(ttlMs / 1000), MAX_TTL_SECONDS);
+    await this.indexBeforeWrite(slot, ttlSeconds);
     if (ttlSeconds === undefined) await this.storage.set(slot.key, sealed);
     else await this.storage.set(slot.key, sealed, { ttlSeconds });
-    await this.index(slot, ttlSeconds);
   }
 
   private slotOf(
