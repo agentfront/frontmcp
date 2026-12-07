@@ -595,7 +595,7 @@ export class AgentContext<
   protected override callToolScope(name: string): Pick<ScopeEntry, 'runFlow'> & Partial<ToolLookupScope> {
     const privateScope = this.privateScope;
     const isPrivateTool = privateScope && lookupTool(privateScope, name);
-    return isPrivateTool ? privateScope : super.callToolScope(name);
+    return isPrivateTool ? privateScope : this.scope;
   }
 
   // ============================================================================

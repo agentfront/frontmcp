@@ -17,6 +17,7 @@ import {
   type FlowType,
   type FrontMcpAuth,
 } from '../common';
+import { lookupTool } from '../common/utils/tool-lookup.utils';
 import type { PersistentQuestions } from '../elicitation/questions/question-scope.helper';
 import { FlowExitedWithoutOutputError } from '../errors';
 import FlowRegistry from '../flows/flow.registry';
@@ -52,6 +53,12 @@ export interface AgentScopeOptions {
    * scope's). The agent's own providers fall back to it, so its tools see the providers of its app.
    */
   providers?: ProviderRegistry;
+  /**
+   * Whether the agent's model may call `name` in the scope the agent is registered in: a tool
+   * `execution.inheritParentTools` offers, or another agent's `invoke_<agent>` that `swarm` lets it see.
+   * The agent's tools may then call it with `this.callTool()` too.
+   */
+  reachesParentTool?: (name: string) => boolean;
 }
 
 /**
@@ -369,6 +376,16 @@ export class AgentScope {
   // Flow Execution
   // ============================================================================
 
+  /**
+   * The scope a `this.callTool(name)` of one of the agent's tools runs in: the scope the agent is registered in
+   * for a name the agent's model may call there ({@link AgentScopeOptions.reachesParentTool}) and that is none of
+   * the agent's own; otherwise undefined, and the call stays in this scope.
+   */
+  toolCallScope(name: string): ScopeEntry | undefined {
+    if (!this.options?.reachesParentTool || lookupTool(this, name)) return undefined;
+    return this.options.reachesParentTool(name) ? this.parentScope : undefined;
+  }
+
   async registryFlows(...flows: FlowType[]): Promise<void> {
     await this.agentFlows.registryFlows(flows);
   }
@@ -464,6 +481,11 @@ class AgentScopeEntry {
 
   get transportService(): undefined {
     return undefined;
+  }
+
+  /** See {@link AgentScope.toolCallScope}. */
+  toolCallScope(name: string): ScopeEntry | undefined {
+    return this.agentScope.toolCallScope(name);
   }
 
   /** See {@link AgentScope.rateLimitManager}. */

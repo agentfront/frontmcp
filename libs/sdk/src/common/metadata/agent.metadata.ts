@@ -245,7 +245,8 @@ export type AgentLlmConfig = AgentLlmBuiltinConfig | AgentLlmAdapterConfig | Tok
 export interface AgentSwarmConfig {
   /**
    * Whether this agent can see and invoke the other agents of its scope: its model is offered each
-   * one it sees as an `invoke_<agent>` tool, and `this.invokeAgent(id, input)` calls them.
+   * one it sees as an `invoke_<agent>` tool, `this.invokeAgent(id, input)` calls them, and so does
+   * `this.callTool('invoke_<agent>')` in one of the agent's own tools.
    * @default false (agents are isolated by default)
    */
   canSeeOtherAgents?: boolean;
@@ -334,8 +335,9 @@ export interface AgentExecutionConfig {
    * tools, or its parent agent's for a nested agent), other than agents (`swarm` decides which
    * agents it can call). They run through that scope's `tools:call-tool` flow, with the hooks and
    * gates that apply there. Only tools whose `availableWhen.surface` offers them to agents are
-   * offered, and the agent's own tools win a name clash.
-   * @default false (the model is offered the agent's own tools only)
+   * offered, and the agent's own tools win a name clash. The agent's own tools may call them with
+   * `this.callTool()` too, through the same flow and for the same caller, so their authorities apply.
+   * @default false (the model is offered the agent's own tools only, which call only each other)
    */
   inheritParentTools?: boolean;
 

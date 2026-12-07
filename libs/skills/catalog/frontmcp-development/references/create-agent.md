@@ -602,13 +602,42 @@ Agents can include resources and prompts scoped to the agent. The agent's model 
 class DocsAgent extends AgentContext {}
 ```
 
+## What the Agent's Tools Can Call
+
+A tool declared in `tools` runs in the agent's private scope. Its `this.callTool(name, args)` reaches what the agent's model may call, and nothing more:
+
+- the agent's own tools, and its nested agents' `invoke_<id>` tools;
+- with `execution.inheritParentTools: true`, the tools of the scope the agent is registered in (its app's and the server's), other than agents;
+- with `swarm.canSeeOtherAgents: true`, the `invoke_<id>` tools of the other agents it sees (`swarm.visibleAgents`, and each one's `swarm.isVisible`).
+
+By default the agent sees neither, so any other name is refused with `CalledToolError` (`innerCode: 'TOOL_NOT_FOUND'`). An agent's own tool wins a name clash. A call outside the agent runs through the `tools:call-tool` flow of the scope that serves the tool, for the same caller: its hooks, `authorities`, rate limits and `availableWhen.surface` apply, and a tool whose `surface` leaves agents out is refused.
+
+```typescript
+@Tool({ name: 'escalate', inputSchema: { orderId: z.string() } })
+class EscalateTool extends ToolContext {
+  async execute({ orderId }: { orderId: string }) {
+    const order = await this.callTool('get_order', { orderId }); // an app tool
+    return this.callTool('invoke_refunds', { order: order.structuredContent }); // another agent
+  }
+}
+
+@Agent({
+  name: 'support',
+  tools: [EscalateTool],
+  execution: { inheritParentTools: true },
+  swarm: { canSeeOtherAgents: true, visibleAgents: ['refunds'] },
+  // ...
+})
+class SupportAgent extends AgentContext {}
+```
+
 ## Execution Options
 
 | Option                           | Default  | Effect                                                                                                                                                                                         |
 | -------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `execution.maxIterations`        | `10`     | Max tool-call rounds of the LLM loop; a model still calling tools after them fails the call with `AgentLoopExceededError` (`AGENT_LOOP_EXCEEDED`)                                              |
 | `execution.timeout`              | `120000` | Max run time in ms; then the call fails with `AgentTimeoutError` (`AGENT_TIMEOUT`) and the loop stops (see below)                                                                              |
-| `execution.inheritParentTools`   | `false`  | Also offer the model the tools of the scope the agent is registered in, other than agents; they run through that scope's `tools:call-tool` flow                                                |
+| `execution.inheritParentTools`   | `false`  | Also offer the model, and the agent's tools' `this.callTool()`, the tools of the scope the agent is registered in, other than agents; they run through that scope's `tools:call-tool` flow     |
 | `execution.inheritPlugins`       | `false`  | Also run the app's and server's plugin hooks for the agent's own tools                                                                                                                         |
 | `execution.useToolFlow`          | `true`   | Own tools through its `tools:call-tool` flow (hooks, limits, authorization); `false` runs them directly, still checking their `enabled` and `authorities`. Nested agents always use their flow |
 | `execution.enableNotifications`  | `true`   | Send `Calling tool: <name>` and `Tool <name> failed: <message>` log messages (the failure's public message only); `false` also stops auto progress                                             |

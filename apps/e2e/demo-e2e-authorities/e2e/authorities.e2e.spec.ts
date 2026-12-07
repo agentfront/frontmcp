@@ -111,6 +111,29 @@ describe('Authorities E2E', () => {
   });
 
   // =============================================
+  // An agent's tool calling an app tool
+  // =============================================
+
+  describe("An agent's tool calling an app tool (execution.inheritParentTools)", () => {
+    it('reaches the app tool for a caller its authorities admit', async () => {
+      const client = await connectWithClaims({ sub: 'admin-user', roles: ['admin'] });
+      const result = await client.tools.call('invoke_admin-relay', {});
+      expect(result).toBeSuccessful();
+      expect(result).toHaveTextContent('admin action: relayed');
+      await client.disconnect();
+    });
+
+    it("is refused by the app tool's authorities for a caller they do not admit", async () => {
+      const client = await connectWithClaims({ sub: 'viewer', roles: ['viewer'] });
+      const result = await client.tools.call('invoke_admin-relay', {});
+      expect(result).toBeSuccessful();
+      expect(result).toHaveTextContent('"refused":"admin-only"');
+      expect(result).not.toHaveTextContent('admin action');
+      await client.disconnect();
+    });
+  });
+
+  // =============================================
   // RBAC — Permissions
   // =============================================
 
