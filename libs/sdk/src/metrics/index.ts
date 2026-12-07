@@ -20,3 +20,4 @@ export {
   MetricsPathConflictError,
   MetricsTokenNotConfiguredError,
 } from './metrics.errors';
+export { BUILTIN_COUNTERS, builtinCounterEnabled, countBuiltin, type BuiltinCounter } from '../common/utils/builtin-counters';

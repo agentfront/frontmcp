@@ -65,4 +65,21 @@ describe('Approval contextFrom E2E', () => {
     await other.disconnect();
     await plain.disconnect();
   });
+
+  it('counts a request refused without a token as an auth rejection on /metrics', async () => {
+    const refused = await fetch(`${server.info.baseUrl}/`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'probe', version: '1.0.0' } },
+      }),
+    });
+    expect(refused.status).toBe(401);
+
+    const body = await (await fetch(`${server.info.baseUrl}/metrics`)).text();
+    expect(body).toMatch(/^frontmcp_auth_rejections_total\{status="401"\} [1-9]\d*$/m);
+  });
 });

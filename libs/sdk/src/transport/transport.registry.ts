@@ -14,6 +14,7 @@ import {
   SessionLimitReachedError,
 } from '../errors/transport.errors';
 import type { ClaimedSessionInfo } from '../ha';
+import { countBuiltin } from '../common/utils/builtin-counters';
 import type { ClientCapabilities } from '../notification/notification.service';
 import type { Scope } from '../scope';
 import { loadSseTransport } from './adapters/transport.sse.adapter';
@@ -1679,6 +1680,7 @@ export class TransportService {
     const tokenBucket = this.ensureTokenBucket(typeBucket, key.tokenHash);
     if (!tokenBucket.has(key.sessionId)) {
       this.localSessionIds.set(key.sessionId, (this.localSessionIds.get(key.sessionId) ?? 0) + 1);
+      countBuiltin(this.scope.metadata?.metrics, 'sessionsOpened', { transport: key.type });
     }
     tokenBucket.set(key.sessionId, t);
     if (key.type === 'streamable-http') this.trackSession(key);

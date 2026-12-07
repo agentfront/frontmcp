@@ -55,14 +55,35 @@ On Cloudflare Workers `require()` cannot reach bundled modules, so `frontmcp bui
 
 ## What gets emitted
 
-| Category           | Examples                                                                                                                                                        |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Process gauges     | `frontmcp_process_resident_memory_bytes`, `frontmcp_process_heap_bytes`, `frontmcp_process_uptime_seconds`, `frontmcp_process_cpu_seconds_total{mode}`          |
-| Node.js gauges     | `frontmcp_nodejs_eventloop_lag_seconds{quantile}`, `frontmcp_nodejs_active_handles`, `frontmcp_nodejs_active_requests`, `frontmcp_nodejs_open_fds` (Linux only) |
-| Framework counters | `frontmcp_skills_bundle_pulls_total`, `frontmcp_skills_signature_*_total`, `frontmcp_skills_replay_*_total`, `frontmcp_skills_audit_*_total`                    |
-| Answer cost        | `frontmcp_tool_answer_bytes_total`, `frontmcp_tool_answer_estimated_tokens_total`, `frontmcp_tool_answer_duplicated_bytes_total`, each `{tool, client}`         |
-| Event-loop stalls  | `frontmcp_event_loop_stall_seconds_total{cause, entry}` with `observability.stalls` on (see `stall-detection`), served under the `process` category             |
-| Custom counters    | Anything emitted via `createCounter('my_total').inc()` from `@frontmcp/observability`                                                                           |
+| Category           | Examples                                                                                                                                                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Process gauges     | `frontmcp_process_resident_memory_bytes`, `frontmcp_process_heap_bytes`, `frontmcp_process_uptime_seconds`, `frontmcp_process_cpu_seconds_total{mode}`                                                                                |
+| Node.js gauges     | `frontmcp_nodejs_eventloop_lag_seconds{quantile}`, `frontmcp_nodejs_active_handles`, `frontmcp_nodejs_active_requests`, `frontmcp_nodejs_open_fds` (Linux only)                                                                       |
+| Framework counters | `frontmcp_skills_bundle_pulls_total`, `frontmcp_skills_signature_*_total`, `frontmcp_skills_replay_*_total`, `frontmcp_skills_audit_*_total`                                                                                          |
+| Built-in counters  | `frontmcp_http_requests_total{transport, status}`, `frontmcp_session_opened_total{transport}`, `frontmcp_tool_calls_total{tool, client, outcome}`, `frontmcp_tool_errors_total{tool, code}`, `frontmcp_auth_rejections_total{status}` |
+| Answer cost        | `frontmcp_tool_answer_bytes_total`, `frontmcp_tool_answer_estimated_tokens_total`, `frontmcp_tool_answer_duplicated_bytes_total`, each `{tool, client}`                                                                               |
+| Event-loop stalls  | `frontmcp_event_loop_stall_seconds_total{cause, entry}` with `observability.stalls` on (see `stall-detection`), served under the `process` category                                                                                   |
+| Custom counters    | Anything emitted via `createCounter('my_total').inc()` from `@frontmcp/observability`                                                                                                                                                 |
+
+### Built-in counters
+
+FrontMCP counts its own traffic, since 2.0. Every label has a bounded set of values: a registered tool's full name, the client platform, an error code, a transport, an HTTP status. No user id, session id or tool argument is ever a label.
+
+| Counter                          | Labels                      | Counts                                                                                                                                    | Category   |
+| -------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `frontmcp_http_requests_total`   | `transport`, `status`       | Requests to the MCP endpoint, by transport (`streamable-http`, `mcp-20260728`, `legacy-sse`, ..., `unknown`) and the HTTP status answered | `http`     |
+| `frontmcp_session_opened_total`  | `transport`                 | MCP sessions opened on this instance, a session restored from the session store included                                                  | `sessions` |
+| `frontmcp_tool_calls_total`      | `tool`, `client`, `outcome` | Tool calls from clients, `outcome` `ok` or `error` (a thrown error, `this.fail()`, or an `isError` result)                                | `tools`    |
+| `frontmcp_tool_errors_total`     | `tool`, `code`              | The failed ones, by the code the client gets (`INVALID_INPUT`, `TOOL_EXECUTION_ERROR`, a `ToolError`'s own code, ...)                     | `tools`    |
+| `frontmcp_auth_rejections_total` | `status`                    | Requests to the MCP endpoint refused with 401 or 403                                                                                      | `auth`     |
+
+A call to a tool no app has is answered before the tool is known, so it is counted by `frontmcp_http_requests_total` only. As for the answer cost, calls a tool makes with `this.callTool()` are not counted, and `client` is the detected platform. Each counter is kept while `metrics.enabled` is `true` and `include` is unset, empty or names its category. The tool counters are kept in the `countCall` stage of `tools:call-tool`, the HTTP and auth counters in the `metrics` stage of `http:request`.
+
+```text
+frontmcp_http_requests_total{status="200",transport="streamable-http"} 42
+frontmcp_tool_calls_total{client="claude",outcome="error",tool="reports:big-report"} 1
+frontmcp_tool_errors_total{code="INVALID_INPUT",tool="reports:big-report"} 1
+```
 
 ### Answer cost
 
