@@ -180,7 +180,7 @@ describe('remote mode: the provider callback', () => {
     const code = redirectParams(callback).get('code') ?? '';
     const tokens = await exchangeCode(server.handler, { code, clientId: CLIENT_ID, redirectUri: REDIRECT_URI }, HOST);
     expect(tokens.status).toBe(200);
-    expect(browser.header(HOST, '/oauth/provider/idp/callback')).toBeUndefined();
+    expect(browser.header(HOST, '/oauth/provider/idp/callback')).not.toMatch(/frontmcp_signin_/);
   });
 
   it('keeps several sign-ins of one browser apart', async () => {

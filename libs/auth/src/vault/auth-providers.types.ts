@@ -414,6 +414,17 @@ export interface AuthProvidersVaultOptions {
    * secret is still read, and encrypted again under the first.
    */
   keys?: AuthProvidersVaultKey[];
+
+  /**
+   * Ask for a confirmation code on the connect pages of providers that declare `connect` (#1694). A client that
+   * declared URL-mode elicitation shows the code with the page it opens (on a server with
+   * `elicitation: { enabled: true }`), and the page takes a value only with it; a wrong code uses one of the link's
+   * five attempts. It proves that the person on the page is the one their MCP client asked, which matters most where
+   * the link can't be bound to a signed-in browser (`transparent` mode, `auth.connect.requireSignedInBrowser: false`).
+   * The link given to the model in an `isError` result, for a client without URL-mode elicitation, asks for no code.
+   * @default false
+   */
+  confirmationCode?: boolean;
 }
 
 export const authProvidersVaultOptionsSchema = z
@@ -432,6 +443,7 @@ export const authProvidersVaultOptionsSchema = z
       .array(z.object({ kid: z.string().min(1).optional(), secret: z.string().min(1) }).strict())
       .min(1)
       .optional(),
+    confirmationCode: z.boolean().optional(),
   })
   .strict();
 

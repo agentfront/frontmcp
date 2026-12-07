@@ -19,8 +19,10 @@
  *   (`Connect github to use deploy_app: <authUrl>`, or a sign-in sentence for a caller that isn't signed in), and
  *   other methods `-32003`; both carry `{ tool, providers, authUrl?, signInRequired? }` next to the contract's fields.
  *
- * The connect link is not yet bound to the browser that received it (#1694), so it is a secret until then. It stays
- * out of the error's `message`, which reaches logs, workflow errors and audit trails: only the public message adds it.
+ * In local and remote mode the connect link opens only in a browser signed in to the server as its user (#1694), so the
+ * model may pass it on. It still stays out of the error's `message`, which reaches logs, workflow errors and audit
+ * trails: only the public message adds it. A confirmation code (`authProvidersVault.confirmationCode`) is never in the
+ * public message or data: only the URL elicitation's message shows it.
  */
 import { isAbsoluteHttpUrl, withLink } from './authorization-required.error';
 import { MCP_ERROR_CODES, PublicMcpError, type UrlElicitation } from './mcp.error';
@@ -56,12 +58,17 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
   /** Whether the caller has to sign in to this server before it can connect the provider(s). */
   readonly signInRequired: boolean;
 
+  /** The confirmation code each provider's connect page asks for, shown only with its URL elicitation (#1694). */
+  readonly confirmationCodes: Readonly<Record<string, string>>;
+
   constructor(params: {
     toolId: string;
     providers: string[];
     authUrl?: string;
     /** The connect page of each provider; `authUrl` defaults to the first one. */
     authUrls?: Record<string, string>;
+    /** The confirmation code of each provider's connect page, where it asks for one. */
+    confirmationCodes?: Record<string, string>;
     signInRequired?: boolean;
     message?: string;
   }) {
@@ -71,6 +78,7 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
     this.authUrls = Object.assign(Object.create(null) as Record<string, string>, params.authUrls);
     this.authUrl = params.authUrl ?? params.providers.map((provider) => this.authUrls[provider]).find(Boolean);
     this.signInRequired = params.signInRequired === true;
+    this.confirmationCodes = Object.assign(Object.create(null) as Record<string, string>, params.confirmationCodes);
   }
 
   /** What the model reads and tells the user: the message, with the connect page when there is one. */
@@ -102,11 +110,15 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
       url: this.authUrls[provider] ?? (this.providers.length === 1 ? this.authUrl : undefined),
     }));
     if (pages.some((page) => !page.url || !isAbsoluteHttpUrl(page.url))) return [];
-    return pages.map(({ provider, url }) => ({
-      key: `connect-${provider}`,
-      url: url as string,
-      message: `Connect ${provider} to continue: tool "${this.toolId}" needs it.`,
-    }));
+    return pages.map(({ provider, url }) => {
+      const code = this.confirmationCodes[provider];
+      const message = `Connect ${provider} to continue: tool "${this.toolId}" needs it.`;
+      return {
+        key: `connect-${provider}`,
+        url: url as string,
+        message: code ? `${message} The page asks for this confirmation code: ${code}` : message,
+      };
+    });
   }
 }
 

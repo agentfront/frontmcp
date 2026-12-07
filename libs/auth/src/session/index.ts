@@ -60,6 +60,19 @@ export {
 } from './signin-binding';
 export type { SigninBinding, SigninBindingCookieOptions } from './signin-binding';
 
+// The users who signed in in a browser, which connect links are bound to (#1694)
+export {
+  BROWSER_SIGNIN_COOKIE,
+  BROWSER_SIGNIN_SECURE_COOKIE,
+  BROWSER_SIGNIN_MAX_AGE_SECONDS,
+  BROWSER_SIGNIN_MAX_USERS,
+  browserSigninCookieName,
+  browserSigninCookieValue,
+  browserSignedInAs,
+  readBrowserSignins,
+} from './browser-signin';
+export type { BrowserSignin } from './browser-signin';
+
 // Storage-backed Authorization Store (memory / Redis / SQLite via StorageAdapter)
 export { StorageAuthorizationStore } from './storage-authorization.store';
 export type { StorageAuthorizationStoreOptions } from './storage-authorization.store';
@@ -128,6 +141,8 @@ export {
   ConnectLinkGuard,
   CONNECT_LINK_MAX_ATTEMPTS,
   storageConnectLinkClaims,
+  connectConfirmationCode,
+  confirmationCodeMatches,
   type ConnectLinkClaims,
   type ConnectLinkRefusal,
   type ConnectLinkRef,

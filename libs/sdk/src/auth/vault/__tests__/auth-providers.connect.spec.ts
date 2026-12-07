@@ -7,7 +7,7 @@ import 'reflect-metadata';
 
 import { SignJWT } from 'jose';
 
-import { type CredentialProviderConfig } from '@frontmcp/auth';
+import { browserSigninCookieValue, type CredentialProviderConfig } from '@frontmcp/auth';
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
 import {
@@ -87,12 +87,19 @@ async function serverWith(
   provider = crm,
   storage?: MemoryStorageAdapter,
   app: typeof DeskApp = DeskApp,
+  extra: Partial<FrontMcpConfigInput> & { confirmationCode?: boolean } = {},
 ): Promise<TestFetchServer> {
+  const { confirmationCode, ...config } = extra;
   const server = await createTestFetchServer({
     info: { name: 'desk-connect', version: '1.0.0' },
     apps: [app],
     auth,
-    authProvidersVault: { providers: [provider], ...(storage && { storage: { adapter: storage } }) },
+    authProvidersVault: {
+      providers: [provider],
+      ...(storage && { storage: { adapter: storage } }),
+      ...(confirmationCode && { confirmationCode }),
+    },
+    ...config,
   });
   servers.push(server);
   return server;
@@ -118,10 +125,56 @@ async function connectPathFrom(server: TestFetchServer, token: string, tool = 'c
   return authUrl.slice(RESOURCE.length);
 }
 
-async function submit(server: TestFetchServer, connectPath: string, value: string): Promise<string> {
+async function submit(
+  server: TestFetchServer,
+  connectPath: string,
+  value: string,
+  browser: Record<string, string> = {},
+  confirmationCode?: string,
+): Promise<string> {
   const token = new URLSearchParams(connectPath.split('?')[1]).get('token') ?? '';
-  const response = await postForm(server.handler, '/oauth/connect', { token, value }, HOST);
+  const form = { token, value, ...(confirmationCode !== undefined && { confirmationCode }) };
+  const response = await postForm(server.handler, '/oauth/connect', form, HOST, browser);
   return response.text();
+}
+
+/** The `Cookie` header of a browser that signed in to a local or remote server as `subs` (#1694). */
+function signedInBrowser(server: TestFetchServer, ...subs: string[]): Record<string, string> {
+  const auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
+  let value = '';
+  for (const sub of subs) {
+    value = browserSigninCookieValue(
+      subs.slice(0, subs.indexOf(sub)).map((earlier) => ({ sub: earlier, exp: Date.now() + 60_000 })),
+      sub,
+      auth.signingSecret,
+    );
+  }
+  return { cookie: `frontmcp_browser=${value}` };
+}
+
+function remoteMode(extra: Partial<AuthConfig> = {}): AuthConfig {
+  return {
+    mode: 'remote',
+    provider: 'https://idp.example.com',
+    clientId: 'desk-upstream',
+    clientSecret: 'upstream-secret',
+    expectedAudience: RESOURCE,
+    // The stand-in provider serves no metadata: keep the 1.x appended endpoints (BC2-024)
+    providerConfig: { discoveryEnabled: false },
+    ...extra,
+  } as AuthConfig;
+}
+
+function remoteTokenFor(server: TestFetchServer): (sub: string) => Promise<string> {
+  const auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
+  return (sub) =>
+    new SignJWT({ sub, scope: 'openid' })
+      .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+      .setIssuer(auth.issuer)
+      .setAudience(RESOURCE)
+      .setIssuedAt()
+      .setExpirationTime('10m')
+      .sign(new TextEncoder().encode(SECRET));
 }
 
 describe.each([
@@ -135,49 +188,33 @@ describe.each([
         providerConfig: { jwks: issuer.jwks },
         expectedAudience: RESOURCE,
       } as AuthConfig);
-      return { server, tokenFor: (sub: string) => issuer.sign({ aud: RESOURCE }, sub) };
+      return { server, tokenFor: (sub: string) => issuer.sign({ aud: RESOURCE }, sub), browserOf: () => ({}) };
     },
   ],
   [
     'remote',
     async () => {
-      const server = await serverWith({
-        mode: 'remote',
-        provider: 'https://idp.example.com',
-        clientId: 'desk-upstream',
-        clientSecret: 'upstream-secret',
-        expectedAudience: RESOURCE,
-        // The stand-in provider serves no metadata: keep the 1.x appended endpoints (BC2-024)
-        providerConfig: { discoveryEnabled: false },
-      } as AuthConfig);
-      const auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
-      const tokenFor = (sub: string) =>
-        new SignJWT({ sub, scope: 'openid' })
-          .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
-          .setIssuer(auth.issuer)
-          .setAudience(RESOURCE)
-          .setIssuedAt()
-          .setExpirationTime('10m')
-          .sign(new TextEncoder().encode(SECRET));
-      return { server, tokenFor };
+      const server = await serverWith(remoteMode());
+      return { server, tokenFor: remoteTokenFor(server), browserOf: (sub: string) => signedInBrowser(server, sub) };
     },
   ],
 ])('the connect page of an authProvidersVault provider in %s mode', (_mode, start) => {
   let server: TestFetchServer;
   let tokenFor: (sub: string) => Promise<string>;
+  let browserOf: (sub: string) => Record<string, string>;
 
   beforeAll(async () => {
-    ({ server, tokenFor } = await start());
+    ({ server, tokenFor, browserOf } = await start());
   });
 
   it('is linked from the refused call, keeps what the user enters, and the call then runs', async () => {
     const alice = await tokenFor('alice');
     const connectPath = await connectPathFrom(server, alice);
 
-    const page = await httpGet(server.handler, connectPath, HOST);
+    const page = await httpGet(server.handler, connectPath, HOST, browserOf('alice'));
     const pageHtml = await page.text();
-    const refused = await submit(server, connectPath, 'not-a-key');
-    const accepted = await submit(server, connectPath, 'crm_alice_7Kd2');
+    const refused = await submit(server, connectPath, 'not-a-key', browserOf('alice'));
+    const accepted = await submit(server, connectPath, 'crm_alice_7Kd2', browserOf('alice'));
 
     expect(page.status).toBe(200);
     expect(pageHtml).toContain('CRM API key');
@@ -188,9 +225,11 @@ describe.each([
 
   it('works once', async () => {
     const connectPath = await connectPathFrom(server, await tokenFor('bob'));
-    await submit(server, connectPath, 'crm_bob_first');
+    await submit(server, connectPath, 'crm_bob_first', browserOf('bob'));
 
-    expect(await submit(server, connectPath, 'crm_bob_again')).toContain('This connect link was already used');
+    expect(await submit(server, connectPath, 'crm_bob_again', browserOf('bob'))).toContain(
+      'This connect link was already used',
+    );
     expect((await callContact(server, await tokenFor('bob'))).result?.['structuredContent']).toEqual({
       keyEndsWith: 'irst',
     });
@@ -199,20 +238,22 @@ describe.each([
   it('names the account it connects the credential for', async () => {
     const connectPath = await connectPathFrom(server, await tokenFor('frank'));
 
-    expect(await (await httpGet(server.handler, connectPath, HOST)).text()).toContain('For frank');
+    expect(await (await httpGet(server.handler, connectPath, HOST, browserOf('frank'))).text()).toContain('For frank');
   });
 
   it('stops taking values after five tries, even a right one', async () => {
     const connectPath = await connectPathFrom(server, await tokenFor('grace'));
-    for (let attempt = 1; attempt <= 5; attempt++) await submit(server, connectPath, `wrong-${attempt}`);
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      await submit(server, connectPath, `wrong-${attempt}`, browserOf('grace'));
+    }
 
-    expect(await submit(server, connectPath, 'crm_grace_right')).toContain('tried too many times');
+    expect(await submit(server, connectPath, 'crm_grace_right', browserOf('grace'))).toContain('tried too many times');
     expect((await callContact(server, await tokenFor('grace'))).result?.['isError']).toBe(true);
   });
 
   it('keeps the credential for the caller it was made for, never another', async () => {
     const connectPath = await connectPathFrom(server, await tokenFor('carol'));
-    await submit(server, connectPath, 'crm_carol_c4r0');
+    await submit(server, connectPath, 'crm_carol_c4r0', browserOf('carol'));
 
     expect((await callContact(server, await tokenFor('dave'))).result?.['isError']).toBe(true);
   });
@@ -344,5 +385,120 @@ describe('connect on a provider whose scope is not user', () => {
         authProvidersVault: { providers: [{ ...crm, scope: 'session' }] },
       }),
     ).rejects.toThrow(/connect is for a provider whose scope is user/);
+  });
+});
+
+describe('the connect page of a provider in remote mode, bound to the signed-in browser (#1694)', () => {
+  let server: TestFetchServer;
+  let tokenFor: (sub: string) => Promise<string>;
+
+  beforeAll(async () => {
+    server = await serverWith(remoteMode());
+    tokenFor = remoteTokenFor(server);
+  });
+
+  it.each([
+    ['not signed in', 'kate', () => ({})],
+    ['signed in as another user', 'karl', () => signedInBrowser(server, 'mallory')],
+  ])('is refused in a browser %s, and stays usable for its user', async (_case, user, browserOf) => {
+    const connectPath = await connectPathFrom(server, await tokenFor(user));
+
+    const page = await httpGet(server.handler, connectPath, HOST, browserOf());
+    for (let attempt = 1; attempt <= 6; attempt++) {
+      expect(await submit(server, connectPath, 'crm_mallory_m4ll', browserOf())).toContain(
+        'signed_in_browser_required',
+      );
+    }
+
+    expect(page.status).toBe(403);
+    expect(await page.text()).toContain(`This connect link is for ${user}`);
+    expect((await callContact(server, await tokenFor(user))).result?.['isError']).toBe(true);
+    expect(await submit(server, connectPath, 'crm_right_r1ght', signedInBrowser(server, user))).toContain(
+      'is now connected',
+    );
+  });
+
+  it('opens in a browser where its user signed in among others', async () => {
+    const connectPath = await connectPathFrom(server, await tokenFor('liam'));
+
+    const page = await httpGet(server.handler, connectPath, HOST, signedInBrowser(server, 'liam', 'mia'));
+
+    expect(page.status).toBe(200);
+  });
+
+  it('opens in any browser with connect.requireSignedInBrowser: false, as before', async () => {
+    const unbound = await serverWith(remoteMode({ connect: { requireSignedInBrowser: false } } as Partial<AuthConfig>));
+    const connectPath = await connectPathFrom(unbound, await remoteTokenFor(unbound)('noah'));
+
+    expect((await httpGet(unbound.handler, connectPath, HOST)).status).toBe(200);
+    expect(await submit(unbound, connectPath, 'crm_noah_n0ah')).toContain('is now connected');
+  });
+});
+
+describe('a confirmation code on the connect page (#1694)', () => {
+  const URL_MODE = { elicitation: { url: {} } };
+  let issuer: TestJwtIssuer;
+  let server: TestFetchServer;
+
+  beforeAll(async () => {
+    issuer = await createTestJwtIssuer();
+    server = await serverWith(
+      {
+        mode: 'transparent',
+        provider: issuer.issuer,
+        providerConfig: { jwks: issuer.jwks },
+        expectedAudience: RESOURCE,
+      } as AuthConfig,
+      crm,
+      undefined,
+      DeskApp,
+      { confirmationCode: true, elicitation: { enabled: true } },
+    );
+  });
+
+  async function askedPage(sub: string): Promise<{ connectPath: string; code: string }> {
+    const { message } = await rpc20260728(
+      server.handler,
+      'tools/call',
+      { name: 'crm_contact', arguments: {} },
+      {
+        headers: { host: HOST, authorization: `Bearer ${await issuer.sign({ aud: RESOURCE }, sub)}` },
+        capabilities: URL_MODE,
+      },
+    );
+    const asked = (message.result?.['inputRequests'] as Record<string, { params: { url: string; message: string } }>)[
+      'connect-crm'
+    ].params;
+    const code = asked.message.match(/confirmation code: (\S+)$/)?.[1] ?? '';
+    expect(code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    return { connectPath: asked.url.slice(RESOURCE.length), code };
+  }
+
+  it('is shown only with the URL elicitation, and the page takes a value only with it', async () => {
+    const { connectPath, code } = await askedPage('olivia');
+
+    const pageHtml = await (await httpGet(server.handler, connectPath, HOST)).text();
+    const withoutCode = await submit(server, connectPath, 'crm_olivia_0l1v', {}, '');
+    const withCode = await submit(server, connectPath, 'crm_olivia_0l1v', {}, code.toLowerCase());
+
+    expect(pageHtml).toContain('name="confirmationCode"');
+    expect(withoutCode).toContain('The confirmation code does not match this link.');
+    expect(withCode).toContain('is now connected');
+  });
+
+  it('counts a wrong code as one of the five attempts', async () => {
+    const { connectPath, code } = await askedPage('paul');
+    for (let attempt = 1; attempt <= 5; attempt++) await submit(server, connectPath, 'crm_paul_p4ul', {}, 'AAAA-AAAA');
+
+    expect(await submit(server, connectPath, 'crm_paul_p4ul', {}, code)).toContain('tried too many times');
+  });
+
+  it("isn't asked for by the link a client without URL-mode elicitation gives the model", async () => {
+    const message = await callContact(server, await issuer.sign({ aud: RESOURCE }, 'quinn'));
+    const connectPath = await connectPathFrom(server, await issuer.sign({ aud: RESOURCE }, 'quinn'));
+
+    expect(JSON.stringify(message.result)).not.toMatch(/confirmation code/i);
+    expect(await (await httpGet(server.handler, connectPath, HOST)).text()).not.toContain('confirmationCode');
+    expect(await submit(server, connectPath, 'crm_quinn_qu1n')).toContain('is now connected');
   });
 });

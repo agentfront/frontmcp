@@ -273,6 +273,20 @@ Public, remote and local modes.
 - [BC2-025](BREAKING_CHANGES.v2.md#bc2-025-the-authproviders-vault-requires-vault_secret): The authProviders vault requires VAULT_SECRET (planned)
 - [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
+- [BC2-070](BREAKING_CHANGES.v2.md#bc2-070-connect-links-open-only-in-a-browser-signed-in-as-their-user): Connect links open only in a browser signed in as their user
+
+Connect links in `local` and `remote` mode (BC2-070):
+
+- What to check: whether your users sign in to the server in the browser they open connect links with. They do when
+  their MCP client runs the server's OAuth sign-in in their default browser.
+- What to change: nothing in that case. A server whose users never sign in in a browser (client-credentials tokens,
+  tokens from another issuer) sets `auth: { connect: { requireSignedInBrowser: false } }`. A test that opens a connect
+  link with plain HTTP signs in with the same cookie jar first, or sets that option.
+- How to verify: open a connect link in a private window. The page answers 403 `signed_in_browser_required` and names
+  the account; the same link still works in the browser you signed in with.
+- Optional: `authProvidersVault: { confirmationCode: true }` makes the connect page ask for a code that only the
+  client's URL elicitation shows. Turn it on where links can't be bound to a browser (`transparent` mode, or
+  `requireSignedInBrowser: false`) and your users' clients declare URL-mode elicitation.
 
 Steps for BC2-010 and BC2-028:
 

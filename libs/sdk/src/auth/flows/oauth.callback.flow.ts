@@ -79,6 +79,7 @@ import { type ConsentMetadata, type LocalPrimaryAuth, type UserInfo } from '../i
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
+  browserSigninCookie,
   clearedSigninBindingCookie,
   requestHoldsSigninBinding,
   SIGNIN_BINDING_REFUSED,
@@ -1203,21 +1204,17 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         isIncremental ? ` (incremental for app: ${targetAppId})` : ''
       }`,
     );
-    // The sign-in is over: remove its binding cookie.
-    const { pendingAuthId } = this.state;
-    const redirect = httpRespond.redirect(url.toString());
-    this.respond(
-      pendingAuthId
-        ? withCookie(
-            redirect,
-            clearedSigninBindingCookie(
-              this.rawInput.request,
-              pendingAuthId,
-              signinCookiePath(this.resolveIssuer() ?? '', this.scope.fullPath),
-            ),
-          )
-        : redirect,
-    );
+    // The sign-in is over: remove its binding cookie, and name its user in the browser's sign-in cookie
+    const { pendingAuthId, userSub } = this.state;
+    const request = this.rawInput.request;
+    const cookiePath = signinCookiePath(this.resolveIssuer() ?? '', this.scope.fullPath);
+    const localAuth = this.scope.auth as LocalPrimaryAuth;
+    let redirect = httpRespond.redirect(url.toString());
+    if (pendingAuthId) redirect = withCookie(redirect, clearedSigninBindingCookie(request, pendingAuthId, cookiePath));
+    if (userSub && localAuth.requiresSignedInBrowser) {
+      redirect = withCookie(redirect, browserSigninCookie(request, userSub, localAuth.signingSecret, cookiePath));
+    }
+    this.respond(redirect);
   }
 
   /**

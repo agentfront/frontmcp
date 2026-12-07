@@ -17,6 +17,9 @@
  *   - A link to the connect page of an `authProvidersVault` provider that
  *     declares `connect` is served in every auth mode: its `connect.verify`
  *     turns the value into the user's credential, and the link works once.
+ *   - In local and remote mode both pages open only in a browser that signed in to
+ *     this server as the link's user (`auth.connect.requireSignedInBrowser`, #1694);
+ *     elsewhere they answer 403 and the link stays usable.
  *
  * This is auth-internal: it lives on the existing OAuth flow surface (registered
  * by LocalPrimaryAuth), not via the public custom-route feature.
@@ -61,6 +64,7 @@ import {
   type AuthProvidersConnect,
   type AuthProvidersConnectLink,
 } from '../vault/auth-providers.connect';
+import { requestSignedInAs } from './signin-binding.utils';
 
 const inputSchema = httpInputSchema;
 
@@ -106,6 +110,11 @@ const LINK_REFUSAL_DESCRIPTIONS: Record<ConnectLinkRefusal, string> = {
 const RESERVED_CONNECT_PARAMS = new Set<string>(['token', 'csrf', 'action']);
 /** The input of a provider's connect page: one name for every provider, so none takes a reserved name. */
 const PROVIDER_CONNECT_FIELD = 'value';
+/** The input of the confirmation code a client showed with a provider's connect page (#1694). */
+const CONFIRMATION_CODE_FIELD = 'confirmationCode';
+const CONFIRMATION_CODE_INPUT = toLoginExtraFields({
+  [CONFIRMATION_CODE_FIELD]: { type: 'text', label: 'Confirmation code', required: true, placeholder: 'XXXX-XXXX' },
+})[0];
 
 @Flow({
   name,
@@ -186,6 +195,8 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       );
       return;
     }
+
+    if (this.refusedForBrowser(payload.sub, payload.account)) return;
 
     const localOptions = localAuth.options as {
       login?: LoginConfig;
@@ -308,6 +319,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
               placeholder: 'Enter value',
             },
           })[0],
+          ...(link.confirm && { codeField: CONFIRMATION_CODE_INPUT }),
           action: `${this.scope.fullPath}/oauth/connect`,
           title: `Connect ${link.provider}`,
           subtitle: `For ${link.account}`,
@@ -315,6 +327,9 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
         }),
       );
 
+    if (this.refusedForBrowser(link.user.principalIssuer === undefined ? link.user.sub : undefined, link.account)) {
+      return;
+    }
     if (method === 'GET') {
       this.respond(render());
       return;
@@ -324,7 +339,11 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       return;
     }
 
-    const result = await connectPages.complete(link, fields[PROVIDER_CONNECT_FIELD] ?? '');
+    const result = await connectPages.complete(
+      link,
+      fields[PROVIDER_CONNECT_FIELD] ?? '',
+      fields[CONFIRMATION_CODE_FIELD] ?? '',
+    );
     if (!result.ok) {
       this.respond(render(result.message));
       return;
@@ -336,6 +355,28 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
   // ============================================
   // Helpers
   // ============================================
+
+  /**
+   * In local and remote mode, refuses a page opened in a browser that didn't sign in to this server as `sub` (or for
+   * a user no browser sign-in here can name), before any attempt is taken, so the link stays usable for its user.
+   */
+  private refusedForBrowser(sub: string | undefined, account: string | undefined): boolean {
+    const localAuth = this.scope.auth as Partial<LocalPrimaryAuth>;
+    if (localAuth.requiresSignedInBrowser !== true || !localAuth.signingSecret) return false;
+    if (sub !== undefined && requestSignedInAs(this.rawInput.request, sub, localAuth.signingSecret)) return false;
+    const user = account ?? 'the user it was made for';
+    this.respond(
+      this.htmlPage(
+        this.renderError(
+          'signed_in_browser_required',
+          `This connect link is for ${user}. Open it in a browser where you signed in to this server as ${user}. ` +
+            'To sign in from this browser, sign in to this server again from your MCP client, then run the tool again.',
+        ),
+        403,
+      ),
+    );
+    return true;
+  }
 
   /** Verify the signed resume token against the server secret (constant-time + expiry). */
   private verifyToken(token: string, localAuth: LocalPrimaryAuth): CredentialResumePayload | null {

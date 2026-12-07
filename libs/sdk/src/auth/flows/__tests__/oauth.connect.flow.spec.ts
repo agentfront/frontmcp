@@ -14,7 +14,7 @@
  */
 import 'reflect-metadata';
 
-import { SessionCredentialVault, signCredentialResumeToken } from '@frontmcp/auth';
+import { browserSigninCookieValue, SessionCredentialVault, signCredentialResumeToken } from '@frontmcp/auth';
 import { MemoryStorageAdapter, signData } from '@frontmcp/utils';
 
 import { createMockHttpRequest, createMockScopeEntry, runFlowStages } from '../../../__test-utils__';
@@ -439,6 +439,52 @@ describe('OAuth Connect Flow (Checkpoint 3b)', () => {
 
       expect(answer?.status).toBe(400);
       expect(authenticate).not.toHaveBeenCalled();
+      await adapter.disconnect();
+    });
+  });
+
+  describe('bound to the signed-in browser (#1694)', () => {
+    async function boundScope(authenticate = jest.fn()) {
+      const made = await makeScope({ seedSub: 'user-1', authenticate });
+      Object.assign(made.scope.auth, { requiresSignedInBrowser: true, signingSecret: SECRET });
+      return made;
+    }
+    const browserOf = (sub: string) => ({ cookie: `frontmcp_browser=${browserSigninCookieValue([], sub, SECRET)}` });
+
+    it.each([
+      ['not signed in', {}],
+      ['signed in as another user', browserOf('user-2')],
+    ])('refuses a browser %s before taking an attempt, and the link stays usable', async (_case, headers) => {
+      const authenticate = jest.fn().mockResolvedValue({ ok: true, credentials: [{ key: 'acme', secret: 'k' }] });
+      const { scope, vault, adapter } = await boundScope(authenticate);
+      const signed = signCredentialResumeToken({ sub: 'user-1', key: 'acme', account: 'nour@example.com' }, SECRET);
+
+      const page = await connect(scope, { method: 'GET', query: { token: signed }, headers });
+      for (let attempt = 1; attempt <= 6; attempt++) {
+        await connect(scope, { method: 'POST', body: { token: signed, acme: 'k' }, headers });
+      }
+      const right = await connect(scope, {
+        method: 'POST',
+        body: { token: signed, acme: 'k' },
+        headers: browserOf('user-1'),
+      });
+
+      expect(page?.status).toBe(403);
+      expect(String(page?.body)).toContain('This connect link is for nour@example.com');
+      expect(authenticate).toHaveBeenCalledTimes(1);
+      expect(right?.status).toBe(200);
+      expect(await vault.get('user-1', 'acme')).toEqual({ secret: 'k' });
+      await adapter.disconnect();
+    });
+
+    it('opens in the browser its user signed in with', async () => {
+      const { scope, adapter } = await boundScope();
+      const signed = token('user-1', 'acme');
+
+      const page = await connect(scope, { method: 'GET', query: { token: signed }, headers: browserOf('user-1') });
+
+      expect(page?.status).toBe(200);
+      expect(String(page?.body)).toContain('name="token"');
       await adapter.disconnect();
     });
   });

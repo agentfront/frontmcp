@@ -884,6 +884,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
+   * Whether connect links open only in a browser that signed in here as their user (`auth.connect.requireSignedInBrowser`,
+   * on by default in local and remote mode, the modes whose users sign in to this server in a browser).
+   */
+  get requiresSignedInBrowser(): boolean {
+    return isOrchestratedMode(this.options) && this.options.connect?.requireSignedInBrowser !== false;
+  }
+
+  /**
    * Claim an incremental-authorization ticket, exactly once.
    *
    * A signature check proves a ticket was minted by this server for a verified

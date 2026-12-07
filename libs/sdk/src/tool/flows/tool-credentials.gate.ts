@@ -45,6 +45,8 @@ export interface MissingProvider {
   authUrl?: string;
   /** Set when the caller has to sign in to this server before it can connect the provider. */
   signInRequired?: true;
+  /** The code the connect page asks for, shown only with the page's URL elicitation (#1694). */
+  confirmationCode?: string;
 }
 
 /** Result of evaluating the credential gate for a tool. */
@@ -183,7 +185,11 @@ async function missingProviderOf(
 
   // 3. The provider's connect page, for a caller connected by neither
   const connectPage = connectPages?.(name);
-  if (connectPage) return 'url' in connectPage ? { name, authUrl: connectPage.url } : { name, signInRequired: true };
+  if (connectPage && 'url' in connectPage) {
+    const { url, confirmationCode } = connectPage;
+    return { name, authUrl: url, ...(confirmationCode !== undefined && { confirmationCode }) };
+  }
+  if (connectPage) return { name, signInRequired: true };
   if (viaCredentials) return viaCredentials;
 
   // authProviders existed but returned null and no credentials fallback.
@@ -198,10 +204,16 @@ export function credentialsRequiredErrorOf(toolId: string, missing: MissingProvi
   const authUrls = Object.fromEntries(
     missing.flatMap((provider) => (provider.authUrl ? [[provider.name, provider.authUrl] as const] : [])),
   );
+  const confirmationCodes = Object.fromEntries(
+    missing.flatMap((provider) =>
+      provider.confirmationCode ? [[provider.name, provider.confirmationCode] as const] : [],
+    ),
+  );
   return new ToolCredentialsRequiredError({
     toolId,
     providers: missing.map((provider) => provider.name),
     authUrls,
+    confirmationCodes,
     signInRequired: missing.some((provider) => provider.signInRequired),
   });
 }

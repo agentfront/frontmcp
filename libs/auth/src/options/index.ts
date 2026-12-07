@@ -21,6 +21,7 @@ export type {
   ConsentConfig,
   FederatedAuthConfig,
   IncrementalAuthConfig,
+  ConnectLinkConfig,
   UpstreamProviderOptions,
   // Local-AS Dynamic Client Registration config (#462)
   LocalDcrConfig,
@@ -81,6 +82,7 @@ export {
   consentConfigSchema,
   federatedAuthConfigSchema,
   incrementalAuthConfigSchema,
+  connectLinkConfigSchema,
   upstreamProviderSchema,
   localDcrClientSchema,
   localDcrConfigSchema,

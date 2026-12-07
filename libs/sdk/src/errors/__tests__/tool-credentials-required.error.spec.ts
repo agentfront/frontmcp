@@ -138,4 +138,33 @@ describe('ToolCredentialsRequiredError', () => {
       ]);
     });
   });
+
+  describe('with a confirmation code (#1694)', () => {
+    const error = () =>
+      new ToolCredentialsRequiredError({
+        toolId: 'deploy',
+        providers: ['github', 'jira'],
+        authUrls: { github: CONNECT_URL, jira: 'https://server/oauth/connect?token=j' },
+        confirmationCodes: { github: 'K7QM-2XRA' },
+      });
+
+    it('shows the code only in the message of the URL elicitation of its page', () => {
+      expect(
+        error()
+          .urlElicitations()
+          .map((page) => page.message),
+      ).toEqual([
+        'Connect github to continue: tool "deploy" needs it. The page asks for this confirmation code: K7QM-2XRA',
+        'Connect jira to continue: tool "deploy" needs it.',
+      ]);
+    });
+
+    it('never puts the code in what the model reads', () => {
+      const answered = error();
+
+      expect(answered.getPublicMessage()).not.toContain('K7QM-2XRA');
+      expect(JSON.stringify(answered.publicData())).not.toContain('K7QM-2XRA');
+      expect(JSON.stringify(errorResultOf(answered, false))).not.toContain('K7QM-2XRA');
+    });
+  });
 });
