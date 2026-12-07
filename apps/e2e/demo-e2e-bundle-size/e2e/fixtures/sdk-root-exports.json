@@ -599,6 +599,7 @@
   "SkillInstructionFetchError": "class",
   "SkillKind": "object",
   "SkillRegistry": "class",
+  "SkillResourceNotFoundError": "class",
   "SkillSessionError": "class",
   "SkillToolValidator": "class",
   "SkillValidationError": "class",

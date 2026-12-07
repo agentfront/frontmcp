@@ -22,8 +22,8 @@ import { annotationsForClient, callerClientProfile, type ClientNameSources } fro
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
 import { listHookSlicesOf } from '../../hooks/own-app-slices';
-import { buildSkillUri } from '../../skill/sep-2640/sep-2640.uri';
 import { filterServableSkills } from '../../skill/skill-filter.helper';
+import { buildSkillUri } from '../../skill/skill-uri';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
 import { isListedByAuthorities } from '../../surface/entry-authorized';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
