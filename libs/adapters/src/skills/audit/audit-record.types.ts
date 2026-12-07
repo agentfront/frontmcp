@@ -22,12 +22,18 @@
  * - `http-call-failure` is written when the upstream call throws or returns
  *   a non-success envelope; status may be 0 if the request never reached the
  *   server (DNS, SSRF block, etc.).
+ * - `skill-search` is written for each `search_skill` call: `actionId` is `search_skill`, `skillId` is empty,
+ *   `inputHash` covers the query, and `resultSkillIds` lists the skills the caller was shown.
+ * - `skill-load` is written for each skill a `load_skill` call returned: `actionId` is `load_skill` and
+ *   `skillId` the skill read.
  */
 export type SkillAuditPhase =
   | 'authority-check-pass'
   | 'authority-check-fail'
   | 'http-call-success'
-  | 'http-call-failure';
+  | 'http-call-failure'
+  | 'skill-search'
+  | 'skill-load';
 
 /**
  * Whether the user confirmed the call, as `@frontmcp/plugin-skilled-openapi`'s `confirm` option decided it.
@@ -107,6 +113,8 @@ export interface SkillAuditRecord {
    * decided, after the input check; left out of the records before it, and of records written up to 1.11.0.
    */
   confirmation?: SkillAuditConfirmation;
+  /** The skills a `skill-search` showed the caller, best first; only on that phase. */
+  resultSkillIds?: string[];
   /**
    * sha256Hex of the canonicalized previous record (without its own signature).
    * The genesis record uses `'0'.repeat(64)`. Tamper detection works because

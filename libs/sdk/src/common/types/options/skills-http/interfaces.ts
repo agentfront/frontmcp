@@ -343,7 +343,8 @@ export interface SkillsConfigOptions {
    * Tamper-evident audit log for skill action invocations.
    *
    * When enabled, every authority-pass / http-call-success / http-call-failure
-   * for a skill action (run via `run_workflow`'s `callTool`) appends a signed,
+   * for a skill action (run via `run_workflow`'s `callTool`), and each
+   * Skilled OpenAPI `search_skill` and `load_skill`, appends a signed,
    * hash-chained record to the
    * configured store. The chain can be verified with `verifyChain()` from
    * `@frontmcp/adapters/skills` — any retroactive edit to a single record

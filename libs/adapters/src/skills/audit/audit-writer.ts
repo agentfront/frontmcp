@@ -120,6 +120,9 @@ export interface SkillAuditFailureExtras {
   error: unknown;
 }
 
+/** What a `search_skill` or `load_skill` call records: the caller, the bundle, and the call's input (hashed). */
+export type SkillAuditReadContext = Omit<SkillAuditWriteContext, 'actionId' | 'confirmation'>;
+
 /** Extra fields for the authority-check-fail path. */
 export interface SkillAuditAuthorityFailExtras {
   /** Reason from the AuthorityGuard (e.g. `'roles missing: admin'`). */
@@ -246,6 +249,20 @@ export class SkillAuditWriter {
     });
   }
 
+  /** A `search_skill` call: the input is hashed, the skills it showed are listed. */
+  writeSkillSearch(ctx: Omit<SkillAuditReadContext, 'skillId'>, resultSkillIds: readonly string[]): Promise<void> {
+    return this.write({
+      phase: 'skill-search',
+      ctx: { ...ctx, skillId: '', actionId: 'search_skill' },
+      resultSkillIds,
+    });
+  }
+
+  /** A skill a `load_skill` call returned. */
+  writeSkillLoad(ctx: SkillAuditReadContext): Promise<void> {
+    return this.write({ phase: 'skill-load', ctx: { ...ctx, actionId: 'load_skill' } });
+  }
+
   /** Phase 4 in the tool, failure path. */
   writeHttpCallFailure(ctx: SkillAuditWriteContext, extras: SkillAuditFailureExtras): Promise<void> {
     return this.write({
@@ -278,6 +295,7 @@ export class SkillAuditWriter {
     status?: number;
     output?: unknown;
     error?: unknown;
+    resultSkillIds?: readonly string[];
   }): Promise<void> {
     // Bounded queue: drop on overflow rather than back-pressuring the tool.
     // A sustained Redis outage shouldn't translate into a memory leak
@@ -315,8 +333,9 @@ export class SkillAuditWriter {
     status?: number;
     output?: unknown;
     error?: unknown;
+    resultSkillIds?: readonly string[];
   }): Promise<void> {
-    const { phase, ctx, status, output, error } = args;
+    const { phase, ctx, status, output, error, resultSkillIds } = args;
 
     // Always re-read tail from the store. The previous implementation
     // cached the tail per-process, which made multi-pod chain-break
@@ -377,6 +396,7 @@ export class SkillAuditWriter {
         ? { errorMessage: this.formatError(error, ctx.subject) }
         : {}),
       ...(ctx.confirmation ? { confirmation: ctx.confirmation } : {}),
+      ...(resultSkillIds ? { resultSkillIds: [...resultSkillIds] } : {}),
     };
 
     // Stamp prevHash from `prev` (or the genesis sentinel for the first write).

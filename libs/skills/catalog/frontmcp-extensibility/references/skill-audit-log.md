@@ -33,32 +33,35 @@ The `write*` methods queue the record and never reject: a failed sign or append 
 
 Each record matches the outcome the caller got. An action whose input fails its schema is recorded as `http-call-failure` with `status: 0` (no request is sent), and an answer that fails the operation's `outputSchema` as `http-call-failure` with the upstream status, both with the reason in `errorMessage`. A request aborted because its workflow ended first (the script hit its time limit, or the `run_workflow` call was cancelled) is recorded as `http-call-failure` with `status: 0` and an `errorMessage` such as `request aborted: the workflow ended before the request finished`. An action the plugin's `confirm` option names and the user declines, or that a client without elicitation is refused, is recorded as `http-call-failure` with `status: 0` and the refusal, such as `the user declined: voidInvoice`, after its `authority-check-pass`. A workflow the user declines before its script starts runs no action, so it writes none. `http-call-success` is written only for an answer the caller receives.
 
+Skilled OpenAPI's `search_skill` and `load_skill` write records too, in the same chain. A `search_skill` call writes one `skill-search` record: `actionId` is `search_skill`, `skillId` is empty, `inputHash` covers the query and its filters (the query text is never stored), and `resultSkillIds` lists the skills the caller was shown, best first. A `load_skill` call writes one `skill-load` record per skill it returned (`actionId` is `load_skill`, `skillId` the skill read); a skill the caller may not see is answered as not found and writes none. Up to 1.x neither wrote a record.
+
 Up to 1.11.0 a call of an operation tool, `this.callTool('<bundleId>.<operationId>')`, wrote no records.
 
 An operation can be listed by several skills. Its records name the first of those skills whose rules admit the caller, the skill the call ran under; when none admits the caller, the `authority-check-fail` record names the first skill that lists it.
 
 Each `SkillAuditRecord` carries:
 
-| Field            | Description                                                                                             |
-| ---------------- | ------------------------------------------------------------------------------------------------------- |
-| `id`             | UUID of the record, for correlating with downstream sinks                                               |
-| `sequence`       | Strictly increasing position in the chain, starting at 1                                                |
-| `timestamp`      | ISO-8601 UTC time the record was written                                                                |
-| `prevHash`       | SHA-256 hex of the previous record's canonical bytes (genesis sentinel `'0'.repeat(64)` for sequence 1) |
-| `signature`      | Base64url signature over the canonical record bytes                                                     |
-| `signatureKeyId` | The signer key identifier — used by verifiers to look up the public key                                 |
-| `signatureAlg`   | `'HS256'` or `'RS256'`                                                                                  |
-| `phase`          | `'authority-check-pass' \| 'authority-check-fail' \| 'http-call-success' \| 'http-call-failure'`        |
-| `skillId`        | The skill the action ran under                                                                          |
-| `actionId`       | The action that was executed                                                                            |
-| `subject`        | Authenticated principal — redacted per `subjectMode`                                                    |
-| `bundleId`       | The bundle the action was resolved against                                                              |
-| `bundleVersion`  | The bundle version active at the time of the call                                                       |
-| `status`         | HTTP status, on the `http-call-*` phases                                                                |
-| `inputHash`      | SHA-256 hex of the canonical input — the input itself is never stored                                   |
-| `outputHash`     | SHA-256 hex of the canonical response body, on `http-call-success`                                      |
-| `errorMessage`   | Truncated error (or denial reason), on `http-call-failure` and `authority-check-fail`                   |
-| `confirmation`   | Whether the user confirmed the call, on `http-call-*` once its input passed; see below                  |
+| Field            | Description                                                                                                                        |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `id`             | UUID of the record, for correlating with downstream sinks                                                                          |
+| `sequence`       | Strictly increasing position in the chain, starting at 1                                                                           |
+| `timestamp`      | ISO-8601 UTC time the record was written                                                                                           |
+| `prevHash`       | SHA-256 hex of the previous record's canonical bytes (genesis sentinel `'0'.repeat(64)` for sequence 1)                            |
+| `signature`      | Base64url signature over the canonical record bytes                                                                                |
+| `signatureKeyId` | The signer key identifier — used by verifiers to look up the public key                                                            |
+| `signatureAlg`   | `'HS256'` or `'RS256'`                                                                                                             |
+| `phase`          | `'authority-check-pass' \| 'authority-check-fail' \| 'http-call-success' \| 'http-call-failure' \| 'skill-search' \| 'skill-load'` |
+| `skillId`        | The skill the action ran under                                                                                                     |
+| `actionId`       | The action that was executed                                                                                                       |
+| `subject`        | Authenticated principal — redacted per `subjectMode`                                                                               |
+| `bundleId`       | The bundle the action was resolved against                                                                                         |
+| `bundleVersion`  | The bundle version active at the time of the call                                                                                  |
+| `status`         | HTTP status, on the `http-call-*` phases                                                                                           |
+| `inputHash`      | SHA-256 hex of the canonical input — the input itself is never stored                                                              |
+| `outputHash`     | SHA-256 hex of the canonical response body, on `http-call-success`                                                                 |
+| `errorMessage`   | Truncated error (or denial reason), on `http-call-failure` and `authority-check-fail`                                              |
+| `confirmation`   | Whether the user confirmed the call, on `http-call-*` once its input passed; see below                                             |
+| `resultSkillIds` | The skills a `skill-search` showed the caller, best first                                                                          |
 
 ### Whether the user confirmed the call
 

@@ -166,6 +166,7 @@ export {
   type SkillAuditStore,
   type SkillAuditSuccessExtras,
   type SkillAuditTelemetry,
+  type SkillAuditReadContext,
   type SkillAuditWriteContext,
 } from './audit';
 

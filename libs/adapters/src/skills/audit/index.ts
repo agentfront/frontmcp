@@ -51,6 +51,7 @@ export {
   type SkillAuditMetrics,
   type SkillAuditSuccessExtras,
   type SkillAuditTelemetry,
+  type SkillAuditReadContext,
   type SkillAuditWriteContext,
   type SkillAuditWriterOptions,
 } from './audit-writer';
