@@ -7,7 +7,7 @@ const DEFAULT_LEASE_SECONDS = 300;
 export interface IdempotentCallInput {
   tool: { fullName: string; metadata: { idempotent?: ToolIdempotency; timeout?: { executeMs?: number } } };
   key: string | undefined;
-  owner: string | undefined;
+  owner: () => string | undefined;
   arguments: unknown;
   serverTtlSeconds: number | undefined;
   ledger: () => Promise<IdempotencyLedger>;
@@ -24,13 +24,15 @@ export function isFailedResult(output: unknown): boolean {
  */
 export async function claimIdempotentCall(input: IdempotentCallInput): Promise<IdempotencyClaim | undefined> {
   const { idempotent, timeout } = input.tool.metadata;
-  if (!idempotent || !input.key || !input.owner) return undefined;
+  if (!idempotent || !input.key) return undefined;
+  const owner = input.owner();
+  if (!owner) return undefined;
   const toolTtl = typeof idempotent === 'object' ? idempotent.ttl : undefined;
   const executeMs = timeout?.executeMs;
   const ledger = await input.ledger();
   return ledger.claim({
     tool: input.tool.fullName,
-    owner: input.owner,
+    owner,
     key: input.key,
     arguments: input.arguments,
     ttlSeconds: toolTtl ?? input.serverTtlSeconds ?? DEFAULT_IDEMPOTENCY_TTL_SECONDS,

@@ -1378,7 +1378,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const idempotency = await claimIdempotentCall({
       tool,
       key: toolContext.idempotencyKey,
-      owner: idempotencyOwner(toolContext.tryGetContext()),
+      owner: () => idempotencyOwner(toolContext.tryGetContext()),
       arguments: this.state.required.input.arguments,
       serverTtlSeconds: this.scope.metadata.idempotency?.ttl,
       ledger: () => (this.scope as Scope).idempotencyLedger(),
