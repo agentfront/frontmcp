@@ -6,7 +6,13 @@
  * atomic. Expired rows are skipped when read and deleted at most once a minute. No pub/sub.
  */
 import { StorageConfigError, StorageOperationError } from '../errors';
-import type { CloudflareD1AdapterOptions, CloudflareD1Database, CloudflareD1PreparedStatement, SetOptions } from '../types';
+import type {
+  CloudflareD1AdapterOptions,
+  CloudflareD1Database,
+  CloudflareD1PreparedStatement,
+  CompareAndSetOptions,
+  SetOptions,
+} from '../types';
 import { createGlobMatcher } from '../utils/pattern';
 import { BaseStorageAdapter } from './base';
 import { DEFAULT_D1_BINDING, requireWorkerBinding } from './cloudflare-bindings';
@@ -43,6 +49,7 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
   private readonly boundDatabase?: CloudflareD1Database;
   private readonly binding: string;
   private readonly table: string;
+  private readonly expiresAtIndex: string;
   private readonly keyPrefix: string;
   private readonly tablesCreated = new WeakSet<CloudflareD1Database>();
   private lastSweep = 0;
@@ -58,7 +65,8 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
     }
     this.boundDatabase = options.database;
     this.binding = options.binding ?? DEFAULT_D1_BINDING;
-    this.table = table;
+    this.table = `"${table}"`;
+    this.expiresAtIndex = `"${table}_expires_at"`;
     this.keyPrefix = options.keyPrefix ?? '';
   }
 
@@ -101,9 +109,7 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
         `CREATE TABLE IF NOT EXISTS ${this.table} (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, expires_at INTEGER) WITHOUT ROWID`,
       )
       .run();
-    await database
-      .prepare(`CREATE INDEX IF NOT EXISTS ${this.table}_expires_at ON ${this.table} (expires_at)`)
-      .run();
+    await database.prepare(`CREATE INDEX IF NOT EXISTS ${this.expiresAtIndex} ON ${this.table} (expires_at)`).run();
   }
 
   private async statement(sql: string, ...values: unknown[]): Promise<CloudflareD1PreparedStatement> {
@@ -116,12 +122,14 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
     return result.meta.changes ?? 0;
   }
 
-  /** Deletes expired rows, at most once a minute per isolate. */
+  /** Deletes expired rows, at most once a minute per isolate; a failure waits for the next sweep, as reads skip them. */
   private async sweepExpired(): Promise<void> {
     const now = Date.now();
     if (now - this.lastSweep < SWEEP_INTERVAL_MS) return;
     this.lastSweep = now;
-    await this.changed(`DELETE FROM ${this.table} WHERE expires_at IS NOT NULL AND expires_at <= ?`, now);
+    await this.changed(`DELETE FROM ${this.table} WHERE expires_at IS NOT NULL AND expires_at <= ?`, now).catch(
+      () => undefined,
+    );
   }
 
   private expiresAt(ttlSeconds: number | undefined): number | null {
@@ -173,7 +181,10 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
   override async mget(keys: string[]): Promise<(string | null)[]> {
     this.ensureConnected();
     const found = new Map<string, string>();
-    for (const group of chunks(keys.map((key) => this.prefixKey(key)), KEYS_PER_STATEMENT)) {
+    for (const group of chunks(
+      keys.map((key) => this.prefixKey(key)),
+      KEYS_PER_STATEMENT,
+    )) {
       const placeholders = group.map(() => '?').join(', ');
       const { results } = await (
         await this.statement(
@@ -190,7 +201,10 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
   override async mdelete(keys: string[]): Promise<number> {
     this.ensureConnected();
     let deleted = 0;
-    for (const group of chunks(keys.map((key) => this.prefixKey(key)), KEYS_PER_STATEMENT)) {
+    for (const group of chunks(
+      keys.map((key) => this.prefixKey(key)),
+      KEYS_PER_STATEMENT,
+    )) {
       const placeholders = group.map(() => '?').join(', ');
       deleted += await this.changed(
         `DELETE FROM ${this.table} WHERE key IN (${placeholders}) AND ${LIVE}`,
@@ -244,7 +258,7 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
     const { results } = await (
       await this.statement(
         `SELECT key FROM ${this.table} WHERE substr(key, 1, ?) = ? AND ${LIVE}`,
-        listPrefix.length,
+        [...listPrefix].length,
         listPrefix,
         Date.now(),
       )
@@ -307,11 +321,18 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
     );
   }
 
-  override async setIfEquals(key: string, expectedValue: string, value: string): Promise<boolean> {
+  override async setIfEquals(
+    key: string,
+    expectedValue: string,
+    value: string,
+    options?: CompareAndSetOptions,
+  ): Promise<boolean> {
+    this.validateSetOptions(options);
     return (
       (await this.changed(
-        `UPDATE ${this.table} SET value = ?, expires_at = NULL WHERE key = ? AND value = ? AND ${LIVE}`,
+        `UPDATE ${this.table} SET value = ?, expires_at = ? WHERE key = ? AND value = ? AND ${LIVE}`,
         value,
+        this.expiresAt(options?.ttlSeconds),
         this.prefixKey(key),
         expectedValue,
         Date.now(),

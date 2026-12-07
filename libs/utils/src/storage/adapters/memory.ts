@@ -251,7 +251,9 @@ export class MemoryStorageAdapter extends BaseStorageAdapter {
 
   private liveEntry(key: string): MemoryEntry | undefined {
     const entry = this.store.get(key);
-    return entry && !isExpired(entry.expiresAt) ? entry : undefined;
+    if (!entry || isExpired(entry.expiresAt)) return undefined;
+    this.touchLRU(key);
+    return entry;
   }
 
   async exists(key: string): Promise<boolean> {

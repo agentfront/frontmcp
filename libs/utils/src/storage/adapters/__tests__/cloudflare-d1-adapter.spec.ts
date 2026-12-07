@@ -53,7 +53,9 @@ describe('CloudflareD1StorageAdapter', () => {
     await adapter.set('a', '1');
     await adapter.get('a');
 
-    expect(database.statements.filter((sql) => sql.startsWith('CREATE TABLE IF NOT EXISTS frontmcp_kv'))).toHaveLength(1);
+    expect(
+      database.statements.filter((sql) => sql.startsWith('CREATE TABLE IF NOT EXISTS "frontmcp_kv"')),
+    ).toHaveLength(1);
   });
 
   it('keeps values with a TTL and stops returning them once expired', async () => {
@@ -99,6 +101,15 @@ describe('CloudflareD1StorageAdapter', () => {
     expect(await adapter.deleteIfEquals('task', 'working')).toBe(false);
     expect(await adapter.deleteIfEquals('task', 'cancelled')).toBe(true);
     expect(await adapter.get('task')).toBeNull();
+  });
+
+  it('gives a replaced value the TTL passed with the compare-and-set', async () => {
+    const { adapter } = await connected();
+    await adapter.set('task', 'working');
+
+    expect(await adapter.setIfEquals('task', 'working', 'cancelled', { ttlSeconds: 45 })).toBe(true);
+    expect(await adapter.ttl('task')).toBe(45);
+    expect(await adapter.setIfEquals('task', 'working', 'failed', { ttlSeconds: 45 })).toBe(false);
   });
 
   it('lets one of many concurrent compare-and-sets win', async () => {
@@ -196,7 +207,7 @@ describe('CloudflareD1StorageAdapter', () => {
 
     await storage.set('k', 'v');
     expect(await storage.get('k')).toBe('v');
-    expect(database.statements.some((sql) => sql.startsWith('INSERT INTO frontmcp_kv'))).toBe(true);
+    expect(database.statements.some((sql) => sql.startsWith('INSERT INTO "frontmcp_kv"'))).toBe(true);
   });
 
   it('names a missing binding', async () => {
@@ -207,6 +218,36 @@ describe('CloudflareD1StorageAdapter', () => {
       'cloudflare-d1: the Worker has no binding "TASKS_DB". Declare it in wrangler.toml ([[d1_databases]])',
     );
     expect(await adapter.ping()).toBe(false);
+  });
+
+  it('quotes the table, so a name that is an SQL keyword works', async () => {
+    const { adapter } = await connected({ table: 'order' });
+    await adapter.set('a', '1', { ttlSeconds: 60 });
+
+    expect(await adapter.get('a')).toBe('1');
+    expect(await adapter.keys()).toEqual(['a']);
+  });
+
+  it('lists keys under a prefix with characters outside the basic plane', async () => {
+    const { adapter } = await connected({ keyPrefix: '\u{1F600}:' });
+    await adapter.set('user:1', 'a');
+    await adapter.set('task:1', 'b');
+
+    expect(await adapter.keys('user:*')).toEqual(['user:1']);
+  });
+
+  it('keeps a committed write when the expired-row cleanup fails', async () => {
+    const database = sqliteD1();
+    const prepare = database.prepare;
+    database.prepare = (sql) => {
+      if (sql.startsWith('DELETE FROM "frontmcp_kv" WHERE expires_at')) throw new Error('D1_ERROR: overloaded');
+      return prepare(sql);
+    };
+    const adapter = new CloudflareD1StorageAdapter({ database });
+    await adapter.connect();
+
+    await expect(adapter.set('slot', 'task-1', { ifNotExists: true, ttlSeconds: 60 })).resolves.toBeUndefined();
+    expect(await adapter.get('slot')).toBe('task-1');
   });
 
   it('refuses a table name it would have to quote', () => {
@@ -224,7 +265,8 @@ describe('CloudflareD1StorageAdapter', () => {
 
   it('deletes expired rows at most once a minute', async () => {
     const { adapter, database } = await connected();
-    const sweeps = () => database.statements.filter((sql) => sql.startsWith('DELETE FROM frontmcp_kv WHERE expires_at')).length;
+    const sweeps = () =>
+      database.statements.filter((sql) => sql.startsWith('DELETE FROM "frontmcp_kv" WHERE expires_at')).length;
     await adapter.set('a', '1', { ttlSeconds: 1 });
     await adapter.set('b', '2');
     expect(sweeps()).toBe(1);
