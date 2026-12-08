@@ -608,6 +608,23 @@ Cache, config, CodeCall and the dashboard.
 - Verify: cancel a paused run, then call `codecall.resume` with its `runId`: the answer's `_meta.code` is
   `RUN_CANCELLED`.
 
+**Remember: values stored before 2.0 (#1846).** 2.0 keeps an owner index beside each Remember value, and `quota`,
+the retention sweep and erasure work from it. Values a 1.x server stored have no index entry: quotas do not count them
+and the retention sweep never removes them.
+
+- Check: whether you set `quota` or `retention` on `RememberPlugin.init()` over a store that already holds values.
+  Without either, there is nothing to index.
+- Change: add `reindex: true`. The `remember-reindex` duty (one process per machine) writes the missing index entries,
+  reads when each value was stored from the value itself, and records in the store that it ran. It never replaces an
+  entry a 2.0 write set, so it is safe while the server serves, safe to run twice, and a stopped run continues on the
+  next start. Later runs read one key; leave the option on, or remove it once the log says the reindex is done. To run
+  it yourself, call `this.get(RememberReindexToken).reindex()`. Adding a scope to `retention` later runs it again for
+  that scope.
+- Limit: a value a signed-in user stored in a session is indexed under that session, as its key names no user. Erase
+  it with `eraseOwner({ sessionId })`, or let retention remove it.
+- Verify: the log shows `Remember reindex: wrote <n> index entries`, and a caller at its `quota.maxEntries` with
+  values from 1.x gets `REMEMBER_QUOTA_EXCEEDED`.
+
 <!-- TODO: what to check, what to change, how to verify -->
 
 **Cache: concurrent misses (BC2-046).**

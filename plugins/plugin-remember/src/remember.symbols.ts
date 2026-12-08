@@ -2,6 +2,7 @@ import { Reference } from '@frontmcp/sdk';
 
 import type { RememberAccessor } from './providers/remember-accessor.provider';
 import type { RememberEraser } from './providers/remember-eraser.provider';
+import type { RememberReindex } from './providers/remember-reindex';
 import type { RememberStoreInterface } from './providers/remember-store.interface';
 import type { RememberPluginOptions } from './remember.types';
 
@@ -46,3 +47,11 @@ export const RememberAccessorToken: Reference<RememberAccessor> = Symbol(
 export const RememberEraserToken: Reference<RememberEraser> = Symbol(
   'plugin:remember:eraser',
 ) as Reference<RememberEraser>;
+
+/**
+ * DI token for the reindex of values stored before 2.0: `await this.get(RememberReindexToken).reindex()` writes the
+ * owner index entries they lack, as the `reindex` option's duty does, and resolves to what it did.
+ */
+export const RememberReindexToken: Reference<RememberReindex> = Symbol(
+  'plugin:remember:reindex',
+) as Reference<RememberReindex>;

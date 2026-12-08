@@ -21,6 +21,7 @@ import { createRememberAccessor } from './providers/remember-accessor.provider';
 import { RememberEraser } from './providers/remember-eraser.provider';
 import RememberMemoryProvider from './providers/remember-memory.provider';
 import RememberRedisProvider from './providers/remember-redis.provider';
+import { reindexDuty, RememberReindex } from './providers/remember-reindex';
 import { retentionSweepDuty } from './providers/remember-retention.duty';
 import { embedderOf } from './providers/remember-semantic';
 import { SharedRememberStorage } from './providers/remember-storage.provider';
@@ -30,6 +31,7 @@ import {
   RememberAccessorToken,
   RememberConfigToken,
   RememberEraserToken,
+  RememberReindexToken,
   RememberStoreToken,
 } from './remember.symbols';
 import type { RememberPluginOptions, RememberPluginOptionsInput } from './remember.types';
@@ -358,6 +360,23 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
         provide: RetentionDuty,
         inject: () => [RememberStoreToken, RememberConfigToken, FrontMcpLogger] as const,
         useFactory: (store, cfg, logger) => new RetentionDuty(store, cfg, logger),
+      });
+    }
+
+    providers.push({
+      name: 'remember:reindex',
+      provide: RememberReindexToken,
+      inject: () => [RememberStoreToken, RememberConfigToken, FrontMcpLogger] as const,
+      useFactory: (store, cfg, logger) => new RememberReindex(store, cfg, logger),
+    });
+
+    if (config.reindex) {
+      const ReindexDuty = reindexDuty(config.reindex === true ? undefined : config.reindex.every);
+      providers.push({
+        name: 'remember:reindex-duty',
+        provide: ReindexDuty,
+        inject: () => [RememberStoreToken, RememberConfigToken, FrontMcpLogger] as const,
+        useFactory: (store, cfg, logger) => new ReindexDuty(store, cfg, logger),
       });
     }
 

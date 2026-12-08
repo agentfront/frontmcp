@@ -49,6 +49,7 @@ export {
   RememberConfigToken,
   RememberAccessorToken,
   RememberEraserToken,
+  RememberReindexToken,
 } from './remember.symbols';
 
 // Types
@@ -66,6 +67,7 @@ export type {
   RememberOwner,
   RememberQuotaOptions,
   RememberRetentionOptions,
+  RememberReindexOptions,
   RememberEmbedder,
   RememberSemanticOptions,
   RememberSearchOptions,
@@ -90,6 +92,7 @@ export type { RememberAuthInfo } from './providers/remember-identity';
 export { RememberAccessor } from './providers/remember-accessor.provider';
 export { RememberEraser } from './providers/remember-eraser.provider';
 export { RememberRetentionSweep } from './providers/remember-retention.duty';
+export { RememberReindex, type RememberReindexResult } from './providers/remember-reindex';
 export {
   RememberConfigurationError,
   RememberIdentityError,

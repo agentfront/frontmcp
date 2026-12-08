@@ -70,27 +70,28 @@ tenants names two users; without `auth.tenant` the key is unchanged.
 
 Every option is optional. `RememberPlugin.init()` and `plugins: [RememberPlugin]` both keep values in memory.
 
-| Option                 | Type                                                                                | Default                                              | Description                                                                                     |
-| ---------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `type`                 | `'memory' \| 'redis' \| 'redis-client' \| 'upstash' \| 'storage' \| 'global-store'` | `'memory'`                                           | Where values are kept. See [Stores](#stores).                                                   |
-| `keyPrefix`            | `string`                                                                            | `'remember:'`                                        | Starts every key in the store. Give each server its own when several share a Redis.             |
-| `defaultTTL`           | `number` (seconds)                                                                  |                                                      | How long a value set without `ttl` lives. A whole number; `0` means no default expiry.          |
-| `encryption.enabled`   | `boolean`                                                                           | `true`                                               | Encrypt values before they're stored. With `false`, values are stored as plain JSON.            |
-| `encryption.customKey` | `string`                                                                            |                                                      | The secret keys are derived from, in place of `REMEMBER_SECRET`. See [Encryption](#encryption). |
-| `config`               | `{ host, port, password?, db?, tls?, cluster? }`                                    |                                                      | With `type: 'redis'`: where to connect. `cluster: true` for a Redis Cluster endpoint.           |
-| `client`               | ioredis `Redis`/`Cluster`, node-redis client/cluster                                |                                                      | With `type: 'redis-client'`: a client you created. The plugin never closes it.                  |
-| `url`, `token`         | `string`                                                                            | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | With `type: 'upstash'`: the store's REST URL and token.                                         |
-| `storage`              | `StorageConfig` from `@frontmcp/utils`                                              |                                                      | With `type: 'storage'`: the store, such as `{ type: 'cloudflare-d1' }` on a Cloudflare Worker.  |
-| `tools.enabled`        | `boolean`                                                                           | `false`                                              | Register the [memory tools](#memory-tools).                                                     |
-| `tools.prefix`         | `string`                                                                            |                                                      | Starts the memory tools' names: `'memory_'` gives `memory_recall`, and so on.                   |
-| `tools.allowedScopes`  | `RememberScope[]`                                                                   | all four                                             | Which scopes the memory tools accept. Another scope fails with `RememberScopeNotAllowedError`.  |
-| `quota.maxEntries`     | `number`                                                                            |                                                      | The most values one owner keeps across `session`, `user` and `tool`. See [Privacy](#privacy).   |
-| `quota.maxBytes`       | `number`                                                                            |                                                      | The most bytes (as stored) one owner keeps across those scopes.                                 |
-| `retention.<scope>`    | `number` (seconds)                                                                  |                                                      | The longest a value of that scope is kept, from when it was stored, whatever its `ttl`.         |
-| `retention.sweepEvery` | `number` (ms) \| `string`                                                           | `'1h'`                                               | How often the retention duty deletes values past their retention.                               |
-| `semantic`             | `{ embedder?, model?, cacheDir?, field?, minScore? }`                               |                                                      | Semantic recall with `search()`. See [Semantic recall](#semantic-recall).                       |
-| `skipLegacyPurge`      | `boolean`                                                                           | `false`                                              | Don't delete entries written by older versions of the plugin, whose keys can no longer be read. |
-| `legacyPurgeDelayMs`   | `number`                                                                            | `86400000` (24 hours)                                | How long after the current key layout first reached the store to wait before that purge.        |
+| Option                 | Type                                                                                | Default                                              | Description                                                                                      |
+| ---------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `type`                 | `'memory' \| 'redis' \| 'redis-client' \| 'upstash' \| 'storage' \| 'global-store'` | `'memory'`                                           | Where values are kept. See [Stores](#stores).                                                    |
+| `keyPrefix`            | `string`                                                                            | `'remember:'`                                        | Starts every key in the store. Give each server its own when several share a Redis.              |
+| `defaultTTL`           | `number` (seconds)                                                                  |                                                      | How long a value set without `ttl` lives. A whole number; `0` means no default expiry.           |
+| `encryption.enabled`   | `boolean`                                                                           | `true`                                               | Encrypt values before they're stored. With `false`, values are stored as plain JSON.             |
+| `encryption.customKey` | `string`                                                                            |                                                      | The secret keys are derived from, in place of `REMEMBER_SECRET`. See [Encryption](#encryption).  |
+| `config`               | `{ host, port, password?, db?, tls?, cluster? }`                                    |                                                      | With `type: 'redis'`: where to connect. `cluster: true` for a Redis Cluster endpoint.            |
+| `client`               | ioredis `Redis`/`Cluster`, node-redis client/cluster                                |                                                      | With `type: 'redis-client'`: a client you created. The plugin never closes it.                   |
+| `url`, `token`         | `string`                                                                            | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | With `type: 'upstash'`: the store's REST URL and token.                                          |
+| `storage`              | `StorageConfig` from `@frontmcp/utils`                                              |                                                      | With `type: 'storage'`: the store, such as `{ type: 'cloudflare-d1' }` on a Cloudflare Worker.   |
+| `tools.enabled`        | `boolean`                                                                           | `false`                                              | Register the [memory tools](#memory-tools).                                                      |
+| `tools.prefix`         | `string`                                                                            |                                                      | Starts the memory tools' names: `'memory_'` gives `memory_recall`, and so on.                    |
+| `tools.allowedScopes`  | `RememberScope[]`                                                                   | all four                                             | Which scopes the memory tools accept. Another scope fails with `RememberScopeNotAllowedError`.   |
+| `quota.maxEntries`     | `number`                                                                            |                                                      | The most values one owner keeps across `session`, `user` and `tool`. See [Privacy](#privacy).    |
+| `quota.maxBytes`       | `number`                                                                            |                                                      | The most bytes (as stored) one owner keeps across those scopes.                                  |
+| `retention.<scope>`    | `number` (seconds)                                                                  |                                                      | The longest a value of that scope is kept, from when it was stored, whatever its `ttl`.          |
+| `retention.sweepEvery` | `number` (ms) \| `string`                                                           | `'1h'`                                               | How often the retention duty deletes values past their retention.                                |
+| `reindex`              | `boolean` \| `{ every? }`                                                           | `false`                                              | Index values stored before 2.0 once, in a duty. See [Reindex](#reindex-values-stored-before-20). |
+| `semantic`             | `{ embedder?, model?, cacheDir?, field?, minScore? }`                               |                                                      | Semantic recall with `search()`. See [Semantic recall](#semantic-recall).                        |
+| `skipLegacyPurge`      | `boolean`                                                                           | `false`                                              | Don't delete entries written by older versions of the plugin, whose keys can no longer be read.  |
+| `legacyPurgeDelayMs`   | `number`                                                                            | `86400000` (24 hours)                                | How long after the current key layout first reached the store to wait before that purge.         |
 
 ### Stores
 
@@ -167,8 +168,8 @@ conversation-sized state a `ttl`.
 - **What erasure finds.** User values are found by the user's identity. Session and tool values live under a session
   id: a signed-in user's are found by the owner index written beside each value. Values stored before 2.0,
   or in a session before the caller signed in, have no index entry: erase them with `eraseOwner({ sessionId })`, or
-  let their TTL expire them. Quotas and the retention sweep likewise count only indexed values, so enabling them on an
-  existing store does not cover what it already holds.
+  let their TTL expire them. Quotas and the retention sweep likewise count only indexed values: set `reindex: true` to
+  index what a store already holds (see below).
 - **Quotas.** With `quota`, a `set()` or `update()` that would take its owner (the signed-in user, else the verified
   session) past `maxEntries` or `maxBytes` fails with `RememberQuotaExceededError` (`REMEMBER_QUOTA_EXCEEDED`).
   A refused or failed write takes back only its own index entry: on the memory and Redis stores, which compare and
@@ -194,6 +195,29 @@ conversation-sized state a `ttl`.
 
 To find a signed-in user's session values, the plugin writes a small index entry beside each one (and beside every
 value when `quota` or `retention` is set), under `<keyPrefix>v2:owner:`.
+
+### Reindex values stored before 2.0
+
+```typescript
+RememberPlugin.init({
+  type: 'redis',
+  config,
+  quota: { maxEntries: 500 },
+  retention: { session: 86_400 },
+  reindex: true,
+});
+```
+
+1.x wrote no index entries, and neither did 2.0 for values stored before `quota` or `retention` was set. With
+`reindex` (`true`, or `{ every: '10m' }`), a `remember-reindex` duty (one process per machine) writes the missing
+entries for the scopes the configuration indexes (all with `quota`, each scope with a `retention`), with when each value
+was stored, read from the value. It writes an entry only where none is, so it never replaces one a write set; it
+records in the store (`<keyPrefix>__reindex__`) once it went over every value, after which each run reads that one key;
+a run that stopped continues on the next start, and a scope added to `retention` later is indexed then. Call
+`this.get(RememberReindexToken).reindex()` to run it yourself; it resolves to `{ indexed, complete, alreadyDone }`.
+A session or tool value is indexed under its session (`stateless-user:` sessions under their user): a value a
+signed-in user stored in a session before 2.0 stays out of that user's erasure, as its key names no user; erase it by
+`{ sessionId }`, or let retention remove it.
 
 ## Semantic recall
 

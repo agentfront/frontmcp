@@ -183,6 +183,13 @@ export interface BaseRememberPluginOptions {
   retention?: RememberRetentionOptions;
 
   /**
+   * Index the values stored before 2.0 once, so `quota` counts them and the retention sweep removes them: a duty
+   * (`remember-reindex`, one process per machine) writes the owner index entries they lack, records when it went over
+   * the whole store, and after that reads one key per run. Safe to leave on, and to stop and restart. Off unless set.
+   */
+  reindex?: boolean | RememberReindexOptions;
+
+  /**
    * Semantic recall: each value stored with `set()` is embedded, and `this.remember.search(query)` returns the caller's
    * closest values in a scope. Off unless set; VectoriaDB (an optional peer) loads only for the local embedder.
    */
@@ -215,6 +222,12 @@ export interface RememberSemanticOptions {
 export interface RememberQuotaOptions {
   maxEntries?: number;
   maxBytes?: number;
+}
+
+/** `reindex`: how often the reindex duty runs while values are left to index, and checks afterwards. */
+export interface RememberReindexOptions {
+  /** Milliseconds, or a duration such as `'10m'`. @default '10m' */
+  every?: number | string;
 }
 
 /** `retention`: the maximum age per scope, in seconds, and how often the sweep runs. */
