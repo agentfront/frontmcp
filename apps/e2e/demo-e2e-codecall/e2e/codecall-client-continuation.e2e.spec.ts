@@ -4,7 +4,8 @@
  * the calls that completed again.
  *   - protocol 2026-07-28: `input_required`, and the retry with the answers (in a `codecall.execute` run and in a
  *     resumed one), on the server that asked or the other one; two retries at once continue it once; a tool that runs
- *     two scripts in one request gets each its own continuation;
+ *     two scripts in one request gets each its own continuation, and a script that already ended after a write is
+ *     refused on the retry; corrected arguments too large for the paused run are refused;
  *   - protocol 2025-11-25: a tool's question is asked inline, in a run and in a resumed run; a credential stop is
  *     continued by the same request once the user connected.
  */
@@ -222,6 +223,40 @@ describe('CodeCall runs a client signal stopped, continued by the retry E2E', ()
         deploy: { status: 'ok', result: { confirmed: true } },
       });
       expect(await logged(first, marker)).toBe(1);
+    });
+
+    it('refuses, on the retry, a codecall.execute of the request whose run already ended after a write', async () => {
+      const marker = `ended-e2e-${Date.now()}`;
+      const asked = await call(first, token, 'deploys-logged', { marker });
+      expect(asked.result?.resultType).toBe('input_required');
+
+      const answered = await call(first, token, 'deploys-logged', { marker }, accepting(asked));
+
+      expect(JSON.stringify(answered)).toContain('already answered in an earlier round of this request');
+      expect(await logged(first, marker)).toBe(1);
+    });
+
+    it('refuses corrected arguments too large for the paused run, and keeps it paused for a resume that fits', async () => {
+      const marker = `oversized-e2e-${Date.now()}`;
+      const script =
+        `await callTool('activities-log', { userId: 'user-4', type: 'note', description: '${marker} first' });\n` +
+        `await callTool('activities-log', { userId: 'user-4', type: 'memo', description: '${marker} second' });\n` +
+        "return 'logged';";
+      const paused = (await call(first, token, 'codecall.execute', { script })).result?.structuredContent;
+      expect(paused).toMatchObject({ status: 'tool_error', paused: { call: { position: 2, tool: 'activities-log' } } });
+      const correct = (description: string) => ({
+        runId: paused?.runId,
+        arguments: { userId: 'user-4', type: 'note', description },
+      });
+
+      const refused = await call(first, token, 'codecall.resume', correct(`${marker} ${'x'.repeat(300 * 1024)}`));
+
+      expect(codeOf(refused)).toBe('RUN_CORRECTION_TOO_LARGE');
+      const status = await call(first, token, 'codecall.status', { runId: paused?.runId });
+      expect(status.result?.structuredContent).toMatchObject({ status: 'paused' });
+      const resumed = await call(first, token, 'codecall.resume', correct(`${marker} second`));
+      expect(resumed.result?.structuredContent).toMatchObject({ status: 'ok', result: 'logged' });
+      expect(await logged(first, marker)).toBe(2);
     });
 
     it("refuses another caller's retry, and keeps the run paused for its owner", async () => {
