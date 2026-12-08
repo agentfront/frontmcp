@@ -322,3 +322,85 @@ describe('a connect link of a user in a tenant (auth.tenant)', () => {
     }
   });
 });
+
+describe('a connect link with confirmationCode on a server that binds no link to a browser', () => {
+  let server: TestServer;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    server = await startServer({ REQUIRE_SIGNED_IN_BROWSER: 'false', CONFIRMATION_CODE: 'true' });
+    baseUrl = server.info.baseUrl;
+  }, 90000);
+
+  afterAll(async () => {
+    if (server) await server.stop();
+  });
+
+  it('gives a client without URL-mode elicitation no link that skips the code', async () => {
+    const alice = await signedInClient(baseUrl, newBrowser(), 'sk-test-alice');
+    try {
+      const result = await alice.tools.call('ticketing-status', {});
+
+      expect(result.isError).toBe(true);
+      expect((result.raw._meta as ConnectAnswerData | undefined)?.authUrl).toBeUndefined();
+      expect(JSON.stringify(result.raw)).not.toContain('/oauth/connect');
+    } finally {
+      await alice.disconnect();
+    }
+  });
+
+  it('takes a value through the elicited link only with its code, in any browser', async () => {
+    const strangerBrowser = newBrowser();
+    const bob = await signedInClient(baseUrl, newBrowser(), 'sk-test-bob', URL_ELICITATION);
+    try {
+      const refused = await bob.tools.call('ticketing-status', {});
+      expect(refused.error?.code).toBe(-32042);
+      const asked = (refused.error?.data as ConnectAnswerData | undefined)?.elicitations?.[0];
+      const code = asked?.message.match(/confirmation code: (\S+)$/)?.[1] ?? '';
+      const url = asked?.url ?? '';
+
+      const withoutCode = await submit(strangerBrowser, baseUrl, url, 'tk_planted_0000', '');
+      const withCode = await submit(strangerBrowser, baseUrl, url, 'tk_bob_c0de', code);
+
+      expect(await withoutCode.text()).toContain('The confirmation code does not match this link.');
+      expect(await withCode.text()).toContain('is now connected');
+      expect((await bob.tools.call('ticketing-status', {})).json<{ keyEndsWith: string }>()).toEqual({
+        keyEndsWith: 'c0de',
+      });
+    } finally {
+      await bob.disconnect();
+    }
+  });
+});
+
+describe("a connect link of a user whose tenant is the token's audience (auth.tenant: 'aud')", () => {
+  let server: TestServer;
+
+  beforeAll(async () => {
+    server = await startServer({ TENANT: 'aud' });
+  }, 90000);
+
+  afterAll(async () => {
+    if (server) await server.stop();
+  });
+
+  it('opens in the browser its user signed in with', async () => {
+    const baseUrl = server.info.baseUrl;
+    const browser = newBrowser();
+    const alice = await signedInClient(baseUrl, browser, 'sk-test-alice');
+    try {
+      const connectUrl = await connectLinkFor(alice);
+
+      const page = await browser(connectUrl, { redirect: 'manual' });
+      const connected = await submit(browser, baseUrl, connectUrl, 'tk_alice_aud0');
+
+      expect(page.status).toBe(200);
+      expect(await connected.text()).toContain('is now connected');
+      expect((await alice.tools.call('ticketing-status', {})).json<{ keyEndsWith: string }>()).toEqual({
+        keyEndsWith: 'aud0',
+      });
+    } finally {
+      await alice.disconnect();
+    }
+  });
+});
