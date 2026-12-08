@@ -690,7 +690,9 @@ storage. A config that still names it stops the server at startup with a message
 same REST API: replace `'vercel-kv'` with `'upstash'`, a `vercelKv` block with `upstash`, and install
 `@upstash/redis`. Upstash reads `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`; a store Vercel migrated keeps
 its URL and token in `KV_REST_API_URL` and `KV_REST_API_TOKEN`, so pass those as `url` and `token`, or set the same
-values under the Upstash names. `frontmcp upgrade` makes these edits where the config is a literal.
+values under the Upstash names. `frontmcp upgrade` makes these edits where the config is a literal. A production server that
+left its store to auto-detection with only `KV_REST_API_URL` and `KV_REST_API_TOKEN` set no longer starts: set the
+Upstash variables, or `type: 'memory'` where process memory is what you want.
 
 ```typescript
 // 1.x

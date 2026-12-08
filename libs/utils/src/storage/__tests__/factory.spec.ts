@@ -301,6 +301,45 @@ describe('Storage Factory', () => {
       await expect(created).rejects.toBeInstanceOf(VercelKvRemovedError);
       await expect(created).rejects.toThrow(message);
     });
+
+    describe('auto-detection in production with only the Vercel KV variables set', () => {
+      beforeEach(() => {
+        process.env['NODE_ENV'] = 'production';
+        process.env['KV_REST_API_URL'] = 'https://kv.example.com';
+        process.env['KV_REST_API_TOKEN'] = 'token';
+        jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => jest.restoreAllMocks());
+
+      it('refuses to start on process memory, where 1.x used the Vercel KV store', async () => {
+        const created = freshFactory().createStorage({ type: 'auto' });
+
+        await expect(created).rejects.toMatchObject({ name: 'VercelKvRemovedError' });
+        await expect(created).rejects.toThrow(
+          /Detecting Vercel KV from KV_REST_API_URL and KV_REST_API_TOKEN is removed \(BC2-052\).*type: 'upstash'/,
+        );
+      });
+
+      it.each([
+        ['an explicit memory fallback', { type: 'auto', fallback: 'memory' }],
+        ['an explicit memory type', { type: 'memory' }],
+      ])('keeps process memory with %s', async (_label, config) => {
+        const storage = await freshFactory().createStorage(config as never);
+
+        expect(await storage.ping()).toBe(true);
+        await storage.disconnect();
+      });
+
+      it('starts outside production, with the warning only', async () => {
+        process.env['NODE_ENV'] = 'development';
+
+        const storage = await freshFactory().createStorage({ type: 'auto' });
+
+        expect(await storage.ping()).toBe(true);
+        await storage.disconnect();
+      });
+    });
   });
 
   describe('error handling', () => {
