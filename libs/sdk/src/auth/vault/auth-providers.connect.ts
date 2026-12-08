@@ -4,14 +4,18 @@ import {
   connectAccountOf,
   connectConfirmationCode,
   ConnectLinkGuard,
+  credentialNameOf,
   credentialSchema,
   credentialUserOwner,
   isAnonymousSubject,
+  isCredentialConnection,
+  namedConnectionOf,
   storageConnectLinkClaims,
   tenantOf,
   type AuthProvidersRegistry,
   type AuthProvidersVault,
   type ConnectLinkRefusal,
+  type ConnectRefusalReason,
   type CredentialConnectConfig,
   type CredentialConnectResult,
   type CredentialPrincipal,
@@ -35,10 +39,15 @@ import type { NotificationService } from '../../notification/notification.servic
 const CONNECT_LINK_TTL_MS = 600_000;
 const LINK_KIND = 'authproviders-connect';
 
-/** What a connect link is signed over: the provider, the signed-in user it was made for, and its single-use id. */
+/**
+ * What a connect link is signed over: the provider and connection, the signed-in user it was made for, and its
+ * single-use id.
+ */
 export interface AuthProvidersConnectLink {
   kind: typeof LINK_KIND;
   provider: string;
+  /** The named connection the page keeps the credential for; absent for the default one (#1678). */
+  connection?: string;
   user: CredentialPrincipal;
   /** Who the page says it connects the credential for: the user's email, else name, else subject. */
   account: string;
@@ -80,21 +89,26 @@ export class AuthProvidersConnect {
 
   /**
    * The connect page of a provider for the caller of a request: its link, or `signInRequired` for a caller who isn't
-   * signed in. Undefined when the provider has no connect page. With `confirmationCode`, a link the client is asked to
-   * open by URL elicitation comes with its confirmation code, which only that elicitation shows.
+   * signed in. Undefined when the provider has no connect page, or a named `connection` and no `connections: true`.
+   * With `confirmationCode`, a link the client is asked to open by URL elicitation comes with its confirmation code,
+   * which only that elicitation shows.
    */
   linkFor(
     providerName: string,
     ctx: FrontMcpContext | undefined,
+    connection?: string,
   ): { url: string; confirmationCode?: string } | { signInRequired: true } | undefined {
     const config = this.options.registry.get(providerName);
     if (!config?.connect || config.scope !== 'user') return undefined;
+    const named = namedConnectionOf(connection);
+    if (named !== undefined && !config.connections) return undefined;
     const user = ctx?.authInfo?.user;
     if (!ctx || !user || isAnonymousSubject(user.sub)) return { signInRequired: true };
 
     const link: AuthProvidersConnectLink = {
       kind: LINK_KIND,
       provider: providerName,
+      ...(named !== undefined && { connection: named }),
       user: principalOf(user.sub, ctx),
       account: connectAccountOf(user),
       jti: randomUUID(),
@@ -120,6 +134,7 @@ export class AuthProvidersConnect {
     if (link?.kind !== LINK_KIND || typeof link.provider !== 'string' || typeof link.jti !== 'string') return undefined;
     if (typeof link.user?.sub !== 'string' || typeof link.account !== 'string') return undefined;
     if (link.confirm !== undefined && link.confirm !== true) return undefined;
+    if (link.connection !== undefined && !isCredentialConnection(link.connection)) return undefined;
     if (!Number.isFinite(link.exp) || Date.now() >= link.exp) return undefined;
     return link;
   }
@@ -132,36 +147,39 @@ export class AuthProvidersConnect {
   /**
    * Turn what the user entered into their credential with the provider's `connect.verify`, use the link up, and keep
    * the credential for the user the link was made for. A refusal leaves the link usable, so the user can try again. A
-   * link that asks for a confirmation code takes `confirmationCode` first: a wrong one uses an attempt.
+   * link that asks for a confirmation code takes `confirmationCode` first: a wrong one uses an attempt. A refusal says
+   * why in `reason`.
    */
   async complete(
     link: AuthProvidersConnectLink,
     value: string,
     confirmationCode = '',
-  ): Promise<{ ok: true } | { ok: false; message: string }> {
+  ): Promise<{ ok: true } | { ok: false; message: string; reason: ConnectRefusalReason }> {
     const config = this.options.registry.get(link.provider);
-    if (!config?.connect || config.scope !== 'user') {
-      return { ok: false, message: 'This provider has no connect page.' };
+    const connection = namedConnectionOf(link.connection);
+    if (!config?.connect || config.scope !== 'user' || (connection !== undefined && !config.connections)) {
+      return { ok: false, message: 'This provider has no connect page.', reason: 'no_connect_page' };
     }
     const refused = await this.linkGuard.admit(link);
-    if (refused) return { ok: false, message: REFUSAL_MESSAGES[refused] };
+    if (refused) return { ok: false, message: REFUSAL_MESSAGES[refused], reason: refused };
     if (link.confirm && !confirmationCodeMatches(this.options.signingSecret, link.jti, confirmationCode)) {
-      return { ok: false, message: WRONG_CONFIRMATION_CODE };
+      return { ok: false, message: WRONG_CONFIRMATION_CODE, reason: 'confirmation_code_mismatch' };
     }
 
     const result = await this.verifyValue(config.connect, link, value);
-    if (!result || typeof result !== 'object') return { ok: false, message: 'Could not connect. Please try again.' };
-    if (!result.ok) return { ok: false, message: result.message };
+    if (!result || typeof result !== 'object')
+      return { ok: false, message: COULD_NOT_CONNECT, reason: 'value_rejected' };
+    if (!result.ok) return { ok: false, message: result.message, reason: 'value_rejected' };
     if (!credentialSchema.safeParse(result.credential).success) {
       this.options.logger.warn(`connect.verify of auth provider "${link.provider}" returned no known credential type`);
-      return { ok: false, message: 'Could not connect. Please try again.' };
+      return { ok: false, message: COULD_NOT_CONNECT, reason: 'value_rejected' };
     }
     const unredeemable = await this.linkGuard.redeem(link);
-    if (unredeemable) return { ok: false, message: REFUSAL_MESSAGES[unredeemable] };
+    if (unredeemable) return { ok: false, message: REFUSAL_MESSAGES[unredeemable], reason: unredeemable };
 
     await this.options.vault.replaceCredential(
       '',
-      link.provider,
+      credentialNameOf(link.provider, connection),
       result.credential,
       'user',
       credentialUserOwner(link.user),
@@ -192,6 +210,8 @@ export class AuthProvidersConnect {
     }
   }
 }
+
+const COULD_NOT_CONNECT = 'Could not connect. Please try again.';
 
 const WRONG_CONFIRMATION_CODE =
   'The confirmation code does not match this link. Enter the code your MCP client showed with it.';

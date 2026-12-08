@@ -270,10 +270,15 @@ Public, remote and local modes.
 
 - [BC2-009](BREAKING_CHANGES.v2.md#bc2-009-authprovidersaccessor-requires-the-credential-lifecycle-methods): AuthProvidersAccessor requires the credential lifecycle methods
 - [BC2-010](BREAKING_CHANGES.v2.md#bc2-010-authproviders-credentials-go-only-to-the-origins-their-provider-lists): authProviders credentials go only to the origins their provider lists
-- [BC2-025](BREAKING_CHANGES.v2.md#bc2-025-the-authproviders-vault-requires-vault_secret): The authProviders vault requires VAULT_SECRET (planned)
+- [BC2-025](BREAKING_CHANGES.v2.md#bc2-025-the-authproviders-vault-requires-vault_secret): The authProviders vault requires VAULT_SECRET
 - [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
 - [BC2-070](BREAKING_CHANGES.v2.md#bc2-070-connect-links-open-only-in-a-browser-signed-in-as-their-user): Connect links open only in a browser signed in as their user
+- [BC2-071](BREAKING_CHANGES.v2.md#bc2-071-global-authproviders-credentials-are-independent-of-the-caller): Global authProviders credentials are independent of the caller
+- [BC2-072](BREAKING_CHANGES.v2.md#bc2-072-credentials-stay-out-of-tool-results-and-serialize-redacted): Credentials stay out of tool results, and serialize redacted
+- [BC2-073](BREAKING_CHANGES.v2.md#bc2-073-credential-factory-refresh-and-source-errors-are-logged-and-answered-without-their-message): Credential factory, refresh and source errors are logged and answered without their message
+- [BC2-074](BREAKING_CHANGES.v2.md#bc2-074-revokeall-and-deleteuser-find-credentials-through-a-per-caller-index): revokeAll() and deleteUser() find credentials through a per-caller index
+- [BC2-075](BREAKING_CHANGES.v2.md#bc2-075-authproviders-provider-names-cant-hold-): authProviders provider names can't hold ":"
 
 Connect links in `local` and `remote` mode (BC2-070):
 
@@ -292,6 +297,88 @@ Steps for BC2-010 and BC2-028:
 
 1. **Provider origins** ([BC2-010](BREAKING_CHANGES.v2.md#bc2-010-authproviders-credentials-go-only-to-the-origins-their-provider-lists)): in 1.15 logs, find `authProvidersVault provider "<name>" lists no origins`. For each provider it names that a tool passes to `this.fetch(url, { credentials: { provider } })`, set `origins` to the origins of those URLs (`https://api.example.com`, or `https://*.example.com` for every subdomain). A provider read only through `get()` or `headers()` needs nothing. Without `origins`, the request fails with `CREDENTIAL_ORIGIN_NOT_ALLOWED`.
 2. **Egress** ([BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default)): a provider whose origin is on localhost or a private network also needs `fetch.egress` to allow it (see Production defaults, step 3).
+
+`global` providers in `authProvidersVault` (BC2-071):
+
+- What to check: each provider with `scope: 'global'`. Does its `factory` or `refresh` read `userSub`, `userEmail`,
+  `userName`, `userKey` or `sessionId`? Does a tool call `this.authProviders.refresh(name)` or
+  `get(name, { forceRefresh: true })` on it?
+- What to change: a factory that needs the caller is not global: set `scope: 'user'` (or `'session'`). A real server
+  credential reads its secret from the environment or a secret manager. A global provider that tools refresh, for
+  example after a 401, sets `refreshableByCaller: true`. A factory that reads `ctx.sessionId` as a string handles
+  `undefined`.
+- How to verify: call a tool that refreshes a global provider without `refreshableByCaller`. It throws
+  `CredentialChangeRefusedError` (`CREDENTIAL_CHANGE_REFUSED`), and the next `get()` returns the same credential.
+
+Credential values in tool results and logs (BC2-072):
+
+- What to check: tools that return, throw or log what `this.authProviders.get()`, `getMany()`, `headers()` or
+  `refresh()` gave them, and code that serializes a resolved credential, such as a cache key built from
+  `JSON.stringify(resolved.credential)`.
+- What to change: send credentials with `this.fetch(url, { credentials: { provider } })` or `headers()`, and keep their
+  values out of results and error messages. A cache key hashes a spread copy (`{ ...resolved.credential }`) or the
+  member it needs. A server whose tools must answer with a credential sets
+  `authProvidersVault: { redactToolResults: false }`.
+- How to verify: call a tool that returns a credential it read. The answer shows `[REDACTED]` in its place, and the
+  server logs one warning that names the tool and the provider. A tool that answers no credential logs nothing.
+
+Credential factory, refresh and source errors (BC2-073):
+
+- What to check: tools that catch what `this.authProviders.get()`, `headers()`, `this.fetch()` with `credentials`,
+  `revoke()` or `revokeAll()` throw and read the factory's or the source's own error (its class, message or a
+  property), and tests that pin that message in a tool's answer.
+- What to change: catch `CredentialProviderFailedError` (code `CREDENTIAL_PROVIDER_FAILED`) and read its `provider`,
+  `stage` and `failure` (`{ name, code, status }`); handle anything that needs the upstream detail inside the factory.
+  To read the original messages while debugging, set `FRONTMCP_LOG_LEVEL=debug`; keep production at `info`.
+- How to verify: make a factory throw with a placeholder key in its message. The tool's answer is
+  `The credential of auth provider "<name>" could not be loaded (error ID: err_...)`, the warning in the server log has
+  the same error ID and no message, and only a debug-level run logs the message, with the key as `[REDACTED]`.
+
+How `revokeAll()` and `deleteUser()` find credentials (BC2-074):
+
+- What to check: whether you removed providers from `authProvidersVault.providers` while 1.x still kept credentials
+  for them in a shared store, and scripts that list `authproviders:*` keys and read each one.
+- What to change (the one-time migration): for removed providers, set `authProvidersVault: { legacyKeyScan: true }`
+  for as long as 1.x credentials can live (your longest `storedTtl`, else `defaultCacheTtl`, one hour by default),
+  then remove it. Credentials of registered providers need nothing: they are found by name, and indexed when read. A
+  script skips keys that end in `#index`: on Redis they are sets.
+- How to verify: call `revokeAll()` for a test user. On Redis, `MONITOR` shows `SMEMBERS ...#index` and no `SCAN`.
+  `authproviders:user:<hash>#index` lists the user's providers while they keep credentials, and is gone after.
+- Optional: give providers whose tokens can be revoked an `onRevoke` that calls the provider's revocation endpoint
+  (RFC 7009). It runs before the copies are deleted; with `strictRevoke: true` a failure keeps them and throws.
+
+Several accounts per provider, and provider names (BC2-075):
+
+- What to check: provider names in `authProvidersVault.providers` that hold `:`, and the tools that list them in
+  `authProviders`.
+- What to change: rename such a provider (`crm:eu` to `crm-eu`) everywhere it is named; its users connect it again.
+  Where the names stood for several accounts of one service, use one provider with `connections: true` and name the
+  account: `this.authProviders.get('crm', { connection: 'eu' })`, `authProviders: [{ name: 'crm', connection: 'eu' }]`.
+  Credentials already kept need nothing: a call without `connection` reads the default connection, under the same key.
+- How to verify: the server starts; a name with `:` stops it with `a provider name cannot hold ":"`. Connect two
+  connections of one provider, revoke one with `revoke('crm', { connection: 'eu' })`, and the other still answers.
+
+The vault's own secret (BC2-025):
+
+- What to check: whether `authProvidersVault` keeps credentials in a shared store: an `authProvidersVault.storage`
+  other than `'memory'`, or a Redis or SQLite `auth.tokenStorage` without `useSharedStorage: false`. If so, is
+  `VAULT_SECRET` (or `authProvidersVault.keys`) set on every instance? A 1.x server without it logs
+  `encrypts the credentials in ... with a key derived from JWT_SECRET` at startup.
+- What to change: set `VAULT_SECRET` to the value `JWT_SECRET` has, on every instance. This works in 1.x too, and
+  the credentials stored so far read as before. To move to a new secret later, set `VAULT_SECRET` to the new one and
+  `VAULT_SECRET_PREVIOUS` to the old one. A vault on a store of its own process needs nothing.
+- How to verify: start the server with `NODE_ENV=production`. Without `VAULT_SECRET` it does not start, and the error
+  is `VAULT_SECRET_REQUIRED` and names `VAULT_SECRET`. With it, a credential acquired before a restart is served after
+  it. In development the server starts with a warning that names `VAULT_SECRET`, and credentials do not survive a
+  restart.
+
+`AuthProvidersAccessor` (BC2-009):
+
+- What to check: objects you type as `AuthProvidersAccessor`, such as a test double or an accessor registered under
+  `AUTH_PROVIDERS_ACCESSOR`.
+- What to change: give them `set()`, `rotate()`, `revoke()` and `revokeAll()`. `AuthProvidersLifecycleAccessor` is
+  now a deprecated alias of `AuthProvidersAccessor`: replace it with `AuthProvidersAccessor`.
+- How to verify: the project compiles.
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -524,6 +611,24 @@ The Anthropic adapter, step scheduling and run errors.
 - **BC2-022:** `frontmcp dev` passes `--port`, or the `PORT` it found, to the server as `PORT`, and
   `transport.http.port` as `FRONTMCP_HTTP_PORT`, which a hard-coded `http.port` wins over. A built node or distributed
   server reads a deployment's `server.http.port` as `FRONTMCP_HTTP_PORT` too. Remove `transport.http.preferEnvPort`.
+
+### Servers in the browser
+
+Keys a server running in a page keeps in browser storage.
+
+- [BC2-076](BREAKING_CHANGES.v2.md#bc2-076-browser-key-records-in-indexeddb-are-encrypted-at-rest): Browser key records in IndexedDB are encrypted at rest
+
+Key records in IndexedDB (BC2-076):
+
+- What to check: pages that call `createKeyPersistence()` with `type: 'auto'` or `'indexeddb'`, pages served over
+  plain `http://` (other than localhost, where WebCrypto is missing), code that reads `frontmcp:keys:*` from the
+  `frontmcp` IndexedDB database itself, and `KeyPersistence` objects built on `new IndexedDBStorageAdapter()`.
+- What to change: nothing for a page over HTTPS: the first 2.0 load encrypts the 1.x records and deletes the clear
+  ones. Over plain `http://`, pass `encryptionKey` (32 bytes kept outside browser storage) or serve over HTTPS. Read
+  keys through `createKeyPersistence()`, not from IndexedDB. Give an `IndexedDBStorageAdapter` that holds keys an
+  `encryptionKey`; `requireEncryptedStorage: true` refuses one without it.
+- How to verify: load the page once, then in the browser's developer tools the `frontmcp` database's `kv` store holds
+  only `frontmcp:keys-v2:*` entries with an empty `v` and an `_enc` field, and the page still reads its keys.
 
 ### Removed options and APIs
 

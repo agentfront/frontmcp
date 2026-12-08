@@ -11,6 +11,8 @@ let acquisitions = 0;
   ...serverConfig,
   http: { port },
   authProvidersVault: {
+    // These tools read the credential back to the test, so results are sent as built (BC2-072)
+    redactToolResults: false,
     providers: [
       {
         name: 'github',

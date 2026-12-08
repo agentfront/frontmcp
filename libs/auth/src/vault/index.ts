@@ -9,6 +9,7 @@ export type {
   CredentialScope,
   LoadingStrategy,
   GetCredentialOptions,
+  CredentialConnectionOptions,
   ResolvedCredential,
   CredentialFactoryContext,
   CredentialFactory,
@@ -30,8 +31,18 @@ export type {
   CredentialChangeType,
   CredentialChangeEvent,
   CredentialChangeListener,
+  CredentialUseType,
+  CredentialUseEvent,
+  CredentialUseListener,
+  ConnectRefusalReason,
+  CredentialAuditOptions,
   CredentialSource,
   CredentialSourceRequest,
+  CredentialRevokeReason,
+  CredentialRevokeContext,
+  CredentialRevokeFn,
+  CredentialRevokeRequest,
+  CredentialUpstreamRevoker,
 } from './auth-providers.types';
 
 // Schemas
@@ -53,6 +64,14 @@ export {
 
 // Helpers
 export { extractCredentialExpiry } from './credential-helpers';
+export {
+  REDACTED_CREDENTIAL_VALUE,
+  MIN_REDACTED_SECRET_LENGTH,
+  redactedCredential,
+  credentialSecretsOf,
+  withRedactedSerialization,
+  redactCredentialText,
+} from './credential-secrets';
 
 // Cache
 export { CredentialCache, type CacheStats } from './credential-cache';
@@ -79,6 +98,19 @@ export {
   type AuthProvidersVaultStorageOptions,
   type CredentialVaultLock,
 } from './auth-providers.vault';
+
+// Connections: several credentials of one caller and provider
+export {
+  CREDENTIAL_CONNECTION_PATTERN,
+  DEFAULT_CREDENTIAL_CONNECTION,
+  credentialNameOf,
+  isCredentialConnection,
+  namedConnectionOf,
+  parseCredentialName,
+} from './credential-connection';
+
+// Upstream revocation (the providers' onRevoke)
+export { createUpstreamRevoker, UPSTREAM_REVOKE_TIMEOUT_MS } from './credential-upstream-revoke';
 
 // Credential Loaders
 export { EagerCredentialLoader } from './credential-loaders/eager-loader';

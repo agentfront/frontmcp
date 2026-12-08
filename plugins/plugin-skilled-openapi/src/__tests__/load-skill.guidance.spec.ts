@@ -31,14 +31,14 @@ beforeAll(async () => {
     [
       {
         id: 'pet-catalog',
-        name: 'Pet catalog',
+        name: 'pet-catalog',
         description: 'Find dogs, cats and birds.',
         instructions: '# Pet catalog',
         operationIds: ['findPets'],
       },
       {
         id: 'store',
-        name: 'Store',
+        name: 'store',
         description: 'Count the pets in stock, and read an order.',
         instructions: '# Store\n\nUse getInventory for the inventory.',
         operationIds: ['getInventory'],
@@ -63,7 +63,7 @@ const load = async (args: Record<string, unknown>) =>
 
 describe('load_skill (#1068)', () => {
   it('loads a skill by the name the catalog shows, with no search first', async () => {
-    const { skill } = await load({ skillId: 'Store' });
+    const { skill } = await load({ skillId: 'store' });
 
     expect(skill?.id).toBe('store');
     expect(skill?.actions?.map((a) => a.actionId)).toEqual(['getInventory']);
@@ -71,7 +71,7 @@ describe('load_skill (#1068)', () => {
   });
 
   it('loads several skills in one call, each once', async () => {
-    const { skills, skill } = await load({ skillIds: ['Store', 'pet-catalog', 'store'] });
+    const { skills, skill } = await load({ skillIds: ['store', 'pet-catalog', 'store'] });
 
     expect(skills?.map((r) => r.skill.id)).toEqual(['store', 'pet-catalog']);
     expect(skills?.every((r) => r.isComplete)).toBe(true);

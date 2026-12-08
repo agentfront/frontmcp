@@ -21,6 +21,10 @@ export const MISCONFIGURATION_REMEDIES: Record<string, string> = {
     'Set JWT_SECRET in the deployment environment (e.g. `wrangler secret put JWT_SECRET`). ' +
     'Tokens are signed with it; production refuses the random per-process fallback because tokens would ' +
     'not survive a restart or verify across instances.',
+  VAULT_SECRET_REQUIRED:
+    'Set VAULT_SECRET in the deployment environment (e.g. `wrangler secret put VAULT_SECRET`), or ' +
+    '`authProvidersVault.keys`. authProvidersVault encrypts the credentials it keeps in a shared store with it, and ' +
+    'no longer with JWT_SECRET: set it to the value of JWT_SECRET to keep reading credentials 1.x stored.',
   SIGNING_KEY_INVALID:
     'The configured `signKey` or `jwks` (`auth.local.*` in local and remote mode, `auth.*` in public mode) cannot ' +
     'sign tokens or be published, so the server refuses to start. The server log names the key and the problem.',

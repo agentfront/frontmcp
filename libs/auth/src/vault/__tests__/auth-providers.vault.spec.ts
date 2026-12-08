@@ -134,10 +134,13 @@ function mockResolved(
   };
 }
 
+/** The request context the accessor loads credentials for. */
+type CallerContext = CredentialFactoryContext & { sessionId: string };
+
 /**
  * Create a mock CredentialFactoryContext.
  */
-function mockContext(overrides: Partial<CredentialFactoryContext> = {}): CredentialFactoryContext {
+function mockContext(overrides: Partial<CredentialFactoryContext> = {}): CallerContext {
   return {
     sessionId: 'session-123',
     userSub: 'user-456',
@@ -282,7 +285,7 @@ describe('AuthProvidersVault', () => {
         'global',
       );
 
-      expect(await storage.keys('*')).toEqual(['custom:global:github']);
+      expect(await storage.keys('*')).toEqual(['custom:global:github', 'custom:global#index']);
     });
 
     it('logs what it stored', async () => {
@@ -547,7 +550,7 @@ describe('AuthProvidersVault', () => {
     });
 
     it('answers an empty list when the storage fails', async () => {
-      jest.spyOn(storage, 'keys').mockRejectedValue(new Error('fetch failed'));
+      jest.spyOn(storage, 'mget').mockRejectedValue(new Error('fetch failed'));
 
       expect(await vault.getAllCredentials('session-x', undefined, 'alice')).toEqual([]);
     });
@@ -574,7 +577,7 @@ describe('AuthProvidersAccessorImpl', () => {
   let baseVault: jest.Mocked<AuthorizationVault>;
   let cache: CredentialCache;
   let loader: LazyCredentialLoader;
-  let context: CredentialFactoryContext;
+  let context: CallerContext;
   let logger: AuthLogger;
 
   beforeEach(async () => {
@@ -684,7 +687,7 @@ describe('AuthProvidersAccessorImpl', () => {
       const result = await accessor.get('github');
 
       expect(result).toBeDefined();
-      expect(result?.credential).toBe(cred);
+      expect(result?.credential).toEqual(cred);
       expect(factory).toHaveBeenCalled();
     });
 
@@ -1147,7 +1150,7 @@ describe('AuthProvidersAccessorImpl', () => {
       const result = await accessor.refresh('github');
 
       expect(result).toBeDefined();
-      expect(result?.credential).toBe(newCred);
+      expect(result?.credential).toEqual(newCred);
     });
 
     it('should store refreshed credential in vault and cache', async () => {

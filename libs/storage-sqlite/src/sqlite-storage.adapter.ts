@@ -18,7 +18,17 @@
  * - Pub/sub is NOT supported. Callers needing pub/sub must use Redis/Upstash.
  */
 
-import { BaseStorageAdapter, StorageOperationError, validateTTL, type SetOptions } from '@frontmcp/utils';
+import {
+  BaseStorageAdapter,
+  parseStoredSet,
+  serializeStoredSet,
+  StorageOperationError,
+  storedSetTtlMs,
+  validateOptionalTTL,
+  validateTTL,
+  type SetMemberOptions,
+  type SetOptions,
+} from '@frontmcp/utils';
 
 import { type SqliteConnection } from './sqlite-connection';
 import { SqliteKvStore } from './sqlite-kv.store';
@@ -155,6 +165,37 @@ export class SqliteStorageAdapter extends BaseStorageAdapter {
       this.kv.set(key, value);
       return true;
     });
+  }
+
+  /** A set kept as a JSON array, read and written in one transaction. */
+  override async addToSet(key: string, members: string[], options?: SetMemberOptions): Promise<void> {
+    this.ensureConnected();
+    validateOptionalTTL(options?.ttlSeconds);
+    if (members.length === 0) return;
+    return this.connection.write(() => {
+      const remainingMs = this.kv.ttl(key);
+      const ttlMs = storedSetTtlMs(remainingMs === -2 ? null : remainingMs, options?.ttlSeconds);
+      this.kv.set(key, serializeStoredSet([...parseStoredSet(key, this.kv.get(key)), ...members]), ttlMs);
+    });
+  }
+
+  override async removeFromSet(key: string, members: string[]): Promise<void> {
+    this.ensureConnected();
+    return this.connection.write(() => {
+      const removed = new Set(members);
+      const left = parseStoredSet(key, this.kv.get(key)).filter((member) => !removed.has(member));
+      if (left.length === 0) {
+        this.kv.del(key);
+        return;
+      }
+      const remainingMs = this.kv.ttl(key);
+      this.kv.set(key, serializeStoredSet(left), remainingMs > 0 ? remainingMs : undefined);
+    });
+  }
+
+  override async setMembers(key: string): Promise<string[]> {
+    this.ensureConnected();
+    return parseStoredSet(key, await this.connection.read(() => this.kv.get(key)));
   }
 
   /** SQLite's `PRAGMA data_version` on this process's connection: it changes when another process commits. */

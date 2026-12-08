@@ -18,13 +18,16 @@ import { hasRedisClusterNodes } from '../redis-client/config';
 import { adoptRedisClient, createRedisConnection, urlConnectionOptions } from '../redis-client/connection';
 import type { FrontMcpRedisClient, RedisConnectionSettings } from '../redis-client/types';
 import { attachRedisErrorListener, type RedisErrorListenerOptions } from '../redis-error-listener';
-import type { MessageHandler, RedisAdapterOptions, SetOptions, Unsubscribe } from '../types';
-import { validateTTL } from '../utils';
+import type { MessageHandler, RedisAdapterOptions, SetMemberOptions, SetOptions, Unsubscribe } from '../types';
+import { validateOptionalTTL, validateTTL } from '../utils';
 import {
+  ADD_TO_SET_SCRIPT,
   COMPARE_AND_DELETE_SCRIPT,
   COMPARE_AND_EXPIRE_SCRIPT,
   COMPARE_AND_SET_SCRIPT,
   EXTEND_TTL_SCRIPT,
+  REMOVE_FROM_SET_SCRIPT,
+  SET_MEMBERS_SCRIPT,
 } from '../utils/compare-and-delete';
 import { BaseStorageAdapter } from './base';
 
@@ -294,6 +297,22 @@ export class RedisStorageAdapter extends BaseStorageAdapter {
       value,
     );
     return stored === 1;
+  }
+
+  override async addToSet(key: string, members: string[], options?: SetMemberOptions): Promise<void> {
+    validateOptionalTTL(options?.ttlSeconds);
+    if (members.length === 0) return;
+    const ttl = String(options?.ttlSeconds ?? 0);
+    await this.getConnectedClient().eval(ADD_TO_SET_SCRIPT, 1, this.prefixKey(key), ttl, ...members);
+  }
+
+  override async removeFromSet(key: string, members: string[]): Promise<void> {
+    if (members.length === 0) return;
+    await this.getConnectedClient().eval(REMOVE_FROM_SET_SCRIPT, 1, this.prefixKey(key), ...members);
+  }
+
+  override async setMembers(key: string): Promise<string[]> {
+    return (await this.getConnectedClient().eval(SET_MEMBERS_SCRIPT, 1, this.prefixKey(key))) as string[];
   }
 
   async exists(key: string): Promise<boolean> {

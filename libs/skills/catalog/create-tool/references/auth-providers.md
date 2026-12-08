@@ -34,8 +34,11 @@ Declare which OAuth (or static-credential) providers a tool requires. Credential
 export default class Server {}
 ```
 
-- The factory gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`, and returns a credential
-  (`bearer`, `oauth`, `api_key`, `basic`, `custom`, …) or `null`.
+- The factory of a `user` or `session` provider gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`,
+  and returns a credential (`bearer`, `oauth`, `api_key`, `basic`, `custom`, …) or `null`.
+- A `global` provider holds one credential for the server, such as an API key, so its `factory` and `refresh` get no
+  caller: only `vault`, `metadata` and, on refresh, `existingCredential` (since 2.0, BC2-071). Read the secret from
+  the environment or a secret manager, never from who calls.
 - The factory runs on first access whatever `loading` says: `loading: 'eager'` and a provider's own `required` are
   accepted but not applied yet, and startup names a provider that sets them. A tool's
   `authProviders: [{ name, required }]` is what refuses a call without the credential. Likewise
@@ -52,10 +55,11 @@ export default class Server {}
   `@frontmcp/edge`'s Durable Object store). It wins over `auth.tokenStorage` and `useSharedStorage`, and is encrypted
   the same way.
 - Without `storage`, with a Redis or SQLite `auth.tokenStorage` (`local` and `remote` modes), the credentials go to that store,
-  encrypted with a key derived from `VAULT_SECRET`, else `JWT_SECRET`, so every instance on the store and a restart
-  find them. Set the same secret on every instance: without either, the key is random to the process, and startup
-  logs a warning. Falling back to `JWT_SECRET` logs a startup warning too, since 2.0 requires `VAULT_SECRET`. To change
-  the secret without losing stored credentials, see "Rotating the vault secret" below. Servers that share a store but
+  encrypted with a key derived from `VAULT_SECRET` (or `authProvidersVault.keys`), so every instance on the store and
+  a restart find them. Set the same secret on every instance. The key never comes from `JWT_SECRET` (BC2-025): without
+  `VAULT_SECRET`, a production server with a shared store refuses to start (`VAULT_SECRET_REQUIRED`), and development
+  and tests use a key random to the process, with a startup warning. A `storage: 'memory'` vault needs no secret. To
+  change the secret without losing stored credentials, see "Rotating the vault secret" below. Servers that share a store but
   not their providers each set their own `authProvidersVault.namespace` (default `authproviders:`). Otherwise, or with
   `authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory.
 - `this.authProviders.refresh(name)` runs once per caller and provider, across requests and instances that share the
@@ -68,6 +72,10 @@ export default class Server {}
   `authProvidersVault` setting; a waiter refreshes without the lock after twice that. On a store without an atomic
   set-if-absent (Cloudflare KV, or an adapter without `expireIfEquals`), refreshes run one at a time per instance only,
   with a debug log.
+- A request can't refresh a `global` provider's shared credential: `refresh(name)` and
+  `get(name, { forceRefresh: true })` throw `CredentialChangeRefusedError` and leave the stored credential as it was,
+  unless the provider sets `refreshableByCaller: true` (since 2.0, BC2-071). The factory still runs when the
+  credential is missing or expired.
 - `origins: ['https://api.example.com', 'https://*.example.com']` on a provider limits where
   `this.fetch(url, { credentials: { provider } })` sends its credential: any other origin, or a loopback, private or
   link-local address not listed exactly, is refused with `CredentialOriginNotAllowedError`. On Node.js a host a
@@ -140,12 +148,13 @@ class DeployAppTool extends ToolContext {
 
 ### Fields
 
-| Field      | Type       | Default  | Meaning                                                                                                                                                                                                                                             |
-| ---------- | ---------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`     | `string`   | —        | A provider in `@FrontMcp({ authProvidersVault })`, or a key of the session credential vault (`this.credentials`)                                                                                                                                    |
-| `required` | `boolean`  | `true`   | If `true`, the tool fails before `execute()` runs when no credentials are available (call-time gate). If `false`, the call proceeds; `this.authProviders.headers(name)` returns `{}` (empty) when absent — check with `Object.keys(...).length > 0` |
-| `scopes`   | `string[]` | —        | Required OAuth scopes. Advertised in the server's Protected Resource Metadata (`scopes_supported`, RFC 9728) so clients know to request them                                                                                                        |
-| `alias`    | `string`   | = `name` | Local name for the provider — useful when two tools want the same provider under different labels                                                                                                                                                   |
+| Field        | Type       | Default  | Meaning                                                                                                                                                                                                                                             |
+| ------------ | ---------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`       | `string`   | —        | A provider in `@FrontMcp({ authProvidersVault })`, or a key of the session credential vault (`this.credentials`)                                                                                                                                    |
+| `required`   | `boolean`  | `true`   | If `true`, the tool fails before `execute()` runs when no credentials are available (call-time gate). If `false`, the call proceeds; `this.authProviders.headers(name)` returns `{}` (empty) when absent — check with `Object.keys(...).length > 0` |
+| `scopes`     | `string[]` | —        | Required OAuth scopes. Advertised in the server's Protected Resource Metadata (`scopes_supported`, RFC 9728) so clients know to request them                                                                                                        |
+| `alias`      | `string`   | = `name` | Local name for the provider — useful when two tools want the same provider under different labels                                                                                                                                                   |
+| `connection` | `string`   | —        | One of the caller's named connections with a provider that has `connections: true`, such as `'work'` (see [Several accounts per provider](#several-accounts-per-provider)). The gate checks that connection and links its connect page              |
 
 `required` and `scopes` are independent axes: **`required` gates at call time** (a missing credential aborts the call before `execute()`), while **`scopes` feed PRM advertising** so the OAuth client knows which scopes the server's tools need.
 
@@ -225,9 +234,17 @@ startup (`VaultRefListedTwiceError`).
 
 ## Reading auth in execute()
 
-Two patterns:
+Prefer the pattern that keeps the credential out of your code. In order:
 
-### A. Pre-formatted headers (most common)
+### A. Let `this.fetch()` send it (preferred)
+
+```typescript
+const response = await this.fetch('https://api.github.com/user', { credentials: { provider: 'github' } });
+```
+
+The tool never holds the token, and it goes only to the origins the provider lists (`origins`, BC2-010).
+
+### B. Pre-formatted headers
 
 ```typescript
 const headers = await this.authProviders.headers('github');
@@ -236,25 +253,99 @@ const response = await this.fetch(url, { headers });
 
 `headers(name)` returns a plain `Record<string, string>` (NOT a `Headers` object — read values with `headers['x-foo']`, not `headers.get(...)`). It never throws: when no credential is available it returns an empty object `{}`. For a `required: true` provider the framework already guaranteed creds before `execute()` ran, so it's non-empty; for a `required: false` provider, guard with `Object.keys(headers).length > 0`.
 
-### B. Raw token / credential fields (for non-HTTP transports — gRPC, WebSocket, custom)
+### C. The raw credential (non-HTTP transports — gRPC, WebSocket, custom signing)
 
 ```typescript
 const resolved = await this.authProviders.get('github');
 // resolved is `ResolvedCredential | null`:
 //   { credential, providerId, acquiredAt, expiresAt?, isValid, scope }
 // The token lives under `.credential`. For an oauth provider:
-const accessToken = resolved?.credential.accessToken;
+const accessToken = resolved?.credential.type === 'oauth' ? resolved.credential.accessToken : undefined;
 ```
 
-### C. Full credential record (vault access)
+## Credential values never reach the client (2.0, BC2-072)
+
+- A credential value `get()`, `getMany()`, `headers()`, `refresh()` or `this.fetch({ credentials })` resolved during
+  the request is replaced with `[REDACTED]` wherever the tool's answer carries it: `content` text,
+  `structuredContent`, `_meta`, and the message, stack and `data` of an error it throws or passes to `this.fail()`.
+  The server logs one warning per request naming the tool and the provider, never the value.
+- Values shorter than 8 characters are not looked for, and a request that resolved no credential is not scanned.
+- The credential `get()` returns serializes redacted: `JSON.stringify(resolved)` and loggers show `[REDACTED]`.
+  Reading a member gives the value; a spread (`{ ...resolved.credential }`) is a plain copy. Hash a spread copy, not
+  `JSON.stringify(resolved.credential)`, when you build a cache key from it: the redacted text is the same for everyone.
+- Values a custom `toHeaders` derives (a signature, say) are not tracked: keep them out of results yourself.
+- A server whose tools must answer with a credential (a token-minting tool) sets
+  `authProvidersVault: { redactToolResults: false }`.
+
+## When a factory, refresh or source throws (2.0, BC2-073)
+
+Upstream errors can carry tokens, keys or personal data in their message, so their message never reaches the client
+and is logged only at debug level.
+
+- `get()`, `headers()`, `this.fetch({ credentials })`, `revoke()` and `revokeAll()` throw `CredentialProviderFailedError`
+  (from `@frontmcp/auth`, code `CREDENTIAL_PROVIDER_FAILED`, status 502) in place of the error a provider's `factory`
+  or `authProvidersVault.source` threw. It has `provider`, `stage` (`'factory'`, `'refresh'` or `'source'`) and
+  `failure`: the original's `{ name, code, status }`.
+- The client gets a fixed message with the error ID, in production and development alike:
+  `The credential of auth provider "crm" could not be loaded (error ID: err_3f9c...)`.
+- `refresh()` still answers `null` when the refresh throws; `getMany()` leaves a failed
+  provider out.
+- What is logged, at warn level: the same text with the error ID, and `{ name, code, status }`; never the message:
+
+  ```text
+  WARN The credential of auth provider "crm" could not be loaded [err_3f9c...] { name: 'Error', code: 'E_UPSTREAM', status: 401 }
+  ```
+
+- To see the message, run with `FRONTMCP_LOG_LEVEL=debug` (or `@FrontMcp({ logging: { level: LogLevel.Debug } })`).
+  The debug line has the same error ID, and credential values replaced with `[REDACTED]`: those of the credential a
+  refresh was given, and values that look like one (`Bearer ...`, a JWT, a URL's password, `api_key=...`,
+  `"token": "..."`). Other values are not recognised, so keep production at `info`.
+- The vault's own storage errors are logged the same way.
+- To answer the user something specific, catch the error and read `failure.status`:
+
+  ```typescript
+  try {
+    await this.authProviders.get('crm');
+  } catch (error) {
+    if (error instanceof CredentialProviderFailedError && error.failure.status === 401) this.fail('Reconnect the CRM');
+    throw error;
+  }
+  ```
+
+## When the credential store fails
+
+`authProvidersVault.onStoreError` decides what `get()`, `headers()`, `this.fetch({ credentials })`, `refresh()` and
+`has()` do when the store that keeps credentials (`authProvidersVault.storage`, or `auth.tokenStorage`) can't be read
+or written:
+
+- `'reacquire'` (default): the error is logged and the call goes on as if nothing were kept. The provider's `factory`
+  runs again, and a credential the store could not keep is still used.
+- `'fail'`: the call throws `CredentialStoreUnavailableError` (from `@frontmcp/auth`, code
+  `CREDENTIAL_STORE_UNAVAILABLE`, status 503). On a read error the `factory` never runs; a credential the store could
+  not keep is not handed out. Use it where a store outage must not re-acquire credentials or let calls go on without
+  the vault.
 
 ```typescript
-const resolved = await this.authProviders.get('github');
-// resolved?.credential is the typed credential, e.g. for oauth:
-//   { type: 'oauth', accessToken, refreshToken?, expiresAt?, tokenType, … }
+@FrontMcp({
+  authProvidersVault: {
+    storage: { redis: { host: 'cache.internal' } },
+    onStoreError: 'fail',
+    providers: [crm],
+  },
+})
 ```
 
-Use the highest-level API that works (headers > full credential record via `get`) — `headers()` can short-circuit refresh / vault round-trips and formats the auth header for you.
+- The client gets a fixed message with the error ID, and `_meta` (or JSON-RPC `data`) has `provider`, `store`,
+  `operation` (`read` or `write`) and `retryable: true`:
+  `The credential store (redis) could not be read for auth provider "crm". Retry shortly (error ID: err_3f9c...)`.
+- `store` is `memory`, `redis`, `sqlite`, `upstash`, `vercelKv`, `adapter` (a `StorageAdapter` you gave) or
+  `auth.tokenStorage`. The store's own error is logged as the factory errors above: `{ name, code, status }` at warn
+  level with the error ID, the message only at debug level.
+- With `audit`, each one is a `store-error` line (reason `read` or `write`).
+- A write includes the caller's index entry (see [Revoking upstream](#revoking-upstream)). `refresh()` throws it too,
+  where it answers `null` for a refresh that throws; `getMany()` leaves the provider out.
+- In either mode, `authProvidersVault.source` errors throw `CredentialProviderFailedError`, and `set()`, `rotate()`,
+  `revoke()` and `revokeAll()` throw the store's error.
 
 ## Changing the caller's credential
 
@@ -276,10 +367,56 @@ const revoked = await this.authProviders.revokeAll(); // every user and session 
   `additionalIssuers`, pass it as `principalIssuer`: their credentials are kept under it.
 - Each change is reported to `this.get(CREDENTIAL_CHANGES).on(listener)` (from `@frontmcp/sdk`) as
   `{ type: 'set' | 'rotated' | 'revoked' | 'user-deleted', providers, caller, at }`. Events name providers, never a
-  credential.
+  credential. Uses are reported to `onUse(listener)` (see [Audit log](#audit-log)).
 - Each request reads the kept credential again, so a revoke on another instance is seen by the next request.
-- `this.authProviders` is typed as `AuthProvidersLifecycleAccessor`, which extends `AuthProvidersAccessor` with these
-  four methods; they join `AuthProvidersAccessor` itself in 2.0 (BC2-009).
+- `revokeAll()` and `deleteUser()` find the caller's credentials through an index the vault keeps per caller (a set
+  under `<vault key>#index`) and the registered providers' names, never by listing keys: one read on Redis, Redis
+  Cluster, Upstash, SQLite and memory. See [Revoking upstream](#revoking-upstream) for credentials kept
+  before 2.0.
+- The four methods are part of `AuthProvidersAccessor`, the type of `this.authProviders`, so a test double typed as it
+  implements them too (BC2-009). `AuthProvidersLifecycleAccessor` is a deprecated alias of it.
+
+## Revoking upstream
+
+Deleting FrontMCP's copy leaves the token valid at the provider. `onRevoke` revokes it there too, such as at an OAuth
+server's RFC 7009 revocation endpoint:
+
+```typescript
+{
+  name: 'github',
+  scope: 'user',
+  loading: 'lazy',
+  factory: async () => null,
+  onRevoke: async (credential, { signal }) => {
+    if (credential.type !== 'oauth') return;
+    const response = await fetch('https://auth.example.com/oauth/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Basic ${clientAuth}` },
+      body: new URLSearchParams({ token: credential.refreshToken ?? credential.accessToken, token_type_hint: 'refresh_token' }),
+      signal,
+    });
+    if (!response.ok) throw Object.assign(new Error('revocation refused'), { status: response.status });
+  },
+  strictRevoke: false, // default
+}
+```
+
+- It runs on `revoke()`, `revokeAll()` and the vault's `deleteUser()`, for each credential the vault keeps, expired or
+  not, before `authProvidersVault.source` and the vault delete their copies. Nothing kept, nothing called.
+- The context has `provider`, `scope`, `reason` (`'revoke'`, `'revoke-all'`, `'user-deleted'`), `caller`, the
+  provider's `metadata`, and a `signal` aborted after 10 seconds, when the run counts as failed.
+- A failure is logged at warn level without its message, as in BC2-073 (`The credential of auth provider "github"
+could not be revoked upstream [err_...] { name, code, status }`), reported as a `revoke-error` use (and audit line),
+  and the copies are still deleted.
+- With `strictRevoke: true`, a failure keeps every credential the call would delete and throws
+  `CredentialProviderFailedError` (stage `revoke`); calling again retries, so `onRevoke` must accept a token it
+  already revoked (RFC 7009 answers 200 for one).
+- A `global` provider is never revoked by a caller, so its `onRevoke` never runs.
+- Credentials kept before 2.0 are not in the index. Those of registered providers are still found (by name), and any
+  credential read is indexed. To also find those of providers you removed, set
+  `authProvidersVault: { legacyKeyScan: true }` until they expire (your longest `storedTtl`, else `defaultCacheTtl`):
+  it lists keys by pattern as 1.x did. A store without sets (Cloudflare KV, the file system, a custom adapter without
+  `addToSet`) is always listed that way.
 
 ## A connect page for a user credential
 
@@ -308,7 +445,8 @@ with a signed-in user (`transparent` and `remote` included):
 - The link is signed for the caller (subject, issuer and tenant) and the provider, works once, and lasts ten minutes.
   `{ ok: false, message }` shows the page again with the message and leaves the link usable. What `verify` returns is
   kept with `set()`, so the change is reported and the cache plugin drops the caller's entries.
-- Links are signed with `VAULT_SECRET`, else `JWT_SECRET`; with neither, a random key of the process (startup warns).
+- Links are signed with a key derived for them alone from `VAULT_SECRET`, else `JWT_SECRET`; with neither, a random
+  key of the process (startup warns). Unlike stored credentials, a link may use `JWT_SECRET`: it lives ten minutes.
   The link names the URL the request reached, or `FRONTMCP_PUBLIC_URL`: set it in production.
 - `connect` on a `global` or `session` provider stops the server from starting.
 
@@ -327,6 +465,85 @@ Two guards decide who can use a link (#1694):
   page is the one the MCP client asked. Turn it on where links can't be bound to a browser and your users' clients
   declare URL-mode elicitation (it needs `elicitation: { enabled: true }`). The link an `isError` result gives the
   model, for a client without URL-mode elicitation, asks for no code.
+
+## Several accounts per provider
+
+A user can connect more than one account with the same service, such as a personal and a work one (#1678). Set
+`connections: true` on a `user` or `session` provider, then name the connection:
+
+```typescript
+{ name: 'github', scope: 'user', loading: 'lazy', connections: true, factory: async () => null, connect: { verify } }
+
+@Tool({ name: 'work_repos', inputSchema: {}, authProviders: [{ name: 'github', connection: 'work' }] })
+class WorkReposTool extends ToolContext {
+  async execute() {
+    const work = await this.authProviders.get('github', { connection: 'work' });
+    const personal = await this.authProviders.headers('github', { connection: 'personal' });
+    await this.fetch('https://api.github.com/user/repos', { credentials: { provider: 'github', connection: 'work' } });
+    // ...
+  }
+}
+```
+
+- `get()`, `headers()`, `has()`, `refresh()`, `invalidate()`, `set()`, `rotate()`, `revoke()` and
+  `this.fetch({ credentials: { provider, connection } })` take the connection. Without one (or with `'default'`) they
+  use the default connection, which keeps the credential and the key a provider had before: nothing changes for
+  credentials already kept.
+- A connection id is 1 to 64 letters, digits, `_` or `-`, starting with a letter or a digit (`CREDENTIAL_CONNECTION_PATTERN`
+  from `@frontmcp/sdk`, for a tool input that names one). Another value throws `AuthInvalidInputError`; a named
+  connection on a provider without `connections: true` throws `CredentialChangeRefusedError`.
+- Each named connection is kept under `<vault key>:<provider>:<connection>` and revoked on its own: `revoke('github',
+{ connection: 'work' })` leaves the personal one. `revokeAll()` and `deleteUser()` delete every connection.
+- A tool's `authProviders: [{ name, connection }]` refuses the call until that connection is connected. The answer
+  names it `github:work` in `providers`, and its connect page keeps what the user enters for that connection
+  (`Connect github (work)`).
+- The factory, refresh, `onRevoke`, `authProvidersVault.source` and the change and use events (and audit lines) are
+  given the `connection`. A `delete()` of `revokeAll()` for such a provider has `allConnections: true`.
+- A `global` provider can't take connections (the server refuses to start): its credential is the server's.
+- Provider names can't hold `:` (BC2-075), which separates the provider from its connection in keys.
+
+## Audit log
+
+`authProvidersVault: { audit: true }` writes one `credential.audit` line, at info level, for each change to a
+caller's credentials and each use of one, on servers with `authProvidersVault`. It is off by default.
+
+```text
+INFO credential.audit {"type":"connect-refused","providers":["crm"],"outcome":"refused","reason":"signed_in_browser_required","issuer":"5e0c...","subject":"9051...","at":"2026-12-07T10:15:02.114Z"}
+```
+
+| `type`            | When                                                                             | `outcome` | `reason`                               |
+| ----------------- | -------------------------------------------------------------------------------- | --------- | -------------------------------------- |
+| `set`             | `set()`, or a connect page kept what the user entered                            | `success` |                                        |
+| `rotated`         | `rotate()`                                                                       | `success` |                                        |
+| `revoked`         | `revoke()`, `revokeAll()`                                                        | `success` |                                        |
+| `user-deleted`    | the vault's `deleteUser()`                                                       | `success` |                                        |
+| `acquired`        | a provider's `factory` gave the caller a credential                              | `success` |                                        |
+| `source-hit`      | `authProvidersVault.source` gave the caller's credential                         | `success` |                                        |
+| `refreshed`       | a provider's `refresh` gave a new credential                                     | `success` |                                        |
+| `factory-error`   | a `factory`, `refresh` or the source threw (`CredentialProviderFailedError`)     | `failure` | `factory`, `refresh`, `source`         |
+| `revoke-error`    | a provider's `onRevoke` failed (see [Revoking upstream](#revoking-upstream))     | `failure` | `revoke`, `revoke-all`, `user-deleted` |
+| `store-error`     | the store failed with `onStoreError: 'fail'` (`CredentialStoreUnavailableError`) | `failure` | `read`, `write`                        |
+| `connect-used`    | a connect page kept the credential (after its `set` line)                        | `success` |                                        |
+| `connect-refused` | a connect page refused to open or to take a value                                | `refused` | see below                              |
+
+- Fields: `type`, `providers`, `outcome`, `reason`, `errorId` (a `factory-error`'s or `store-error`'s error ID, as the client and the
+  warning show it), `issuer`, `subject`, `sessionId` (the session the server verified), `tenant` (with `auth.tenant`),
+  and `at` (ISO 8601). For a connect page, the caller is the user the link was made for.
+- `connect-refused` reasons: `signed_in_browser_required`, `used`, `exhausted`, `expired`,
+  `confirmation_code_mismatch`, `value_rejected` (by `connect.verify`), `no_connect_page`. A link whose signature
+  doesn't check is not logged: it names no provider or user.
+- Reads the vault or the request's cache answers are not logged: only a factory, the source or a refresh giving a
+  credential is.
+- No line carries a credential value, an error message, or a value a user entered.
+- `issuer`, `subject` and `sessionId` are hashed by default: the first 32 hex characters of HMAC-SHA-256 under a key
+  derived from the vault secret (`authProvidersVault.keys[0]`, else `VAULT_SECRET`, else a random key of the process,
+  which changes on restart). Find a user's lines with `credentialAuditId(sub, secret)` from `@frontmcp/sdk`.
+  `audit: { identifiers: 'clear' }` logs them as they are. `tenant` is never hashed.
+- The line is logged as the message `credential.audit` and the record as JSON, so a custom log transport can pick it
+  out by `record.message` and parse `record.args[0]`. Keep the log level at `info` or lower to see it.
+- To send events elsewhere, listen yourself: `this.get(CREDENTIAL_CHANGES).onUse(listener)` gets
+  `{ type, providers, caller, at, reason?, errorId? }` (a `CredentialUseEvent`) without waiting for the listener;
+  `on(listener)` gets the changes.
 
 ## Credentials kept outside the vault
 
@@ -365,7 +582,7 @@ Credentials in a shared store are encrypted with a key derived from the vault se
 without asking every user to connect again: the first secret encrypts, and every secret decrypts.
 
 - `VAULT_SECRET_PREVIOUS`: a comma-separated list of earlier secrets, read only to decrypt.
-- `VAULT_SECRET_PREVIOUS` needs a current secret: without `VAULT_SECRET` (or `JWT_SECRET`), startup fails rather
+- `VAULT_SECRET_PREVIOUS` needs a current secret: without `VAULT_SECRET`, startup fails rather
   than encrypt with a random key no restart could read.
 - Or `authProvidersVault.keys: [{ kid, secret }]`, in place of both variables: the first entry is the current secret,
   which encrypts, and later entries are previous secrets, which only decrypt. `kid` is optional and defaults to a hash
@@ -378,7 +595,7 @@ without asking every user to connect again: the first secret encrypts, and every
 - A credential no secret decrypts reads as missing, so its user connects again. The vault logs one warning the first
   time, naming the likely cause (the secret changed) and the setting that fixes it, and counts the rest
   (`AuthProvidersVault.undecryptableCount`). Logs never contain a credential, a secret or a stored value.
-- With only `VAULT_SECRET` (or `JWT_SECRET`) set, nothing changes: credentials keep the key id earlier releases wrote,
+- With only `VAULT_SECRET` set, nothing changes: credentials keep the key id earlier releases wrote,
   so instances on an earlier 1.15 release read what newer ones write.
 
 Runbook, with every instance on this release or later:
@@ -396,8 +613,9 @@ Runbook, with every instance on this release or later:
    re-encryption failed, or that sits on a store without compare-and-set, is still under the old secret.
 5. Remove it. A credential still under it now reads as missing, and the warning above says so.
 
-Moving from `JWT_SECRET` to `VAULT_SECRET`: set `VAULT_SECRET` to the value of `JWT_SECRET`, which derives the same
-key, then rotate as above if you want a new secret.
+Moving from `JWT_SECRET` to `VAULT_SECRET` (1.x derived the key from `JWT_SECRET` when `VAULT_SECRET` was unset, and
+2.0 never does): set `VAULT_SECRET` to the value of `JWT_SECRET`, which derives the same key, then rotate as above if
+you want a new secret.
 
 ```typescript
 @FrontMcp({

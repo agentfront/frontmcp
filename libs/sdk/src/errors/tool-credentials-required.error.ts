@@ -31,7 +31,7 @@ import { MCP_ERROR_CODES, PublicMcpError, type UrlElicitation } from './mcp.erro
 export type ToolCredentialsRequiredData = {
   /** The tool that required the missing credential(s). */
   tool: string;
-  /** Provider id(s) whose credential is required but unavailable. */
+  /** Provider id(s) whose credential is required but unavailable; a named connection as `<provider>:<connection>`. */
   providers: string[];
   /** Framework-signed connect URL of the first provider without a credential. */
   authUrl?: string;
@@ -46,7 +46,7 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
   /** Tool id that triggered the gate. */
   readonly toolId: string;
 
-  /** Provider id(s) whose credential is required but missing. */
+  /** Provider id(s) whose credential is required but missing; a named connection as `<provider>:<connection>`. */
   readonly providers: string[];
 
   /** Connect/authorize URL to (re)authorize the provider(s), if resolvable. */

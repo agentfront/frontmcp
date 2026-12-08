@@ -19,3 +19,4 @@ export {
   isExpired,
   normalizeTTL,
 } from './ttl';
+export { parseStoredSet, serializeStoredSet, storedSetTtlMs } from './stored-set';

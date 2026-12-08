@@ -598,9 +598,11 @@ The `authProviders` accessor (from `@frontmcp/auth`) exposes:
 - `get(provider)` -- get the credential/token for a provider (`null` when the factory returns none).
 - `headers(provider)` -- get pre-formatted auth headers for HTTP requests (`{}` when there is none).
 - `has(provider)` -- check if a provider's credential is available.
-- `refresh(provider)` -- force refresh the credential (the provider's `refresh`, else its `factory`).
+- `refresh(provider)` -- force refresh the credential (the provider's `refresh`, else its `factory`). On a `global`
+  provider it throws `CredentialChangeRefusedError` unless the provider sets `refreshableByCaller: true` (BC2-071).
 
-The factory gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`. The server keeps the credential it
+The factory of a `user` or `session` provider gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`; a
+`global` provider's factory and `refresh` get none of them, only `vault` and `metadata` (BC2-071). The server keeps the credential it
 returns, per scope: a `global` one for every caller, a `user` one for that user in any session, a `session`
 one for that verified session; a signed-in caller without a verified session gets one `session` credential for all
 its requests, kept by its `sub` together with its token's issuer when that is not the server's own (transparent mode
@@ -610,8 +612,10 @@ and the `session` credentials it stored then are not found again. Later requests
 the factory again, until it expires,
 or, for a credential without an expiry, until the provider's `cacheTtl` passes (default `defaultCacheTtl`, one hour).
 With a Redis or SQLite `tokenStorage`, the credentials go to that store, encrypted with a key derived from
-`VAULT_SECRET`, else `JWT_SECRET`, so every instance on the store and a restart find them; without either secret the
-key is random to the process, and startup logs a warning. `VAULT_SECRET_PREVIOUS` (comma-separated) or
+`VAULT_SECRET`, never `JWT_SECRET`, so every instance on the store and a restart find them. Without `VAULT_SECRET` (or
+`authProvidersVault.keys`), production refuses to start (`VAULT_SECRET_REQUIRED`), and development and tests use a key
+random to the process, with a startup warning; 1.x data written under `JWT_SECRET` reads with `VAULT_SECRET` set to its
+value (BC2-025). `VAULT_SECRET_PREVIOUS` (comma-separated) or
 `authProvidersVault.keys` (the current secret first, earlier ones after it; it replaces both variables) lists
 earlier secrets, so a credential written under one is still read, and encrypted again under the current secret; see "Rotating the vault secret" in the `create-tool` auth-providers reference. Otherwise, or
 with `authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory. A `session` credential

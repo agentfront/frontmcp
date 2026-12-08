@@ -163,8 +163,8 @@ describe('CLI Skill Asset Copying', () => {
     } catch {
       throw new Error(`Failed to parse CLI stdout as JSON (exitCode=${exitCode}):\n${stdout}`);
     }
-    const skills = (result.skills || result) as Array<{ name?: string; id?: string }>;
-    const greetingSkill = skills.find((s) => (s.name || s.id) === 'greeting-helper');
+    const skills = result['skills'] as Array<{ frontmatter: { name: string } }>;
+    const greetingSkill = skills.find((skill) => skill.frontmatter.name === 'greeting-helper');
     expect(greetingSkill).toBeDefined();
   });
 });

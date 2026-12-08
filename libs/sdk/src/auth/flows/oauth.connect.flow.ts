@@ -39,6 +39,7 @@ import {
   type AuthenticateCredential,
   type AuthenticateResult,
   type ConnectLinkRefusal,
+  type ConnectRefusalReason,
   type CredentialResumePayload,
   type LoginConfig,
   type LoginFieldConfig,
@@ -64,6 +65,7 @@ import {
   type AuthProvidersConnect,
   type AuthProvidersConnectLink,
 } from '../vault/auth-providers.connect';
+import { CREDENTIAL_CHANGES } from '../vault/credential-changes.token';
 import { requestSignedInAs } from './signin-binding.utils';
 
 const inputSchema = httpInputSchema;
@@ -115,6 +117,11 @@ const CONFIRMATION_CODE_FIELD = 'confirmationCode';
 const CONFIRMATION_CODE_INPUT = toLoginExtraFields({
   [CONFIRMATION_CODE_FIELD]: { type: 'text', label: 'Confirmation code', required: true, placeholder: 'XXXX-XXXX' },
 })[0];
+
+/** What a provider connect page is named by: the provider, with its connection when the link names one (#1678). */
+function connectedName(link: AuthProvidersConnectLink): string {
+  return link.connection === undefined ? link.provider : `${link.provider} (${link.connection})`;
+}
 
 @Flow({
   name,
@@ -321,13 +328,14 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
           })[0],
           ...(link.confirm && { codeField: CONFIRMATION_CODE_INPUT }),
           action: `${this.scope.fullPath}/oauth/connect`,
-          title: `Connect ${link.provider}`,
+          title: `Connect ${connectedName(link)}`,
           subtitle: `For ${link.account}`,
           error,
         }),
       );
 
-    if (this.refusedForBrowser(link.user.principalIssuer === undefined ? link.user.sub : undefined, link.account)) {
+    const sub = link.user.principalIssuer === undefined ? link.user.sub : undefined;
+    if (this.refusedForBrowser(sub, link.account, () => this.noteConnect(link, 'signed_in_browser_required'))) {
       return;
     }
     if (method === 'GET') {
@@ -345,25 +353,46 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       fields[CONFIRMATION_CODE_FIELD] ?? '',
     );
     if (!result.ok) {
+      this.noteConnect(link, result.reason);
       this.respond(render(result.message));
       return;
     }
-    this.logger.info(`Connected the credential of auth provider "${link.provider}"`);
-    this.respond(this.htmlPage(buildConnectSuccessPage({ key: link.provider })));
+    this.noteConnect(link);
+    this.logger.info(`Connected the credential of auth provider "${connectedName(link)}"`);
+    this.respond(this.htmlPage(buildConnectSuccessPage({ key: connectedName(link) })));
   }
 
   // ============================================
   // Helpers
   // ============================================
 
+  /** Report a provider connect page's outcome to `CREDENTIAL_CHANGES` use listeners: used, or refused and why. */
+  private noteConnect(link: AuthProvidersConnectLink, refusal?: ConnectRefusalReason): void {
+    let changes;
+    try {
+      changes = this.get(CREDENTIAL_CHANGES);
+    } catch {
+      return;
+    }
+    changes.emitUse({
+      type: refusal ? 'connect-refused' : 'connect-used',
+      providers: [link.provider],
+      ...(link.connection !== undefined && { connection: link.connection }),
+      caller: { user: link.user },
+      at: Date.now(),
+      ...(refusal && { reason: refusal }),
+    });
+  }
+
   /**
    * In local and remote mode, refuses a page opened in a browser that didn't sign in to this server as `sub` (or for
    * a user no browser sign-in here can name), before any attempt is taken, so the link stays usable for its user.
    */
-  private refusedForBrowser(sub: string | undefined, account: string | undefined): boolean {
+  private refusedForBrowser(sub: string | undefined, account: string | undefined, onRefused?: () => void): boolean {
     const localAuth = this.scope.auth as Partial<LocalPrimaryAuth>;
     if (localAuth.requiresSignedInBrowser !== true || !localAuth.signingSecret) return false;
     if (sub !== undefined && requestSignedInAs(this.rawInput.request, sub, localAuth.signingSecret)) return false;
+    onRefused?.();
     const user = account ?? 'the user it was made for';
     this.respond(
       this.htmlPage(

@@ -489,6 +489,7 @@ export {
   // Factory functions
   createKeyPersistence,
   createKeyPersistenceWithStorage,
+  IndexedDBKeyRequiredError,
   LocalStorageKeyLostError,
   LocalStorageKeyRequiredError,
   LocalStorageKeyUnavailableError,

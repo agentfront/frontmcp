@@ -5,6 +5,7 @@ import {
   PluginConfiguredTwiceError,
   SessionSecretRequiredError,
   ToolAliasConflictError,
+  VaultSecretRequiredError,
 } from '../index';
 import {
   describeConfigIssues,
@@ -27,6 +28,12 @@ describe('misconfiguration classification (#646)', () => {
 
   it('recognizes a missing JWT secret', () => {
     expect(findMisconfiguration(new JwtSecretRequiredError('orchestrated'))?.code).toBe('JWT_SECRET_REQUIRED');
+  });
+
+  it('recognizes a missing vault secret and names the settings that give it (BC2-025)', () => {
+    const found = findStartupMisconfiguration(new VaultSecretRequiredError('auth.tokenStorage'));
+    expect(found?.code).toBe('VAULT_SECRET_REQUIRED');
+    expect(found?.remedy).toMatch(/Set VAULT_SECRET .*authProvidersVault\.keys.*the value of JWT_SECRET/s);
   });
 
   it('finds a fault wrapped in a cause chain', () => {

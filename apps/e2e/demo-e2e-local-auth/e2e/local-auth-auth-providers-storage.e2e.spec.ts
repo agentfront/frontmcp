@@ -1,6 +1,7 @@
 /**
  * authProvidersVault keeps the credentials it acquires in the server's Redis or SQLite `auth.tokenStorage`, encrypted,
  * so a credential acquired before a restart is served after it; with `useSharedStorage: false` each process keeps its own.
+ * The key comes from VAULT_SECRET, never JWT_SECRET: production does not start without it (BC2-025).
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +14,7 @@ import { signInWithApiKey } from './sign-in';
 const SERVER_ENTRY = 'apps/e2e/demo-e2e-local-auth/src/main.auth-providers.ts';
 const JWT_SECRET = 'auth-providers-e2e-jwt-secret-32-bytes-min';
 const VAULT_SECRET = 'auth-providers-e2e-vault-secret-32-bytes';
+const MCP_SESSION_SECRET = 'auth-providers-e2e-session-secret-32-bytes';
 
 describe('authProvidersVault on a local-mode server with a SQLite auth.tokenStorage', () => {
   let directory: string;
@@ -100,5 +102,43 @@ describe('authProvidersVault on a local-mode server with a SQLite auth.tokenStor
         AUTH_PROVIDERS_SHARED_STORAGE: 'false',
       }),
     ).toEqual({ beforeRestart: 'github-first-1', afterRestart: 'github-second-1' });
+  }, 180000);
+
+  it('never encrypts with JWT_SECRET: without VAULT_SECRET, development does not find them after a restart', async () => {
+    expect(
+      await githubTokensAcrossARestart(join(directory, 'no-vault-secret.sqlite'), {
+        VAULT_SECRET: '',
+        NODE_ENV: 'development',
+      }),
+    ).toEqual({ beforeRestart: 'github-first-1', afterRestart: 'github-second-1' });
+  }, 180000);
+
+  it('does not start in production without VAULT_SECRET, and names it', async () => {
+    const outcome = await startServer('production', join(directory, 'production.sqlite'), {
+      VAULT_SECRET: '',
+      NODE_ENV: 'production',
+      MCP_SESSION_SECRET,
+    }).then(
+      async (server) => {
+        await server.stop();
+        return 'started';
+      },
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+
+    expect(outcome).toMatch(
+      /VAULT_SECRET is required in production: authProvidersVault keeps credentials in auth\.tokenStorage/,
+    );
+    expect(outcome).toMatch(/set VAULT_SECRET to the value of JWT_SECRET/);
+    expect(outcome).not.toContain(JWT_SECRET);
+  }, 120000);
+
+  it('serves a credential across a restart in production with VAULT_SECRET', async () => {
+    expect(
+      await githubTokensAcrossARestart(join(directory, 'production-vault-secret.sqlite'), {
+        NODE_ENV: 'production',
+        MCP_SESSION_SECRET,
+      }),
+    ).toEqual({ beforeRestart: 'github-first-1', afterRestart: 'github-first-1' });
   }, 180000);
 });

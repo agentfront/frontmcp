@@ -11,6 +11,7 @@ import type { StorageAdapter, UpstashAdapterOptions } from '@frontmcp/utils';
 import type { TokenStorageSqliteConfig } from '../options/interfaces';
 import type { AuthorizationVault, Credential } from '../session';
 import type { RedisConfig } from '../session/transport-session.types';
+import { CREDENTIAL_CONNECTION_PATTERN } from './credential-connection';
 
 // ============================================
 // Credential Scope
@@ -19,7 +20,8 @@ import type { RedisConfig } from '../session/transport-session.types';
 /**
  * Credential scope determines caching and storage behavior.
  *
- * - `global`: Shared across all sessions and users. Stored with global key.
+ * - `global`: Shared across all sessions and users. Stored with global key. Its factory gets no caller identity, and a
+ *   request can refresh it only with `refreshableByCaller: true`.
  * - `user`: Scoped to a specific user. Persists across sessions for same user.
  * - `session`: Scoped to a specific session. Lost when session ends.
  */
@@ -56,6 +58,16 @@ export interface GetCredentialOptions {
   scopes?: string[];
   /** Timeout for credential acquisition in ms. Accepted but not applied yet: acquisition is not cut short. */
   timeout?: number;
+  /**
+   * The caller's connection with the provider, on a provider with `connections: true`: one of several accounts, such as
+   * `'work'` (1 to 64 letters, digits, `_` or `-`). Unset or `'default'`, the default connection.
+   */
+  connection?: string;
+}
+
+/** Which of the caller's connections with a provider a call is about (see {@link GetCredentialOptions.connection}). */
+export interface CredentialConnectionOptions {
+  connection?: string;
 }
 
 export const getCredentialOptionsSchema = z
@@ -63,6 +75,7 @@ export const getCredentialOptionsSchema = z
     forceRefresh: z.boolean().optional(),
     scopes: z.array(z.string()).optional(),
     timeout: z.number().positive().optional(),
+    connection: z.string().optional(),
   })
   .strict();
 
@@ -86,6 +99,8 @@ export interface ResolvedCredential<T extends Credential = Credential> {
   isValid: boolean;
   /** Scope the credential was resolved at */
   scope: CredentialScope;
+  /** The named connection it is the caller's credential for; absent for the default connection */
+  connection?: string;
 }
 
 // ============================================
@@ -93,12 +108,14 @@ export interface ResolvedCredential<T extends Credential = Credential> {
 // ============================================
 
 /**
- * Context passed to credential factories
+ * Context passed to credential factories and refresh functions. A `global` provider's credential is the server's, shared
+ * by every caller, so its factory and refresh get only `vault`, `metadata` and, on refresh, `existingCredential`: the
+ * caller's fields (`sessionId`, `userSub`, `userKey`, `userEmail`, `userName`, `appId`, `toolId`) are absent.
  */
 export interface CredentialFactoryContext {
-  /** Current session ID */
-  sessionId: string;
-  /** User subject identifier (from JWT sub claim) */
+  /** Current session ID; absent for a `global` provider */
+  sessionId?: string;
+  /** User subject identifier (from JWT sub claim); absent for a `global` provider */
   userSub?: string;
   /**
    * The caller's subject qualified by issuer and/or tenant, when `user`-scoped credentials are kept for that rather
@@ -107,14 +124,16 @@ export interface CredentialFactoryContext {
    * apart from every bare subject's.
    */
   userKey?: string;
-  /** User email */
+  /** User email; absent for a `global` provider */
   userEmail?: string;
-  /** User name */
+  /** User name; absent for a `global` provider */
   userName?: string;
-  /** App ID requesting the credential */
+  /** App ID requesting the credential; absent for a `global` provider */
   appId?: string;
-  /** Tool ID requesting the credential (if available) */
+  /** Tool ID requesting the credential (if available); absent for a `global` provider */
   toolId?: string;
+  /** The named connection the credential is for, on a provider with `connections: true`; absent for the default one */
+  connection?: string;
   /** Existing credential (for refresh operations) */
   existingCredential?: Credential;
   /** Authorization vault for storage operations */
@@ -149,6 +168,50 @@ export type CredentialRefreshFn<T extends Credential = Credential> = (
  */
 export type CredentialHeadersFn<T extends Credential = Credential> = (credential: T) => Record<string, string>;
 
+/** Why a credential is revoked: `revoke()`, `revokeAll()`, or the vault's `deleteUser()`. */
+export type CredentialRevokeReason = 'revoke' | 'revoke-all' | 'user-deleted';
+
+/** What a provider's `onRevoke` is told beside the credential. */
+export interface CredentialRevokeContext {
+  provider: string;
+  /** The named connection revoked; absent for the default one. */
+  connection?: string;
+  scope: CredentialScope;
+  reason: CredentialRevokeReason;
+  /** Whose credential it is. */
+  caller: CredentialChangeCaller;
+  /** The provider's `metadata`. */
+  metadata?: Record<string, unknown>;
+  /** Aborted when `onRevoke` runs longer than 10 seconds: pass it to `fetch()`. */
+  signal: AbortSignal;
+}
+
+/**
+ * Revokes a credential at its upstream provider, such as an OAuth server's RFC 7009 revocation endpoint, before
+ * FrontMCP deletes its copy.
+ */
+export type CredentialRevokeFn<T extends Credential = Credential> = (
+  credential: T,
+  context: CredentialRevokeContext,
+) => Promise<void>;
+
+/** A credential to revoke upstream, as the vault asks for it. */
+export interface CredentialRevokeRequest {
+  provider: string;
+  connection?: string;
+  scope: CredentialScope;
+  credential: Credential;
+  caller: CredentialChangeCaller;
+  reason: CredentialRevokeReason;
+}
+
+/** What runs the providers' `onRevoke` for the vault; it throws only for a provider with `strictRevoke`. */
+export interface CredentialUpstreamRevoker {
+  /** Whether the provider has `onRevoke`. */
+  revokes(provider: string): boolean;
+  revoke(request: CredentialRevokeRequest): Promise<void>;
+}
+
 /**
  * What the connect page of a `user` provider does with the value the user enters: the credential to keep for them, or
  * a message the page shows to ask again.
@@ -176,7 +239,7 @@ export interface CredentialConnectConfig<T extends Credential = Credential> {
  * Configuration for registering a credential provider
  */
 export interface CredentialProviderConfig<T extends Credential = Credential> {
-  /** Unique provider name (e.g., 'github', 'openai', 'aws') */
+  /** Unique provider name (e.g., 'github', 'openai', 'aws'); never holds `:` */
   name: string;
 
   /** Human-readable description */
@@ -187,6 +250,15 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
 
   /** Loading strategy - when to acquire credentials */
   loading: LoadingStrategy;
+
+  /**
+   * Let a caller keep several credentials of this `user` or `session` provider, one per named connection, such as a
+   * personal and a work account (default: false): `get(name, { connection: 'work' })`, and `set()`, `rotate()`,
+   * `revoke()`, `headers()`, `this.fetch({ credentials: { provider, connection } })` and the connect page for each. The
+   * default connection keeps the credential a call without `connection` reads. The factory, refresh and `onRevoke` are
+   * told the `connection`. Not for a `global` provider, whose credential is the server's.
+   */
+  connections?: boolean;
 
   /** TTL in milliseconds for cached credentials (0 = no TTL, use credential expiry) */
   cacheTtl?: number;
@@ -210,10 +282,32 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
   refresh?: CredentialRefreshFn<T>;
 
   /**
+   * Let a request refresh this `global` provider's credential, with `this.authProviders.refresh(name)` or
+   * `get(name, { forceRefresh: true })`, replacing the value every caller shares (default: false). Unset, both throw
+   * `CredentialChangeRefusedError` and the stored credential is unchanged; the factory still runs when the credential
+   * is missing or expired. Not read for `user` and `session` providers, whose caller can always refresh their own.
+   */
+  refreshableByCaller?: boolean;
+
+  /**
    * Optional headers generator from credential.
    * If not provided, uses default header generation logic.
    */
   toHeaders?: CredentialHeadersFn<T>;
+
+  /**
+   * Revoke the credential at its upstream provider (RFC 7009 for OAuth), on `revoke()`, `revokeAll()` and the vault's
+   * `deleteUser()`. It runs first, before `authProvidersVault.source` and the vault delete their copies, and is given the
+   * kept credential, expired or not. A failure, or a run longer than 10 seconds, is logged without its message and
+   * reported as a `revoke-error` use, and the credential is still deleted, unless `strictRevoke` is set.
+   */
+  onRevoke?: CredentialRevokeFn<T>;
+
+  /**
+   * When `onRevoke` fails, keep every credential the call would delete and throw the failure
+   * (`CredentialProviderFailedError`, stage `revoke`), so calling again retries (default: false).
+   */
+  strictRevoke?: boolean;
 
   /**
    * The origins `this.fetch()` may send this provider's credential to: exact origins (`https://api.example.com`), or
@@ -245,12 +339,16 @@ export const credentialProviderConfigSchema = z
     description: z.string().optional(),
     scope: credentialScopeSchema,
     loading: loadingStrategySchema,
+    connections: z.boolean().optional(),
     cacheTtl: z.number().nonnegative().optional(),
     storedTtl: z.number().positive().optional(),
     // Functions validated at runtime, not via Zod (Zod 4 compatibility)
     factory: z.any(),
     refresh: z.any().optional(),
+    refreshableByCaller: z.boolean().optional(),
     toHeaders: z.any().optional(),
+    onRevoke: z.any().optional(),
+    strictRevoke: z.boolean().optional(),
     origins: z.array(z.string()).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
     required: z.boolean().optional(),
@@ -276,6 +374,8 @@ export interface AuthProviderMapping {
   scopes?: string[];
   /** Alias to use when injecting (for multiple providers) */
   alias?: string;
+  /** The caller's named connection the tool needs, on a provider with `connections: true` */
+  connection?: string;
 }
 
 export const authProviderMappingSchema = z.union([
@@ -286,6 +386,7 @@ export const authProviderMappingSchema = z.union([
       required: z.boolean().optional().default(true),
       scopes: z.array(z.string()).optional(),
       alias: z.string().optional(),
+      connection: z.string().regex(CREDENTIAL_CONNECTION_PATTERN).optional(),
     })
     .strict(),
 ]);
@@ -347,6 +448,10 @@ export type AuthProvidersVaultStorage =
 /** Whose credential a {@link CredentialSource} is asked about. */
 export interface CredentialSourceRequest {
   provider: string;
+  /** The named connection, on a provider with `connections: true`; absent for the default one. */
+  connection?: string;
+  /** Set on a `delete()` of `revokeAll()` for a provider with `connections: true`: delete every connection of it. */
+  allConnections?: true;
   scope: CredentialScope;
   /** The signed-in user; undefined for a caller who isn't signed in. */
   user?: CredentialPrincipal;
@@ -411,7 +516,8 @@ export interface AuthProvidersVaultOptions {
   /**
    * The secrets credentials in a shared store are encrypted with, in place of `VAULT_SECRET` and
    * `VAULT_SECRET_PREVIOUS`: the first encrypts, and every one decrypts, so a credential written under an earlier
-   * secret is still read, and encrypted again under the first.
+   * secret is still read, and encrypted again under the first. With neither, a production server with a shared store
+   * refuses to start; `JWT_SECRET` is never used (BC2-025).
    */
   keys?: AuthProvidersVaultKey[];
 
@@ -425,6 +531,56 @@ export interface AuthProvidersVaultOptions {
    * @default false
    */
   confirmationCode?: boolean;
+
+  /**
+   * Keep credential values out of tool results (#1673). A value `this.authProviders.get()`, `headers()`, `refresh()` or
+   * `this.fetch({ credentials: { provider } })` resolved during a request is replaced with `[REDACTED]` wherever the
+   * tool's result carries it (`content` text, `structuredContent`, `_meta`) and in the message of the error it throws,
+   * and the server logs one warning per request naming the provider, never the value. Values shorter than 8
+   * characters are not looked for. `false` sends results as the tool built them.
+   * @default true
+   */
+  redactToolResults?: boolean;
+
+  /**
+   * Write a `credential.audit` log line, at info level, for each change to a caller's credentials and each use of one
+   * (#1672): its type, providers, outcome and reason, the caller's issuer, subject, session and tenant, and the time.
+   * Never a credential value. `true` hashes the issuer, subject and session ids; `{ identifiers: 'clear' }` logs them
+   * as they are.
+   * @default false
+   */
+  audit?: boolean | CredentialAuditOptions;
+
+  /**
+   * `revokeAll()` and `deleteUser()` find a caller's credentials through an index the vault keeps per caller, and
+   * through the registered providers' names. `true` also lists the store's keys by pattern, as 1.x did, to find
+   * credentials kept before the index of providers no longer registered; it is slow on a large Redis. A store without
+   * sets (a custom adapter, Cloudflare KV, the file system) is always listed by pattern.
+   * @default false
+   */
+  legacyKeyScan?: boolean;
+
+  /**
+   * What `this.authProviders.get()`, `headers()`, `refresh()` and `has()` do when the store that keeps credentials
+   * can't be read or written (#1676). `'reacquire'` logs the error and goes on as if nothing were kept: the provider's
+   * factory runs again, and a credential that can't be stored is still used. `'fail'` fails the call with
+   * `CredentialStoreUnavailableError` (503, retryable), which names the provider and the store, never the store's error:
+   * on a read error the factory never runs, and a credential that can't be stored is not handed out. In either mode, an
+   * `authProvidersVault.source` error fails the call, and so does a store error in `set()`, `rotate()`, `revoke()` and
+   * `revokeAll()`.
+   * @default 'reacquire'
+   */
+  onStoreError?: 'reacquire' | 'fail';
+}
+
+/** `authProvidersVault.audit` in full. */
+export interface CredentialAuditOptions {
+  /**
+   * How the caller's issuer, subject and session ids are logged: `hashed`, as HMAC-SHA-256 under a key derived from the
+   * vault secret (`keys[0]`, else `VAULT_SECRET`, else a random key of the process), or `clear`.
+   * @default 'hashed'
+   */
+  identifiers?: 'hashed' | 'clear';
 }
 
 export const authProvidersVaultOptionsSchema = z
@@ -444,6 +600,12 @@ export const authProvidersVaultOptionsSchema = z
       .min(1)
       .optional(),
     confirmationCode: z.boolean().optional(),
+    redactToolResults: z.boolean().optional(),
+    audit: z
+      .union([z.boolean(), z.object({ identifiers: z.enum(['hashed', 'clear']).optional() }).strict()])
+      .optional(),
+    legacyKeyScan: z.boolean().optional(),
+    onStoreError: z.enum(['reacquire', 'fail']).optional(),
   })
   .strict();
 
@@ -485,8 +647,10 @@ export type CredentialChangeType = 'set' | 'rotated' | 'revoked' | 'user-deleted
 /** A change to a caller's kept credentials. It names the providers, never a credential. */
 export interface CredentialChangeEvent {
   type: CredentialChangeType;
-  /** The providers whose credential changed. */
+  /** The providers whose credential changed: every connection of each, unless `connection` names one. */
   providers: string[];
+  /** The named connection of a change to one provider's credential for it. */
+  connection?: string;
   caller: CredentialChangeCaller;
   /** When it changed, in epoch milliseconds. */
   at: number;
@@ -494,6 +658,64 @@ export interface CredentialChangeEvent {
 
 /** Told of each change to a caller's kept credentials; the change waits for it to finish. */
 export type CredentialChangeListener = (event: CredentialChangeEvent) => void | Promise<void>;
+
+/**
+ * - `acquired`: a provider's factory gave the caller a credential.
+ * - `source-hit`: `authProvidersVault.source` gave the caller's credential.
+ * - `refreshed`: a provider's refresh gave the caller a new credential.
+ * - `factory-error`: a provider's factory or refresh, or the source, threw; `reason` is the stage.
+ * - `connect-used`: a connect page kept the credential its user entered.
+ * - `connect-refused`: a connect page refused to open or to take a value; `reason` says why.
+ * - `revoke-error`: a provider's `onRevoke` failed; `reason` is why it was revoked (`revoke`, `revoke-all`,
+ *   `user-deleted`).
+ * - `store-error`: with `onStoreError: 'fail'`, the credential store could not be read or written; `reason` is `read`
+ *   or `write`.
+ */
+export type CredentialUseType =
+  | 'acquired'
+  | 'source-hit'
+  | 'refreshed'
+  | 'factory-error'
+  | 'connect-used'
+  | 'connect-refused'
+  | 'revoke-error'
+  | 'store-error';
+
+/**
+ * Why a connect page refused: `signed_in_browser_required` (a browser that didn't sign in as the link's user), the
+ * link was `used`, `exhausted` or `expired`, `confirmation_code_mismatch`, `value_rejected` (by `connect.verify`), or
+ * `no_connect_page`.
+ */
+export type ConnectRefusalReason =
+  | 'signed_in_browser_required'
+  | 'used'
+  | 'exhausted'
+  | 'expired'
+  | 'confirmation_code_mismatch'
+  | 'value_rejected'
+  | 'no_connect_page';
+
+/** A use of a caller's credential. It names the providers, never a credential. */
+export interface CredentialUseEvent {
+  type: CredentialUseType;
+  providers: string[];
+  /** The named connection of a use of one provider's credential for it. */
+  connection?: string;
+  /** The caller; for a connect page, the user its link was made for. */
+  caller: CredentialChangeCaller;
+  /** When it happened, in epoch milliseconds. */
+  at: number;
+  /**
+   * The stage of a `factory-error` (`factory`, `refresh` or `source`), the {@link ConnectRefusalReason}, the
+   * {@link CredentialRevokeReason} of a `revoke-error`, or the `read` or `write` of a `store-error`.
+   */
+  reason?: string;
+  /** The error ID of a `factory-error`, `revoke-error` or `store-error`, as the client and the error log show it. */
+  errorId?: string;
+}
+
+/** Told of each use of a caller's credential; the use does not wait for it. */
+export type CredentialUseListener = (event: CredentialUseEvent) => void;
 
 // ============================================
 // Events

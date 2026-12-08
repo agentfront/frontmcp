@@ -60,6 +60,7 @@ export { KeyPersistence, PlaintextKeyStorageError } from './key-persistence';
 
 // Factory functions
 export { createKeyPersistence, createKeyPersistenceWithStorage } from './factory';
+export { IndexedDBKeyRequiredError } from './indexeddb-key-records';
 export {
   LocalStorageKeyLostError,
   LocalStorageKeyRequiredError,

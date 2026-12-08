@@ -6,7 +6,7 @@
  */
 
 import { StorageNotConnectedError, StorageNotSupportedError } from '../errors';
-import type { MessageHandler, SetEntry, SetOptions, StorageAdapter, Unsubscribe } from '../types';
+import type { MessageHandler, SetEntry, SetMemberOptions, SetOptions, StorageAdapter, Unsubscribe } from '../types';
 import { extendTtlByReading, validateOptionalTTL } from '../utils/ttl';
 
 /**
@@ -161,7 +161,30 @@ export abstract class BaseStorageAdapter implements StorageAdapter {
     throw new StorageNotSupportedError(
       'setIfEquals',
       this.backendName,
-      'Use the memory, Redis, Upstash, Vercel KV or SQLite adapter for an atomic compare-and-set.',
+      'Use the memory, Redis, Upstash or SQLite adapter for an atomic compare-and-set.',
+    );
+  }
+
+  /** Default: not supported, since a read of the set followed by a write is not atomic. */
+  async addToSet(_key: string, _members: string[], _options?: SetMemberOptions): Promise<void> {
+    throw this.noSets('addToSet');
+  }
+
+  /** Default: not supported, for the same reason as {@link addToSet}. */
+  async removeFromSet(_key: string, _members: string[]): Promise<void> {
+    throw this.noSets('removeFromSet');
+  }
+
+  /** Default: not supported, as the backend keeps no sets. */
+  async setMembers(_key: string): Promise<string[]> {
+    throw this.noSets('setMembers');
+  }
+
+  private noSets(operation: string): StorageNotSupportedError {
+    return new StorageNotSupportedError(
+      operation,
+      this.backendName,
+      'Use the memory, Redis, Upstash or SQLite adapter for sets.',
     );
   }
 

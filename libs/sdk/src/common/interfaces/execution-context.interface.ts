@@ -6,7 +6,6 @@ import {
   isFrontMcpCredentials,
   providerHeadersCredentials,
   type AuthProvidersAccessor,
-  type AuthProvidersLifecycleAccessor,
   type CredentialOriginsSource,
   type FrontMcpAuthContext,
   type FrontMcpFetchInit,
@@ -260,10 +259,8 @@ export abstract class ExecutionContextBase<Out = unknown> {
   }
 
   /** The credentials of the providers `@FrontMcp({ authProvidersVault })` registers, read for the current caller. */
-  get authProviders(): AuthProvidersLifecycleAccessor {
-    return (
-      (this.tryGet(AUTH_PROVIDERS_ACCESSOR) as AuthProvidersLifecycleAccessor | undefined) ?? unconfiguredAuthProviders
-    );
+  get authProviders(): AuthProvidersAccessor {
+    return (this.tryGet(AUTH_PROVIDERS_ACCESSOR) as AuthProvidersAccessor | undefined) ?? unconfiguredAuthProviders;
   }
 
   /** Publishes the server's events to their subscribers: `await this.events.publish(OrderCreated, data)`. */
@@ -443,6 +440,8 @@ export abstract class ExecutionContextBase<Out = unknown> {
    * - Auto-injects W3C traceparent and x-request-id headers for distributed tracing
    * - Does not follow redirects while it forwards the caller's token or headers
    * - Refuses a destination `fetch.egress` refuses (by default loopback, private, link-local and cloud metadata)
+   * - With `credentials: { provider, connection? }`, sends the headers of the caller's credential for that provider
+   *   and connection (the default one without `connection`)
    *
    * Without a request context it sends the request as it is, under `fetch.egress` still.
    */
@@ -478,7 +477,7 @@ export abstract class ExecutionContextBase<Out = unknown> {
     const origins = accessor as Partial<CredentialOriginsSource>;
     ctx.setCredentialMiddleware(
       providerHeadersCredentials(
-        (providerName) => accessor.headers(providerName),
+        (providerName, connection) => accessor.headers(providerName, { connection }),
         (providerName) => origins.originsOf?.(providerName),
       ),
     );

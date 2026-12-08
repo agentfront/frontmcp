@@ -73,7 +73,7 @@ beforeAll(async () => {
     [
       {
         id: 'billing',
-        name: 'Billing',
+        name: 'billing',
         description: 'Read the account plan and list invoices.',
         instructions: '# Billing',
         operationIds: ['getAccountPlan', 'listInvoices', 'listInvoicesByTag'],

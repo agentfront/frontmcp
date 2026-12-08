@@ -1,7 +1,7 @@
 /**
- * `AuthProvidersAccessor` keeps its 1.15.0 members: an object written against 1.15.0 (a test double, an accessor of an
- * app's own) still compiles. The lifecycle methods are on `AuthProvidersLifecycleAccessor`, which joins it in 2.0
- * (BC2-009). Each source is compiled on its own, as an app's build would compile it.
+ * In 2.0 `AuthProvidersAccessor` requires the lifecycle methods, and `AuthProvidersLifecycleAccessor` is its alias
+ * (BC2-009): an object written against the 1.15.0 interface no longer compiles. Each source is compiled on its own,
+ * as an app's build would compile it.
  */
 import * as path from 'node:path';
 
@@ -42,23 +42,38 @@ function diagnosticsOf(source: string): string[] {
     .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'));
 }
 
-describe('AuthProvidersAccessor of 1.15.0', () => {
-  it('compiles as an object literal without the lifecycle methods', () => {
-    expect(diagnosticsOf(`export const accessor: AuthProvidersAccessor = ${ACCESSOR_OF_1_15_0};`)).toEqual([]);
+const LIFECYCLE_METHODS =
+  'set: async () => undefined, rotate: async () => undefined, revoke: async () => undefined, revokeAll: async () => []';
+
+describe('AuthProvidersAccessor in 2.0 (BC2-009)', () => {
+  it('requires set, rotate, revoke and revokeAll of an object written against 1.15.0', () => {
+    const diagnostics = diagnosticsOf(`export const accessor: AuthProvidersAccessor = ${ACCESSOR_OF_1_15_0};`);
+
+    expect(diagnostics.join('\n')).toMatch(/set, rotate, revoke, (and 1 more|revokeAll)/);
+  });
+
+  it('compiles with the four methods added', () => {
+    expect(
+      diagnosticsOf(
+        `export const accessor: AuthProvidersAccessor = { ...${ACCESSOR_OF_1_15_0}, ${LIFECYCLE_METHODS} };`,
+      ),
+    ).toEqual([]);
   });
 
   it('still requires its own members', () => {
     expect(
-      diagnosticsOf(`export const accessor: AuthProvidersAccessor = { ...${ACCESSOR_OF_1_15_0}, get: undefined };`),
+      diagnosticsOf(
+        `export const accessor: AuthProvidersAccessor = { ...${ACCESSOR_OF_1_15_0}, ${LIFECYCLE_METHODS}, get: undefined };`,
+      ),
     ).not.toEqual([]);
   });
 
-  it('is extended by AuthProvidersLifecycleAccessor, which requires set, rotate, revoke and revokeAll', () => {
-    const lifecycle = `{ ...${ACCESSOR_OF_1_15_0}, set: async () => undefined, rotate: async () => undefined, revoke: async () => undefined, revokeAll: async () => [] }`;
+  it('keeps AuthProvidersLifecycleAccessor as an alias, assignable both ways', () => {
+    const source =
+      `export const lifecycle: AuthProvidersLifecycleAccessor = { ...${ACCESSOR_OF_1_15_0}, ${LIFECYCLE_METHODS} };\n` +
+      'export const accessor: AuthProvidersAccessor = lifecycle;\n' +
+      'export const back: AuthProvidersLifecycleAccessor = accessor;';
 
-    expect(diagnosticsOf(`export const accessor: AuthProvidersLifecycleAccessor = ${lifecycle};`)).toEqual([]);
-    expect(diagnosticsOf(`export const accessor: AuthProvidersLifecycleAccessor = ${ACCESSOR_OF_1_15_0};`)).not.toEqual(
-      [],
-    );
+    expect(diagnosticsOf(source)).toEqual([]);
   });
 });

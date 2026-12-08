@@ -532,6 +532,7 @@ export {
   NoProviderIdError,
   TokenLeakDetectedError,
   JwtSecretRequiredError,
+  VaultSecretRequiredError,
   JwtSecretWeakError,
   SigningKeyInvalidError,
   SessionSecretRequiredError,
@@ -548,6 +549,11 @@ export {
   AuthInvalidInputError,
   CredentialStorageError,
   CredentialChangeRefusedError,
+  CredentialProviderFailedError,
+  CredentialStoreUnavailableError,
+  type CredentialFailureStage,
+  type CredentialFailureSummary,
+  type CredentialStoreOperation,
 } from './errors';
 
 // ============================================
@@ -641,6 +647,7 @@ export {
   type CredentialScope,
   type LoadingStrategy,
   type GetCredentialOptions,
+  type CredentialConnectionOptions,
   type ResolvedCredential,
   type CredentialFactoryContext,
   type CredentialFactory,
@@ -662,8 +669,18 @@ export {
   type CredentialChangeType,
   type CredentialChangeEvent,
   type CredentialChangeListener,
+  type CredentialUseType,
+  type CredentialUseEvent,
+  type CredentialUseListener,
+  type ConnectRefusalReason,
+  type CredentialAuditOptions,
   type CredentialSource,
   type CredentialSourceRequest,
+  type CredentialRevokeReason,
+  type CredentialRevokeContext,
+  type CredentialRevokeFn,
+  type CredentialRevokeRequest,
+  type CredentialUpstreamRevoker,
   type CacheStats,
   // Schemas
   credentialScopeSchema,
@@ -675,6 +692,12 @@ export {
   authProvidersVaultStorageSchema,
   // Helpers
   extractCredentialExpiry,
+  REDACTED_CREDENTIAL_VALUE,
+  MIN_REDACTED_SECRET_LENGTH,
+  redactedCredential,
+  credentialSecretsOf,
+  withRedactedSerialization,
+  redactCredentialText,
   // Storage
   connectAuthProvidersVaultStorage,
   type ConnectedVaultStorage,
@@ -689,6 +712,16 @@ export {
   // Registry
   AuthProvidersRegistry,
   AUTH_PROVIDERS_REGISTRY,
+  // Connections
+  CREDENTIAL_CONNECTION_PATTERN,
+  DEFAULT_CREDENTIAL_CONNECTION,
+  credentialNameOf,
+  isCredentialConnection,
+  namedConnectionOf,
+  parseCredentialName,
+  // Upstream revocation
+  createUpstreamRevoker,
+  UPSTREAM_REVOKE_TIMEOUT_MS,
   type NormalizedProviderConfig,
   // Vault
   AuthProvidersVault,

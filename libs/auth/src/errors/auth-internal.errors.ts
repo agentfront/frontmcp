@@ -90,6 +90,22 @@ export class JwtSecretRequiredError extends AuthInternalError {
 }
 
 /**
+ * Thrown at startup when `authProvidersVault` keeps credentials in a shared store in production, and neither
+ * `VAULT_SECRET` nor `authProvidersVault.keys` gives the secret they are encrypted with.
+ */
+export class VaultSecretRequiredError extends AuthInternalError {
+  constructor(store: string) {
+    super(
+      `VAULT_SECRET is required in production: authProvidersVault keeps credentials in ${store}, encrypted with a key ` +
+        'derived from VAULT_SECRET (or authProvidersVault.keys), and no longer from JWT_SECRET. Set VAULT_SECRET ' +
+        '(openssl rand -hex 32) to the same value on every instance. To keep reading credentials 1.x encrypted under ' +
+        'JWT_SECRET, set VAULT_SECRET to the value of JWT_SECRET, or list that value in VAULT_SECRET_PREVIOUS.',
+      'VAULT_SECRET_REQUIRED',
+    );
+  }
+}
+
+/**
  * Thrown when a JWT signing secret is present but too weak to use.
  */
 export class JwtSecretWeakError extends AuthInternalError {
@@ -248,5 +264,82 @@ export class CredentialChangeRefusedError extends AuthInternalError {
       `Cannot ${operation} the credential of auth provider "${providerName}": ${reason}`,
       'CREDENTIAL_CHANGE_REFUSED',
     );
+  }
+}
+
+/**
+ * Where a credential failed: the provider's `factory`, its `refresh`, `authProvidersVault.source`, or its `onRevoke`
+ * (`revoke`).
+ */
+export type CredentialFailureStage = 'factory' | 'refresh' | 'source' | 'revoke';
+
+/** What is logged of an error a credential factory, refresh, source or `onRevoke` threw: never its message. */
+export interface CredentialFailureSummary {
+  name: string;
+  code?: string | number;
+  status?: number;
+}
+
+const FAILURE_MESSAGES: Record<CredentialFailureStage, (provider: string) => string> = {
+  factory: (provider) => `The credential of auth provider "${provider}" could not be loaded`,
+  refresh: (provider) => `The credential of auth provider "${provider}" could not be refreshed`,
+  source: (provider) => `authProvidersVault.source failed on the credential of auth provider "${provider}"`,
+  revoke: (provider) => `The credential of auth provider "${provider}" could not be revoked upstream`,
+};
+
+/**
+ * Thrown in place of an error a credential factory, refresh or source threw, or the `onRevoke` of a provider with
+ * `strictRevoke`. Its message is fixed and names only the provider, so the client sees it with the error ID; the server
+ * logs the original as `failure`, its message at debug.
+ */
+export class CredentialProviderFailedError extends AuthInternalError {
+  override readonly isPublic = true;
+  override readonly statusCode = 502;
+
+  constructor(
+    readonly provider: string,
+    readonly stage: CredentialFailureStage,
+    readonly failure: CredentialFailureSummary,
+  ) {
+    super(FAILURE_MESSAGES[stage](provider), 'CREDENTIAL_PROVIDER_FAILED');
+  }
+
+  override getPublicMessage(): string {
+    return `${this.message} (error ID: ${this.errorId})`;
+  }
+}
+
+/** What failed on the credential store: reading the caller's credential, or storing it. */
+export type CredentialStoreOperation = 'read' | 'write';
+
+/**
+ * Thrown with `authProvidersVault.onStoreError: 'fail'` when the store that keeps credentials can't be read or
+ * written, in place of acquiring the credential again or handing out one it could not keep. Public (503) and
+ * retryable: its message names the provider and the store (`memory`, `redis`, `sqlite`, `upstash`, `vercelKv`,
+ * `adapter` or `auth.tokenStorage`), never the store's error, which the server logs as `failure`.
+ */
+export class CredentialStoreUnavailableError extends AuthInternalError {
+  override readonly isPublic = true;
+  override readonly statusCode = 503;
+
+  constructor(
+    readonly provider: string,
+    readonly store: string,
+    readonly operation: CredentialStoreOperation,
+    readonly failure: CredentialFailureSummary,
+  ) {
+    super(
+      `The credential store (${store}) could not be ${operation === 'read' ? 'read' : 'written'} for auth provider ` +
+        `"${provider}". Retry shortly`,
+      'CREDENTIAL_STORE_UNAVAILABLE',
+    );
+  }
+
+  override getPublicMessage(): string {
+    return `${this.message} (error ID: ${this.errorId})`;
+  }
+
+  publicData(): { provider: string; store: string; operation: CredentialStoreOperation; retryable: true } {
+    return { provider: this.provider, store: this.store, operation: this.operation, retryable: true };
   }
 }

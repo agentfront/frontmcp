@@ -79,7 +79,7 @@ describe('@FrontMcp({ authProvidersVault })', () => {
   let server: DirectMcpServer;
 
   beforeAll(async () => {
-    server = await serverWith({ authProvidersVault: { providers: [github] } });
+    server = await serverWith({ authProvidersVault: { redactToolResults: false, providers: [github] } });
   });
 
   afterAll(async () => server.dispose());
@@ -165,6 +165,7 @@ describe('credentials of authProvidersVault providers', () => {
   beforeAll(async () => {
     server = await serverWith({
       authProvidersVault: {
+        redactToolResults: false,
         providers: [
           countingProvider('openai', 'global'),
           countingProvider('jira', 'user'),
@@ -257,7 +258,7 @@ describe('authProvidersVault on a server whose auth.tokenStorage is SQLite', () 
     const serverOnTheSameFile = () =>
       serverWith({
         auth: { mode: 'local', tokenStorage: { sqlite: { path: path.join(directory, 'tokens.sqlite') } } },
-        authProvidersVault: { providers: [jira], ...vaultOptions },
+        authProvidersVault: { redactToolResults: false, providers: [jira], ...vaultOptions },
       });
     const servers = [await serverOnTheSameFile(), await serverOnTheSameFile()];
     try {

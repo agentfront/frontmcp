@@ -596,9 +596,30 @@ auth: { mode: 'remote', provider: 'https://login.example.com/tenant', clientId: 
 
 ## BC2-025: The authProviders vault requires VAULT_SECRET
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-`authProvidersVault` stops deriving its encryption key from `JWT_SECRET` when `VAULT_SECRET` is not set; 1.x already warns once (`libs/sdk/src/auth/vault/auth-providers.providers.ts`). Set `VAULT_SECRET` to the value of `JWT_SECRET` to keep reading stored credentials.
+In 1.x `authProvidersVault` encrypts the credentials it keeps in a shared store (an `authProvidersVault.storage` other than `'memory'`, or a Redis or SQLite `auth.tokenStorage`) with a key derived from `VAULT_SECRET`, else from `JWT_SECRET` (with a startup warning since 1.15), else from a random key of the process. So rotating the secret tokens are signed with made every stored credential unreadable. In 2.0 the key comes from `authProvidersVault.keys`, else `VAULT_SECRET` with the comma-separated `VAULT_SECRET_PREVIOUS`, and never from `JWT_SECRET`. A production server (`NODE_ENV=production`) whose vault keeps credentials in a shared store with neither refuses to start with `VaultSecretRequiredError` (`VAULT_SECRET_REQUIRED`), whose message names `VAULT_SECRET`, before it connects the store. Development and tests start with a random key of the process and a warning that names `VAULT_SECRET` (and, when `JWT_SECRET` is set, says to set `VAULT_SECRET` to its value), so their credentials do not survive a restart. Unchanged: a vault on a store of its own process (`storage: 'memory'`, `useSharedStorage: false`, or no Redis or SQLite `auth.tokenStorage`) needs no secret; connect links are still signed with a key derived for them alone from `VAULT_SECRET`, else `JWT_SECRET`, else a random key; the key derivation is the same, so a credential 1.x wrote under `JWT_SECRET` is read with `VAULT_SECRET` set to that value. To prepare, in 1.x already: set `VAULT_SECRET` to the value of `JWT_SECRET` on every instance. To move to a new secret later, deploy `VAULT_SECRET=<new>` with `VAULT_SECRET_PREVIOUS=<old>`, which reads what the old secret wrote and encrypts it again under the new one.
+
+**Before:**
+
+```typescript
+// 1.x, NODE_ENV=production: JWT_SECRET set, VAULT_SECRET not set
+@FrontMcp({ auth: { mode: 'local', tokenStorage: { redis: { host: 'redis' } } }, authProvidersVault: { providers } })
+// starts; credentials in Redis are encrypted with a key derived from JWT_SECRET
+// warn: authProvidersVault encrypts the credentials in auth.tokenStorage with a key derived from JWT_SECRET ...
+```
+
+**After:**
+
+```typescript
+// 2.0, NODE_ENV=production, the same server: it does not start
+// VaultSecretRequiredError (VAULT_SECRET_REQUIRED): VAULT_SECRET is required in production: authProvidersVault
+// keeps credentials in auth.tokenStorage, encrypted with a key derived from VAULT_SECRET (or authProvidersVault.keys) ...
+// 2.0: set VAULT_SECRET to the value JWT_SECRET has, and every stored credential reads as before
+VAULT_SECRET=<the value of JWT_SECRET>
+// 2.0, later: a new secret, which reads what the old one wrote and encrypts it again
+VAULT_SECRET=<new>  VAULT_SECRET_PREVIOUS=<the value of JWT_SECRET>
+```
 
 **Automatic fix:** no
 
@@ -1543,6 +1564,185 @@ GET  /oauth/connect?token=...   // 200, the connect form
 auth: { mode: 'local', connect: { requireSignedInBrowser: false } }
 // 2.0, opt-in in any mode: a code shown only with the URL elicitation
 authProvidersVault: { confirmationCode: true, providers: [/* ... */] }
+```
+
+**Automatic fix:** no
+
+## BC2-071: Global authProviders credentials are independent of the caller
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x the context passed to an `authProvidersVault` provider's `factory` and `refresh` carried the current caller (`sessionId`, `userSub`, `userKey`, `userEmail`, `userName`) whatever the provider's scope, so a `global` factory that picked a credential by `userSub` stored the first caller's credential for every caller until its TTL; and any request could call `this.authProviders.refresh(name)` or `get(name, { forceRefresh: true })` on a `global` provider and replace the credential every caller shares (#1692). In 2.0 a `global` provider's `factory` and `refresh` get only `vault`, `metadata` and, on refresh, `existingCredential`: `sessionId`, `userSub`, `userKey`, `userEmail`, `userName`, `appId` and `toolId` are absent, and `CredentialFactoryContext.sessionId` is optional in the type. A request's `refresh(name)` or `get(name, { forceRefresh: true })` of a `global` provider throws `CredentialChangeRefusedError` (code `CREDENTIAL_CHANGE_REFUSED`) before anything runs, and the stored credential is unchanged, unless the provider sets `refreshableByCaller: true`. Unchanged: `user` and `session` providers, whose factory gets the caller and whose caller can refresh them; a `global` credential that is missing or expired is still acquired by the factory on the next `get()`; `set()`, `rotate()` and `revoke()` of a `global` provider were already refused. Also new: the `refresh` function gets the provider's `metadata`, as the factory does. To change: a `global` factory that reads the caller moves to `scope: 'user'` (or `'session'`), or reads its secret from the environment or a secret manager; a factory that reads `ctx.sessionId` as a string handles `undefined`; a `global` provider whose tools refresh it on a 401 sets `refreshableByCaller: true`.
+
+**Before:**
+
+```typescript
+// 1.x
+authProvidersVault: {
+  providers: [{
+    name: 'billing',
+    scope: 'global',
+    loading: 'lazy',
+    factory: async ({ userSub }) => ({ type: 'bearer', token: await tokenOf(userSub) }), // first caller's, for everyone
+  }],
+}
+await this.authProviders.refresh('billing'); // any request replaces the shared credential
+```
+
+**After:**
+
+```typescript
+// 2.0: a global factory gets no caller; userSub is undefined here
+authProvidersVault: {
+  providers: [
+    { name: 'billing', scope: 'global', loading: 'lazy',
+      factory: async () => ({ type: 'bearer', token: process.env.BILLING_API_KEY! }) },
+    { name: 'search', scope: 'global', loading: 'lazy', refreshableByCaller: true,
+      factory: async () => ({ type: 'bearer', token: await mintSearchToken() }) },
+    { name: 'crm', scope: 'user', loading: 'lazy',
+      factory: async ({ userSub }) => ({ type: 'bearer', token: await tokenOf(userSub) }) },
+  ],
+}
+await this.authProviders.refresh('billing'); // throws CredentialChangeRefusedError; the stored key is unchanged
+await this.authProviders.refresh('search');  // allowed: refreshableByCaller: true
+```
+
+**Automatic fix:** no
+
+## BC2-072: Credentials stay out of tool results, and serialize redacted
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a tool could return or throw a credential it read with `this.authProviders.get()` (`return { token: resolved.credential.accessToken }`), and `JSON.stringify()` or a logger printed every token of a resolved credential, so a credential reached the client, the model or the logs by mistake (#1673). In 2.0 a credential value that `this.authProviders.get()`, `getMany()`, `headers()`, `refresh()` or `this.fetch(url, { credentials: { provider } })` resolved during a request is replaced with `[REDACTED]` wherever the tool's answer carries it: `content` text, `structuredContent` and `_meta`, and the message, stack and `data` of an error the tool throws or passes to `this.fail()`. The server logs one warning per request that names the tool and the provider, never the value. The values looked for are a credential's secret members (tokens, keys, passwords, private keys, passphrases, the `Basic` value of a `basic` credential, and the members named as secrets in `custom` data and `service_account` keys) that are at least 8 characters long; a request that resolved no credential is not scanned. Also, the credential `get()`, `getMany()` and `refresh()` return serializes redacted: `JSON.stringify()` and `util.inspect()` show `[REDACTED]` for those members. Reading a member (`resolved.credential.accessToken`) still gives the value, and a spread (`{ ...resolved.credential }`) is a plain copy that serializes it. Unchanged: what `headers()` returns, what `this.fetch()` sends upstream, and what `set()` and `rotate()` keep, a credential `get()` returned included. To change: send credentials with `this.fetch(url, { credentials: { provider } })` or `headers()` and keep them out of what a tool returns or throws. Code that hashes `JSON.stringify(resolved.credential)`, for a cache key, hashes a spread copy instead: the redacted text is the same for every caller. A server whose tools must answer with a credential (a token-minting tool) sets `authProvidersVault: { redactToolResults: false }`.
+
+**Before:**
+
+```typescript
+// 1.x
+const github = await this.authProviders.get('github');
+this.logger.info('github credential', github); // the log shows the token
+return { token: github?.credential.type === 'oauth' ? github.credential.accessToken : null }; // so does the client
+```
+
+**After:**
+
+```typescript
+// 2.0: the same tool answers { token: '[REDACTED]' }, and the server warns once:
+//   Tool "whoami" answered with the credential of authProviders provider "github"; it was replaced with [REDACTED]. ...
+this.logger.info('github credential', github); // { ..., credential: { type: 'oauth', accessToken: '[REDACTED]', ... } }
+// 2.0: send the credential instead of returning it
+const response = await this.fetch('https://api.github.com/user', { credentials: { provider: 'github' } });
+return await response.json();
+// 2.0: a server whose tools must answer with credentials
+authProvidersVault: { redactToolResults: false, providers: [/* ... */] }
+```
+
+**Automatic fix:** no
+
+## BC2-073: Credential factory, refresh and source errors are logged and answered without their message
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x an error that an `authProvidersVault` provider's `factory` or `refresh`, or `authProvidersVault.source`, threw was logged at warn level with its message and stack, and a factory or source error came out of `this.authProviders.get()` as it was: the client got its message in development (`TOOL_EXECUTION_ERROR`), and the server's error log printed it in production. Upstream messages can carry tokens, keys or personal data (#1675). In 2.0 `get()`, `headers()`, `this.fetch(url, { credentials: { provider } })`, `revoke()` and `revokeAll()` throw `CredentialProviderFailedError` in place of it: code `CREDENTIAL_PROVIDER_FAILED`, status 502, with `provider`, `stage` (`'factory'`, `'refresh'` or `'source'`) and `failure` (`{ name, code, status }` of the original). Its message is fixed and names only the provider, and the client gets it with the error ID in production and development alike: `The credential of auth provider "crm" could not be loaded (error ID: err_...)`. The server logs one warning with the same text, the error ID and `{ name, code, status }`; the original message is logged only at debug level, with credential values replaced with `[REDACTED]`: those of the credential a refresh was given, and values that look like one (`Bearer ...`, a JWT, a URL's password, `api_key=...`, `"token": "..."`). The vault's storage errors are logged the same way, and the `CredentialStorageError` a failed vault read throws names the storage error's class instead of quoting its message. `EagerLoadResult.failed` holds the `CredentialProviderFailedError`. Unchanged: `refresh()` still answers null when the refresh throws, `getMany()` still leaves a failed provider out, and a factory that returns null is not an error. To change: code that caught the factory's or the source's own error (by class, message or one of its properties) catches `CredentialProviderFailedError`, or reads code `CREDENTIAL_PROVIDER_FAILED`, and handles the upstream detail inside the factory; a test that pinned the factory's message in a tool's answer reads the new one. To see the original messages while debugging, run with `FRONTMCP_LOG_LEVEL=debug` (or `logging: { level: LogLevel.Debug }`); keep production at `info`, since only values that look like a credential are redacted at debug level.
+
+**Before:**
+
+```typescript
+// 1.x
+factory: async () => {
+  throw new Error(`CRM refused api_key=${key}`); // logged at warn, with the key
+},
+// the tool's answer in development: Tool "sync" execution failed: CRM refused api_key=...
+```
+
+**After:**
+
+```typescript
+// 2.0: the same factory
+// the tool's answer: The credential of auth provider "crm" could not be loaded (error ID: err_3f9c...)
+// warn:  The credential of auth provider "crm" could not be loaded [err_3f9c...] { name: 'Error', status: 401 }
+// debug: The credential of auth provider "crm" could not be loaded [err_3f9c...]: CRM refused api_key=[REDACTED]
+try {
+  await this.authProviders.get('crm');
+} catch (error) {
+  if (error instanceof CredentialProviderFailedError && error.failure.status === 401) this.fail('Reconnect the CRM');
+  throw error;
+}
+```
+
+**Automatic fix:** no
+
+## BC2-074: revokeAll() and deleteUser() find credentials through a per-caller index
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x `this.authProviders.revokeAll()` and the vault's `deleteUser()` found a caller's credentials by listing the store's keys by pattern (`<vault key>:*`): a SCAN of the whole keyspace on Redis, which grows with every caller (#1674). In 2.0 the vault keeps an index per caller: a set under `<vault key>#index` (`authproviders:user:<hash>#index`, `authproviders:session:<hash>#index`, `authproviders:global#index`) that names the providers whose credential it keeps, written beside each credential and living as long as the longest of them. `revokeAll()` and `deleteUser()` read that set and the registered providers' names, and never list keys, on Redis, Redis Cluster (one key per command), Upstash, SQLite and memory; `StorageAdapter` gains the optional `addToSet()`, `removeFromSet()` and `setMembers()` for it. A credential kept by 1.x is not in the index: one of a registered provider is still found by its name, and any credential read is indexed then. Only a 1.x credential of a provider you no longer register is missed, unless `authProvidersVault.legacyKeyScan: true` lists keys by pattern as 1.x did. A store without sets (Cloudflare KV, the file system, an `{ adapter }` without `addToSet`) is always listed by pattern. Also new, not breaking: a provider's `onRevoke(credential, ctx)` revokes the credential upstream (RFC 7009) before the copies are deleted, and `strictRevoke` keeps them when it fails; `CredentialFailureStage` gains `'revoke'` and `CredentialUseType` gains `'revoke-error'`. Unchanged: what `revoke()`, `revokeAll()` and `deleteUser()` delete and return for registered providers, and `global` credentials stay. To change: a script that lists `authproviders:*` keys and reads each with GET skips the `#index` keys (on Redis they are sets, and GET answers WRONGTYPE); a server that removed providers while keeping their credentials sets `legacyKeyScan: true` until those expire (the longest `storedTtl`, else `defaultCacheTtl`), then removes it; a switch over `CredentialUseType` or `CredentialFailureStage` handles the new member.
+
+**Before:**
+
+```typescript
+// 1.x: revokeAll() and deleteUser() SCAN the whole Redis keyspace for authproviders:user:<hash>:*
+const revoked = await this.authProviders.revokeAll();
+```
+
+**After:**
+
+```typescript
+// 2.0: one SMEMBERS of authproviders:user:<hash>#index per caller, plus the registered providers
+const revoked = await this.authProviders.revokeAll();
+// 2.0: also find what 1.x kept for providers no longer registered, until it expires
+authProvidersVault: { legacyKeyScan: true, providers: [/* ... */] }
+```
+
+**Automatic fix:** no
+
+## BC2-075: authProviders provider names can't hold ":"
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x a provider in `authProvidersVault.providers` could have any non-empty name. 2.0 lets a caller keep several credentials of one `user` or `session` provider, one per named connection, such as a personal and a work account (#1678): set `connections: true` on the provider and pass `{ connection: 'work' }` to `this.authProviders.get()`, `headers()`, `set()`, `revoke()` and the others, `this.fetch({ credentials: { provider, connection } })`, or a tool's `authProviders: [{ name, connection }]`. A named connection is kept under `<vault key>:<provider>:<connection>`, so `:` separates the provider from the connection, and a provider name that holds `:` stops the server from starting with `AuthInvalidInputError` (`a provider name cannot hold ":"`). `connections: true` on a `global` provider is refused the same way. Unchanged: a call without `connection` (or with `'default'`) reads and writes the default connection, under the key a credential always had, so credentials kept before read as they did; a provider without `connections` behaves as in 1.x. New, not breaking: `ResolvedCredential`, the factory context, the `onRevoke` context, `CredentialSourceRequest` and the change and use events carry `connection` for a named one, a `delete()` of `revokeAll()` carries `allConnections: true` for a provider with connections, the audit line logs `connection`, and a refused call names a missing connection `<provider>:<connection>` in `providers`. To change: rename a provider whose name holds `:` (for example `crm:eu` to `crm-eu`) in `authProvidersVault.providers` and in every tool's `authProviders`; its kept credentials are under the old name, so its users acquire or connect them again.
+
+**Before:**
+
+```typescript
+// 1.x: any non-empty name
+authProvidersVault: {
+  providers: [{ name: 'crm:eu', scope: 'user', loading: 'lazy', factory }];
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: no ":" in a provider name; several accounts are connections of one provider
+authProvidersVault: {
+  providers: [{ name: 'crm', scope: 'user', loading: 'lazy', connections: true, factory }];
+}
+const eu = await this.authProviders.get('crm', { connection: 'eu' });
+```
+
+**Automatic fix:** no
+
+## BC2-076: Browser key records in IndexedDB are encrypted at rest
+
+**Package:** `@frontmcp/utils` | **Category:** change | **Severity:** medium
+
+In 1.x `createKeyPersistence()` in a browser (`type: 'auto'` and `'indexeddb'`) kept its key records, the secrets and private JWKs `KeyPersistence` hands out, as clear JSON in IndexedDB under `frontmcp:keys:<kid>` (database `frontmcp`, store `kv`), where any script on the origin and anything that reads the browser profile could read them; `IndexedDBStorageAdapter` had no encryption and didn't declare `writesPlaintext`, so `requireEncryptedStorage` accepted it (#1691). In 2.0 both paths encrypt each record with AES-256-GCM, bound to its key id, under `frontmcp:keys-v2:<kid>`: with `encryptionKey` when given, else with a non-extractable WebCrypto key created once and kept in IndexedDB (database `frontmcp-key-persistence`, id `frontmcp:indexeddb-keys:`), as the localStorage path already does. When it opens, each clear-text record 1.x wrote is encrypted once and deleted; where an encrypted copy exists (a tab still running 1.x wrote the clear one later) the encrypted one is kept and the clear one deleted. The move runs on every open in 2.x, so an app that upgrades from any 1.x version keeps its keys; apart from it no record is read as clear text, and a clear-text record under `frontmcp:keys-v2:` reads as missing. Without WebCrypto (a page served over plain `http://` other than localhost) or IndexedDB, and with no `encryptionKey`, `'indexeddb'` throws `IndexedDBKeyRequiredError` and leaves the 1.x records as they are, and `'auto'` falls back to localStorage, then to memory with one warning. A record the session's key doesn't read (another `encryptionKey`, or a deleted kept key) reads as missing, and writing it throws `UnreadableKeyRecordError`. `IndexedDBStorageAdapter` gains `encryptionKey` and `bindRecordKey` and declares `writesPlaintext` (true without a key), so `requireEncryptedStorage: true` refuses a plain one with `PlaintextKeyStorageError`, as it refuses a plain `LocalStorageAdapter`. Unchanged: the `KeyPersistence` API and the key data it returns, the localStorage path, Node's filesystem default, and a `new IndexedDBStorageAdapter()` without a key, which still stores clear text. To change: most apps change nothing, since the first 2.0 page load moves the keys. An app served over plain `http://` passes `encryptionKey`, 32 bytes kept outside browser storage, or serves over HTTPS; code that read `frontmcp:keys:*` from IndexedDB itself reads through `createKeyPersistence()`; a `KeyPersistence` on a `new IndexedDBStorageAdapter()` gives it an `encryptionKey`.
+
+**Before:**
+
+```typescript
+// 1.x: IndexedDB 'frontmcp' / 'kv' holds { k: 'frontmcp:keys:session', v: '{ "secret": "..." }' }
+const keys = await createKeyPersistence({ type: 'indexeddb' });
+```
+
+**After:**
+
+```typescript
+// 2.0: { k: 'frontmcp:keys-v2:session', v: '', _enc: { alg: 'A256GCM', ... } }, under a kept non-extractable key
+const keys = await createKeyPersistence({ type: 'indexeddb' });
+// 2.0: over plain http:// (no WebCrypto), give a key kept outside browser storage
+const keysOverHttp = await createKeyPersistence({ type: 'indexeddb', encryptionKey });
 ```
 
 **Automatic fix:** no

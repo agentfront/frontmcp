@@ -8,6 +8,7 @@ export {
   NoProviderIdError,
   TokenLeakDetectedError,
   JwtSecretRequiredError,
+  VaultSecretRequiredError,
   JwtSecretWeakError,
   SigningKeyInvalidError,
   SessionSecretRequiredError,
@@ -25,4 +26,9 @@ export {
   CredentialStorageError,
   AuthFlowError,
   CredentialChangeRefusedError,
+  CredentialProviderFailedError,
+  CredentialStoreUnavailableError,
+  type CredentialFailureStage,
+  type CredentialFailureSummary,
+  type CredentialStoreOperation,
 } from './auth-internal.errors';

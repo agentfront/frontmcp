@@ -76,8 +76,8 @@ export interface KeyPersistenceOptions {
   enableCache?: boolean;
 
   /**
-   * Refuse a `storage` that writes key material as clear text into browser storage (a `LocalStorageAdapter` without
-   * an `encryptionKey`) with `PlaintextKeyStorageError`. Without it, such a storage is used and a warning is logged once.
+   * Refuse a `storage` that writes key material as clear text into browser storage (a `LocalStorageAdapter` or
+   * `IndexedDBStorageAdapter` without an `encryptionKey`) with `PlaintextKeyStorageError`. Without it, such a storage is used and a warning is logged once.
    * @default false
    */
   requireEncryptedStorage?: boolean;
@@ -92,8 +92,8 @@ export interface CreateKeyPersistenceOptions {
    * - 'auto': Auto-detect based on environment (filesystem in Node.js, indexeddb in browser)
    * - 'memory': Always use memory (keys lost on restart)
    * - 'filesystem': Always use filesystem (Node.js only)
-   * - 'indexeddb': Use IndexedDB (browser only, persistent)
-   * - 'localstorage': Use localStorage (browser only, persistent, ~5MB limit)
+   * - 'indexeddb': Use IndexedDB (browser only, persistent, encrypted at rest)
+   * - 'localstorage': Use localStorage (browser only, persistent, ~5MB limit, encrypted at rest)
    * @default 'auto'
    */
   type?: 'auto' | 'memory' | 'filesystem' | 'indexeddb' | 'localstorage';
@@ -118,9 +118,16 @@ export interface CreateKeyPersistenceOptions {
   enableCache?: boolean;
 
   /**
-   * Optional 32-byte AES-256-GCM key for encrypting values at rest in localStorage, kept outside localStorage.
-   * Only used when type is 'localstorage' or 'auto' with localStorage fallback.
-   * If not provided, the values are encrypted with a non-extractable WebCrypto key created once and kept in
+   * Optional 32-byte AES-256-GCM key for encrypting key records at rest in browser storage, kept outside it.
+   * Used when type is 'indexeddb', 'localstorage' or 'auto' in a browser.
+   *
+   * IndexedDB: the records are encrypted with it, or else with a non-extractable WebCrypto key created once and kept
+   * in IndexedDB; where WebCrypto or IndexedDB is unavailable it is required: 'indexeddb' throws
+   * `IndexedDBKeyRequiredError`, and 'auto' falls back to localStorage. The clear-text records 1.x wrote under
+   * `frontmcp:keys:` are encrypted under `frontmcp:keys-v2:` once and deleted. A record the key doesn't read reads as
+   * missing, and writing it throws `UnreadableKeyRecordError`.
+   *
+   * localStorage: if not provided, the values are encrypted with a non-extractable WebCrypto key created once and kept in
    * IndexedDB, so a reader of localStorage alone cannot decrypt them. Where IndexedDB or WebCrypto is unavailable
    * it is required: 'localstorage' throws `LocalStorageKeyRequiredError`, and 'auto' keeps the keys in memory.
    * Records written under the key 1.12 and earlier derived from localStorage are copied to the key in use, and left

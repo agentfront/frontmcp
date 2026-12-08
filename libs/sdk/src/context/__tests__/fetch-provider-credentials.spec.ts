@@ -12,7 +12,8 @@ const providerHeaders: Record<string, Record<string, string>> = {
 };
 
 const fakeAccessor = {
-  headers: async (provider: string) => providerHeaders[provider] ?? {},
+  headers: async (provider: string, options?: { connection?: string }) =>
+    options?.connection ? { 'X-API-Key': `${provider}-${options.connection}-key` } : (providerHeaders[provider] ?? {}),
   originsOf: () => ['https://api.github.com', 'https://maps.example.com', 'https://unknown.example.com'],
 };
 
@@ -26,7 +27,15 @@ class CallUpstreamTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [CallUpstreamTool] })
+@Tool({ name: 'call_work_account', inputSchema: {} })
+class CallWorkAccountTool extends ToolContext {
+  async execute() {
+    await this.fetch('https://maps.example.com/work', { credentials: { provider: 'maps', connection: 'work' } });
+    return { done: true };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [CallUpstreamTool, CallWorkAccountTool] })
 class DeskApp {}
 
 describe('this.fetch() with credentials: { provider }', () => {
@@ -66,6 +75,15 @@ describe('this.fetch() with credentials: { provider }', () => {
       ['https://unknown.example.com/', null, null],
     ]);
     expect(sent.every(({ credentials }) => credentials === undefined)).toBe(true);
+  });
+
+  it("sends the headers of the caller's named connection when credentials name one (#1678)", async () => {
+    sent.length = 0;
+    await server.callTool('call_work_account', {});
+
+    expect(sent.map(({ url, headers }) => [url, headers.get('x-api-key')])).toEqual([
+      ['https://maps.example.com/work', 'maps-work-key'],
+    ]);
   });
 
   it('does not follow a redirect with provider credentials, so a 3xx cannot carry them to another origin', async () => {

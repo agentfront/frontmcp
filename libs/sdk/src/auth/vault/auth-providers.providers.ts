@@ -14,6 +14,7 @@ import {
   AuthProvidersRegistry,
   AuthProvidersVault,
   connectAuthProvidersVaultStorage,
+  createUpstreamRevoker,
   CredentialCache,
   credentialUserOwner,
   InMemoryAuthorizationVault,
@@ -21,6 +22,7 @@ import {
   isQualifiedUser,
   LazyCredentialLoader,
   UNIDENTIFIED_SESSION_PREFIX,
+  VaultSecretRequiredError,
   type AuthorizationVault,
   type AuthProvidersVaultKey,
   type AuthProvidersVaultOptions,
@@ -34,6 +36,7 @@ import {
   createStorage,
   getEnv,
   hkdfSha256,
+  isProduction,
   randomBytes,
   randomUUID,
   type StorageAdapter,
@@ -53,6 +56,7 @@ import {
 import { CREDENTIAL_CACHE } from './credential-cache';
 import type { CredentialChanges } from './credential-changes';
 import { CREDENTIAL_CHANGES } from './credential-changes.token';
+import { noteHandedOutCredential } from './credential-exposure';
 
 /**
  * Token for lazy loader (internal use)
@@ -62,6 +66,8 @@ export const LAZY_CREDENTIAL_LOADER = Symbol.for('frontmcp:LAZY_CREDENTIAL_LOADE
 /** Where the vault keeps credentials between requests, and the secrets their encryption keys are derived from */
 export interface AuthProvidersVaultStore {
   storage: StorageAdapter;
+  /** The store a `CredentialStoreUnavailableError` names: `memory`, `redis`, `sqlite`, `adapter`, `auth.tokenStorage`... */
+  name?: string;
   pepper?: string;
   /** Earlier secrets, which still decrypt what was written under them */
   previousPeppers?: string[];
@@ -69,9 +75,7 @@ export interface AuthProvidersVaultStore {
   keys?: AuthProvidersVaultKey[];
 }
 
-type VaultSecrets = Omit<AuthProvidersVaultStore, 'storage'>;
-
-let jwtSecretFallbackNoted = false;
+type VaultSecrets = Omit<AuthProvidersVaultStore, 'storage' | 'name'>;
 
 const CONNECT_LINK_KEY_INFO = new TextEncoder().encode('frontmcp-authproviders-connect-link-v1');
 
@@ -115,7 +119,7 @@ export function createAuthProvidersProviders(
     provide: AUTH_PROVIDERS_VAULT,
     scope: ProviderScope.GLOBAL,
     name: 'AuthProvidersVault',
-    useFactory: (logger: FrontMcpLogger, changes?: CredentialChanges) =>
+    useFactory: (logger: FrontMcpLogger, changes?: CredentialChanges, registry?: AuthProvidersRegistry) =>
       new AuthProvidersVault(store.storage, {
         namespace: options.namespace,
         defaultCacheTtl: options.defaultCacheTtl,
@@ -125,8 +129,15 @@ export function createAuthProvidersProviders(
         logger,
         onChange: (event) => changes?.emit(event),
         source: options.source,
+        legacyKeyScan: options.legacyKeyScan,
+        onStoreError: options.onStoreError,
+        storeName: store.name,
+        ...(registry && {
+          knownProviders: () => registry.getNames(),
+          upstreamRevoker: createUpstreamRevoker(registry, logger, changes && ((use) => changes.emitUse(use))),
+        }),
       }),
-    inject: () => [FrontMcpLogger, CREDENTIAL_CHANGES] as const,
+    inject: () => [FrontMcpLogger, CREDENTIAL_CHANGES, AUTH_PROVIDERS_REGISTRY] as const,
   });
 
   // 3. CredentialCache - one per request: built from the request context, so a session never keeps a revoked copy
@@ -159,6 +170,7 @@ export function createAuthProvidersProviders(
       loader: LazyCredentialLoader,
       ctx: FrontMcpContext,
       logger: FrontMcpLogger,
+      changes?: CredentialChanges,
     ) => {
       // Build factory context from FrontMcpContext. `sessionId` keys `session`-scoped credentials:
       // the verified session, else the signed-in caller; an anonymous caller without a verified
@@ -168,7 +180,8 @@ export function createAuthProvidersProviders(
       const signedIn = user && !isAnonymousSubject(user.sub) ? user : undefined;
       const principal = signedIn && principalOf(signedIn.sub, ctx);
       const userKey = principal ? userKeyOf(principal) : undefined;
-      const factoryContext: CredentialFactoryContext = {
+      // A `global` provider's factory gets none of this but `vault` (LazyCredentialLoader): its credential is the server's
+      const factoryContext = {
         sessionId: sessionScopeIdentity(ctx) ?? `${UNIDENTIFIED_SESSION_PREFIX}${randomUUID()}`,
         userSub: signedIn?.sub,
         ...(userKey !== undefined && { userKey }),
@@ -177,7 +190,7 @@ export function createAuthProvidersProviders(
         // appId and toolId are not available in FrontMcpContext,
         // they can be set by the tool flow when calling the accessor
         vault: baseVault,
-      };
+      } satisfies CredentialFactoryContext;
 
       const caller: CredentialChangeCaller = {
         ...(principal && { user: principal }),
@@ -192,6 +205,10 @@ export function createAuthProvidersProviders(
         logger,
         caller,
         options.source,
+        options.redactToolResults === false
+          ? undefined
+          : (providerName, credential) => noteHandedOutCredential(ctx, providerName, credential),
+        changes && ((use) => changes.emitUse(use)),
       );
     },
     inject: () =>
@@ -202,6 +219,7 @@ export function createAuthProvidersProviders(
         LAZY_CREDENTIAL_LOADER,
         FRONTMCP_CONTEXT,
         FrontMcpLogger,
+        CREDENTIAL_CHANGES,
       ] as const,
   });
 
@@ -258,6 +276,7 @@ export function isAuthProvidersEnabled(options?: AuthProvidersVaultOptions): opt
  *
  * @param tokenStorage - The connected store of the scope's `auth.tokenStorage`, when it is Redis or SQLite
  * @returns Closes the store the vault opened, or undefined when it uses a store the server or you close
+ * @throws VaultSecretRequiredError in production, for a shared store without `VAULT_SECRET` or `authProvidersVault.keys`
  */
 export async function registerAuthProvidersVault(
   providers: ProviderRegistry,
@@ -306,21 +325,27 @@ async function vaultStoreOf(
   logger: FrontMcpLogger,
 ): Promise<AuthProvidersVaultStore & { close?: () => Promise<void> }> {
   if (options.storage !== undefined) {
-    const { storage, ownedByServer } = await connectAuthProvidersVaultStorage(options.storage);
     const secrets =
       options.storage === 'memory' ? {} : sharedStoreSecrets(options, 'authProvidersVault.storage', logger);
-    return { storage, ...secrets, close: ownedByServer ? () => storage.disconnect() : undefined };
+    const { storage, ownedByServer } = await connectAuthProvidersVaultStorage(options.storage);
+    const name = options.storage === 'memory' ? 'memory' : Object.keys(options.storage)[0];
+    return { storage, name, ...secrets, close: ownedByServer ? () => storage.disconnect() : undefined };
   }
   if (tokenStorage && options.useSharedStorage !== false) {
-    return { storage: tokenStorage, ...sharedStoreSecrets(options, 'auth.tokenStorage', logger) };
+    return {
+      storage: tokenStorage,
+      name: 'auth.tokenStorage',
+      ...sharedStoreSecrets(options, 'auth.tokenStorage', logger),
+    };
   }
   const storage = await createStorage({ type: 'memory' });
-  return { storage, close: () => storage.disconnect() };
+  return { storage, name: 'memory', close: () => storage.disconnect() };
 }
 
 /**
  * Where the scope serves connect pages, and the secret their links are signed with: `VAULT_SECRET`, else `JWT_SECRET`,
- * else a random key of this process, with a warning. Undefined when no provider declares `connect`.
+ * else a random key of this process, with a warning. Undefined when no provider declares `connect`. Unlike the
+ * credentials' key, it may come from `JWT_SECRET`: a link lives minutes, keeps nothing at rest, and gets a key of its own.
  */
 function connectSiteOf(
   providers: ProviderRegistry,
@@ -349,33 +374,33 @@ function connectSiteOf(
 }
 
 /**
- * The secrets credentials in a shared store are encrypted with: `authProvidersVault.keys`, else `VAULT_SECRET` (else
- * `JWT_SECRET`, noted once per process) with the comma-separated `VAULT_SECRET_PREVIOUS`; warns without one.
+ * The secrets credentials in a shared store are encrypted with: `authProvidersVault.keys`, else `VAULT_SECRET` with the
+ * comma-separated `VAULT_SECRET_PREVIOUS`, never `JWT_SECRET`. Without one, production refuses to start, and
+ * development and tests encrypt with a random key of the process, with a warning.
+ *
+ * @throws VaultSecretRequiredError in production without `VAULT_SECRET` or `keys`
  */
 function sharedStoreSecrets(options: AuthProvidersVaultOptions, store: string, logger: FrontMcpLogger): VaultSecrets {
   if (options.keys?.length) return { keys: options.keys };
-  const vaultSecret = getEnv('VAULT_SECRET');
-  const pepper = vaultSecret || getEnv('JWT_SECRET');
+  const pepper = getEnv('VAULT_SECRET') || undefined;
   const previousPeppers = (getEnv('VAULT_SECRET_PREVIOUS') ?? '')
     .split(',')
     .map((secret) => secret.trim())
     .filter(Boolean);
   if (!pepper && previousPeppers.length > 0) {
     throw new AuthInvalidInputError(
-      'VAULT_SECRET_PREVIOUS needs a current secret: set VAULT_SECRET (or JWT_SECRET) to the secret to encrypt with',
+      'VAULT_SECRET_PREVIOUS needs a current secret: set VAULT_SECRET to the secret to encrypt with',
     );
   }
-  if (!pepper) {
-    logger.warn(
-      `authProvidersVault keeps credentials in ${store}, but neither VAULT_SECRET nor JWT_SECRET is set: ` +
-        'they are encrypted with a random key of this process, so other instances and a restart do not find them.',
-    );
-  } else if (!vaultSecret && !jwtSecretFallbackNoted) {
-    jwtSecretFallbackNoted = true;
-    logger.warn(
-      `authProvidersVault encrypts the credentials in ${store} with a key derived from JWT_SECRET, since VAULT_SECRET ` +
-        'is not set. 2.0 requires VAULT_SECRET: set it to the value of JWT_SECRET to keep reading them.',
-    );
-  }
-  return { pepper, previousPeppers };
+  if (pepper) return { pepper, previousPeppers };
+  if (isProduction()) throw new VaultSecretRequiredError(store);
+  logger.warn(
+    `authProvidersVault keeps credentials in ${store}, but VAULT_SECRET is not set: they are encrypted with a random ` +
+      'key of this process, so other instances and a restart do not find them, and production refuses to start.' +
+      (getEnv('JWT_SECRET')
+        ? ' 2.0 no longer derives the key from JWT_SECRET: set VAULT_SECRET to its value to read what 1.x stored.'
+        : '') +
+      ' (https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-025-the-authproviders-vault-requires-vault_secret)',
+  );
+  return {};
 }

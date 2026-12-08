@@ -31,14 +31,14 @@ async function connectToShop(serverOptions: Record<string, unknown>) {
     [
       {
         id: 'pet-catalog',
-        name: 'Pet catalog',
+        name: 'pet-catalog',
         description: 'Find pets.',
         instructions: '# Pets',
         operationIds: ['findPets'],
       },
       {
         id: 'store',
-        name: 'Store',
+        name: 'store',
         description: 'Count pets.',
         instructions: '# Store',
         operationIds: ['getInventory'],
@@ -137,7 +137,7 @@ describe.each([
   });
 
   it('refuses a skill under skills[] that the referenced definition does not allow', () => {
-    const skillWithoutInstructions = { id: 'store', name: 'Store', description: 'Count pets.' };
+    const skillWithoutInstructions = { id: 'store', name: 'store', description: 'Count pets.' };
 
     expect(validate({ skills: [{ skill: skillWithoutInstructions, isComplete: true }] })).toMatchObject({
       valid: false,

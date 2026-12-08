@@ -94,7 +94,8 @@ export class ListReposTool extends ToolContext {
 - Reading pre-formatted credentials via `await this.authProviders.headers('github')`
 - Letting the framework reject calls whose required credential is missing **before** `execute()` runs — a JSON-RPC `-32001` (MCP `UNAUTHORIZED`) error whose `data` carries `{ tool, providers: ['github'] }` (no auth-check boilerplate)
 
-The factory gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`. The server keeps the credential it
+The factory of this `user` provider gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`; a `global`
+provider's gets none of them (BC2-071). The server keeps the credential it
 returns and serves it to that user's later requests, in any session, so the factory runs once per user, not once per
 call. A kept credential lasts until it expires, or, without an expiry, for `defaultCacheTtl` (one hour). With a Redis
 or SQLite `auth.tokenStorage`, it is kept there, encrypted, for every instance; otherwise in memory.

@@ -6,11 +6,13 @@
  */
 
 import type { AuthLogger } from '../../common/auth-logger.interface';
+import type { CredentialProviderFailedError } from '../../errors/auth-internal.errors';
 import type { Credential } from '../../session';
 import type { AuthProvidersRegistry, NormalizedProviderConfig } from '../auth-providers.registry';
 import type { CredentialFactoryContext, ResolvedCredential } from '../auth-providers.types';
 import { CredentialCache } from '../credential-cache';
-import { extractCredentialExpiry } from '../credential-helpers';
+import { credentialFailureOf } from '../credential-failure';
+import { extractCredentialExpiry, factoryContextFor } from '../credential-helpers';
 
 /**
  * Result of eager loading
@@ -18,7 +20,7 @@ import { extractCredentialExpiry } from '../credential-helpers';
 export interface EagerLoadResult {
   /** Successfully loaded credentials */
   loaded: Map<string, ResolvedCredential>;
-  /** Failed provider names with errors */
+  /** Failed provider names with errors: a `CredentialProviderFailedError` for a factory that threw */
   failed: Map<string, Error>;
   /** Total loading time in ms */
   duration: number;
@@ -80,10 +82,8 @@ export class EagerCredentialLoader {
           this.logger?.warn(`Required eager credential "${name}" returned null`);
         }
       } else {
-        const providerName = (result.reason as { providerName?: string })?.providerName || 'unknown';
-        const error = result.reason instanceof Error ? result.reason : new Error(String(result.reason));
-        failed.set(providerName, error);
-        this.logger?.warn(`Failed to load eager credential "${providerName}":`, error.message);
+        const failure = result.reason as CredentialProviderFailedError;
+        failed.set(failure.provider, failure);
       }
     }
 
@@ -102,13 +102,11 @@ export class EagerCredentialLoader {
   ): Promise<T | null> {
     try {
       return await config.factory({
-        ...context,
+        ...factoryContextFor(config.scope, context),
         metadata: config.metadata,
       });
     } catch (error) {
-      // Add provider name to error for identification
-      (error as { providerName?: string }).providerName = config.name;
-      throw error;
+      throw credentialFailureOf(error, config.name, 'factory', this.logger);
     }
   }
 

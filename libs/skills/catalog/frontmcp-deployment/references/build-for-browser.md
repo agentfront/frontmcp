@@ -100,11 +100,26 @@ errors for development.
 
 ### Keys kept in browser storage
 
-A `KeyPersistence` from `@frontmcp/utils` that you build on a storage of your own (`new KeyPersistence({ storage })` or
+`createKeyPersistence()` from `@frontmcp/utils` keeps its key records in IndexedDB in a browser (`type: 'auto'` or
+`'indexeddb'`), or in localStorage (`'localstorage'`, and `'auto'` without IndexedDB), and encrypts each record at rest
+with AES-256-GCM: with `encryptionKey` (32 bytes kept outside browser storage) when you pass one, else with a
+non-extractable WebCrypto key it creates once and keeps in IndexedDB. The IndexedDB records sit under
+`frontmcp:keys-v2:<kid>` in the `frontmcp` database; the clear-text records 1.x wrote under `frontmcp:keys:` are
+encrypted when it opens, then deleted. WebCrypto is missing on a page served over plain `http://` (other than
+localhost): pass `encryptionKey` there, or `'indexeddb'` throws `IndexedDBKeyRequiredError`.
+
+```typescript
+import { createKeyPersistence } from '@frontmcp/utils';
+
+const keys = await createKeyPersistence();
+const session = await keys.getOrCreateSecret('session');
+```
+
+A `KeyPersistence` that you build on a storage of your own (`new KeyPersistence({ storage })` or
 `createKeyPersistenceWithStorage(storage)`) uses that storage as it is. A storage that writes values as clear text
-into browser storage the page's scripts can read declares `readonly writesPlaintext = true`; `KeyPersistence` then logs
-one warning. Set `requireEncryptedStorage: true` to refuse such a storage instead: the constructor throws
-`PlaintextKeyStorageError`.
+into browser storage the page's scripts can read declares `readonly writesPlaintext = true`, as a `LocalStorageAdapter`
+or `IndexedDBStorageAdapter` without an `encryptionKey` does; `KeyPersistence` then logs one warning. Set
+`requireEncryptedStorage: true` to refuse such a storage instead: the constructor throws `PlaintextKeyStorageError`.
 
 ```typescript
 import { KeyPersistence, PlaintextKeyStorageError } from '@frontmcp/utils';

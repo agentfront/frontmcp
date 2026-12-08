@@ -150,14 +150,20 @@ describe('bundleSkillFiles', () => {
 
 describe('readBundleSkills', () => {
   function clientServing(options: {
-    index: Array<{ type: string; name?: string }>;
+    listed: string[];
     skills: Record<string, Record<string, unknown>>;
     searchError?: string;
   }): BundleSkillsClient & { loads: string[][] } {
     const loads: string[][] = [];
     return {
       loads,
-      readResource: async () => ({ contents: [{ text: JSON.stringify({ skills: options.index }) }] }),
+      listSkills: async () => ({
+        skills: options.listed.map((name) => ({
+          uri: `skill://${name}/SKILL.md`,
+          frontmatter: { name, description: 'd' },
+          resources: [],
+        })),
+      }),
       callTool: async (name, args) => {
         if (name === 'search_skill') {
           return options.searchError
@@ -173,20 +179,15 @@ describe('readBundleSkills', () => {
     };
   }
 
-  it("loads the caller's skills from the index and keeps the bundle's, sorted by id", async () => {
+  it("loads the caller's skills skills/list lists and keeps the bundle's, sorted by id", async () => {
     const client = clientServing({
-      index: [
-        { type: 'skill-md', name: 'Invoices' },
-        { type: 'skill-md', name: 'math-helper' },
-        { type: 'mcp-resource-template' },
-        { type: 'skill-md', name: 'Guarded action' },
-      ],
+      listed: ['invoices', 'math-helper', 'guarded-action'],
       skills: {
-        Invoices: { id: 'invoices', name: 'Invoices', description: 'd', instructions: 'i', bundleVersion: '2.0.0' },
+        invoices: { id: 'invoices', name: 'invoices', description: 'd', instructions: 'i', bundleVersion: '2.0.0' },
         'math-helper': { id: 'math-helper', name: 'math-helper', description: 'd', instructions: 'i' },
-        'Guarded action': {
+        'guarded-action': {
           id: 'guarded',
-          name: 'Guarded action',
+          name: 'guarded-action',
           description: 'd',
           instructions: 'i',
           bundleVersion: '2.0.0',
@@ -201,13 +202,13 @@ describe('readBundleSkills', () => {
       ['guarded', 2],
       ['invoices', 0],
     ]);
-    expect(client.loads).toEqual([['Invoices', 'math-helper', 'Guarded action']]);
+    expect(client.loads).toEqual([['invoices', 'math-helper', 'guarded-action']]);
   });
 
   it('loads ten skills per load_skill call', async () => {
     const names = Array.from({ length: 12 }, (_, position) => `skill-${position}`);
     const client = clientServing({
-      index: names.map((name) => ({ type: 'skill-md', name })),
+      listed: names,
       skills: Object.fromEntries(
         names.map((name) => [name, { id: name, name, description: 'd', instructions: 'i', bundleVersion: '1' }]),
       ),
@@ -219,7 +220,7 @@ describe('readBundleSkills', () => {
 
   it('fails when the server has no bundle loaded, rather than reading no skills', async () => {
     const client = clientServing({
-      index: [],
+      listed: [],
       skills: {},
       searchError: 'No skill bundle is loaded: bundle acme:billing@1.4.0 was not applied',
     });
@@ -227,10 +228,10 @@ describe('readBundleSkills', () => {
     await expect(readBundleSkills(client)).rejects.toThrow('No skill bundle is loaded');
   });
 
-  it('fails when a skill the index lists does not load', async () => {
-    const client = clientServing({ index: [{ type: 'skill-md', name: 'Invoices' }], skills: {} });
+  it('fails when a skill skills/list lists does not load', async () => {
+    const client = clientServing({ listed: ['invoices'], skills: {} });
 
-    await expect(readBundleSkills(client)).rejects.toThrow('Skill "Invoices" not found');
+    await expect(readBundleSkills(client)).rejects.toThrow('Skill "invoices" not found');
   });
 });
 

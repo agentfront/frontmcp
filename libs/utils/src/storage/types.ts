@@ -34,6 +34,12 @@ export interface SetOptions {
   ifExists?: boolean;
 }
 
+/** Options of `addToSet`. */
+export interface SetMemberOptions {
+  /** How long the members added live at least, in seconds; unset, the set keeps no expiry. */
+  ttlSeconds?: number;
+}
+
 /**
  * Entry for batch set operations.
  */
@@ -81,7 +87,7 @@ export type Unsubscribe = () => Promise<void>;
 export interface StorageAdapter {
   /**
    * True when values are written as clear text into browser storage that the page's own scripts can read, such as
-   * localStorage without an encryption key. Callers that store secrets check it.
+   * a `LocalStorageAdapter` or `IndexedDBStorageAdapter` without an encryption key. Callers that store secrets check it.
    */
   readonly writesPlaintext?: boolean;
 
@@ -312,6 +318,29 @@ export interface StorageAdapter {
   setIfEquals?(key: string, expectedValue: string, value: string): Promise<boolean>;
 
   /**
+   * Atomically add members to the set at `key`, creating it. The set lives at least as long as each member added: with
+   * `ttlSeconds` its TTL is raised to that (never lowered, and never added to a set that has no expiry); without, the
+   * set keeps no expiry. One key per call, so it runs on a Redis Cluster too (memory, Redis, Upstash, SQLite).
+   *
+   * @throws StorageNotSupportedError if the backend has no sets
+   */
+  addToSet?(key: string, members: string[], options?: SetMemberOptions): Promise<void>;
+
+  /**
+   * Atomically remove members from the set at `key`; a set left empty is deleted.
+   *
+   * @throws StorageNotSupportedError if the backend has no sets
+   */
+  removeFromSet?(key: string, members: string[]): Promise<void>;
+
+  /**
+   * The members of the set at `key`, in no particular order; none when it is missing.
+   *
+   * @throws StorageNotSupportedError if the backend has no sets
+   */
+  setMembers?(key: string): Promise<string[]>;
+
+  /**
    * A number that changes whenever another connection commits a write (SQLite's `PRAGMA data_version`),
    * so a change feed can tell cheaply that another process wrote. Only the SQLite adapter has it.
    */
@@ -411,6 +440,15 @@ export interface NamespacedStorage extends StorageAdapter {
 
   /** {@link StorageAdapter.setIfEquals}; throws StorageNotSupportedError when the adapter has none. */
   setIfEquals(key: string, expectedValue: string, value: string): Promise<boolean>;
+
+  /** {@link StorageAdapter.addToSet}; throws StorageNotSupportedError when the adapter has none. */
+  addToSet(key: string, members: string[], options?: SetMemberOptions): Promise<void>;
+
+  /** {@link StorageAdapter.removeFromSet}; throws StorageNotSupportedError when the adapter has none. */
+  removeFromSet(key: string, members: string[]): Promise<void>;
+
+  /** {@link StorageAdapter.setMembers}; throws StorageNotSupportedError when the adapter has none. */
+  setMembers(key: string): Promise<string[]>;
 
   /**
    * Get the underlying root adapter (for advanced use).

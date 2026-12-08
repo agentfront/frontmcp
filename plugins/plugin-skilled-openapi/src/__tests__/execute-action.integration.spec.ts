@@ -56,7 +56,7 @@ const bundle = {
   skills: [
     {
       id: 'billing-admin',
-      name: 'Billing administration',
+      name: 'billing-administration',
       description: 'Look up and void invoices.',
       instructions: '# Billing administration',
       operationIds: ['getInvoice', 'voidInvoice'],
@@ -64,7 +64,7 @@ const bundle = {
     },
     {
       id: 'invoices',
-      name: 'Invoices',
+      name: 'invoices',
       description: 'Look up and refund invoices.',
       instructions: '# Invoices',
       operationIds: ['getInvoice', 'listInvoices', 'refundInvoice', 'getBalance', 'getReport', 'exportInvoices'],

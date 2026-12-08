@@ -40,14 +40,14 @@ const operation = (operationId: string, httpMethod: string, pathTemplate: string
 
 const invoicesSkill = {
   id: 'invoices',
-  name: 'Invoices',
+  name: 'invoices',
   description: 'Look up invoices.',
   instructions: '# Invoices',
   operationIds: ['getInvoice'],
 };
 const adminSkill = {
   id: 'billing-admin',
-  name: 'Billing administration',
+  name: 'billing-administration',
   description: 'Look up and void invoices.',
   instructions: '# Billing administration',
   operationIds: ['getInvoice', 'voidInvoice'],

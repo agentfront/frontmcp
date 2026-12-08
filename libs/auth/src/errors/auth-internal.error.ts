@@ -26,7 +26,7 @@ export abstract class AuthInternalError extends Error {
   /**
    * HTTP status code equivalent.
    */
-  readonly statusCode = 500;
+  readonly statusCode: number = 500;
 
   /**
    * Error code for categorization.

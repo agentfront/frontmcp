@@ -1,0 +1,235 @@
+/**
+ * A provider's `onRevoke` (#1674): it revokes the credential upstream on `revoke()`, `revokeAll()` and `deleteUser()`,
+ * before the source and the vault delete their copies. A failure is logged without its message and reported, and the
+ * copies are still deleted, unless `strictRevoke` is set: then nothing is deleted and the failure is thrown.
+ */
+import { MemoryStorageAdapter } from '@frontmcp/utils';
+
+import type { AuthLogger } from '../../common/auth-logger.interface';
+import { CredentialChangeRefusedError, CredentialProviderFailedError } from '../../errors/auth-internal.errors';
+import type { AuthorizationVault, Credential } from '../../session';
+import { AuthProvidersAccessorImpl } from '../auth-providers.accessor.impl';
+import { AuthProvidersRegistry } from '../auth-providers.registry';
+import type {
+  CredentialProviderConfig,
+  CredentialRevokeContext,
+  CredentialSource,
+  CredentialUseEvent,
+} from '../auth-providers.types';
+import { AuthProvidersVault } from '../auth-providers.vault';
+import { CredentialCache } from '../credential-cache';
+import { LazyCredentialLoader } from '../credential-loaders/lazy-loader';
+import { createUpstreamRevoker, UPSTREAM_REVOKE_TIMEOUT_MS } from '../credential-upstream-revoke';
+
+const CRM_TOKEN = 'crm-placeholder-upstream-token';
+const CALLER = { user: { sub: 'alice' }, sessionId: 'alice-session' };
+
+type Revoked = { provider: string; token: string; context: Omit<CredentialRevokeContext, 'signal'> };
+
+function provider(name: string, extra: Partial<CredentialProviderConfig> = {}): CredentialProviderConfig {
+  return { name, scope: 'user', loading: 'lazy', factory: async () => null, ...extra };
+}
+
+async function setUp(providers: CredentialProviderConfig[], source?: CredentialSource, steps: string[] = []) {
+  const storage = new MemoryStorageAdapter({ enableSweeper: false });
+  await storage.connect();
+  const registry = new AuthProvidersRegistry({ providers });
+  const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  const uses: CredentialUseEvent[] = [];
+  const vault = new AuthProvidersVault(storage, {
+    pepper: 'upstream-revoke-spec',
+    source,
+    knownProviders: () => registry.getNames(),
+    upstreamRevoker: createUpstreamRevoker(registry, logger as unknown as AuthLogger, (use) => void uses.push(use)),
+  });
+  const deletes = jest.spyOn(storage, 'delete');
+  deletes.mockImplementation(async (key) => {
+    steps.push(`vault.delete ${key.slice(key.lastIndexOf(':') + 1)}`);
+    return MemoryStorageAdapter.prototype.delete.call(storage, key);
+  });
+  const accessor = new AuthProvidersAccessorImpl(
+    registry,
+    vault,
+    new CredentialCache(),
+    new LazyCredentialLoader(),
+    { sessionId: 'alice-session', userSub: 'alice', vault: {} as AuthorizationVault },
+    undefined,
+    CALLER,
+    source,
+  );
+  return { accessor, vault, logger, uses };
+}
+
+function recording(revoked: Revoked[], steps?: string[]) {
+  return async (credential: Credential, { signal, ...context }: CredentialRevokeContext) => {
+    expect(signal).toBeInstanceOf(AbortSignal);
+    steps?.push(`onRevoke ${context.provider}`);
+    revoked.push({ provider: context.provider, token: credential.type === 'bearer' ? credential.token : '', context });
+  };
+}
+
+const failing = async () => {
+  throw Object.assign(new Error(`revocation endpoint refused token=${CRM_TOKEN}`), { status: 503 });
+};
+
+describe('onRevoke', () => {
+  it('runs on revoke() with the kept credential, before the source and the vault delete it', async () => {
+    const revoked: Revoked[] = [];
+    const steps: string[] = [];
+    const source: CredentialSource = {
+      get: async () => null,
+      delete: async ({ provider: name }) => void steps.push(`source.delete ${name}`),
+    };
+    const crm = provider('crm', { metadata: { revocationUrl: 'https://crm.example.com/revoke' } });
+    const env = await setUp([{ ...crm, onRevoke: recording(revoked, steps) }], source, steps);
+    await env.accessor.set('crm', { type: 'bearer', token: CRM_TOKEN });
+    steps.length = 0;
+
+    await env.accessor.revoke('crm');
+
+    expect(revoked).toEqual([
+      {
+        provider: 'crm',
+        token: CRM_TOKEN,
+        context: {
+          provider: 'crm',
+          scope: 'user',
+          reason: 'revoke',
+          caller: CALLER,
+          metadata: { revocationUrl: 'https://crm.example.com/revoke' },
+        },
+      },
+    ]);
+    expect(steps).toEqual(['onRevoke crm', 'source.delete crm', 'vault.delete crm']);
+    expect(await env.accessor.has('crm')).toBe(false);
+  });
+
+  it('runs on revokeAll() for each kept credential that has one, and on deleteUser() before the source', async () => {
+    const revoked: Revoked[] = [];
+    const steps: string[] = [];
+    const source: CredentialSource = {
+      get: async () => null,
+      delete: async () => undefined,
+      deleteUser: async () => void steps.push('source.deleteUser'),
+    };
+    const env = await setUp(
+      [
+        provider('crm', { onRevoke: recording(revoked, steps) }),
+        provider('notes', { scope: 'session', onRevoke: recording(revoked, steps) }),
+        provider('jira'),
+      ],
+      source,
+    );
+    await env.accessor.set('crm', { type: 'bearer', token: CRM_TOKEN });
+    await env.accessor.set('notes', { type: 'bearer', token: 'notes-placeholder' });
+    await env.accessor.set('jira', { type: 'bearer', token: 'jira-placeholder' });
+
+    expect((await env.accessor.revokeAll()).sort()).toEqual(['crm', 'jira', 'notes']);
+    expect(revoked.map(({ provider: name, context }) => [name, context.reason]).sort()).toEqual([
+      ['crm', 'revoke-all'],
+      ['notes', 'revoke-all'],
+    ]);
+
+    await env.accessor.set('crm', { type: 'bearer', token: 'crm-again' });
+    steps.length = 0;
+    expect(await env.vault.deleteUser({ sub: 'alice' })).toEqual(['crm']);
+    expect(steps).toEqual(['onRevoke crm', 'source.deleteUser']);
+    expect(revoked.at(-1)).toMatchObject({ token: 'crm-again', context: { reason: 'user-deleted' } });
+  });
+
+  it('is not run for a credential nothing keeps', async () => {
+    const onRevoke = jest.fn();
+    const env = await setUp([provider('crm', { onRevoke })]);
+
+    await env.accessor.revoke('crm');
+    await env.accessor.revokeAll();
+
+    expect(onRevoke).not.toHaveBeenCalled();
+  });
+
+  it('logs a failure without its message, reports it, and still deletes the credential', async () => {
+    const env = await setUp([provider('crm', { onRevoke: failing })]);
+    await env.accessor.set('crm', { type: 'bearer', token: CRM_TOKEN });
+
+    await env.accessor.revoke('crm');
+
+    expect(await env.accessor.has('crm')).toBe(false);
+    expect(env.uses).toEqual([
+      {
+        type: 'revoke-error',
+        providers: ['crm'],
+        caller: CALLER,
+        at: expect.any(Number),
+        reason: 'revoke',
+        errorId: expect.stringMatching(/^err_/),
+      },
+    ]);
+    expect(env.logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('The credential of auth provider "crm" could not be revoked upstream'),
+      { name: 'Error', status: 503 },
+    );
+    expect(JSON.stringify(env.logger.warn.mock.calls)).not.toContain(CRM_TOKEN);
+    expect(JSON.stringify(env.logger.debug.mock.calls)).not.toContain(CRM_TOKEN);
+  });
+
+  it('with strictRevoke, throws the failure and deletes nothing, so calling again retries', async () => {
+    const revoked: Revoked[] = [];
+    const onRevoke = jest.fn<Promise<void>, []>(failing);
+    const env = await setUp([
+      provider('crm', { onRevoke, strictRevoke: true }),
+      provider('jira', { onRevoke: recording(revoked) }),
+    ]);
+    await env.accessor.set('crm', { type: 'bearer', token: CRM_TOKEN });
+    await env.accessor.set('jira', { type: 'bearer', token: 'jira-placeholder' });
+
+    const single = await env.accessor.revoke('crm').catch((error: unknown) => error);
+    const all = await env.accessor.revokeAll().catch((error: unknown) => error);
+    const deleted = await env.vault.deleteUser({ sub: 'alice' }).catch((error: unknown) => error);
+
+    for (const error of [single, all, deleted]) {
+      expect(error).toBeInstanceOf(CredentialProviderFailedError);
+      expect(error).toMatchObject({ provider: 'crm', stage: 'revoke', failure: { name: 'Error', status: 503 } });
+    }
+    expect(await env.accessor.has('crm')).toBe(true);
+    expect(await env.accessor.has('jira')).toBe(true);
+    expect(revoked.map(({ context }) => context.reason)).toEqual(['revoke-all', 'user-deleted']);
+
+    onRevoke.mockResolvedValue(undefined);
+    expect((await env.accessor.revokeAll()).sort()).toEqual(['crm', 'jira']);
+  });
+
+  it('counts an onRevoke that runs longer than the timeout as failed, and aborts its signal', async () => {
+    jest.useFakeTimers({ doNotFake: ['Date', 'performance'] });
+    try {
+      let signal: AbortSignal | undefined;
+      const env = await setUp([
+        provider('crm', {
+          strictRevoke: true,
+          onRevoke: (_credential, context) => {
+            signal = context.signal;
+            return new Promise(() => undefined);
+          },
+        }),
+      ]);
+      await env.accessor.set('crm', { type: 'bearer', token: CRM_TOKEN });
+
+      const revoking = env.accessor.revoke('crm').catch((error: unknown) => error);
+      await jest.advanceTimersByTimeAsync(UPSTREAM_REVOKE_TIMEOUT_MS);
+
+      expect(await revoking).toMatchObject({ stage: 'revoke', failure: { name: 'TimeoutError' } });
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('is never run for a global provider, which a caller cannot revoke', async () => {
+    const onRevoke = jest.fn();
+    const env = await setUp([provider('billing', { scope: 'global', onRevoke })]);
+
+    await expect(env.accessor.revoke('billing')).rejects.toThrow(CredentialChangeRefusedError);
+    await env.accessor.revokeAll();
+
+    expect(onRevoke).not.toHaveBeenCalled();
+  });
+});

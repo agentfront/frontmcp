@@ -954,8 +954,9 @@ skillsCmd
         if (skills.length === 0) { console.log('No skills available.'); return; }
         console.log('\\n  Available Skills (' + skills.length + '):\\n');
         skills.forEach(function(s) {
-          var desc = s.description ? s.description.split('. Use when')[0] : '';
-          console.log('  ' + (s.name || s.id));
+          var frontmatter = s.frontmatter || {};
+          var desc = frontmatter.description ? String(frontmatter.description).split('. Use when')[0] : '';
+          console.log('  ' + (frontmatter.name || s.uri));
           if (desc) console.log('    ' + desc);
           console.log('');
         });

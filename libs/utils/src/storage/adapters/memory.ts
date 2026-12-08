@@ -8,9 +8,10 @@
 import { EventEmitter } from '#event-emitter';
 
 import { StorageOperationError } from '../errors';
-import type { MemoryAdapterOptions, MessageHandler, SetOptions, Unsubscribe } from '../types';
+import type { MemoryAdapterOptions, MessageHandler, SetMemberOptions, SetOptions, Unsubscribe } from '../types';
 import { createGlobMatcher } from '../utils/pattern';
-import { expiresAtToTTL, isExpired, ttlToExpiresAt, validateTTL } from '../utils/ttl';
+import { parseStoredSet, serializeStoredSet, storedSetTtlMs } from '../utils/stored-set';
+import { expiresAtToTTL, isExpired, ttlToExpiresAt, validateOptionalTTL, validateTTL } from '../utils/ttl';
 import { BaseStorageAdapter } from './base';
 
 /**
@@ -204,6 +205,40 @@ export class MemoryStorageAdapter extends BaseStorageAdapter {
     if (!entry || isExpired(entry.expiresAt) || entry.value !== expectedValue) return false;
     await this.doSet(key, value);
     return true;
+  }
+
+  override async addToSet(key: string, members: string[], options?: SetMemberOptions): Promise<void> {
+    this.ensureConnected();
+    validateOptionalTTL(options?.ttlSeconds);
+    if (members.length === 0) return;
+    const entry = this.liveEntry(key);
+    const remainingMs = !entry ? null : entry.expiresAt === undefined ? -1 : entry.expiresAt - Date.now();
+    const ttlMs = storedSetTtlMs(remainingMs, options?.ttlSeconds);
+    const value = serializeStoredSet([...parseStoredSet(key, entry?.value ?? null), ...members]);
+    await this.doSet(key, value, ttlMs === undefined ? undefined : { ttlSeconds: Math.ceil(ttlMs / 1000) });
+  }
+
+  override async removeFromSet(key: string, members: string[]): Promise<void> {
+    this.ensureConnected();
+    const entry = this.liveEntry(key);
+    if (!entry) return;
+    const removed = new Set(members);
+    const left = parseStoredSet(key, entry.value).filter((member) => !removed.has(member));
+    if (left.length === 0) {
+      this.deleteEntry(key);
+      return;
+    }
+    entry.value = serializeStoredSet(left);
+  }
+
+  override async setMembers(key: string): Promise<string[]> {
+    this.ensureConnected();
+    return parseStoredSet(key, this.liveEntry(key)?.value ?? null);
+  }
+
+  private liveEntry(key: string): MemoryEntry | undefined {
+    const entry = this.store.get(key);
+    return entry && !isExpired(entry.expiresAt) ? entry : undefined;
   }
 
   async exists(key: string): Promise<boolean> {
