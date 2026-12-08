@@ -91,9 +91,12 @@ class CheckedOnceTool extends ToolContext {
   }
 }
 
+let edits = 0;
+
 @Tool({ name: 'edited', inputSchema: {}, outputSchema: { n: z.number() }, idempotent: true })
 class EditedTool extends ToolContext {
   async execute() {
+    edits += 1;
     return { n: 1 };
   }
 }
@@ -101,11 +104,22 @@ class EditedTool extends ToolContext {
 @Tool({ name: 'repaired', inputSchema: {}, outputSchema: { n: z.number() }, idempotent: true })
 class RepairedTool extends ToolContext {
   async execute() {
+    edits += 1;
     return { n: 'three' } as unknown as { n: number };
   }
 }
 
-/** Edits the output of `edited` and `repaired` in place, as a hook after execute() may. */
+let hookFails = true;
+
+@Tool({ name: 'hook_failed', inputSchema: {}, outputSchema: { n: z.number() }, idempotent: true })
+class HookFailedTool extends ToolContext {
+  async execute() {
+    edits += 1;
+    return { n: edits };
+  }
+}
+
+/** Edits the output of `edited` and `repaired` in place, as a hook after execute() may, and fails `hook_failed`. */
 @Plugin({ name: 'output-editor' })
 class OutputEditorPlugin {
   @ToolHook.Did('execute')
@@ -115,6 +129,34 @@ class OutputEditorPlugin {
     if (!output) return;
     if (name === 'edited') output.n = 2;
     if (name === 'repaired') output.n = 3;
+    if (name === 'hook_failed' && hookFails) throw new Error('hook failed');
+  }
+}
+
+let bigChecks = 0;
+
+/** An output schema that turns a bigint into a number, and accepts the first value it checks only. */
+const bigintOnceOutput = {
+  '~standard': {
+    version: 1 as const,
+    vendor: 'test',
+    validate: (value: unknown) =>
+      ++bigChecks === 1
+        ? { value: { n: Number((value as { n: bigint }).n) } }
+        : { issues: [{ message: 'checked more than once' }] },
+  },
+};
+
+@Tool({
+  name: 'big',
+  inputSchema: {},
+  outputSchema: bigintOnceOutput,
+  outputJsonSchema: { type: 'object', properties: { n: { type: 'number' } } },
+  idempotent: true,
+})
+class BigTool extends ToolContext {
+  async execute() {
+    return { n: 7n };
   }
 }
 
@@ -168,6 +210,8 @@ class CheckoutTool extends ToolContext {
     CheckedOnceTool,
     EditedTool,
     RepairedTool,
+    HookFailedTool,
+    BigTool,
     ReceiptCardTool,
     EchoKeyTool,
     CheckoutTool,
@@ -269,16 +313,50 @@ describe('idempotent tools', () => {
     expect(quotes).toBe(2);
   });
 
-  it('sends the output a hook after execute() edited in place, checked again', async () => {
+  it('sends and keeps the output a hook after execute() edited in place, checked again', async () => {
+    edits = 0;
     const edited = await server.callTool('checkout', { key: 'edit-1', amount: 0, target: 'edited' }, alice);
+    const repeat = await server.callTool('checkout', { key: 'edit-1', amount: 0, target: 'edited' }, alice);
 
     expect(edited.structuredContent).toMatchObject({ inner: { n: 2 } });
+    expect(repeat.structuredContent).toMatchObject({
+      inner: { n: 2 },
+      meta: { 'frontmcp/idempotency': { replayed: true } },
+    });
+    expect(edits).toBe(1);
   });
 
-  it('sends the output a hook after execute() repaired in place, not the refusal of the output before it', async () => {
+  it('sends and keeps the output a hook after execute() repaired in place, not a refusal of the output before it', async () => {
+    edits = 0;
     const repaired = await server.callTool('checkout', { key: 'repair-1', amount: 0, target: 'repaired' }, alice);
+    const repeat = await server.callTool('checkout', { key: 'repair-1', amount: 0, target: 'repaired' }, alice);
 
     expect(repaired.structuredContent).toMatchObject({ inner: { n: 3 } });
+    expect(repeat.structuredContent).toMatchObject({
+      inner: { n: 3 },
+      meta: { 'frontmcp/idempotency': { replayed: true } },
+    });
+    expect(edits).toBe(1);
+  });
+
+  it('frees the key of a call a hook after execute() failed, so the call can be sent again', async () => {
+    edits = 0;
+    hookFails = true;
+    const failed = await server.callTool('checkout', { key: 'hook-1', amount: 0, target: 'hook_failed' }, alice);
+    hookFails = false;
+    const retried = await server.callTool('checkout', { key: 'hook-1', amount: 0, target: 'hook_failed' }, alice);
+
+    expect(failed.structuredContent).toEqual({ failed: 'SERVER_ERROR' });
+    expect(retried.structuredContent).toMatchObject({ inner: { n: 2 }, meta: null });
+  });
+
+  it('checks an output JSON cannot hold, such as a bigint, once, and replays the answer it was sent as', async () => {
+    const first = await server.callTool('checkout', { key: 'big-1', amount: 0, target: 'big' }, alice);
+    const repeat = await server.callTool('checkout', { key: 'big-1', amount: 0, target: 'big' }, alice);
+
+    expect(first.structuredContent).toMatchObject({ inner: { n: 7 } });
+    expect(repeat.structuredContent).toMatchObject({ inner: { n: 7 } });
+    expect(bigChecks).toBe(1);
   });
 
   it('sends the original caller the answer its replays send, checked by the outputSchema once', async () => {

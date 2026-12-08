@@ -6,7 +6,6 @@ import { CallToolRequestSchema, CallToolResultSchema, type AuthInfo } from '@fro
 import type { ToolResponseContent } from '@frontmcp/uipack/adapters';
 import {
   awaitOutsideRequest,
-  canonicalJson,
   escapeControlCharacters,
   findNonFiniteNumber,
   getRuntimeContext,
@@ -364,14 +363,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
   logger = this.scopeLogger.child('CallToolFlow');
 
-  /** The output the UI renders, parsed once per unchanged output (see {@link uiOutputOf}). */
-  private declaredUiOutput?: { output: unknown; snapshot: string; value: unknown };
-  /** The tool's output as its `outputSchema` parses it, once per unchanged output (see {@link parsedOutput}). */
-  private outputParse?: {
-    output: unknown;
-    snapshot: string;
-    parsed: ReturnType<CallToolEntry['safeParseOutputAsync']>;
-  };
+  /** The output the UI renders, parsed once per output (see {@link uiOutputOf}). */
+  private declaredUiOutput?: { output: unknown; value: unknown };
+  /** The key this call claimed and holds from execute() until finalize settles it with the answer it sends. */
+  private idempotentClaim?: Extract<IdempotencyClaim, { replay: false }>;
   /** An idempotent call's stored answer this call replays, as `execute` set it, with the data its UI rendered. */
   private replay?: { output: unknown; ui?: IdempotentAnswer['ui'] };
   /** The arguments `checkEntryAuthorities` parsed and decided on, which `validateInput` hands the tool. */
@@ -1457,6 +1452,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       this.logger.verbose('execute:done (idempotent replay)');
       return;
     }
+    this.idempotentClaim = idempotency;
 
     const running = runOnSurface(callSurfaceOf(this.input.ctx), () =>
       runAsTool(runningToolOf(tool), async () => {
@@ -1469,18 +1465,17 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     try {
       await (timeoutMs ? withTimeout(() => running, timeoutMs, tool.metadata.name) : running);
       this.redactExecuteOutput(toolContext);
-      await this.settleIdempotentCall(idempotency, toolContext.output);
       this.logger.verbose('execute:done');
     } catch (error) {
       // `this.respond(value)` set the output and ends execute(), which validateOutput and finalize treat as returned
       if (error instanceof FlowControl && error.type === 'respond') {
         this.redactExecuteOutput(toolContext);
-        await this.settleIdempotentCall(idempotency, toolContext.output);
         this.logger.verbose('execute:done (respond)');
         return;
       }
       const redaction = redactHandedOutCredentialsInError(this.credentialsRequest(), error);
       if (redaction?.firstInRequest) this.warnRedactedCredentials(redaction.providers, 'threw an error carrying');
+      this.idempotentClaim = undefined;
       // A timed-out call may still run: its key stays held until it stops and its lease ends, so no repeat runs it
       if (error instanceof ExecutionTimeoutError) idempotency?.holdWhile(running);
       else await idempotency?.release();
@@ -1617,59 +1612,35 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Keep the answer a successful result is sent as for the call's key, or the refusal of an output finalize refuses
-   * (the tool ran, so a repeat gets the refusal and does not run it again), or free the key of a failed result, so the
-   * call can be sent again.
+   * Settle the key this call holds with what finalize did: keep the answer it sent, or the refusal of an output it
+   * refused (the tool ran, so a repeat gets the refusal and does not run it again); free the key of a failed result or
+   * a failed run, so the call can be sent again.
    */
-  private async settleIdempotentCall(claim: IdempotencyClaim | undefined, output: unknown): Promise<void> {
-    if (!claim || claim.replay) return;
+  private async settleIdempotentCall(record: IdempotentRecord | undefined): Promise<void> {
+    const claim = this.idempotentClaim;
+    if (!claim) return;
+    this.idempotentClaim = undefined;
     try {
-      if (isFailedResult(output)) return await claim.release();
-      const answer: IdempotentRecord = (await this.idempotentAnswerOf(output)) ?? { refused: 'INVALID_OUTPUT' };
-      await claim.complete(answer);
+      await (record ? claim.complete(record) : claim.release());
     } catch (error) {
-      this.logger.warn('execute: could not store the idempotent result; a repeat runs the tool again', {
+      this.logger.warn('finalize: could not store the idempotent result; a repeat runs the tool again', {
         error: error instanceof Error ? error.message : String(error),
       });
       await claim.release().catch(() => undefined);
     }
   }
 
-  /**
-   * The answer finalize sends for the tool's output, which a replay sends again, with the data a UI tool's UI renders;
-   * undefined for an output it refuses.
-   */
-  private async idempotentAnswerOf(output: unknown): Promise<IdempotentAnswer | undefined> {
+  /** The answer finalize sent for the tool's output, which a replay sends again, with the data a UI tool's UI renders. */
+  private async idempotentAnswerOf(
+    output: unknown,
+    parsed: z.infer<typeof outputSchema>,
+  ): Promise<IdempotentAnswer | undefined> {
+    if (!this.idempotentClaim || isFailedResult(output)) return undefined;
     const { tool } = this.state.required;
-    const policies = toolOutputPolicies(tool, this.scope);
-    const parsed = await this.parsedOutput(tool, output);
-    if (!parsed.success) return undefined;
-    if (!resolveAllowNonFinite(...policies) && findNonFiniteNumber(parsed.data)) return undefined;
     const ownMeta = typeof output === 'object' && output !== null ? Reflect.get(output, '_meta') : undefined;
     const answer =
-      typeof ownMeta === 'object' && ownMeta !== null
-        ? { ...parsed.data, _meta: { ...parsed.data._meta, ...ownMeta } }
-        : parsed.data;
+      typeof ownMeta === 'object' && ownMeta !== null ? { ...parsed, _meta: { ...parsed._meta, ...ownMeta } } : parsed;
     return hasUIConfig(tool.metadata) ? { answer, ui: { data: await this.uiOutputOf(output) } } : { answer };
-  }
-
-  /**
-   * The tool's output as its `outputSchema` parses it: an output already parsed for this call is not parsed again,
-   * unless a hook edited it in place since.
-   */
-  private parsedOutput(tool: CallToolEntry, output: unknown): ReturnType<CallToolEntry['safeParseOutputAsync']> {
-    const snapshot = outputSnapshot(output);
-    const cached = this.outputParse;
-    if (cached && cached.output === output && cached.snapshot === snapshot) return cached.parsed;
-    const policies = toolOutputPolicies(tool, this.scope);
-    const parsed = tool.safeParseOutputAsync(output, {
-      undeclaredKeys: resolveUndeclaredKeysPolicy(...policies),
-      onUndeclaredKeys: (keyPaths) => this.warnUndeclaredKeysOnce(tool, keyPaths),
-      validateStructuredContent: resolveStructuredContentValidation(...policies),
-      onInvalidStructuredContent: () => this.warnInvalidStructuredContentOnce(tool),
-    });
-    this.outputParse = snapshot === undefined ? undefined : { output, snapshot, parsed };
-    return parsed;
   }
 
   @Stage('validateOutput')
@@ -1938,12 +1909,15 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     try {
       await this.finalizeAnswer();
     } catch (error) {
+      // Settles an idempotent call's key unless the answer already did: a refusal is kept, any other failure frees it
+      await this.settleIdempotentCall(error instanceof InvalidOutputError ? { refused: 'INVALID_OUTPUT' } : undefined);
       // A failed finalize (an output off its schema) stops the stages after it, `countCall` included
       const failure = error instanceof FlowControl ? (error.type === 'fail' ? failureOf(error) : undefined) : error;
       if (failure !== undefined)
         this.countCallOnce(failure instanceof Error ? failure : new InternalMcpError(String(failure)));
       throw error;
     }
+    await this.settleIdempotentCall(undefined);
   }
 
   private async finalizeAnswer() {
@@ -1970,9 +1944,14 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       return;
     }
 
-    // Parse and construct the MCP-compliant output; an idempotent call's output was parsed when its answer was kept
+    // Parse and construct the MCP-compliant output
     const outputPolicies = toolOutputPolicies(tool, this.scope);
-    const parseResult = await this.parsedOutput(tool, rawOutput);
+    const parseResult = await tool.safeParseOutputAsync(rawOutput, {
+      undeclaredKeys: resolveUndeclaredKeysPolicy(...outputPolicies),
+      onUndeclaredKeys: (keyPaths) => this.warnUndeclaredKeysOnce(tool, keyPaths),
+      validateStructuredContent: resolveStructuredContentValidation(...outputPolicies),
+      onInvalidStructuredContent: () => this.warnInvalidStructuredContentOnce(tool),
+    });
 
     if (!parseResult.success) {
       this.logger.error('finalize: output validation failed', {
@@ -2002,8 +1981,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       }
     }
 
+    const parsed = parseResult.data;
     // A copy: the parsed answer can be the tool's own CallToolResult, which may be cached or frozen
-    const result = { ...parseResult.data };
+    const result = { ...parsed };
 
     // Preserve any _meta the tool returned itself
     // Runtime type guard to safely extract _meta from rawOutput
@@ -2045,6 +2025,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       metaKeys: result._meta ? Object.keys(result._meta) : [],
       isError: result.isError,
     });
+
+    // An idempotent call keeps the answer sent here for its key, which a repeat gets without running the tool
+    await this.settleIdempotentCall(await this.idempotentAnswerOf(rawOutput, parsed));
 
     // Respond with the properly formatted MCP result; the stages after this one may replace it
     this.answer(result);
@@ -2285,12 +2268,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   private async uiOutputOf(output: unknown): Promise<unknown> {
     const { tool } = this.state;
     if (!tool) return output;
-    const snapshot = outputSnapshot(output);
-    const cached = this.declaredUiOutput;
-    if (cached && cached.output === output && cached.snapshot === snapshot) return cached.value;
+    if (this.declaredUiOutput && this.declaredUiOutput.output === output) return this.declaredUiOutput.value;
     const keepsUndeclaredKeys = resolveUndeclaredKeysPolicy(...toolOutputPolicies(tool, this.scope)) === 'keep';
     const value = await declaredOutput(tool, output, keepsUndeclaredKeys ? 'keep' : 'strip');
-    this.declaredUiOutput = snapshot === undefined ? undefined : { output, snapshot, value };
+    this.declaredUiOutput = { output, value };
     return value;
   }
 
@@ -2347,13 +2328,4 @@ async function declaredOutput(
   if (await isReturnedCallToolResultAsync(tool.outputSchema, output, { outputJsonSchema })) return parsed.data;
   const structured = parsed.data.structuredContent;
   return typeof structured === 'object' && structured !== null && !Array.isArray(structured) ? structured : output;
-}
-
-/** The text an output is compared by, to see a hook's in-place edit; undefined for an output JSON cannot hold. */
-function outputSnapshot(output: unknown): string | undefined {
-  try {
-    return canonicalJson(output);
-  } catch {
-    return undefined;
-  }
 }
