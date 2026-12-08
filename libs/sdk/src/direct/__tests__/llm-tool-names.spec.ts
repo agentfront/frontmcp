@@ -115,10 +115,13 @@ describe('Direct client tool names', () => {
     await client.callTool('add_late_tool', {});
     const relisted = ((await client.listTools()) as OpenAITool[]).map((tool) => tool.function.name);
     const answer = await client.callTool('tickets_close', {});
+    const lateName = relisted.find((name) => name.startsWith('tickets_close_')) ?? '';
+    const lateAnswer = await client.callTool(lateName, {});
     await client.close();
 
     expect(JSON.stringify(answer)).toContain('closed');
     expect(relisted.filter((name) => name.startsWith('tickets_close'))).toHaveLength(2);
+    expect(JSON.stringify(lateAnswer)).toContain('late');
   });
 
   it('still takes the MCP name in callTool()', async () => {
