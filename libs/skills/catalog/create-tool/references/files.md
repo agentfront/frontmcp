@@ -193,13 +193,13 @@ range)` drive the steps one by one.
 
 ## Troubleshooting
 
-| Problem                                   | Cause                                                           | Solution                                                                 |
-| ----------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `-32021` on a call with a file            | The client did not declare `upload`, or speaks 2025-11-25       | Declare the extension, or send the file inline                           |
-| `-32602` on the retry                     | Changed arguments, another caller, an expired or reused state   | Start a new call                                                         |
-| `FILE_NOT_UPLOADED`                       | The retry came before the PUT succeeded, or on another instance | Retry after a 2xx; share the storage and `VAULT_SECRET` across instances |
-| `discover` lists no `upload`              | Over stdio with `MemoryFileStorage`, or in the browser          | Use a storage with `url` targets, or send files inline                   |
-| `files.get()` throws `FILES_NOT_ACCEPTED` | The server has no `files` option                                | Set `files` in `@FrontMcp`                                               |
+| Problem                                   | Cause                                                           | Solution                                                                                                       |
+| ----------------------------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `-32021` on a call with a file            | The client did not declare `upload`, or speaks 2025-11-25       | Declare the extension, or send the file inline                                                                 |
+| `-32602` on the retry                     | Changed arguments, another caller, an expired or reused state   | Start a new call; for a tool whose effect must not run twice, first check whether the earlier call took effect |
+| `FILE_NOT_UPLOADED`                       | The retry came before the PUT succeeded, or on another instance | Retry after a 2xx; share the storage and `VAULT_SECRET` across instances                                       |
+| `discover` lists no `upload`              | Over stdio with `MemoryFileStorage`, or in the browser          | Use a storage with `url` targets, or send files inline                                                         |
+| `files.get()` throws `FILES_NOT_ACCEPTED` | The server has no `files` option                                | Set `files` in `@FrontMcp`                                                                                     |
 
 ## Reference
 
