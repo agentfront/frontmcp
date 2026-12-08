@@ -92,10 +92,10 @@ API: await callTool(name, args, opts?)
 - Safe mode: { throwOnError: false } → returns { success, data?, error? }
 
 EXAMPLE:
-const users = await callTool('users:list', { active: true });
+const users = await callTool('users.list', { active: true });
 const results = [];
 for (const u of users.items) {
-  const orders = await callTool('orders:list', { userId: u.id });
+  const orders = await callTool('orders.list', { userId: u.id });
   results.push({ id: u.id, total: orders.items.reduce((s,o) => s + o.amount, 0) });
 }
 return results;
@@ -122,7 +122,7 @@ export const executeToolInputSchema = {
     .array(z.string())
     .optional()
     .describe(
-      'Optional whitelist of tool names that can be called from this script. If not provided, all indexed tools are available. Example: ["users:list", "billing:getInvoice"]',
+      'Optional whitelist of tool names that can be called from this script. If not provided, all indexed tools are available. Example: ["users.list", "billing.getInvoice"]',
     ),
 };
 

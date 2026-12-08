@@ -81,7 +81,7 @@ export interface CodeCallVmEnvironment {
   /**
    * Call a tool from within AgentScript.
    *
-   * @param name - Tool name (e.g., 'users:list')
+   * @param name - Tool name (e.g., 'users.list')
    * @param input - Tool input arguments
    * @param options - Optional behavior configuration
    * @param options.throwOnError - When true (default), throws on error.
