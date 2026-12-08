@@ -1062,11 +1062,22 @@ describe('Nx scaffold (--nx flag)', () => {
     );
   });
 
-  it('refuses --discover before writing anything, instead of scaffolding without it', async () => {
-    await expect(runCreate('my-nx-app', { nx: true, discover: true })).rejects.toThrow('process.exit called');
+  it('passes --discover to the workspace generator for the sample app (#1845)', async () => {
+    await runCreate('my-nx-app', { nx: true, discover: true });
 
-    expect(await fileExists(path.join(tempDir, 'my-nx-app'))).toBe(false);
-    expect(mockedRunCmd).not.toHaveBeenCalled();
+    expect(mockWorkspaceGenerator).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ name: 'my-nx-app', createSampleApp: true, discover: true }),
+    );
+  });
+
+  it('scaffolds the sample app without discovery by default', async () => {
+    await runCreate('my-nx-app', { nx: true });
+
+    expect(mockWorkspaceGenerator).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ discover: false }),
+    );
   });
 
   it('should run install twice (bootstrap + full)', async () => {
@@ -1170,8 +1181,8 @@ describe('validateCreateFlags', () => {
     expect(validateCreateFlags({ target: 'vercel', redis: 'none', pm: 'pnpm', skills: 'full' })).toEqual([]);
   });
 
-  it('refuses --discover with --nx instead of ignoring it', () => {
-    expect(validateCreateFlags({ nx: true, discover: true })).toEqual([expect.stringContaining('--discover')]);
+  it('accepts --discover with or without --nx (#1845)', () => {
+    expect(validateCreateFlags({ nx: true, discover: true })).toEqual([]);
     expect(validateCreateFlags({ discover: true })).toEqual([]);
   });
 

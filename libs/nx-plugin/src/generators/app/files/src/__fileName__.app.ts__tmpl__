@@ -1,9 +1,16 @@
 import { App } from '@frontmcp/sdk';
-import HelloTool from './tools/hello.tool';
+<% if (discover) { %>import { discovered } from './discovered.generated';
+
+// Every file in src/tools is a tool: nx dev, build and test regenerate discovered.generated.ts.
+@App({
+  id: '<%= fileName %>',
+  name: '<%= className %>',
+  discover: discovered,
+})<% } else { %>import HelloTool from './tools/hello.tool';
 
 @App({
   id: '<%= fileName %>',
   name: '<%= className %>',
   tools: [HelloTool],
-})
+})<% } %>
 export class <%= className %>App {}

@@ -33,6 +33,8 @@ npx nx serve tickets
 
 The `app` generator writes a project with `build`, `dev`, `serve`, `test`, `typecheck` and `inspector` targets. No generator adds a class to its app: after `nx g @frontmcp/nx:tool`, list the tool in the app's `@App({ tools })` yourself.
 
+With `--discover`, the app registers every file in `src/tools`, `src/resources` and `src/prompts` instead of listing them: the generator writes `frontmcp.config.ts` with `discover: true` beside `project.json` and the first `src/discovered.generated.ts`, and `nx dev`, `nx build` and `nx test` regenerate that file. Files that `nx g @frontmcp/nx:tool`, `resource` or `prompt` add are then registered without an edit to the app. `frontmcp create <name> --nx --discover` scaffolds the sample app this way.
+
 ## Generators
 
 | Generator       | Description                                                                          |

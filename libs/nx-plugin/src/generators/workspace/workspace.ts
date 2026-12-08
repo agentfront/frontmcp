@@ -38,6 +38,7 @@ async function workspaceGeneratorInternal(tree: Tree, schema: WorkspaceGenerator
       workspaceRoot: options.workspaceRoot,
       tags: 'scope:apps',
       skipFormat: true,
+      discover: options.discover,
     });
   }
 

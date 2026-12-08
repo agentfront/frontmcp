@@ -18,6 +18,7 @@ export interface NormalizedAppOptions {
   propertyName: string;
   parsedTags: string[];
   skipFormat: boolean;
+  discover: boolean;
 }
 
 export function normalizeOptions(tree: Tree, schema: AppGeneratorSchema): NormalizedAppOptions {
@@ -38,5 +39,6 @@ export function normalizeOptions(tree: Tree, schema: AppGeneratorSchema): Normal
     propertyName,
     parsedTags,
     skipFormat: schema.skipFormat ?? false,
+    discover: schema.discover ?? false,
   };
 }

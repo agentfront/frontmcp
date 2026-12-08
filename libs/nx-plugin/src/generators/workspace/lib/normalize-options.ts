@@ -11,6 +11,7 @@ export function normalizeOptions(schema: WorkspaceGeneratorSchema): NormalizedWo
     skipInstall: schema.skipInstall ?? false,
     skipGit: schema.skipGit ?? false,
     createSampleApp: schema.createSampleApp ?? true,
+    discover: schema.discover ?? false,
     workspaceRoot: schema.name,
   };
 }

@@ -4,4 +4,6 @@ export interface WorkspaceGeneratorSchema {
   skipInstall?: boolean;
   skipGit?: boolean;
   createSampleApp?: boolean;
+  /** Scaffold the sample app with file-based registration. */
+  discover?: boolean;
 }

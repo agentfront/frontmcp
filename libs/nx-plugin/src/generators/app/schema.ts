@@ -5,4 +5,6 @@ export interface AppGeneratorSchema {
   workspaceRoot?: string;
   tags?: string;
   skipFormat?: boolean;
+  /** File-based registration: tools, resources and prompts are found in their folders, with no list in the app. */
+  discover?: boolean;
 }

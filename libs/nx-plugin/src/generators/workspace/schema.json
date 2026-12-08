@@ -36,6 +36,11 @@
       "description": "Create a sample demo application",
       "default": true,
       "x-priority": "important"
+    },
+    "discover": {
+      "type": "boolean",
+      "description": "Scaffold the sample app with file-based registration (every file in src/tools is a tool)",
+      "default": false
     }
   },
   "required": ["name"]

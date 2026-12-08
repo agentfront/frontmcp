@@ -207,4 +207,16 @@ describe('frontmcp discover (#1639)', () => {
     });
     expect(() => frontmcpConfigSchema.parse({ ...base, discover: { folders: [] } })).toThrow();
   });
+
+  it('matches the generated file the Nx app generator writes for its sample tool (#1845)', async () => {
+    const template = path.resolve(
+      __dirname,
+      '../../../../../nx-plugin/src/generators/app/discover/files/src/discovered.generated.ts__tmpl__',
+    );
+    const files = { tools: ['src/tools/hello.tool.ts'], resources: [], prompts: [] };
+
+    expect(renderDiscovered(root, path.join(root, 'src/discovered.generated.ts'), files)).toBe(
+      await fsp.readFile(template, 'utf8'),
+    );
+  });
 });

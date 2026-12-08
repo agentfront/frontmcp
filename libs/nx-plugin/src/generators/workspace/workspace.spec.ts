@@ -81,6 +81,22 @@ describe('workspace generator', () => {
     );
   });
 
+  it('passes discover to the sample app (#1845)', async () => {
+    const { appGenerator } = require('../app/app');
+    (appGenerator as jest.Mock).mockClear();
+    await workspaceGenerator(tree, { name: 'my-project', skipInstall: true, discover: true });
+
+    expect(appGenerator).toHaveBeenCalledWith(tree, expect.objectContaining({ name: 'demo', discover: true }));
+  });
+
+  it('scaffolds the sample app with a tools list by default', async () => {
+    const { appGenerator } = require('../app/app');
+    (appGenerator as jest.Mock).mockClear();
+    await workspaceGenerator(tree, { name: 'my-project', skipInstall: true });
+
+    expect(appGenerator).toHaveBeenCalledWith(tree, expect.objectContaining({ discover: false }));
+  });
+
   it('should not compose with app generator when createSampleApp is false', async () => {
     const { appGenerator } = require('../app/app');
     (appGenerator as jest.Mock).mockClear();

@@ -75,7 +75,9 @@ export class MainApp {}
 - The generated file is plain imports, so every build target bundles it. Commit it, and run `frontmcp discover --check`
   in CI to fail when it is out of date.
 - The generated file is never discovered itself, even when `out` is inside a discovered folder.
-- `frontmcp create my-app --discover` scaffolds this layout for a standalone project; `--nx --discover` is refused.
+- `frontmcp create my-app --discover` scaffolds this layout. In Nx, `frontmcp create my-ws --nx --discover` or
+  `nx g @frontmcp/nx:app my-app --discover` writes it into the app, with `frontmcp.config.ts` beside `project.json`;
+  `nx dev`, `nx build` and `nx test` regenerate the file.
 
 ## Escape hatch — top-level `@FrontMcp({ tools })`
 
