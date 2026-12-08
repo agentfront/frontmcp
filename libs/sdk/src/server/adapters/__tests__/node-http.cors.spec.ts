@@ -1,9 +1,11 @@
-// The built-in host's CORS answers as the `cors` package answers on the Express host (#1582).
+// The built-in host's CORS answers as the `cors` package answers on the Express host (#1582); a preflight is passed on
+// to the `http:request` flow (#1842).
 import * as http from 'node:http';
 
 import cors from 'cors';
 
 import type { CorsOptions } from '../../../common';
+import { corsPreflightOptions } from '../../middleware/cors-preflight';
 import { corsMiddleware } from '../node-http/cors';
 import type { RequestHandler } from '../node-http/router';
 
@@ -22,12 +24,16 @@ const CORS_HEADERS = [
   'vary',
 ];
 
+let marked: CorsOptions | undefined;
+
 async function answerOf(middleware: RequestHandler, method: string, headers: Record<string, string>) {
   let reachedRoute = false;
+  marked = undefined;
   const server = http.createServer((req, res) => {
     Object.defineProperty(req, 'path', { value: new URL(req.url ?? '/', 'http://host').pathname });
     middleware(req as never, res as never, (error) => {
       reachedRoute = !error;
+      marked = corsPreflightOptions(req);
       res.statusCode = error ? 500 : 200;
       res.end();
     });
@@ -60,16 +66,6 @@ const REQUEST_CASES: Array<[string, string, Record<string, string>]> = [
   ['a listed origin', 'GET', { origin: 'https://app.example' }],
   ['an unlisted origin', 'GET', { origin: 'https://evil.example' }],
   ['no origin', 'POST', {}],
-  [
-    'a preflight',
-    'OPTIONS',
-    {
-      origin: 'https://app.example',
-      'access-control-request-method': 'POST',
-      'access-control-request-headers': 'content-type, mcp-session-id',
-    },
-  ],
-  ['a preflight from an unlisted origin', 'OPTIONS', { origin: 'https://evil.example' }],
 ];
 
 describe('CORS on the built-in host', () => {
@@ -82,6 +78,18 @@ describe('CORS on the built-in host', () => {
     });
   });
 
+  it('passes a preflight on to the flow, marked with its options and without CORS headers', async () => {
+    const options: CorsOptions = { origin: ['https://app.example'] };
+    const answer = await answerOf(corsMiddleware(options, new Set()), 'OPTIONS', {
+      origin: 'https://app.example',
+      'access-control-request-method': 'POST',
+    });
+
+    expect(answer.reachedRoute).toBe(true);
+    expect(answer.headers['access-control-allow-origin']).toBeUndefined();
+    expect(marked).toBe(options);
+  });
+
   it('leaves the public paths alone', async () => {
     const answer = await answerOf(corsMiddleware({ origin: true }, new Set(['/mcp'])), 'OPTIONS', {
       origin: 'https://app.example',
@@ -89,6 +97,7 @@ describe('CORS on the built-in host', () => {
 
     expect(answer).toEqual({ status: 200, headers: expect.any(Object), reachedRoute: true });
     expect(answer.headers['access-control-allow-origin']).toBeUndefined();
+    expect(marked).toBeUndefined();
   });
 
   it('passes an origin function error on', async () => {

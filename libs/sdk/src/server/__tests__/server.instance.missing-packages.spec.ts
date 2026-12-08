@@ -49,6 +49,7 @@ describe('a server without the HTTP packages installed', () => {
     }
   });
 
+  // A preflight goes on to the http:request flow, which answers it without the package too (#1842)
   it('answers CORS without the cors package', async () => {
     const instance = new FrontMcpServerInstance({ port: 0, entryPath: '', cors: { origin: ['https://app.example'] } });
     instance.prepare();
@@ -56,14 +57,11 @@ describe('a server without the HTTP packages installed', () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     try {
       const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-      const preflight = await fetch(`${base}/health`, {
-        method: 'OPTIONS',
-        headers: { origin: 'https://app.example', 'access-control-request-method': 'GET' },
-      });
+      const health = await fetch(`${base}/health`, { headers: { origin: 'https://app.example' } });
 
-      expect(preflight.status).toBe(204);
-      expect(preflight.headers.get('access-control-allow-origin')).toBe('https://app.example');
-      expect(preflight.headers.get('access-control-max-age')).toBe('300');
+      expect(health.status).toBe(200);
+      expect(health.headers.get('access-control-allow-origin')).toBe('https://app.example');
+      expect(health.headers.get('vary')).toBe('Origin');
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

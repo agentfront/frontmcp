@@ -24,6 +24,7 @@ const {
   isJson,
   isUrlencoded,
   keepBodyBytes,
+  markCorsPreflight,
   planHostValidation,
   requestTimeouts,
   resolveSecurityHeaders,
@@ -84,7 +85,13 @@ export class ExpressHostAdapter extends HostServerAdapter {
         maxAge: corsOptions.maxAge ?? 300,
       });
       const publicCorsPaths = new Set(options?.publicCorsPaths);
-      this.app.use((req, res, next) => (publicCorsPaths.has(req.path) ? next() : configuredCors(req, res, next)));
+      // A preflight is passed on to the `http:request` flow, which answers it (#1842)
+      this.app.use((req, res, next) => {
+        if (publicCorsPaths.has(req.path)) return next();
+        if (req.method !== 'OPTIONS') return configuredCors(req, res, next);
+        markCorsPreflight(req, corsOptions);
+        next();
+      });
     }
 
     // Host validation (DNS-rebinding protection, GHSA-mc9g-v2cp-vfff).

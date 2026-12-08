@@ -321,6 +321,38 @@ http: {
 | `credentials` | `boolean`                                   | `false` | Allow cookies/auth headers                                                         |
 | `maxAge`      | `number`                                    | —       | Preflight cache duration (seconds)                                                 |
 
+### CORS preflights in the `http:request` flow (2.0)
+
+Both hosts pass a preflight (`OPTIONS`) on to the `http:request` flow, which answers it on any path but the server
+card's (BC2-130). Its `resolveCors` stage puts the answer in `state.corsPreflight` (`{ headers }`), and
+`answerPreflight` sends it as a `204`. An allowed origin gets `Access-Control-Allow-Origin`, the methods, the requested
+headers and `Access-Control-Max-Age`; a refused one gets `Vary: Origin` and no `Access-Control-*` header, which the
+browser takes as a refusal. Hooks, logs, `metrics`, `throttle.ipFilter` and a `throttle.global` not keyed by identity
+see each preflight; `checkAuthorization` and the transports never run for one.
+
+A hook can change the answer, for example to allow a tenant's origin:
+
+```typescript
+const HttpHook = FlowHooksOf('http:request');
+
+@Plugin({ name: 'tenant-cors' })
+class TenantCors {
+  @HttpHook.Did('resolveCors')
+  allowTenant(ctx: FlowCtxOf<'http:request'>) {
+    const answer = ctx.state.corsPreflight;
+    const origin = ctx.rawInput.request.headers['origin'];
+    if (answer && typeof origin === 'string' && tenantOrigins.has(origin)) {
+      answer.headers['Access-Control-Allow-Origin'] = origin;
+    }
+  }
+}
+```
+
+The CORS headers of the actual request still come from `http.cors` on the host: allow the tenant's origin there too
+(an `origin` function), or set `Access-Control-Allow-Origin` on that response in a hook. On a loopback bind, DNS-rebinding
+protection also checks `Origin` against the CORS list and refuses others with `403` before any flow runs; list such
+origins in `security.dnsRebindingProtection.allowedOrigins`.
+
 ## Request Body Limits
 
 FrontMCP's HTTP hosts apply a default body limit of `'4mb'` to JSON and form
@@ -804,7 +836,8 @@ lists `express`, `cors`, `raw-body` or `content-type` as peers. What it does dif
   literal and `:name` segments.
 - An Express-only request or response member throws `HttpHostFeatureError`, naming it.
 - The startup line reads `MCP HTTP (node:http) on <host>:<port>`.
-- `http.cors` needs no package: the host sends the headers and the `204` preflight the `cors` package sends.
+- `http.cors` needs no package: the host sends the headers the `cors` package sends, and the `http:request` flow
+  answers the preflight (BC2-130).
 - `http.userContent` serves files through Express, so it needs `@frontmcp/host-express`, `express` and `cors` installed.
 
 Express is an explicit choice. Installing `@frontmcp/host-express` alone changes nothing:

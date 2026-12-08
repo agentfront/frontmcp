@@ -162,6 +162,9 @@ export abstract class FlowBase<N extends FlowName = FlowName> {
    */
   static readonly answersAsJsonRpc?: boolean;
 
+  /** The flow answers a CORS preflight its host passed on (`http:request`); no other flow takes one. */
+  static readonly answersCorsPreflight?: boolean;
+
   protected input: FlowInputOf<N>;
   state: FlowStateOf<N> = FlowState.create({});
   scopeLogger: FrontMcpLogger;
