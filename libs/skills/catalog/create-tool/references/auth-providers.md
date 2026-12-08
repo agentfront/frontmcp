@@ -454,7 +454,8 @@ with a signed-in user (`transparent` and `remote` included):
 Two guards decide who can use a link (#1694):
 
 - **Signed-in browser** (`local` and `remote` mode, on by default). The page opens only in a browser that signed in to
-  the server as the link's user: the sign-in sets an HttpOnly cookie that names its users. In any other browser it
+  the server as the link's user: the sign-in sets an HttpOnly cookie that names its users (with `auth.tenant`, each
+  with their issuer and tenant, so the same subject in another tenant is another user). In any other browser it
   answers 403 `signed_in_browser_required`, takes no attempt, and the link still works for its user. It guards against
   a link that reaches someone else (through the model, a log or a forwarded message), and against a user entering their
   secret on another user's link. Turn it off with `auth: { connect: { requireSignedInBrowser: false } }` only when users
@@ -464,8 +465,10 @@ Two guards decide who can use a link (#1694):
   URL-mode elicitation shows a code with the page it opens (`... The page asks for this confirmation code: K7QM-2XRA`),
   and the page takes a value only with it; a wrong code uses one of the five attempts. It proves the person on the
   page is the one the MCP client asked. Turn it on where links can't be bound to a browser and your users' clients
-  declare URL-mode elicitation (it needs `elicitation: { enabled: true }`). The link an `isError` result gives the
-  model, for a client without URL-mode elicitation, asks for no code.
+  declare URL-mode elicitation (it needs `elicitation: { enabled: true }`). The URL elicitation opens its own link,
+  which asks for the code; the link an `isError` result gives the model asks for none. That is the answer for a client
+  without URL-mode elicitation, and for one that has it when the answer asks it nothing: a 2026-07-28 retry that
+  already carries its answer, a tool whose other provider has no connect page, or a task.
 
 ## Several accounts per provider
 
