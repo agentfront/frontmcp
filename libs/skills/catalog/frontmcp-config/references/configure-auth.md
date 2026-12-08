@@ -23,7 +23,7 @@ This skill covers setting up authentication in a FrontMCP server. FrontMCP suppo
 
 ### Skip When
 
-- You need to manage session storage backends (Redis, Vercel KV) -- use `configure-session` instead
+- You need to manage session storage backends (Redis, Upstash) -- use `configure-session` instead
 - You are building a plugin that extends auth context -- use `create-plugin` instead
 
 > **Decision:** Use this skill whenever you need to choose, configure, or change the authentication mode on a FrontMCP server.
@@ -327,9 +327,10 @@ class CallAcmeTool extends ToolContext {
 
 - `get(key)` -> `Promise<{ secret, metadata } | undefined>` — decrypt a credential for the request's subject.
 - `list()` -> `Promise<string[]>` — credential keys in the current session vault.
-- `requireConnect({ key, context? })` -> returns the credential when connected, else a **framework-signed**, short-lived `/oauth/connect?token=…` resume URL. An anonymous caller gets `{ connected: false, signInRequired: true, resumeUrl: '' }` instead: no link works before sign-in. Don't put the URL in a message or log line: it lets its holder connect a credential for the caller. Opening it renders a single-field add-credential page (reusing `login.fields`); on submit FrontMCP re-invokes `authenticate()` with a `resume: { sub, key, context }` context and **additively** stores the returned credential into the caller's session vault.
+- `requireConnect({ key, context? })` -> returns the credential when connected, else a **framework-signed**, short-lived `/oauth/connect?token=…` resume URL. An anonymous caller gets `{ connected: false, signInRequired: true, resumeUrl: '' }` instead: no link works before sign-in. Don't put the URL in a log line: it opens only in a browser signed in as the caller (below), but it still names their vault. Opening it renders a single-field add-credential page (reusing `login.fields`); on submit FrontMCP re-invokes `authenticate()` with a `resume: { sub, key, context }` context and **additively** stores the returned credential into the caller's session vault.
   - A signed-in caller with no vault yet gets one at connect: a sign-in that returned no `credentials`, or a restart that dropped an in-memory vault. It's created for the `sub` the link is signed for, and only once `authenticate()` returns a credential.
   - The link is HMAC-signed for the caller's `sub` and key, and expires after 10 minutes: it can't name another caller.
+  - The page opens only in a browser that signed in to this server as the link's user (#1694): the sign-in sets an HttpOnly cookie (`frontmcp_browser`, `__Host-frontmcp_browser` over https) naming the latest five users who signed in there, for 30 days. Elsewhere it answers `403` (`signed_in_browser_required`) and the link stays usable. `connect: { requireSignedInBrowser: false }` (local and remote mode) turns this off, for users who never sign in in a browser.
   - The framework mints no link for an anonymous caller. A link signed for one anyway answers `403` (`login_required`): there's no signed-in subject to store for, so the page asks the caller to sign in first.
 
 Security: per-record AES key derived (HKDF) from a fresh per-session `vaultId` + a pepper from `VAULT_SECRET ?? JWT_SECRET` (random per-process fallback, logged with a warning — credentials then do not survive a restart, never plaintext). A new sign-in rotates the `vaultId`, so it starts with an **empty vault** and old ciphertext is undecryptable. That includes a vault a mid-session connect created: a sign-in that returns no `credentials` still rotates it. The vault is backed by the same `auth.tokenStorage` backend (memory / Redis / SQLite). No login PII is stored.
@@ -620,7 +621,7 @@ of an anonymous caller without a verified session isn't kept.
 the first takes a lock in the vault store (a key set only when absent, with a TTL) and refreshes; the others wait,
 polling, and answer the credential it kept. The provider's `refresh` gets the credential the vault keeps as
 `existingCredential` (a copy), and its result is written only while the vault still keeps that credential, in one
-compare-and-set step on a store that has one (memory, Redis, Upstash, Vercel KV, SQLite); otherwise the newer kept
+compare-and-set step on a store that has one (memory, Redis, Upstash, SQLite); otherwise the newer kept
 credential is answered. A `set()`, `rotate()` or `revoke()` that lands meanwhile wins over the refresh. A lock lasts at
 most `lockTtl`, an optional constructor option of `AuthProvidersVault` (default 15 seconds; not an `@FrontMcp` or
 `authProvidersVault` setting), so a holder that stopped blocks the others no longer; a waiter refreshes without the
@@ -656,7 +657,7 @@ that name instead.
 
 | Pattern                     | Correct                                                                        | Incorrect                                                       | Why                                                                                        |
 | --------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Session store in production | Use Redis or Vercel KV session store                                           | Use default in-memory session store                             | Sessions are lost on restart; in-memory does not survive process recycling                 |
+| Session store in production | Use Redis or Upstash session store                                             | Use default in-memory session store                             | Sessions are lost on restart; in-memory does not survive process recycling                 |
 | Secret management           | Load `clientId`, vault secrets, and Redis passwords from environment variables | Hardcode secrets in source code                                 | Hardcoded secrets leak into version control and are difficult to rotate                    |
 | Audience validation         | Always set `expectedAudience` in transparent/remote mode                       | Omit the audience field                                         | Without audience validation, tokens issued for any audience would be accepted              |
 | Auth mode for development   | Use `public` mode or local OAuth mock for dev environments                     | Use `remote` mode pointing at production IdP during development | Avoids accidental production token usage and simplifies local iteration                    |
@@ -675,7 +676,7 @@ that name instead.
 
 - [ ] No secrets are hardcoded in source files -- all loaded from environment variables
 - [ ] `JWT_SECRET` is set to a stable strong random value when using `local`/`remote` mode (otherwise tokens are invalidated on every restart)
-- [ ] Production deployments use Redis or Vercel KV for session storage, not in-memory
+- [ ] Production deployments use Redis or Upstash for session storage, not in-memory
 
 **Runtime**
 
@@ -690,7 +691,7 @@ that name instead.
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `JWKS fetch failed` error on startup          | The `provider` URL is unreachable or does not serve `/.well-known/jwks.json`                                                                                                     | Verify the provider URL is correct and accessible from the server; check network/firewall rules                                                                               |
 | Tokens rejected with `invalid audience`       | The `expectedAudience` value does not match the `aud` claim in the token                                                                                                         | Align the `expectedAudience` config with the audience value your identity provider sets in tokens                                                                             |
-| Sessions lost after server restart            | Using the default in-memory session store in production                                                                                                                          | Switch to Redis or Vercel KV session store via `configure-session` reference                                                                                                  |
+| Sessions lost after server restart            | Using the default in-memory session store in production                                                                                                                          | Switch to Redis or Upstash session store via `configure-session` reference                                                                                                    |
 | Local-mode tokens invalid after restart       | `JWT_SECRET` unset (random per-process secret) and/or `tokenStorage: 'memory'`                                                                                                   | Set a stable `JWT_SECRET`; use `tokenStorage: { sqlite: { path } }` or `{ redis }` to persist codes/refresh tokens                                                            |
 | OAuth redirect fails in local dev             | `remote` mode requires HTTPS and reachable callback URLs                                                                                                                         | Set `NODE_ENV=development` to relax HTTPS requirements, or use a local OAuth mock server                                                                                      |
 | Sign-in refused: "started in another browser" | The sign-in binding cookie is missing: `frontmcp_signin_<id>`, or `__Host-frontmcp_signin_<id>` over https (only that name counts there, so a sibling subdomain cannot plant it) | Start and finish the sign-in in one browser with cookies on, at the issuer's host; behind a proxy, pin `FRONTMCP_PUBLIC_URL` and forward `x-forwarded-proto` on every request |

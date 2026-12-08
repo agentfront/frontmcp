@@ -13,7 +13,6 @@ import type { CachePluginOptions } from '../cache.types';
 import { createFakeRedis } from './fixtures/fake-redis.fixture';
 
 jest.mock('ioredis', () => jest.fn().mockImplementation(() => ({ on: jest.fn() })));
-jest.mock('@vercel/kv', () => ({ kv: {}, createClient: jest.fn() }));
 
 let executions = 0;
 let release: () => void = () => undefined;

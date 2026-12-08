@@ -114,6 +114,14 @@ export {
   createSigninBinding,
   signinBindingCookieName,
   signinBindingMatches,
+  BROWSER_SIGNIN_COOKIE,
+  BROWSER_SIGNIN_SECURE_COOKIE,
+  BROWSER_SIGNIN_MAX_AGE_SECONDS,
+  BROWSER_SIGNIN_MAX_USERS,
+  browserSigninCookieName,
+  browserSigninCookieValue,
+  browserSignedInAs,
+  readBrowserSignins,
   verifyPkce,
   generatePkceChallenge,
   isGrantRedeemedError,
@@ -217,8 +225,8 @@ export {
   isSessionSecretConfigured,
   // Redis Session Store
   RedisSessionStore,
-  // Vercel KV Session Store
-  VercelKvSessionStore,
+  // Upstash Session Store
+  UpstashSessionStore,
   // Orchestrated Token Store
   InMemoryOrchestratedTokenStore,
   StorageOrchestratedTokenStore,
@@ -260,6 +268,8 @@ export {
   ConnectLinkGuard,
   CONNECT_LINK_MAX_ATTEMPTS,
   storageConnectLinkClaims,
+  connectConfirmationCode,
+  confirmationCodeMatches,
   type ConnectLinkClaims,
   type ConnectLinkRefusal,
   type ConnectLinkRef,
@@ -298,6 +308,7 @@ export type {
   PendingLoginState,
   SigninBinding,
   SigninBindingCookieOptions,
+  BrowserSignin,
   RefreshTokenRecord,
   ConsentStateRecord,
   FederatedLoginStateRecord,
@@ -382,8 +393,8 @@ export type {
   RateLimitResult,
   // Redis Session Store types
   RedisSessionStoreConfig,
-  // Vercel KV Session Store types
-  VercelKvSessionConfig,
+  // Upstash Session Store types
+  UpstashSessionConfig,
   // Orchestrated Token Store types
   InMemoryOrchestratedTokenStoreOptions,
   StorageOrchestratedTokenStoreOptions,

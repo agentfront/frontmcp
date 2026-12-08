@@ -167,9 +167,9 @@ describe('reading a parsed redis option', () => {
   const host = parse({ host: 'cache', password: 'pw', cluster: true }) as RedisConnectionOptions;
   const client = ioredisLike();
   const own = parse({ client }) as RedisConnectionOptions;
-  const kv = parse({ provider: 'vercel-kv' });
+  const kv = parse({ provider: 'upstash' });
 
-  it('tells a Redis server in any form from Vercel KV', () => {
+  it('tells a Redis server in any form from Upstash', () => {
     expect(isRedisConnectionOptions(host)).toBe(true);
     expect(isRedisConnectionOptions(own)).toBe(true);
     expect(isRedisConnectionOptions(kv)).toBe(false);

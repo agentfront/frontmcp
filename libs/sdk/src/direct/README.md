@@ -463,13 +463,17 @@ import type {
 
 DirectClient automatically formats tools and results based on the detected platform:
 
-| Platform  | Tool Format                               | Result Format         |
-| --------- | ----------------------------------------- | --------------------- |
-| OpenAI    | `{ type: 'function', function: {...} }`   | Parsed JSON or string |
-| Claude    | `{ name, description, input_schema }`     | Content array         |
-| LangChain | `{ name, description, schema }`           | Parsed JSON           |
-| Vercel AI | `{ [name]: { description, parameters } }` | Parsed JSON           |
-| Raw       | MCP native format                         | MCP CallToolResult    |
+| Platform  | Tool Format                               | Result Format                                                     |
+| --------- | ----------------------------------------- | ----------------------------------------------------------------- |
+| OpenAI    | `{ type: 'function', function: {...} }`   | `string`: the tool's text, a JSON text included                   |
+| Claude    | `{ name, description, input_schema }`     | Content array                                                     |
+| LangChain | `{ name, description, schema }`           | `string`: the tool's text, a JSON text included                   |
+| Vercel AI | `{ [name]: { description, parameters } }` | One JSON value: `structuredContent`, else the text parsed as JSON |
+| Raw       | MCP native format                         | MCP CallToolResult                                                |
+
+Every platform but raw names a tool as `providerToolNamesFor()` maps it: a name with a character OpenAI or Anthropic
+refuse (`status-tools.get_status`) reaches the model as `status-tools_get_status`, and `callTool()` takes that name back. On
+every platform but raw, an `isError` result rejects with `ToolCallError`.
 
 ## Error Handling
 

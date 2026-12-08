@@ -73,7 +73,7 @@ wrangler and `@cloudflare/vite-plugin` bundle with the `workerd`, `worker` and `
 
 ## Step 3: Configure wrangler.toml
 
-The build writes this when the file does not exist yet. `nodejs_compat` is **always** emitted — the worker entry is an ES Module that imports `@frontmcp/sdk`'s web-fetch handler, which still transitively pulls in Node builtins (no Express on the Worker), so without the flag the deployed Worker fails to load. `nodejs_compat_populate_process_env` is emitted too, so `[vars]` and secrets are readable as `process.env.*`; add `nodejs_compat_do_not_populate_process_env` to `wrangler.compatibilityFlags` to opt out. The default `compatibility_date` is `2024-11-11`: `nodejs_compat` turns on `nodejs_compat_v2` from `2024-09-23`, and `redis: { provider: 'vercel-kv' }` needs `2024-11-11`. Which Node.js APIs are available still depends on the date, and some (such as `node:http` / `node:https`) need a later one. A `wrangler.toml` that already pins a date keeps it. `main` is `dist/cloudflare/index.js`, or the matching path under `--out-dir` / `deployments[].outDir` (e.g. `build/cloudflare/index.js`). With `metrics.enabled` or `observability` in `@FrontMcp`, install `@frontmcp/observability`: the generated entry imports it and registers it with the SDK, because the Worker's `require()` cannot reach bundled modules.
+The build writes this when the file does not exist yet. `nodejs_compat` is **always** emitted — the worker entry is an ES Module that imports `@frontmcp/sdk`'s web-fetch handler, which still transitively pulls in Node builtins (no Express on the Worker), so without the flag the deployed Worker fails to load. `nodejs_compat_populate_process_env` is emitted too, so `[vars]` and secrets are readable as `process.env.*`; add `nodejs_compat_do_not_populate_process_env` to `wrangler.compatibilityFlags` to opt out. The default `compatibility_date` is `2024-11-11`: `nodejs_compat` turns on `nodejs_compat_v2` from `2024-09-23`, and `redis: { provider: 'upstash' }` needs `2024-11-11`. Which Node.js APIs are available still depends on the date, and some (such as `node:http` / `node:https`) need a later one. A `wrangler.toml` that already pins a date keeps it. `main` is `dist/cloudflare/index.js`, or the matching path under `--out-dir` / `deployments[].outDir` (e.g. `build/cloudflare/index.js`). With `metrics.enabled` or `observability` in `@FrontMcp`, install `@frontmcp/observability`: the generated entry imports it and registers it with the SDK, because the Worker's `require()` cannot reach bundled modules.
 
 ```toml
 name = "frontmcp-worker"
@@ -125,22 +125,22 @@ npx wrangler kv:namespace create FRONTMCP_KV
 
 Copy the returned `id` into your `wrangler.toml`.
 
-Cloudflare storage: `redis: { provider: 'vercel-kv' }` (the HTTP-based Upstash/Vercel KV client) is accepted by `--target cloudflare`; only TCP `redis` and `sqlite` configs are rejected at build time, since Workers cannot open raw sockets or load native modules.
+Cloudflare storage: `redis: { provider: 'upstash' }` (the HTTP-based Upstash client) is accepted by `--target cloudflare`; only TCP `redis` and `sqlite` configs are rejected at build time, since Workers cannot open raw sockets or load native modules.
 
-To use it for sessions, install `@vercel/kv` in the project (the build bundles it into the worker), set `KV_REST_API_URL` / `KV_REST_API_TOKEN` as `[vars]` or secrets, and keep `compatibility_date` at `2024-11-11` or later (the build's default): the Upstash client sends `cache: 'no-store'` on every request, which Workers reject before that date (`The 'cache' field on 'RequestInitializerDict' is not implemented`). The build warns when the date the Worker runs with (the one `wrangler.toml` pins, else `deployments[].wrangler.compatibilityDate`) is earlier. The build accepts the provider when it can read it, either from the evaluated config or written literally as `redis: { provider: 'vercel-kv' }` in `@FrontMcp({...})`; a `redis` whose provider it can read neither way is refused, and the error says so.
+To use it for sessions, install `@upstash/redis` in the project (the build bundles it into the worker), set `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` as `[vars]` or secrets, and keep `compatibility_date` at `2024-11-11` or later (the build's default): the Upstash client sends `cache: 'no-store'` on every request, which Workers reject before that date (`The 'cache' field on 'RequestInitializerDict' is not implemented`). The build warns when the date the Worker runs with (the one `wrangler.toml` pins, else `deployments[].wrangler.compatibilityDate`) is earlier. The build accepts the provider when it can read it, either from the evaluated config or written literally as `redis: { provider: 'upstash' }` in `@FrontMcp({...})`; a `redis` whose provider it can read neither way is refused, and the error says so.
 
-The other Vercel KV / Upstash stores load on a Worker too: the skills HTTP cache (`skillsConfig.cache.redis: { provider: 'vercel-kv' }`, which also takes `url` and `token` instead of the `KV_REST_API_*` variables), the `CachePlugin` and `RememberPlugin` Vercel KV stores, and `type: 'upstash'` / auto-detected Upstash storage. Each loads `@vercel/kv` or `@upstash/redis` with a dynamic `import()` the build can bundle, and the Vercel KV ones build their own client with the fetch `cache` mode unset. Up to 1.9.1 they loaded the package with `require()`, which wrangler cannot bundle, so they failed on Workers while sessions worked.
+The other Upstash stores load on a Worker too: the skills HTTP cache (`skillsConfig.cache.redis: { provider: 'upstash' }`, which also takes `url` and `token` instead of the `UPSTASH_REDIS_REST_*` variables), the `CachePlugin` and `RememberPlugin` Upstash stores, and `type: 'upstash'` / auto-detected Upstash storage. Each loads `@upstash/redis` with a dynamic `import()` the build can bundle. Up to 1.9.1 they loaded the package with `require()`, which wrangler cannot bundle, so they failed on Workers while sessions worked.
 
-A custom store can use the same loader: `createVercelKvClient()` from `@frontmcp/utils` returns a `@vercel/kv` client with the fetch `cache` mode unset and values read back as stored (no JSON parsing). Its `url` and `token` fall back to `KV_REST_API_URL` / `KV_REST_API_TOKEN`; with neither, it throws `StorageConfigError`.
+A custom store can use the same loader: `createUpstashClient()` from `@frontmcp/utils` returns an `@upstash/redis` client that reads values back as stored (no JSON parsing). Its `url` and `token` fall back to `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`; with neither, it throws `StorageConfigError`.
 
 ```ts
 import { env } from 'cloudflare:workers';
 
-import { createVercelKvClient } from '@frontmcp/utils';
+import { createUpstashClient } from '@frontmcp/utils';
 
-const kv = await createVercelKvClient<{ get(key: string): Promise<unknown> }>({
-  url: env.KV_REST_API_URL,
-  token: env.KV_REST_API_TOKEN,
+const kv = await createUpstashClient<{ get(key: string): Promise<unknown> }>({
+  url: env.UPSTASH_REDIS_REST_URL,
+  token: env.UPSTASH_REDIS_REST_TOKEN,
 });
 const raw = await kv.get('greeting');
 ```
@@ -167,7 +167,7 @@ export default MyServer;
 
 > **Note:** The transport schema uses `protocol`, not `type`. The preset string accepts `'legacy'` (default), `'modern'`, `'stateless-api'`, or `'full'`. For granular control, pass an object instead, e.g. `protocol: { sse: true, streamable: true }`. `transport: { type: 'sse' }` will fail Zod validation at startup.
 
-For session storage, use Upstash Redis (HTTP) via `redis: { provider: 'vercel-kv' }` or wire Cloudflare KV directly inside your tools — the SDK does not include a built-in Cloudflare KV provider, and ioredis-style `redis: { ... }` configs are rejected by the Cloudflare adapter at build time (no Node TCP on Workers).
+For session storage, use Upstash Redis (HTTP) via `redis: { provider: 'upstash' }` or wire Cloudflare KV directly inside your tools — the SDK does not include a built-in Cloudflare KV provider, and ioredis-style `redis: { ... }` configs are rejected by the Cloudflare adapter at build time (no Node TCP on Workers).
 
 ### Secrets, vars and `process.env`
 

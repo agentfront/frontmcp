@@ -1,11 +1,11 @@
 ---
 name: deploy-to-vercel
-description: Deploy a FrontMCP server to Vercel serverless functions with Vercel KV storage
+description: Deploy a FrontMCP server to Vercel serverless functions with Upstash storage
 ---
 
 # Deploy a FrontMCP Server to Vercel
 
-This skill guides you through deploying a FrontMCP server to Vercel serverless functions with Vercel KV for persistent storage.
+This skill guides you through deploying a FrontMCP server to Vercel serverless functions with Upstash for persistent storage.
 
 The FrontMCP CLI's Vercel adapter uses Vercel's [Build Output API v3](https://vercel.com/docs/build-output-api/v3): it produces `.vercel/output/functions/index.func/handler.cjs` plus `.vercel/output/config.json`. You do **not** author `api/frontmcp.ts` files, and you do **not** hand-write `rewrites` to `/api/frontmcp` — the build emits the full Build Output structure for you.
 
@@ -14,7 +14,7 @@ The FrontMCP CLI's Vercel adapter uses Vercel's [Build Output API v3](https://ve
 ### Must Use
 
 - Deploying a FrontMCP server to Vercel serverless functions
-- Configuring Vercel KV as the persistence layer for sessions and skill cache
+- Configuring Upstash as the persistence layer for sessions and skill cache
 - Setting up a serverless MCP endpoint with automatic TLS and global CDN
 
 ### Recommended
@@ -52,7 +52,7 @@ This produces a Vercel Build Output API v3 structure:
     └── index.func/
         ├── .vc-config.json                # nodejs24.x runtime + handler.cjs
         ├── handler.cjs                    # bundled handler (rspack CJS)
-        ├── package.json                   # peer-dep manifest (vercel-kv, etc.)
+        ├── package.json                   # peer-dep manifest (@upstash/redis, etc.)
         └── node_modules/                  # peer deps that can't be statically bundled
 
 vercel.json                                # version, buildCommand, installCommand
@@ -60,9 +60,9 @@ vercel.json                                # version, buildCommand, installComma
 
 The adapter detects your package manager from the lockfile and writes the matching `installCommand` and a `buildCommand` that builds the **vercel target** through it: `npx frontmcp build --target vercel` (npm), `yarn frontmcp build --target vercel`, `pnpm exec frontmcp build --target vercel`, or `bunx frontmcp build --target vercel`. An existing `vercel.json` is left as it is — including one from `frontmcp create --target vercel`, which writes the same commands. Never set `buildCommand` to `<pm> run build`: the `build` script is `frontmcp build`, which builds the config's deployments (typically `node`) and never writes `.vercel/output`. No `api/` directory is involved.
 
-## Step 2: Configure the Server for Vercel KV
+## Step 2: Configure the Server for Upstash
 
-Use the `vercel-kv` provider so FrontMCP stores sessions, skill cache, and plugin state in Vercel KV (powered by Upstash Redis):
+Use the `upstash` provider so FrontMCP stores sessions, skill cache, and plugin state in Upstash Redis, over its REST API through `@upstash/redis` (install it in the project). FrontMCP 2.0 has no Vercel KV storage (BC2-052); Vercel moved its KV stores to Upstash:
 
 ```typescript
 import { App, FrontMcp } from '@frontmcp/sdk';
@@ -73,12 +73,12 @@ class MyApp {}
 @FrontMcp({
   info: { name: 'my-server', version: '1.0.0' },
   apps: [MyApp],
-  redis: { provider: 'vercel-kv' },
+  redis: { provider: 'upstash' },
   skillsConfig: {
     enabled: true,
     cache: {
       enabled: true,
-      redis: { provider: 'vercel-kv' },
+      redis: { provider: 'upstash' },
       ttlMs: 60000,
     },
   },
@@ -88,27 +88,27 @@ class MyServer {}
 export default MyServer;
 ```
 
-Provision the KV store in the Vercel dashboard under **Storage > Create Database > KV (Redis)**, then link it to your project. Vercel automatically injects the required environment variables.
+Create an Upstash Redis database from the Vercel Marketplace (**Storage > Upstash for Redis**) or in the Upstash console, and connect it to the project. A store Vercel moved from KV keeps its `KV_REST_API_URL` and `KV_REST_API_TOKEN`: pass them as `url` and `token`, or set the same values as `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`.
 
-> **Tasks and elicitation on Vercel KV:** Vercel KV has no pub/sub, so background tasks and elicitation cannot use it. The server still starts — tasks are skipped with a `[tasks]` startup warning unless `tasks: { enabled: true }` is set (which keeps `TaskStoreNotSupportedError`), and elicitation throws `ElicitationNotSupportedError` only when its store actually resolves to Vercel KV. Give tasks their own backend with `tasks: { redis }` or `tasks: { sqlite }` (an explicit backend ignores the ambient `KV_REST_API_URL`).
+> **Tasks and elicitation on Upstash:** the `redis` option's Upstash store runs without pub/sub, so background tasks and elicitation do not use it. The server still starts — tasks are skipped with a `[tasks]` startup warning unless `tasks: { enabled: true }` is set (which keeps `TaskStoreNotSupportedError`), and elicitation throws `ElicitationNotSupportedError` only when its store actually resolves to Upstash. Give tasks their own backend with `tasks: { redis }` or `tasks: { sqlite }` (for tasks on Upstash, `tasks: { storage: { type: 'upstash', upstash: { enablePubSub: true } } }`).
 
 ## Step 3: Environment Variables
 
-Vercel KV variables are injected automatically when the store is linked. For manual setup or additional configuration, set them in the Vercel dashboard (**Settings > Environment Variables**) or via the CLI:
+Set the store's REST URL and token as `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (the Upstash integration on Vercel adds them when the store is connected). For manual setup or additional configuration, set them in the Vercel dashboard (**Settings > Environment Variables**) or via the CLI:
 
 ```bash
-vercel env add KV_REST_API_URL "https://your-kv-store.kv.vercel-storage.com"
-vercel env add KV_REST_API_TOKEN "your-token"
+vercel env add UPSTASH_REDIS_REST_URL "https://your-db.upstash.io"
+vercel env add UPSTASH_REDIS_REST_TOKEN "your-token"
 vercel env add NODE_ENV production
 vercel env add LOG_LEVEL info
 ```
 
-| Variable            | Description                    | Required    |
-| ------------------- | ------------------------------ | ----------- |
-| `KV_REST_API_URL`   | Vercel KV REST endpoint        | If using KV |
-| `KV_REST_API_TOKEN` | Vercel KV authentication token | If using KV |
-| `NODE_ENV`          | Runtime environment            | Yes         |
-| `LOG_LEVEL`         | Logging verbosity              | No          |
+| Variable                   | Description                  | Required         |
+| -------------------------- | ---------------------------- | ---------------- |
+| `UPSTASH_REDIS_REST_URL`   | Upstash REST endpoint        | If using Upstash |
+| `UPSTASH_REDIS_REST_TOKEN` | Upstash authentication token | If using Upstash |
+| `NODE_ENV`                 | Runtime environment          | Yes              |
+| `LOG_LEVEL`                | Logging verbosity            | No               |
 
 ## Step 4: Deploy
 
@@ -168,22 +168,22 @@ Long-running MCP operations should complete within these limits or use streaming
 
 ### Statelessness
 
-Serverless functions are stateless between invocations. All persistent state must go through Vercel KV. FrontMCP handles this automatically when `{ provider: 'vercel-kv' }` is configured.
+Serverless functions are stateless between invocations. All persistent state must go through Upstash. FrontMCP handles this automatically when `{ provider: 'upstash' }` is configured.
 
 ## Common Patterns
 
-| Pattern               | Correct                                                  | Incorrect                                  | Why                                                                     |
-| --------------------- | -------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------- |
-| Build command         | `frontmcp build --target vercel`                         | `tsc` or generic `npm run build`           | The Vercel adapter emits the Build Output API v3 structure              |
-| KV provider config    | `{ provider: 'vercel-kv' }`                              | `{ provider: 'redis', host: '...' }`       | Vercel KV uses its own REST API; a raw Redis provider will not connect  |
-| Function entry        | `.vercel/output/functions/index.func/handler.cjs` (auto) | Hand-written `api/frontmcp.ts`             | The adapter generates the function via Build Output API; no `api/` dir  |
-| Routing               | `.vercel/output/config.json` (auto)                      | Hand-written `rewrites` to `/api/frontmcp` | The adapter writes `routes: [{ src: '/(.*)', dest: '/index' }]` for you |
-| Environment variables | Link KV store in dashboard (auto-injected)               | Hardcode `KV_REST_API_URL` in source       | Linked stores inject vars automatically and rotate tokens safely        |
+| Pattern                 | Correct                                                   | Incorrect                                   | Why                                                                     |
+| ----------------------- | --------------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------- |
+| Build command           | `frontmcp build --target vercel`                          | `tsc` or generic `npm run build`            | The Vercel adapter emits the Build Output API v3 structure              |
+| Storage provider config | `{ provider: 'upstash' }`                                 | `{ provider: 'vercel-kv' }`                 | Vercel KV is removed in 2.0 (BC2-052); Upstash serves the same REST API |
+| Function entry          | `.vercel/output/functions/index.func/handler.cjs` (auto)  | Hand-written `api/frontmcp.ts`              | The adapter generates the function via Build Output API; no `api/` dir  |
+| Routing                 | `.vercel/output/config.json` (auto)                       | Hand-written `rewrites` to `/api/frontmcp`  | The adapter writes `routes: [{ src: '/(.*)', dest: '/index' }]` for you |
+| Environment variables   | Set in the Vercel project (or by the Upstash integration) | Hardcode `UPSTASH_REDIS_REST_URL` in source | Tokens stay out of the source and can be rotated                        |
 
 ### Bundle-time behavior of serverless builds
 
 - `process.env.NODE_ENV` stays a runtime lookup in the Vercel and Lambda bundles. It is not inlined as `"production"` at build time, so a deployment's own `NODE_ENV` (and the production-only checks that read it) behave the same as on a Node server.
-- The optional peers of `@frontmcp/sdk` and `@frontmcp/utils` (`@frontmcp/storage-sqlite`, `@frontmcp/observability`, `@opentelemetry/api`, `@opentelemetry/sdk-trace-base`, `@vercel/kv`, `@upstash/redis`, `ioredis`, `@enclave-vm/core`, `openai`, `@anthropic-ai/sdk`) are bundled when installed and left as a lazy `require()` when they are not, so a missing optional package no longer fails the build with "Module not found". `better-sqlite3` (a native addon) is always left external. In 1.9.2 a project without `@upstash/redis` failed the `vercel` and `lambda` builds with `Can't resolve '@upstash/redis'`.
+- The optional peers of `@frontmcp/sdk` and `@frontmcp/utils` (`@frontmcp/storage-sqlite`, `@frontmcp/observability`, `@opentelemetry/api`, `@opentelemetry/sdk-trace-base`, `@upstash/redis`, `ioredis`, `@enclave-vm/core`, `openai`, `@anthropic-ai/sdk`) are bundled when installed and left as a lazy `require()` when they are not, so a missing optional package no longer fails the build with "Module not found". `better-sqlite3` (a native addon) is always left external. In 1.9.2 a project without `@upstash/redis` failed the `vercel` and `lambda` builds with `Can't resolve '@upstash/redis'`.
 
 ## Verification Checklist
 
@@ -201,8 +201,8 @@ Serverless functions are stateless between invocations. All persistent state mus
 
 **Storage and Configuration**
 
-- [ ] Vercel KV store is created and linked to the project
-- [ ] `KV_REST_API_URL` and `KV_REST_API_TOKEN` are present in environment variables
+- [ ] Upstash store is created and linked to the project
+- [ ] `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are present in environment variables
 - [ ] `NODE_ENV` is set to `production`
 
 **Production Readiness**
@@ -215,7 +215,7 @@ Serverless functions are stateless between invocations. All persistent state mus
 | Problem                    | Cause                                                                                | Solution                                                                                                    |
 | -------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
 | Function timeout           | Operation exceeds plan's max duration                                                | Check plan limits (Hobby: 10s, Pro: 60s); upgrade plan or refactor the slow tool                            |
-| KV connection errors       | KV store not linked or env vars missing                                              | Re-link the KV store in the Vercel dashboard; verify `KV_REST_API_URL` and `KV_REST_API_TOKEN`              |
+| Upstash connection errors  | Upstash store not connected or env vars missing                                      | Connect the Upstash store to the project; verify `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`    |
 | 404 on every route         | Build did not produce `.vercel/output/`                                              | Ensure `frontmcp build --target vercel` ran before `vercel` deploys                                         |
 | Bundle too large           | Unnecessary dependencies included                                                    | Review dependencies and remove unused packages to reduce bundle size                                        |
 | Cold starts too slow       | Heavy decorator initialization                                                       | Lazy-load providers; defer heavy work until first tool call                                                 |
@@ -226,8 +226,8 @@ Serverless functions are stateless between invocations. All persistent state mus
 | Example                                                                                | Level        | Description                                                                                                                                                                                                                                                                                                             |
 | -------------------------------------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`vercel-mcp-endpoint-test`](../examples/deploy-to-vercel/vercel-mcp-endpoint-test.md) | Advanced     | Verify a Vercel-deployed FrontMCP server by testing health, tool listing, and tool invocation. The CLI emits the Build Output API v3 structure — there is no `api/frontmcp.ts` to test against; the function lives at `.vercel/output/functions/index.func/handler.cjs` and is routed via `.vercel/output/config.json`. |
-| [`vercel-with-kv`](../examples/deploy-to-vercel/vercel-with-kv.md)                     | Basic        | Deploy a FrontMCP server to Vercel serverless functions with Vercel KV for session persistence. The CLI emits the full Build Output API v3 structure for you — you do **not** author `api/frontmcp.ts` and you do **not** add a `rewrites` block.                                                                       |
-| [`vercel-with-skills-cache`](../examples/deploy-to-vercel/vercel-with-skills-cache.md) | Intermediate | Deploy a FrontMCP server to Vercel with skills enabled and KV-backed skill caching. The CLI handles the Build Output API v3 emission for you — your job is to configure the server and provision Vercel KV.                                                                                                             |
+| [`vercel-with-upstash`](../examples/deploy-to-vercel/vercel-with-upstash.md)           | Basic        | Deploy a FrontMCP server to Vercel serverless functions with Upstash for session persistence. The CLI emits the full Build Output API v3 structure for you — you do **not** author `api/frontmcp.ts` and you do **not** add a `rewrites` block.                                                                         |
+| [`vercel-with-skills-cache`](../examples/deploy-to-vercel/vercel-with-skills-cache.md) | Intermediate | Deploy a FrontMCP server to Vercel with skills enabled and KV-backed skill caching. The CLI handles the Build Output API v3 emission for you — your job is to configure the server and provision Upstash.                                                                                                               |
 
 > See all examples in [`examples/deploy-to-vercel/`](../examples/deploy-to-vercel/)
 

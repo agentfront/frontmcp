@@ -4,7 +4,7 @@
  * Detects LLM platform from clientInfo and formats tools/results accordingly.
  */
 
-import type { CallToolResult, ImageContent, Tool as McpTool, TextContent } from '@frontmcp/protocol';
+import type { CallToolResult, Tool as McpTool, TextContent } from '@frontmcp/protocol';
 import { mapProviderToolNames, type ProviderToolNames } from '@frontmcp/utils';
 
 import type { ClientInfo, LLMPlatform } from './client.types';
@@ -114,20 +114,14 @@ export type VercelAITools = Record<string, VercelAITool>;
  */
 export type FormattedTools = OpenAITool[] | ClaudeTool[] | LangChainTool[] | VercelAITools | McpTool[];
 
+/** One JSON value, as the Vercel AI SDK passes a tool's result to the model. */
+export type JsonToolResult = string | number | boolean | null | JsonToolResult[] | { [key: string]: JsonToolResult };
+
 /**
- * Union of all platform-specific tool result formats.
- * Returned by formatResultForPlatform based on detected platform.
+ * Union of all platform-specific tool result formats, returned by formatResultForPlatform: a `string` for OpenAI and
+ * LangChain, a JSON value for the Vercel AI SDK, the `content` blocks for Claude, the whole result for raw MCP.
  */
-export type FormattedToolResult =
-  | string
-  | Record<string, unknown>
-  | Array<{ type: string; text: string }>
-  | CallToolResult
-  | CallToolResult['content']
-  | {
-      text?: string[];
-      images?: Array<{ data: string; mimeType: string }>;
-    };
+export type FormattedToolResult = string | JsonToolResult | CallToolResult | CallToolResult['content'];
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Tool Formatting
@@ -298,170 +292,46 @@ export function providerToolNamesFor(tools: Pick<McpTool, 'name'>[], platform: L
 // Result Formatting
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * Runtime type guard for parsed JSON objects that conform to FormattedToolResult.
- * Validates that any present text/images/content fields match expected shapes;
- * arbitrary objects (e.g. `{ temperature: 72 }`) pass through as valid
- * structured data for platforms like Vercel AI SDK.
- */
-function isFormattedObjectResult(value: Record<string, unknown>): boolean {
-  // CallToolResult shape: must have a content array
-  if ('content' in value && Array.isArray(value['content'])) {
-    return true;
+/** The text parts of a result, joined by new lines; empty when it has none. */
+function textOf(result: CallToolResult): string {
+  return (result.content ?? [])
+    .filter((content): content is TextContent => content.type === 'text')
+    .map((content) => content.text)
+    .join('\n');
+}
+
+/** A text as the JSON value it holds, else the text itself. */
+function jsonValueOf(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
   }
-  // Structured content: validate text/images fields if present
-  if ('text' in value) {
-    if (!Array.isArray(value['text']) || !value['text'].every((t) => typeof t === 'string')) {
-      return false;
-    }
-  }
-  if ('images' in value) {
-    if (
-      !Array.isArray(value['images']) ||
-      !value['images'].every((i) => typeof i === 'object' && i !== null && 'data' in i && 'mimeType' in i)
-    ) {
-      return false;
-    }
-  }
-  return true;
 }
 
 /**
- * Extract text content from MCP CallToolResult.
- * Used for platforms that expect simple string/JSON results.
- * Returns the combined text content as a plain string.
- */
-function extractTextContent(result: CallToolResult): string {
-  if (!result.content || result.content.length === 0) {
-    return '';
-  }
-
-  // Combine all text content
-  const textParts: string[] = [];
-  for (const content of result.content) {
-    if (content.type === 'text') {
-      textParts.push((content as TextContent).text);
-    }
-  }
-
-  if (textParts.length === 0) {
-    return '';
-  }
-
-  return textParts.join('\n');
-}
-
-/**
- * Extract structured result from MCP CallToolResult.
- * Used for Vercel AI SDK which expects structured data.
- */
-function extractStructuredResult(result: CallToolResult): FormattedToolResult {
-  if (!result.content || result.content.length === 0) {
-    return '';
-  }
-
-  // If single text content, try to parse as JSON
-  if (result.content.length === 1 && result.content[0].type === 'text') {
-    const text = (result.content[0] as TextContent).text;
-    try {
-      const parsed: unknown = JSON.parse(text);
-      if (typeof parsed === 'string') return parsed;
-      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-        const obj = parsed as Record<string, unknown>;
-        if (isFormattedObjectResult(obj)) {
-          // Safe: runtime guard validated the shape matches FormattedToolResult
-          return obj as FormattedToolResult;
-        }
-        return JSON.stringify(parsed);
-      }
-      // Primitive or array — wrap as string
-      return JSON.stringify(parsed);
-    } catch {
-      return text;
-    }
-  }
-
-  // For multiple content items, return structured object
-  const structured: {
-    text?: string[];
-    images?: Array<{ data: string; mimeType: string }>;
-  } = {};
-
-  for (const content of result.content) {
-    if (content.type === 'text') {
-      if (!structured.text) structured.text = [];
-      structured.text.push((content as TextContent).text);
-    } else if (content.type === 'image') {
-      if (!structured.images) structured.images = [];
-      const img = content as ImageContent;
-      structured.images.push({ data: img.data, mimeType: img.mimeType });
-    }
-  }
-
-  return structured;
-}
-
-/**
- * Format MCP CallToolResult for the specified LLM platform.
- *
- * Handles both content-based responses (standard CallToolResult) and
- * toolResult-based responses (newer MCP SDK versions).
+ * Format a successful MCP `CallToolResult` for an LLM platform, one shape per platform:
+ * - `openai`, `langchain`: a `string`, what their tool messages take: the result's text parts joined by new lines,
+ *   as the tool sent them (a JSON text stays a JSON string, never parsed).
+ * - `vercel-ai`: one JSON value: the result's `structuredContent` when it has one, else its text parsed as JSON when
+ *   it is JSON (`'{"a":1}'` is `{ a: 1 }`, `'{"text":"hi"}'` is `{ text: 'hi' }`), else the text.
+ * - `claude`: the result's `content` blocks.
+ * - `raw`: the whole result.
  *
  * @param result - MCP tool result from callTool()
  * @param platform - Target LLM platform
  * @returns Result formatted for the platform
  */
 export function formatResultForPlatform(result: CallToolResult, platform: LLMPlatform): FormattedToolResult {
-  // Handle toolResult-based response (newer MCP SDK versions)
-
-  const flexResult = result as any;
-  if ('toolResult' in flexResult && flexResult.toolResult !== undefined) {
-    // For toolResult responses, return as-is for most platforms
-    switch (platform) {
-      case 'openai':
-      case 'langchain':
-        return typeof flexResult.toolResult === 'string'
-          ? flexResult.toolResult
-          : JSON.stringify(flexResult.toolResult);
-      case 'claude':
-        return [{ type: 'text', text: JSON.stringify(flexResult.toolResult) }];
-      case 'vercel-ai':
-      default:
-        return flexResult.toolResult;
-    }
-  }
-
-  // Handle content-based response (standard CallToolResult)
   switch (platform) {
     case 'openai':
-    case 'langchain': {
-      // OpenAI and LangChain expect simple string or parsed JSON content
-      const text = extractTextContent(result);
-      try {
-        const parsed: unknown = JSON.parse(text);
-        if (typeof parsed === 'string') return parsed;
-        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-          const obj = parsed as Record<string, unknown>;
-          if (isFormattedObjectResult(obj)) {
-            return obj;
-          }
-        }
-        return text;
-      } catch {
-        return text;
-      }
-    }
-
-    case 'claude':
-      // Claude can handle the content array directly
-      return result.content;
-
+    case 'langchain':
+      return textOf(result);
     case 'vercel-ai':
-      // Vercel AI SDK expects structured data
-      return extractStructuredResult(result);
-
+      return (result.structuredContent ?? jsonValueOf(textOf(result))) as FormattedToolResult;
+    case 'claude':
+      return result.content;
     default:
-      // Raw - return full MCP result
       return result;
   }
 }

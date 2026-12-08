@@ -43,9 +43,10 @@ export const OPTIONAL_RUNTIME_PEERS = [
   '@opentelemetry/api',
   '@opentelemetry/sdk-trace-base',
   '@upstash/redis',
-  '@vercel/kv',
+  'croner',
   'ioredis',
   'openai',
+  'vectoriadb',
 ] as const;
 
 /**

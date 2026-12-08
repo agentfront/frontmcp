@@ -19,7 +19,7 @@ Requires Node.js 24 or later. Keep `@frontmcp/sdk` on the same version as this p
 are kept in memory unless you configure `storage`. Redis support (`ioredis`) is included; for other stores, install
 their client yourself:
 
-- `@vercel/kv`, an optional peer dependency, for `storage: { type: 'vercel-kv' }`.
+- `@upstash/redis`, an optional peer dependency, for `storage: { type: 'upstash' }`.
 - `@upstash/redis` for `storage: { type: 'upstash' }`.
 
 This plugin isn't part of the [`@frontmcp/plugins`](https://www.npmjs.com/package/@frontmcp/plugins) meta-package.
@@ -175,17 +175,17 @@ ApprovalPlugin.init({
 });
 ```
 
-| Option                   | Default            | Description                                                                                                                                                                                                    |
-| ------------------------ | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage`                | `{ type: 'auto' }` | Where approvals are kept: `'memory'`, `'redis'`, `'vercel-kv'`, `'upstash'`, `'cloudflare-kv'` or `'auto'`. `'auto'` picks Upstash, Vercel KV or Redis from their environment variables, and memory otherwise. |
-| `storageInstance`        |                    | A storage you made with `createStorage()` from `@frontmcp/utils`. Wins over `storage`.                                                                                                                         |
-| `namespace`              | `'approval'`       | The prefix of the plugin's keys.                                                                                                                                                                               |
-| `cleanupIntervalSeconds` | `60`               | How often expired approvals are deleted. `0` turns it off.                                                                                                                                                     |
-| `mode`                   | `'recheck'`        | `'recheck'` polls `recheck.url` when it is set; `'webhook'` registers a `ChallengeService` and sends requests to `webhook.url` when it is set. Without a URL, neither contacts an external system.             |
-| `recheck`                |                    | See [Recheck mode](#recheck-mode).                                                                                                                                                                             |
-| `webhook`                |                    | See [Webhook mode](#webhook-mode). `webhook.challengeTtl` (default `300`) is how long a challenge lasts, in seconds.                                                                                           |
-| `enableAudit`            | `false`            | Logs an [audit trail](#audit-trail).                                                                                                                                                                           |
-| `maxDelegationDepth`     | `3`                | The deepest [delegation chain](#delegation-chains) a delegated approval may name, 0 to 64.                                                                                                                     |
+| Option                   | Default            | Description                                                                                                                                                                                        |
+| ------------------------ | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`                | `{ type: 'auto' }` | Where approvals are kept: `'memory'`, `'redis'`, `'upstash'`, `'cloudflare-kv'` or `'auto'`. `'auto'` picks Upstash or Redis from their environment variables, and memory otherwise.               |
+| `storageInstance`        |                    | A storage you made with `createStorage()` from `@frontmcp/utils`. Wins over `storage`.                                                                                                             |
+| `namespace`              | `'approval'`       | The prefix of the plugin's keys.                                                                                                                                                                   |
+| `cleanupIntervalSeconds` | `60`               | How often expired approvals are deleted. `0` turns it off.                                                                                                                                         |
+| `mode`                   | `'recheck'`        | `'recheck'` polls `recheck.url` when it is set; `'webhook'` registers a `ChallengeService` and sends requests to `webhook.url` when it is set. Without a URL, neither contacts an external system. |
+| `recheck`                |                    | See [Recheck mode](#recheck-mode).                                                                                                                                                                 |
+| `webhook`                |                    | See [Webhook mode](#webhook-mode). `webhook.challengeTtl` (default `300`) is how long a challenge lasts, in seconds.                                                                               |
+| `enableAudit`            | `false`            | Logs an [audit trail](#audit-trail).                                                                                                                                                               |
+| `maxDelegationDepth`     | `3`                | The deepest [delegation chain](#delegation-chains) a delegated approval may name, 0 to 64.                                                                                                         |
 
 In a browser build (`create()` in a web page, WebMCP), `storage: { type: 'redis' }` or `{ type: 'sqlite' }` throws
 `BrowserStoreUnavailableError` from `init()`, naming `storage: { type: 'memory' }`: a page has no TCP socket and no

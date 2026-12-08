@@ -60,6 +60,19 @@ export {
 } from './signin-binding';
 export type { SigninBinding, SigninBindingCookieOptions } from './signin-binding';
 
+// The users who signed in in a browser, which connect links are bound to (#1694)
+export {
+  BROWSER_SIGNIN_COOKIE,
+  BROWSER_SIGNIN_SECURE_COOKIE,
+  BROWSER_SIGNIN_MAX_AGE_SECONDS,
+  BROWSER_SIGNIN_MAX_USERS,
+  browserSigninCookieName,
+  browserSigninCookieValue,
+  browserSignedInAs,
+  readBrowserSignins,
+} from './browser-signin';
+export type { BrowserSignin } from './browser-signin';
+
 // Storage-backed Authorization Store (memory / Redis / SQLite via StorageAdapter)
 export { StorageAuthorizationStore } from './storage-authorization.store';
 export type { StorageAuthorizationStoreOptions } from './storage-authorization.store';
@@ -128,6 +141,8 @@ export {
   ConnectLinkGuard,
   CONNECT_LINK_MAX_ATTEMPTS,
   storageConnectLinkClaims,
+  connectConfirmationCode,
+  confirmationCodeMatches,
   type ConnectLinkClaims,
   type ConnectLinkRefusal,
   type ConnectLinkRef,
@@ -301,9 +316,9 @@ export type {
 export { RedisSessionStore } from './redis-session.store';
 export type { RedisSessionStoreConfig } from './redis-session.store';
 
-// Vercel KV Session Store
-export { VercelKvSessionStore } from './vercel-kv-session.store';
-export type { VercelKvSessionConfig } from './vercel-kv-session.store';
+// Upstash Session Store
+export { UpstashSessionStore } from './upstash-session.store';
+export type { UpstashSessionConfig } from './upstash-session.store';
 
 // Orchestrated Token Store
 export { InMemoryOrchestratedTokenStore } from './orchestrated-token.store';

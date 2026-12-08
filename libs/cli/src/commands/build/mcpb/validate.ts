@@ -187,7 +187,7 @@ export function createRuntimeRequireScanner(): { push(chunk: Buffer): void; foun
 const FRONTMCP_LAZY_FEATURES: Record<string, string> = {
   'better-sqlite3': 'SQLite storage',
   '@frontmcp/storage-sqlite': 'SQLite storage',
-  '@vercel/kv': 'Vercel KV storage',
+  '@upstash/redis': 'Upstash storage',
   '@frontmcp/observability': 'observability',
   '@enclave-vm/core': 'dynamic jobs',
   esbuild: 'UI component transpiling',

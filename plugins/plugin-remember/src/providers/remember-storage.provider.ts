@@ -42,7 +42,7 @@ export interface RememberStorageProviderOptions {
 
 /**
  * Storage-backed implementation of the RememberStoreInterface.
- * Works with any storage backend (memory, Redis, Vercel KV, Upstash).
+ * Works with any storage backend (memory, Redis, Upstash).
  *
  * @example Memory storage (development)
  * ```typescript
@@ -77,7 +77,7 @@ export interface RememberStorageProviderOptions {
  */
 @Provider({
   name: 'provider:remember:storage',
-  description: 'Storage-backed provider for RememberPlugin (supports Memory, Redis, Vercel KV, Upstash)',
+  description: 'Storage-backed provider for RememberPlugin (supports Memory, Redis, Upstash)',
   scope: ProviderScope.GLOBAL,
 })
 export class RememberStorageProvider implements RememberStoreInterface {

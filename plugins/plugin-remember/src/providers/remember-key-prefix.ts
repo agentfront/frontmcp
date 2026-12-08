@@ -1,5 +1,5 @@
 /**
- * Key prefixing for the stores that take a `keyPrefix` (Redis, Vercel KV).
+ * Key prefixing for the stores that take a `keyPrefix` (Redis, Upstash).
  *
  * The Remember accessor hands a store keys that already start with the plugin's `keyPrefix`
  * (`remember:v2:user:…`), and the plugin gives the store the same prefix. Up to 1.9.1 the store

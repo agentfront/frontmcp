@@ -1,4 +1,4 @@
-import { z } from '@frontmcp/lazy-zod';
+import { internalZ as z } from '@frontmcp/lazy-zod';
 
 /**
  * Where a worker runs: `'process'` in every server process; otherwise in one process at a time, the one that holds

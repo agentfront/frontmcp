@@ -700,7 +700,7 @@ Outputs:
 // `compatibility_flags`; `name`, `compatibility_date`, `[vars]`, bindings and
 // comments below are preserved. The values here match the adapter's defaults:
 // an ES Module Worker at dist/cloudflare/index.js, `nodejs_compat` (without the
-// flag the Worker fails to load) with a date Vercel KV / Upstash run on (#710), and
+// flag the Worker fails to load) with a date Upstash runs on (#710), and
 // `nodejs_compat_populate_process_env` so `[vars]` and secrets are readable as
 // `process.env.*` (#536).
 const TEMPLATE_WRANGLER_TOML = (projectName: string) => `
@@ -1753,7 +1753,7 @@ async function scaffoldProject(options: CreateOptions): Promise<void> {
 
   // Create package.json with deployment-specific scripts
   const selfVersion = getSelfVersion();
-  await upsertPackageJsonWithTarget(targetDir, pkgName, selfVersion, deploymentTarget, packageManager);
+  await upsertPackageJsonWithTarget(targetDir, pkgName, selfVersion, deploymentTarget, packageManager, redisSetup);
 
   // Initialize tsconfig for the TypeScript and type packages package.json declares
   await runInit(targetDir);
@@ -1783,10 +1783,8 @@ async function scaffoldProject(options: CreateOptions): Promise<void> {
   // Node version
   await scaffoldFileIfMissing(targetDir, path.join(targetDir, '.nvmrc'), '24\n');
 
-  // Issue #534 — Yarn 4 defaults to Plug'n'Play, and the SDK declares runtime
-  // peer dependencies (content-type, cors, express, raw-body) that a scaffolded
-  // project does not list. PnP enforces that strictly, so `require('@frontmcp/sdk')`
-  // throws before the server ever starts. Pin the node-modules linker instead.
+  // Issue #534 — Yarn 4 defaults to Plug'n'Play, which enforces the SDK's optional peers
+  // (loaded on demand) strictly. Pin the node-modules linker instead.
   if (packageManager === 'yarn') {
     await scaffoldFileIfMissing(targetDir, path.join(targetDir, '.yarnrc.yml'), TEMPLATE_YARNRC_YML);
   }
@@ -1897,6 +1895,7 @@ const WRANGLER_VERSION_RANGE = '^4.0.0';
  * to get past its first build.
  */
 const SERVERLESS_EXPRESS_VERSION_RANGE = '^5.0.0';
+const IOREDIS_VERSION_RANGE = '^5.8.0';
 
 async function upsertPackageJsonWithTarget(
   cwd: string,
@@ -1904,8 +1903,11 @@ async function upsertPackageJsonWithTarget(
   selfVersion: string,
   deploymentTarget: DeploymentTarget,
   pm: PackageManager = 'npm',
+  redisSetup: RedisSetup = 'none',
 ) {
   const pkgPath = path.join(cwd, 'package.json');
+  // REDIS_HOST in .env turns on Redis storage, which loads ioredis: an optional peer of the SDK since 2.0 (#1646)
+  const usesRedis = deploymentTarget === 'node' && redisSetup !== 'none';
   const existing = await readJSON<PackageJson>(pkgPath);
 
   const frontmcpLibRange = selfVersion;
@@ -1956,6 +1958,7 @@ async function upsertPackageJsonWithTarget(
       zod: '^4.0.0',
       'reflect-metadata': '^0.2.2',
       ...(deploymentTarget === 'lambda' ? { '@codegenie/serverless-express': SERVERLESS_EXPRESS_VERSION_RANGE } : {}),
+      ...(usesRedis ? { ioredis: IOREDIS_VERSION_RANGE } : {}),
     },
     devDependencies: {
       ...(deploymentTarget === 'cloudflare' ? { wrangler: WRANGLER_VERSION_RANGE } : {}),

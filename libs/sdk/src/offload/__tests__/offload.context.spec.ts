@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { z } from '@frontmcp/lazy-zod';
 import { mkdtemp, pathJoin, realpath, rm, writeFile } from '@frontmcp/utils';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { LogLevel, Resource, ResourceContext, ResourceTemplate, Tool, ToolContext } from '../../common';
 import { create } from '../../direct/create';
 import { OffloadAbortedError, OffloadBudgetExceededError } from '../../errors/offload.errors';
@@ -97,7 +98,9 @@ describe('this.offload() and worker: true in a server', () => {
   it('terminates the worker when the tool’s signal aborts (its timeout), freeing it for the next call', async () => {
     const server = await serve({ maxWorkers: 1 });
     try {
-      await expect(server.callTool('stuck', {})).rejects.toThrow('Execution of "stuck" timed out after 200ms');
+      await expect(rejectOnToolError(server.callTool('stuck', {}))).rejects.toThrow(
+        'Execution of "stuck" timed out after 200ms',
+      );
       const next = await server.callTool('add', { a: 1, b: 2 });
 
       expect(next.isError).toBeFalsy();
@@ -108,12 +111,16 @@ describe('this.offload() and worker: true in a server', () => {
 
   it('stops the pool when the server is disposed: a call in flight is refused', async () => {
     const server = await serve();
-    const slow = server.callTool('slow', { ms: 30_000 }).catch((error: unknown) => error);
+    const slow = server.callTool('slow', { ms: 30_000 });
     await new Promise((resolve) => setTimeout(resolve, 200));
 
     await server.dispose();
 
-    expect(await slow).toEqual(new OffloadAbortedError('slow', 'shutdown'));
+    expect(await slow).toMatchObject({
+      isError: true,
+      content: [{ type: 'text', text: new OffloadAbortedError('slow', 'shutdown').message }],
+      _meta: { code: 'OFFLOAD_ABORTED' },
+    });
   });
 
   it('reads a worker: true resource through the pool, with its module, budget and the read’s signal', async () => {

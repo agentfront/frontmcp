@@ -88,9 +88,9 @@ describe('create() scopes (#825)', () => {
       const [scope] = scopes;
       expect(scope.auth).toBeInstanceOf(authClass);
       expect(scope.auth.options.mode).toBe((auth as { mode?: string } | undefined)?.mode ?? 'public');
-      // An in-process call is trusted, as it was before: it runs as the caller it names, or as `direct`
+      // An in-process call is trusted: it runs as the caller it names, or as an anonymous one (#1705)
       await expect(server.callTool('whoami', {})).resolves.toEqual(
-        expect.objectContaining({ structuredContent: { sub: 'direct' } }),
+        expect.objectContaining({ structuredContent: { sub: expect.stringMatching(/^anon:/) } }),
       );
       await expect(server.callTool('whoami', {}, { authContext: { user: { sub: 'nour' } } })).resolves.toEqual(
         expect.objectContaining({ structuredContent: { sub: 'nour' } }),

@@ -39,7 +39,7 @@ describe('peopleStoreBackend', () => {
   it.each([
     ['the server redis first', { redis: REDIS, sqlite: SQLITE, tokenStorage }, 'redis'],
     ['the server sqlite without a redis', { sqlite: SQLITE, tokenStorage }, 'sqlite'],
-    ['the sqlite when the redis is Vercel KV', { redis: { provider: 'vercel-kv' }, sqlite: SQLITE }, 'sqlite'],
+    ['the sqlite when the redis is Upstash', { redis: { provider: 'upstash' }, sqlite: SQLITE }, 'sqlite'],
     ['auth.tokenStorage without either', { tokenStorage }, 'auth.tokenStorage'],
     ['none without a store', {}, undefined],
   ])('picks %s', (_case, sources, backend) => {

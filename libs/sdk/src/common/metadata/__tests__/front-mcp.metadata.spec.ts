@@ -9,7 +9,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { redisOptionsSchema, type RedisOptions } from '../../types/options/redis';
 import { transportOptionsSchema } from '../../types/options/transport';
 
-// Helper to safely access redis properties (handles union type with Vercel KV)
+// Helper to safely access redis properties (handles union type with Upstash)
 function getRedisProperty<K extends string>(
   redis: RedisOptions | Record<string, unknown> | undefined,
   key: K,
@@ -230,23 +230,23 @@ describe('applyAutoTransportPersistence transform', () => {
     });
   });
 
-  describe('global redis configured (vercel-kv provider)', () => {
-    it('should auto-enable persistence with vercel-kv when persistence not configured', () => {
+  describe('global redis configured (upstash provider)', () => {
+    it('should auto-enable persistence with upstash when persistence not configured', () => {
       const config = {
-        redis: { provider: 'vercel-kv' as const },
+        redis: { provider: 'upstash' as const },
       };
       const result = testSchema.parse(config);
 
       expect(result.transport?.persistence).toBeDefined();
       expect(result.transport?.persistence).not.toBe(false);
       const persistence = result.transport?.persistence as { redis?: { provider?: string } };
-      expect(persistence?.redis?.provider).toBe('vercel-kv');
+      expect(persistence?.redis?.provider).toBe('upstash');
     });
 
-    it('should use global vercel-kv when persistence is empty object', () => {
+    it('should use global upstash when persistence is empty object', () => {
       const config = {
         redis: {
-          provider: 'vercel-kv' as const,
+          provider: 'upstash' as const,
           url: 'https://kv.example.com',
           token: 'test-token',
         },
@@ -259,7 +259,7 @@ describe('applyAutoTransportPersistence transform', () => {
       expect(result.transport?.persistence).toBeDefined();
       expect(result.transport?.persistence).not.toBe(false);
       const persistence = result.transport?.persistence as { redis?: { provider?: string; url?: string } };
-      expect(persistence?.redis?.provider).toBe('vercel-kv');
+      expect(persistence?.redis?.provider).toBe('upstash');
       expect(persistence?.redis?.url).toBe('https://kv.example.com');
     });
   });

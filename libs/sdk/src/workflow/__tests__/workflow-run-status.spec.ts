@@ -148,20 +148,16 @@ describe('get_workflow_status step results', () => {
     const originalNodeEnv = process.env['NODE_ENV'];
     process.env['NODE_ENV'] = 'production';
     try {
-      const failure = (await server
-        .callTool('get_workflow_status', { runId: 'no-such-run' })
-        .catch((e: unknown) => e)) as {
-        message?: string;
-        getPublicMessage?: () => string;
-      };
-      const second = (await server
-        .callTool('get_workflow_status', { runId: 'no-such-run' })
-        .catch((e: unknown) => e)) as {
-        getPublicMessage?: () => string;
-      };
+      const failure = await server.callTool('get_workflow_status', { runId: 'no-such-run' });
+      const second = await server.callTool('get_workflow_status', { runId: 'no-such-run' });
 
-      expect(failure.getPublicMessage?.()).toBe('Run "no-such-run" not found');
-      expect(second.getPublicMessage?.()).toBe(failure.getPublicMessage?.());
+      expect(failure).toMatchObject({
+        isError: true,
+        content: [{ type: 'text', text: expect.stringMatching(/^Run "no-such-run" not found\n/) }],
+        _meta: { code: 'JOB_RUN_NOT_FOUND' },
+      });
+      expect(second.content).toEqual(failure.content);
+      expect(JSON.stringify(failure.content)).not.toContain('err_');
     } finally {
       if (originalNodeEnv === undefined) delete process.env['NODE_ENV'];
       else process.env['NODE_ENV'] = originalNodeEnv;

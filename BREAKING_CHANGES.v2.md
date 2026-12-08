@@ -798,7 +798,7 @@ The MCP spec lists an unknown tool and a malformed `tools/call` as protocol erro
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x a tool whose `authProviders` credential was missing (`ToolCredentialsRequiredError`) answered a JSON-RPC `-32001` error with the connect link in `data` (both `authUrl` and `auth_url`), or an `isError` result without that data when passed to `this.fail()`, and a client that declared URL-mode elicitation was asked in band before it; `AuthorizationRequiredError` (progressive app authorization) was an `isError` result with snake_case `_meta` (`authorization_required`, `auth_url`, `required_scopes`, `session_mode`, `supports_incremental`, `elicit_id`, `pending_auth_id`). Most clients swallow JSON-RPC errors, so the user never saw the link (#1704). In 2.0 both are errors the user must act on, and the answer reaches the user, thrown or passed to `this.fail()` alike. A client that declared URL-mode elicitation (`capabilities.elicitation.url`; on 2026-07-28 in the request's `clientCapabilities`) is asked to open the page the spec's way: on a 2025-11-25 session a JSON-RPC `-32042` (URLElicitationRequiredError) whose `data.elicitations` lists one URL-mode elicitation per page (`mode: 'url'`, `elicitationId`, `url`, `message`), after which the client retries the call; on 2026-07-28, in `tools/call`, `resources/read` and `prompts/get` (another method answers the class error, `-32003`), an `input_required` result whose input request (`connect-<provider>`, `authorize-<app>`) is a URL-mode `elicitation/create`, and a retry that already carries the client's answer while the credential is still missing gets the result below instead of a second question (`-32042` is never sent on 2026-07-28). Any other client gets an `isError` result whose text tells the model what to ask the user (`Connect github to use deploy_app: <authUrl>`; `Authorize slack to use send_message: <authUrl>`; a sign-in sentence with no link for a caller that isn't signed in or a stateless session), with one camelCase `_meta`: `{ code, tool, providers, authUrl?, signInRequired? }` for `TOOL_CREDENTIALS_REQUIRED` and `{ code, tool, app, authUrl?, requiredScopes?, signInRequired? }` for `AUTHORIZATION_REQUIRED`, plus `errorId` and `timestamp`. The connect link is not yet bound to the browser that received it: until #1694 (in 2.0, before release) binds it, anyone who obtains an unused link can submit a credential through it, so treat a link that passes through the model as a secret. The error's own `message`, which reaches logs, spans and request logs, never holds it. A page that isn't a complete absolute `http(s)` URL with a host (a path-only `authUrl`, or `https://`) or a caller who has to sign in is never asked by URL elicitation, nor is any client of a server without `elicitation: { enabled: true }`. Outside `tools/call` (a resource or prompt that raises one) a URL-mode client is asked the same way, and any other gets JSON-RPC `-32003` with the same `data`. A task stores the `isError` result: a stored outcome can't ask the client. The credential gate no longer sends an in-band `elicitation/create` on 2025-era sessions; `elicitation: { enabled: true }` now decides only whether a URL-mode client is asked as above, on both revisions, or gets the `isError` result. Removed from `AuthorizationRequiredError`: `toMcpError()`'s own shape, `toAuthorizationRequiredData()`, `toElicitResponse()`, `getUserFacingMessage()`, `authorizationRequiredDataSchema`, `elicitResponseSchema`; `authorizationRequiredMetaSchema` describes the new `_meta`. Removed from `ToolCredentialsRequiredError`: `toJsonRpcError()` and `outcome: 'protocol'`; it gains `authUrls` (one page per provider). To change: a client that reads `-32001` and `data.authUrl` for a missing credential reads the `isError` result's `_meta.authUrl` (and `_meta.code: TOOL_CREDENTIALS_REQUIRED`), or declares URL-mode elicitation and handles `-32042` / the `input_required` URL elicitation; a client that reads `_meta.auth_url`, `authorization_required`, `required_scopes`, `session_mode` or `supports_incremental` reads `authUrl`, `code: AUTHORIZATION_REQUIRED`, `requiredScopes` and `signInRequired`; a test that pinned the old message text reads the new one.
+In 1.x a tool whose `authProviders` credential was missing (`ToolCredentialsRequiredError`) answered a JSON-RPC `-32001` error with the connect link in `data` (both `authUrl` and `auth_url`), or an `isError` result without that data when passed to `this.fail()`, and a client that declared URL-mode elicitation was asked in band before it; `AuthorizationRequiredError` (progressive app authorization) was an `isError` result with snake_case `_meta` (`authorization_required`, `auth_url`, `required_scopes`, `session_mode`, `supports_incremental`, `elicit_id`, `pending_auth_id`). Most clients swallow JSON-RPC errors, so the user never saw the link (#1704). In 2.0 both are errors the user must act on, and the answer reaches the user, thrown or passed to `this.fail()` alike. A client that declared URL-mode elicitation (`capabilities.elicitation.url`; on 2026-07-28 in the request's `clientCapabilities`) is asked to open the page the spec's way: on a 2025-11-25 session a JSON-RPC `-32042` (URLElicitationRequiredError) whose `data.elicitations` lists one URL-mode elicitation per page (`mode: 'url'`, `elicitationId`, `url`, `message`), after which the client retries the call; on 2026-07-28, in `tools/call`, `resources/read` and `prompts/get` (another method answers the class error, `-32003`), an `input_required` result whose input request (`connect-<provider>`, `authorize-<app>`) is a URL-mode `elicitation/create`, and a retry that already carries the client's answer while the credential is still missing gets the result below instead of a second question (`-32042` is never sent on 2026-07-28). Any other client gets an `isError` result whose text tells the model what to ask the user (`Connect github to use deploy_app: <authUrl>`; `Authorize slack to use send_message: <authUrl>`; a sign-in sentence with no link for a caller that isn't signed in or a stateless session), with one camelCase `_meta`: `{ code, tool, providers, authUrl?, signInRequired? }` for `TOOL_CREDENTIALS_REQUIRED` and `{ code, tool, app, authUrl?, requiredScopes?, signInRequired? }` for `AUTHORIZATION_REQUIRED`, plus `errorId` and `timestamp`. In `local` and `remote` mode the connect link opens only in a browser signed in to the server as the link's user (BC2-070), so it may pass through the model; in `transparent` mode it is bound to no browser, so treat it as a secret there, or set `authProvidersVault.confirmationCode` (BC2-070). The error's own `message`, which reaches logs, spans and request logs, never holds it. A page that isn't a complete absolute `http(s)` URL with a host (a path-only `authUrl`, or `https://`) or a caller who has to sign in is never asked by URL elicitation, nor is any client of a server without `elicitation: { enabled: true }`. Outside `tools/call` (a resource or prompt that raises one) a URL-mode client is asked the same way, and any other gets JSON-RPC `-32003` with the same `data`. A task stores the `isError` result: a stored outcome can't ask the client. The credential gate no longer sends an in-band `elicitation/create` on 2025-era sessions; `elicitation: { enabled: true }` now decides only whether a URL-mode client is asked as above, on both revisions, or gets the `isError` result. Removed from `AuthorizationRequiredError`: `toMcpError()`'s own shape, `toAuthorizationRequiredData()`, `toElicitResponse()`, `getUserFacingMessage()`, `authorizationRequiredDataSchema`, `elicitResponseSchema`; `authorizationRequiredMetaSchema` describes the new `_meta`. Removed from `ToolCredentialsRequiredError`: `toJsonRpcError()` and `outcome: 'protocol'`; it gains `authUrls` (one page per provider). To change: a client that reads `-32001` and `data.authUrl` for a missing credential reads the `isError` result's `_meta.authUrl` (and `_meta.code: TOOL_CREDENTIALS_REQUIRED`), or declares URL-mode elicitation and handles `-32042` / the `input_required` URL elicitation; a client that reads `_meta.auth_url`, `authorization_required`, `required_scopes`, `session_mode` or `supports_incremental` reads `authUrl`, `code: AUTHORIZATION_REQUIRED`, `requiredScopes` and `signInRequired`; a test that pinned the old message text reads the new one.
 
 **Before:**
 
@@ -1073,25 +1073,91 @@ A task refused at `tasks.maxConcurrentPerSession` answered with `code: CONCURREN
 
 ## BC2-038: create(), createDirect() and connect() see the HTTP authInfo
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In-process clients get the same `authInfo` keys as an HTTP client, and an explicit anonymous identity instead of the signed-in user `direct` when no `authContext` is given (#1705).
+In 1.x the `authInfo` a tool saw depended on the entry point (#1705). `create()` and `createDirect()` without `authContext` ran as a signed-in user `{ iss: 'direct', sub: 'direct' }` with no scopes, with no `token`, `expiresAt` or principal, and `authContext.extra` replaced `extra` whole; `connect()` without `authToken` or `session.user` passed only `{ sessionId, transport }`. Over HTTP `authInfo` carries `token`, `clientId`, `scopes`, `expiresAt`, `user` and `extra` (`user`, `sessionId`, `sessionPayload`, `principalIssuer`, `principal`, and `tenant` when the token names one), and the transport adds the session it serves (`sessionId`). In 2.0 every in-process request carries those same keys. A request that names no caller (a direct call without `authContext.user`; a `connect()` client without `session.user` or an `authToken` that verifies to a user) runs as the anonymous caller an HTTP request without a token is served as: `user` is `{ sub: 'anon:<id>', iss: 'direct', name: 'Anonymous', scope }` with one id per session, `token` is `''` (or the `authToken` given), `scopes` are public mode's `anonymousScopes` (default `['anonymous']`), and `extra.principal.kind` is `'anonymous'`. So `this.auth.isAnonymous` is true, and `authProviders` credentials of `user` scope are not loaded for it. `authContext.extra` is merged over the fields FrontMCP sets. Unchanged: a caller you name (`authContext.user`, `session.user`, a verified `authToken`) runs as before, with issuer `direct` when its claims name none; HTTP requests; `sessionIdPayload`, which only an HTTP session has; a `connect()` request still also carries `transport`. To change: a tool or test that relied on the `direct` user names its caller (`{ authContext: { user: { sub: 'service' } } }` on the call, `session: { user: { sub: 'service' } }` on `connect()`); code that compared `authInfo.user.sub` with `'direct'` reads `this.auth.isAnonymous`.
+
+**Before:**
+
+```typescript
+// 1.x: create() or createDirect() without authContext, what the tool's this.authInfo holds
+{ sessionId: 'direct:…', user: { iss: 'direct', sub: 'direct' }, scopes: [], clientId: 'direct', extra: undefined }
+// 1.x: connect() without authToken or session.user
+{ sessionId: 'direct:…', transport }
+```
+
+**After:**
+
+```typescript
+// 2.0: every in-process request without a caller, like an HTTP request without a token
+{ token: '', clientId: 'anon:5f0c…', scopes: ['anonymous'], expiresAt: undefined,
+  user: { sub: 'anon:5f0c…', iss: 'direct', name: 'Anonymous', scope: 'anonymous' },
+  extra: { user: { sub: 'anon:5f0c…', … }, sessionId: 'direct:…', sessionPayload: undefined, principalIssuer: undefined,
+           principal: { kind: 'anonymous', sub: 'anon:5f0c…' } },
+  sessionId: 'direct:…' }
+// 2.0: name the caller a tool should run as
+await server.callTool('whoami', {}, { authContext: { user: { sub: 'service' } } });
+```
 
 **Automatic fix:** no
 
 ## BC2-039: DirectMcpServer.callTool() answers as connect() and MCP clients get it
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-`DirectMcpServer.callTool()` answers as `connect()` and MCP clients get it: a tool that was never registered rejects with the JSON-RPC `-32602` protocol error of BC2-030, and an error the tool itself raises is an `isError` result, instead of throwing `ToolNotFoundError`, `InvalidInputError` or `PublicMcpError` (#1705).
+In 1.x `DirectMcpServer.callTool()` (`create()`, `createDirect()`) threw what the tool failed with, though its JSDoc promised a `CallToolResult` (#1705): `InvalidInputError` for arguments that fail the input schema, and the error a tool threw or passed to `this.fail()` (a `PublicMcpError`, the `ToolExecutionError` that wraps a plain `Error`, ...). `connect()` and MCP clients got an `isError` result for the same calls. In 2.0 it answers as they do: the call resolves to the `isError` result of the error contract (BC2-029): the message as `content` text, `_meta.code`, `errorId`, `timestamp` and the class's public data, masked in production for an internal error, and logged once with its `errorId`. An error the user must act on (`TOOL_CREDENTIALS_REQUIRED`, `AUTHORIZATION_REQUIRED`) is that result with `_meta.authUrl`, since a direct call has no client to ask by URL elicitation. Unchanged: an unknown or hidden tool, a malformed call and a missing client capability still reject with the JSON-RPC error of BC2-030 (`McpError`, `-32602` or `-32021`); a disposed server still throws; `listJobs()`, `executeJob()`, `getJobStatus()` and the workflow methods, which call tools, answer the same way; `readResource()` and `getPrompt()` still reject. To change: code that caught a failed `server.callTool()` checks `result.isError` and reads `result._meta.code`; to keep a rejection, throw it yourself: `if (result.isError) throw new ToolCallError(name, result)`.
+
+**Before:**
+
+```typescript
+// 1.x
+try {
+  await server.callTool('create-note', { title: 42 });
+} catch (error) {
+  error instanceof InvalidInputError; // true
+}
+```
+
+**After:**
+
+```typescript
+// 2.0
+const result = await server.callTool('create-note', { title: 42 });
+result.isError; // true
+result._meta?.code; // 'INVALID_INPUT'
+// an unknown tool still rejects: McpError -32602, data.code TOOL_NOT_FOUND
+await server.callTool('purge_cache', {});
+```
 
 **Automatic fix:** no
 
 ## BC2-040: The LLM adapters return tool results in one shape
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-The OpenAI, LangChain and Vercel adapters return every tool result in one documented shape, where 1.x returns an object for `{ a: 1 }` and a JSON string for `{ text }` (#1705).
+In 1.x the `callTool()` of a `connectOpenAI()`, `connectLangChain()` or `connectVercelAI()` client parsed a tool's JSON text and returned an object only when its keys looked like FrontMCP's own result shape (#1705): `{ a: 1 }` came back as an object, `{ text: 'hi' }` (whose `text` is not a string array) as the JSON string, and the Vercel AI client returned `{ text: [...], images: [...] }` for a result of several blocks. Tools were listed under their own names, which OpenAI and Anthropic refuse when a name holds a character outside `A-Z a-z 0-9 _ -` (the `.` or `:` of a namespaced name) or is longer than 64 characters. In 2.0 each adapter has one shape. OpenAI and LangChain return a `string`: the result's text parts joined by new lines, as the tool sent them, so a JSON text stays a string (what their tool messages take). The Vercel AI client returns one JSON value: the result's `structuredContent` when it has one, else its text parsed when it is JSON, else the text. The three leave out images and other blocks that are not text. Every adapter but `connect()` lists a tool whose name a provider refuses under the stand-in `modelToolNames()` gives it (`status-tools.get_status` becomes `status-tools__get_status`, ended by a hash when another tool has that name or it is too long), and `callTool()` takes that name back. Unchanged: `connectClaude()` returns the result's content blocks, images included; `connect()` returns the whole `CallToolResult`; a failed call still rejects with `ToolCallError`. To change: code that read fields of an OpenAI or LangChain result parses it first (`JSON.parse(result)`); code that read `text` or `images` arrays from a Vercel AI result reads the value itself, or uses `connect()` for images; code that looked a tool up by its server name in a formatted list maps it with `modelToolNames()`.
+
+**Before:**
+
+```typescript
+// 1.x: a connectOpenAI() client
+await client.callTool('get_weather', { city: 'Paris' }); // { temperature: 18 } (an object)
+await client.callTool('summarize', { id: 7 }); // '{"text":"Sunny"}' (a string)
+(await client.listTools())[0].function.name; // 'status-tools.get_status', which OpenAI refuses
+```
+
+**After:**
+
+```typescript
+// 2.0: connectOpenAI() and connectLangChain() return the text, always a string
+await client.callTool('get_weather', { city: 'Paris' }); // '{"temperature":18}'
+await client.callTool('summarize', { id: 7 }); // '{"text":"Sunny"}'
+// 2.0: connectVercelAI() returns one JSON value
+await vercelClient.callTool('summarize', { id: 7 }); // { text: 'Sunny' }
+// 2.0: a name the model takes, and callTool() takes it back
+(await client.listTools())[0].function.name; // 'status-tools__get_status'
+await client.callTool('status-tools__get_status', {});
+```
 
 **Automatic fix:** no
 
@@ -1329,19 +1395,51 @@ In 1.x a workflow runs the steps that are ready together as a batch, so a step o
 
 ## BC2-051: Optional parts of @frontmcp/sdk are optional peer dependencies
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-Plugins, UI and widget tooling, storage drivers, the managed-mode package and OpenAPI tooling become optional peers, loaded on demand with an install hint (#1646). Code that relies on them being installed through the SDK adds them itself.
+In 1.x `@frontmcp/sdk` depends on `croner` (cron schedules), `ioredis` (Redis storage) and `vectoriadb` (skill search), so every install carries them. In 2.0 they are optional peer dependencies (#1646): a package manager installs them only when your project lists them. With the HTTP peers gone too (BC2-002), the packages `npm i @frontmcp/sdk` resolves drop from 121 to 37 (counted from a lockfile of the SDK's own dependency tree). A feature used without its package fails where it needs it and names the package: a duty or a workflow on a `cron` schedule stops startup with `MissingPackageError` (`MISSING_PACKAGE`, `A cron schedule needs the croner package: install it with npm i croner`), `skills/search` answers `-32603` with `Skill search needs the vectoriadb package: install it with npm i vectoriadb`, and Redis storage (`redis` config, `REDIS_URL` or `REDIS_HOST`) throws `ioredis is required for Redis storage adapter. Install it with: npm install ioredis`. `frontmcp create` adds `ioredis` to a Node project that uses Redis. Unchanged: a server that uses none of these features runs as before, and `@frontmcp/uipack` (UI and widget tooling), `jose`, `js-yaml` and `semver` stay dependencies, because `tools/list`, auth and config loading use them on every server. To prepare: add `croner` if a duty or workflow uses `cron`, `ioredis` if the server stores anything in Redis, and `vectoriadb` if clients search skills.
+
+**Before:**
+
+```typescript
+// 1.x: installed with the SDK
+npm i @frontmcp/sdk
+```
+
+**After:**
+
+```typescript
+// 2.0: add the ones your server uses
+npm i @frontmcp/sdk croner ioredis vectoriadb
+```
 
 **Automatic fix:** no
 
 ## BC2-052: Vercel KV storage is removed
 
-**Package:** `@frontmcp/utils` | **Category:** removal | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/utils` | **Category:** removal | **Severity:** medium
 
-The `vercelKv` storage and its `@vercel/kv` adapter are removed; use the `upstash` storage, which keeps a migrated store's REST URL and token. 1.x already warns once (`VERCEL_KV_DEPRECATION`).
+In 1.x FrontMCP can keep its state in Vercel KV through `@vercel/kv`: `redis: { provider: 'vercel-kv' }` for sessions, transport persistence and the CachePlugin and RememberPlugin global stores, `type: 'vercel-kv'` with a `vercelKv` block in a `@frontmcp/utils` storage config (`createStorage()`, `tasks.storage`, ApprovalPlugin, `authProvidersVault.storage`), `RememberPlugin.init({ type: 'vercel-kv' })`, `skillsConfig.cache.redis.provider: 'vercel-kv'`, and auto-detection from `KV_REST_API_URL` and `KV_REST_API_TOKEN`; it warns once that 2.0 removes it (`VERCEL_KV_DEPRECATION`). Vercel moved every KV store to Upstash Redis and deprecated `@vercel/kv`. 2.0 removes the Vercel KV storage: `VercelKvStorageAdapter`, `createVercelKvClient`, `VercelKvAdapterOptions`, `VercelKvSessionStore`, `CacheVercelKvProvider`, `RememberVercelKvProvider` and the `@vercel/kv` peer dependency. Every place takes Upstash instead, over the same REST API through `@upstash/redis`: `redis: { provider: 'upstash' }`, `type: 'upstash'` with an `upstash` block, `RememberPlugin.init({ type: 'upstash' })` and `provider: 'upstash'` in the skills cache, each with `url` and `token` defaulting to `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. The SDK names follow: `isUpstashProvider`, `UpstashProviderOptions`, `UpstashSessionStore`, `CacheUpstashProvider`, `RememberUpstashProvider`, `UpstashNotSupportedError` (`UPSTASH_NOT_SUPPORTED`), `UpstashAsyncInitRequiredError` and `resolvesToUpstashTaskBackend`. A config that still names Vercel KV fails at startup with a message that names this entry and the Upstash setting: `InvalidDecoratorMetadataError` from `@FrontMcp`, `VercelKvRemovedError` from `createStorage()`, `RememberConfigurationError` from RememberPlugin, and an error from `frontmcp build --target cloudflare`. Auto-detection no longer reads `KV_REST_API_URL` and `KV_REST_API_TOKEN`, and warns once when both are set. Unchanged: the `redis` option's Upstash store does what the Vercel KV one did. It serves sessions, transport persistence and the plugin global stores, runs on Cloudflare Workers (compatibility date 2024-11-11 or later), and keeps the same keys, so a store Vercel migrated is read as before; tasks, elicitation, jobs, event subscriptions and HA still pass over it or refuse it (for tasks on Upstash, set `tasks.storage: { type: 'upstash', upstash: { enablePubSub: true } }`). To change: install `@upstash/redis`, replace `'vercel-kv'` with `'upstash'` (and a `vercelKv` block with `upstash`), and pass the store's `KV_REST_API_URL` and `KV_REST_API_TOKEN` as `url` and `token`, or set them as `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. `frontmcp upgrade` makes these edits where the config is written as a literal, and adds `@upstash/redis` beside `@vercel/kv`. A server that reaches Redis over TCP can use `redis: { url: process.env.REDIS_URL }` instead: Upstash serves `rediss://` too.
 
-**Automatic fix:** no
+**Before:**
+
+```typescript
+// 1.x: Vercel KV through @vercel/kv, KV_REST_API_URL and KV_REST_API_TOKEN by default
+@FrontMcp({ redis: { provider: 'vercel-kv' } })
+RememberPlugin.init({ type: 'vercel-kv' })
+await createStorage({ type: 'vercel-kv', vercelKv: { keyPrefix: 'app:' } })
+```
+
+**After:**
+
+```typescript
+// 2.0: Upstash through @upstash/redis (npm i @upstash/redis); a migrated store keeps its URL and token
+@FrontMcp({ redis: { provider: 'upstash', url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] } })
+RememberPlugin.init({ type: 'upstash' }) // UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN
+await createStorage({ type: 'upstash', upstash: { keyPrefix: 'app:' } })
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
 
 ## BC2-053: The pre-1.0 session options and transport.sessionMode are removed
 
@@ -1415,6 +1513,36 @@ const args = tool.parseInput({ name: 'forecast', arguments: { city: 'Paris' } })
 // 2.0: inputSchema is a raw shape, a Standard Schema or a JSON Schema object, and parseInput() is async
 const listed = tool.getInputJsonSchema();
 const args = await tool.parseInput({ name: 'forecast', arguments: { city: 'Paris' } });
+```
+
+**Automatic fix:** no
+
+## BC2-070: Connect links open only in a browser signed in as their user
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x the connect links of `local` and `remote` mode, the `this.credentials` connect page and the connect page of an `authProvidersVault` provider that declares `connect`, opened in any browser: anyone who obtained an unused link (from the model, a log or a forwarded message) could submit a credential through it for the link's user, and a user could be tricked into entering their own secret on a link made for someone else (#1694). In 2.0 a browser sign-in that ends on this server (`/oauth/callback`, or the upstream provider's callback in remote mode) sets an HttpOnly, SameSite=Lax cookie, `frontmcp_browser` (`__Host-frontmcp_browser` over https), that names the users who signed in in that browser, the latest five, each for 30 days, signed with the server's JWT secret. Both connect pages open only in a browser whose cookie names the user the link was made for. Anywhere else GET and POST answer 403 `signed_in_browser_required` with a page that names the account and says to open the link where that user signed in, and the link stays usable: no attempt is taken and it is not used up. A caller who never signed in in a browser on this server (a client-credentials token, a token from another issuer through `additionalIssuers`) can't open their links. Unchanged: `transparent`, `public` and `static` mode, where the server runs no browser sign-in, so their connect links are not bound to a browser; the single use, the five attempts and the ten-minute lifetime of a link; the `isError` result and the URL elicitation that carry it (BC2-031). New and opt-in, in every mode: `authProvidersVault.confirmationCode: true` gives each connect page a client is asked to open by URL elicitation a confirmation code, shown only in the elicitation's message (`... The page asks for this confirmation code: K7QM-2XRA`); the page takes a value only with it, and a wrong code uses one of the five attempts. The link the model gets in an `isError` result asks for no code. To change: nothing where users open links in the browser they signed in to the server with. A deployment whose users don't sign in in a browser, or a test that opens a link over plain HTTP without the sign-in's cookies, sets `auth: { connect: { requireSignedInBrowser: false } }` (or, for a test, signs in with the cookie jar it opens the link with).
+
+**Before:**
+
+```typescript
+// 1.x: alice's connect link, opened in a browser that never signed in, or where bob signed in
+GET  /oauth/connect?token=...   // 200, the connect form
+POST /oauth/connect             // keeps the value as alice's credential
+```
+
+**After:**
+
+```typescript
+// 2.0: the same link
+GET  /oauth/connect?token=...   // 403 signed_in_browser_required: "This connect link is for alice@example.com. ..."
+POST /oauth/connect             // 403, no attempt taken: the link still works for alice
+// 2.0: in the browser alice signed in with (its frontmcp_browser cookie names her)
+GET  /oauth/connect?token=...   // 200, the connect form
+// 2.0: a server whose users never sign in in a browser
+auth: { mode: 'local', connect: { requireSignedInBrowser: false } }
+// 2.0, opt-in in any mode: a code shown only with the URL elicitation
+authProvidersVault: { confirmationCode: true, providers: [/* ... */] }
 ```
 
 **Automatic fix:** no

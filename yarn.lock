@@ -2552,12 +2552,9 @@ __metadata:
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.2
     "@frontmcp/storage-sqlite": 1.15.2
-    "@vercel/kv": ^3.0.0
     ioredis: ^5.0.0
   peerDependenciesMeta:
     "@frontmcp/storage-sqlite":
-      optional: true
-    "@vercel/kv":
       optional: true
     ioredis:
       optional: true
@@ -2705,10 +2702,6 @@ __metadata:
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.2
     "@frontmcp/sdk": 1.15.2
-    "@vercel/kv": ^2.0.0 || ^3.0.0
-  peerDependenciesMeta:
-    "@vercel/kv":
-      optional: true
   languageName: unknown
   linkType: soft
 
@@ -2720,11 +2713,6 @@ __metadata:
     "@frontmcp/utils": "npm:1.15.2"
     ioredis: "npm:^5.8.0"
     reflect-metadata: "npm:^0.2.2"
-  peerDependencies:
-    "@vercel/kv": ^2.0.0 || ^3.0.0
-  peerDependenciesMeta:
-    "@vercel/kv":
-      optional: true
   languageName: unknown
   linkType: soft
 
@@ -2793,10 +2781,6 @@ __metadata:
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.2
     "@frontmcp/sdk": 1.15.2
-    "@vercel/kv": ^2.0.0 || ^3.0.0
-  peerDependenciesMeta:
-    "@vercel/kv":
-      optional: true
   languageName: unknown
   linkType: soft
 
@@ -2933,7 +2917,10 @@ __metadata:
     "@frontmcp/storage-sqlite": 1.15.2
     "@opentelemetry/api": ^1.9.0
     "@opentelemetry/sdk-trace-base": ^2.8.0
+    croner: ^11.0.0
+    ioredis: ^5.8.0
     openai: ^4.0.0 || ^5.0.0 || ^6.0.0
+    vectoriadb: ^2.3.4
   peerDependenciesMeta:
     "@anthropic-ai/sdk":
       optional: true
@@ -2949,7 +2936,13 @@ __metadata:
       optional: true
     "@opentelemetry/sdk-trace-base":
       optional: true
+    croner:
+      optional: true
+    ioredis:
+      optional: true
     openai:
+      optional: true
+    vectoriadb:
       optional: true
   languageName: unknown
   linkType: soft
@@ -3010,8 +3003,8 @@ __metadata:
     "@types/better-sqlite3": "npm:^7.6.13"
     "@types/jest": "npm:^30.0.0"
     "@types/node": "npm:^24.0.0"
+    "@upstash/redis": "npm:^1.34.0"
     "@valibot/to-json-schema": "npm:^1.8.1"
-    "@vercel/kv": "npm:^3.0.0"
     "@vitejs/plugin-react": "npm:^6.0.2"
     "@xyflow/react": "npm:^12.11.0"
     arktype: "npm:^3.0.4"
@@ -3237,12 +3230,9 @@ __metadata:
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.2
     "@upstash/redis": ^1.34.0
-    "@vercel/kv": ^2.0.0 || ^3.0.0
     ioredis: ^5.0.0
   peerDependenciesMeta:
     "@upstash/redis":
-      optional: true
-    "@vercel/kv":
       optional: true
     ioredis:
       optional: true
@@ -8435,15 +8425,6 @@ __metadata:
   peerDependencies:
     valibot: ^1.5.0
   checksum: 10c0/f9d00112116d3ec2af52b23332bada9de49d48cd5af40ca56f1abf81b692d69f0240e9e325880f9cfdf0258cb019e623647bbd876c56b3a19e67cf1b52b68775
-  languageName: node
-  linkType: hard
-
-"@vercel/kv@npm:^3.0.0":
-  version: 3.0.0
-  resolution: "@vercel/kv@npm:3.0.0"
-  dependencies:
-    "@upstash/redis": "npm:^1.34.0"
-  checksum: 10c0/55c0e197967c21161ba7bbee02be821975d8e900f2ca3946c9bfaefa1cb5ce94f9ce04aef07aca027c8c39a5ab2e9a2b54edc5c6b617c994d2a8fddfd9d55dc8
   languageName: node
   linkType: hard
 

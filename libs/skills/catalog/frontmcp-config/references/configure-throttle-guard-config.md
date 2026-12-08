@@ -15,11 +15,10 @@ interface GuardConfig {
   // NOT the top-level `redis` shape (a block without `type` is auto-detected
   // from REDIS_URL / REDIS_HOST and otherwise runs in memory)
   storage?: {
-    type?: 'memory' | 'redis' | 'vercel-kv' | 'upstash' | 'auto';
+    type?: 'memory' | 'redis' | 'upstash' | 'auto';
     redis?:
       | { config: { host: string; port?: number; password?: string; db?: number; tls?: boolean } }
       | { url: string };
-    vercelKv?: { url?: string; token?: string };
     upstash?: { url?: string; token?: string };
     // What to do when the backend is unreachable, at startup or while running:
     // 'error' (default in production) -- startup fails, and a limited call is refused, with GuardStorageUnavailableError (rate limits fail closed)

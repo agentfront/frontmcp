@@ -1,3 +1,5 @@
+import { MissingPackageError } from '../errors/sdk.errors';
+
 /**
  * Load a module lazily with a dynamic `import()`, falling back to `require` when the runtime
  * cannot run the dynamic import.
@@ -28,5 +30,17 @@ export async function importWithRequireFallback<T>(
     } catch {
       throw importError;
     }
+  }
+}
+
+/** `load()`, or `MissingPackageError` naming `feature` when the optional peer `packageName` is not installed. */
+export async function importOptionalPeer<T>(packageName: string, feature: string, load: () => Promise<T>): Promise<T> {
+  try {
+    return await load();
+  } catch (error) {
+    const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+    const missing = code === 'MODULE_NOT_FOUND' || code === 'ERR_MODULE_NOT_FOUND';
+    if (missing && String(message).includes(`'${packageName}'`)) throw new MissingPackageError(packageName, feature);
+    throw error;
   }
 }

@@ -4,7 +4,7 @@ import {
   FrontMcpConfig,
   FrontMcpLogger,
   getGlobalStoreConfig,
-  isVercelKvProvider,
+  isUpstashProvider,
   Plugin,
   ProviderScope,
   storeProvider,
@@ -15,12 +15,12 @@ import {
   type RedisProviderOptions,
   type ToolType,
 } from '@frontmcp/sdk';
-import type { RedisClientInput } from '@frontmcp/utils';
+import { vercelKvRemovedMessage, type RedisClientInput } from '@frontmcp/utils';
 
 import { createRememberAccessor } from './providers/remember-accessor.provider';
 import RememberMemoryProvider from './providers/remember-memory.provider';
 import RememberRedisProvider from './providers/remember-redis.provider';
-import RememberVercelKvProvider from './providers/remember-vercel-kv.provider';
+import RememberUpstashProvider from './providers/remember-upstash.provider';
 import { RememberConfigurationError } from './remember.errors';
 import { RememberAccessorToken, RememberConfigToken, RememberStoreToken } from './remember.symbols';
 import type { RememberPluginOptions, RememberPluginOptionsInput } from './remember.types';
@@ -31,6 +31,9 @@ import { createRememberTools } from './tools/remember-tools.factory';
  * an empty `encryption.customKey` refused rather than silently replaced by the server secret.
  */
 function withCheckedOptions(options: RememberPluginOptionsInput): RememberPluginOptionsInput {
+  if ((options.type as string | undefined) === 'vercel-kv') {
+    throw new RememberConfigurationError(vercelKvRemovedMessage("RememberPlugin type 'vercel-kv'", "type: 'upstash'"));
+  }
   const customKey = options.encryption?.customKey;
   if (customKey !== undefined && customKey.trim() === '') {
     throw new RememberConfigurationError(
@@ -124,7 +127,7 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
   static override dynamicTools = (options: RememberPluginOptionsInput): readonly ToolType[] =>
     options.tools?.enabled ? createRememberTools(options.tools.prefix) : [];
 
-  /** A store on Redis, which a browser refuses at startup (#1033): Vercel KV, over HTTPS, is not one. */
+  /** A store on Redis, which a browser refuses at startup (#1033): Upstash, over HTTPS, is not one. */
   static override browserStores = (
     options: RememberPluginOptionsInput,
     server: PluginStoreServer,
@@ -133,7 +136,7 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
     const onRedis =
       type === 'redis' ||
       type === 'redis-client' ||
-      (type === 'global-store' && server.redis !== undefined && !isVercelKvProvider(server.redis));
+      (type === 'global-store' && server.redis !== undefined && !isUpstashProvider(server.redis));
     return [
       {
         plugin: 'RememberPlugin',
@@ -168,8 +171,8 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
             useFactory: (frontmcpConfig: FrontMcpConfigType) => {
               const storeConfig = getGlobalStoreConfig('RememberPlugin', frontmcpConfig);
 
-              if (isVercelKvProvider(storeConfig)) {
-                return new RememberVercelKvProvider({
+              if (isUpstashProvider(storeConfig)) {
+                return new RememberUpstashProvider({
                   url: storeConfig.url,
                   token: storeConfig.token,
                   keyPrefix: config.keyPrefix,
@@ -246,11 +249,11 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
         }
         break;
 
-      case 'vercel-kv':
+      case 'upstash':
         providers.push({
-          name: 'remember:store:vercel-kv',
+          name: 'remember:store:upstash',
           provide: RememberStoreToken,
-          useValue: new RememberVercelKvProvider({
+          useValue: new RememberUpstashProvider({
             url: 'url' in config ? config.url : undefined,
             token: 'token' in config ? config.token : undefined,
             keyPrefix: config.keyPrefix,

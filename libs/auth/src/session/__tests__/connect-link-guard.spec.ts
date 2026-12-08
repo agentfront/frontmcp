@@ -1,6 +1,12 @@
 import { MemoryStorageAdapter, type StorageAdapter } from '@frontmcp/utils';
 
-import { CONNECT_LINK_MAX_ATTEMPTS, ConnectLinkGuard, storageConnectLinkClaims } from '../connect-link-guard';
+import {
+  confirmationCodeMatches,
+  CONNECT_LINK_MAX_ATTEMPTS,
+  connectConfirmationCode,
+  ConnectLinkGuard,
+  storageConnectLinkClaims,
+} from '../connect-link-guard';
 
 describe('ConnectLinkGuard', () => {
   let adapter: MemoryStorageAdapter;
@@ -92,5 +98,39 @@ describe('ConnectLinkGuard', () => {
       redeem: 'used',
     });
     expect(errors.length).toBeGreaterThan(0);
+  });
+});
+
+describe('the confirmation code of a connect link', () => {
+  const secret = 'confirmation-secret-32-bytes-minimum';
+
+  it('is eight base32 characters in two groups, the same for the same link and secret', () => {
+    const code = connectConfirmationCode(secret, 'link-1');
+
+    expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
+    expect(connectConfirmationCode(secret, 'link-1')).toBe(code);
+  });
+
+  it('differs from link to link and from secret to secret', () => {
+    const code = connectConfirmationCode(secret, 'link-1');
+
+    expect(connectConfirmationCode(secret, 'link-2')).not.toBe(code);
+    expect(connectConfirmationCode(`${secret}-other`, 'link-1')).not.toBe(code);
+  });
+
+  it('matches what the user types, whatever the case, spaces and dashes', () => {
+    const code = connectConfirmationCode(secret, 'link-1');
+    const typed = ` ${code.replace('-', ' ').toLowerCase()} `;
+
+    expect(confirmationCodeMatches(secret, 'link-1', code)).toBe(true);
+    expect(confirmationCodeMatches(secret, 'link-1', typed)).toBe(true);
+  });
+
+  it("doesn't match another link's code, an empty one, or a part of it", () => {
+    const code = connectConfirmationCode(secret, 'link-1');
+
+    expect(confirmationCodeMatches(secret, 'link-1', connectConfirmationCode(secret, 'link-2'))).toBe(false);
+    expect(confirmationCodeMatches(secret, 'link-1', '')).toBe(false);
+    expect(confirmationCodeMatches(secret, 'link-1', code.slice(0, 4))).toBe(false);
   });
 });

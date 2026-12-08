@@ -102,7 +102,7 @@ import { MyApp } from './my.app';
 @FrontMcp({
   info: { name: 'fast-start', version: '1.0.0' },
   apps: [MyApp],
-  redis: { provider: 'vercel-kv' },
+  redis: { provider: 'upstash' },
 })
 export default class FastStartServer {}
 ```

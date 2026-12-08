@@ -6,7 +6,7 @@ import type { RedisClientInput, RedisClusterConfig, RedisClusterNode, RedisClust
 /**
  * Supported storage providers.
  */
-export type StorageProvider = 'redis' | 'vercel-kv';
+export type StorageProvider = 'redis' | 'upstash';
 
 /**
  * Common options shared between providers.
@@ -152,24 +152,24 @@ export interface RedisClientOptionsInterface extends CommonStorageOptionsInterfa
 }
 
 /**
- * Vercel KV provider configuration.
- * Uses environment variables by default (KV_REST_API_URL, KV_REST_API_TOKEN).
+ * Upstash Redis over its REST API (`@upstash/redis`), which needs no TCP socket.
+ * Uses environment variables by default (UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN).
  */
-export interface VercelKvProviderOptionsInterface extends CommonStorageOptionsInterface {
+export interface UpstashProviderOptionsInterface extends CommonStorageOptionsInterface {
   /**
    * Storage provider type.
    */
-  provider: 'vercel-kv';
+  provider: 'upstash';
 
   /**
-   * KV REST API URL.
-   * @default process.env.KV_REST_API_URL
+   * Upstash REST URL.
+   * @default process.env.UPSTASH_REDIS_REST_URL
    */
   url?: string;
 
   /**
-   * KV REST API Token.
-   * @default process.env.KV_REST_API_TOKEN
+   * Upstash REST token.
+   * @default process.env.UPSTASH_REDIS_REST_TOKEN
    */
   token?: string;
 }
@@ -179,18 +179,18 @@ export interface VercelKvProviderOptionsInterface extends CommonStorageOptionsIn
  */
 export type RedisOptionsInterface =
   | RedisProviderOptionsInterface
-  | VercelKvProviderOptionsInterface
+  | UpstashProviderOptionsInterface
   | RedisUrlOptionsInterface
   | RedisClusterNodesOptionsInterface
   | RedisClientOptionsInterface
-  | (RedisConnectionInterface & CommonStorageOptionsInterface);
+  | (RedisConnectionInterface & CommonStorageOptionsInterface & { provider?: undefined });
 
 /**
- * Pub/Sub options type (Redis-only, no Vercel KV support).
+ * Pub/Sub options type (Redis-only, no Upstash support).
  */
 export type PubsubOptionsInterface =
   | RedisProviderOptionsInterface
   | RedisUrlOptionsInterface
   | RedisClusterNodesOptionsInterface
   | RedisClientOptionsInterface
-  | (RedisConnectionInterface & CommonStorageOptionsInterface);
+  | (RedisConnectionInterface & CommonStorageOptionsInterface & { provider?: undefined });

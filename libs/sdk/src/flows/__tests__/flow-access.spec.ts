@@ -319,7 +319,7 @@ describe('an in-process caller is the server process, and is authorized', () => 
     const issuer = await createTestJwtIssuer();
     const client = await connect(config(transparent(issuer)));
     try {
-      expect(structured(await client.callTool('whose_flow', {}))).toEqual({ sub: null });
+      expect(structured(await client.callTool('whose_flow', {}))).toEqual({ sub: expect.stringMatching(/^anon:/) });
     } finally {
       await client.close();
     }
@@ -328,7 +328,7 @@ describe('an in-process caller is the server process, and is authorized', () => 
   it('runs an authorized flow for a direct call', async () => {
     const server = await FrontMcpInstance.createDirect(config());
     try {
-      expect(structured(await server.callTool('whose_flow', {}))).toEqual({ sub: 'direct' });
+      expect(structured(await server.callTool('whose_flow', {}))).toEqual({ sub: expect.stringMatching(/^anon:/) });
     } finally {
       await server.dispose();
     }

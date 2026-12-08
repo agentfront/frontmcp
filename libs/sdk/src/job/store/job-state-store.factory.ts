@@ -41,12 +41,12 @@ export interface JobStateStoreResult {
   type: 'redis' | 'memory' | 'sqlite';
 }
 
-/** The job stores connect to `jobs.store.redis` over the Redis protocol, which Vercel KV's REST API does not serve. */
-export function refuseVercelKvJobStore(redis: JobStateStoreOptions['redis']): void {
-  if (redis?.provider !== 'vercel-kv') return;
+/** The job stores connect to `jobs.store.redis` over the Redis protocol, which Upstash's REST API does not serve. */
+export function refuseUpstashJobStore(redis: JobStateStoreOptions['redis']): void {
+  if (redis?.provider !== 'upstash') return;
   throw new JobStoreNotSupportedError(
-    'Vercel KV is not supported for job stores: jobs.store.redis is opened over the Redis protocol, which Vercel KV ' +
-      'does not serve. Use a Redis server, jobs.store.sqlite, or jobs.store: false.',
+    'Upstash is not supported for job stores: jobs.store.redis is opened over the Redis protocol, which the Upstash ' +
+      'REST API does not serve. Use a Redis server (Upstash also serves rediss://), jobs.store.sqlite, or jobs.store: false.',
   );
 }
 
@@ -72,7 +72,7 @@ export async function createJobStateStore(
   }
 
   if (options?.redis) {
-    refuseVercelKvJobStore(options.redis);
+    refuseUpstashJobStore(options.redis);
     try {
       const { client, owned } = createRedisConnection({
         ...redisConnectionOf(options.redis as RedisConnectionConfig),

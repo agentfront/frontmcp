@@ -27,7 +27,7 @@ export interface SessionEndPubSub {
   subscribe(channel: string, onMessage: (message: string) => void): Promise<() => Promise<void>>;
 }
 
-/** Whether a session store can carry the channel (a Redis one can; SQLite and Vercel KV cannot). */
+/** Whether a session store can carry the channel (a Redis one can; SQLite and Upstash cannot). */
 export function isSessionEndPubSub(store: unknown): store is SessionEndPubSub {
   const candidate = store as Partial<SessionEndPubSub> | undefined;
   return typeof candidate?.publish === 'function' && typeof candidate.subscribe === 'function';

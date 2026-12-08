@@ -24,7 +24,7 @@ const httpsUrl = z
   );
 
 /** The storage types every replica reaches and can write a key to once, atomically: a replay store needs both. */
-const SHARED_REPLAY_STORAGE_TYPES: readonly StorageType[] = ['redis', 'upstash', 'vercel-kv', 'sqlite'];
+const SHARED_REPLAY_STORAGE_TYPES: readonly StorageType[] = ['redis', 'upstash', 'sqlite'];
 
 const pushReplayStorageSchema = z
   .custom<StorageConfig>((value) => typeof value === 'object' && value !== null && !Array.isArray(value), {
@@ -117,7 +117,7 @@ export const saasSourceSchema = z.object({
   allowRollback: z.boolean().optional(),
   /**
    * Where the replay guard records the push tokens' `jti`s, through `createStorage()` from `@frontmcp/utils`: a store
-   * every replica shares (`redis`, `upstash`, `vercel-kv`, or `sqlite` for processes on one machine). Default: this
+   * every replica shares (`redis`, `upstash`, or `sqlite` for processes on one machine). Default: this
    * process's memory, enough for a single process. When the store can't be reached, pushes are refused.
    */
   pushReplayStorage: pushReplayStorageSchema.optional(),

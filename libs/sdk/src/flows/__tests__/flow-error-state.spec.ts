@@ -175,10 +175,10 @@ describe('state.flowError', () => {
       apps: [BrokenFinalizeApp],
     });
 
-    const failure = await server.callTool('crash', {}).catch((error: unknown) => error);
+    const failure = await server.callTool('crash', {});
     await server.dispose();
 
-    expect(String(failure)).toContain('tool crashed');
+    expect(JSON.stringify(failure.content)).toContain('tool crashed');
     expect(seenFinally).toHaveLength(1);
     expect(String(seenFinally[0])).toContain('tool crashed');
   });

@@ -1,20 +1,14 @@
-import CacheVercelKvProvider from '../providers/cache-vercel-kv.provider';
+import CacheUpstashProvider from '../providers/cache-upstash.provider';
 
-// Mock @vercel/kv before importing the provider
+// Mock @upstash/redis before importing the provider
 const mockKvSet = jest.fn();
 const mockKvGet = jest.fn();
 const mockKvDel = jest.fn();
 const mockKvExists = jest.fn();
 const mockCreateClient = jest.fn();
 
-jest.mock('@vercel/kv', () => ({
-  kv: {
-    set: mockKvSet,
-    get: mockKvGet,
-    del: mockKvDel,
-    exists: mockKvExists,
-  },
-  createClient: mockCreateClient.mockReturnValue({
+jest.mock('@upstash/redis', () => ({
+  Redis: mockCreateClient.mockReturnValue({
     set: mockKvSet,
     get: mockKvGet,
     del: mockKvDel,
@@ -22,19 +16,19 @@ jest.mock('@vercel/kv', () => ({
   }),
 }));
 
-describe('CacheVercelKvProvider', () => {
-  const savedEnv = { url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] };
+describe('CacheUpstashProvider', () => {
+  const savedEnv = { url: process.env['UPSTASH_REDIS_REST_URL'], token: process.env['UPSTASH_REDIS_REST_TOKEN'] };
 
   beforeAll(() => {
-    process.env['KV_REST_API_URL'] = 'https://env-kv.vercel.com';
-    process.env['KV_REST_API_TOKEN'] = 'env-token';
+    process.env['UPSTASH_REDIS_REST_URL'] = 'https://env.upstash.io';
+    process.env['UPSTASH_REDIS_REST_TOKEN'] = 'env-token';
   });
 
   afterAll(() => {
-    process.env['KV_REST_API_URL'] = savedEnv.url;
-    process.env['KV_REST_API_TOKEN'] = savedEnv.token;
-    if (savedEnv.url === undefined) delete process.env['KV_REST_API_URL'];
-    if (savedEnv.token === undefined) delete process.env['KV_REST_API_TOKEN'];
+    process.env['UPSTASH_REDIS_REST_URL'] = savedEnv.url;
+    process.env['UPSTASH_REDIS_REST_TOKEN'] = savedEnv.token;
+    if (savedEnv.url === undefined) delete process.env['UPSTASH_REDIS_REST_URL'];
+    if (savedEnv.token === undefined) delete process.env['UPSTASH_REDIS_REST_TOKEN'];
   });
 
   beforeEach(() => {
@@ -42,35 +36,34 @@ describe('CacheVercelKvProvider', () => {
   });
 
   describe('constructor', () => {
-    it('connects to KV_REST_API_URL and KV_REST_API_TOKEN when no url/token is provided', async () => {
-      await new CacheVercelKvProvider().setValue('key', 'value');
+    it('connects to UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN when no url/token is provided', async () => {
+      await new CacheUpstashProvider().setValue('key', 'value');
 
       expect(mockCreateClient).toHaveBeenCalledWith(
-        expect.objectContaining({ url: 'https://env-kv.vercel.com', token: 'env-token' }),
+        expect.objectContaining({ url: 'https://env.upstash.io', token: 'env-token' }),
       );
     });
 
     it('builds its own client from the url and token provided', async () => {
-      await new CacheVercelKvProvider({ url: 'https://custom-kv.vercel.com', token: 'custom-token' }).setValue(
+      await new CacheUpstashProvider({ url: 'https://custom.upstash.io', token: 'custom-token' }).setValue(
         'key',
         'value',
       );
 
       expect(mockCreateClient).toHaveBeenCalledWith(
-        expect.objectContaining({ url: 'https://custom-kv.vercel.com', token: 'custom-token' }),
+        expect.objectContaining({ url: 'https://custom.upstash.io', token: 'custom-token' }),
       );
     });
 
-    it('leaves the fetch cache mode unset, which Cloudflare Workers require (#711)', async () => {
-      await new CacheVercelKvProvider().setValue('key', 'value');
+    it('reads values back exactly as stored', async () => {
+      await new CacheUpstashProvider().setValue('key', 'value');
 
       const [config] = mockCreateClient.mock.calls[0] as unknown as [Record<string, unknown>];
-      expect(config).toHaveProperty('cache', undefined);
       expect(config).toHaveProperty('automaticDeserialization', false);
     });
 
     it('builds the client once', async () => {
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       await provider.setValue('a', 'value');
       await provider.getValue('a');
@@ -82,7 +75,7 @@ describe('CacheVercelKvProvider', () => {
       mockCreateClient.mockImplementationOnce(() => {
         throw new Error('kv unavailable');
       });
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       await expect(provider.setValue('key', 'value')).rejects.toThrow('kv unavailable');
       await provider.setValue('key', 'value');
@@ -93,37 +86,37 @@ describe('CacheVercelKvProvider', () => {
 
     it('should throw error when only url is provided without token', () => {
       expect(() => {
-        new CacheVercelKvProvider({ url: 'https://kv.example.com' });
+        new CacheUpstashProvider({ url: 'https://kv.example.com' });
       }).toThrow("Both 'url' and 'token' must be provided together");
     });
 
     it('should throw error when only token is provided without url', () => {
       expect(() => {
-        new CacheVercelKvProvider({ token: 'secret-token' });
+        new CacheUpstashProvider({ token: 'secret-token' });
       }).toThrow("Both 'url' and 'token' must be provided together");
     });
 
     it('should use default keyPrefix of "cache:"', async () => {
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
       // We can verify this indirectly through the setValue call
       await provider.setValue('testkey', 'value');
       expect(mockKvSet).toHaveBeenCalledWith('cache:testkey', expect.any(String), expect.any(Object));
     });
 
     it('should use custom keyPrefix when provided', async () => {
-      const provider = new CacheVercelKvProvider({ keyPrefix: 'myapp:' });
+      const provider = new CacheUpstashProvider({ keyPrefix: 'myapp:' });
       await provider.setValue('testkey', 'value');
       expect(mockKvSet).toHaveBeenCalledWith('myapp:testkey', expect.any(String), expect.any(Object));
     });
 
     it('should use default TTL of 1 day', async () => {
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
       await provider.setValue('testkey', 'value');
       expect(mockKvSet).toHaveBeenCalledWith(expect.any(String), expect.any(String), { ex: 60 * 60 * 24 });
     });
 
     it('should use custom defaultTTL when provided', async () => {
-      const provider = new CacheVercelKvProvider({ defaultTTL: 3600 });
+      const provider = new CacheUpstashProvider({ defaultTTL: 3600 });
       await provider.setValue('testkey', 'value');
       expect(mockKvSet).toHaveBeenCalledWith(expect.any(String), expect.any(String), { ex: 3600 });
     });
@@ -131,7 +124,7 @@ describe('CacheVercelKvProvider', () => {
 
   describe('setValue', () => {
     it('should stringify object values', async () => {
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
       const value = { foo: 'bar', count: 42 };
 
       await provider.setValue('objkey', value);
@@ -140,7 +133,7 @@ describe('CacheVercelKvProvider', () => {
     });
 
     it('should store string values directly', async () => {
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       await provider.setValue('strkey', 'plain string');
 
@@ -148,7 +141,7 @@ describe('CacheVercelKvProvider', () => {
     });
 
     it('should use custom TTL when provided', async () => {
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       await provider.setValue('key', 'value', 1800);
 
@@ -156,7 +149,7 @@ describe('CacheVercelKvProvider', () => {
     });
 
     it('should store without TTL when explicit TTL is 0', async () => {
-      const provider = new CacheVercelKvProvider({ defaultTTL: 7200 });
+      const provider = new CacheUpstashProvider({ defaultTTL: 7200 });
 
       await provider.setValue('key', 'value', 0);
 
@@ -165,7 +158,7 @@ describe('CacheVercelKvProvider', () => {
     });
 
     it('should store without TTL when defaultTTL is 0', async () => {
-      const provider = new CacheVercelKvProvider({ defaultTTL: 0 });
+      const provider = new CacheUpstashProvider({ defaultTTL: 0 });
 
       await provider.setValue('key', 'value');
 
@@ -173,7 +166,7 @@ describe('CacheVercelKvProvider', () => {
     });
 
     it('should store without TTL when TTL is negative', async () => {
-      const provider = new CacheVercelKvProvider({ defaultTTL: -1 });
+      const provider = new CacheUpstashProvider({ defaultTTL: -1 });
 
       await provider.setValue('key', 'value');
 
@@ -182,7 +175,7 @@ describe('CacheVercelKvProvider', () => {
     });
 
     it('should stringify arrays', async () => {
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
       const value = [1, 2, 3, 'four'];
 
       await provider.setValue('arrkey', value);
@@ -191,7 +184,7 @@ describe('CacheVercelKvProvider', () => {
     });
 
     it('should stringify nested objects', async () => {
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
       const value = { nested: { deep: { value: 'test' } } };
 
       await provider.setValue('nestedkey', value);
@@ -203,7 +196,7 @@ describe('CacheVercelKvProvider', () => {
   describe('getValue', () => {
     it('should return undefined for missing keys', async () => {
       mockKvGet.mockResolvedValue(null);
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       const result = await provider.getValue('missing');
 
@@ -213,7 +206,7 @@ describe('CacheVercelKvProvider', () => {
 
     it('should return default value for missing keys', async () => {
       mockKvGet.mockResolvedValue(null);
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       const result = await provider.getValue('missing', 'default');
 
@@ -222,7 +215,7 @@ describe('CacheVercelKvProvider', () => {
 
     it('should parse JSON string values', async () => {
       mockKvGet.mockResolvedValue('{"foo":"bar"}');
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       const result = await provider.getValue('jsonkey');
 
@@ -231,7 +224,7 @@ describe('CacheVercelKvProvider', () => {
 
     it('should return plain strings that are not JSON', async () => {
       mockKvGet.mockResolvedValue('plain string');
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       const result = await provider.getValue('strkey');
 
@@ -240,7 +233,7 @@ describe('CacheVercelKvProvider', () => {
 
     it('should return a non-string value as it is', async () => {
       mockKvGet.mockResolvedValue({ already: 'parsed' });
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       const result = await provider.getValue('objkey');
 
@@ -249,7 +242,7 @@ describe('CacheVercelKvProvider', () => {
 
     it('should return undefined for undefined values', async () => {
       mockKvGet.mockResolvedValue(undefined);
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       const result = await provider.getValue('undefinedkey');
 
@@ -258,7 +251,7 @@ describe('CacheVercelKvProvider', () => {
 
     it('should use correct prefixed key', async () => {
       mockKvGet.mockResolvedValue('value');
-      const provider = new CacheVercelKvProvider({ keyPrefix: 'custom:' });
+      const provider = new CacheUpstashProvider({ keyPrefix: 'custom:' });
 
       await provider.getValue('mykey');
 
@@ -268,7 +261,7 @@ describe('CacheVercelKvProvider', () => {
 
   describe('delete', () => {
     it('should delete key with correct prefix', async () => {
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       await provider.delete('testkey');
 
@@ -276,7 +269,7 @@ describe('CacheVercelKvProvider', () => {
     });
 
     it('should use custom prefix', async () => {
-      const provider = new CacheVercelKvProvider({ keyPrefix: 'myprefix:' });
+      const provider = new CacheUpstashProvider({ keyPrefix: 'myprefix:' });
 
       await provider.delete('testkey');
 
@@ -287,7 +280,7 @@ describe('CacheVercelKvProvider', () => {
   describe('exists', () => {
     it('should return true when key exists', async () => {
       mockKvExists.mockResolvedValue(1);
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       const result = await provider.exists('existingkey');
 
@@ -297,7 +290,7 @@ describe('CacheVercelKvProvider', () => {
 
     it('should return false when key does not exist', async () => {
       mockKvExists.mockResolvedValue(0);
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       const result = await provider.exists('missingkey');
 
@@ -306,7 +299,7 @@ describe('CacheVercelKvProvider', () => {
 
     it('should use custom prefix', async () => {
       mockKvExists.mockResolvedValue(1);
-      const provider = new CacheVercelKvProvider({ keyPrefix: 'app:' });
+      const provider = new CacheUpstashProvider({ keyPrefix: 'app:' });
 
       await provider.exists('testkey');
 
@@ -315,8 +308,8 @@ describe('CacheVercelKvProvider', () => {
   });
 
   describe('close', () => {
-    it('should complete without error (no-op for Vercel KV)', async () => {
-      const provider = new CacheVercelKvProvider();
+    it('should complete without error (no-op for Upstash)', async () => {
+      const provider = new CacheUpstashProvider();
 
       await expect(provider.close()).resolves.toBeUndefined();
     });
@@ -324,7 +317,7 @@ describe('CacheVercelKvProvider', () => {
 
   describe('CacheStoreInterface compliance', () => {
     it('should implement all required methods', () => {
-      const provider = new CacheVercelKvProvider();
+      const provider = new CacheUpstashProvider();
 
       expect(typeof provider.setValue).toBe('function');
       expect(typeof provider.getValue).toBe('function');

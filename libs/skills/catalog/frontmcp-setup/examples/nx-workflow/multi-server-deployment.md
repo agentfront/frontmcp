@@ -69,7 +69,7 @@ import { FrontMcp } from '@frontmcp/sdk';
   info: { name: 'admin-portal', version: '1.0.0' },
   apps: [AdminApp],
   transport: { protocol: 'modern' },
-  redis: { provider: 'vercel-kv' },
+  redis: { provider: 'upstash' },
 })
 class AdminPortal {}
 

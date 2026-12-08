@@ -6,6 +6,7 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { App, Job, job, JobContext, LogLevel } from '../../common';
 import { type DirectMcpServer } from '../../direct/direct.types';
 import { ProviderNotAvailableError } from '../../errors/provider.errors';
@@ -222,8 +223,8 @@ describe('a worker job in a server', () => {
     jest.spyOn(OffloadService.prototype, 'run').mockResolvedValue({ output: { doubled: 'nine' }, logs: [] });
     const server = await serve();
 
-    await expect(server.callTool('execute_job', { name: 'crunch_job', input: { n: 1 } })).rejects.toThrow(
-      /output does not match outputSchema/,
-    );
+    await expect(
+      rejectOnToolError(server.callTool('execute_job', { name: 'crunch_job', input: { n: 1 } })),
+    ).rejects.toThrow(/output does not match outputSchema/);
   });
 });

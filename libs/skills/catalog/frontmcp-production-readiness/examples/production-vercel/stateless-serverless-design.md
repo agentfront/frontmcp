@@ -66,8 +66,8 @@ import { EdgeApp } from './edge.app';
   info: { name: 'edge-server', version: '1.0.0' },
   apps: [EdgeApp],
 
-  // Vercel KV for all shared state
-  redis: { provider: 'vercel-kv' },
+  // Upstash for all shared state
+  redis: { provider: 'upstash' },
 
   // CORS restricted to production domain
   cors: {

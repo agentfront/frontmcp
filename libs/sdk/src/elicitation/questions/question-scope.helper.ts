@@ -52,7 +52,7 @@ export function parsePersistentQuestionsOptions(persistent: unknown): Persistent
 }
 
 /**
- * Why an edge runtime cannot keep questions. `upstash` and `vercel-kv` would reach it over HTTP, but they have no atomic
+ * Why an edge runtime cannot keep questions. `upstash` would reach it over HTTP, but it has no atomic
  * compare-and-set (`setIfEquals`), which answering and handing over a question needs.
  */
 const NOT_ON_EDGE_RUNTIME =
@@ -86,7 +86,7 @@ export function questionsServerStore(
   if (storage) return storage.type === 'memory' ? undefined : 'elicitation.persistent.storage';
   const elicitationRedis = server.elicitation?.redis;
   const [option, redis] = elicitationRedis ? ['elicitation.redis', elicitationRedis] : ['redis', server.redis];
-  if (redis && (redis as { provider?: unknown }).provider !== 'vercel-kv') return option;
+  if (redis && (redis as { provider?: unknown }).provider !== 'upstash') return option;
   return server.sqlite ? 'sqlite' : 'the default questions.sqlite file';
 }
 

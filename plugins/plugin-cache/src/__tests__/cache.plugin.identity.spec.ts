@@ -19,7 +19,6 @@ import CachePlugin from '../cache.plugin';
 import { CacheStoreToken } from '../cache.symbol';
 
 jest.mock('ioredis', () => jest.fn().mockImplementation(() => ({ on: jest.fn() })));
-jest.mock('@vercel/kv', () => ({ kv: {}, createClient: jest.fn() }));
 
 function createHarness(options: { keyByIdentity?: boolean } = {}) {
   const plugin = new CachePlugin({ type: 'memory', toolPatterns: ['test:*'], ...options });

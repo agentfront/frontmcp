@@ -70,7 +70,7 @@ describe('FrontMcp decorator — store settings while a build reads the server',
 
     it('keeps the store settings it was given, for the build to see which stores the server uses', () => {
       const stores = {
-        redis: { provider: 'vercel-kv', url: 'https://kv.example.com', token: unset },
+        redis: { provider: 'upstash', url: 'https://kv.example.com', token: unset },
         jobs: { enabled: true, store: { sqlite: { path: sqlitePath } } },
         tasks: { enabled: true, redis: { url: unset }, sqlite: { path: sqlitePath } },
         throttle: { enabled: true, storage: { type: 'redis', redis: { url: unset } } },

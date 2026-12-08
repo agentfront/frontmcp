@@ -29,7 +29,7 @@ When calling `checkRateLimit` or `acquireSemaphore`, you pass the entity-level c
 
 The `createGuardManager` function handles storage initialization:
 
-1. If `config.storage` is provided, it calls `createStorage(config.storage)` to set up the backend (Redis, Vercel KV, etc.). If the backend cannot be created or reached it rejects with `GuardStorageUnavailableError` (rate limits fail closed) unless `config.storage.fallback` is `'memory'`.
+1. If `config.storage` is provided, it calls `createStorage(config.storage)` to set up the backend (Redis, Upstash, etc.). If the backend cannot be created or reached it rejects with `GuardStorageUnavailableError` (rate limits fail closed) unless `config.storage.fallback` is `'memory'`.
 2. Otherwise, it creates an in-memory storage and logs a warning.
 3. Connects the storage and creates a namespace using `config.keyPrefix` (default: `'mcp:guard:'`). A trailing `:` is dropped because the namespace adds its own separator, so keys read `mcp:guard:<entity>:…`.
 4. Returns an initialized `GuardManager`.

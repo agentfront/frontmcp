@@ -71,13 +71,13 @@ describe('createEventSubscriptionStore', () => {
     await expect(creation).rejects.toThrow('set MCP_EVENTS_SECRET (or MCP_SESSION_SECRET / MCP_SERVER_SECRET)');
   });
 
-  it('refuses Vercel KV, which has no compare-and-set', async () => {
+  it('refuses Upstash, which has no compare-and-set', async () => {
     const creation = createEventSubscriptionStore({
-      redis: { provider: 'vercel-kv' } as never,
+      redis: { provider: 'upstash' } as never,
       secret: 'a-secret-for-specs',
     });
 
-    await expect(creation).rejects.toThrow('Vercel KV has no atomic compare-and-set');
+    await expect(creation).rejects.toThrow('Upstash has no atomic compare-and-set');
   });
 
   it('opens Redis through its connection options, and says so when it cannot be reached', async () => {

@@ -4,7 +4,12 @@
  * callbacks run before resuming a sign-in.
  */
 import {
+  BROWSER_SIGNIN_MAX_AGE_SECONDS,
+  browserSignedInAs,
+  browserSigninCookieName,
+  browserSigninCookieValue,
   createSigninBinding,
+  readBrowserSignins,
   SIGNIN_BINDING_MAX_AGE_SECONDS,
   signinBindingCookieName,
   signinBindingMatches,
@@ -94,9 +99,35 @@ export function requestHoldsSigninBinding(
   pendingAuthId: string,
   hash: string | undefined,
 ): boolean {
+  return signinBindingMatches(cookieHeaderOf(request), pendingAuthId, hash, { secure: signinOverHttps(request) });
+}
+
+/**
+ * The cookie that names `sub`, with the earlier sign-ins of the browser, as signed in to this server there (#1694):
+ * HttpOnly and SameSite=Lax, the `__Host-` cookie over https, otherwise scoped to `path`.
+ */
+export function browserSigninCookie(request: ServerRequest, sub: string, secret: string, path: string): HttpCookie {
+  const secure = signinOverHttps(request);
+  const earlier = readBrowserSignins(cookieHeaderOf(request), secret, { secure });
+  return {
+    name: browserSigninCookieName({ secure }),
+    value: browserSigninCookieValue(earlier, sub, secret),
+    path: secure ? '/' : path,
+    httpOnly: true,
+    sameSite: 'lax',
+    secure,
+    maxAge: BROWSER_SIGNIN_MAX_AGE_SECONDS,
+  };
+}
+
+/** Whether the browser that sent `request` signed in to this server as `sub` (see {@link browserSigninCookie}). */
+export function requestSignedInAs(request: ServerRequest, sub: string, secret: string): boolean {
+  return browserSignedInAs(cookieHeaderOf(request), sub, secret, { secure: signinOverHttps(request) });
+}
+
+function cookieHeaderOf(request: ServerRequest): string | undefined {
   const raw = (request.headers as Record<string, string | string[] | undefined> | undefined)?.['cookie'];
-  const header = Array.isArray(raw) ? raw.join('; ') : raw;
-  return signinBindingMatches(header, pendingAuthId, hash, { secure: signinOverHttps(request) });
+  return Array.isArray(raw) ? raw.join('; ') : raw;
 }
 
 /** `output` with `cookie` added to the cookies it sets. */

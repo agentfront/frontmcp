@@ -413,14 +413,15 @@ export {
   AgentConfigKeyNotFoundError,
   AgentToolExecutionError,
   AgentMethodNotAvailableError,
-  VercelKvNotSupportedError,
-  VercelKvAsyncInitRequiredError,
+  UpstashNotSupportedError,
+  UpstashAsyncInitRequiredError,
   RequiredConfigUndefinedError,
   RegistryNotInitializedError,
   EnclaveExecutionError,
   FlowInputMissingError,
   DynamicJobDirectExecutionError,
   CallRecorderConfigurationError,
+  MissingPackageError,
 } from './sdk.errors';
 export * from './job.errors';
 export * from './plugin.errors';

@@ -19,7 +19,7 @@ describe('resolveRuntimePackageSpecs', () => {
   it('falls back to the CLI version and its own dependency ranges without a package.json', () => {
     const { required: specs, optional } = resolveRuntimePackageSpecs(dir);
     expect(optional).toEqual([]);
-    // #729 — vectoriadb is a dependency of the SDK and declares tslib itself, so neither is added
+    // #729 — tslib is declared by the packages that need it, so it is not added
     expect(specs).toEqual([expect.stringMatching(/^@frontmcp\/sdk@\d+\.\d+\.\d+/), 'reflect-metadata@^0.2.2']);
   });
 
@@ -30,7 +30,12 @@ describe('resolveRuntimePackageSpecs', () => {
         dependencies: { '@frontmcp/sdk': '1.8.3', 'reflect-metadata': '^0.2.0', vectoriadb: '2.3.2', tslib: '2.8.1' },
       }),
     );
-    expect(resolveRuntimePackageSpecs(dir).required).toEqual(['@frontmcp/sdk@1.8.3', 'reflect-metadata@^0.2.0']);
+    // vectoriadb is an optional peer of the SDK since 2.0 (#1646), so a declared one is installed
+    expect(resolveRuntimePackageSpecs(dir).required).toEqual([
+      '@frontmcp/sdk@1.8.3',
+      'reflect-metadata@^0.2.0',
+      'vectoriadb@2.3.2',
+    ]);
   });
 
   it('reads devDependencies and peerDependencies too', () => {

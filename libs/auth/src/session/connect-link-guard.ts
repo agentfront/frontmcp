@@ -1,4 +1,4 @@
-import { randomUUID, type StorageAdapter } from '@frontmcp/utils';
+import { hmacSha256, randomUUID, timingSafeEqual, type StorageAdapter } from '@frontmcp/utils';
 
 /** Where the single use and the attempts of connect links are recorded, for every instance that shares it. */
 export interface ConnectLinkClaims {
@@ -85,4 +85,33 @@ export function storageConnectLinkClaims(
 
 function ttlOf(link: ConnectLinkRef): number {
   return Math.max(1_000, link.exp - Date.now());
+}
+
+const CONFIRMATION_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const CONFIRMATION_CODE_LENGTH = 8;
+
+/**
+ * The confirmation code of the connect link `jti`: eight Crockford base32 characters (`ABCD-EFGH`), derived from the
+ * link with `secret`, so only this server can tell it, and only the client that shows the link's URL elicitation does.
+ */
+export function connectConfirmationCode(secret: string, jti: string): string {
+  const encoder = new TextEncoder();
+  const digest = hmacSha256(encoder.encode(secret), encoder.encode(`connect-confirmation:${jti}`));
+  let code = '';
+  for (let index = 0; index < CONFIRMATION_CODE_LENGTH; index++) {
+    code += CONFIRMATION_CODE_ALPHABET[digest[index] % CONFIRMATION_CODE_ALPHABET.length];
+  }
+  return `${code.slice(0, 4)}-${code.slice(4)}`;
+}
+
+/** Whether `entered` is the confirmation code of the connect link `jti`, ignoring case, spaces and dashes. */
+export function confirmationCodeMatches(secret: string, jti: string, entered: string): boolean {
+  const encoder = new TextEncoder();
+  const expected = encoder.encode(normalizedCode(connectConfirmationCode(secret, jti)));
+  const actual = encoder.encode(normalizedCode(entered));
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+function normalizedCode(code: string): string {
+  return code.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
 }

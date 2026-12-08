@@ -1,6 +1,6 @@
 ---
 name: production-vercel
-description: Checklist for deploying FrontMCP to Vercel serverless or edge functions with Vercel KV
+description: Checklist for deploying FrontMCP to Vercel serverless or edge functions with Upstash
 ---
 
 # Production Readiness: Vercel / Edge
@@ -25,8 +25,8 @@ Target-specific checklist for deploying FrontMCP to Vercel serverless or edge fu
 
 ## Session & Storage
 
-- [ ] Session storage uses Vercel KV (not in-memory or Redis)
-- [ ] Cache uses Vercel KV or edge-compatible store
+- [ ] Session storage uses Upstash (not in-memory or Redis)
+- [ ] Cache uses Upstash or edge-compatible store
 - [ ] No file system access (serverless is ephemeral)
 - [ ] SQLite is NOT used (not available on serverless)
 

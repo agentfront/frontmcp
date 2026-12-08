@@ -138,7 +138,7 @@ export type AdapterTemplate = {
       keysSeenInSource: string[];
       /**
        * `redis.provider` when the source writes it as a literal
-       * (`redis: { provider: 'vercel-kv' }`) — what the build can still know
+       * (`redis: { provider: 'upstash' }`) — what the build can still know
        * when the entry cannot be evaluated.
        */
       redisProviderInSource?: string;

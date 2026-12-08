@@ -139,11 +139,12 @@ describe('OpenAPI argument shape problems', () => {
       logging: { level: LogLevel.Off },
     });
     try {
-      const refusal = await server.callTool('getTenant', {}).catch((error: unknown) => error);
+      const refusal = await server.callTool('getTenant', {});
 
       expect(refusal).toMatchObject({
-        code: 'INVALID_INPUT',
-        message: "header parameter 'tenant' cannot be an object",
+        isError: true,
+        content: [{ type: 'text', text: "header parameter 'tenant' cannot be an object" }],
+        _meta: { code: 'INVALID_INPUT' },
       });
       expect(JSON.stringify(refusal)).not.toContain(injectedSecret);
     } finally {

@@ -416,13 +416,13 @@ opens either declares it with `static browserStores(options, server)`: for the o
 store names the option that brings it in (`undefined` when the store opens neither) and the one that keeps it in
 memory. In a browser, startup reads every plugin's declaration before any store opens, and refuses them all, with the
 SDK's own stores, in one `BrowserStoreUnavailableError` (`BROWSER_STORE_UNAVAILABLE`). `server.redis` is the server's
-top-level `redis`, for a store that takes it (`getGlobalStoreConfig()`); a Vercel KV one needs no TCP socket. Any other
+top-level `redis`, for a store that takes it (`getGlobalStoreConfig()`); an Upstash one needs no TCP socket. Any other
 runtime refuses nothing.
 
 ```typescript
 import {
   DynamicPlugin,
-  isVercelKvProvider,
+  isUpstashProvider,
   Plugin,
   type PluginStoreInBrowser,
   type PluginStoreServer,
@@ -437,7 +437,7 @@ interface MyPluginOptions {
 export default class MyPlugin extends DynamicPlugin<MyPluginOptions> {
   static override browserStores = ({ storage }: MyPluginOptions, server: PluginStoreServer): PluginStoreInBrowser[] => {
     const type = storage === 'global-store' ? undefined : storage?.type;
-    const onGlobalRedis = storage === 'global-store' && server.redis !== undefined && !isVercelKvProvider(server.redis);
+    const onGlobalRedis = storage === 'global-store' && server.redis !== undefined && !isUpstashProvider(server.redis);
     const option =
       type === 'redis' || type === 'sqlite'
         ? `storage: { type: '${type}' }`

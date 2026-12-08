@@ -13,7 +13,7 @@ import {
 } from '../browser-stores';
 
 const redis = { provider: 'redis' as const, host: 'cache.internal', port: 6379 };
-const vercelKv = { provider: 'vercel-kv' as const };
+const upstash = { provider: 'upstash' as const };
 const sqlite = { path: '/var/lib/app/state.sqlite' };
 
 describe('tasksServerStore', () => {
@@ -24,10 +24,10 @@ describe('tasksServerStore', () => {
     expect(tasksServerStore({ sqlite })).toBe('sqlite');
   });
 
-  it('names none with tasks.store: false, with tasks off, on Vercel KV or with nothing set', () => {
+  it('names none with tasks.store: false, with tasks off, on Upstash or with nothing set', () => {
     expect(tasksServerStore({ tasks: { store: false }, redis, sqlite })).toBeUndefined();
     expect(tasksServerStore({ tasks: { enabled: false }, redis, sqlite })).toBeUndefined();
-    expect(tasksServerStore({ redis: vercelKv, sqlite })).toBeUndefined();
+    expect(tasksServerStore({ redis: upstash, sqlite })).toBeUndefined();
     expect(tasksServerStore({})).toBeUndefined();
   });
 });
@@ -85,7 +85,7 @@ describe('guardStorageInBrowser', () => {
       { type: 'redis' as const, redis: { client }, fallback: 'memory' as const },
       { ...onRedis, fallback: 'error' as const },
       { type: 'memory' as const },
-      { type: 'vercel-kv' as const },
+      { type: 'upstash' as const },
     ];
 
     for (const storage of kept) {
@@ -277,7 +277,7 @@ describe('refuseStoresInBrowser', () => {
     );
   });
 
-  it('lists a Redis or SQLite authProvidersVault.storage, and lets a browser keep credentials in memory or Vercel KV', async () => {
+  it('lists a Redis or SQLite authProvidersVault.storage, and lets a browser keep credentials in memory or Upstash', async () => {
     const providers = [{ name: 'crm' }];
     expect(await refusal({ authProvidersVault: { providers, storage: { redis } } })).toMatchObject({
       stores: [['authProviderCredentials', 'authProvidersVault.storage.redis']],
@@ -286,7 +286,7 @@ describe('refuseStoresInBrowser', () => {
       stores: [['authProviderCredentials', 'authProvidersVault.storage.sqlite']],
     });
     expect(await refusal({ authProvidersVault: { providers, storage: 'memory' } })).toBeUndefined();
-    expect(await refusal({ authProvidersVault: { providers, storage: { vercelKv: {} } } })).toBeUndefined();
+    expect(await refusal({ authProvidersVault: { providers, storage: { upstash: {} } } })).toBeUndefined();
   });
 
   it('lets a browser start with the storage of an authProvidersVault that is off', async () => {
@@ -427,14 +427,14 @@ describe('refuseStoresInBrowser', () => {
     });
   });
 
-  it('lets a browser start with memory stores, Vercel KV and stores that are off', async () => {
+  it('lets a browser start with memory stores, Upstash and stores that are off', async () => {
     expect(
       await refusal({
-        redis: vercelKv,
+        redis: upstash,
         plugins: [KvPlugin.init({ type: 'memory' }), KvPlugin],
         throttle: { enabled: false, storage: { type: 'redis' } },
         auth: { mode: 'local', tokenStorage: 'memory', secureStore: { sqlite: undefined, scope: 'session' } },
-        skillsConfig: { cache: { enabled: true, redis: { provider: 'vercel-kv' } } },
+        skillsConfig: { cache: { enabled: true, redis: { provider: 'upstash' } } },
         elicitation: { enabled: true, persistent: { storage: { type: 'memory' } } },
       }),
     ).toBeUndefined();

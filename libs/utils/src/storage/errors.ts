@@ -82,8 +82,8 @@ export class StorageOperationError extends StorageError {
  * ```typescript
  * throw new StorageNotSupportedError(
  *   'publish',
- *   'vercel-kv',
- *   'Vercel KV does not support pub/sub. Use Upstash instead.'
+ *   'cloudflare-kv',
+ *   'Cloudflare KV does not support pub/sub. Use Upstash instead.'
  * );
  * ```
  */
@@ -188,5 +188,28 @@ export class EncryptedStorageError extends StorageError {
   constructor(message: string) {
     super(message);
     this.name = 'EncryptedStorageError';
+  }
+}
+
+/**
+ * What a config that names Vercel KV, removed in 2.0, is told (BC2-052).
+ *
+ * @param option - The setting that names Vercel KV, such as `redis.provider 'vercel-kv'`
+ * @param replacement - The setting to use instead, such as `provider: 'upstash'`
+ */
+export function vercelKvRemovedMessage(option: string, replacement: string): string {
+  return (
+    `${option} is removed (BC2-052): FrontMCP 2.0 has no Vercel KV storage. Use ${replacement} and install ` +
+    '@upstash/redis. A store Vercel moved to Upstash keeps its REST URL and token: pass KV_REST_API_URL and ' +
+    'KV_REST_API_TOKEN as url and token, or set them as UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN. ' +
+    'Redis works too.'
+  );
+}
+
+/** Thrown when a storage config names Vercel KV, which 2.0 removes (BC2-052). */
+export class VercelKvRemovedError extends StorageError {
+  constructor(option: string, replacement: string) {
+    super(vercelKvRemovedMessage(option, replacement));
+    this.name = 'VercelKvRemovedError';
   }
 }

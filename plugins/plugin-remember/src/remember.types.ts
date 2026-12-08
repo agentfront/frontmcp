@@ -207,19 +207,19 @@ export interface RedisClientRememberPluginOptions extends BaseRememberPluginOpti
 }
 
 /**
- * Vercel KV storage options.
+ * Upstash Redis over its REST API (`@upstash/redis`), which runs on edge runtimes.
  */
-export interface VercelKvRememberPluginOptions extends BaseRememberPluginOptions {
-  type: 'vercel-kv';
-  /** Vercel KV URL (defaults to KV_REST_API_URL env var) */
+export interface UpstashRememberPluginOptions extends BaseRememberPluginOptions {
+  type: 'upstash';
+  /** Upstash REST URL (defaults to UPSTASH_REDIS_REST_URL env var) */
   url?: string;
-  /** Vercel KV token (defaults to KV_REST_API_TOKEN env var) */
+  /** Upstash REST token (defaults to UPSTASH_REDIS_REST_TOKEN env var) */
   token?: string;
 }
 
 /**
  * Global store configuration from @FrontMcp decorator.
- * Uses the redis/vercel-kv config from main FrontMcp options.
+ * Uses the redis/upstash config from main FrontMcp options.
  */
 export interface GlobalStoreRememberPluginOptions extends BaseRememberPluginOptions {
   type: 'global-store';
@@ -232,7 +232,7 @@ export type RememberPluginOptions =
   | MemoryRememberPluginOptions
   | RedisRememberPluginOptions
   | RedisClientRememberPluginOptions
-  | VercelKvRememberPluginOptions
+  | UpstashRememberPluginOptions
   | GlobalStoreRememberPluginOptions;
 
 /**

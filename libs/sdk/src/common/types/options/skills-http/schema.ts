@@ -6,6 +6,7 @@ import {
   isRedisClientInput,
   redisClientProblem,
   UNSUPPORTED_REDIS_CLIENT_MESSAGE,
+  vercelKvRemovedMessage,
   type RedisClientInput,
 } from '@frontmcp/utils';
 
@@ -44,13 +45,18 @@ export const skillsConfigJwtOptionsSchema = z.object({
 /**
  * Cache configuration schema.
  *
- * Supports 'redis' (uses ioredis under the hood) and 'vercel-kv' providers.
+ * Supports 'redis' (uses ioredis under the hood) and 'upstash' (`@upstash/redis` over REST) providers.
  */
 export const skillsConfigCacheOptionsSchema = z.object({
   enabled: z.boolean().optional().default(false),
   redis: z
     .object({
-      provider: z.enum(['redis', 'vercel-kv', '@vercel/kv']),
+      provider: z.enum(['redis', 'upstash'], {
+        error: (issue) =>
+          issue.input === 'vercel-kv' || issue.input === '@vercel/kv'
+            ? vercelKvRemovedMessage(`skillsConfig.cache.redis.provider '${issue.input}'`, "provider: 'upstash'")
+            : undefined,
+      }),
       host: z.string().optional(),
       port: z.number().int().positive().optional(),
       password: z.string().optional(),

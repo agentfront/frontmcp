@@ -129,8 +129,16 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +52 and +52: a provider without origins sends its credential nowhere through this.fetch (#1693)
   // Then +1 and +1: the secure defaults of #1633, #1624, #1645 and #1693 on the joined stack, measured together
   // Then +892 and +892: the 2.0 host (#1582), with the warning for a removed or unknown future flag
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_405_350 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_412_538 },
+  // Then -55 and -47: schemas the SDK and @frontmcp/guard define at load are built on first use (#1623)
+  // Then -955 and -955: the 2.0 host, optional peers and lazy schemas on the joined stack, measured together
+  // Then +409 and +407: the redis option's Upstash provider in place of Vercel KV, and the refusal naming BC2-052
+  // Then +601 and +602: storage configs and the skills cache refuse Vercel KV (BC2-052), KV_REST_API_* not read
+  // Then -33 and -33: refusal messages no longer list Vercel KV
+  // Then +322 and +321: in-process clients get the HTTP authInfo, and isError results from DirectMcpServer.callTool() (#1705)
+  // Then +509 and +508: connect links bound to the signed-in browser, with an optional confirmation code (#1694)
+  // Then +1 and 0: the Vercel KV removal on the joined stack, measured together
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_406_149 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_413_341 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -188,7 +196,14 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +496: this.fetch applies fetch.egress, loaded on its first request (#1645)
 // Then +174: a provider without origins sends its credential nowhere through this.fetch (#1693)
 // Then -18: the secure defaults of #1633, #1624, #1645 and #1693 on the joined stack, measured together
-const VITE_INITIAL_CHUNK_MAX_BYTES = 812_467;
+// Then +158: MissingPackageError, the error a missing optional peer raises (#1646)
+// Then +10: the 2.0 host, optional peers and lazy schemas on the joined stack, measured together
+// Then +458: the redis option's Upstash provider in place of Vercel KV, and the refusal naming BC2-052
+// Then +387: storage configs and the skills cache refuse Vercel KV (BC2-052), KV_REST_API_* not read
+// Then -33: refusal messages no longer list Vercel KV
+// Then +6: the Vercel KV removal on the joined stack, measured together
+// Then +292: connect links bound to the signed-in browser, with an optional confirmation code (#1694)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 813_745;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
@@ -203,8 +218,8 @@ const NEVER_BUNDLED: Record<string, RegExp> = {
   'people sign-in': /^libs\/auth\/dist\/browser\/people\//,
   'shared server identity': /^libs\/auth\/dist\/browser\/shared-server\//,
   'auth pages': /^libs\/auth\/dist\/browser\/ui\//,
-  'Redis and Vercel KV auth stores':
-    /^libs\/auth\/dist\/browser\/(session\/(redis|vercel-kv)-session\.store|cimd\/cimd-redis\.cache)\.mjs$/,
+  'Redis and Upstash auth stores':
+    /^libs\/auth\/dist\/browser\/(session\/(redis|upstash)-session\.store|cimd\/cimd-redis\.cache)\.mjs$/,
 };
 
 const sdkModule = (pattern: string) => new RegExp(`^libs/sdk/dist/browser/(${pattern})`);

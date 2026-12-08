@@ -9,7 +9,7 @@
 // Two implementations ship:
 //   - `MemoryAuditStore`: in-process append-only log, wired in by default.
 //   - `StorageAdapterAuditStore`: wraps any `@frontmcp/utils` StorageAdapter
-//     (memory / Redis / Vercel KV / Upstash / SQLite). Atomic sequence is
+//     (memory / Redis / Upstash / SQLite). Atomic sequence is
 //     allocated via `incr` so concurrent pods don't collide.
 
 import type { StorageAdapter } from '@frontmcp/utils';
@@ -38,7 +38,7 @@ export interface SkillAuditReadOptions {
 export interface SkillAuditStore {
   /**
    * Allocate the next monotonic sequence number. In production this maps to
-   * `StorageAdapter.incr(...)` which Redis / Vercel KV / Upstash / SQLite
+   * `StorageAdapter.incr(...)` which Redis / Upstash / SQLite
    * all expose atomically.
    */
   nextSequence(): Promise<number>;

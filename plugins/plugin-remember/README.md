@@ -2,7 +2,7 @@
 
 Gives the tools of a [FrontMCP](https://frontmcp.dev) server a small encrypted key-value memory, `this.remember`, so a
 tool can store something on one call and read it on a later one: a user's language, a draft, the last record they
-opened. Values are encrypted before they're stored, in memory, Redis or Vercel KV. Each value lives in a scope
+opened. Values are encrypted before they're stored, in memory, Redis or Upstash. Each value lives in a scope
 (`session`, `user`, `tool` or `global`) that decides who can read it back. Turn on `tools.enabled` and the plugin also
 gives the model four tools to remember things itself.
 
@@ -17,8 +17,8 @@ npm install @frontmcp/plugin-remember
 The plugin runs inside a FrontMCP server, so your app needs `@frontmcp/sdk`, at the same version as this package, and
 Node.js 24 or later. Its peer dependency `@frontmcp/lazy-zod` comes with the SDK.
 
-For the Vercel KV store (`type: 'vercel-kv'`, or `'global-store'` with a Vercel KV provider), also install the optional
-peer `@vercel/kv`. The Redis stores use `ioredis`, which is already a dependency.
+For the Upstash store (`type: 'upstash'`, or `'global-store'` with an Upstash provider), also install the optional
+peer `@upstash/redis`. The Redis stores use `ioredis`, which is already a dependency.
 
 ## Usage
 
@@ -70,35 +70,35 @@ tenants names two users; without `auth.tenant` the key is unchanged.
 
 Every option is optional. `RememberPlugin.init()` and `plugins: [RememberPlugin]` both keep values in memory.
 
-| Option                 | Type                                                                     | Default                                | Description                                                                                     |
-| ---------------------- | ------------------------------------------------------------------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `type`                 | `'memory' \| 'redis' \| 'redis-client' \| 'vercel-kv' \| 'global-store'` | `'memory'`                             | Where values are kept. See [Stores](#stores).                                                   |
-| `keyPrefix`            | `string`                                                                 | `'remember:'`                          | Starts every key in the store. Give each server its own when several share a Redis.             |
-| `defaultTTL`           | `number` (seconds)                                                       |                                        | How long a value set without `ttl` lives. A whole number; `0` means no default expiry.          |
-| `encryption.enabled`   | `boolean`                                                                | `true`                                 | Encrypt values before they're stored. With `false`, values are stored as plain JSON.            |
-| `encryption.customKey` | `string`                                                                 |                                        | The secret keys are derived from, in place of `REMEMBER_SECRET`. See [Encryption](#encryption). |
-| `config`               | `{ host, port, password?, db?, tls?, cluster? }`                         |                                        | With `type: 'redis'`: where to connect. `cluster: true` for a Redis Cluster endpoint.           |
-| `client`               | ioredis `Redis`/`Cluster`, node-redis client/cluster                     |                                        | With `type: 'redis-client'`: a client you created. The plugin never closes it.                  |
-| `url`, `token`         | `string`                                                                 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | With `type: 'vercel-kv'`: the store's REST URL and token.                                       |
-| `tools.enabled`        | `boolean`                                                                | `false`                                | Register the [memory tools](#memory-tools).                                                     |
-| `tools.prefix`         | `string`                                                                 |                                        | Starts the memory tools' names: `'memory_'` gives `memory_recall`, and so on.                   |
-| `tools.allowedScopes`  | `RememberScope[]`                                                        | all four                               | Which scopes the memory tools accept. Another scope fails with `RememberScopeNotAllowedError`.  |
-| `skipLegacyPurge`      | `boolean`                                                                | `false`                                | Don't delete entries written by older versions of the plugin, whose keys can no longer be read. |
-| `legacyPurgeDelayMs`   | `number`                                                                 | `86400000` (24 hours)                  | How long after the current key layout first reached the store to wait before that purge.        |
+| Option                 | Type                                                                   | Default                                              | Description                                                                                     |
+| ---------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `type`                 | `'memory' \| 'redis' \| 'redis-client' \| 'upstash' \| 'global-store'` | `'memory'`                                           | Where values are kept. See [Stores](#stores).                                                   |
+| `keyPrefix`            | `string`                                                               | `'remember:'`                                        | Starts every key in the store. Give each server its own when several share a Redis.             |
+| `defaultTTL`           | `number` (seconds)                                                     |                                                      | How long a value set without `ttl` lives. A whole number; `0` means no default expiry.          |
+| `encryption.enabled`   | `boolean`                                                              | `true`                                               | Encrypt values before they're stored. With `false`, values are stored as plain JSON.            |
+| `encryption.customKey` | `string`                                                               |                                                      | The secret keys are derived from, in place of `REMEMBER_SECRET`. See [Encryption](#encryption). |
+| `config`               | `{ host, port, password?, db?, tls?, cluster? }`                       |                                                      | With `type: 'redis'`: where to connect. `cluster: true` for a Redis Cluster endpoint.           |
+| `client`               | ioredis `Redis`/`Cluster`, node-redis client/cluster                   |                                                      | With `type: 'redis-client'`: a client you created. The plugin never closes it.                  |
+| `url`, `token`         | `string`                                                               | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | With `type: 'upstash'`: the store's REST URL and token.                                         |
+| `tools.enabled`        | `boolean`                                                              | `false`                                              | Register the [memory tools](#memory-tools).                                                     |
+| `tools.prefix`         | `string`                                                               |                                                      | Starts the memory tools' names: `'memory_'` gives `memory_recall`, and so on.                   |
+| `tools.allowedScopes`  | `RememberScope[]`                                                      | all four                                             | Which scopes the memory tools accept. Another scope fails with `RememberScopeNotAllowedError`.  |
+| `skipLegacyPurge`      | `boolean`                                                              | `false`                                              | Don't delete entries written by older versions of the plugin, whose keys can no longer be read. |
+| `legacyPurgeDelayMs`   | `number`                                                               | `86400000` (24 hours)                                | How long after the current key layout first reached the store to wait before that purge.        |
 
 ### Stores
 
-| `type`           | Where values live                                                                                    |
-| ---------------- | ---------------------------------------------------------------------------------------------------- |
-| `'memory'`       | A `Map` in the server's process. Lost on restart, and not shared between instances.                  |
-| `'redis'`        | A Redis server, or a Redis Cluster with `config.cluster`, the plugin connects to with `config`.      |
-| `'redis-client'` | Your own ioredis or node-redis client (single node or cluster), in `client`.                         |
-| `'vercel-kv'`    | Vercel KV, through `@vercel/kv`.                                                                     |
-| `'global-store'` | The store in `@FrontMcp({ redis })`: Redis, or Vercel KV. Without `redis`, the server doesn't start. |
+| `type`           | Where values live                                                                                  |
+| ---------------- | -------------------------------------------------------------------------------------------------- |
+| `'memory'`       | A `Map` in the server's process. Lost on restart, and not shared between instances.                |
+| `'redis'`        | A Redis server, or a Redis Cluster with `config.cluster`, the plugin connects to with `config`.    |
+| `'redis-client'` | Your own ioredis or node-redis client (single node or cluster), in `client`.                       |
+| `'upstash'`      | Upstash, through `@upstash/redis`.                                                                 |
+| `'global-store'` | The store in `@FrontMcp({ redis })`: Redis, or Upstash. Without `redis`, the server doesn't start. |
 
 A browser build (`create()` in a web page, WebMCP) has no TCP socket for Redis: there `'redis'` and `'redis-client'`
 throw `BrowserStoreUnavailableError` from `init()`, and `'global-store'` on a Redis `redis` throws it when the server
-starts, before anything connects. The message names `type: 'memory'`. Vercel KV, over HTTPS, is allowed.
+starts, before anything connects. The message names `type: 'memory'`. Upstash, over HTTPS, is allowed.
 
 ## `this.remember`
 

@@ -1,19 +1,19 @@
 /**
- * Vercel KV Session Store
+ * Upstash Session Store
  *
- * Session store implementation using Vercel KV (edge-compatible REST-based key-value store).
- * Uses @frontmcp/utils VercelKvStorageAdapter internally.
+ * Session store on Upstash Redis over its REST API (`@upstash/redis`), which runs on edge runtimes.
+ * Uses @frontmcp/utils UpstashStorageAdapter internally.
  *
- * @warning **Atomicity Limitation**: Vercel KV does not support atomic GET+EXPIRE (GETEX).
+ * @warning **Atomicity Limitation**: the storage adapter has no atomic GET+EXPIRE (GETEX).
  * The `get()` method uses separate GET and EXPIRE calls, creating a small race window
  * where the session could expire between these two operations. For mission-critical
  * session handling requiring strict atomicity guarantees, consider using Redis directly
  * via `RedisSessionStore`.
  *
- * @see https://vercel.com/docs/storage/vercel-kv
+ * @see https://upstash.com/docs/redis/features/restapi
  */
 
-import { randomUUID, VercelKvStorageAdapter } from '@frontmcp/utils';
+import { randomUUID, UpstashStorageAdapter } from '@frontmcp/utils';
 
 import type { AuthLogger } from '../common/auth-logger.interface';
 import { SessionIdEmptyError } from '../errors/auth-internal.errors';
@@ -27,16 +27,16 @@ import {
   type StoredSession,
 } from './transport-session.types';
 
-export interface VercelKvSessionConfig {
+export interface UpstashSessionConfig {
   /**
-   * KV REST API URL
-   * @default process.env.KV_REST_API_URL
+   * Upstash REST URL
+   * @default process.env.UPSTASH_REDIS_REST_URL
    */
   url?: string;
 
   /**
-   * KV REST API Token
-   * @default process.env.KV_REST_API_TOKEN
+   * Upstash REST token
+   * @default process.env.UPSTASH_REDIS_REST_TOKEN
    */
   token?: string;
 
@@ -59,14 +59,14 @@ export interface VercelKvSessionConfig {
 }
 
 /**
- * Vercel KV-backed session store implementation
+ * Upstash-backed session store implementation
  *
- * Provides persistent session storage for edge deployments using Vercel KV.
+ * Provides persistent session storage for edge deployments using Upstash.
  * Sessions are stored as JSON with optional TTL.
- * Uses @frontmcp/utils VercelKvStorageAdapter internally.
+ * Uses @frontmcp/utils UpstashStorageAdapter internally.
  */
-export class VercelKvSessionStore implements SessionStore {
-  private readonly storage: VercelKvStorageAdapter;
+export class UpstashSessionStore implements SessionStore {
+  private readonly storage: UpstashStorageAdapter;
   private readonly keyPrefix: string;
   private readonly defaultTtlMs: number;
   private readonly logger?: AuthLogger;
@@ -77,7 +77,7 @@ export class VercelKvSessionStore implements SessionStore {
 
   constructor(
     config:
-      | VercelKvSessionConfig
+      | UpstashSessionConfig
       | {
           provider?: string;
           url?: string;
@@ -104,7 +104,7 @@ export class VercelKvSessionStore implements SessionStore {
     }
 
     // Create storage adapter
-    this.storage = new VercelKvStorageAdapter({
+    this.storage = new UpstashStorageAdapter({
       url: config.url,
       token: config.token,
       keyPrefix: this.keyPrefix,
@@ -117,12 +117,12 @@ export class VercelKvSessionStore implements SessionStore {
    */
   private validateSessionId(sessionId: string): void {
     if (!sessionId || sessionId.trim() === '') {
-      throw new SessionIdEmptyError('VercelKvSessionStore');
+      throw new SessionIdEmptyError('UpstashSessionStore');
     }
   }
 
   /**
-   * Connect to Vercel KV
+   * Connect to Upstash
    * Thread-safe: concurrent calls will share the same connection via adapter.
    */
   async connect(): Promise<void> {
@@ -141,7 +141,7 @@ export class VercelKvSessionStore implements SessionStore {
   /**
    * Get a stored session by ID
    *
-   * Note: Vercel KV doesn't support GETEX, so we use GET + EXPIRE separately.
+   * Note: Upstash doesn't support GETEX, so we use GET + EXPIRE separately.
    * This is slightly less atomic than Redis GETEX but sufficient for most use cases.
    *
    * @param sessionId - The session ID to look up
@@ -159,7 +159,7 @@ export class VercelKvSessionStore implements SessionStore {
       const rateLimitKey = options?.clientIdentifier || sessionId;
       const rateLimitResult = this.rateLimiter.check(rateLimitKey);
       if (!rateLimitResult.allowed) {
-        this.logger?.warn('[VercelKvSessionStore] Rate limit exceeded for session lookup', {
+        this.logger?.warn('[UpstashSessionStore] Rate limit exceeded for session lookup', {
           sessionId: sessionId.slice(0, 20),
           clientIdentifier: options?.clientIdentifier ? options.clientIdentifier.slice(0, 20) : undefined,
           retryAfterMs: rateLimitResult.retryAfterMs,
@@ -179,7 +179,7 @@ export class VercelKvSessionStore implements SessionStore {
     // Extend TTL (fire-and-forget with logging, similar to Redis GETEX behavior)
     // Note: This is non-atomic - see class-level @warning for details
     this.storage.expire(sessionId, ttlSeconds).catch((err) => {
-      this.logger?.warn('[VercelKvSessionStore] TTL extension failed', {
+      this.logger?.warn('[UpstashSessionStore] TTL extension failed', {
         sessionId: sessionId.slice(0, 20),
         error: (err as Error).message,
       });
@@ -192,7 +192,7 @@ export class VercelKvSessionStore implements SessionStore {
       if (this.security.enableSigning) {
         parsed = verifySession(raw, { secret: this.security.signingSecret });
         if (!parsed) {
-          this.logger?.warn('[VercelKvSessionStore] Session signature verification failed', {
+          this.logger?.warn('[UpstashSessionStore] Session signature verification failed', {
             sessionId: sessionId.slice(0, 20),
           });
           this.delete(sessionId).catch(() => void 0);
@@ -205,7 +205,7 @@ export class VercelKvSessionStore implements SessionStore {
       const result = storedSessionSchema.safeParse(parsed);
 
       if (!result.success) {
-        this.logger?.warn('[VercelKvSessionStore] Invalid session format', {
+        this.logger?.warn('[UpstashSessionStore] Invalid session format', {
           sessionId: sessionId.slice(0, 20),
           errors: result.error.issues.slice(0, 3).map((i) => ({ path: i.path, message: i.message })),
         });
@@ -219,7 +219,7 @@ export class VercelKvSessionStore implements SessionStore {
       // Check absolute maximum lifetime (prevents indefinite session extension)
       const maxLifetimeAt = sessionMaxLifetimeAt(session, this.security.maxLifetimeMs);
       if (maxLifetimeAt && maxLifetimeAt < Date.now()) {
-        this.logger?.info('[VercelKvSessionStore] Session exceeded max lifetime', {
+        this.logger?.info('[UpstashSessionStore] Session exceeded max lifetime', {
           sessionId: sessionId.slice(0, 20),
           maxLifetimeAt,
         });
@@ -227,7 +227,7 @@ export class VercelKvSessionStore implements SessionStore {
         return null;
       }
 
-      // Check application-level expiration (separate from KV TTL)
+      // Check application-level expiration (separate from the store's TTL)
       if (session.session.expiresAt && session.session.expiresAt < Date.now()) {
         // Session is logically expired - delete it
         await this.delete(sessionId);
@@ -241,7 +241,7 @@ export class VercelKvSessionStore implements SessionStore {
           const boundedTtlSeconds = Math.ceil(ttlMs / 1000);
           // Fire-and-forget with logging - we're only optimizing cache eviction timing
           this.storage.expire(sessionId, boundedTtlSeconds).catch((err) => {
-            this.logger?.warn('[VercelKvSessionStore] TTL bound extension failed', {
+            this.logger?.warn('[UpstashSessionStore] TTL bound extension failed', {
               sessionId: sessionId.slice(0, 20),
               error: (err as Error).message,
             });
@@ -257,7 +257,7 @@ export class VercelKvSessionStore implements SessionStore {
 
       return updatedSession;
     } catch (error) {
-      this.logger?.warn('[VercelKvSessionStore] Failed to parse session', {
+      this.logger?.warn('[UpstashSessionStore] Failed to parse session', {
         sessionId: sessionId.slice(0, 20),
         error: (error as Error).message,
       });
@@ -327,15 +327,15 @@ export class VercelKvSessionStore implements SessionStore {
   }
 
   /**
-   * Disconnect from Vercel KV
-   * Vercel KV uses REST API, so this just clears internal state
+   * Disconnect from Upstash
+   * Upstash uses REST API, so this just clears internal state
    */
   async disconnect(): Promise<void> {
     await this.storage.disconnect();
   }
 
   /**
-   * Test Vercel KV connection by checking if we can access the API.
+   * Test Upstash connection by checking if we can access the API.
    * Useful for validating connection on startup.
    *
    * @returns true if connection is healthy, false otherwise
@@ -345,7 +345,7 @@ export class VercelKvSessionStore implements SessionStore {
       await this.ensureConnected();
       return this.storage.ping();
     } catch (error) {
-      this.logger?.error('[VercelKvSessionStore] Connection failed', {
+      this.logger?.error('[UpstashSessionStore] Connection failed', {
         error: (error as Error).message,
       });
       return false;

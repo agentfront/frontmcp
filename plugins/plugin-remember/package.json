@@ -1,7 +1,7 @@
 {
   "name": "@frontmcp/plugin-remember",
   "version": "1.15.2",
-  "description": "Remember plugin for FrontMCP: encrypted key-value memory for tools (this.remember) in session, user, tool and global scopes, stored in memory, Redis or Vercel KV",
+  "description": "Remember plugin for FrontMCP: encrypted key-value memory for tools (this.remember) in session, user, tool and global scopes, stored in memory, Redis or Upstash",
   "author": "AgentFront <info@agentfront.dev>",
   "license": "Apache-2.0",
   "engines": {
@@ -16,7 +16,7 @@
     "session",
     "encryption",
     "redis",
-    "vercel-kv",
+    "upstash",
     "plugin",
     "agentfront"
   ],
@@ -58,13 +58,7 @@
   },
   "peerDependencies": {
     "@frontmcp/lazy-zod": "1.15.2",
-    "@frontmcp/sdk": "1.15.2",
-    "@vercel/kv": "^2.0.0 || ^3.0.0"
-  },
-  "peerDependenciesMeta": {
-    "@vercel/kv": {
-      "optional": true
-    }
+    "@frontmcp/sdk": "1.15.2"
   },
   "devDependencies": {
     "@frontmcp/sdk": "1.15.2",

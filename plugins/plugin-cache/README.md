@@ -3,7 +3,7 @@
 A FrontMCP plugin that stores what a tool returns and answers the next call with the same arguments from the store,
 without running the tool again. Use it for tools that are slow or costly and whose answer doesn't change every
 call. Tools opt in one by one, with `cache` in `@Tool`, or by name, with `toolPatterns`. Entries live in memory, in
-Redis, or in Vercel KV, and each entry belongs to the caller who made it unless you say otherwise.
+Redis, or in Upstash, and each entry belongs to the caller who made it unless you say otherwise.
 
 [![npm](https://img.shields.io/npm/v/@frontmcp/plugin-cache.svg)](https://www.npmjs.com/package/@frontmcp/plugin-cache) [![License](https://img.shields.io/npm/l/@frontmcp/plugin-cache.svg)](https://github.com/agentfront/frontmcp/blob/main/LICENSE)
 
@@ -14,7 +14,7 @@ npm install @frontmcp/plugin-cache @frontmcp/sdk
 ```
 
 Requires Node.js 24 or later. Keep `@frontmcp/sdk` on the same version as this package. The Redis
-client (`ioredis`) is included. `@vercel/kv` is an optional peer dependency: install it to use Vercel KV through
+client (`ioredis`) is included. `@upstash/redis` is an optional peer dependency: install it to use Upstash through
 `type: 'global-store'`.
 
 ## Usage
@@ -68,7 +68,7 @@ with object keys sorted. A result the tool returns with `isError: true` isn't st
 
 Entries go away when they expire, or when something invalidates them. A target is a tool name (every entry of that
 tool), `{ tool, input }` (that tool's entries for those arguments, for every caller), `{ tag }`, or
-`{ caller: 'current' }` (every entry of the caller making the call). On Redis and Vercel KV this holds for every server
+`{ caller: 'current' }` (every entry of the caller making the call). On Redis and Upstash this holds for every server
 instance that shares the store.
 
 Invalidation is off until you set `invalidation: true`; off, a lookup makes the same store calls as in 1.15.0, and
@@ -157,7 +157,7 @@ info-level notice at startup naming both 2.0 changes.
 | `defaultTTL`    | `86400` (a day)              | Seconds an entry lives when the tool's `cache` gives no `ttl`, and for tools matched by `toolPatterns`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `invalidation`  | `false`                      | Turn on `this.cache.invalidate()`, `cache.tags` and `cache.invalidates`. Each lookup then reads the generations of its call first. See [Invalidation](#invalidation).                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `keyByIdentity` | `true`                       | Keep separate entries per caller. See [Who gets which entry](#who-gets-which-entry).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `singleFlight`  | `false`                      | Run concurrent identical cache misses once: the first call runs the tool and the others wait for its entry, up to `waitMs` (`{ waitMs }`, default 10 seconds), then run it themselves. On Redis and Vercel KV the first call takes a lock, so other instances wait too. It becomes the default in 2.0 (#1643).                                                                                                                                                                                                                                                             |
+| `singleFlight`  | `false`                      | Run concurrent identical cache misses once: the first call runs the tool and the others wait for its entry, up to `waitMs` (`{ waitMs }`, default 10 seconds), then run it themselves. On Redis and Upstash the first call takes a lock, so other instances wait too. It becomes the default in 2.0 (#1643).                                                                                                                                                                                                                                                               |
 | `keyBy`         |                              | A function of the tool context whose result is added to the key, so entries are kept apart per value, such as a connected account. It may return strings, numbers, booleans, bigints, Dates, and arrays and plain objects of them; anything else (`undefined` included), or a throw, leaves the call uncached with a warning. A tool's `cache.keyBy` applies too. `keyByGrants` keys by a hash of the caller's scopes, roles and permissions, and `keyByCredential(provider)` by a hash of the caller's credential for that provider (a caller without one is not cached). |
 | `partition`     | `'caller'`                   | `'token'` keys entries by a hash of the bearer token instead of the caller, the strictest isolation; a call without a token isn't cached. A tool's `cache.partition` wins.                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `toolPatterns`  | `[]`                         | Cache these tools too, without `cache` in their metadata. A tool name or `<app id>.<tool name>`, where `*` matches anything: `'catalog.*'`, `'get_*'`.                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -202,8 +202,8 @@ const redis = new Redis({ host: 'localhost', port: 6379 });
 CachePlugin.init({ type: 'redis-client', client: redis, defaultTTL: 300 });
 ```
 
-`'global-store'` uses the store configured on `@FrontMcp({ redis })`: Redis, or Vercel KV with
-`redis: { provider: 'vercel-kv' }` (which reads `KV_REST_API_URL` and `KV_REST_API_TOKEN` when you don't pass `url`
+`'global-store'` uses the store configured on `@FrontMcp({ redis })`: Redis, or Upstash with
+`redis: { provider: 'upstash' }` (which reads `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` when you don't pass `url`
 and `token`). Without `redis`, the server doesn't start.
 
 ```ts
@@ -220,7 +220,7 @@ export default class Server {}
 
 A browser build (`create()` in a web page, WebMCP) has no TCP socket for Redis: there `'redis'` and `'redis-client'`
 throw `BrowserStoreUnavailableError` from `init()`, and `'global-store'` on a Redis `redis` throws it when the server
-starts, before anything connects. The message names `type: 'memory'`. Vercel KV, over HTTPS, is allowed.
+starts, before anything connects. The message names `type: 'memory'`. Upstash, over HTTPS, is allowed.
 
 ## Docs
 

@@ -19,6 +19,7 @@ import {
 } from '@frontmcp/sdk';
 
 import { SkilledOpenApiPlugin } from '../index';
+import { rejectOnToolError } from './direct-call.fixture';
 
 const SERVICE_URL = 'https://203.0.113.10/v1';
 
@@ -167,14 +168,11 @@ describe('requiredAuthorities use the server authorities settings (claimsMapping
 
 describe('load_skill enforces the skill and its actions', () => {
   it("refuses a skill whose requiredAuthorities the caller doesn't satisfy, as not found", async () => {
-    // The direct server throws a tool's error; over MCP it is an error result.
-    const outcome = await loadSkill(MALLORY, 'billing-admin').then(
-      (result) => ({ result, error: undefined }),
-      (error: Error) => ({ result: undefined, error }),
-    );
-
-    expect(outcome.result).toBeUndefined();
-    expect(outcome.error?.message).toBe('Skill "billing-admin" not found');
+    // The direct server answers a tool's error as the error result an MCP client gets.
+    await expect(rejectOnToolError(loadSkill(MALLORY, 'billing-admin'))).rejects.toMatchObject({
+      code: 'SKILL_NOT_FOUND',
+      message: 'Skill "billing-admin" not found',
+    });
   });
 
   it('loads the skill for a caller who satisfies its requiredAuthorities', async () => {
@@ -196,7 +194,7 @@ describe('load_skill enforces the skill and its actions', () => {
 
 describe("load_skill and search_skill apply the server's @Skill authorities too", () => {
   it("refuses an @Skill whose authorities the caller doesn't satisfy, and leaves it out of search", async () => {
-    await expect(loadSkill(MALLORY, 'ops-runbook')).rejects.toThrow('Skill "ops-runbook" not found');
+    await expect(rejectOnToolError(loadSkill(MALLORY, 'ops-runbook'))).rejects.toThrow('Skill "ops-runbook" not found');
     const found = structured<{ skills: Array<{ skillId: string }> }>(
       await server.callTool('search_skill', { query: 'operations runbook' }, { authContext: MALLORY }),
     );

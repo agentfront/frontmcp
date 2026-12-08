@@ -239,7 +239,7 @@ describe('questionsServerStore', () => {
     expect(questionsServerStore({ type: 'sqlite', sqlite }, { redis })).toBe('elicitation.persistent.storage');
     expect(questionsServerStore(undefined, { elicitation: { redis }, sqlite })).toBe('elicitation.redis');
     expect(questionsServerStore(undefined, { redis, sqlite })).toBe('redis');
-    expect(questionsServerStore(undefined, { redis: { provider: 'vercel-kv' }, sqlite })).toBe('sqlite');
+    expect(questionsServerStore(undefined, { redis: { provider: 'upstash' }, sqlite })).toBe('sqlite');
     expect(questionsServerStore(undefined, {})).toBe('the default questions.sqlite file');
   });
 

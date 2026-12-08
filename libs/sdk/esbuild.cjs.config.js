@@ -117,7 +117,6 @@ module.exports = {
     'cors',
     'raw-body',
     'content-type',
-    '@vercel/kv',
     '#import-computed',
   ],
   plugins: [

@@ -1,18 +1,18 @@
 import { Provider, ProviderScope } from '@frontmcp/sdk';
-import { createVercelKvClient, randomUUID, type VercelKvConnection } from '@frontmcp/utils';
+import { createUpstashClient, randomUUID, type UpstashConnection } from '@frontmcp/utils';
 
 import { type CacheStoreInterface } from '../cache.types';
 import { RELEASE_LOCK_SCRIPT } from './cache-lock.script';
 
-export interface CacheVercelKvProviderOptions {
+export interface CacheUpstashProviderOptions {
   url?: string;
   token?: string;
   keyPrefix?: string;
   defaultTTL?: number;
 }
 
-/** Minimal interface for Vercel KV client operations used by the cache provider */
-interface VercelKvClient {
+/** Minimal interface for Upstash client operations used by the cache provider */
+interface UpstashClient {
   set(key: string, value: string, options?: { ex?: number; px?: number; nx?: boolean }): Promise<unknown>;
   get(key: string): Promise<unknown>;
   del(key: string): Promise<void>;
@@ -22,23 +22,23 @@ interface VercelKvClient {
 }
 
 @Provider({
-  name: 'provider:cache:vercel-kv',
-  description: 'Vercel KV-based cache provider',
+  name: 'provider:cache:upstash',
+  description: 'Upstash-based cache provider',
   scope: ProviderScope.GLOBAL,
 })
-export default class CacheVercelKvProvider implements CacheStoreInterface {
-  private readonly connection: VercelKvConnection;
-  private client?: Promise<VercelKvClient>;
+export default class CacheUpstashProvider implements CacheStoreInterface {
+  private readonly connection: UpstashConnection;
+  private client?: Promise<UpstashClient>;
   private readonly keyPrefix: string;
   private readonly defaultTTL: number;
 
-  constructor(options: CacheVercelKvProviderOptions = {}) {
+  constructor(options: CacheUpstashProviderOptions = {}) {
     // Validate partial configuration - both url and token must be provided together, or neither
     const hasUrl = options.url !== undefined;
     const hasToken = options.token !== undefined;
     if (hasUrl !== hasToken) {
       throw new Error(
-        `CacheVercelKvProvider: Both 'url' and 'token' must be provided together, or neither. ` +
+        `CacheUpstashProvider: Both 'url' and 'token' must be provided together, or neither. ` +
           `Received: url=${hasUrl ? 'provided' : 'missing'}, token=${hasToken ? 'provided' : 'missing'}`,
       );
     }
@@ -49,11 +49,11 @@ export default class CacheVercelKvProvider implements CacheStoreInterface {
   }
 
   /**
-   * The client, built on first use from the url and token (or KV_REST_API_URL / KV_REST_API_TOKEN)
+   * The client, built on first use from the url and token (or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN)
    * by the shared loader, which a Cloudflare Worker can bundle (#711). A failed attempt is retried.
    */
-  private kv(): Promise<VercelKvClient> {
-    this.client ??= createVercelKvClient<VercelKvClient>(this.connection).catch((error: unknown) => {
+  private kv(): Promise<UpstashClient> {
+    this.client ??= createUpstashClient<UpstashClient>(this.connection).catch((error: unknown) => {
       this.client = undefined;
       throw error;
     });
@@ -136,8 +136,8 @@ export default class CacheVercelKvProvider implements CacheStoreInterface {
     await kv.eval(RELEASE_LOCK_SCRIPT, [this.prefixKey(key)], [token]);
   }
 
-  /** Gracefully close the provider (no-op for Vercel KV - stateless REST API) */
+  /** Gracefully close the provider (no-op for Upstash - stateless REST API) */
   async close(): Promise<void> {
-    // No-op: Vercel KV uses stateless REST API, no connection to close
+    // No-op: Upstash uses stateless REST API, no connection to close
   }
 }

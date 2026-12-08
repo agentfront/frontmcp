@@ -1,6 +1,8 @@
 import {
   buildCredentialResumeUrl,
+  confirmationCodeMatches,
   connectAccountOf,
+  connectConfirmationCode,
   ConnectLinkGuard,
   credentialSchema,
   credentialUserOwner,
@@ -27,6 +29,7 @@ import {
 import type { FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { resolveIssuer } from '../../common/utils/issuer-subject.utils';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
+import type { NotificationService } from '../../notification/notification.service';
 
 /** How long a connect link works: ten minutes, as the `this.credentials` links of local mode. */
 const CONNECT_LINK_TTL_MS = 600_000;
@@ -41,6 +44,8 @@ export interface AuthProvidersConnectLink {
   account: string;
   jti: string;
   exp: number;
+  /** The page asks for the confirmation code the client showed with the link's URL elicitation (#1694). */
+  confirm?: true;
 }
 
 /** Where a connect link points: the server's public URL and the scope's path, for a request that has no URL. */
@@ -53,6 +58,10 @@ export interface AuthProvidersConnectOptions {
   scopePath: string;
   fallbackOrigin: string;
   logger: FrontMcpLogger;
+  /** `authProvidersVault.confirmationCode`: links a client is asked to open by URL elicitation carry a code. */
+  confirmationCode?: boolean;
+  /** Whether the client of a request is asked to open a page by URL elicitation, rather than told by the model. */
+  asksByUrlElicitation?: (ctx: FrontMcpContext) => boolean;
 }
 
 /**
@@ -71,12 +80,13 @@ export class AuthProvidersConnect {
 
   /**
    * The connect page of a provider for the caller of a request: its link, or `signInRequired` for a caller who isn't
-   * signed in. Undefined when the provider has no connect page.
+   * signed in. Undefined when the provider has no connect page. With `confirmationCode`, a link the client is asked to
+   * open by URL elicitation comes with its confirmation code, which only that elicitation shows.
    */
   linkFor(
     providerName: string,
     ctx: FrontMcpContext | undefined,
-  ): { url: string } | { signInRequired: true } | undefined {
+  ): { url: string; confirmationCode?: string } | { signInRequired: true } | undefined {
     const config = this.options.registry.get(providerName);
     if (!config?.connect || config.scope !== 'user') return undefined;
     const user = ctx?.authInfo?.user;
@@ -89,10 +99,13 @@ export class AuthProvidersConnect {
       account: connectAccountOf(user),
       jti: randomUUID(),
       exp: Date.now() + CONNECT_LINK_TTL_MS,
+      ...(this.options.confirmationCode && this.options.asksByUrlElicitation?.(ctx) && { confirm: true as const }),
     };
-    const token = base64urlEncode(new TextEncoder().encode(signData(link, { secret: this.options.signingSecret })));
+    const { signingSecret } = this.options;
+    const token = base64urlEncode(new TextEncoder().encode(signData(link, { secret: signingSecret })));
     const origin = ctx.metadata.serverUrl ?? this.options.fallbackOrigin;
-    return { url: buildCredentialResumeUrl(`${origin}${this.options.scopePath}`, token) };
+    const url = buildCredentialResumeUrl(`${origin}${this.options.scopePath}`, token);
+    return link.confirm ? { url, confirmationCode: connectConfirmationCode(signingSecret, link.jti) } : { url };
   }
 
   /** The link a token carries, when this server signed it, it is a connect link, and it has not expired. */
@@ -106,6 +119,7 @@ export class AuthProvidersConnect {
     const link = verifyData<AuthProvidersConnectLink>(signed, { secret: this.options.signingSecret });
     if (link?.kind !== LINK_KIND || typeof link.provider !== 'string' || typeof link.jti !== 'string') return undefined;
     if (typeof link.user?.sub !== 'string' || typeof link.account !== 'string') return undefined;
+    if (link.confirm !== undefined && link.confirm !== true) return undefined;
     if (!Number.isFinite(link.exp) || Date.now() >= link.exp) return undefined;
     return link;
   }
@@ -117,11 +131,13 @@ export class AuthProvidersConnect {
 
   /**
    * Turn what the user entered into their credential with the provider's `connect.verify`, use the link up, and keep
-   * the credential for the user the link was made for. A refusal leaves the link usable, so the user can try again.
+   * the credential for the user the link was made for. A refusal leaves the link usable, so the user can try again. A
+   * link that asks for a confirmation code takes `confirmationCode` first: a wrong one uses an attempt.
    */
   async complete(
     link: AuthProvidersConnectLink,
     value: string,
+    confirmationCode = '',
   ): Promise<{ ok: true } | { ok: false; message: string }> {
     const config = this.options.registry.get(link.provider);
     if (!config?.connect || config.scope !== 'user') {
@@ -129,6 +145,9 @@ export class AuthProvidersConnect {
     }
     const refused = await this.linkGuard.admit(link);
     if (refused) return { ok: false, message: REFUSAL_MESSAGES[refused] };
+    if (link.confirm && !confirmationCodeMatches(this.options.signingSecret, link.jti, confirmationCode)) {
+      return { ok: false, message: WRONG_CONFIRMATION_CODE };
+    }
 
     const result = await this.verifyValue(config.connect, link, value);
     if (!result || typeof result !== 'object') return { ok: false, message: 'Could not connect. Please try again.' };
@@ -174,6 +193,9 @@ export class AuthProvidersConnect {
   }
 }
 
+const WRONG_CONFIRMATION_CODE =
+  'The confirmation code does not match this link. Enter the code your MCP client showed with it.';
+
 const REFUSAL_MESSAGES: Record<ConnectLinkRefusal, string> = {
   used: 'This connect link was already used. Run the tool again to get a new one.',
   exhausted: 'This connect link was tried too many times. Run the tool again to get a new one.',
@@ -191,6 +213,20 @@ export function principalOf(sub: string, ctx: FrontMcpContext): CredentialPrinci
     ...(tenantId !== undefined && { tenantId }),
     ...(typeof principalIssuer === 'string' && principalIssuer !== '' && { principalIssuer }),
   };
+}
+
+/**
+ * Whether the client of a request is asked to open a page by URL elicitation, as `toMcpAnswer` asks it: on a server
+ * with `elicitation.enabled`, a 2026-07-28 request that declares URL mode, or a session whose client declared it.
+ */
+export function clientAsksByUrlElicitation(
+  notifications: Pick<NotificationService, 'elicitationEnabled' | 'getClientCapabilities'>,
+  ctx: FrontMcpContext,
+): boolean {
+  if (!notifications.elicitationEnabled) return false;
+  const exchange = ctx.getMrtrExchange();
+  if (exchange) return exchange.supportsElicitation?.('url') === true;
+  return notifications.getClientCapabilities(ctx.sessionId)?.elicitation?.url !== undefined;
 }
 
 function errorName(error: unknown): string {

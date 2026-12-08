@@ -13,7 +13,6 @@ import { CacheStoreToken } from '../cache.symbol';
 import type { CachePluginOptions, CachePluginToolOptions } from '../cache.types';
 
 jest.mock('ioredis', () => jest.fn().mockImplementation(() => ({ on: jest.fn() })));
-jest.mock('@vercel/kv', () => ({ kv: {}, createClient: jest.fn() }));
 
 const logger = { warn: jest.fn() };
 

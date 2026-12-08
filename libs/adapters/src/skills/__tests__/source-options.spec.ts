@@ -70,11 +70,10 @@ describe('source-options schemas', () => {
         expect(saasSourceSchema.parse(baseSaas).pushReplayStorage).toBeUndefined();
         expect(saasSourceSchema.parse({ ...baseSaas, pushReplayStorage: redis }).pushReplayStorage).toEqual(redis);
         expect(issuesOf({ type: 'upstash' })).toEqual([]);
-        expect(issuesOf({ type: 'vercel-kv' })).toEqual([]);
         expect(issuesOf({ type: 'sqlite', sqlite: { path: '/var/lib/acme/replay.sqlite' } })).toEqual([]);
       });
 
-      it.each([['memory'], ['auto'], ['cloudflare-kv'], [undefined]])(
+      it.each([['memory'], ['auto'], ['cloudflare-kv'], ['vercel-kv'], [undefined]])(
         'refuses type %s, which replicas do not share or cannot write once atomically',
         (type) => {
           expect(issuesOf({ type })).toEqual([expect.stringMatching(/^pushReplayStorage\.type: must be "redis", /)]);

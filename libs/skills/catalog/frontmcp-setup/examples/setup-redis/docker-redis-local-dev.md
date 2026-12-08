@@ -86,4 +86,4 @@ redis-cli -h localhost -p 6379 keys "mcp:*"
 
 ## Related
 
-- See `setup-redis` for Vercel KV, TLS connections, and pub/sub configuration
+- See `setup-redis` for Upstash, TLS connections, and pub/sub configuration

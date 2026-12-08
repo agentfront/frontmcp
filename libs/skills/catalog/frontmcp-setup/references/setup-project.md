@@ -155,7 +155,7 @@ import { FrontMcp } from '@frontmcp/sdk';
 
   // Optional fields - include only what you need
   // http?: { port: number, host?: string, unixSocket?: string }
-  // redis?: { provider: 'redis', host: string, port?: number, ... } | { provider: 'vercel-kv', ... }
+  // redis?: { provider: 'redis', host: string, port?: number, ... } | { provider: 'upstash', ... }
   // sqlite?: { path: string, walMode?: boolean, encryption?: { secret: string } }
   // transport?: 'modern' | 'legacy' | 'stateless-api' | 'full' | { protocol?: ProtocolPreset, ... }
   // auth?: { mode: 'public' | 'transparent' | 'local' | 'remote', ... }
@@ -192,14 +192,14 @@ import { FrontMcp } from '@frontmcp/sdk';
 export default class Server {}
 ```
 
-**Vercel:** Set transport protocol and use Vercel KV for storage:
+**Vercel:** Set transport protocol and use Upstash for storage:
 
 ```typescript
 @FrontMcp({
   info: { name: '<projectName>', version: '0.1.0' },
   apps: [],
   transport: { protocol: 'modern' }, // 'modern' preset enables streamable HTTP + strict sessions
-  redis: { provider: 'vercel-kv' },
+  redis: { provider: 'upstash' },
 })
 export default class Server {}
 ```
@@ -572,7 +572,7 @@ Run with: `nx serve <projectName>`.
 | Server class export       | `export default class Server {}` with `@FrontMcp` decorator                  | Named export or no decorator                    | The SDK bootstrap expects a default-exported class decorated with `@FrontMcp`               |
 | Decorator prerequisites   | `experimentalDecorators: true` and `emitDecoratorMetadata: true` in tsconfig | Omitting either flag                            | FrontMCP decorators (`@FrontMcp`, `@App`, `@Tool`) rely on both TypeScript compiler options |
 | Reflect metadata import   | `import 'reflect-metadata'` at the top of `src/main.ts`                      | Importing it in individual tool/resource files  | The polyfill must load once before any decorator runs; the entry point is the correct place |
-| Deployment target storage | External Redis/Vercel KV for serverless targets (Vercel, Lambda, Cloudflare) | In-memory or SQLite storage on serverless       | Serverless functions are stateless; persistent storage requires an external provider        |
+| Deployment target storage | External Redis/Upstash for serverless targets (Vercel, Lambda, Cloudflare)   | In-memory or SQLite storage on serverless       | Serverless functions are stateless; persistent storage requires an external provider        |
 | Environment secrets       | `.env` file excluded via `.gitignore`, values read with `process.env`        | Hardcoded secrets in source or committed `.env` | Secrets must never be committed to version control                                          |
 
 ## Verification Checklist
@@ -600,7 +600,7 @@ Run with: `nx serve <projectName>`.
 | Decorators are silently ignored (no tools registered)                                             | `experimentalDecorators` or `emitDecoratorMetadata` is `false` or missing in tsconfig                           | Set both to `true` in `compilerOptions` and restart the TypeScript compiler                                           |
 | `frontmcp dev` exits with "No apps registered"                                                    | The `apps` array in `@FrontMcp` metadata is empty or the `@App` class was not imported                          | Import your `@App` class and add it to the `apps` array                                                               |
 | Build fails with "Cannot find module '@frontmcp/sdk'"                                             | Dependencies were not installed after scaffolding                                                               | Run `yarn install` (or `npm install` / `pnpm install`) in the project root                                            |
-| Vercel deploy returns 500 on `/mcp` endpoint                                                      | Transport not set to `modern` or storage not configured for Vercel KV                                           | Set `transport: { protocol: 'modern' }` and `redis: { provider: 'vercel-kv' }` in `@FrontMcp` metadata                |
+| Vercel deploy returns 500 on `/mcp` endpoint                                                      | Transport not set to `modern` or storage not configured for Upstash                                             | Set `transport: { protocol: 'modern' }` and `redis: { provider: 'upstash' }` in `@FrontMcp` metadata                  |
 | Windows: `frontmcp dev` fails with `spawn EINVAL`; `frontmcp doctor` says "npm not found in PATH" | CLI before 1.9.3 spawned `npx.cmd` / `npm.cmd` without a shell, which Node rejects since its CVE-2024-27980 fix | Upgrade `frontmcp` to 1.9.3+: npm/npx run as npm's `npm-cli.js` / `npx-cli.js` under `node`, tools via their JS entry |
 
 ## Examples
@@ -609,7 +609,7 @@ Run with: `nx serve <projectName>`.
 | ----------------------------------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`basic-node-server`](../examples/setup-project/basic-node-server.md)               | Basic        | Scaffold a minimal FrontMCP server with one app and one tool, running on Node.js with HTTP transport.                                                 |
 | [`cli-scaffold-with-flags`](../examples/setup-project/cli-scaffold-with-flags.md)   | Basic        | Use the `frontmcp create` CLI to scaffold a complete project non-interactively with explicit flags for deployment target, Redis, and package manager. |
-| [`vercel-serverless-server`](../examples/setup-project/vercel-serverless-server.md) | Intermediate | Configure a FrontMCP server for Vercel deployment with Vercel KV storage and modern transport protocol.                                               |
+| [`vercel-serverless-server`](../examples/setup-project/vercel-serverless-server.md) | Intermediate | Configure a FrontMCP server for Vercel deployment with Upstash storage and modern transport protocol.                                                 |
 
 > See all examples in [`examples/setup-project/`](../examples/setup-project/)
 

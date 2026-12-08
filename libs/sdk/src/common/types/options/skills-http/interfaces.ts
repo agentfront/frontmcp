@@ -488,7 +488,7 @@ export interface SkillsConfigAuditOptions {
    * Pluggable store implementing the `SkillAuditStore` interface from
    * `@frontmcp/adapters/skills`. When omitted, an in-memory store is used
    * (suitable only for dev / single-pod). Production should use
-   * `StorageAdapterAuditStore` against Redis/SQLite/Vercel KV.
+   * `StorageAdapterAuditStore` against Redis/SQLite/Upstash.
    */
   store?: unknown;
   /**
@@ -535,7 +535,7 @@ export interface SkillsConfigCacheOptions {
    */
   redis?: {
     /** Redis provider type */
-    provider: 'redis' | 'vercel-kv' | '@vercel/kv';
+    provider: 'redis' | 'upstash';
     /** Redis host */
     host?: string;
     /** Redis port */
@@ -550,9 +550,9 @@ export interface SkillsConfigCacheOptions {
     cluster?: RedisClusterOption;
     /** A Redis client you made, in place of host/port (`redis` provider); FrontMCP never closes it */
     client?: RedisClientInput;
-    /** Vercel KV REST URL (`vercel-kv` provider); defaults to `KV_REST_API_URL` */
+    /** Upstash REST URL (`upstash` provider); defaults to `UPSTASH_REDIS_REST_URL` */
     url?: string;
-    /** Vercel KV REST token (`vercel-kv` provider); defaults to `KV_REST_API_TOKEN` */
+    /** Upstash REST token (`upstash` provider); defaults to `UPSTASH_REDIS_REST_TOKEN` */
     token?: string;
   };
 

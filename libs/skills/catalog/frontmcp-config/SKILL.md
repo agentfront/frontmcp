@@ -1,11 +1,11 @@
 ---
 name: frontmcp-config
-description: 'Use when configuring a FrontMCP server through frontmcp.config or the @FrontMcp options. Covers auth modes (public, transparent, local, remote), OAuth plus credential vault and secureStore, CORS, HTTP port / entry-path prefix / unix socket, security headers (CSP, HSTS, X-Frame-Options, X-Content-Type-Options), rate limiting / throttling / concurrency / timeout / IP filtering (GuardConfig), session storage (Redis, Vercel KV), client transport protocols (SSE, Streamable HTTP, stateless, protocol presets), elicitation, multi-target build config, and skillsConfig (HTTP catalog, caching, audit log, instruction injection). Triggers: configure auth, set up CORS, add rate limiting, throttle requests, manage sessions, choose transport, set HTTP options, configure JWT or OAuth. The skill for server CONFIGURATION.'
+description: 'Use when configuring a FrontMCP server through frontmcp.config or the @FrontMcp options. Covers auth modes (public, transparent, local, remote), OAuth plus credential vault and secureStore, CORS, HTTP port / entry-path prefix / unix socket, security headers (CSP, HSTS, X-Frame-Options, X-Content-Type-Options), rate limiting / throttling / concurrency / timeout / IP filtering (GuardConfig), session storage (Redis, Upstash), client transport protocols (SSE, Streamable HTTP, stateless, protocol presets), elicitation, multi-target build config, and skillsConfig (HTTP catalog, caching, audit log, instruction injection). Triggers: configure auth, set up CORS, add rate limiting, throttle requests, manage sessions, choose transport, set HTTP options, configure JWT or OAuth. The skill for server CONFIGURATION.'
 when_to_use: |
   Trigger when creating or editing frontmcp.config.ts/js or the @FrontMcp({...})
   options: configuring auth modes, OAuth + credential vault, CORS, HTTP port /
   entry path / unix socket, security headers, rate limiting / throttling /
-  GuardConfig, session storage (Redis, Vercel KV), client transport / protocol
+  GuardConfig, session storage (Redis, Upstash), client transport / protocol
   presets, elicitation, multi-target builds, or skillsConfig.
 paths: '**/frontmcp.config.*'
 tags: [router, config, transport, http, auth, session, redis, sqlite, throttle, guide]
@@ -67,8 +67,8 @@ Entry point for configuring FrontMCP servers. This skill helps you find the righ
 | Add rate limiting, concurrency, or IP filtering                | `configure-throttle`                   | Server-level and per-tool throttle configuration                    |
 | Enable tools to ask users for input                            | `configure-elicitation`                | Elicitation schemas, stores, and multi-step flows                   |
 | Set up authentication (public, transparent, local, remote)     | `configure-auth`                       | OAuth flows, credential vault, multi-app auth                       |
-| Configure session storage backends                             | `configure-session`                    | Memory, Redis, Vercel KV, and custom session stores                 |
-| Add Redis for production storage                               | `setup-redis`                          | Docker Redis, Vercel KV, pub/sub for distributed subscriptions      |
+| Configure session storage backends                             | `configure-session`                    | Memory, Redis, Upstash, and custom session stores                   |
+| Add Redis for production storage                               | `setup-redis`                          | Docker Redis, Upstash, pub/sub for distributed subscriptions        |
 | Add SQLite for local development                               | `setup-sqlite`                         | SQLite with WAL mode, migration helpers                             |
 | Understand auth mode details (public/transparent/local/remote) | `configure-auth-modes`                 | Authentication mode details (public, transparent, local, remote)    |
 | Fine-tune guard configuration for throttling                   | `configure-throttle-guard-config`      | Advanced guard configuration for throttling                         |
@@ -161,7 +161,7 @@ Server (@FrontMcp)     ← Global defaults
 | Server fails to start with config error | Invalid or missing required config field         | Check the error message; FrontMCP validates config at startup and reports the specific invalid field                              |
 | CORS blocked in browser                 | Missing or incorrect CORS origin config          | Add the client's origin to `http.cors.origin`; see `configure-http`                                                               |
 | Rate limit too aggressive               | Global limit applied to all tools                | Add per-tool overrides for cheap tools with higher limits; see `configure-throttle`                                               |
-| Sessions lost on serverless             | Using memory session store on stateless platform | Switch to Redis or Vercel KV; see `configure-session`                                                                             |
+| Sessions lost on serverless             | Using memory session store on stateless platform | Switch to Redis or Upstash; see `configure-session`                                                                               |
 | Auth callback fails                     | OAuth redirect URI mismatch                      | Ensure the redirect URI registered with your OAuth provider matches the server's `/oauth/callback` endpoint; see `configure-auth` |
 
 ## Examples
@@ -206,7 +206,7 @@ Each reference has matching examples under [`examples/<reference>/`](./examples/
 | ------------------------------------------------------------------------------------ | ------------ | -------------------------------------------------------------------------------- |
 | [`multi-server-key-prefix`](./examples/configure-session/multi-server-key-prefix.md) | Intermediate | Use unique key prefixes when multiple FrontMCP servers share one Redis instance. |
 | [`redis-session-store`](./examples/configure-session/redis-session-store.md)         | Basic        | Configure Redis-backed session storage for production deployments.               |
-| [`vercel-kv-session`](./examples/configure-session/vercel-kv-session.md)             | Intermediate | Configure Vercel KV for session storage in serverless Vercel deployments.        |
+| [`upstash-session`](./examples/configure-session/upstash-session.md)                 | Intermediate | Configure Upstash for session storage in serverless Vercel deployments.          |
 
 ### `configure-throttle-guard-config`
 

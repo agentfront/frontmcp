@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 
 import type { AuthoritiesMetadata } from '@frontmcp/auth';
-import { z } from '@frontmcp/lazy-zod';
+import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { InvalidDecoratorMetadataError } from '../../errors/decorator.errors';
 import { type HttpRouteType } from '../interfaces/http-route.interface';

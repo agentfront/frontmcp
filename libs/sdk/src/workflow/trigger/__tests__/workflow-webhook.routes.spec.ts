@@ -7,6 +7,7 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 
+import { rejectOnToolError } from '../../../__test-utils__/helpers/direct-call.helpers';
 import { createTestFetchServer } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
   App,
@@ -482,9 +483,9 @@ describe('register_workflow', () => {
     try {
       const steps = [{ id: 'record', jobName: 'record' }];
 
-      await expect(server.callTool('register_workflow', { name: 'hooked', steps, trigger: 'webhook' })).rejects.toThrow(
-        "A workflow registered at runtime can't have trigger: 'webhook'",
-      );
+      await expect(
+        rejectOnToolError(server.callTool('register_workflow', { name: 'hooked', steps, trigger: 'webhook' })),
+      ).rejects.toThrow("A workflow registered at runtime can't have trigger: 'webhook'");
       const manual = await server.callTool('register_workflow', { name: 'plain', steps });
       expect(manual.structuredContent).toEqual({ success: true, workflowId: 'plain' });
     } finally {

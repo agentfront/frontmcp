@@ -26,7 +26,7 @@ export function createHaRedisClient(
   logger?: RedisErrorListenerOptions['logger'],
 ): FrontMcpRedisClient {
   if (!redis || !isRedisConnection(redis)) {
-    throw new Error('Distributed HA requires a TCP Redis (ioredis); Vercel KV over REST has no Lua/pub-sub support');
+    throw new Error('Distributed HA requires a TCP Redis (ioredis); Upstash over REST has no Lua/pub-sub support');
   }
   const connection = redisConnectionOf(redis);
   if (connection.client !== undefined && label === 'ha-subscriber') {

@@ -1,7 +1,7 @@
 {
   "name": "@frontmcp/plugin-cache",
   "version": "1.15.2",
-  "description": "Cache plugin for FrontMCP: answers repeated tool calls from memory, Redis or Vercel KV instead of running the tool again",
+  "description": "Cache plugin for FrontMCP: answers repeated tool calls from memory, Redis or Upstash instead of running the tool again",
   "author": "AgentFront <info@agentfront.dev>",
   "license": "Apache-2.0",
   "engines": {
@@ -13,7 +13,7 @@
     "model-context-protocol",
     "cache",
     "redis",
-    "vercel-kv",
+    "upstash",
     "plugin",
     "agentfront"
   ],
@@ -53,14 +53,6 @@
     "@frontmcp/sdk": "1.15.2",
     "@frontmcp/utils": "1.15.2",
     "ioredis": "^5.8.0"
-  },
-  "peerDependencies": {
-    "@vercel/kv": "^2.0.0 || ^3.0.0"
-  },
-  "peerDependenciesMeta": {
-    "@vercel/kv": {
-      "optional": true
-    }
   },
   "devDependencies": {
     "reflect-metadata": "^0.2.2"

@@ -60,14 +60,14 @@ describe('ApprovalPlugin in a browser', () => {
     });
   });
 
-  it('keeps a memory, an auto-detected or a Vercel KV storage, and a storage instance given in place of storage', () => {
+  it('keeps a memory, an auto-detected or an Upstash storage, and a storage instance given in place of storage', () => {
     const declared = (options: ApprovalPluginOptions) =>
       ApprovalPlugin.browserStores(options).map(({ option }) => option);
 
     expect(declared({})).toEqual([undefined]);
     expect(declared({ storage: redisStorage, storageInstance: createMemoryStorage() })).toEqual([undefined]);
     expect(declared({ storage: { type: 'memory' } })).toEqual([undefined]);
-    expect(declared({ storage: { type: 'vercel-kv' } })).toEqual([undefined]);
+    expect(declared({ storage: { type: 'upstash' } })).toEqual([undefined]);
   });
 });
 

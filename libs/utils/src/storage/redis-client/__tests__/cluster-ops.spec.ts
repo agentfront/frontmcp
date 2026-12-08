@@ -232,7 +232,7 @@ describe('isRedisConnection', () => {
     ['a url', { url: 'redis://cache' }, true],
     ['cluster seed nodes', { cluster: { nodes: ['a:1'] } }, true],
     ['a client', { client: { get() {} } }, true],
-    ['Vercel KV', { provider: 'vercel-kv', url: 'https://kv' }, false],
+    ['Upstash', { provider: 'upstash', url: 'https://kv' }, false],
     ['cluster: true alone', { cluster: true }, false],
     ['empty cluster nodes', { cluster: { nodes: [] } }, false],
     ['an empty host', { host: '' }, false],

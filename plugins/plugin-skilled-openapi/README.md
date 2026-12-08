@@ -469,7 +469,7 @@ SkilledOpenApiPlugin.init({
 });
 ```
 
-- Its `type` is `redis`, `upstash`, `vercel-kv`, or `sqlite` for processes on one machine. `memory`, `auto` and
+- Its `type` is `redis`, `upstash`, or `sqlite` for processes on one machine. `memory`, `auto` and
   `cloudflare-kv` are refused, and so is `fallback: 'memory'`: each replica would keep its own `jti`s. Cloudflare KV is
   eventually consistent, so two isolates could both read a `jti` as unused.
 - Each `jti` is kept under `frontmcp:skilled-openapi:push-jti:<expectedAudience>:` until its token's `iat` is five

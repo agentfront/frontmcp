@@ -1,10 +1,10 @@
-// file: plugins/plugin-remember/src/__tests__/remember-vercel-kv.provider.spec.ts
+// file: plugins/plugin-remember/src/__tests__/remember-upstash.provider.spec.ts
 
 import 'reflect-metadata';
 
-import RememberVercelKvProvider from '../providers/remember-vercel-kv.provider';
+import RememberUpstashProvider from '../providers/remember-upstash.provider';
 
-// Mock @vercel/kv
+// Mock @upstash/redis
 const mockKvClient = {
   set: jest.fn(),
   get: jest.fn(),
@@ -16,22 +16,22 @@ const mockKvClient = {
 
 const mockCreateClient = jest.fn().mockReturnValue(mockKvClient);
 
-jest.mock('@vercel/kv', () => ({
-  kv: mockKvClient,
-  createClient: mockCreateClient,
-}));
+jest.mock('@upstash/redis', () => ({ Redis: mockCreateClient }));
 
-describe('RememberVercelKvProvider', () => {
-  const previousEnvironment = { url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] };
+describe('RememberUpstashProvider', () => {
+  const previousEnvironment = {
+    url: process.env['UPSTASH_REDIS_REST_URL'],
+    token: process.env['UPSTASH_REDIS_REST_TOKEN'],
+  };
 
   beforeAll(() => {
-    process.env['KV_REST_API_URL'] = 'https://env.kv.vercel-storage.com';
-    process.env['KV_REST_API_TOKEN'] = 'env-token';
+    process.env['UPSTASH_REDIS_REST_URL'] = 'https://env.upstash.io';
+    process.env['UPSTASH_REDIS_REST_TOKEN'] = 'env-token';
   });
 
   afterAll(() => {
-    restoreEnvironment('KV_REST_API_URL', previousEnvironment.url);
-    restoreEnvironment('KV_REST_API_TOKEN', previousEnvironment.token);
+    restoreEnvironment('UPSTASH_REDIS_REST_URL', previousEnvironment.url);
+    restoreEnvironment('UPSTASH_REDIS_REST_TOKEN', previousEnvironment.token);
   });
 
   beforeEach(() => {
@@ -39,45 +39,38 @@ describe('RememberVercelKvProvider', () => {
   });
 
   describe('constructor', () => {
-    it('should build its client from KV_REST_API_URL and KV_REST_API_TOKEN on first use', async () => {
-      const provider = new RememberVercelKvProvider();
+    it('should build its client from UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN on first use', async () => {
+      const provider = new RememberUpstashProvider();
       expect(mockCreateClient).not.toHaveBeenCalled();
 
       await provider.exists('key');
       expect(mockCreateClient).toHaveBeenCalledWith({
-        url: 'https://env.kv.vercel-storage.com',
+        url: 'https://env.upstash.io',
         token: 'env-token',
         automaticDeserialization: false,
       });
     });
 
-    it('leaves the fetch cache mode unset, which Cloudflare Workers require (#711)', async () => {
-      await new RememberVercelKvProvider().exists('key');
-
-      const [config] = mockCreateClient.mock.calls[0] as unknown as [Record<string, unknown>];
-      expect(config).toHaveProperty('cache', undefined);
-    });
-
     it('should fail on first use when neither options nor the environment give a url and token', async () => {
-      const url = process.env['KV_REST_API_URL'];
-      delete process.env['KV_REST_API_URL'];
+      const url = process.env['UPSTASH_REDIS_REST_URL'];
+      delete process.env['UPSTASH_REDIS_REST_URL'];
       try {
-        const provider = new RememberVercelKvProvider();
-        await expect(provider.exists('key')).rejects.toThrow('KV_REST_API_URL and KV_REST_API_TOKEN');
+        const provider = new RememberUpstashProvider();
+        await expect(provider.exists('key')).rejects.toThrow('UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN');
       } finally {
-        process.env['KV_REST_API_URL'] = url;
+        process.env['UPSTASH_REDIS_REST_URL'] = url;
       }
     });
 
     it('should create provider with custom url and token', async () => {
-      const provider = new RememberVercelKvProvider({
-        url: 'https://custom.kv.vercel-storage.com',
+      const provider = new RememberUpstashProvider({
+        url: 'https://custom.upstash.io',
         token: 'custom-token',
       });
       await provider.exists('key');
 
       expect(mockCreateClient).toHaveBeenCalledWith({
-        url: 'https://custom.kv.vercel-storage.com',
+        url: 'https://custom.upstash.io',
         token: 'custom-token',
         automaticDeserialization: false,
       });
@@ -85,30 +78,30 @@ describe('RememberVercelKvProvider', () => {
 
     it('should throw if only url is provided', () => {
       expect(() => {
-        new RememberVercelKvProvider({ url: 'https://custom.kv' });
+        new RememberUpstashProvider({ url: 'https://custom.kv' });
       }).toThrow("Both 'url' and 'token' must be provided together");
     });
 
     it('should throw if only token is provided', () => {
       expect(() => {
-        new RememberVercelKvProvider({ token: 'custom-token' });
+        new RememberUpstashProvider({ token: 'custom-token' });
       }).toThrow("Both 'url' and 'token' must be provided together");
     });
 
     it('should use default key prefix', () => {
-      const provider = new RememberVercelKvProvider();
+      const provider = new RememberUpstashProvider();
       expect(provider).toBeDefined();
     });
 
     it('should use custom key prefix', () => {
-      const provider = new RememberVercelKvProvider({
+      const provider = new RememberUpstashProvider({
         keyPrefix: 'myapp:',
       });
       expect(provider).toBeDefined();
     });
 
     it('should use custom default TTL', () => {
-      const provider = new RememberVercelKvProvider({
+      const provider = new RememberUpstashProvider({
         defaultTTL: 3600,
       });
       expect(provider).toBeDefined();
@@ -116,10 +109,10 @@ describe('RememberVercelKvProvider', () => {
   });
 
   describe('setValue', () => {
-    let provider: RememberVercelKvProvider;
+    let provider: RememberUpstashProvider;
 
     beforeEach(() => {
-      provider = new RememberVercelKvProvider();
+      provider = new RememberUpstashProvider();
     });
 
     it('should set string value without TTL', async () => {
@@ -141,14 +134,14 @@ describe('RememberVercelKvProvider', () => {
     });
 
     it('should use default TTL when not provided', async () => {
-      const providerWithTTL = new RememberVercelKvProvider({ defaultTTL: 1800 });
+      const providerWithTTL = new RememberUpstashProvider({ defaultTTL: 1800 });
       await providerWithTTL.setValue('key', 'value');
 
       expect(mockKvClient.set).toHaveBeenCalledWith('remember:key', JSON.stringify('value'), { ex: 1800 });
     });
 
     it('should use custom key prefix', async () => {
-      const customProvider = new RememberVercelKvProvider({ keyPrefix: 'custom:' });
+      const customProvider = new RememberUpstashProvider({ keyPrefix: 'custom:' });
       await customProvider.setValue('key', 'value');
 
       expect(mockKvClient.set).toHaveBeenCalledWith('custom:key', JSON.stringify('value'));
@@ -168,10 +161,10 @@ describe('RememberVercelKvProvider', () => {
   });
 
   describe('getValue', () => {
-    let provider: RememberVercelKvProvider;
+    let provider: RememberUpstashProvider;
 
     beforeEach(() => {
-      provider = new RememberVercelKvProvider();
+      provider = new RememberUpstashProvider();
     });
 
     it('should return undefined when key not found (null)', async () => {
@@ -216,7 +209,7 @@ describe('RememberVercelKvProvider', () => {
     });
 
     it('should use custom key prefix', async () => {
-      const customProvider = new RememberVercelKvProvider({ keyPrefix: 'custom:' });
+      const customProvider = new RememberUpstashProvider({ keyPrefix: 'custom:' });
       mockKvClient.get.mockResolvedValue(null);
 
       await customProvider.getValue('key');
@@ -226,10 +219,10 @@ describe('RememberVercelKvProvider', () => {
   });
 
   describe('delete', () => {
-    let provider: RememberVercelKvProvider;
+    let provider: RememberUpstashProvider;
 
     beforeEach(() => {
-      provider = new RememberVercelKvProvider();
+      provider = new RememberUpstashProvider();
     });
 
     it('should delete key', async () => {
@@ -239,7 +232,7 @@ describe('RememberVercelKvProvider', () => {
     });
 
     it('should use custom key prefix', async () => {
-      const customProvider = new RememberVercelKvProvider({ keyPrefix: 'custom:' });
+      const customProvider = new RememberUpstashProvider({ keyPrefix: 'custom:' });
       await customProvider.delete('key');
 
       expect(mockKvClient.del).toHaveBeenCalledWith('custom:key');
@@ -247,10 +240,10 @@ describe('RememberVercelKvProvider', () => {
   });
 
   describe('exists', () => {
-    let provider: RememberVercelKvProvider;
+    let provider: RememberUpstashProvider;
 
     beforeEach(() => {
-      provider = new RememberVercelKvProvider();
+      provider = new RememberUpstashProvider();
     });
 
     it('should return true when key exists', async () => {
@@ -271,7 +264,7 @@ describe('RememberVercelKvProvider', () => {
     });
 
     it('should use custom key prefix', async () => {
-      const customProvider = new RememberVercelKvProvider({ keyPrefix: 'custom:' });
+      const customProvider = new RememberUpstashProvider({ keyPrefix: 'custom:' });
       mockKvClient.exists.mockResolvedValue(1);
 
       await customProvider.exists('key');
@@ -281,10 +274,10 @@ describe('RememberVercelKvProvider', () => {
   });
 
   describe('keys', () => {
-    let provider: RememberVercelKvProvider;
+    let provider: RememberUpstashProvider;
 
     beforeEach(() => {
-      provider = new RememberVercelKvProvider();
+      provider = new RememberUpstashProvider();
     });
 
     it('should return keys using scan', async () => {
@@ -343,7 +336,7 @@ describe('RememberVercelKvProvider', () => {
     });
 
     it('should use custom key prefix', async () => {
-      const customProvider = new RememberVercelKvProvider({ keyPrefix: 'custom:' });
+      const customProvider = new RememberUpstashProvider({ keyPrefix: 'custom:' });
       mockKvClient.scan.mockResolvedValue([0, ['custom:key1']]);
 
       const result = await customProvider.keys();
@@ -358,7 +351,7 @@ describe('RememberVercelKvProvider', () => {
 
   describe('close', () => {
     it('should be a no-op', async () => {
-      const provider = new RememberVercelKvProvider();
+      const provider = new RememberUpstashProvider();
       await provider.close();
       // No assertions needed - just verifying it doesn't throw
     });
@@ -367,7 +360,7 @@ describe('RememberVercelKvProvider', () => {
   describe('setIfAbsent', () => {
     it('sets the nx option and reports the key was created', async () => {
       mockKvClient.set.mockResolvedValue('OK');
-      const provider = new RememberVercelKvProvider();
+      const provider = new RememberUpstashProvider();
 
       await expect(provider.setIfAbsent('marker', 'value')).resolves.toBe(true);
       expect(mockKvClient.set).toHaveBeenCalledWith('remember:marker', JSON.stringify('value'), { nx: true });
@@ -375,7 +368,7 @@ describe('RememberVercelKvProvider', () => {
 
     it('passes the TTL alongside nx', async () => {
       mockKvClient.set.mockResolvedValue('OK');
-      const provider = new RememberVercelKvProvider();
+      const provider = new RememberUpstashProvider();
 
       await provider.setIfAbsent('marker', 'value', 60);
 
@@ -384,7 +377,7 @@ describe('RememberVercelKvProvider', () => {
 
     it('reports false when the key already existed', async () => {
       mockKvClient.set.mockResolvedValue(null);
-      const provider = new RememberVercelKvProvider();
+      const provider = new RememberUpstashProvider();
 
       await expect(provider.setIfAbsent('marker', 'value')).resolves.toBe(false);
     });

@@ -21,7 +21,6 @@ import {
 import CachePlugin from '../cache.plugin';
 
 jest.mock('ioredis', () => jest.fn().mockImplementation(() => ({ on: jest.fn() })));
-jest.mock('@vercel/kv', () => ({ kv: {}, createClient: jest.fn() }));
 
 let executions = 0;
 let failNext = true;
@@ -110,8 +109,10 @@ describe('CachePlugin — error results (#678)', () => {
   });
 
   it('answers a cached tool that returns nothing as the SDK answers any such tool, and writes nothing', async () => {
-    await expect(server.callTool('refresh_rates', {}, caller)).rejects.toThrow('Flow exited without producing output');
-    await expect(server.callTool('refresh_rates', {}, caller)).rejects.toThrow('Flow exited without producing output');
+    for (let call = 0; call < 2; call++) {
+      const answer = await server.callTool('refresh_rates', {}, caller);
+      expect(answer).toMatchObject({ isError: true, _meta: { code: 'FLOW_EXITED_WITHOUT_OUTPUT' } });
+    }
     expect(executions).toBe(2);
   });
 

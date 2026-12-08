@@ -109,7 +109,7 @@ describe('a credential kept with this.authProviders', () => {
       for (const tool of ['connect_crm', 'call_crm', 'rotate_crm', 'call_crm', 'disconnect_crm']) {
         results.push(await server.callTool(tool, {}, alice));
       }
-      afterRevoke = await server.callTool('call_crm', {}, alice).catch((error: Error) => error);
+      afterRevoke = await server.callTool('call_crm', {}, alice);
     } finally {
       await server.dispose();
     }
@@ -130,7 +130,7 @@ describe('a credential kept with this.authProviders', () => {
     };
 
     expect((results[1] as { structuredContent: unknown }).structuredContent).toEqual({ sentHeaders: ['X-Api-Key'] });
-    expect(afterRevoke).toEqual(expect.objectContaining({ name: 'ToolCredentialsRequiredError' }));
+    expect(afterRevoke).toMatchObject({ isError: true, _meta: { code: 'TOOL_CREDENTIALS_REQUIRED' } });
     expect(changes.map((change) => change.type)).toEqual(['set', 'rotated', 'revoked']);
     expect(logLines.length).toBeGreaterThan(0);
     expect(spans.length).toBeGreaterThan(0);

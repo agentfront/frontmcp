@@ -9,6 +9,7 @@ import {
 } from '@frontmcp/protocol';
 import { Client } from '@frontmcp/protocol/client';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import {
   createTestFetchServer,
   rpc20260728,
@@ -268,7 +269,7 @@ describe('agent context wiring', () => {
 
   it("aborts the agent's this.signal when its call stops, as a tool's, so a question it waits on stops waiting", async () => {
     stalledSignals.length = 0;
-    await expect(server.callTool('invoke_stalled', {})).rejects.toThrow(/timed out/);
+    await expect(rejectOnToolError(server.callTool('invoke_stalled', {}))).rejects.toThrow(/timed out/);
 
     expect(stalledSignals).toHaveLength(1);
     expect(stalledSignals[0]).toBeInstanceOf(AbortSignal);
@@ -277,7 +278,7 @@ describe('agent context wiring', () => {
 
   it("aborts the agent's this.signal when its own execution.timeout stops the call", async () => {
     executionTimedSignals.length = 0;
-    await expect(server.callTool('invoke_execution_timed', {})).rejects.toThrow(/timed out/);
+    await expect(rejectOnToolError(server.callTool('invoke_execution_timed', {}))).rejects.toThrow(/timed out/);
 
     expect(executionTimedSignals).toHaveLength(1);
     expect(executionTimedSignals[0]?.aborted).toBe(true);
@@ -285,7 +286,7 @@ describe('agent context wiring', () => {
 
   it("aborts the signal of a tool the agent's model called when the agent's call stops", async () => {
     lookupSignals.length = 0;
-    await expect(server.callTool('invoke_slow_caller', {})).rejects.toThrow(/timed out/);
+    await expect(rejectOnToolError(server.callTool('invoke_slow_caller', {}))).rejects.toThrow(/timed out/);
 
     expect(lookupSignals).toHaveLength(1);
     expect(lookupSignals[0]).toBeInstanceOf(AbortSignal);

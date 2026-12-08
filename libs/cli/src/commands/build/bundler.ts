@@ -7,7 +7,7 @@ import { OPTIONAL_RUNTIME_PEERS } from '../package/runtime-packages';
 
 /**
  * The optional peers of `@frontmcp/sdk` and `@frontmcp/utils` (storage backends,
- * observability, Vercel KV, Upstash, ...), which they load lazily with `require()`
+ * observability, Upstash, ...), which they load lazily with `require()`
  * or `import()`. A fresh project has none of them installed, and rspack treats each
  * as a hard import — so a missing one failed the whole build with "Module not found".
  * They are bundled when installed and left as a runtime `require()` (which the SDK
@@ -128,7 +128,7 @@ export async function bundleForServerless(
       rules: [],
       parser: {
         javascript: {
-          // Handle dynamic requires like require('@vercel/kv') inside functions
+          // Handle dynamic requires like require('@upstash/redis') inside functions
           // by wrapping them instead of externalizing them
           dynamicImportMode: 'eager',
           exprContextCritical: false,

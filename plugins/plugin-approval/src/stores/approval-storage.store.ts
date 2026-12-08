@@ -67,7 +67,7 @@ const REVOCATION_RETENTION_SECONDS = 24 * 60 * 60;
 const SINGLE_USE_STORAGE_MESSAGE =
   "ApprovalPlugin: an alwaysPrompt tool's approval can be used up by exactly one call only on a storage that deletes " +
   "a key only while it holds a given value, and this storage cannot. Set the plugin's storage to type 'memory', " +
-  "'redis', 'upstash', 'vercel-kv' or 'sqlite'.";
+  "'redis', 'upstash' or 'sqlite'.";
 
 /** Suffix of the key of a time-limited approval granted without a context. */
 const TIME_LIMITED_KEY_SEGMENT = `scope:${ApprovalScope.TIME_LIMITED}`;
@@ -168,11 +168,11 @@ export const DEFAULT_MAX_DELEGATION_DEPTH = 3;
 
 /**
  * Storage-backed implementation of the ApprovalStore.
- * Works with any storage backend (memory, Redis, Vercel KV, Upstash).
+ * Works with any storage backend (memory, Redis, Upstash).
  */
 @Provider({
   name: 'provider:approval:store:storage',
-  description: 'Storage-backed approval store (supports Memory, Redis, Vercel KV, Upstash)',
+  description: 'Storage-backed approval store (supports Memory, Redis, Upstash)',
   scope: ProviderScope.GLOBAL,
 })
 export class ApprovalStorageStore implements ApprovalStore {

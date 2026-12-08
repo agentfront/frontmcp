@@ -6,7 +6,7 @@ description: Cross-reference to the full Redis configuration guide in frontmcp-s
 # Redis Setup Reference
 
 > This reference is maintained in `frontmcp-setup/references/setup-redis.md`.
-> See that file for the full Redis configuration guide including connection options, Vercel KV setup, Docker Compose examples, and troubleshooting.
+> See that file for the full Redis configuration guide including connection options, Upstash setup, Docker Compose examples, and troubleshooting.
 
 ## Examples
 

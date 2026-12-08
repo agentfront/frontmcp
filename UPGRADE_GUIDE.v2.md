@@ -58,11 +58,20 @@
 What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 
 - [BC2-002](BREAKING_CHANGES.v2.md#bc2-002-express-cors-raw-body-and-content-type-are-not-peers-of-frontmcpsdk): express, cors, raw-body and content-type are not peers of @frontmcp/sdk
-- [BC2-051](BREAKING_CHANGES.v2.md#bc2-051-optional-parts-of-frontmcpsdk-are-optional-peer-dependencies): Optional parts of @frontmcp/sdk are optional peer dependencies (planned)
+- [BC2-051](BREAKING_CHANGES.v2.md#bc2-051-optional-parts-of-frontmcpsdk-are-optional-peer-dependencies): Optional parts of @frontmcp/sdk are optional peer dependencies
 - [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2
-- [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed (planned)
+- [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed
 
-<!-- TODO: what to check, what to change, how to verify -->
+**Vercel KV (BC2-052).** `@vercel/kv` is no longer a peer of any FrontMCP package. A server that used it installs
+`@upstash/redis` instead (`npm i @upstash/redis`); see "Removed options and APIs" for the config.
+
+Steps for packages:
+
+1. **Check what you use** ([BC2-051](BREAKING_CHANGES.v2.md#bc2-051-optional-parts-of-frontmcpsdk-are-optional-peer-dependencies)): a `cron` duty or workflow needs `croner`; Redis storage (`redis` config, `REDIS_URL` or `REDIS_HOST`) needs `ioredis`; `skills/search` needs `vectoriadb`.
+2. **Add them:** list each one in your own `dependencies` (`npm i croner ioredis vectoriadb`, only the ones you use).
+3. **Verify:** start the server and run a search or a scheduled run. A missing package fails with an error that names it and the install command.
+
+<!-- TODO: what to check, what to change, how to verify (other entries) -->
 
 ### What your MCP client sees
 
@@ -264,6 +273,20 @@ Public, remote and local modes.
 - [BC2-025](BREAKING_CHANGES.v2.md#bc2-025-the-authproviders-vault-requires-vault_secret): The authProviders vault requires VAULT_SECRET (planned)
 - [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
+- [BC2-070](BREAKING_CHANGES.v2.md#bc2-070-connect-links-open-only-in-a-browser-signed-in-as-their-user): Connect links open only in a browser signed in as their user
+
+Connect links in `local` and `remote` mode (BC2-070):
+
+- What to check: whether your users sign in to the server in the browser they open connect links with. They do when
+  their MCP client runs the server's OAuth sign-in in their default browser.
+- What to change: nothing in that case. A server whose users never sign in in a browser (client-credentials tokens,
+  tokens from another issuer) sets `auth: { connect: { requireSignedInBrowser: false } }`. A test that opens a connect
+  link with plain HTTP signs in with the same cookie jar first, or sets that option.
+- How to verify: open a connect link in a private window. The page answers 403 `signed_in_browser_required` and names
+  the account; the same link still works in the browser you signed in with.
+- Optional: `authProvidersVault: { confirmationCode: true }` makes the connect page ask for a code that only the
+  client's URL elicitation shows. Turn it on where links can't be bound to a browser (`transparent` mode, or
+  `requireSignedInBrowser: false`) and your users' clients declare URL-mode elicitation.
 
 Steps for BC2-010 and BC2-028:
 
@@ -349,11 +372,26 @@ reservedClaims: true }`, then delete the flags before you move to 2.0.
 
 `create()`, `createDirect()`, `connect()` and the adapters.
 
-- [BC2-038](BREAKING_CHANGES.v2.md#bc2-038-create-createdirect-and-connect-see-the-http-authinfo): create(), createDirect() and connect() see the HTTP authInfo (planned)
-- [BC2-039](BREAKING_CHANGES.v2.md#bc2-039-directmcpservercalltool-answers-as-connect-and-mcp-clients-get-it): DirectMcpServer.callTool() answers as connect() and MCP clients get it (planned)
-- [BC2-040](BREAKING_CHANGES.v2.md#bc2-040-the-llm-adapters-return-tool-results-in-one-shape): The LLM adapters return tool results in one shape (planned)
+- [BC2-038](BREAKING_CHANGES.v2.md#bc2-038-create-createdirect-and-connect-see-the-http-authinfo): create(), createDirect() and connect() see the HTTP authInfo
+- [BC2-039](BREAKING_CHANGES.v2.md#bc2-039-directmcpservercalltool-answers-as-connect-and-mcp-clients-get-it): DirectMcpServer.callTool() answers as connect() and MCP clients get it
+- [BC2-040](BREAKING_CHANGES.v2.md#bc2-040-the-llm-adapters-return-tool-results-in-one-shape): The LLM adapters return tool results in one shape
 
-<!-- TODO: what to check, what to change, how to verify -->
+An in-process client now sees what an HTTP client of the same server sees.
+
+- **Check:** direct calls and `connect()` clients that pass no caller. They now run as an anonymous caller, not as the
+  signed-in user `direct`. Tools with `authorities`, `user`-scoped `authProviders` or checks on `this.auth.user.sub`
+  see the difference.
+- **Change:** name the caller where a tool needs one: `authContext: { user: { sub: 'service' } }` on a direct call, or
+  `session: { user: { sub: 'service' } }` on `connect()`.
+- **Check:** every `try`/`catch` around `server.callTool()` on a `create()` or `createDirect()` server. A tool error no
+  longer throws: read `result.isError` and `result._meta.code`. An unknown tool still rejects with `-32602`.
+- **Check:** code that reads the result of an OpenAI or LangChain client's `callTool()`. It is always a string now:
+  `JSON.parse()` it to read fields. A Vercel AI client's result is one JSON value: the tool's `structuredContent`, or
+  its text parsed when it is JSON.
+- **Check:** code that finds a tool by its server name in a formatted tool list. Names with `.` or `:` reach the model
+  as `modelToolNames()` maps them (`status-tools__get_status`); `callTool()` takes either name.
+- **Verify:** run your in-process tests. A test that expected a rejection from a failing tool now gets a result with
+  `isError: true`.
 
 ### Apps, providers and names
 
@@ -493,7 +531,7 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
 
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
 - [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
-- [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed (planned)
+- [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed
 - [BC2-053](BREAKING_CHANGES.v2.md#bc2-053-the-pre-10-session-options-and-transportsessionmode-are-removed): The pre-1.0 session options and transport.sessionMode are removed (planned)
 - [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
 - [BC2-055](BREAKING_CHANGES.v2.md#bc2-055-the-orchestrated-auth-option-aliases-are-removed): The Orchestrated auth option aliases are removed (planned)
@@ -507,6 +545,28 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
 
 - `transport.http.preferEnvPort` (frontmcp.config) and ConfigPlugin's `applyPort`: removed by BC2-022, ignored with a
   notice.
+
+**Vercel KV storage (BC2-052).** Vercel moved every KV store to Upstash Redis, and FrontMCP 2.0 removes its Vercel KV
+storage. A config that still names it stops the server at startup with a message naming BC2-052. Use Upstash, over the
+same REST API: replace `'vercel-kv'` with `'upstash'`, a `vercelKv` block with `upstash`, and install
+`@upstash/redis`. Upstash reads `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`; a store Vercel migrated keeps
+its URL and token in `KV_REST_API_URL` and `KV_REST_API_TOKEN`, so pass those as `url` and `token`, or set the same
+values under the Upstash names. `frontmcp upgrade` makes these edits where the config is a literal.
+
+```typescript
+// 1.x
+@FrontMcp({ redis: { provider: 'vercel-kv' } })
+RememberPlugin.init({ type: 'vercel-kv' })
+await createStorage({ type: 'vercel-kv' })
+
+// 2.0
+@FrontMcp({ redis: { provider: 'upstash', url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] } })
+RememberPlugin.init({ type: 'upstash' })
+await createStorage({ type: 'upstash' })
+```
+
+To check: start the server once. The keys stay where they were (same `keyPrefix`), so sessions and cached entries are
+read as before. A server that reaches Redis over TCP can use `redis: { url: process.env.REDIS_URL }` instead.
 
 <!-- TODO: what to check, what to change, how to verify -->
 

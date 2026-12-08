@@ -1,5 +1,5 @@
 import { Provider, ProviderScope } from '@frontmcp/sdk';
-import { assertValidPattern, createVercelKvClient, type VercelKvConnection } from '@frontmcp/utils';
+import { assertValidPattern, createUpstashClient, type UpstashConnection } from '@frontmcp/utils';
 
 import {
   callerKeyOf,
@@ -10,9 +10,9 @@ import {
 import type { RememberStoreInterface } from './remember-store.interface';
 
 /**
- * Minimal interface for Vercel KV client operations.
+ * Minimal interface for Upstash client operations.
  */
-interface VercelKvClient {
+interface UpstashClient {
   /** Resolves to `'OK'` on write, or `null` when `nx` was set and the key already existed. */
   set(key: string, value: string, options?: { ex?: number; nx?: boolean }): Promise<string | null>;
   get(key: string): Promise<string | null>;
@@ -24,12 +24,12 @@ interface VercelKvClient {
 }
 
 /**
- * Options for the Vercel KV provider.
+ * Options for the Upstash provider.
  */
-export interface RememberVercelKvProviderOptions {
-  /** Vercel KV URL (defaults to KV_REST_API_URL env var) */
+export interface RememberUpstashProviderOptions {
+  /** Upstash REST URL (defaults to UPSTASH_REDIS_REST_URL env var) */
   url?: string;
-  /** Vercel KV token (defaults to KV_REST_API_TOKEN env var) */
+  /** Upstash REST token (defaults to UPSTASH_REDIS_REST_TOKEN env var) */
   token?: string;
   /** Key prefix for all storage keys */
   keyPrefix?: string;
@@ -38,27 +38,27 @@ export interface RememberVercelKvProviderOptions {
 }
 
 /**
- * Vercel KV storage provider for RememberPlugin.
+ * Upstash storage provider for RememberPlugin, over the Upstash REST API (`@upstash/redis`).
  * Provides serverless-compatible, edge-ready storage.
  */
 @Provider({
-  name: 'provider:remember:vercel-kv',
-  description: 'Vercel KV-based storage provider for RememberPlugin',
+  name: 'provider:remember:upstash',
+  description: 'Upstash-based storage provider for RememberPlugin',
   scope: ProviderScope.GLOBAL,
 })
-export default class RememberVercelKvProvider implements RememberStoreInterface {
-  private readonly connection: VercelKvConnection;
-  private client?: Promise<VercelKvClient>;
+export default class RememberUpstashProvider implements RememberStoreInterface {
+  private readonly connection: UpstashConnection;
+  private client?: Promise<UpstashClient>;
   private readonly keyPrefix: string;
   private readonly defaultTTL?: number;
 
-  constructor(options: RememberVercelKvProviderOptions = {}) {
+  constructor(options: RememberUpstashProviderOptions = {}) {
     // Validate partial configuration
     const hasUrl = options.url !== undefined;
     const hasToken = options.token !== undefined;
     if (hasUrl !== hasToken) {
       throw new Error(
-        `RememberVercelKvProvider: Both 'url' and 'token' must be provided together, or neither. ` +
+        `RememberUpstashProvider: Both 'url' and 'token' must be provided together, or neither. ` +
           `Received: url=${hasUrl ? 'provided' : 'missing'}, token=${hasToken ? 'provided' : 'missing'}`,
       );
     }
@@ -69,12 +69,12 @@ export default class RememberVercelKvProvider implements RememberStoreInterface 
   }
 
   /**
-   * The client, built on first use from the url and token (or KV_REST_API_URL / KV_REST_API_TOKEN)
+   * The client, built on first use from the url and token (or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN)
    * by the shared loader, which a Cloudflare Worker can bundle (#711). Values are read back as
    * stored. A failed attempt is retried.
    */
-  private kv(): Promise<VercelKvClient> {
-    this.client ??= createVercelKvClient<VercelKvClient>(this.connection).catch((error: unknown) => {
+  private kv(): Promise<UpstashClient> {
+    this.client ??= createUpstashClient<UpstashClient>(this.connection).catch((error: unknown) => {
       this.client = undefined;
       throw error;
     });
@@ -187,7 +187,7 @@ export default class RememberVercelKvProvider implements RememberStoreInterface 
     const found: string[] = [];
     const kv = await this.kv();
     try {
-      // Try using scan if available (Upstash Redis API)
+      // SCAN, else KEYS
       let cursor: string | number = 0;
       do {
         const [nextCursor, keys] = await kv.scan(cursor, { match, count: 100 });
@@ -200,7 +200,7 @@ export default class RememberVercelKvProvider implements RememberStoreInterface 
         found.push(...(await kv.keys(match)));
       } catch {
         // If keys also fails, return empty array
-        console.warn('[RememberPlugin:VercelKV] keys() operation not supported');
+        console.warn('[RememberPlugin:Upstash] keys() operation not supported');
       }
     }
     return found;
@@ -228,9 +228,9 @@ export default class RememberVercelKvProvider implements RememberStoreInterface 
 
   /**
    * Gracefully close the provider.
-   * No-op for Vercel KV as it uses stateless REST API.
+   * No-op for Upstash as it uses stateless REST API.
    */
   async close(): Promise<void> {
-    // No-op: Vercel KV uses stateless REST API
+    // No-op: Upstash uses stateless REST API
   }
 }

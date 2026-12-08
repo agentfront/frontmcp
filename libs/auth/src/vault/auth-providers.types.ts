@@ -6,7 +6,7 @@
  */
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import type { StorageAdapter, UpstashAdapterOptions, VercelKvAdapterOptions } from '@frontmcp/utils';
+import type { StorageAdapter, UpstashAdapterOptions } from '@frontmcp/utils';
 
 import type { TokenStorageSqliteConfig } from '../options/interfaces';
 import type { AuthorizationVault, Credential } from '../session';
@@ -332,7 +332,7 @@ export interface VaultStorageKey {
  * Where `authProvidersVault` keeps credentials, in any auth mode:
  *
  * - `'memory'` — this process only.
- * - `{ redis }`, `{ vercelKv }`, `{ upstash }`, `{ sqlite }` — shared by every instance on that store, and kept across
+ * - `{ redis }`, `{ upstash }`, `{ sqlite }` — shared by every instance on that store, and kept across
  *   restarts.
  * - `{ adapter }` — a `StorageAdapter` you built, such as `@frontmcp/edge`'s Durable Object store. You connect and
  *   close it; the server connects it if needed and never closes it.
@@ -340,7 +340,6 @@ export interface VaultStorageKey {
 export type AuthProvidersVaultStorage =
   | 'memory'
   | { redis: RedisConfig }
-  | { vercelKv: VercelKvAdapterOptions }
   | { upstash: UpstashAdapterOptions }
   | { sqlite: TokenStorageSqliteConfig }
   | { adapter: StorageAdapter };
@@ -415,6 +414,17 @@ export interface AuthProvidersVaultOptions {
    * secret is still read, and encrypted again under the first.
    */
   keys?: AuthProvidersVaultKey[];
+
+  /**
+   * Ask for a confirmation code on the connect pages of providers that declare `connect` (#1694). A client that
+   * declared URL-mode elicitation shows the code with the page it opens (on a server with
+   * `elicitation: { enabled: true }`), and the page takes a value only with it; a wrong code uses one of the link's
+   * five attempts. It proves that the person on the page is the one their MCP client asked, which matters most where
+   * the link can't be bound to a signed-in browser (`transparent` mode, `auth.connect.requireSignedInBrowser: false`).
+   * The link given to the model in an `isError` result, for a client without URL-mode elicitation, asks for no code.
+   * @default false
+   */
+  confirmationCode?: boolean;
 }
 
 export const authProvidersVaultOptionsSchema = z
@@ -433,6 +443,7 @@ export const authProvidersVaultOptionsSchema = z
       .array(z.object({ kid: z.string().min(1).optional(), secret: z.string().min(1) }).strict())
       .min(1)
       .optional(),
+    confirmationCode: z.boolean().optional(),
   })
   .strict();
 

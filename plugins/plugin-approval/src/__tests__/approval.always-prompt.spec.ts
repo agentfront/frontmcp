@@ -21,6 +21,7 @@ import {
 import { createMemoryStorage, type RootStorage } from '@frontmcp/utils';
 
 import { ApprovalPlugin, ApprovalRequiredError, ApprovalScope, ApprovalState } from '../index';
+import { throwingOnToolError } from './helpers/direct-call';
 
 const DELETE_ACCOUNT_ID = 'accounts.delete_account';
 const PURGE_REPO_ID = 'accounts.purge_repo';
@@ -108,11 +109,13 @@ describe('ApprovalPlugin — alwaysPrompt (#678)', () => {
     })
     class AccountsApp {}
 
-    server = await FrontMcpInstance.createDirect({
-      info: { name: 'approval-always-prompt', version: '1.0.0' },
-      apps: [AccountsApp],
-      logging: { level: LogLevel.Off },
-    });
+    server = throwingOnToolError(
+      await FrontMcpInstance.createDirect({
+        info: { name: 'approval-always-prompt', version: '1.0.0' },
+        apps: [AccountsApp],
+        logging: { level: LogLevel.Off },
+      }),
+    );
   });
 
   afterEach(async () => {

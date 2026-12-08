@@ -6,7 +6,7 @@ import {
   FrontMcpContextStorage,
   FrontMcpLogger,
   getGlobalStoreConfig,
-  isVercelKvProvider,
+  isUpstashProvider,
   Plugin,
   ProviderScope,
   ScopeEntry,
@@ -50,7 +50,7 @@ import {
 } from './cache.types';
 import CacheMemoryProvider from './providers/cache-memory.provider';
 import CacheRedisProvider from './providers/cache-redis.provider';
-import CacheVercelKvProvider from './providers/cache-vercel-kv.provider';
+import CacheUpstashProvider from './providers/cache-upstash.provider';
 
 /**
  * Default bypass header for cache.
@@ -264,12 +264,12 @@ function matchesToolPattern(toolName: string, patterns: string[]): boolean {
   ],
 })
 export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
-  /** A cache on Redis, which a browser refuses at startup (#1033): Vercel KV, over HTTPS, is not one. */
+  /** A cache on Redis, which a browser refuses at startup (#1033): Upstash, over HTTPS, is not one. */
   static override browserStores = (options: CachePluginOptions, server: PluginStoreServer): PluginStoreInBrowser[] => {
     const onRedis =
       options.type === 'redis' ||
       options.type === 'redis-client' ||
-      (options.type === 'global-store' && server.redis !== undefined && !isVercelKvProvider(server.redis));
+      (options.type === 'global-store' && server.redis !== undefined && !isUpstashProvider(server.redis));
     const inMemory = (options.type ?? 'memory') === 'memory';
     return [
       {
@@ -295,8 +295,8 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
               const storeConfig = getGlobalStoreConfig('CachePlugin', config);
               const globalOptions = options as GlobalStoreCachePluginOptions;
 
-              if (isVercelKvProvider(storeConfig)) {
-                return new CacheVercelKvProvider({
+              if (isUpstashProvider(storeConfig)) {
+                return new CacheUpstashProvider({
                   url: storeConfig.url,
                   token: storeConfig.token,
                   keyPrefix: storeConfig.keyPrefix,

@@ -1140,3 +1140,17 @@ describe('buildClientApprovalPage', () => {
     expect(html).toContain('Nour');
   });
 });
+
+describe('buildConnectPage with a confirmation code', () => {
+  it('asks for the code before the credential, and only when given a code field', () => {
+    const field = { name: 'value', type: 'password' as const, label: 'API key' };
+    const codeField = { name: 'confirmationCode', type: 'text' as const, label: 'Confirmation code', required: true };
+
+    const withCode = buildConnectPage({ token: 't', field, codeField, action: '/oauth/connect' });
+    const withoutCode = buildConnectPage({ token: 't', field, action: '/oauth/connect' });
+
+    expect(withCode.indexOf('name="confirmationCode"')).toBeGreaterThan(-1);
+    expect(withCode.indexOf('name="confirmationCode"')).toBeLessThan(withCode.indexOf('name="value"'));
+    expect(withoutCode).not.toContain('confirmationCode');
+  });
+});

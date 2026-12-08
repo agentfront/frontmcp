@@ -11,7 +11,6 @@ import CachePlugin from '../cache.plugin';
 import type { CachePluginOptions } from '../cache.types';
 
 jest.mock('ioredis', () => jest.fn().mockImplementation(() => ({ on: jest.fn() })));
-jest.mock('@vercel/kv', () => ({ kv: {}, createClient: jest.fn() }));
 
 const options = (type: unknown) => ({ type }) as unknown as CachePluginOptions;
 

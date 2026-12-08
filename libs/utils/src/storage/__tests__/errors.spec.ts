@@ -111,15 +111,15 @@ describe('Storage Error Classes', () => {
 
   describe('StorageNotSupportedError', () => {
     it('should create error with operation and backend', () => {
-      const error = new StorageNotSupportedError('publish', 'vercel-kv');
+      const error = new StorageNotSupportedError('publish', 'cloudflare-kv');
       expect(error.operation).toBe('publish');
-      expect(error.backend).toBe('vercel-kv');
+      expect(error.backend).toBe('cloudflare-kv');
       expect(error.message).toContain('publish');
-      expect(error.message).toContain('vercel-kv');
+      expect(error.message).toContain('cloudflare-kv');
     });
 
     it('should include suggestion when provided', () => {
-      const error = new StorageNotSupportedError('publish', 'vercel-kv', 'Use Upstash instead.');
+      const error = new StorageNotSupportedError('publish', 'cloudflare-kv', 'Use Upstash instead.');
       expect(error.message).toContain('Use Upstash instead.');
     });
 
@@ -129,8 +129,8 @@ describe('Storage Error Classes', () => {
     });
 
     it('should format message with suggestion', () => {
-      const error = new StorageNotSupportedError('subscribe', 'vercel-kv', 'Use Upstash for pub/sub.');
-      expect(error.message).toBe('subscribe is not supported by vercel-kv. Use Upstash for pub/sub.');
+      const error = new StorageNotSupportedError('subscribe', 'cloudflare-kv', 'Use Upstash for pub/sub.');
+      expect(error.message).toBe('subscribe is not supported by cloudflare-kv. Use Upstash for pub/sub.');
     });
 
     it('should have name StorageNotSupportedError', () => {

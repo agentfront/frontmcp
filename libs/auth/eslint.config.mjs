@@ -26,7 +26,6 @@ export default [
             '{projectRoot}/esbuild.*.js',
           ],
           ignoredDependencies: [
-            '@vercel/kv', // Optional: lazy-required in vercel-kv-session.store.ts
             '@frontmcp/storage-sqlite', // Optional: lazy-required in session-store.factory
             'jose', // Used via dynamic require in token verification
           ],

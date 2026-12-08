@@ -1,6 +1,6 @@
 ---
 name: configure-session
-description: Set up session storage with Redis, Vercel KV, or SQLite for persistent user state across requests
+description: Set up session storage with Redis, Upstash, or SQLite for persistent user state across requests
 ---
 
 # Configure Session Management
@@ -11,7 +11,7 @@ This skill covers setting up session storage in FrontMCP. Sessions track authent
 
 ### Must Use
 
-- Deploying to production where sessions must survive process restarts (Redis, Vercel KV, or SQLite required)
+- Deploying to production where sessions must survive process restarts (Redis, Upstash, or SQLite required)
 - Running multiple server instances behind a load balancer that need shared session state
 - Using Streamable HTTP transport where sessions must persist across reconnects
 
@@ -19,7 +19,7 @@ This skill covers setting up session storage in FrontMCP. Sessions track authent
 
 - Configuring session TTL to match your workload pattern (interactive, agent, CI/CD)
 - Namespacing session keys with a unique `keyPrefix` when sharing a Redis instance across multiple servers
-- Setting up Vercel KV for serverless deployments on the Vercel platform
+- Setting up Upstash for serverless deployments on the Vercel platform
 
 ### Skip When
 
@@ -27,16 +27,16 @@ This skill covers setting up session storage in FrontMCP. Sessions track authent
 - Using stdio transport only where session persistence is not needed
 - Need to provision Redis itself rather than configure sessions -- use `setup-redis` first, then return here
 
-> **Decision:** Use this skill to choose and configure a session storage provider (memory, Redis, or Vercel KV) and tune TTL and key prefix settings; use `setup-redis` if Redis is not yet provisioned.
+> **Decision:** Use this skill to choose and configure a session storage provider (memory, Redis, or Upstash) and tune TTL and key prefix settings; use `setup-redis` if Redis is not yet provisioned.
 
 ## Storage Providers
 
-| Provider    | Use Case                                   | Persistence | Package Required                                       |
-| ----------- | ------------------------------------------ | ----------- | ------------------------------------------------------ |
-| `memory`    | Development/testing                        | None        | None (default)                                         |
-| `redis`     | Node.js production                         | Yes         | `ioredis`                                              |
-| `vercel-kv` | Vercel deployments                         | Yes         | `@vercel/kv`                                           |
-| `sqlite`    | Single-node persistent (CLI / Docker / VM) | Yes         | `@frontmcp/storage-sqlite` (`better-sqlite3` optional) |
+| Provider  | Use Case                                   | Persistence | Package Required                                       |
+| --------- | ------------------------------------------ | ----------- | ------------------------------------------------------ |
+| `memory`  | Development/testing                        | None        | None (default)                                         |
+| `redis`   | Node.js production                         | Yes         | `ioredis`                                              |
+| `upstash` | Vercel deployments                         | Yes         | `@upstash/redis`                                       |
+| `sqlite`  | Single-node persistent (CLI / Docker / VM) | Yes         | `@frontmcp/storage-sqlite` (`better-sqlite3` optional) |
 
 Never use the memory store in production. Sessions are lost on process restart, which breaks authentication for all connected clients.
 
@@ -71,25 +71,25 @@ class MyServer {}
 
 The SDK internally constructs a `RedisSessionStore` from the config block, lazy-loading `ioredis` so it is not bundled when you use a different provider. There is no need to import the factory yourself — pass the config to `@FrontMcp` and the SDK takes care of the rest.
 
-## Vercel KV
+## Upstash
 
-For Vercel deployments, use the `vercel-kv` provider. Credentials are read from environment variables set automatically by the Vercel platform:
+For Vercel deployments, use the `upstash` provider. Credentials are read from `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, or passed as `url` and `token`; install `@upstash/redis`. FrontMCP 2.0 has no Vercel KV storage (BC2-052):
 
 ```typescript
 @FrontMcp({
   info: { name: 'my-server', version: '1.0.0' },
   apps: [MyApp],
-  redis: { provider: 'vercel-kv' },
+  redis: { provider: 'upstash' },
 })
 class MyServer {}
 ```
 
-Required environment variables (auto-injected when a KV store is linked to your Vercel project):
+Required environment variables (set them in the Vercel project, from the Upstash store):
 
-| Variable            | Description                    |
-| ------------------- | ------------------------------ |
-| `KV_REST_API_URL`   | Vercel KV REST endpoint        |
-| `KV_REST_API_TOKEN` | Vercel KV authentication token |
+| Variable                   | Description                  |
+| -------------------------- | ---------------------------- |
+| `UPSTASH_REDIS_REST_URL`   | Upstash REST endpoint        |
+| `UPSTASH_REDIS_REST_TOKEN` | Upstash authentication token |
 
 ## Memory (Development Default)
 
@@ -150,14 +150,14 @@ class MyServer {}
 
 ## Pub/Sub for Resource Subscriptions
 
-If your server uses resource subscriptions (clients subscribe to resource change notifications), you need a pub/sub channel. Vercel KV does not support pub/sub, so you must configure a separate `pubsub` block pointing at Redis even when using Vercel KV for sessions. The SDK reads `pubsub` from the `@FrontMcp` decorator and constructs the pub/sub channel automatically — there is no public subpath import for the factories:
+If your server uses resource subscriptions (clients subscribe to resource change notifications), you need a pub/sub channel. The `redis` option's Upstash store does not carry pub/sub, so you must configure a separate `pubsub` block pointing at Redis even when using Upstash for sessions. The SDK reads `pubsub` from the `@FrontMcp` decorator and constructs the pub/sub channel automatically — there is no public subpath import for the factories:
 
 ```typescript
 @FrontMcp({
   info: { name: 'my-server', version: '1.0.0' },
   apps: [MyApp],
-  // Sessions in Vercel KV
-  redis: { provider: 'vercel-kv' },
+  // Sessions in Upstash
+  redis: { provider: 'upstash' },
   // Pub/sub requires real Redis
   pubsub: {
     provider: 'redis',
@@ -172,44 +172,44 @@ When the global `redis` config already points at a real Redis instance, `pubsub`
 
 ## Common Patterns
 
-| Pattern                | Correct                                                                                      | Incorrect                                                              | Why                                                                                                            |
-| ---------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Store construction     | Pass a `redis` config block to `@FrontMcp({ redis: { provider: ... } })`                     | Importing `createSessionStore` / `new RedisSessionStore(...)` directly | The SDK constructs and lazy-loads the right store internally based on `provider`; there is no public subpath   |
-| Vercel KV provider     | `redis: { provider: 'vercel-kv' }`                                                           | Calling `createSessionStore({ provider: 'vercel-kv' })` from user code | The SDK awaits the async Vercel KV connection internally during startup                                        |
-| Key prefix per server  | `keyPrefix: 'billing-mcp:session:'` unique per server                                        | Same `keyPrefix` across multiple servers sharing one Redis instance    | Shared prefixes cause session key collisions; one server may read or overwrite another's sessions              |
-| Production storage     | `redis: { provider: 'redis', host: '...' }` or `redis: { provider: 'vercel-kv' }`            | Omitting redis config in production (falls back to memory)             | Memory sessions vanish on restart; all connected clients must re-authenticate and in-flight workflows are lost |
-| Pub/sub with Vercel KV | Separate `pubsub` config pointing to real Redis alongside `redis: { provider: 'vercel-kv' }` | Expecting Vercel KV to handle pub/sub                                  | Vercel KV does not support pub/sub operations; a real Redis instance is required for resource subscriptions    |
+| Pattern               | Correct                                                                                    | Incorrect                                                              | Why                                                                                                             |
+| --------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Store construction    | Pass a `redis` config block to `@FrontMcp({ redis: { provider: ... } })`                   | Importing `createSessionStore` / `new RedisSessionStore(...)` directly | The SDK constructs and lazy-loads the right store internally based on `provider`; there is no public subpath    |
+| Upstash provider      | `redis: { provider: 'upstash' }`                                                           | Calling `createSessionStore({ provider: 'upstash' })` from user code   | The SDK awaits the async Upstash connection internally during startup                                           |
+| Key prefix per server | `keyPrefix: 'billing-mcp:session:'` unique per server                                      | Same `keyPrefix` across multiple servers sharing one Redis instance    | Shared prefixes cause session key collisions; one server may read or overwrite another's sessions               |
+| Production storage    | `redis: { provider: 'redis', host: '...' }` or `redis: { provider: 'upstash' }`            | Omitting redis config in production (falls back to memory)             | Memory sessions vanish on restart; all connected clients must re-authenticate and in-flight workflows are lost  |
+| Pub/sub with Upstash  | Separate `pubsub` config pointing to real Redis alongside `redis: { provider: 'upstash' }` | Expecting Upstash to handle pub/sub                                    | The `redis` option's Upstash store has no pub/sub; a real Redis instance is required for resource subscriptions |
 
 ## Verification Checklist
 
 ### Configuration
 
-- [ ] `redis` block is present in the `@FrontMcp` decorator with a valid `provider` field (`'redis'` or `'vercel-kv'`)
+- [ ] `redis` block is present in the `@FrontMcp` decorator with a valid `provider` field (`'redis'` or `'upstash'`)
 - [ ] `keyPrefix` is unique per server when sharing a Redis instance
 - [ ] `defaultTtlMs` matches the workload pattern (1 hour for interactive, 24 hours for agents, 10 minutes for CI/CD)
 
-### Vercel KV
+### Upstash
 
-- [ ] `provider: 'vercel-kv'` is set in the `redis` config
-- [ ] `KV_REST_API_URL` and `KV_REST_API_TOKEN` environment variables are present (auto-injected on Vercel)
+- [ ] `provider: 'upstash'` is set in the `redis` config
+- [ ] `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` environment variables are set (in the Vercel project on Vercel)
 - [ ] A separate `pubsub` config pointing to real Redis is provided if resource subscriptions are used
 
 ### Runtime
 
 - [ ] Server starts without Redis connection errors in the logs
 - [ ] `redis-cli keys "mcp:session:*"` shows session keys after an MCP request (for Redis provider)
-- [ ] Sessions persist across server restarts (for Redis/Vercel KV providers)
+- [ ] Sessions persist across server restarts (for Redis/Upstash providers)
 - [ ] Sessions expire after the configured TTL
 
 ## Troubleshooting
 
-| Problem                                | Cause                                                          | Solution                                                                                       |
-| -------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Sessions lost after server restart     | Using the default in-memory store in production                | Configure `redis: { provider: 'redis' }` or `redis: { provider: 'vercel-kv' }` for persistence |
-| `ECONNREFUSED` on startup              | Redis is not running or host/port is incorrect                 | Start the Redis container (`docker compose up -d redis`) or verify connection details          |
-| Vercel KV `401 Unauthorized`           | Missing or invalid KV tokens                                   | Check `KV_REST_API_URL` and `KV_REST_API_TOKEN` in the Vercel dashboard and redeploy           |
-| Session key collisions between servers | Multiple servers share the same Redis instance and `keyPrefix` | Set a unique `keyPrefix` per server (e.g., `billing-mcp:session:`, `api-mcp:session:`)         |
-| Pub/sub not working with Vercel KV     | Vercel KV does not support pub/sub operations                  | Add a separate `pubsub` config pointing to a real Redis instance                               |
+| Problem                                | Cause                                                          | Solution                                                                                           |
+| -------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Sessions lost after server restart     | Using the default in-memory store in production                | Configure `redis: { provider: 'redis' }` or `redis: { provider: 'upstash' }` for persistence       |
+| `ECONNREFUSED` on startup              | Redis is not running or host/port is incorrect                 | Start the Redis container (`docker compose up -d redis`) or verify connection details              |
+| Upstash `401 Unauthorized`             | Missing or invalid Upstash tokens                              | Check `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` in the Vercel dashboard and redeploy |
+| Session key collisions between servers | Multiple servers share the same Redis instance and `keyPrefix` | Set a unique `keyPrefix` per server (e.g., `billing-mcp:session:`, `api-mcp:session:`)             |
+| Pub/sub not working with Upstash       | The `redis` option's Upstash store has no pub/sub              | Add a separate `pubsub` config pointing to a real Redis instance                                   |
 
 ## Examples
 
@@ -217,7 +217,7 @@ When the global `redis` config already points at a real Redis instance, `pubsub`
 | ------------------------------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------------- |
 | [`multi-server-key-prefix`](../examples/configure-session/multi-server-key-prefix.md) | Intermediate | Use unique key prefixes when multiple FrontMCP servers share one Redis instance. |
 | [`redis-session-store`](../examples/configure-session/redis-session-store.md)         | Basic        | Configure Redis-backed session storage for production deployments.               |
-| [`vercel-kv-session`](../examples/configure-session/vercel-kv-session.md)             | Intermediate | Configure Vercel KV for session storage in serverless Vercel deployments.        |
+| [`upstash-session`](../examples/configure-session/upstash-session.md)                 | Intermediate | Configure Upstash for session storage in serverless Vercel deployments.          |
 
 > See all examples in [`examples/configure-session/`](../examples/configure-session/)
 

@@ -28,7 +28,7 @@ class DeskApp {}
 
 const info = { name: 'desk', version: '1.0.0' };
 const logging = { level: LogLevel.Off };
-const anonymousWithToken = { sub: '', anonymous: true, token: 'tok_123' };
+const anonymousWithToken = { sub: expect.stringMatching(/^anon:/), anonymous: true, token: 'tok_123' };
 
 /** The caller `whoami` saw, from the result in the client's platform format. */
 function callerOf(result: unknown): unknown {
@@ -61,10 +61,10 @@ describe('an authToken on a server without auth', () => {
     expect(await whoami(client)).toEqual(anonymousWithToken);
   });
 
-  it('connect() without a token serves an anonymous caller with no token', async () => {
+  it('connect() without a token serves an anonymous caller with an empty token, as HTTP does', async () => {
     const client = await connect({ info, logging, apps: [DeskApp] });
 
-    expect(await whoami(client)).toEqual({ sub: '', anonymous: true, token: null });
+    expect(await whoami(client)).toEqual({ sub: expect.stringMatching(/^anon:/), anonymous: true, token: '' });
   });
 
   it.each([

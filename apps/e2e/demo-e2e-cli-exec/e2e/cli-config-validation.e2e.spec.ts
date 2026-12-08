@@ -1,7 +1,8 @@
 /**
  * E2E: the generated CLI of a server given as a config object validates its options as the server does. An invalid
  * `transport.persistence` stops it at startup, where it opened the CLI's session store with it; a `redis` with neither
- * host nor url says so; a Vercel KV `jobs.store.redis` is refused, where it connected to localhost. A build whose
+ * host nor url says so; an Upstash `jobs.store.redis` is refused, where it connected to localhost, and a Vercel KV
+ * `redis` names its removal (BC2-052). A build whose
  * config the schema refuses names each invalid field in its manifest warning, where it printed the error as JSON.
  */
 import * as path from 'path';
@@ -97,11 +98,19 @@ export default {
     expect(stderr).toContain('redis needs host or url');
   });
 
-  it('refuses a Vercel KV jobs.store.redis instead of connecting to localhost', () => {
-    const { exitCode, stderr } = greet({ jobs: { enabled: true, store: { redis: { provider: 'vercel-kv' } } } });
+  it('refuses an Upstash jobs.store.redis instead of connecting to localhost', () => {
+    const { exitCode, stderr } = greet({ jobs: { enabled: true, store: { redis: { provider: 'upstash' } } } });
 
     expect(exitCode).toBe(1);
-    expect(stderr).toContain('Vercel KV is not supported for job stores');
+    expect(stderr).toContain('Upstash is not supported for job stores');
+  });
+
+  it('stops at startup on a Vercel KV redis, naming BC2-052 and the Upstash provider', () => {
+    const { exitCode, stderr } = greet({ redis: { provider: 'vercel-kv' } });
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("redis.provider 'vercel-kv' is removed (BC2-052)");
+    expect(stderr).toContain("provider: 'upstash'");
   });
 
   it(

@@ -136,13 +136,13 @@ describe('cron and cluster duties in a server and in createContainer()', () => {
       expect(fs.existsSync(path.join(home, 'duties.sqlite'))).toBe(false);
     });
 
-    it('refuses a store that is not Redis, such as Vercel KV', async () => {
+    it('refuses a store that is not Redis, such as Upstash', async () => {
       const failure = await bootstrapFailure(
         createContainer({
           providers: [ClusterDuty],
           runDuties: true,
           info,
-          redis: { provider: 'vercel-kv' },
+          redis: { provider: 'upstash' },
           logging: quiet,
         }),
       );

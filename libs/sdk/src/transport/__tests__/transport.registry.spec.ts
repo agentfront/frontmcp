@@ -1240,7 +1240,7 @@ describe('TransportService', () => {
       expect(publish).toHaveBeenCalledTimes(1);
     });
 
-    it('asks no one on a session store without a channel (SQLite, Vercel KV), as before', async () => {
+    it('asks no one on a session store without a channel (SQLite, Upstash), as before', async () => {
       service = createServiceWithEnabledFlag(mockScope, { enabled: true, redis: { host: 'localhost' } });
       await service.ready;
 

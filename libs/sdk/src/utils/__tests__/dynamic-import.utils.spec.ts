@@ -1,4 +1,5 @@
-import { importWithRequireFallback } from '../dynamic-import.utils';
+import { MissingPackageError } from '../../errors/sdk.errors';
+import { importOptionalPeer, importWithRequireFallback } from '../dynamic-import.utils';
 
 describe('importWithRequireFallback (issue #680)', () => {
   it('uses the dynamic import when it works and never calls require', async () => {
@@ -32,5 +33,35 @@ describe('importWithRequireFallback (issue #680)', () => {
         },
       ),
     ).rejects.toBe(importError);
+  });
+});
+
+describe('importOptionalPeer (#1646)', () => {
+  const notInstalled = (message: string, code = 'MODULE_NOT_FOUND') => Object.assign(new Error(message), { code });
+
+  it('returns the module when it is installed', async () => {
+    expect(await importOptionalPeer('croner', 'A cron schedule', async () => ({ Cron: 'cron' }))).toEqual({
+      Cron: 'cron',
+    });
+  });
+
+  it.each([
+    ['require', notInstalled("Cannot find module 'croner'\nRequire stack:")],
+    ['import', notInstalled("Cannot find package 'croner' imported from /app/server.mjs", 'ERR_MODULE_NOT_FOUND')],
+  ])('names the package and the feature when %s cannot find it', async (_loader, error) => {
+    const loaded = importOptionalPeer('croner', 'A cron schedule', () => Promise.reject(error));
+
+    await expect(loaded).rejects.toThrow(new MissingPackageError('croner', 'A cron schedule'));
+    await expect(loaded).rejects.toMatchObject({ code: 'MISSING_PACKAGE', packageName: 'croner' });
+  });
+
+  it('rethrows another missing module, or any other failure, as it is', async () => {
+    const missingDependency = notInstalled("Cannot find module 'luxon'");
+    const broken = new SyntaxError('Unexpected token');
+
+    await expect(importOptionalPeer('croner', 'A cron schedule', () => Promise.reject(missingDependency))).rejects.toBe(
+      missingDependency,
+    );
+    await expect(importOptionalPeer('croner', 'A cron schedule', () => Promise.reject(broken))).rejects.toBe(broken);
   });
 });

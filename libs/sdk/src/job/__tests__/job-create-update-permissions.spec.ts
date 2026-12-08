@@ -5,11 +5,12 @@
  */
 import 'reflect-metadata';
 
+import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { App, Job, JobContext, LogLevel, Workflow, type FrontMcpConfigInput } from '../../common';
 import { JobKind, type JobDynamicRecord } from '../../common/records/job.record';
 import { WorkflowKind } from '../../common/records/workflow.record';
 import { type DirectAuthContext, type DirectMcpServer } from '../../direct/direct.types';
-import { InvalidInputError, JobNotAuthorizedError } from '../../errors';
+import { JobNotAuthorizedError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
 import { jobExecutionManagerOf } from '../job-run-access';
@@ -176,10 +177,14 @@ describe('create and update permission rules', () => {
       const stepsOf = (count: number) =>
         Array.from({ length: count }, (_, index) => ({ id: `s${index}`, jobName: 'open' }));
 
-      await expect(server.callTool('register_workflow', { name: 'too-wide', steps: stepsOf(101) })).rejects.toThrow();
+      await expect(
+        rejectOnToolError(server.callTool('register_workflow', { name: 'too-wide', steps: stepsOf(101) })),
+      ).rejects.toThrow();
       expect(entries().workflows.findByName('too-wide')).toBeUndefined();
       await server.callTool('register_workflow', { name: 'wide', steps: stepsOf(100) });
-      await expect(server.callTool('update_workflow', { name: 'wide', steps: stepsOf(101) })).rejects.toThrow();
+      await expect(
+        rejectOnToolError(server.callTool('update_workflow', { name: 'wide', steps: stepsOf(101) })),
+      ).rejects.toThrow();
       expect(entries().workflows.findByName('wide')?.metadata.steps).toHaveLength(100);
     });
 
@@ -195,7 +200,7 @@ describe('create and update permission rules', () => {
 
     it('lets only the caller who registered a job or workflow change or remove it', async () => {
       const call = (tool: string, args: Record<string, unknown>, authContext: DirectAuthContext) =>
-        server.callTool(tool, args, { authContext });
+        rejectOnToolError(server.callTool(tool, args, { authContext }));
       await call('register_job', { name: 'bobs-job', script: 'return { v: 1 };' }, member);
       await call('register_workflow', { name: 'bobs-flow', steps }, member);
       const other = { user: { sub: 'cleo', roles: ['member'] } };
@@ -221,12 +226,12 @@ describe('create and update permission rules', () => {
     });
 
     it('refuses to update an entry declared in code', async () => {
-      await expect(server.callTool('update_job', { name: 'open', script: 'return {};' })).rejects.toThrow(
-        new InvalidInputError('Job "open" is declared in code and cannot be updated'),
-      );
-      await expect(server.callTool('update_workflow', { name: 'uses-step-only', steps })).rejects.toThrow(
-        new InvalidInputError('Workflow "uses-step-only" is declared in code and cannot be updated'),
-      );
+      await expect(
+        rejectOnToolError(server.callTool('update_job', { name: 'open', script: 'return {};' })),
+      ).rejects.toThrow('Job "open" is declared in code and cannot be updated');
+      await expect(
+        rejectOnToolError(server.callTool('update_workflow', { name: 'uses-step-only', steps })),
+      ).rejects.toThrow('Workflow "uses-step-only" is declared in code and cannot be updated');
     });
 
     it('answers for an entry declared in code that the caller cannot list as if it were unknown', async () => {
@@ -240,12 +245,12 @@ describe('create and update permission rules', () => {
         ['remove_workflow', 'ci-only'],
       ] as const) {
         const input = tool.startsWith('update') ? { name, script: 'return {};', steps } : { name };
-        await expect(server.callTool(tool, input, { authContext })).rejects.toThrow(
+        await expect(rejectOnToolError(server.callTool(tool, input, { authContext }))).rejects.toThrow(
           new JobNotAuthorizedError(name).message,
         );
-        await expect(server.callTool(tool, { ...input, name: 'no-such-job' }, { authContext })).rejects.toThrow(
-          unknownJob,
-        );
+        await expect(
+          rejectOnToolError(server.callTool(tool, { ...input, name: 'no-such-job' }, { authContext })),
+        ).rejects.toThrow(unknownJob);
       }
     });
 
@@ -270,16 +275,16 @@ describe('create and update permission rules', () => {
         registeredAt: Date.now(),
       });
       const call = (tool: string, args: Record<string, unknown>, authContext: DirectAuthContext) =>
-        server.callTool(tool, args, { authContext });
+        rejectOnToolError(server.callTool(tool, args, { authContext }));
 
       await expect(call('update_job', { name: 'guarded-job', description: 'x' }, member)).rejects.toThrow(
-        new JobNotAuthorizedError('guarded-job'),
+        new JobNotAuthorizedError('guarded-job').message,
       );
       await expect(call('update_job', { name: 'missing', description: 'x' }, member)).rejects.toThrow(
-        new JobNotAuthorizedError('missing'),
+        new JobNotAuthorizedError('missing').message,
       );
       await expect(call('update_workflow', { name: 'guarded-flow', steps }, member)).rejects.toThrow(
-        new JobNotAuthorizedError('guarded-flow'),
+        new JobNotAuthorizedError('guarded-flow').message,
       );
       await expect(call('update_job', { name: 'guarded-job', description: 'x' }, admin)).resolves.toEqual(
         expect.objectContaining({ structuredContent: { success: true, jobId: 'guarded-job' } }),
@@ -326,7 +331,7 @@ describe('create and update permission rules', () => {
 
         const args =
           tool === 'update_job' ? { name: 'swapped-job', script: 'return { v: 2 };' } : { name: 'swapped-job' };
-        await expect(server.callTool(tool, args, { authContext: member })).rejects.toThrow(
+        await expect(rejectOnToolError(server.callTool(tool, args, { authContext: member }))).rejects.toThrow(
           new JobNotAuthorizedError('swapped-job').message,
         );
         expect((jobs.findByName('swapped-job')?.record as JobDynamicRecord).script).toBe("return { owner: 'cleo' };");
@@ -353,7 +358,9 @@ describe('create and update permission rules', () => {
         registeredAt: Date.now(),
       });
       const call = (args: Record<string, unknown>) =>
-        server.callTool('update_workflow', { name: 'overlapping-flow', ...args }, { authContext: member });
+        rejectOnToolError(
+          server.callTool('update_workflow', { name: 'overlapping-flow', ...args }, { authContext: member }),
+        );
 
       const results = await Promise.allSettled([call({ description: 'Renamed' }), call({ tags: ['nightly'] })]);
 

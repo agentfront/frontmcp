@@ -463,8 +463,8 @@ describe('DirectClientImpl', () => {
 
       const result = await client.callTool('test_tool');
 
-      // OpenAI format parses JSON
-      expect(result).toEqual({ temperature: 72 });
+      // OpenAI format is the text the tool sent, a JSON string included (#1705)
+      expect(result).toBe('{"temperature": 72}');
     });
 
     it('should format result for Claude platform', async () => {

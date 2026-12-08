@@ -343,6 +343,19 @@ describe('llm-platform', () => {
     });
   });
 
+  describe('provider tool names', () => {
+    it('gives the formatted tools of every platform but raw a name the provider takes', () => {
+      const tools: McpTool[] = [{ name: 'status-tools.get_status', inputSchema: { type: 'object' } }];
+
+      expect((formatToolsForPlatform(tools, 'openai') as OpenAITool[])[0].function.name).toBe(
+        'status-tools_get_status',
+      );
+      expect((formatToolsForPlatform(tools, 'claude') as ClaudeTool[])[0].name).toBe('status-tools_get_status');
+      expect(Object.keys(formatToolsForPlatform(tools, 'vercel-ai'))).toEqual(['status-tools_get_status']);
+      expect((formatToolsForPlatform(tools, 'raw') as McpTool[])[0].name).toBe('status-tools.get_status');
+    });
+  });
+
   describe('formatResultForPlatform', () => {
     const createTextResult = (text: string): CallToolResult => ({
       content: [{ type: 'text', text }],
@@ -359,10 +372,10 @@ describe('llm-platform', () => {
         expect(formatted).toBe('Hello, world!');
       });
 
-      it('should parse JSON content', () => {
-        const result = createJsonResult({ temperature: 72, unit: 'fahrenheit' });
-        const formatted = formatResultForPlatform(result, 'openai');
-        expect(formatted).toEqual({ temperature: 72, unit: 'fahrenheit' });
+      it('keeps JSON content as the string the tool sent (#1705)', () => {
+        expect(formatResultForPlatform(createJsonResult({ a: 1 }), 'openai')).toBe('{"a":1}');
+        expect(formatResultForPlatform(createJsonResult({ text: 'hi' }), 'openai')).toBe('{"text":"hi"}');
+        expect(formatResultForPlatform(createJsonResult({ text: 'hi' }), 'langchain')).toBe('{"text":"hi"}');
       });
 
       it('should combine multiple text contents', () => {
@@ -431,52 +444,35 @@ describe('llm-platform', () => {
         expect(formatted).toBe('Plain text response');
       });
 
-      it('should return structured object for multiple contents', () => {
+      it('parses every JSON object the same way, whatever its keys (#1705)', () => {
+        expect(formatResultForPlatform(createJsonResult({ a: 1 }), 'vercel-ai')).toEqual({ a: 1 });
+        expect(formatResultForPlatform(createJsonResult({ text: 'hi' }), 'vercel-ai')).toEqual({ text: 'hi' });
+        expect(formatResultForPlatform(createJsonResult([1, 2]), 'vercel-ai')).toEqual([1, 2]);
+      });
+
+      it('returns structuredContent when the result has it', () => {
+        const result: CallToolResult = {
+          content: [{ type: 'text', text: 'Summary' }],
+          structuredContent: { total: 3 },
+        };
+        expect(formatResultForPlatform(result, 'vercel-ai')).toEqual({ total: 3 });
+      });
+
+      it('joins several text contents into one value', () => {
         const result: CallToolResult = {
           content: [
             { type: 'text', text: 'Text 1' },
-            { type: 'text', text: 'Text 2' },
             { type: 'image', data: 'base64data', mimeType: 'image/png' },
+            { type: 'text', text: 'Text 2' },
           ],
         };
-        const formatted = formatResultForPlatform(result, 'vercel-ai');
-        expect(formatted).toEqual({
-          text: ['Text 1', 'Text 2'],
-          images: [{ data: 'base64data', mimeType: 'image/png' }],
-        });
+        expect(formatResultForPlatform(result, 'vercel-ai')).toBe('Text 1\nText 2');
       });
 
       it('should return empty string for empty content', () => {
         const result: CallToolResult = { content: [] };
         const formatted = formatResultForPlatform(result, 'vercel-ai');
         expect(formatted).toBe('');
-      });
-
-      it('should handle text-only multiple contents', () => {
-        const result: CallToolResult = {
-          content: [
-            { type: 'text', text: 'A' },
-            { type: 'text', text: 'B' },
-          ],
-        };
-        const formatted = formatResultForPlatform(result, 'vercel-ai') as { text: string[]; images?: unknown[] };
-        expect(formatted.text).toEqual(['A', 'B']);
-        expect(formatted.images).toBeUndefined();
-      });
-
-      it('should handle image-only multiple contents', () => {
-        const result: CallToolResult = {
-          content: [
-            { type: 'image', data: 'img1', mimeType: 'image/png' },
-            { type: 'image', data: 'img2', mimeType: 'image/jpeg' },
-          ],
-        };
-        const formatted = formatResultForPlatform(result, 'vercel-ai') as { text?: string[]; images: unknown[] };
-        expect(formatted.text).toBeUndefined();
-        expect(formatted.images).toEqual([
-          { data: 'img1', mimeType: 'image/png' },
-          { data: 'img2', mimeType: 'image/jpeg' },
-        ]);
       });
     });
 
