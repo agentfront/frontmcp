@@ -577,24 +577,33 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return !isProduction();
   }
 
-  /** The process-local limiter of `dcr.rateLimit` for a server without `throttle`. */
+  /** The limiter of `dcr.rateLimit` for a server without a scope guard, on `throttle.storage`; destroyed with it. */
   private dcrRateLimiter?: Promise<GuardManager>;
 
   /** Count a registration request against `dcr.rateLimit`, per client IP; `undefined` when no limit is set. */
   async checkDcrRegistrationRate(clientIp: string | undefined): Promise<RateLimitResult | undefined> {
     const limit = this.getDcrConfig()?.rateLimit;
     if (!limit) return undefined;
-    const manager =
-      this.scope.rateLimitManager ??
-      (await (this.dcrRateLimiter ??= createGuardManager({
-        config: { enabled: true, storage: { type: 'memory' } },
-        logger: this.logger,
-      })));
+    const manager = this.scope.rateLimitManager ?? (await (this.dcrRateLimiter ??= this.createDcrRateLimiter()));
     return manager.checkRateLimit(
       'oauth:register',
       { maxRequests: limit.maxRequests, windowMs: limit.windowMs ?? 60_000, partitionBy: 'ip' },
       { sessionId: 'anonymous', clientIp },
     );
+  }
+
+  /**
+   * A guard for `dcr.rateLimit` alone, counting on `throttle.storage` (so instances that share it share the limit), or
+   * in memory without one; it enables no other limit.
+   */
+  private createDcrRateLimiter(): Promise<GuardManager> {
+    const storage = this.scope.metadata.throttle?.storage ?? { type: 'memory' as const };
+    const created = createGuardManager({ config: { enabled: true, storage }, logger: this.logger });
+    this.storageClosers.push(async () => (await created).destroy());
+    created.catch(() => {
+      this.dcrRateLimiter = undefined;
+    });
+    return created;
   }
 
   /** Provider configurations (indexed by provider ID) */
