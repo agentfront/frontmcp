@@ -165,8 +165,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +204 and +205: the well-known discovery flows load with their first request (#948)
   // Then +394 and +388: stand-ins keep fewer fields and parse without zod's JIT, and leftovers leave startup (#948)
   // Then +9,159 and +9,163: the review fixes of the 2.0 stack (name collisions, async output checks, flow owners)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_431_953 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_439_160 },
+  // Then +325 and +321: the review follow-ups (consent bound to the registered app, agent authorities on one parse)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_432_278 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_439_481 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
