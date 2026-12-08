@@ -170,8 +170,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +3,390 and +3,392: the #1783, #1803, #1823 and #1839 review fixes (ID-JAG endpoint checks, idempotent replays)
   // Then +771 and +776: the last #1839 review fixes (name groups, refused structuredContent, global providers in app flows)
   // Then +611 and +611: the #1839 re-review fixes (connect links with a code where no browser binds them, idempotent UI replays)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_437_192 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_444_401 },
+  // Then +1,087 and +1,087: the 2.0 review alignment (idempotent refusals kept, in-place output edits parsed again)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_438_279 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_445_488 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
