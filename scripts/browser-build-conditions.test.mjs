@@ -10,12 +10,33 @@
 // bundle (`dist/browser`) exposed through a `browser` export condition.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => JSON.parse(readFileSync(path.join(repoRoot, rel), 'utf8'));
+
+const require = createRequire(import.meta.url);
+
+/** The esbuild options of a build target: inline, or in the `esbuildConfig` module it names. */
+function esbuildOptionsOf(options) {
+  return options.esbuildConfig ? require(path.join(repoRoot, options.esbuildConfig)) : (options.esbuildOptions ?? {});
+}
+
+/** Whether esbuild leaves `specifier` external: named, under a `prefix/*` pattern, or a package whose subpath it is. */
+function isExternal(external, specifier) {
+  return external.some(
+    (entry) =>
+      entry === specifier ||
+      (entry.endsWith('/*') && specifier.startsWith(entry.slice(0, -1))) ||
+      (!entry.startsWith('#') && specifier.startsWith(`${entry}/`)),
+  );
+}
+
+const variantFilesOf = (variants) =>
+  typeof variants === 'string' ? [variants] : Object.values(variants).flatMap((value) => variantFilesOf(value));
 
 for (const pkgDir of ['libs/utils', 'libs/protocol']) {
   const pkg = read(`${pkgDir}/package.json`);
@@ -24,11 +45,19 @@ for (const pkgDir of ['libs/utils', 'libs/protocol']) {
   for (const targetName of ['build-cjs', 'build-esm']) {
     test(`${pkgDir} ${targetName}: every subpath import stays external and each variant is built`, () => {
       const options = project.targets[targetName].options;
-      const external = options.esbuildOptions?.external ?? [];
+      const external = esbuildOptionsOf(options).external ?? [];
       const entries = new Set(options.additionalEntryPoints ?? []);
       for (const [specifier, variants] of Object.entries(pkg.imports ?? {})) {
-        assert.ok(external.includes(specifier), `${specifier} must be external in ${targetName}`);
-        for (const file of new Set(Object.values(variants))) {
+        const files = new Set(variantFilesOf(variants));
+        const sources = [...files].filter((file) => file.startsWith('./src/'));
+        // A split onto other packages or prebuilt bundles (#mcp-sdk/*): its packages stay external instead
+        const packages = [...files].filter((file) => !file.startsWith('./'));
+        assert.ok(
+          isExternal(external, specifier) ||
+            (sources.length === 0 && packages.every((name) => isExternal(external, name))),
+          `${specifier} must be external in ${targetName}`,
+        );
+        for (const file of sources) {
           const entry = path.posix.join(pkgDir, file.replace(/^\.\//, ''));
           assert.ok(entries.has(entry), `${entry} (${specifier}) must be an entry point of ${targetName}`);
         }
