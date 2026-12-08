@@ -306,6 +306,20 @@ describe('onRevoke', () => {
     },
   );
 
+  it('does not revoke upstream a credential a source without delete() gives only after the check, as it cannot delete it', async () => {
+    const revoked: Revoked[] = [];
+    let reads = 0;
+    const source: CredentialSource = {
+      get: async ({ provider: name }) => (name === 'crm' && ++reads > 1 ? { type: 'bearer', token: CRM_TOKEN } : null),
+    };
+    const env = await setUp([provider('crm', { onRevoke: recording(revoked) })], source);
+
+    await env.accessor.revoke('crm');
+
+    expect(reads).toBe(1);
+    expect(revoked).toEqual([]);
+  });
+
   it('revokes upstream a credential the vault keeps when a source without delete() keeps none', async () => {
     const revoked: Revoked[] = [];
     const env = await setUp([provider('crm', { onRevoke: recording(revoked) })], { get: async () => null });

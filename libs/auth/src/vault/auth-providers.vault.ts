@@ -876,12 +876,13 @@ export class AuthProvidersVault {
 
   /**
    * The credential source as `deleteUser()` asks it for the user's named connections and each one's credential; never
-   * for a default connection, whose provider may not be the user's own.
+   * for a default connection, whose provider may not be the user's own, nor from a source without `deleteUser()`, which
+   * would keep a credential revoked upstream.
    */
   private sourceConnectionsOf(principal: CredentialPrincipal): CredentialOutsideVault | undefined {
     const source = this.source;
     const listConnections = source?.listConnections?.bind(source);
-    if (!source || !listConnections) return undefined;
+    if (!source?.deleteUser || !listConnections) return undefined;
     const ask = <T>(provider: string, asking: () => Promise<T>): Promise<T> =>
       asking().catch((error: unknown) => {
         throw credentialFailureOf(error, provider, 'source', this.logger);

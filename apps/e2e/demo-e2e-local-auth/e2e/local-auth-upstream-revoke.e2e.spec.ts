@@ -2,7 +2,8 @@
  * A provider's `onRevoke` on a real local-mode server with a SQLite vault (#1674): `revoke()`, `revokeAll()` and
  * `deleteUser()` call a fake RFC 7009 revocation endpoint before the vault deletes its copy, a failure is reported and
  * the copy deleted unless `strictRevoke` is set, `revokeAll()` finds a credential only the vault's index lists, and a
- * credential only the credential source keeps (a named connection it lists included) is revoked upstream too.
+ * credential only the credential source keeps (a named connection it lists included) is revoked upstream too, when the
+ * source can delete it.
  */
 import * as fs from 'fs';
 import { createServer, type Server } from 'http';
@@ -229,6 +230,13 @@ describe('onRevoke with a credential source that has no delete()', () => {
 
     expect(result).toBeError();
     expect((result.raw._meta as { code?: string }).code).toBe('CREDENTIAL_CHANGE_REFUSED');
+    expect(endpoint.received).toEqual([]);
+  });
+
+  it('does not revoke upstream on deleteUser() a connection only a source without deleteUser() keeps', async () => {
+    const result = await client.tools.call('delete-me', {});
+
+    expect(result).toBeSuccessful();
     expect(endpoint.received).toEqual([]);
   });
 });

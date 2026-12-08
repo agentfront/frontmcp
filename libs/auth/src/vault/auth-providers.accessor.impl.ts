@@ -664,11 +664,12 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
 
   /**
    * The credential source as the vault asks it for a credential to revoke upstream, expired or not, by the provider's
-   * own scope, and for the named connections it keeps (`listConnections()`).
+   * own scope, and for the named connections it keeps (`listConnections()`). A source without `delete()` gives none:
+   * it would keep a credential revoked upstream.
    */
   private outsideVault(): CredentialOutsideVault | undefined {
     const source = this.source;
-    if (!source) return undefined;
+    if (!source?.delete) return undefined;
     return {
       get: async ({ provider, connection, scope }) => {
         if (this.registry.get(provider)?.scope !== scope) return null;
