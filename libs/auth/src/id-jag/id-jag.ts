@@ -35,9 +35,12 @@ export interface IdJagIssuerConfig {
   issuer: string;
   /** Its public keys inline. */
   jwks?: JSONWebKeySet;
-  /** Where its public keys are, when not inline. */
+  /** Where its public keys are, when not inline: an https URL, or http on a loopback host; anything else fails startup. */
   jwksUri?: string;
-  /** Put before the ID-JAG's `sub` in the access token's `sub`, to keep the subjects of two issuers apart. */
+  /**
+   * Put before the ID-JAG's `sub` in the access token's `sub`, to keep the subjects of two issuers apart. With several
+   * issuers, every issuer but at most one needs one, and no prefix may start another; else the server does not start.
+   */
   subjectPrefix?: string;
 }
 

@@ -171,6 +171,8 @@ async function createAdapter(type: StorageType, config: StorageConfig): Promise<
  *
  * @param config - Storage configuration
  * @returns Promise<RootStorage> - Namespaced storage instance
+ * @throws VercelKvRemovedError for a config that names Vercel KV, and in production when auto-detection finds only
+ *   `KV_REST_API_URL` and `KV_REST_API_TOKEN` (BC2-052): set `type: 'upstash'`, or `type: 'memory'` / `fallback: 'memory'`
  *
  * @example Basic usage with auto-detection
  * ```typescript
