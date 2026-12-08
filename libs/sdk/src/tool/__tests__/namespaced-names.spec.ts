@@ -96,3 +96,59 @@ describe('tool name length', () => {
     );
   });
 });
+
+describe('names a client could not tell apart', () => {
+  function toolNamed(name: string, result: string) {
+    @Tool({ name, inputSchema: {} })
+    class NamedTool extends ToolContext {
+      async execute() {
+        return { result };
+      }
+    }
+    return NamedTool;
+  }
+
+  function server(apps: FrontMcpConfigInput['apps']): FrontMcpConfigInput {
+    return { info: { name: 'name-collisions', version: '1.0.0' }, apps, logging: { level: LogLevel.Off } };
+  }
+
+  it("stops startup for a tool named like another app's qualified name", async () => {
+    @App({ id: 'billing', name: 'Billing', tools: [toolNamed('refund', 'billing')] })
+    class BillingApp {}
+    @App({ id: 'payments', name: 'Payments', tools: [toolNamed('refund', 'payments')] })
+    class PaymentsApp {}
+    @App({ id: 'legacy', name: 'Legacy', tools: [toolNamed('billing.refund', 'legacy')] })
+    class LegacyApp {}
+
+    await expect(FrontMcpInstance.createDirect(server([BillingApp, PaymentsApp, LegacyApp]))).rejects.toThrow(
+      /Tool name collision: the name of tool "billing\.refund" of "legacy" is the full name of tool "refund" of "billing"/,
+    );
+  });
+
+  it('stops startup for a 128-character name two apps share, which tools/list would qualify past 128', async () => {
+    const name = 'r'.repeat(128);
+    @App({ id: 'a', name: 'A', tools: [toolNamed(name, 'a')] })
+    class AApp {}
+    @App({ id: 'b', name: 'B', tools: [toolNamed(name, 'b')] })
+    class BApp {}
+
+    await expect(FrontMcpInstance.createDirect(server([AApp, BApp]))).rejects.toThrow(
+      /is listed as "a\.r+…", 130 characters long; MCP allows at most 128/,
+    );
+  });
+
+  it("stops startup for a prompt named like another app's qualified prompt name", async () => {
+    @Prompt({ name: 'crm.summary', arguments: [] })
+    class LegacySummaryPrompt extends PromptContext {
+      async execute() {
+        return { messages: [{ role: 'user' as const, content: { type: 'text' as const, text: 'legacy' } }] };
+      }
+    }
+    @App({ id: 'legacy', name: 'Legacy', prompts: [LegacySummaryPrompt] })
+    class LegacyApp {}
+
+    await expect(FrontMcpInstance.createDirect(server([CrmApp, ErpApp, LegacyApp]))).rejects.toThrow(
+      /the name of prompt "crm\.summary" of "legacy" is the full name of prompt "summary" of "crm"/,
+    );
+  });
+});

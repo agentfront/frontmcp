@@ -67,6 +67,20 @@ export class ToolNameConflictError extends InternalMcpError {
 }
 
 /**
+ * Thrown at startup, or when a tool is registered at runtime, when two tools could not be told apart by name: one's
+ * name is the other's full name `owner.name`, two share one full name, or a name two apps share gives a full name
+ * longer than MCP allows.
+ */
+export class ToolNameCollisionError extends InternalMcpError {
+  readonly collisions: string[];
+
+  constructor(collisions: string[]) {
+    super(`Tool name collision: ${collisions.join('; ')}. Rename one of the tools.`, 'TOOL_NAME_COLLISION');
+    this.collisions = collisions;
+  }
+}
+
+/**
  * Thrown at startup, or when a tool is registered at runtime, when a tool alias (`@Tool({ aliases })`) is also a
  * tool's name or another tool's alias in the server.
  */

@@ -211,6 +211,7 @@ export {
   NameDisambiguationError,
   EntryValidationError,
   ToolNameConflictError,
+  ToolNameCollisionError,
   ToolAliasConflictError,
   ReservedAppIdError,
   DuplicateAppIdError,

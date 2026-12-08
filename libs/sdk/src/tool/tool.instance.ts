@@ -269,7 +269,7 @@ class FunctionToolContext<
  * The MCP spec caps a tool name at 128 characters; a longer one (a long name, or a long ESM or remote namespace before
  * it) stops startup rather than reach clients that reject it.
  */
-function assertToolNameLength(name: string): void {
+export function assertToolNameLength(name: string): void {
   if (name.length <= MAX_TOOL_NAME_LENGTH) return;
   throw new InternalMcpError(
     `Tool name "${name.slice(0, 40)}…" is ${name.length} characters long; MCP allows at most ${MAX_TOOL_NAME_LENGTH}. ` +
