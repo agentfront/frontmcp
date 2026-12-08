@@ -13,6 +13,7 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 import type { CallToolResult } from '@frontmcp/protocol';
+import { setWorkerBindings, workerBinding } from '@frontmcp/utils';
 
 import { Tool, ToolContext } from '../../common';
 import { App } from '../../common/decorators/app.decorator';
@@ -194,6 +195,16 @@ describe('createWebFetchHandler config-driven routing, CORS & SSE', () => {
 
   afterAll(async () => {
     await Promise.all(instances.map((i) => i.shutdown()));
+  });
+
+  it("records each request's env, where the Cloudflare stores find their bindings (#1632)", async () => {
+    const handler = createWebFetchHandler(await scopeFor({}));
+    const kv = { get: jest.fn(), put: jest.fn(), list: jest.fn() };
+
+    await handler(new Request('http://worker.local/healthz'), undefined, { FRONTMCP_KV: kv });
+
+    expect(workerBinding('FRONTMCP_KV')).toBe(kv);
+    setWorkerBindings({});
   });
 
   it('defaults to the worker root `/` when http.entryPath is unset (one path, not both)', async () => {

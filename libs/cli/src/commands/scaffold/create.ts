@@ -19,6 +19,7 @@ import { runInit } from '../../core/tsconfig';
 import { getSelfVersion } from '../../core/version';
 import { clack } from '../../shared/prompts';
 import { packageManagerCommand, runTool, type ToolCommand } from '../../shared/tool-command';
+import { CLOUDFLARE_DOCS_URL } from '../build/adapters/cloudflare';
 import { buildVercelJson } from '../build/adapters/vercel-config';
 import { buildSkillsSection } from '../skills/install';
 
@@ -186,10 +187,10 @@ function renderFrontmcpConfigTemplate(projectName: string, deploymentTarget: Dep
   // Issue #535 — the scaffold wrote the project name into wrangler.toml but not
   // into frontmcp.config, so the two disagreed and the build's generated TOML
   // reset the worker to `frontmcp-worker`. Declaring it here makes the pair
-  // round-trip.
+  // round-trip. Sessions are on (#1622): the build binds the session Durable Object.
   const deploymentBlock =
     deploymentTarget === 'cloudflare'
-      ? `  deployments: [{ target: 'cloudflare', wrangler: { name: '${safeName}' } }],`
+      ? `  deployments: [{ target: 'cloudflare', wrangler: { name: '${safeName}' }, sessions: {} }],`
       : `  deployments: [{ target: '${deploymentTarget}' }],`;
   const clientBlock = `  clients: {
     'claude-code': {
@@ -726,7 +727,7 @@ NODE_ENV = "production"
 #
 # Cron Trigger that drives the \`scheduled\` refresh handler (set your cadence here):
 # [triggers]
-# crontabs = ["*/5 * * * *"]
+# crons = ["*/5 * * * *"]
 `;
 
 // =============================================================================
@@ -1078,10 +1079,15 @@ ${cfg.run} build
 ${cfg.run} deploy
 \`\`\`
 
+Each MCP session is kept in a Durable Object (\`sessions: {}\` in \`frontmcp.config.ts\`); the build writes its
+binding into \`wrangler.toml\`. Rate limits, tasks, Remember and the cache can use the Worker's own KV, D1 and
+Durable Object storage: list them in \`deployments[].storage\`. Guide: ${CLOUDFLARE_DOCS_URL}
+
 ### Prerequisites
 
-- Wrangler CLI installed (\`npm install -g wrangler\`)
-- Cloudflare account configured (\`wrangler login\`)
+- Wrangler, installed as a devDependency (\`npx wrangler\`)
+- Cloudflare account configured (\`npx wrangler login\`)
+- \`MCP_SESSION_SECRET\` set as a secret (\`npx wrangler secret put MCP_SESSION_SECRET\`)
 `;
   }
 
@@ -1959,6 +1965,7 @@ async function upsertPackageJsonWithTarget(
       'reflect-metadata': '^0.2.2',
       ...(deploymentTarget === 'lambda' ? { '@codegenie/serverless-express': SERVERLESS_EXPRESS_VERSION_RANGE } : {}),
       ...(usesRedis ? { ioredis: IOREDIS_VERSION_RANGE } : {}),
+      ...(deploymentTarget === 'cloudflare' ? { '@frontmcp/edge': frontmcpLibRange } : {}),
     },
     devDependencies: {
       ...(deploymentTarget === 'cloudflare' ? { wrangler: WRANGLER_VERSION_RANGE } : {}),

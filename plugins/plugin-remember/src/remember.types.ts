@@ -1,7 +1,7 @@
 import { type Redis as RedisClient, type RedisOptions } from 'ioredis';
 
 import { z } from '@frontmcp/lazy-zod';
-import type { RedisClientInput, RedisClusterOption } from '@frontmcp/utils';
+import type { RedisClientInput, RedisClusterOption, StorageConfig } from '@frontmcp/utils';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Memory Scopes
@@ -218,6 +218,16 @@ export interface UpstashRememberPluginOptions extends BaseRememberPluginOptions 
 }
 
 /**
+ * A `@frontmcp/utils` store, such as a Cloudflare KV namespace, D1 database or Durable Object on Workers:
+ * `{ type: 'storage', storage: { type: 'cloudflare-kv' } }`. Cloudflare KV keeps a TTL of 60 seconds or more.
+ */
+export interface StorageRememberPluginOptions extends BaseRememberPluginOptions {
+  type: 'storage';
+  /** The store, as `createStorage` from `@frontmcp/utils` takes it. */
+  storage: StorageConfig;
+}
+
+/**
  * Global store configuration from @FrontMcp decorator.
  * Uses the redis/upstash config from main FrontMcp options.
  */
@@ -233,6 +243,7 @@ export type RememberPluginOptions =
   | RedisRememberPluginOptions
   | RedisClientRememberPluginOptions
   | UpstashRememberPluginOptions
+  | StorageRememberPluginOptions
   | GlobalStoreRememberPluginOptions;
 
 /**

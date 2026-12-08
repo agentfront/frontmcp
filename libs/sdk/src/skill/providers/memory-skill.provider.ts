@@ -27,6 +27,12 @@ import {
   type SkillStorageProviderType,
 } from '../skill-storage.interface';
 import { type SkillToolValidator, type ToolValidationResult } from '../skill-validator';
+import {
+  DEFAULT_SKILL_EMBEDDING_MODEL,
+  SkillEmbeddingIndex,
+  skillEmbeddingText,
+  type SkillEmbeddingOptions,
+} from './skill-embedding.index';
 
 /**
  * Metadata stored with each skill document in the vector database.
@@ -83,6 +89,16 @@ export interface MemorySkillProviderOptions {
    * installed `vectoriadb` exposes snapshot support.
    */
   indexCache?: SkillIndexCache;
+
+  /**
+   * Rank search by meaning with a local embedding model instead of TF-IDF. A model that can't be loaded (offline with
+   * nothing cached, `@huggingface/transformers` not installed) is reported once through `logger`, and search falls
+   * back to TF-IDF for the rest of the process.
+   */
+  embeddings?: SkillEmbeddingOptions;
+
+  /** Where the embedding fallback is reported. */
+  logger?: { warn(message: string): void };
 }
 
 /**
@@ -141,6 +157,12 @@ export class MemorySkillProvider implements MutableSkillStorageProvider {
    */
   private skillsVersion = 0;
   private indexedVersion = -1;
+  /** Unset once the embedding model failed: search uses TF-IDF from then on. */
+  private embeddings?: SkillEmbeddingOptions;
+  private embeddingIndexLoading?: Promise<SkillEmbeddingIndex<SkillDocumentMetadata>>;
+  /** The embedding index build for a version of the skill set; one at a time. */
+  private embeddingBuild?: { version: number; done: Promise<void> };
+  private readonly logger?: { warn(message: string): void };
 
   constructor(options: MemorySkillProviderOptions = {}) {
     this.defaultTopK = options.defaultTopK ?? 10;
@@ -148,6 +170,50 @@ export class MemorySkillProvider implements MutableSkillStorageProvider {
     this.toolValidator = options.toolValidator;
     this.scoring = options.scoring ?? 'cosine';
     this.indexCache = options.indexCache;
+    this.embeddings = options.embeddings;
+    this.logger = options.logger;
+  }
+
+  /** Search the embedding index, built for the current skill set; `undefined` without embeddings or once they failed. */
+  private async embeddingSearch(
+    query: string,
+    options: { topK: number; threshold: number; filter: (metadata: SkillDocumentMetadata) => boolean },
+  ): Promise<Array<{ metadata: SkillDocumentMetadata; score: number }> | undefined> {
+    const embeddings = this.embeddings;
+    if (!embeddings) return undefined;
+    try {
+      this.embeddingIndexLoading ??= SkillEmbeddingIndex.create<SkillDocumentMetadata>(embeddings, {
+        topK: this.defaultTopK,
+        threshold: this.defaultMinScore,
+      });
+      const index = await this.embeddingIndexLoading;
+      if (this.embeddingBuild?.version !== this.skillsVersion) {
+        const previous = this.embeddingBuild?.done.catch(() => undefined);
+        const documents = Array.from(this.skills.values(), (skill) => ({
+          ...this.toDocument(skill),
+          text: skillEmbeddingText(skill),
+        }));
+        this.embeddingBuild = {
+          version: this.skillsVersion,
+          done: (async () => {
+            await previous;
+            await index.replace(documents);
+          })(),
+        };
+      }
+      await this.embeddingBuild.done;
+      return await index.search(query, options);
+    } catch (error) {
+      if (this.embeddings) {
+        const model = embeddings.modelName ?? DEFAULT_SKILL_EMBEDDING_MODEL;
+        const reason = error instanceof Error ? error.message : String(error);
+        this.logger?.warn(
+          `Skill search could not use embedding model "${model}" (${reason}); it ranks skills with TF-IDF instead`,
+        );
+      }
+      this.embeddings = undefined;
+      return undefined;
+    }
   }
 
   private async createVectorDB(): Promise<TFIDFVectoria<SkillDocumentMetadata>> {
@@ -368,19 +434,9 @@ export class MemorySkillProvider implements MutableSkillStorageProvider {
       return true;
     };
 
-    // Search using TF-IDF. Ensure the index is built/restored exactly once for
-    // the current document set (cold-start fast path via the snapshot cache).
-    const db = await this.db();
-    await this.ensureIndexed();
-    let results = await db.search(query, {
-      topK,
-      threshold: minScore,
-      filter,
-      // `negativeQuery` (anti-query demotion) is honored by newer vectoriadb
-      // versions; older ones ignore the extra field.
-      ...(options.negativeQuery !== undefined ? { negativeQuery: options.negativeQuery } : {}),
-      ...(options.negativeWeight !== undefined ? { negativeWeight: options.negativeWeight } : {}),
-    } as Parameters<typeof db.search>[1]);
+    let results =
+      (await this.embeddingSearch(query, { topK, threshold: minScore, filter })) ??
+      (await this.tfidfSearch(query, { topK, minScore, filter, options }));
 
     // Fallback: if TF-IDF returns nothing (common with single-doc corpus where IDF=0),
     // do substring match against stored skills
@@ -421,6 +477,34 @@ export class MemorySkillProvider implements MutableSkillStorageProvider {
     searchResults.sort((a, b) => b.score - a.score || (b.metadata.priority ?? 0) - (a.metadata.priority ?? 0));
 
     return searchResults;
+  }
+
+  /** Search with TF-IDF, the index built or restored once for the current skill set (the snapshot cache's fast path). */
+  private async tfidfSearch(
+    query: string,
+    {
+      topK,
+      minScore,
+      filter,
+      options,
+    }: {
+      topK: number;
+      minScore: number;
+      filter: (metadata: SkillDocumentMetadata) => boolean;
+      options: SkillSearchOptions;
+    },
+  ): Promise<Array<{ metadata: SkillDocumentMetadata; score: number }>> {
+    const db = await this.db();
+    await this.ensureIndexed();
+    return db.search(query, {
+      topK,
+      threshold: minScore,
+      filter,
+      // `negativeQuery` (anti-query demotion) is honored by newer vectoriadb
+      // versions; older ones ignore the extra field.
+      ...(options.negativeQuery !== undefined ? { negativeQuery: options.negativeQuery } : {}),
+      ...(options.negativeWeight !== undefined ? { negativeWeight: options.negativeWeight } : {}),
+    } as Parameters<typeof db.search>[1]);
   }
 
   async load(skillId: string): Promise<SkillLoadResult | null> {

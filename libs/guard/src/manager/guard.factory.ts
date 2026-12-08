@@ -39,6 +39,8 @@ const STORAGE_CONFIG_KEYS: ReadonlySet<string> = new Set([
   'memory',
   'redis',
   'cloudflareKv',
+  'cloudflareD1',
+  'cloudflareDurableObject',
   'upstash',
   'sqlite',
   'prefix',

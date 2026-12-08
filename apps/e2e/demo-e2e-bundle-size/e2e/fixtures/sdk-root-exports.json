@@ -1,4 +1,5 @@
 {
+  "annotatedFrontMcpFlowsSchema": "object",
   "ANSWER_COUNTERS": "object",
   "Adapter": "function",
   "AdapterEntry": "class",
@@ -50,6 +51,7 @@
   "BaseEntry": "class",
   "BrowserEntryPointUnavailableError": "class",
   "BrowserStoreUnavailableError": "class",
+  "BUILTIN_COUNTERS": "object",
   "CALL_TOOL_PASS_THROUGH_CODES": "object",
   "CalledToolError": "class",
   "CREDENTIAL_CHANGES": "symbol",

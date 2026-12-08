@@ -128,7 +128,7 @@ describe('Job runtime E2E', () => {
 
     const handle = await call<RunHandle>(mcp, 'execute_workflow', { name: 'detached-notes', input: { tag: 'notes' } });
 
-    expect(handle).toEqual({ runId: expect.any(String), state: 'pending' });
+    expect(handle).toEqual({ runId: expect.any(String), runToken: expect.stringMatching(/^frun_/), state: 'pending' });
     expect((await settled(mcp, 'get_workflow_status', handle.runId)).state).toBe('completed');
     const first = await eventOf('notes-first', 'step');
     const second = await eventOf('notes-second', 'step');

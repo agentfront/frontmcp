@@ -102,16 +102,16 @@ own. `_meta.approval` holds `{ tool, state, options? }`: `state` is `'pending'`,
 `approval: true` means `{ required: true, defaultScope: ApprovalScope.SESSION }`. Any object requires approval unless
 it says `required: false`.
 
-| Field                                   | What it does                                                                                                                                    |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `required`                              | `false` turns the gate off. Default `true`.                                                                                                     |
-| `skipApproval`                          | `true` turns the gate off too.                                                                                                                  |
-| `alwaysPrompt`                          | Each approval lets one call run and is used up by it.                                                                                           |
-| `approvalMessage`                       | The text of the refusal.                                                                                                                        |
-| `allowedScopes`                         | The scopes an approval of this tool may have. A grant through `this.approval` of another scope throws `ApprovalScopeNotAllowedError`.           |
-| `maxTtlMs`                              | The longest an approval of this tool lasts.                                                                                                     |
-| `preApprovedContexts`                   | Lets a call run without an approval when `authInfo.extra.approvalContext` matches. FrontMCP's auth modes don't set it, so your own code has to. |
-| `category`, `riskLevel`, `defaultScope` | Kept on the error's `details`, which clients don't see.                                                                                         |
+| Field                                   | What it does                                                                                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `required`                              | `false` turns the gate off. Default `true`.                                                                                           |
+| `skipApproval`                          | `true` turns the gate off too.                                                                                                        |
+| `alwaysPrompt`                          | Each approval lets one call run and is used up by it.                                                                                 |
+| `approvalMessage`                       | The text of the refusal.                                                                                                              |
+| `allowedScopes`                         | The scopes an approval of this tool may have. A grant through `this.approval` of another scope throws `ApprovalScopeNotAllowedError`. |
+| `maxTtlMs`                              | The longest an approval of this tool lasts.                                                                                           |
+| `preApprovedContexts`                   | Lets a call run without an approval when the context it runs in matches: see `contextFrom` under [Options](#options).                 |
+| `category`, `riskLevel`, `defaultScope` | Kept on the error's `details`, which clients don't see.                                                                               |
 
 ## `this.approval`
 
@@ -175,17 +175,26 @@ ApprovalPlugin.init({
 });
 ```
 
-| Option                   | Default            | Description                                                                                                                                                                                        |
-| ------------------------ | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage`                | `{ type: 'auto' }` | Where approvals are kept: `'memory'`, `'redis'`, `'upstash'`, `'cloudflare-kv'` or `'auto'`. `'auto'` picks Upstash or Redis from their environment variables, and memory otherwise.               |
-| `storageInstance`        |                    | A storage you made with `createStorage()` from `@frontmcp/utils`. Wins over `storage`.                                                                                                             |
-| `namespace`              | `'approval'`       | The prefix of the plugin's keys.                                                                                                                                                                   |
-| `cleanupIntervalSeconds` | `60`               | How often expired approvals are deleted. `0` turns it off.                                                                                                                                         |
-| `mode`                   | `'recheck'`        | `'recheck'` polls `recheck.url` when it is set; `'webhook'` registers a `ChallengeService` and sends requests to `webhook.url` when it is set. Without a URL, neither contacts an external system. |
-| `recheck`                |                    | See [Recheck mode](#recheck-mode).                                                                                                                                                                 |
-| `webhook`                |                    | See [Webhook mode](#webhook-mode). `webhook.challengeTtl` (default `300`) is how long a challenge lasts, in seconds.                                                                               |
-| `enableAudit`            | `false`            | Logs an [audit trail](#audit-trail).                                                                                                                                                               |
-| `maxDelegationDepth`     | `3`                | The deepest [delegation chain](#delegation-chains) a delegated approval may name, 0 to 64.                                                                                                         |
+| Option                   | Default            | Description                                                                                                                                                                                                                                                                                                |
+| ------------------------ | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`                | `{ type: 'auto' }` | Where approvals are kept: `'memory'`, `'redis'`, `'upstash'`, `'cloudflare-kv'` or `'auto'`. `'auto'` picks Upstash or Redis from their environment variables, and memory otherwise.                                                                                                                       |
+| `storageInstance`        |                    | A storage you made with `createStorage()` from `@frontmcp/utils`. Wins over `storage`.                                                                                                                                                                                                                     |
+| `namespace`              | `'approval'`       | The prefix of the plugin's keys.                                                                                                                                                                                                                                                                           |
+| `cleanupIntervalSeconds` | `60`               | How often expired approvals are deleted. `0` turns it off.                                                                                                                                                                                                                                                 |
+| `mode`                   | `'recheck'`        | `'recheck'` polls `recheck.url` when it is set; `'webhook'` registers a `ChallengeService` and sends requests to `webhook.url` when it is set. Without a URL, neither contacts an external system.                                                                                                         |
+| `recheck`                |                    | See [Recheck mode](#recheck-mode).                                                                                                                                                                                                                                                                         |
+| `webhook`                |                    | See [Webhook mode](#webhook-mode). `webhook.challengeTtl` (default `300`) is how long a challenge lasts, in seconds.                                                                                                                                                                                       |
+| `enableAudit`            | `false`            | Logs an [audit trail](#audit-trail).                                                                                                                                                                                                                                                                       |
+| `maxDelegationDepth`     | `3`                | The deepest [delegation chain](#delegation-chains) a delegated approval may name, 0 to 64.                                                                                                                                                                                                                 |
+| `contextFrom`            |                    | Maps the caller's verified auth info (`user` holds the token's claims) to the context its calls run in, `{ type, identifier }` or `undefined`. `preApprovedContexts` and `grantContextApproval()` match it. A resolver that throws gives no context. Without it, `authInfo.extra.approvalContext` is used. |
+
+The context a call runs in comes from its verified token, never from its arguments:
+
+```ts
+ApprovalPlugin.init({
+  contextFrom: ({ user }) => (typeof user?.org === 'string' ? { type: 'org', identifier: user.org } : undefined),
+});
+```
 
 In a browser build (`create()` in a web page, WebMCP), `storage: { type: 'redis' }` or `{ type: 'sqlite' }` throws
 `BrowserStoreUnavailableError` from `init()`, naming `storage: { type: 'memory' }`: a page has no TCP socket and no

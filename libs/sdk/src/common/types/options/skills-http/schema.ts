@@ -171,6 +171,13 @@ export const skillsConfigOptionsSchema = z.object({
   injectInstructions: z.enum(['off', 'compact', 'append', 'prepend', 'replace']).optional().default('compact'),
   scoring: z.enum(['cosine', 'bm25']).optional(),
   decision: skillsConfigDecisionOptionsSchema.optional(),
+  embeddings: z
+    .object({
+      modelName: z.string().min(1).optional(),
+      cacheDir: z.string().min(1).optional(),
+      useHNSW: z.boolean().optional(),
+    })
+    .optional(),
   failOnInvalidSkills: z.boolean().optional(),
   externalProvider: z
     .custom<ExternalSkillProviderBase>(isExternalSkillProvider, {

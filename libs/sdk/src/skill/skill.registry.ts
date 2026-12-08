@@ -29,6 +29,7 @@ import {
 } from './errors/skill-validation.error';
 import type { ExternalSkillProviderBase } from './providers/external-skill.provider';
 import type { MemorySkillProvider } from './providers/memory-skill.provider';
+import type { SkillEmbeddingOptions } from './providers/skill-embedding.index';
 import { SEP_2640_EXTENSION_ID } from './sep-2640/sep-2640.constants';
 import { type SkillIndexCache, type SkillIndexScoring } from './skill-index-cache.interface';
 import { negativeQueryShare, queryTerms, queryTermShare, skillSearchText } from './skill-search-text';
@@ -141,6 +142,8 @@ export interface SkillRegistryOptions {
    * index supplies the candidates, and the model a probability for each.
    */
   decision?: SkillDecisionOptions;
+  /** Rank search by the embeddings of a local model instead of TF-IDF (`skillsConfig.embeddings`). */
+  embeddings?: SkillEmbeddingOptions;
 }
 
 /**
@@ -1760,6 +1763,7 @@ export default class SkillRegistry
       defaultMinScore: 0.1,
       ...(this.options.scoring ? { scoring: this.options.scoring } : {}),
       ...(this.indexCache ? { indexCache: this.indexCache } : {}),
+      ...(this.options.embeddings && { embeddings: this.options.embeddings, logger: this.scope.logger }),
     });
     if (this.toolValidator) provider.setToolValidator(this.toolValidator);
     await provider.initialize();

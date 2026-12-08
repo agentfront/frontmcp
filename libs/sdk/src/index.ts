@@ -617,6 +617,7 @@ export type {
   SkillDecisionCandidate,
   SkillDecisionOptions,
   SkillDecisionRequest,
+  SkillEmbeddingOptions,
   SkillIndexCache,
   SkillIndexScoring,
   SkillValidationReport,
@@ -1059,6 +1060,7 @@ export {
   MetricsObservabilityMissingError,
   MetricsPathConflictError,
   MetricsTokenNotConfiguredError,
+  BUILTIN_COUNTERS,
   type MetricsResponse,
   type MetricsRouteServer,
 } from './metrics';

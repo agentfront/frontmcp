@@ -44,6 +44,8 @@ export const FrontMcpTokens: RawMetadataShape<FrontMcpMetadata> = {
   plugins: tokenFactory.meta('plugins'),
   // server-level adapters (instantiated per scope)
   adapters: tokenFactory.meta('adapters'),
+  // custom flows every scope registers
+  flows: tokenFactory.meta('flows'),
   // pagination configuration
   pagination: tokenFactory.meta('pagination'),
   // outbound this.fetch() configuration

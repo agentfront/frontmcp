@@ -18,7 +18,7 @@ import {
 } from '@frontmcp/sdk';
 import type { NamespacedStorage, RootStorage, StorageConfig } from '@frontmcp/utils';
 
-import type { ToolApprovalRequirement } from './approval';
+import type { ApprovalContext, ToolApprovalRequirement } from './approval';
 import { resolveApprovalIdentity } from './approval.identity';
 import {
   resolveExternalApproval,
@@ -28,6 +28,7 @@ import {
 } from './approval.options';
 import {
   ApprovalAuditToken,
+  ApprovalContextResolverToken,
   ApprovalServiceToken,
   ApprovalStoreToken,
   ChallengeServiceToken,
@@ -197,7 +198,31 @@ export interface ApprovalPluginOptions {
    * @default 60
    */
   cleanupIntervalSeconds?: number;
+
+  /**
+   * The context a call runs in, from its caller's verified auth info (the token's claims in `user`, the server's
+   * `extra`): `{ type, identifier }`, or `undefined` for none. `preApprovedContexts` and approvals granted with
+   * `grantContextApproval()` match it. Read the verified token only, never the call's arguments: the context decides
+   * whether a call may skip the prompt. A resolver that throws gives no context, so the call is asked to approve.
+   * Without it, a context the server's own auth code puts in `authInfo.extra.approvalContext` is used.
+   *
+   * @example
+   * ```typescript
+   * ApprovalPlugin.init({
+   *   contextFrom: ({ user }) => (typeof user?.org === 'string' ? { type: 'org', identifier: user.org } : undefined),
+   * })
+   * ```
+   */
+  contextFrom?: ApprovalContextResolver;
 }
+
+/** Maps a caller's verified auth info to the context its calls run in (`contextFrom`). */
+export type ApprovalContextResolver = (authInfo: {
+  readonly user?: Readonly<Record<string, unknown>>;
+  readonly extra?: Readonly<Record<string, unknown>>;
+  readonly clientId?: string;
+  readonly scopes?: readonly string[];
+}) => ApprovalContext | undefined | Promise<ApprovalContext | undefined>;
 
 /** The headers `recheck.auth: 'custom'` sends with a poll. */
 export type RecheckHeaders = (request: RecheckRequest) => Record<string, string> | Promise<Record<string, string>>;
@@ -349,6 +374,14 @@ export default class ApprovalPlugin extends DynamicPlugin<ApprovalPluginOptions>
 
     const externalApprover = externalApproverProvider(external);
     if (externalApprover) providers.push(externalApprover);
+
+    if (config.contextFrom) {
+      providers.push({
+        name: 'approval:context-resolver',
+        provide: ApprovalContextResolverToken,
+        useValue: config.contextFrom,
+      });
+    }
 
     if (config.enableAudit) {
       providers.push({

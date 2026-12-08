@@ -1,0 +1,76 @@
+// file: libs/sdk/src/skill/providers/skill-embedding.index.ts
+
+import type { DocumentMetadata, SearchResult, VectoriaDB } from 'vectoriadb';
+
+import { type SkillContent } from '../../common/interfaces';
+import { importOptionalPeer, importWithRequireFallback } from '../../utils/dynamic-import.utils';
+
+/** `skillsConfig.embeddings`: rank skill search by meaning, with a local embedding model (VectoriaDB). */
+export interface SkillEmbeddingOptions {
+  /**
+   * The sentence-embedding model `@huggingface/transformers` loads (an optional peer dependency).
+   * @default 'Xenova/all-MiniLM-L6-v2'
+   */
+  modelName?: string;
+  /**
+   * Where the downloaded model is kept.
+   * @default './.cache/transformers'
+   */
+  cacheDir?: string;
+  /** An HNSW index instead of a full scan: faster on a large catalog, approximate. @default false */
+  useHNSW?: boolean;
+}
+
+export const DEFAULT_SKILL_EMBEDDING_MODEL = 'Xenova/all-MiniLM-L6-v2';
+
+/** The text a skill is embedded by: what it is for, in sentences, short enough for the model's input window. */
+export function skillEmbeddingText(skill: SkillContent): string {
+  const tools = skill.tools.map((tool) => tool.name);
+  return [
+    skill.name.replace(/[-_.:]+/g, ' '),
+    skill.description,
+    skill.tags?.length ? `Tags: ${skill.tags.join(', ')}` : '',
+    tools.length ? `Tools: ${tools.join(', ')}` : '',
+  ]
+    .filter(Boolean)
+    .join('. ');
+}
+
+/** Skill documents in a VectoriaDB, ranked by the cosine similarity of their embeddings to the query's. */
+export class SkillEmbeddingIndex<T extends DocumentMetadata> {
+  private constructor(private readonly db: VectoriaDB<T>) {}
+
+  /** Load the model; rejects when it can't be loaded (offline with nothing cached, or no transformers installed). */
+  static async create<T extends DocumentMetadata>(
+    options: SkillEmbeddingOptions,
+    defaults: { topK: number; threshold: number },
+  ): Promise<SkillEmbeddingIndex<T>> {
+    const { VectoriaDB: Db } = await importOptionalPeer('vectoriadb', 'Skill search by embeddings', () =>
+      importWithRequireFallback(
+        () => import('vectoriadb'),
+        () => require('vectoriadb') as typeof import('vectoriadb'),
+      ),
+    );
+    const db = new Db<T>({
+      modelName: options.modelName ?? DEFAULT_SKILL_EMBEDDING_MODEL,
+      ...(options.cacheDir && { cacheDir: options.cacheDir }),
+      useHNSW: options.useHNSW ?? false,
+      defaultTopK: defaults.topK,
+      defaultSimilarityThreshold: defaults.threshold,
+    });
+    await db.initialize();
+    return new SkillEmbeddingIndex(db);
+  }
+
+  async replace(documents: Array<{ id: string; text: string; metadata: T }>): Promise<void> {
+    this.db.clear();
+    if (documents.length > 0) await this.db.addMany(documents);
+  }
+
+  search(
+    query: string,
+    options: { topK: number; threshold: number; filter: (metadata: T) => boolean },
+  ): Promise<SearchResult<T>[]> {
+    return this.db.search(query, options);
+  }
+}

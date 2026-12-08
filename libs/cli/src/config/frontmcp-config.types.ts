@@ -277,6 +277,36 @@ export interface CloudflareAuthStoreConfig {
   className?: string;
 }
 
+/**
+ * The Cloudflare resources the server's `cloudflare-kv`, `cloudflare-d1` and `cloudflare-durable-object` stores use
+ * (needs `@frontmcp/edge`). The build writes each one's binding into `wrangler.toml`.
+ */
+export interface CloudflareStorageConfig {
+  /** A KV namespace: eventually consistent, for Remember and the cache. */
+  kv?: {
+    /** Binding name in `wrangler.toml`. @default 'FRONTMCP_KV' */
+    binding?: string;
+    /** The namespace id; left out, wrangler creates the namespace on deploy. */
+    id?: string;
+  };
+  /** A D1 database: strongly consistent, for tasks, credentials and Remember. */
+  d1?: {
+    /** Binding name in `wrangler.toml`. @default 'FRONTMCP_DB' */
+    binding?: string;
+    /** @default 'frontmcp' */
+    databaseName?: string;
+    /** The database id; left out, wrangler creates the database on deploy. */
+    databaseId?: string;
+  };
+  /** A Durable Object: strongly consistent, for rate limits, tasks and credentials. */
+  durableObject?: {
+    /** Binding name in `wrangler.toml`. @default 'FRONTMCP_STORE' */
+    binding?: string;
+    /** Name the entry exports the Durable Object class under. @default 'FrontMcpStore' */
+    className?: string;
+  };
+}
+
 export interface CloudflareDeployment extends DeploymentBase {
   target: 'cloudflare';
   /** Server config (no port — platform-managed, but cors/csp/cookies apply). */
@@ -293,6 +323,11 @@ export interface CloudflareDeployment extends DeploymentBase {
    * Durable Object every isolate reaches, unless `@FrontMcp` sets `auth.tokenStorage`.
    */
   authStore?: CloudflareAuthStoreConfig;
+  /**
+   * The KV namespace, D1 database and Durable Object the server's Cloudflare stores use. The build writes their
+   * bindings into `wrangler.toml` and exports the Durable Object class from the entry.
+   */
+  storage?: CloudflareStorageConfig;
 }
 
 export interface BrowserDeployment extends DeploymentBase {

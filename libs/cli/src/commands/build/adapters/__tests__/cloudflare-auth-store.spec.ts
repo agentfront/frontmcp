@@ -80,3 +80,37 @@ describe('cloudflare validate with the auth store', () => {
     expect(warnings).toEqual([expect.stringContaining('@FrontMcp auth mode is "transparent", which keeps none')]);
   });
 });
+
+describe('cloudflare validate without a shared auth store (#1622)', () => {
+  const withoutAuthStore = { target: 'cloudflare' } as DeploymentTarget;
+
+  it.each(['local', 'remote'])('warns that %s auth splits its sign-ins per isolate', (mode) => {
+    const warnings = cloudflareAdapter.validate?.(
+      { auth: { mode } },
+      { keysSeenInSource: [], deployment: withoutAuthStore, cwd: repoRoot },
+    );
+
+    expect(warnings).toEqual([
+      expect.stringContaining(
+        `@FrontMcp auth mode "${mode}" keeps pending sign-ins, codes and refresh tokens in each isolate's memory`,
+      ),
+    ]);
+    expect(warnings?.[0]).toContain('Set deployments[].authStore: {} in frontmcp.config, or auth.tokenStorage');
+  });
+
+  it('says nothing when auth.tokenStorage names a shared store', () => {
+    const warnings = cloudflareAdapter.validate?.(
+      { auth: { mode: 'local', tokenStorage: { adapter: {} } } },
+      { keysSeenInSource: [], deployment: withoutAuthStore, cwd: repoRoot },
+    );
+    expect(warnings).toEqual([]);
+  });
+
+  it('says nothing for an auth mode that keeps no state', () => {
+    const warnings = cloudflareAdapter.validate?.(
+      { auth: { mode: 'public' } },
+      { keysSeenInSource: [], deployment: withoutAuthStore, cwd: repoRoot },
+    );
+    expect(warnings).toEqual([]);
+  });
+});

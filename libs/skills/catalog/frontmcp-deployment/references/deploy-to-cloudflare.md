@@ -7,9 +7,7 @@ description: Deploy a FrontMCP server to Cloudflare Workers with KV, D1, and Dur
 
 This skill guides you through deploying a FrontMCP server to Cloudflare Workers.
 
-<Warning>
-Cloudflare Workers support is **experimental**. The Express-to-Workers adapter has limitations with streaming, certain middleware, and some response methods. For production Cloudflare deployments, consider using Hono or native Workers APIs.
-</Warning>
+`--target cloudflare` is a stable build target since 2.0. The Worker runs FrontMCP's Web-standard fetch handler (no Express), keeps sessions and sign-in state in Durable Objects, and keeps rate limits, tasks, credentials, Remember and the cache in the Worker's own KV, D1 and Durable Object storage. Every release is checked against a real deploy. The build prints a link to this guide, and warns only about a config that fails or degrades on Workers, such as `local` or `remote` auth without a shared store for its sign-ins. The platform's own limits still apply: see [Workers Limitations](#workers-limitations).
 
 ## When to Use This Skill
 
@@ -45,7 +43,7 @@ Cloudflare Workers support is **experimental**. The Express-to-Workers adapter h
 npx frontmcp create my-app --target cloudflare
 ```
 
-This generates the project with a `wrangler.toml`, `wrangler` as a devDependency, and `deploy` / `dev:worker` scripts that build first and then run the project-local `wrangler`.
+This generates the project with a `wrangler.toml`, `wrangler` as a devDependency, `@frontmcp/edge`, `deploy` / `dev:worker` scripts that build first and then run the project-local `wrangler`, and sessions on: `frontmcp.config.ts` sets `deployments[].sessions: {}`, so each MCP session is kept in a Durable Object (see [Stateful sessions](#stateful-sessions-durable-object)). Set `MCP_SESSION_SECRET` as a secret before you deploy.
 
 ## Step 2: Build for Cloudflare
 
@@ -101,7 +99,7 @@ export default {
 };
 ```
 
-To add KV storage or other bindings, add them to `wrangler.toml` directly — they are preserved across builds:
+For FrontMCP's own stores on KV, D1 and a Durable Object, list them in `deployments[].storage` and the build writes their bindings (see [Cloudflare stores](#cloudflare-stores-kv-d1-durable-objects)). To add other bindings, add them to `wrangler.toml` directly — they are preserved across builds:
 
 ```toml
 name = "my-worker"
@@ -167,7 +165,7 @@ export default MyServer;
 
 > **Note:** The transport schema uses `protocol`, not `type`. The preset string accepts `'legacy'` (default), `'modern'`, `'stateless-api'`, or `'full'`. For granular control, pass an object instead, e.g. `protocol: { sse: true, streamable: true }`. `transport: { type: 'sse' }` will fail Zod validation at startup.
 
-For session storage, use Upstash Redis (HTTP) via `redis: { provider: 'upstash' }` or wire Cloudflare KV directly inside your tools — the SDK does not include a built-in Cloudflare KV provider, and ioredis-style `redis: { ... }` configs are rejected by the Cloudflare adapter at build time (no Node TCP on Workers).
+Keep sessions in the session Durable Object (`deployments[].sessions`), and the other state in the Cloudflare stores below (`deployments[].storage`), or in Upstash Redis over HTTP (`redis: { provider: 'upstash' }`). ioredis-style `redis: { ... }` configs are rejected by the Cloudflare adapter at build time (no Node TCP on Workers).
 
 ### Secrets, vars and `process.env`
 
@@ -205,7 +203,7 @@ Because `[vars]` reach `process.env`, `npx wrangler dev` sees the same `NODE_ENV
 
 ### Background tasks
 
-Background tasks need a store that outlives a single request and is shared between isolates, which an edge runtime cannot provide in-process. FrontMCP disables them automatically when no distributed store is configured, and the worker serves normally without them — no `tasks: { enabled: false }` opt-out is needed. `tasks: { enabled: true }` without `tasks.redis` fails the build rather than the deployed worker.
+Background tasks need a store that outlives a single request and is shared between isolates, which an edge runtime cannot provide in-process. FrontMCP disables them automatically when no distributed store is configured, and the worker serves normally without them — no `tasks: { enabled: false }` opt-out is needed. Keep them in D1 or the Durable Object store with `tasks.storage: { type: 'cloudflare-d1' }` (or `'cloudflare-durable-object'`): a status change is a compare-and-set there, so a `tasks/cancel` and a finishing task never overwrite each other. `tasks.storage: { type: 'cloudflare-kv' }` is refused (KV has no compare-and-set). `tasks: { enabled: true }` without `tasks.storage` or `tasks.redis` fails the build rather than the deployed worker.
 
 ### Startup checks
 
@@ -309,24 +307,75 @@ A session belongs to the caller that opened it: the `Mcp-Session-Id` only addres
 
 OAuth sign-in works on the worker too, including `/oauth/provider/:providerId/callback` (a federated provider's redirect and the federated consent submission): path parameters are matched like Express.
 
-## Storage Options
+## Cloudflare stores (KV, D1, Durable Objects)
 
-| Storage       | Use Case                      | Notes                             |
-| ------------- | ----------------------------- | --------------------------------- |
-| Cloudflare KV | Simple key-value, low write   | Eventually consistent, fast reads |
-| Upstash Redis | Sessions, pub/sub, high write | Redis-compatible REST API         |
-| Cloudflare D1 | Relational data               | SQLite-based, serverless          |
+FrontMCP's stores take a `@frontmcp/utils` store config, and three run on the Worker's own storage. Each reads its binding from the Worker's `env`, which `@frontmcp/edge` records on every request.
+
+| Store          | `type`                      | Default binding  | Consistency                                                       | Counters, compare-and-set | TTL                |
+| -------------- | --------------------------- | ---------------- | ----------------------------------------------------------------- | ------------------------- | ------------------ |
+| Durable Object | `cloudflare-durable-object` | `FRONTMCP_STORE` | Strong (one instance runs every call)                             | Atomic                    | Any                |
+| D1             | `cloudflare-d1`             | `FRONTMCP_DB`    | Strong (every statement on the primary)                           | Atomic                    | Any                |
+| KV             | `cloudflare-kv`             | `FRONTMCP_KV`    | Eventual (a write can take 60 s or more to reach other locations) | None (they throw)         | 60 seconds or more |
+
+| What is kept                    | Option                                                         | Use                                   |
+| ------------------------------- | -------------------------------------------------------------- | ------------------------------------- |
+| Sessions                        | `deployments[].sessions`                                       | The session Durable Object            |
+| Sign-ins, codes, refresh tokens | `deployments[].authStore`, or `auth.tokenStorage: { adapter }` | Durable Object or D1, never KV        |
+| Rate limits and concurrency     | `throttle.storage`                                             | Durable Object (best) or D1, never KV |
+| Background tasks                | `tasks.storage`                                                | D1 or Durable Object, never KV        |
+| `authProviders` credentials     | `authProvidersVault.storage: { adapter }`                      | D1 or Durable Object                  |
+| Remember                        | `RememberPlugin.init({ type: 'storage', storage })`            | D1, or KV when a stale read is fine   |
+| Cached tool results             | `CachePlugin.init({ type: 'storage', storage })`               | KV (best), D1 or Durable Object       |
+
+```ts
+import { CloudflareDurableObjectStorageAdapter } from '@frontmcp/edge';
+import CachePlugin from '@frontmcp/plugin-cache';
+import RememberPlugin from '@frontmcp/plugin-remember';
+
+@FrontMcp({
+  info: { name: 'my-worker', version: '1.0.0' },
+  apps: [MyApp],
+  auth: { mode: 'local', tokenStorage: { adapter: new CloudflareDurableObjectStorageAdapter() } },
+  throttle: { enabled: true, storage: { type: 'cloudflare-durable-object' } },
+  tasks: { enabled: true, storage: { type: 'cloudflare-d1' } },
+  plugins: [
+    RememberPlugin.init({ type: 'storage', storage: { type: 'cloudflare-d1' } }),
+    CachePlugin.init({ type: 'storage', storage: { type: 'cloudflare-kv' } }),
+  ],
+})
+class MyServer {}
+```
+
+```ts
+// frontmcp.config.ts — the build writes [[kv_namespaces]], [[d1_databases]], the Durable Object binding and its
+// migration into wrangler.toml, and exports the Durable Object class (FrontMcpStore) from the entry. Needs @frontmcp/edge.
+export default {
+  deployments: [
+    {
+      target: 'cloudflare',
+      storage: {
+        kv: { id: 'your-kv-namespace-id' }, // leave id out to let wrangler create the namespace on deploy
+        d1: { databaseName: 'frontmcp', databaseId: 'your-d1-database-id' },
+        durableObject: {},
+      },
+    },
+  ],
+};
+```
+
+The D1 adapter creates its table (`frontmcp_kv`) on first use. One Durable Object instance serves every call of a store (about 1,000 requests a second at most): give heavy stores their own instance with `cloudflareDurableObject: { name }`, or use D1.
 
 ## Troubleshooting
 
-| Problem                       | Cause                                          | Solution                                                                                                                                       |
-| ----------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Worker exceeds size limit     | Too many bundled dependencies                  | Review dependencies and remove unused packages to reduce bundle size                                                                           |
-| Module format errors          | Worker bundled as a Service Worker             | FrontMCP Cloudflare builds emit an **ES Module Worker** (`export default { fetch }`); `nodejs_compat` requires it. Don't force `type`/CommonJS |
-| KV binding errors             | Namespace not created or binding name mismatch | Run `npx wrangler kv:namespace create` and copy the `id` into `wrangler.toml`                                                                  |
-| `not available in browser`    | Custom bundle without `workerd`                | Add `workerd` to the bundler's conditions (wrangler adds it)                                                                                   |
-| Timeout errors                | CPU time exceeds plan limit                    | Upgrade plan or offload heavy computation to Durable Objects                                                                                   |
-| CORS failures on MCP endpoint | Missing CORS headers in Worker response        | `@frontmcp/edge`: pass `cors: { origin: true }` to `createEdgeMcp({...})` (transport-level CORS)                                               |
+| Problem                                   | Cause                                             | Solution                                                                                                                                       |
+| ----------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Worker exceeds size limit                 | Too many bundled dependencies                     | Review dependencies and remove unused packages to reduce bundle size                                                                           |
+| Module format errors                      | Worker bundled as a Service Worker                | FrontMCP Cloudflare builds emit an **ES Module Worker** (`export default { fetch }`); `nodejs_compat` requires it. Don't force `type`/CommonJS |
+| KV binding errors                         | Namespace not created or binding name mismatch    | Run `npx wrangler kv:namespace create` and copy the `id` into `wrangler.toml`                                                                  |
+| `the Worker has no binding "FRONTMCP_DB"` | A store's binding is missing from `wrangler.toml` | List the store in `deployments[].storage` and rebuild, or add the binding by hand                                                              |
+| `not available in browser`                | Custom bundle without `workerd`                   | Add `workerd` to the bundler's conditions (wrangler adds it)                                                                                   |
+| Timeout errors                            | CPU time exceeds plan limit                       | Upgrade plan or offload heavy computation to Durable Objects                                                                                   |
+| CORS failures on MCP endpoint             | Missing CORS headers in Worker response           | `@frontmcp/edge`: pass `cors: { origin: true }` to `createEdgeMcp({...})` (transport-level CORS)                                               |
 
 ## Common Patterns
 
@@ -366,11 +415,11 @@ OAuth sign-in works on the worker too, including `/oauth/provider/:providerId/ca
 
 ## Examples
 
-| Example                                                                                | Level        | Description                                                                                             |
-| -------------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------- |
-| [`basic-worker-deploy`](../examples/deploy-to-cloudflare/basic-worker-deploy.md)       | Basic        | Deploy a FrontMCP server to Cloudflare Workers with a minimal configuration.                            |
-| [`worker-custom-domain`](../examples/deploy-to-cloudflare/worker-custom-domain.md)     | Advanced     | Scaffold a FrontMCP project targeting Cloudflare, configure a custom domain, and verify the deployment. |
-| [`worker-with-kv-storage`](../examples/deploy-to-cloudflare/worker-with-kv-storage.md) | Intermediate | Deploy a FrontMCP server to Cloudflare Workers with KV namespace for session and state storage.         |
+| Example                                                                                | Level        | Description                                                                                                                   |
+| -------------------------------------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| [`basic-worker-deploy`](../examples/deploy-to-cloudflare/basic-worker-deploy.md)       | Basic        | Deploy a FrontMCP server to Cloudflare Workers with a minimal configuration.                                                  |
+| [`worker-custom-domain`](../examples/deploy-to-cloudflare/worker-custom-domain.md)     | Advanced     | Scaffold a FrontMCP project targeting Cloudflare, configure a custom domain, and verify the deployment.                       |
+| [`worker-with-kv-storage`](../examples/deploy-to-cloudflare/worker-with-kv-storage.md) | Intermediate | Deploy a FrontMCP server to Cloudflare Workers that caches in KV, remembers in D1 and counts rate limits in a Durable Object. |
 
 > See all examples in [`examples/deploy-to-cloudflare/`](../examples/deploy-to-cloudflare/)
 

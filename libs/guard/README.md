@@ -326,12 +326,14 @@ The manager doesn't apply `defaultTimeout` itself: read it from `guard.config` a
 
 The guard keeps everything behind the `StorageAdapter` interface of `@frontmcp/utils`. `createGuardManager` builds one from `storage` with `createStorage`:
 
-| Backend                                 | Use it for                                                                           |
-| --------------------------------------- | ------------------------------------------------------------------------------------ |
-| Memory (`type: 'memory'`, the default)  | Development, tests and single-process servers. Each process counts on its own        |
-| Redis (`type: 'redis'`)                 | Several instances sharing limits. Publish/subscribe wakes callers waiting for a slot |
-| Upstash (`type: 'upstash'`)             | Serverless functions and Vercel: Redis over HTTP, with optional publish/subscribe    |
-| Cloudflare KV (`type: 'cloudflare-kv'`) | Cloudflare Workers, with the KV namespace passed in                                  |
+| Backend                                                         | Use it for                                                                                                                   |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Memory (`type: 'memory'`, the default)                          | Development, tests and single-process servers. Each process counts on its own                                                |
+| Redis (`type: 'redis'`)                                         | Several instances sharing limits. Publish/subscribe wakes callers waiting for a slot                                         |
+| Upstash (`type: 'upstash'`)                                     | Serverless functions and Vercel: Redis over HTTP, with optional publish/subscribe                                            |
+| Cloudflare Durable Object (`type: 'cloudflare-durable-object'`) | Cloudflare Workers: one instance counts for every isolate, atomically. The best fit for limits on Workers                    |
+| Cloudflare D1 (`type: 'cloudflare-d1'`)                         | Cloudflare Workers: atomic counters in a D1 table                                                                            |
+| Cloudflare KV (`type: 'cloudflare-kv'`)                         | Not for limits: KV has no atomic counter or compare-and-set, so rate-limit checks fail and concurrency is refused at startup |
 
 `storage` is a `StorageConfig`, such as `{ type: 'redis', redis: { config: { host, port } } }` or `{ type: 'redis', redis: { url } }`. Without `type` it's `'auto'`, which picks a backend from environment variables.
 

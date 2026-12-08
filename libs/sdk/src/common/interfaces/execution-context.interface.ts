@@ -289,6 +289,9 @@ export abstract class ExecutionContextBase<Out = unknown> {
    * `'job'`, an agent's `'agent'`, and an HTTP trigger's `'http-trigger'`, so a tool whose `surface`
    * leaves that caller out answers as an unknown tool.
    *
+   * A tool declared in `@Agent({ tools })` reaches what the agent's model may call: the agent's own tools, and the
+   * tools `execution.inheritParentTools` and `swarm` offer it from the scope the agent is registered in.
+   *
    * @param name Tool name, or one qualified with its app's id: `owner:name` or `owner.name`.
    * @param args Tool arguments — validated by the tool's input schema.
    * @param opts Optional progress token / abort signal forwarded into `_meta`.
@@ -361,8 +364,9 @@ export abstract class ExecutionContextBase<Out = unknown> {
    * The scope whose `tools:call-tool` flow a {@link callTool} of `name` runs in: this context's scope,
    * unless a context with tools of its own (an agent) holds that tool.
    */
-  protected callToolScope(_name: string): Pick<ScopeEntry, 'runFlow'> & Partial<ToolLookupScope> {
-    return this.scope;
+  protected callToolScope(name: string): Pick<ScopeEntry, 'runFlow'> & Partial<ToolLookupScope> {
+    const scope = this.scope as ScopeEntry & { toolCallScope?: (name: string) => ScopeEntry | undefined };
+    return scope.toolCallScope?.(name) ?? scope;
   }
 
   /**

@@ -93,6 +93,7 @@ FrontMCP uses a hierarchical decorator system. The nesting order is:
 | `sqlite?`             | SQLite storage for local deployments (sessions, events)                                                                                                                                                                                                                                                                                                              |
 | `pubsub?`             | Redis pub/sub for distributed resource subscriptions across multiple instances (single-server deployments use in-memory subscriptions; falls back to `redis` config)                                                                                                                                                                                                 |
 | `jobs?`               | Background jobs/workflows system (`{ enabled, store? }`)                                                                                                                                                                                                                                                                                                             |
+| `flows?`              | `@Flow` classes every scope registers at startup                                                                                                                                                                                                                                                                                                                     |
 | `events?`             | MCP Events (`{ enabled?, compat? }`): on once an app declares an `@Event`; `enabled: false` turns them off — see `create-event`                                                                                                                                                                                                                                      |
 | `throttle?`           | Server-level guard config (see note below)                                                                                                                                                                                                                                                                                                                           |
 | `pagination?`         | List operation pagination (`tools/list` endpoint)                                                                                                                                                                                                                                                                                                                    |
@@ -146,6 +147,7 @@ class MyServer {}
 | `standalone?`    | `boolean \| 'includeInParent'` — `true`: isolated scope, excluded. `'includeInParent'`: isolated scope but tools exposed in parent                                                                                                                                                                      |
 | `jobs?`          | Background job definitions                                                                                                                                                                                                                                                                              |
 | `workflows?`     | Multi-step workflow definitions                                                                                                                                                                                                                                                                         |
+| `flows?`         | `@Flow` classes this app registers at startup, with its providers and plugins' hooks                                                                                                                                                                                                                    |
 | `events?`        | `@Event` classes and `event()` functions clients list with `events/list` and subscribe to                                                                                                                                                                                                               |
 
 ```typescript
@@ -606,7 +608,14 @@ answer.
 - A flow run from another flow, a tool or a job is checked against the caller of the request it runs in.
 
 A `'public'` flow runs for any caller that reaches it. A flow whose metadata lacks `access` at run time (JavaScript) is
-`'public'`. Register a flow from a plugin provider that injects `ScopeEntry`: `await scope.registryFlows(ApprovalFlow)`.
+`'public'`.
+
+Register a flow in the config. Every scope registers `@FrontMcp({ flows: [ApprovalFlow] })` at startup, after the
+built-in flows. `@App({ flows: [ApprovalFlow] })` registers it in the scope that serves the app, as the app's flow:
+`this.get()` in a stage finds the app's providers, and the app's plugins' hooks run on it. A flow with `middleware` is
+mounted on the HTTP server. Run one with `scope.runFlow(name, input)` or `scope.runFlowForOutput(name, input)`. A
+plugin provider that injects `ScopeEntry` can still register one at run time: `await scope.registryFlows(ApprovalFlow)`.
+
 Give it a name of its own: a class registered under the name of a flow another class registered, a built-in one such as
 `tools:list-tools` included, is refused with `FlowNameConflictError`, and the registered flow stays (BC2-012).
 Registering the same class again is allowed. To change a built-in flow, hook its stages.
@@ -947,7 +956,7 @@ class InboxWatcher {
 | `@Plugin`                            | -                  | `@App.plugins`                  | Cross-cutting concern    |
 | `@Adapter`                           | -                  | `@App.adapters`                 | External integration     |
 | `@Provider`                          | -                  | `@App.providers`                | DI binding               |
-| `@Flow`                              | -                  | `@App`                          | Custom flow              |
+| `@Flow`                              | -                  | `@App.flows`, `@FrontMcp.flows` | Custom flow              |
 | `@Job`                               | `JobContext`       | `@App.jobs`                     | Background task          |
 | `@Workflow`                          | -                  | `@App.workflows`                | Multi-step orchestration |
 | `@Duty`                              | -                  | `@App.providers`                | Recurring work           |

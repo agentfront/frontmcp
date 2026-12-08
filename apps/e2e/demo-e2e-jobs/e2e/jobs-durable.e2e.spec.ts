@@ -77,7 +77,12 @@ test.describe('Durable jobs E2E', () => {
   test('a background run answers at once with its job://runs handle', async ({ mcp }) => {
     const handle = await start(mcp, 'answer-now', {});
 
-    expect(handle).toEqual({ runId: expect.any(String), state: 'pending', uri: `job://runs/${handle.runId}` });
+    expect(handle).toEqual({
+      runId: expect.any(String),
+      runToken: expect.stringMatching(/^frun_/),
+      state: 'pending',
+      uri: `job://runs/${handle.runId}`,
+    });
     expect((await settled(mcp, handle.runId)).state).toBe('completed');
   });
 

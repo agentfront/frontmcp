@@ -353,4 +353,19 @@ describe('createGuardManager — throttle.storage keys it does not read', () => 
     expect(logger.warn).not.toHaveBeenCalled();
     expect(mockCreateStorage).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ['cloudflare-d1', { type: 'cloudflare-d1', cloudflareD1: { binding: 'LIMITS_DB' } }],
+    ['cloudflare-durable-object', { type: 'cloudflare-durable-object', cloudflareDurableObject: { name: 'limits' } }],
+  ])('reads every key of a %s storage config (#1632)', async (_type, storage) => {
+    const logger: GuardLogger = { info: jest.fn(), warn: jest.fn() };
+
+    await createGuardManager({
+      config: { enabled: true, storage: storage as GuardConfig['storage'] },
+      logger,
+    });
+
+    expect(mockCreateStorage).toHaveBeenCalledWith(storage);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
 });

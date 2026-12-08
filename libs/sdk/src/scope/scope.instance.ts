@@ -96,7 +96,7 @@ import {
 } from '../skill/skill-scope.helper';
 import SkillRegistry from '../skill/skill.registry';
 import { LiveSurface } from '../surface/live-surface';
-import type { InProcessTaskRunner, TaskRegistry, TaskStore } from '../task';
+import type { InProcessTaskRunner, TaskRegistry, TaskStore, TaskStoreResult } from '../task';
 import { resolvesToUpstashTaskBackend } from '../task/store/task-backend.utils';
 import { describeUnlistedOutputSchemas } from '../tool/tool-output-policy';
 import { ToolInstance } from '../tool/tool.instance';
@@ -238,7 +238,7 @@ export class Scope extends ScopeEntry {
   /** Task store for MCP 2025-11-25 background tasks (optional). */
   private _taskStore?: TaskStore;
   /** Backend type for the task store (used by the orphan-sqlite WARN guard). */
-  private taskBackendType?: 'memory' | 'redis' | 'upstash' | 'sqlite' | 'auto';
+  private taskBackendType?: TaskStoreResult['type'];
 
   /** Per-process task registry (AbortControllers + capability projection). */
   private _taskRegistry?: TaskRegistry;
@@ -572,14 +572,16 @@ export class Scope extends ScopeEntry {
     const tasksConfig = this.metadata.tasks;
     // `tasks.store: false` keeps tasks in memory: they take neither the top-level redis nor sqlite
     const tasksInMemory = tasksConfig?.store === false;
-    const tasksMemoryStorage = tasksInMemory ? { type: 'memory' as const } : undefined;
+    const tasksMemoryStorage = tasksInMemory ? { type: 'memory' as const } : tasksConfig?.storage;
     const serverRedisForTasks = tasksInMemory ? undefined : this.metadata.redis;
     const serverSqliteForTasks = tasksInMemory ? undefined : resolvedTopLevelSqlite;
     const tasksExplicitlyDisabled = tasksConfig?.enabled === false;
     const tasksExplicitlyEnabled = tasksConfig?.enabled === true;
     const isTaskWorker = !!(this.metadata as unknown as Record<string, unknown>)['__taskWorkerMode'];
+    const tasksSharedStorage =
+      tasksMemoryStorage && tasksMemoryStorage.type !== 'memory' ? tasksMemoryStorage : undefined;
     const hasPersistentBackend = Boolean(
-      tasksConfig?.sqlite || tasksConfig?.redis || serverRedisForTasks || serverSqliteForTasks,
+      tasksConfig?.sqlite || tasksConfig?.redis || tasksSharedStorage || serverRedisForTasks || serverSqliteForTasks,
     );
     const tasksEnabledForCli = this.cliMode && hasPersistentBackend;
 
@@ -595,7 +597,7 @@ export class Scope extends ScopeEntry {
     // unusable feature is turned off rather than taking the server down.
     // An explicit `tasks: { enabled: true }` still initializes — and still
     // throws without a distributed store — because that was a real request.
-    const hasDistributedTaskBackend = Boolean(tasksConfig?.redis ?? serverRedisForTasks);
+    const hasDistributedTaskBackend = Boolean(tasksSharedStorage ?? tasksConfig?.redis ?? serverRedisForTasks);
     const onEdgeRuntime = isEdgeRuntime();
     const tasksUnavailableOnEdge = onEdgeRuntime && !hasDistributedTaskBackend && !tasksExplicitlyEnabled;
     if (tasksUnavailableOnEdge) {
@@ -610,7 +612,9 @@ export class Scope extends ScopeEntry {
     // The redis option's Upstash store runs without pub/sub, so it cannot back tasks. Unless tasks
     // were explicitly requested, skip them instead of crashing startup (#646).
     const gateTasksRedis = tasksConfig?.redis ?? serverRedisForTasks;
-    const tasksUseSqlite = Boolean(tasksConfig?.sqlite ?? (gateTasksRedis ? undefined : serverSqliteForTasks));
+    const tasksUseSqlite = Boolean(
+      tasksConfig?.sqlite ?? (gateTasksRedis || tasksSharedStorage ? undefined : serverSqliteForTasks),
+    );
     const tasksUnavailableOnUpstash =
       !tasksExplicitlyEnabled && !tasksUseSqlite && resolvesToUpstashTaskBackend(gateTasksRedis, tasksMemoryStorage);
     if (tasksUnavailableOnUpstash && !tasksExplicitlyDisabled) {
@@ -639,7 +643,8 @@ export class Scope extends ScopeEntry {
           // always honored, but the top-level `metadata.sqlite` fallback only
           // applies when there's no redis source — never pass both backends to
           // createTaskStore (issue #401 review).
-          const tasksSqlite = tasksConfig?.sqlite ?? (tasksRedis ? undefined : serverSqliteForTasks);
+          const tasksSqlite =
+            tasksConfig?.sqlite ?? (tasksRedis || tasksSharedStorage ? undefined : serverSqliteForTasks);
           const onEdge = onEdgeRuntime;
           if (onEdge) {
             const msg =
@@ -701,6 +706,7 @@ export class Scope extends ScopeEntry {
             useCliRunner &&
             !tasksConfig?.sqlite &&
             !tasksConfig?.redis &&
+            !tasksSharedStorage &&
             !serverRedisForTasks &&
             !serverSqliteForTasks
           ) {
@@ -870,6 +876,7 @@ export class Scope extends ScopeEntry {
     this.scopeSkills = new SkillRegistry(this.scopeProviders, this.metadata.skills ?? [], scopeRef, {
       ...(skillsConfig?.scoring ? { scoring: skillsConfig.scoring } : {}),
       ...(skillsConfig?.decision ? { decision: skillsConfig.decision } : {}),
+      ...(skillsConfig?.embeddings && { embeddings: skillsConfig.embeddings }),
       ...(skillsConfig?.failOnInvalidSkills !== undefined && { failOnInvalidSkills: skillsConfig.failOnInvalidSkills }),
     });
 
@@ -1107,6 +1114,7 @@ export class Scope extends ScopeEntry {
         servesServerEndpoint: this.routeBase === '' && this.metadata.apps.length > 0,
       });
     }
+    await this.registerConfiguredFlows();
 
     await this.auth.ready;
     await transportService?.ready;
@@ -2146,6 +2154,15 @@ export class Scope extends ScopeEntry {
    * app that declares each one, by its token. They are served by one scope-level registry, and each
    * runs with its app's providers, as the app's tools do.
    */
+  /** `@FrontMcp({ flows })`, then each app's `@App({ flows })`, owned by that app. */
+  private async registerConfiguredFlows(): Promise<void> {
+    if (this.metadata.flows?.length) await this.scopeFlows.registryFlows(this.metadata.flows);
+    for (const app of this.scopeApps.getApps()) {
+      const flows = (app.metadata as { flows?: FlowType[] }).flows;
+      if (flows?.length) await this.scopeFlows.registryFlows(flows, app.id);
+    }
+  }
+
   private appEntryProviders<T>(
     key: 'jobs' | 'channels' | 'events',
     normalize: (item: T) => { provide: Token },

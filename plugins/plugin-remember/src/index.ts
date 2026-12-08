@@ -52,6 +52,7 @@ export type {
   RememberEntry,
   RememberPluginOptions,
   RememberPluginOptionsInput,
+  StorageRememberPluginOptions,
   RememberSetOptions,
   RememberGetOptions,
   RememberForgetOptions,

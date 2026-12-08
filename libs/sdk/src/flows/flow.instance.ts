@@ -230,7 +230,13 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
   /** The observers whose throws have been logged, each once. */
   private readonly failedObservers = new WeakSet<HookObserver>();
 
-  constructor(scope: ScopeEntry, record: FlowRecord, deps: Set<Reference>, globalProviders: ProviderRegistry) {
+  constructor(
+    scope: ScopeEntry,
+    record: FlowRecord,
+    deps: Set<Reference>,
+    globalProviders: ProviderRegistry,
+    private readonly ownerAppId?: string,
+  ) {
     super(scope, record);
     this.deps = [...deps];
     this.globalProviders = globalProviders;
@@ -575,7 +581,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     // Compute next order base after any class-defined entries.
     let orderBase = (this.baseStageOrderEnd ??= nextStageOrder(baseStages));
 
-    const hookOwnerId = await (FlowClass as typeof FlowBase).resolveHookOwnerId?.(input, scope);
+    const hookOwnerId = (await (FlowClass as typeof FlowBase).resolveHookOwnerId?.(input, scope)) ?? this.ownerAppId;
     // The entry class's `static` hooks need no instance, so they join from the first stage (#701).
     const entryClass = await (FlowClass as typeof FlowBase).resolveHookEntryClass?.(input, scope);
     const entryStaticHooks = entryClass ? staticHooksFor(this.hooks.getClsHooks(entryClass), name) : [];

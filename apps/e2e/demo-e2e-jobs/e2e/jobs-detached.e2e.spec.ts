@@ -121,7 +121,12 @@ describe('Detached jobs E2E', () => {
   it('finishes a run after the server that started it was killed, and a new instance reads it', async () => {
     const first = await startServer();
     const handle = await start(first.mcp, 'slow-count', { tag: 'count', steps: 20, stepMs: 200 });
-    expect(handle).toEqual({ runId: expect.any(String), state: 'pending', uri: `job://runs/${handle.runId}` });
+    expect(handle).toEqual({
+      runId: expect.any(String),
+      runToken: expect.stringMatching(/^frun_/),
+      state: 'pending',
+      uri: `job://runs/${handle.runId}`,
+    });
     const runnerPid = await pidOf('count', 'started');
     expect(runnerPid).not.toBe(first.server.info.pid);
     await until(

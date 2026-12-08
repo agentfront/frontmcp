@@ -17,7 +17,13 @@ import {
 
 import { ApprovalRequiredError } from '../approval';
 import { isUnidentifiedSession, resolveApprovalIdentity } from '../approval.identity';
-import { ApprovalAuditToken, ApprovalStoreToken, ExternalApproverToken } from '../approval.symbols';
+import type { ApprovalContextResolver } from '../approval.plugin';
+import {
+  ApprovalAuditToken,
+  ApprovalContextResolverToken,
+  ApprovalStoreToken,
+  ExternalApproverToken,
+} from '../approval.symbols';
 import { isApprovalExpired, isApprovalUsable, resolveApprovalRequirement } from '../approval/policy';
 import type { ApprovalAuditEvent, ApprovalAuditSink } from '../audit/approval-audit';
 import type { ExternalApprover } from '../external/approval-decisions';
@@ -98,7 +104,7 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
   ): Promise<void> {
     const callerContext = toolContext.tryGetContext?.();
     const { sessionId, userId } = resolveApprovalIdentity(callerContext);
-    const currentContext = this.getCurrentContext(flowCtx);
+    const currentContext = await this.getCurrentContext(flowCtx);
     const stored: StoredApproval[] = [];
     for (const store of stores) {
       const records = await this.readApprovals(store, tool.fullName, sessionId, userId, currentContext);
@@ -179,7 +185,9 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
    * A provider the plugin's options may leave out: the approval system `webhook.url` or `recheck.url` configures, or
    * the audit trail of `enableAudit`. `undefined` without it.
    */
-  private optional<T extends ExternalApprover | ApprovalAuditSink>(token: Reference<T>): T | undefined {
+  private optional<T extends ExternalApprover | ApprovalAuditSink | ApprovalContextResolver>(
+    token: Reference<T>,
+  ): T | undefined {
     try {
       return this.get(token) as T | undefined;
     } catch (error) {
@@ -263,14 +271,24 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
    * Deliberately ignores `toolContext.input.context`. The only consumer of this value is
    * `isPreApprovedContext`, which skips the approval prompt outright, so reading it from the
    * arguments of the call being gated let a caller name its own pre-approved context and walk
-   * straight past the gate. Only `authInfo.extra.approvalContext`, which the server sets
-   * while authenticating, can say what context a call belongs to.
+   * straight past the gate. Only the verified auth info can say what context a call belongs to:
+   * `contextFrom` maps it, else `authInfo.extra.approvalContext`, which the server's auth code sets.
    */
-  private getCurrentContext(flowCtx: FlowCtxOf<'tools:call-tool'>): ApprovalContext | undefined {
-    const ctx = flowCtx.state.toolContext?.tryGetContext?.();
-    const sessionContext = ctx?.authInfo?.extra?.['approvalContext'];
-
-    return this.isApprovalContext(sessionContext) ? sessionContext : undefined;
+  private async getCurrentContext(flowCtx: FlowCtxOf<'tools:call-tool'>): Promise<ApprovalContext | undefined> {
+    const authInfo = flowCtx.state.toolContext?.tryGetContext?.()?.authInfo;
+    const resolve = this.optional(ApprovalContextResolverToken);
+    let context: unknown = authInfo?.extra?.['approvalContext'];
+    if (resolve) {
+      try {
+        context = authInfo ? await resolve(authInfo as Parameters<typeof resolve>[0]) : undefined;
+      } catch (error) {
+        (this.get(ScopeEntry) as ScopeEntry).logger.warn('approval contextFrom failed; the call runs in no context', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        context = undefined;
+      }
+    }
+    return this.isApprovalContext(context) ? context : undefined;
   }
 
   private isApprovalContext(value: unknown): value is ApprovalContext {

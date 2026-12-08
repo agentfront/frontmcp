@@ -1,4 +1,6 @@
-import { AuthStoreDurableObject, DurableObjectStorageClient } from '../auth-store';
+import { setWorkerBindings, workerBinding } from '@frontmcp/utils';
+
+import { AuthStoreDurableObject, DurableObjectStorageClient, StorageDurableObject } from '../auth-store';
 import { createDecoratedWorker } from '../decorated-worker';
 
 const createFetchHandler = jest.fn();
@@ -46,6 +48,19 @@ describe('createDecoratedWorker', () => {
     expect(createFetchHandler).toHaveBeenCalledTimes(1);
     expect(createFetchHandler).toHaveBeenCalledWith(serverConfig, { sessionRouter: undefined });
     expect(handler).toHaveBeenCalledWith(expect.any(Request), ctx, env);
+  });
+
+  it("records the request's env before the server is built, where the Cloudflare stores find their bindings", async () => {
+    const env = { FRONTMCP_STORE: { idFromName: jest.fn(), get: jest.fn() } };
+    createFetchHandler.mockImplementation(async () => {
+      expect(workerBinding('FRONTMCP_STORE')).toBe(env.FRONTMCP_STORE);
+      return async () => new Response('served');
+    });
+    const worker = createDecoratedWorker();
+
+    expect(await (await worker.fetch(new Request('https://w.example.com/mcp'), env)).text()).toBe('served');
+    expect(worker.StorageDurableObject).toBe(StorageDurableObject);
+    setWorkerBindings({});
   });
 
   it('routes requests to the sessions Durable Object binding when sessions are on', async () => {

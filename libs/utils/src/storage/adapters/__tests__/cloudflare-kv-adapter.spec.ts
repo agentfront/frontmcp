@@ -7,6 +7,7 @@
  */
 import { StorageNotSupportedError, StorageOperationError } from '../../errors';
 import type { CloudflareKvNamespace } from '../../types';
+import { setWorkerBindings } from '../cloudflare-bindings';
 import { CloudflareKvStorageAdapter } from '../cloudflare-kv';
 
 interface PutCall {
@@ -54,8 +55,35 @@ async function mkAdapter(keyPrefix?: string) {
 }
 
 describe('CloudflareKvStorageAdapter', () => {
-  it('throws if constructed without a namespace', () => {
-    expect(() => new CloudflareKvStorageAdapter({ namespace: undefined as never })).toThrow(/namespace.*required/i);
+  describe('without a namespace', () => {
+    afterEach(() => setWorkerBindings({}));
+
+    it('reads the Worker binding FRONTMCP_KV at each call', async () => {
+      const adapter = new CloudflareKvStorageAdapter();
+      await adapter.connect();
+      const kv = new FakeKv();
+      setWorkerBindings({ FRONTMCP_KV: kv });
+      await adapter.set('k', 'v');
+      expect(kv.store.get('k')).toBe('v');
+    });
+
+    it('reads the binding it names', async () => {
+      const kv = new FakeKv();
+      setWorkerBindings({ SESSIONS_KV: kv });
+      const adapter = new CloudflareKvStorageAdapter({ binding: 'SESSIONS_KV' });
+      await adapter.connect();
+      await adapter.set('k', 'v');
+      expect(await adapter.get('k')).toBe('v');
+    });
+
+    it('names the missing binding and the wrangler.toml section', async () => {
+      setWorkerBindings({ OTHER: 'value' });
+      const adapter = new CloudflareKvStorageAdapter();
+      await adapter.connect();
+      await expect(adapter.get('k')).rejects.toThrow(
+        /the Worker has no binding "FRONTMCP_KV"\. Declare it in wrangler\.toml \(\[\[kv_namespaces\]\]\)/,
+      );
+    });
   });
 
   describe('core get/set/delete/exists', () => {

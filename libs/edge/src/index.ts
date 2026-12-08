@@ -39,6 +39,7 @@
  * });
  * ```
  */
+import { setWorkerBindings } from '@frontmcp/utils';
 import {
   applyProductionThrottle,
   assertExplicitAuth,
@@ -54,6 +55,7 @@ import {
 
 import type { EdgeBundleCacheFactory, EdgeBundleCacheStore } from './kv-cache';
 import { buildManagedOpenApiPluginOptions, type ManagedEdgeOptions } from './managed';
+import { StorageDurableObject } from './auth-store';
 import { PushReplayDurableObject, resolvePushReplayStore, type EdgePushReplayStore } from './push-replay';
 import { createEdgeSessionDurableObject, createEdgeSessionRouter } from './session-host';
 import { kvSkillIndexCacheFromEnv, type EdgeSkillIndexCacheFactory } from './skill-index-cache';
@@ -77,8 +79,18 @@ export {
   AuthStoreDurableObject,
   DurableObjectStorageAdapter,
   DurableObjectStorageClient,
+  StorageDurableObject,
   type DurableObjectKeyValueStorage,
 } from './auth-store';
+export {
+  CloudflareD1StorageAdapter,
+  CloudflareDurableObjectStorageAdapter,
+  CloudflareKvStorageAdapter,
+  setWorkerBindings,
+  type CloudflareD1AdapterOptions,
+  type CloudflareDurableObjectAdapterOptions,
+  type CloudflareKvAdapterOptions,
+} from '@frontmcp/utils';
 export type { ManagedEdgeOptions } from './managed';
 export { buildManagedOpenApiPluginOptions } from './managed';
 export {
@@ -205,6 +217,7 @@ let envBridged = false;
  * without clobbering anything pre-existing.
  */
 function bridgeEnvToProcessEnv(env: unknown): void {
+  setWorkerBindings(env);
   if (envBridged || !env || typeof env !== 'object') return;
   const proc = (globalThis as { process?: { env?: Record<string, string> } }).process;
   if (!proc?.env) return;
@@ -323,6 +336,11 @@ export interface EdgeMcp {
    * `managed.pushReplay.binding` (default `FRONTMCP_PUSH_REPLAY`).
    */
   PushReplayDurableObject: typeof PushReplayDurableObject;
+  /**
+   * The **Durable Object class** of the `cloudflare-durable-object` store (rate limits, tasks, credentials, auth
+   * state). Re-export it from the worker entry and bind it under the store's binding (default `FRONTMCP_STORE`).
+   */
+  StorageDurableObject: typeof StorageDurableObject;
 }
 
 /**
@@ -340,8 +358,8 @@ export interface EdgeMcp {
  * would, so such a worker fails to deploy. The remaining checks run when the
  * scope is built, and fail that request.
  *
- * Durable Object classes (sessions/event store) are not part of this skeleton
- * yet — the handler is stateless. They arrive with `@frontmcp/adapters/cloudflare`.
+ * Each request's `env` is recorded with `setWorkerBindings()`, so the stores named by their binding
+ * (`cloudflare-kv`, `cloudflare-d1`, `cloudflare-durable-object`) find it.
  */
 export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
   // A misconfigured server fails where it is created, not on its first request.
@@ -473,6 +491,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     // and bridges `env`→`process.env` the same way the worker does.
     SessionDurableObject: createEdgeSessionDurableObject(buildScope, bridgeEnvToProcessEnv),
     PushReplayDurableObject,
+    StorageDurableObject,
   };
 
   if (config.managed) {

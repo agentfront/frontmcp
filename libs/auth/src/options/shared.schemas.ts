@@ -472,6 +472,14 @@ export const localDcrConfigSchema = z.object({
    * unbounded memory growth from unauthenticated DCR.
    */
   maxDynamicClients: z.number().int().min(0).optional(),
+  /**
+   * How many registration requests one client IP may make in `windowMs` (default 60 s), counted before any other
+   * check; past it `POST /oauth/register` answers 429 with `Retry-After`. Counted in the `throttle` storage when the
+   * server has one, else in this process.
+   */
+  rateLimit: z
+    .object({ maxRequests: z.number().int().min(1), windowMs: z.number().int().positive().optional() })
+    .optional(),
 });
 
 export type LocalDcrConfig = z.infer<typeof localDcrConfigSchema>;

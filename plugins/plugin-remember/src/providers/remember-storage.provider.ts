@@ -24,7 +24,7 @@ export interface RememberStorageProviderOptions {
   storageInstance?: RootStorage | NamespacedStorage;
 
   /**
-   * Namespace prefix for remember keys.
+   * Namespace prefix for remember keys; `''` keeps the keys as given.
    * @default 'remember'
    */
   namespace?: string;
@@ -108,12 +108,14 @@ export class RememberStorageProvider implements RememberStoreInterface {
     }
 
     // Use provided storage instance or create new one
+    const { namespace } = this.options;
     if (this.options.storageInstance) {
-      this.storage = this.options.storageInstance.namespace(this.options.namespace);
+      const instance = this.options.storageInstance;
+      this.storage = namespace ? instance.namespace(namespace) : instance;
       this.ownedStorage = false;
     } else {
       const rootStorage = await createStorage(this.options.storage);
-      this.storage = rootStorage.namespace(this.options.namespace);
+      this.storage = namespace ? rootStorage.namespace(namespace) : rootStorage;
       this.ownedStorage = true;
     }
 

@@ -221,7 +221,21 @@ auth: {
 }
 ```
 
-> **MCP client registration (upgrade note):** `requireRegisteredClients` defaults to `true` in remote mode too (it was `false` in 1.8.2 and earlier). Remote mode has no `dcr` block (no pre-registered clients) and FrontMCP's own `/oauth/register` is off in production, so a production remote server with the defaults admits only MCP clients that use a CIMD client-id URL; an unregistered plain `client_id` gets a 400 `Unknown client_id` page. Migrate clients to CIMD, or set `requireRegisteredClients: false` for local development only (an unregistered client's `redirect_uri` can't be checked). FrontMCP grants only the scopes in `allowedScopes` (default: the OpenID scopes), unrelated to `scopes` (what it asks the IdP for).
+> **MCP client registration:** `requireRegisteredClients` defaults to `true` in remote mode too (it was `false` in 1.8.2 and earlier). Without `dcr`, FrontMCP's own `/oauth/register` is on in development only, for loopback redirect URIs, so a production remote server with the defaults admits only MCP clients that use a CIMD client-id URL; an unregistered plain `client_id` gets a 400 `Unknown client_id` page. Since 2.0 remote mode takes the same `dcr` block as local mode, the registration policy for production: `enabled: true`, `allowedRedirectUris` (exact or `*` glob), `initialAccessToken` (RFC 7591 §3, a `Bearer` on every registration), pre-registered `clients`, `maxDynamicClients`, and `rateLimit: { maxRequests, windowMs }` (registrations per client IP, 429 with `Retry-After` past it, counted in the `throttle` storage when there is one). Or migrate clients to CIMD, or set `requireRegisteredClients: false` for local development only (an unregistered client's `redirect_uri` can't be checked).
+
+````typescript
+auth: {
+  mode: 'remote',
+  provider: 'https://idp.example.com',
+  clientId: process.env.IDP_CLIENT_ID,
+  dcr: {
+    enabled: true,
+    allowedRedirectUris: ['https://claude.ai/api/mcp/auth_callback', 'http://127.0.0.1:*/callback'],
+    initialAccessToken: process.env.DCR_INITIAL_ACCESS_TOKEN,
+    rateLimit: { maxRequests: 10, windowMs: 60_000 },
+  },
+}
+``` FrontMCP grants only the scopes in `allowedScopes` (default: the OpenID scopes), unrelated to `scopes` (what it asks the IdP for).
 
 Upstream tokens are renewed with the provider's refresh token once expired (or
 within `refresh.skewSeconds`, default 60; `refresh.enabled: false` turns it off),
@@ -260,7 +274,7 @@ auth: {
   tokenStorage: { redis: { host: process.env['REDIS_HOST'] ?? 'localhost', port: 6379 } },
   providerConfig: { dcrEnabled: true },
 }
-```
+````
 
 **Use when:** Enterprise deployments delegating user authentication to a single
 centralized IdP that may not support DCR, while keeping FrontMCP-issued sessions,

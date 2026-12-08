@@ -56,6 +56,7 @@ import {
 import { callSurfaceOf, entryUnavailableError, isOfferedOnSurface } from '../../common/availability';
 import { resolveInputUndeclaredKeysPolicy } from '../../common/metadata/input-policy';
 import { normalizeToolAuthProviders, resolveToolVisibility } from '../../common/metadata/tool.metadata';
+import { countBuiltin } from '../../common/utils/builtin-counters';
 import { lookupTool, toolAliasesOf, toolNameCandidates } from '../../common/utils/tool-lookup.utils';
 import { runOnSurface } from '../../context/call-surface';
 import { getRunningTool, runAsTool } from '../../context/running-tool';
@@ -83,7 +84,7 @@ import {
   ToolNotConsentedError,
   ToolNotFoundError,
 } from '../../errors';
-import { entryFailure } from '../../errors/mcp-answer';
+import { answeringErrorOf, entryFailure } from '../../errors/mcp-answer';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { UNKNOWN_ENTRY_OWNER } from '../../hooks/hook.registry';
@@ -262,6 +263,7 @@ const plan = {
     'fitAnswer',
     'shapeAnswer',
     'meterAnswer',
+    'countCall',
   ],
 } as const satisfies FlowPlan<string>;
 
@@ -1965,6 +1967,26 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const mode = this.callerProfile()?.structured;
     const shaped = mode && shapeToolAnswer(output, mode, this.listsOutputSchema(tool));
     if (shaped) this.answer(shaped);
+  }
+
+  /** Count the call on `/metrics`, per tool, client platform and outcome, and a failure by its code. */
+  @Stage('countCall')
+  async countCall() {
+    const { tool, output } = this.state;
+    if (!tool || !this.isClientCall()) return;
+    const metrics = this.scope.metadata.metrics;
+    const failure = this.error;
+    const failed = failure !== undefined || output?.isError === true;
+    countBuiltin(metrics, 'toolCalls', {
+      tool: tool.fullName,
+      client: this.callerPlatformType(),
+      outcome: failed ? 'error' : 'ok',
+    });
+    if (!failed) return;
+    const code = failure
+      ? answeringErrorOf(failure, { method: 'tools/call', stage: 'execute', entryName: tool.fullName }).code
+      : output?._meta?.['code'];
+    countBuiltin(metrics, 'toolErrors', { tool: tool.fullName, code: typeof code === 'string' ? code : 'UNKNOWN' });
   }
 
   /** Count what the answer costs on `/metrics`, per tool and per client platform. */

@@ -273,7 +273,7 @@ describe('answer shaping through the flows', () => {
 
       const bytes = bytesOf(result);
       const labels = { tool: 'events.list_events', client: 'codex' };
-      expect(counted).toEqual([
+      expect(counted.filter((entry) => entry.name.startsWith('frontmcp_tool_answer_'))).toEqual([
         { name: ANSWER_COUNTERS.bytes, by: bytes, attributes: labels },
         { name: ANSWER_COUNTERS.estimatedTokens, by: Math.ceil(bytes / 4), attributes: labels },
         { name: ANSWER_COUNTERS.duplicatedBytes, by: bytesOf(result.structuredContent), attributes: labels },

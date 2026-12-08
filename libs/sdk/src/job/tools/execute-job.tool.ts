@@ -3,7 +3,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { Tool, ToolContext } from '../../common';
 import { JobNotAuthorizedError, JobsDisabledError } from '../../errors';
 import type { JobExecutionManager } from '../execution/job-execution.manager';
-import { jobRunUri } from '../job-run-access';
+import { issueRunToken, jobRunUri } from '../job-run-access';
 
 @Tool({
   name: 'execute_job',
@@ -20,6 +20,10 @@ import { jobRunUri } from '../job-run-access';
     runId: z.string(),
     state: z.string(),
     uri: z.string().describe('The job://runs/{runId} resource of the run'),
+    runToken: z
+      .string()
+      .optional()
+      .describe('For a caller without a signed-in user: pass it to read or cancel the run later. Keep it secret.'),
     result: z.unknown().optional(),
     logs: z.array(z.string()).optional(),
   },
@@ -41,6 +45,7 @@ export default class ExecuteJobTool extends ToolContext {
       return this.fail(new JobNotAuthorizedError(input.name));
     }
 
+    const token = issueRunToken(this.authInfo, this.scope.authoritiesContextBuilder);
     // Permissions are enforced inside executeJob — the single choke point every
     // caller path funnels through — which throws JobNotAuthorizedError.
     const result = await executionManager.executeJob(job, input.input ?? {}, {
@@ -49,11 +54,12 @@ export default class ExecuteJobTool extends ToolContext {
       authInfo: this.authInfo,
       context: this.context,
       authoritiesContextBuilder: this.scope.authoritiesContextBuilder,
+      ...(token && { runTokenHash: token.runTokenHash }),
       ...(this._progressTokenInternal !== undefined && {
         progressTarget: { token: this._progressTokenInternal, requestId: this._jsonRpcRequestIdInternal },
       }),
     });
 
-    return { ...result, uri: jobRunUri(result.runId) };
+    return { ...result, uri: jobRunUri(result.runId), ...(token && { runToken: token.runToken }) };
   }
 }

@@ -2,15 +2,26 @@ import type { AuthProvidersVaultOptions } from '@frontmcp/auth';
 import { authProvidersVaultOptionsSchema } from '@frontmcp/auth/schemas';
 import { guardConfigSchema, type GuardConfig } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
+import type { StorageConfig } from '@frontmcp/utils';
 
 import type { ServerManifest } from '../../manifest/server-manifest.schema';
 import { containerHandleOf } from '../../provider/container-handle';
 import type { FrontMcpContainer } from '../../provider/create-container';
 import { MAX_CONCURRENT_TASKS_PER_SESSION, type TaskListSource } from '../../task/task.types';
-import type { AdapterType, AppType, PluginType, ProviderType, ResourceType, SkillType, ToolType } from '../interfaces';
+import type {
+  AdapterType,
+  AppType,
+  FlowType,
+  PluginType,
+  ProviderType,
+  ResourceType,
+  SkillType,
+  ToolType,
+} from '../interfaces';
 import {
   annotatedFrontMcpAdaptersSchema,
   annotatedFrontMcpAppSchema,
+  annotatedFrontMcpFlowsSchema,
   annotatedFrontMcpPluginsSchema,
   annotatedFrontMcpProvidersSchema,
   annotatedFrontMcpResourcesSchema,
@@ -259,6 +270,13 @@ export interface FrontMcpBaseMetadata {
    * its `fetch()`; a hand-written `{ provide, useValue }` record is one adapter that every scope shares.
    */
   adapters?: AdapterType[];
+
+  /**
+   * `@Flow` classes every scope registers at startup, after the built-in flows, with the server's providers. A flow
+   * with `middleware` is mounted on the HTTP server. Run one with `scope.runFlow(name, input)`; a name another flow
+   * took fails startup with `FlowNameConflictError`. `@App({ flows })` registers a flow with that app's providers.
+   */
+  flows?: FlowType[];
 
   /**
    * Pagination configuration for list operations.
@@ -758,6 +776,12 @@ export interface FrontMcpBaseMetadata {
     /** `false` keeps tasks in memory although the server has a top-level `redis` or `sqlite`. */
     store?: false;
     redis?: RedisOptionsInput;
+    /**
+     * Keep tasks in a `@frontmcp/utils` store, such as `{ type: 'cloudflare-d1' }` or
+     * `{ type: 'cloudflare-durable-object' }` on Cloudflare Workers. It must be strongly consistent: a status change is a
+     * compare-and-set. Wins over `redis` and the top-level `redis` and `sqlite`.
+     */
+    storage?: StorageConfig;
     keyPrefix?: string;
     defaultTtlMs?: number;
     /** The longest ttl a task gets, whatever the client asks; a shorter request than 1 second gets 1 second. */
@@ -847,6 +871,7 @@ export const frontMcpBaseSchema = z.object({
   skills: z.array(annotatedFrontMcpSkillsSchema).optional().default([]),
   plugins: z.array(annotatedFrontMcpPluginsSchema).optional().default([]),
   adapters: z.array(annotatedFrontMcpAdaptersSchema).optional().default([]),
+  flows: z.array(annotatedFrontMcpFlowsSchema).optional(),
   apps: z.array(annotatedFrontMcpAppSchema),
   serve: z.boolean().optional().default(true),
   http: httpOptionsSchema.optional(),
@@ -971,6 +996,11 @@ export const frontMcpBaseSchema = z.object({
       enabled: z.boolean().optional(),
       store: z.literal(false, { error: 'tasks.store must be false (tasks kept in memory)' }).optional(),
       redis: redisOptionsSchema.optional(),
+      storage: z
+        .custom<StorageConfig>((value) => typeof value === 'object' && value !== null && !Array.isArray(value), {
+          message: "tasks.storage must be a storage config, such as { type: 'cloudflare-d1' }",
+        })
+        .optional(),
       keyPrefix: z.string().optional(),
       defaultTtlMs: z.number().int().positive().optional(),
       maxTtlMs: z.number().int().positive().optional(),
@@ -995,8 +1025,8 @@ export const frontMcpBaseSchema = z.object({
         })
         .optional(),
     })
-    .refine((tasks) => !(tasks.store === false && (tasks.redis || tasks.sqlite)), {
-      message: 'tasks.store: false keeps tasks in memory, so it takes no tasks.redis or tasks.sqlite',
+    .refine((tasks) => !(tasks.store === false && (tasks.redis || tasks.sqlite || tasks.storage)), {
+      message: 'tasks.store: false keeps tasks in memory, so it takes no tasks.redis, tasks.sqlite or tasks.storage',
     })
     .optional(),
 } satisfies RawZodShape<FrontMcpBaseMetadata>);
@@ -1165,6 +1195,7 @@ const frontMcpLiteSchema = z.object({
   skills: z.array(annotatedFrontMcpSkillsSchema).optional().default([]),
   plugins: z.array(annotatedFrontMcpPluginsSchema).optional().default([]),
   adapters: z.array(annotatedFrontMcpAdaptersSchema).optional().default([]),
+  flows: z.array(annotatedFrontMcpFlowsSchema).optional(),
   apps: z.array(annotatedFrontMcpAppSchema),
   serve: z.boolean().optional().default(false),
   splitByApp: z.boolean().optional().default(false),
