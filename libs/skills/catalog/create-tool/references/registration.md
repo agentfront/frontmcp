@@ -69,8 +69,9 @@ export class MainApp {}
   `@ResourceTemplate` under `resources`, a `@Prompt` under `prompts`. Files ending `.spec.*`, `.test.*`, `.d.ts`, named
   `index.*` or starting with `_`, and `__tests__` folders are skipped.
 - An entry listed in `tools`, `resources` or `prompts` wins over a discovered one with the same name.
-- Two discovered files with one name stop the server with `DISCOVERED_ENTRY_CONFLICT`, naming both files. A file whose
-  default export is not of its folder stops it with `INVALID_DISCOVERED_ENTRY`.
+- Two discovered files with one name stop the server with `DISCOVERED_ENTRY_CONFLICT`, naming both files, unless an
+  entry listed in the app has that name. A file whose default export is not of its folder stops it with
+  `INVALID_DISCOVERED_ENTRY`. A resource is named by its `uri`, a resource template by its `uriTemplate`.
 - The generated file is plain imports, so every build target bundles it. Commit it, and run `frontmcp discover --check`
   in CI to fail when it is out of date.
 - The generated file is never discovered itself, even when `out` is inside a discovered folder.
