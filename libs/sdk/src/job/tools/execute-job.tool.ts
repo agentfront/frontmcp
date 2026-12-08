@@ -23,7 +23,11 @@ import { issueRunToken, jobRunUri } from '../job-run-access';
     runToken: z
       .string()
       .optional()
-      .describe('For a caller without a signed-in user: pass it to read or cancel the run later. Keep it secret.'),
+      .describe(
+        'For a caller without a signed-in user, answered only here, once: pass it to get_job_status or ' +
+          'cancel_job to read or cancel the run; job://runs/{runId} does not take it. Keep it secret, as it lets ' +
+          'anyone who holds it read and cancel the run.',
+      ),
     result: z.unknown().optional(),
     logs: z.array(z.string()).optional(),
   },

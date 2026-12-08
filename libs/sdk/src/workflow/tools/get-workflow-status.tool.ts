@@ -14,7 +14,10 @@ import type { WorkflowRunRecord } from '../../job/store/job-state.interface';
     runToken: z
       .string()
       .optional()
-      .describe('The runToken the start answered: proves an anonymous caller started the run'),
+      .describe(
+        'The runToken the start answered, once, to a caller without a signed-in user: proves that caller ' +
+          'started the run. Keep it secret.',
+      ),
   },
   outputSchema: {
     runId: z.string(),
