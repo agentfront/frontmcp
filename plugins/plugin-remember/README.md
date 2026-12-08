@@ -171,9 +171,10 @@ conversation-sized state a `ttl`.
   existing store does not cover what it already holds.
 - **Quotas.** With `quota`, a `set()` or `update()` that would take its owner (the signed-in user, else the verified
   session) past `maxEntries` or `maxBytes` fails with `RememberQuotaExceededError` (`REMEMBER_QUOTA_EXCEEDED`).
-  A refused write takes back only its own index entry: on the memory and Redis stores, which compare and delete in
-  one step, a write of the same key that another instance finished meanwhile keeps its entry. On one instance, the
-  writes of one key run one at a time on every store.
+  A refused or failed write takes back only its own index entry: on the memory and Redis stores, which compare and
+  delete (or put the previous entry back) in one step, a write of the same key that another instance finished meanwhile
+  keeps its entry, and a replaced entry is never missing while it is put back. Other stores read and then write. On one
+  instance, the writes of one key run one at a time on every store.
 - **Retention.** With `retention: { session: 3600 }`, a value is read as missing an hour after it was stored, `set()`
   never gives it a longer TTL, and a `@Duty` (`remember-retention`, one process per machine) deletes the expired ones
   every `sweepEvery`.

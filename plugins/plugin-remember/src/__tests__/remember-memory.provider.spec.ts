@@ -380,6 +380,22 @@ describe('RememberMemoryProvider', () => {
       await expect(provider.setIfAbsent('marker', { firstSeenAt: 2 })).resolves.toBe(true);
     });
   });
+
+  describe('replaceIfEquals', () => {
+    it('replaces the value only while the key holds the expected one', async () => {
+      await provider.setValue('entry', 'mine');
+
+      await expect(provider.replaceIfEquals('entry', 'theirs', 'restored')).resolves.toBe(false);
+      await expect(provider.getValue('entry')).resolves.toBe('mine');
+      await expect(provider.replaceIfEquals('entry', 'mine', 'restored', 60)).resolves.toBe(true);
+      await expect(provider.getValue('entry')).resolves.toBe('restored');
+    });
+
+    it('does not create a missing key', async () => {
+      await expect(provider.replaceIfEquals('entry', 'mine', 'restored')).resolves.toBe(false);
+      await expect(provider.exists('entry')).resolves.toBe(false);
+    });
+  });
 });
 
 describe('RememberMemoryProvider defaultTTL (#717)', () => {

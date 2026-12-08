@@ -30,12 +30,14 @@ const isIndexKey = (key: string) => key.includes(':v2:owner:');
 function anotherInstance(
   store: RememberMemoryProvider,
   before: () => Promise<unknown>,
-  steps: Array<'delete' | 'deleteIfEquals'>,
+  steps: Array<'delete' | 'deleteIfEquals' | 'setIfAbsent' | 'replaceIfEquals'>,
 ): RememberStoreInterface {
   const instance = Object.create(store) as RememberMemoryProvider;
   let ran = false;
   for (const step of steps) {
-    const original = store[step].bind(store) as (...args: unknown[]) => Promise<unknown>;
+    const method = (store as unknown as Record<string, ((...args: unknown[]) => Promise<unknown>) | undefined>)[step];
+    if (!method) continue;
+    const original = method.bind(store);
     Object.assign(instance, {
       [step]: async (...args: unknown[]) => {
         if (!ran && isIndexKey(String(args[0]))) {
@@ -93,6 +95,45 @@ describe('Remember index rollback', () => {
     expect(small.status).toBe('fulfilled');
     await expect(accessor.get('draft')).resolves.toBe('small');
     expect((await ownerIndex(store, 'remember:', 'user:alice')).size).toBe(1);
+    await store.close();
+  });
+
+  it('puts back the entry a refused write replaced in one step, so a write of another key never sees the slot free', async () => {
+    const store = new RememberMemoryProvider();
+    const limits = { ...config, quota: { maxEntries: 1, maxBytes: 400 } } as RememberPluginOptions;
+    const other = new RememberAccessor(store, alice, limits);
+    await other.set('x', 'first');
+    const refused = new RememberAccessor(
+      anotherInstance(store, () => other.set('y', 'second').catch(() => undefined), ['setIfAbsent', 'replaceIfEquals']),
+      alice,
+      limits,
+    );
+
+    await expect(refused.set('x', 'x'.repeat(1000))).rejects.toBeInstanceOf(RememberQuotaExceededError);
+
+    await expect(other.get('y')).resolves.toBeUndefined();
+    await expect(other.get('x')).resolves.toBe('first');
+    expect((await ownerIndex(store, 'remember:', 'user:alice')).size).toBe(1);
+    await store.close();
+  });
+
+  it('takes back its index entry when the store fails after writing it', async () => {
+    const store = new RememberMemoryProvider();
+    const limits = { ...config, quota: { maxEntries: 1 } } as RememberPluginOptions;
+    const failing = Object.create(store) as RememberMemoryProvider;
+    let failed = false;
+    failing.setValue = async (key: string, value: unknown, ttlSeconds?: number) => {
+      await store.setValue(key, value, ttlSeconds);
+      if (!failed && isIndexKey(key)) {
+        failed = true;
+        throw new Error('the legacy key delete failed');
+      }
+    };
+
+    await expect(new RememberAccessor(failing, alice, limits).set('one', 1)).rejects.toThrow('legacy key delete');
+
+    expect((await ownerIndex(store, 'remember:', 'user:alice')).size).toBe(0);
+    await expect(new RememberAccessor(store, alice, limits).set('two', 2)).resolves.toMatchObject({ value: 2 });
     await store.close();
   });
 });

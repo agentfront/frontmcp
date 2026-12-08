@@ -50,6 +50,16 @@ export interface RememberStoreInterface {
   deleteIfEquals?(key: string, expected: unknown): Promise<boolean>;
 
   /**
+   * Set a key to `value` only while it still holds `expected`, the value `getValue` returned for it.
+   *
+   * Optional, like `deleteIfEquals`: a store whose backend cannot compare and replace in one step omits it, and callers
+   * fall back to reading and then writing, so a write landing between the two can be overwritten.
+   *
+   * @returns true when this call replaced the value
+   */
+  replaceIfEquals?(key: string, expected: unknown, value: unknown, ttlSeconds?: number): Promise<boolean>;
+
+  /**
    * Check if a key exists.
    * @param key - Storage key to check
    * @returns true if key exists

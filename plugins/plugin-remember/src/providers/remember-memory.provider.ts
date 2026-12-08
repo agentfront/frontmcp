@@ -127,6 +127,14 @@ export default class RememberMemoryProvider implements RememberStoreInterface {
     return true;
   }
 
+  /** Set a key to `value` only while it holds `expected`, checked and written in one step like `deleteIfEquals`. */
+  async replaceIfEquals(key: string, expected: unknown, value: unknown, ttlSeconds?: number): Promise<boolean> {
+    const entry = this.memory.get(key);
+    if (!entry || this.isExpired(entry) || entry.value !== JSON.stringify(expected)) return false;
+    await this.setValue(key, value, ttlSeconds);
+    return true;
+  }
+
   /**
    * Check if a key exists (and is not expired).
    */

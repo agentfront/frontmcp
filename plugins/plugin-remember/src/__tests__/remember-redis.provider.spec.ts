@@ -18,6 +18,7 @@ const mockRedis = {
   scan: jest.fn(),
   mget: jest.fn(),
   ttl: jest.fn(),
+  eval: jest.fn(),
 };
 
 jest.mock('ioredis', () => {
@@ -354,6 +355,31 @@ describe('RememberRedisProvider', () => {
       const provider = new RememberRedisProvider({ type: 'redis-client', client: mockRedis as any });
 
       await expect(provider.setIfAbsent('marker', 'value')).resolves.toBe(false);
+    });
+  });
+
+  describe('replaceIfEquals', () => {
+    it('compares and writes in one script, with the TTL when there is one', async () => {
+      mockRedis.eval.mockResolvedValue(1);
+      const provider = new RememberRedisProvider({ type: 'redis-client', client: mockRedis as any, keyPrefix: 'p:' });
+
+      await expect(provider.replaceIfEquals('entry', 'mine', 'restored', 60)).resolves.toBe(true);
+      expect(mockRedis.eval).toHaveBeenCalledWith(
+        expect.stringContaining("'SET'"),
+        1,
+        'p:entry',
+        JSON.stringify('mine'),
+        JSON.stringify('restored'),
+        '60',
+      );
+    });
+
+    it('reports false when the key no longer holds the expected value', async () => {
+      mockRedis.eval.mockResolvedValue(0);
+      const provider = new RememberRedisProvider({ type: 'redis-client', client: mockRedis as any });
+
+      await expect(provider.replaceIfEquals('entry', 'mine', 'restored')).resolves.toBe(false);
+      expect(mockRedis.eval).toHaveBeenCalledWith(expect.any(String), 1, 'entry', '"mine"', '"restored"', '');
     });
   });
 
