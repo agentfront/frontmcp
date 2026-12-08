@@ -312,6 +312,40 @@ describe('http.landingPage on every host (#1579)', () => {
   });
 });
 
+describe('http.landingPage under throttle.global', () => {
+  const browserGet = { path: '/', headers: { accept: BROWSER_ACCEPT } };
+  const throttled = (partitionBy: string) =>
+    configWith({ throttle: { enabled: true, global: { maxRequests: 2, windowMs: 60_000, partitionBy } } } as never);
+
+  it.each(['caller', 'ip'])('counts the page against a limit keyed by %s, and answers 429 past it', async (key) => {
+    const target = nodeTarget(await FrontMcpInstance.createRequestListener(throttled(key)));
+    try {
+      const statuses: number[] = [];
+      for (let attempt = 0; attempt < 3; attempt++) statuses.push((await target.send(browserGet)).status);
+
+      expect(statuses).toEqual([200, 200, 429]);
+    } finally {
+      await target.close();
+    }
+  });
+
+  it('counts the page under the client IP for a limit keyed by a function', async () => {
+    const partitionBy = jest.fn((context: { clientIp?: string }) => `ip:${context.clientIp}`);
+    const config = configWith({
+      throttle: { enabled: true, global: { maxRequests: 1, windowMs: 60_000, partitionBy } },
+    } as never);
+    const target = nodeTarget(await FrontMcpInstance.createRequestListener(config));
+    try {
+      const statuses = [(await target.send(browserGet)).status, (await target.send(browserGet)).status];
+
+      expect(statuses).toEqual([200, 429]);
+      expect(partitionBy).toHaveBeenCalledWith(expect.objectContaining({ clientIp: '127.0.0.1' }));
+    } finally {
+      await target.close();
+    }
+  });
+});
+
 describe('http.landingPage with auth and with render', () => {
   const fetchTargetFor = async (options: Partial<FrontMcpConfigInput>) =>
     fetchTarget(await FrontMcpInstance.createFetchHandler(configWith(options)));

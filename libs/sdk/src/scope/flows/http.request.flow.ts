@@ -351,8 +351,20 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const { request } = this.rawInput;
     const accept = request.headers?.['accept'];
     if (!isLandingPageRequest(this.scope, { method: request.method, path: request.path, accept })) return;
+    await this.acquireLandingPageQuota();
     const { landingPageOutput } = await import('../../landing-page/landing-page.js');
     this.respond(await landingPageOutput(this.scope, request, landingPageOptionsOf(this.scope) ?? {}));
+  }
+
+  /**
+   * The page answers before the caller is verified, so `acquireIdentityQuota` never counts it: a `throttle.global`
+   * keyed on the caller or by a function counts it here, under the client IP.
+   */
+  private async acquireLandingPageQuota(): Promise<void> {
+    const manager = this.scope.rateLimitManager;
+    const partitionBy = manager?.config?.global?.partitionBy;
+    if (!manager || (partitionBy !== 'caller' && typeof partitionBy !== 'function')) return;
+    await this.enforceGlobalRateLimit(manager);
   }
 
   @Stage('checkAuthorization')
