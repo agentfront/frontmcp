@@ -11,12 +11,13 @@ import { z } from '@frontmcp/lazy-zod';
 
 import { App, Job, JobContext, LogLevel, Plugin, type FlowCtxOf } from '../../common';
 import { type DirectMcpServer } from '../../direct/direct.types';
-import { InvalidOutputError, JobCancelledError, JobTimeoutError } from '../../errors';
+import { InvalidOutputError, JobCancelledError, JobInterruptedError, JobTimeoutError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { JobHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import { type JobExecutionManager } from '../execution/job-execution.manager';
 import { runJobAttemptFlow } from '../job-attempt';
+import { type JobStateStore } from '../store/job-state.interface';
 
 const hoursJsonSchema = { type: 'object', properties: { hours: { type: 'number' } }, required: ['hours'] };
 const doubledHours = v.objectAsync({
@@ -188,8 +189,31 @@ class LateStuckJob extends JobContext {
   }
 }
 
-@Job({ name: 'late_cancelled_job', inputSchema: {}, outputSchema: doubledHours, outputJsonSchema: hoursJsonSchema })
+@Job({
+  name: 'late_cancelled_job',
+  inputSchema: {},
+  outputSchema: doubledHours,
+  outputJsonSchema: hoursJsonSchema,
+  cleanup: (_job, reason) => {
+    cleanups.push(reason);
+  },
+})
 class LateCancelledJob extends JobContext {
+  async execute() {
+    return { hours: 1 };
+  }
+}
+
+@Job({
+  name: 'late_interrupted_job',
+  inputSchema: {},
+  outputSchema: doubledHours,
+  outputJsonSchema: hoursJsonSchema,
+  cleanup: (_job, reason) => {
+    cleanups.push(reason);
+  },
+})
+class LateInterruptedJob extends JobContext {
   async execute() {
     return { hours: 1 };
   }
@@ -197,7 +221,7 @@ class LateCancelledJob extends JobContext {
 
 let cachedAnswer: unknown;
 let lateAnswer: unknown;
-/** What the `finalize` hook of `late_cancelled_job` waits for after `finalize` answered. */
+/** What the `finalize` hook of `late_cancelled_job` and `late_interrupted_job` waits for after `finalize` answered. */
 let afterFinalize: (() => Promise<void>) | undefined;
 
 /**
@@ -226,7 +250,7 @@ class AnswerCachePlugin {
     await next();
     if (name === 'late_answered_job') flowCtx.respond({ result: lateAnswer, logs: [] });
     if (name === 'late_stuck_job') flowCtx.respond({ result: { stuck: true }, logs: [] });
-    if (name === 'late_cancelled_job') await afterFinalize?.();
+    if (name === 'late_cancelled_job' || name === 'late_interrupted_job') await afterFinalize?.();
   }
 }
 
@@ -247,6 +271,7 @@ class AnswerCachePlugin {
     SlowOutputJob,
     LateStuckJob,
     LateCancelledJob,
+    LateInterruptedJob,
   ],
 })
 class HoursApp {}
@@ -487,6 +512,26 @@ describe('jobs with asynchronous schemas', () => {
       await expect(manager.listRuns({ jobId: 'late_cancelled_job', state: 'completed' })).resolves.toEqual([]);
       const [run] = await manager.listRuns({ jobId: 'late_cancelled_job' });
       expect(run).toEqual(expect.objectContaining({ state: 'cancelled' }));
+      expect(cleanups).toEqual(['cancel']);
+    });
+  });
+
+  describe('another process ending the run while a hook waits after finalize answered', () => {
+    it('ends the execution as interrupted, without reporting a completion the run record never took', async () => {
+      const store = (manager as unknown as { stateStore: JobStateStore }).stateStore;
+      afterFinalize = async () => {
+        const [run] = await manager.listRuns({ jobId: 'late_interrupted_job', state: 'running' });
+        await store.updateRun(run.runId, { state: 'interrupted', completedAt: Date.now() });
+      };
+
+      await expect(manager.executeJob(jobNamed('late_interrupted_job'), {})).rejects.toBeInstanceOf(
+        JobInterruptedError,
+      );
+
+      afterFinalize = undefined;
+      const [run] = await manager.listRuns({ jobId: 'late_interrupted_job' });
+      expect(run).toEqual(expect.objectContaining({ state: 'interrupted' }));
+      expect(cleanups).toEqual([]);
     });
   });
 

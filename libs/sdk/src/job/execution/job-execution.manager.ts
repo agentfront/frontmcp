@@ -1015,8 +1015,15 @@ export class JobExecutionManager {
         );
         await run.ensureRecorded(completed);
       }
-      // A cancel that came while a hook still held the answer ended the run, as its record says
-      if (run.endedAs === 'cancelled') throw new JobCancelledError(runId);
+      // A cancel that came while a hook still held the answer ended the run, as its record says; so did another
+      // process that took the run for gone, and runs the job's cleanup itself
+      if (run.endedAs === 'cancelled') {
+        await run.cleanUp('cancel');
+        throw new JobCancelledError(runId);
+      }
+      if (run.endedAs !== 'completed') {
+        throw new JobInterruptedError(runId, 'another process ended it before its completion was recorded');
+      }
       // Every attempt's lines, as the run record keeps them
       return { runId, result, state: 'completed', logs: [...run.logs] };
     }
@@ -1337,6 +1344,8 @@ class RunRecorder implements JobRunRecorder {
   private current: string[] = [];
   /** The state the run record took when the run's last attempt was written: `cancelled` when a cancel won. */
   endedAs?: JobExecutionState;
+  /** The last attempt's run of the job's `cleanup`. */
+  private cleanup?: (reason: JobInterruptReason) => Promise<void>;
 
   constructor(
     readonly runId: string,
@@ -1380,6 +1389,15 @@ class RunRecorder implements JobRunRecorder {
 
   async ensureRecorded(outcome: JobAttemptOutcome): Promise<void> {
     if (!this.recorded.has(outcome.attempt)) await this.recordAttempt(outcome);
+  }
+
+  keepCleanup(cleanup: (reason: JobInterruptReason) => Promise<void>): void {
+    this.cleanup = cleanup;
+  }
+
+  /** Run the last attempt's job `cleanup`, unless it already ran. */
+  async cleanUp(reason: JobInterruptReason): Promise<void> {
+    await this.cleanup?.(reason);
   }
 }
 

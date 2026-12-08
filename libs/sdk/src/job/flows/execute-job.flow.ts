@@ -10,6 +10,7 @@ import {
   type FlowOutputOf,
   type FlowPlan,
   type FlowRunOptions,
+  type JobInterruptReason,
   type ScopeEntry,
   type Token,
 } from '../../common';
@@ -280,6 +281,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
 
     this.appendContextHooks(hooksBoundTo(this.scope.hooks.getClsHooks(job.record.provide), jobContext));
     this.state.set('jobContext', jobContext);
+    ctx.run?.keepCleanup?.((reason) => this.cleanupOnce(reason));
   }
 
   /**
@@ -464,9 +466,16 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
 
   /** Run the job's `cleanup`, once, when the attempt was aborted after its job was built. */
   private cleanupIfAborted(): Promise<void> {
-    const { job, jobContext, attemptAbort } = this.state;
-    if (!job || !jobContext || !attemptAbort?.signal.aborted) return Promise.resolve();
-    this.cleaning ??= runJobCleanup(job, jobContext, interruptReasonOf(attemptAbort.signal.reason), this.logger);
+    const { attemptAbort } = this.state;
+    if (!attemptAbort?.signal.aborted) return Promise.resolve();
+    return this.cleanupOnce(interruptReasonOf(attemptAbort.signal.reason));
+  }
+
+  /** Run the job's `cleanup` once its job was built, the first time it is asked for. */
+  private cleanupOnce(reason: JobInterruptReason): Promise<void> {
+    const { job, jobContext } = this.state;
+    if (!job || !jobContext) return Promise.resolve();
+    this.cleaning ??= runJobCleanup(job, jobContext, reason, this.logger);
     return this.cleaning;
   }
 

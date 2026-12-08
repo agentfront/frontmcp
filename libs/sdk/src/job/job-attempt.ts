@@ -50,6 +50,8 @@ export interface JobRunRecorder {
   recordProgress?(progress: JobRunProgress): Promise<void>;
   /** Keep a line the job logged on the run record while the run goes on. */
   recordLog?(line: string): void;
+  /** Keep the attempt's run of the job's `cleanup` (once), for a cancel that wins over the attempt's completion. */
+  keepCleanup?(cleanup: (reason: JobInterruptReason) => Promise<void>): void;
 }
 
 /** The workflow step an attempt runs for. */
