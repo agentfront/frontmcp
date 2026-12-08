@@ -175,37 +175,19 @@ export { filterServableSkills } from './skill-filter.helper';
 // URI scheme. The legacy plural `skills://` scheme has been removed.
 export {
   SEP_2640_EXTENSION_ID,
-  SEP_2640_META_NAMESPACE,
-  SKILL_ARCHIVE_MIME_TYPES,
-  SKILL_INDEX_MIME_TYPE,
-  SKILL_INDEX_SCHEMA_URI,
-  SKILL_INDEX_URI,
   SKILL_MD_MIME_TYPE,
   SKILL_MD_PRIORITY,
   SKILL_SUPPORT_PRIORITY,
   SKILL_URI_SCHEME,
-  buildArchiveIndexEntry,
-  buildResourceTemplateIndexEntry,
-  buildSkillIndex,
-  buildSkillMdIndexEntry,
   buildSkillUri,
-  isSkillIndexUri,
   isSkillUri,
   parseSkillUri,
   parseSkillUriWithKnownSkill,
   serializeSkillMd,
   validateSkillPath,
   type ParsedSkillUri,
-  type SkillIndexDocument,
-  type SkillIndexEntry,
-  type SkillIndexEntryType,
 } from './sep-2640';
-export {
-  getSep2640Resources,
-  Sep2640SkillFileResource,
-  Sep2640SkillIndexResource,
-  Sep2640SkillMdResource,
-} from './sep-2640/resources';
+export { getSep2640Resources, Sep2640SkillFileResource, Sep2640SkillMdResource } from './sep-2640/resources';
 export {
   findAndLoadSkillByPath,
   findSkillByPath,
@@ -246,6 +228,7 @@ export { createSkillToolGuardHook, type SkillToolGuardHookOptions, type SkillToo
 export { ToolNotAllowedError, ToolApprovalRequiredError } from './errors/tool-not-allowed.error';
 export { SkillValidationError } from './errors/skill-validation.error';
 export { SkillBundleNotLoadedError } from './errors/skill-bundle-not-loaded.error';
+export { SkillResourceNotFoundError } from './errors/skill-resource-not-found.error';
 export type { SkillValidationResult, SkillValidationReport } from './errors/skill-validation.error';
 
 // Scope Helper

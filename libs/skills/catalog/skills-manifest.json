@@ -1176,10 +1176,10 @@
               "features": [
                 "Top-level `instructions` on `@FrontMcp` exposes a global system prompt to MCP clients",
                 "`skillsConfig.injectInstructions: 'append'` adds the skill catalog summary after the user prompt",
-                "The default, `'compact'`, adds one line with the skill count and the `skill://index.json` pointer instead",
+                "The default, `'compact'`, adds one line with the skill count and the `skills/list` pointer instead",
                 "Dynamic skills are picked up because the composer runs on every initialize request",
                 "The catalog only names skills the initializing caller may see (skill authorities and the `skills:filter` flow, e.g. feature flags)",
-                "Catalog summary is bounded at 16 KB with a truncation footer pointing at skill://index.json"
+                "Catalog summary is bounded at 16 KB with a truncation footer pointing at skills/list"
               ]
             }
           ]
@@ -1326,7 +1326,7 @@
               "level": "basic",
               "tags": ["config", "vercel", "lambda", "cloudflare", "session", "transport"],
               "features": [
-                "Serving without sessions: whether the server keeps sessions follows `transport.protocol` (`sessionMode` has no effect)",
+                "Serving without sessions: whether the server keeps sessions follows `transport.protocol` (`sessionMode` is removed in 2.0)",
                 "Using the `'stateless-api'` preset: no SSE, no streaming, pure request/response",
                 "Each request is standalone with no server-side state between invocations",
                 "Required for serverless targets (Vercel, Lambda, Cloudflare Workers)"

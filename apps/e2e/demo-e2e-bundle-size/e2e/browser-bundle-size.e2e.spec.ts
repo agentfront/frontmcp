@@ -145,8 +145,13 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +53 and +53: authProvidersVault.onStoreError (#1676)
   // Then +535 and +527: several connections per user and provider, and a tool's authProviders connection (#1678)
   // Then +11 and +19: the credentials work of #1705 and #1672-#1694 on the joined stack, measured together
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_411_474 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_418_670 },
+  // Then -1,577 and -1,578: the final Skills extension, the cache defaults and the removals (#1647, #1643, #1644)
+  // Then +447 and +445: a stdio caller's identity from auth.stdio (#1625)
+  // Then +331 and +333: ID-JAG identity assertions at the token endpoint (#1614)
+  // Then +329 and +327: DPoP-bound access tokens (#1614)
+  // Then -1 and +0: the auth chain on the joined stack, measured together (#1625, #1614)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_411_003 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_418_197 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -217,7 +222,12 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +491: CredentialStoreUnavailableError and authProvidersVault.onStoreError (#1676)
 // Then +719: several connections per user and provider, and a tool's authProviders connection (#1678)
 // Then -23: the credentials work of #1705 and #1672-#1694 on the joined stack, measured together
-const VITE_INITIAL_CHUNK_MAX_BYTES = 818_062;
+// Then -221: the final Skills extension, the cache defaults and the removals (#1647, #1643, #1644)
+// Then +320: a stdio caller's identity from auth.stdio (#1625)
+// Then +329: ID-JAG identity assertions at the token endpoint (#1614)
+// Then +312: DPoP-bound access tokens (#1614)
+// Then -5: the auth chain on the joined stack, measured together (#1625, #1614)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 818_797;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

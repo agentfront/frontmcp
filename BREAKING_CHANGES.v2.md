@@ -182,7 +182,7 @@ auth: { mode: 'local', authenticate: async () => ({ ok: true, sub: 'ada', claims
 
 **Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** medium
 
-FrontMCP 1.15 serves the final MCP Skills extension (SEP-2640) beside the draft surface it served before (#1642): `skills/list` entries carry `uri`, `frontmatter` and a `resources` manifest and page with `cursor` and `nextCursor`, `skills/get` and `resources/directory/read` are served, and a skill registered at runtime whose name breaks the Agent Skills rules is published under a name derived from its id. 2.0 removes the draft surface (#1647): `skill://index.json` and its template and archive entries, the `experimental` copy of the capability, `notifications/skills/list_changed`, the `skills/list` params `offset`, `limit`, `tags`, `sortBy`, `sortOrder` and `includeHidden` and the result fields `id`, `name`, `description`, `tags`, `priority`, `bundleVersion`, `total` and `hasMore`, the name-form and id-form alias URIs of a skill, and the `_meta["io.modelcontextprotocol.skills/path"]` key. An unknown skill or directory answers `-32602` instead of `-32002` or `-32003`, the Agent Skills name and description rules are enforced on every registration path (Skilled OpenAPI bundles included), and `skillDir()` files are served byte-for-byte. A generated CLI's `skills list --output json`, which prints the `skill://index.json` document in 1.x with each skill's `skills/list` fields added to its entry, prints the `skills/list` entries in 2.0, and its `skills read <name>`, which reads the `SKILL.md` at the skill's name-form URI in 1.x as 1.15.0 did, reads the skill's published URI. In 1.15 `skill://index.json`, `notifications/skills/list_changed`, the legacy `skills/list` params and the alias URIs each log a one-time notice the first time they are used, and registering a skill whose name breaks the rules logs a warning with the URI it is published at. To prepare: list skills with `skills/list` and its cursor, fetch one with `skills/get`, read its files at the URIs its entry lists, watch `notifications/resources/list_changed`, and give skills you register at runtime names that follow the rules.
+FrontMCP 1.15 serves the final MCP Skills extension (SEP-2640) beside the draft surface it served before (#1642): `skills/list` entries carry `uri`, `frontmatter` and a `resources` manifest and page with `cursor` and `nextCursor`, `skills/get` and `resources/directory/read` are served, and a skill registered at runtime whose name breaks the Agent Skills rules is published under a name derived from its id. 2.0 removes the draft surface (#1647): `skill://index.json` and its template and archive entries, the `experimental` copy of the capability, `notifications/skills/list_changed`, the `skills/list` params `offset`, `limit`, `tags`, `sortBy`, `sortOrder` and `includeHidden` and the result fields `id`, `name`, `description`, `tags`, `priority`, `bundleVersion`, `total` and `hasMore`, the name-form and id-form alias URIs of a skill, and the `_meta["io.modelcontextprotocol.skills/path"]` key. An unknown skill or directory, and one the caller may not read, answers `-32602` (`SkillResourceNotFoundError`, `data.code` `RESOURCE_NOT_FOUND`) instead of `-32002` or `-32003`. The Agent Skills name and description rules are enforced on every registration path: a `@Skill`, `skillDir()` or runtime skill that breaks them is refused, a Skilled OpenAPI bundle that breaks them is rolled back and the bundle before it kept, and an external provider's skill that breaks them is not served. `skillDir()` files, `SKILL.md` included, are served byte-for-byte, and the digests in an entry's `resources` are taken from those bytes. With a read-only external provider, `skills/list` lists the registered skills beside the provider's. A generated CLI's `skills list --output json`, which prints the `skill://index.json` document in 1.x with each skill's `skills/list` fields added to its entry, prints the `skills/list` entries in 2.0, and its `skills read <name>`, which reads the `SKILL.md` at the skill's name-form URI in 1.x as 1.15.0 did, reads the skill's published URI. In 1.15 `skill://index.json`, `notifications/skills/list_changed`, the legacy `skills/list` params and the alias URIs each log a one-time notice the first time they are used, and registering a skill whose name breaks the rules logs a warning with the URI it is published at. To prepare: list skills with `skills/list` and its cursor, fetch one with `skills/get`, read its files at the URIs its entry lists, watch `notifications/resources/list_changed`, and give skills you register at runtime names that follow the rules.
 
 **Before:**
 
@@ -1330,17 +1330,45 @@ await this.callTool('billing.refund', input);
 
 ## BC2-046: Concurrent identical cache misses run once
 
-**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low
 
-Concurrent identical calls that miss the cache wait for one execution (single-flight), in the memory and Redis stores: the 1.15.x option `singleFlight: true` becomes the default (#1643).
+In 1.x each of several concurrent identical calls that miss the cache runs the tool, unless the plugin sets `singleFlight: true` (1.15, #1628), and a plugin registered without `singleFlight`, `keyBy` or `partition` logs a notice at startup. In 2.0 single-flight is on by default (#1643), in the memory and Redis stores: the first call runs the tool, and identical calls wait for the entry it stores, on Redis across instances through a lock. A wait ends after `waitMs` (10 seconds by default), and the call then runs the tool itself; when the first call fails, a waiting call runs the tool too. Calls with other arguments, another caller or another `keyBy` value run on their own, and a hit is served as before. `singleFlight: false` keeps each miss running, and `singleFlight: { waitMs }` sets the wait. To prepare: set `singleFlight: true` on 1.15 and run your tests, or set `singleFlight: false` for a cached tool whose concurrent calls must each run.
+
+**Before:**
+
+```typescript
+// 1.x: three concurrent identical misses run the tool three times
+CachePlugin.init({ type: 'redis', config: { host: 'cache', port: 6379 } });
+```
+
+**After:**
+
+```typescript
+// 2.0: they run it once; singleFlight: false keeps each miss running
+CachePlugin.init({ type: 'redis', config: { host: 'cache', port: 6379 }, singleFlight: false });
+```
 
 **Automatic fix:** no
 
 ## BC2-047: The cache key holds the tenant and granted permissions
 
-**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** medium
 
-The default identity key adds the caller's tenant and a hash of the granted scopes and authorities, so 1.x entries are missed once: the 1.15.x `keyBy: keyByGrants` becomes the default (#1644).
+In 1.x the identity part of a cache key is the caller alone: their subject or client id with the token's issuer, the tenant when `auth.tenant` is set (#1630), or a verified session. One caller signed in with narrower and broader access at different times shares one entry, so a result computed under broader access can be served under narrower access; `keyBy: keyByGrants` (1.15) keeps them apart, and a plugin registered without `singleFlight`, `keyBy` or `partition` logs a notice at startup. In 2.0 the default `partition` is the new `'grants'` (#1644): the key holds the caller, their tenant, and a hash of their granted scopes, roles and permissions, the value `keyByGrants` returns. 1.x entries are missed once after the upgrade, and a caller whose grants change gets new entries. The startup notice is removed. `partition: 'caller'` keeps the 1.x key, for the plugin or one tool; `partition: 'token'`, `keyByIdentity: false` (one entry for every caller, without grants) and your own `keyBy` are unchanged. To prepare: set `keyBy: keyByGrants` on 1.15 to see the hit rate the 2.0 key gives, or set `partition: 'caller'` where every grant of a caller must share one entry.
+
+**Before:**
+
+```typescript
+// 1.x: alice with scope reports:read and alice with reports:read reports:admin share one entry
+CachePlugin.init({ type: 'memory' });
+```
+
+**After:**
+
+```typescript
+// 2.0: they get an entry each; partition: 'caller' keeps the 1.x key
+CachePlugin.init({ type: 'memory', partition: 'caller' });
+```
 
 **Automatic fix:** no
 
@@ -1464,27 +1492,73 @@ await createStorage({ type: 'upstash', upstash: { keyPrefix: 'app:' } })
 
 ## BC2-053: The pre-1.0 session options and transport.sessionMode are removed
 
-**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low
 
-`@FrontMcp({ session })` and `transport.sessionMode`, ignored since 1.0, are removed from the options and fail validation. 1.x already warns at startup for each.
+In 1.x the pre-1.0 `@FrontMcp({ session })` option (`session.sessionMode`, `session.platformDetection`) and `transport.sessionMode` are accepted and ignored: whether the server keeps sessions follows `transport.protocol`, and platform detection is `transport.platformDetection`; a value other than `'stateful'` logs a startup warning. In 2.0 both are removed: the TypeScript config types no longer have them, and a config that sets either fails validation (`session is removed (BC2-053)`, `transport.sessionMode is removed (BC2-053)`). `SessionOptions`, `SessionOptionsInput`, `SessionOptionsInterface`, `sessionOptionsSchema` and `SessionModeOption` are removed from `@frontmcp/sdk`; `transport.protocol` and `transport.platformDetection` are unchanged. To change: delete `session` and `transport.sessionMode`, which changes nothing at runtime; to serve without sessions set `transport.protocol: 'stateless-api'`, and move a `session.platformDetection` you meant to `transport.platformDetection`. `frontmcp upgrade` deletes both from an `@FrontMcp({...})` config.
 
-**Automatic fix:** no
+**Before:**
+
+```typescript
+// 1.x: accepted, ignored, and warned about at startup
+@FrontMcp({ session: { sessionMode: 'stateless' }, transport: { sessionMode: 'stateless' } })
+```
+
+**After:**
+
+```typescript
+// 2.0: sessions follow transport.protocol
+@FrontMcp({ transport: { protocol: 'stateless-api' } })
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
 
 ## BC2-054: Error classes nothing throws are removed
 
-**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low
 
-`InvalidResourceUriError`, `SessionMissingError`, `RemoteDisconnectError`, `RemoteAuthorizationError`, `RemoteTransportError`, `RemoteUnsupportedTransportError`, `RemoteCapabilityNotSupportedError` and `RemoteConfigurationError` are removed; they are `@deprecated` in 1.x.
+In 1.x `@frontmcp/sdk` exports eight error classes that nothing in FrontMCP throws, each `@deprecated`: `InvalidResourceUriError` (`INVALID_RESOURCE_URI`), `SessionMissingError` (`SESSION_MISSING`), `RemoteDisconnectError`, `RemoteAuthorizationError`, `RemoteTransportError`, `RemoteUnsupportedTransportError`, `RemoteCapabilityNotSupportedError` and `RemoteConfigurationError`. 2.0 removes them. Every error class FrontMCP throws or answers with stays, the other remote errors included (`RemoteConnectionError`, `RemoteTimeoutError`, `RemoteToolNotFoundError`, `RemoteAuthError`, ...), so no answer a client gets changes. To change: drop imports and `instanceof` checks of the removed classes, or check the class FrontMCP throws instead (`UnauthorizedError` for a missing session, `InvalidInputError` or `ResourceNotFoundError` for a bad resource URI); a server that threw one of them itself throws `ToolError` or its own `PublicMcpError` subclass.
+
+**Before:**
+
+```typescript
+// 1.x: exported and @deprecated, never thrown by FrontMCP
+import { RemoteTransportError, SessionMissingError } from '@frontmcp/sdk';
+
+if (error instanceof SessionMissingError) relogin();
+```
+
+**After:**
+
+```typescript
+// 2.0: removed; check the classes FrontMCP throws
+import { UnauthorizedError } from '@frontmcp/sdk';
+
+if (error instanceof UnauthorizedError) relogin();
+```
 
 **Automatic fix:** no
 
 ## BC2-055: The Orchestrated auth option aliases are removed
 
-**Package:** `@frontmcp/auth` | **Category:** removal | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/auth` | **Category:** removal | **Severity:** low
 
-`orchestratedLocalSchema`, `orchestratedRemoteSchema` and the `Orchestrated*Options` types, aliases of the `local`/`remote` ones, are removed; they are `@deprecated` in 1.x.
+In 1.x `@frontmcp/auth` and `@frontmcp/sdk` export `@deprecated` aliases from the time the local and remote modes were one `orchestrated` mode: `orchestratedLocalSchema`, `orchestratedRemoteSchema`, `OrchestratedLocalOptions(Input)`, `OrchestratedRemoteOptions(Input)`, `OrchestratedAuthOptions(Input)`, `OrchestratedLocalOptionsInterface`, `OrchestratedRemoteOptionsInterface`, `OrchestratedAuthOptionsInterface` and `OrchestratedType`. 2.0 removes them. The names they aliased are unchanged (`localAuthSchema`, `remoteAuthSchema`, `LocalAuthOptions`, `RemoteAuthOptions`, `LocalOrRemoteAuthOptions` and their `Input` and `Interface` forms), as are `isOrchestratedLocal()` and `isOrchestratedRemote()`. To change: import the names they aliased; for `OrchestratedType`, use `'local' | 'remote'`. `frontmcp upgrade` renames the imports and their uses, keeping an `as` alias.
 
-**Automatic fix:** no
+**Before:**
+
+```typescript
+// 1.x: deprecated aliases
+import { orchestratedLocalSchema, type OrchestratedLocalOptions } from '@frontmcp/auth';
+```
+
+**After:**
+
+```typescript
+// 2.0: the names they aliased
+import { localAuthSchema, type LocalAuthOptions } from '@frontmcp/auth';
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
 
 ## BC2-056: CodeCall's and the dashboard's tools are named with .
 
@@ -1743,6 +1817,34 @@ const keys = await createKeyPersistence({ type: 'indexeddb' });
 const keys = await createKeyPersistence({ type: 'indexeddb' });
 // 2.0: over plain http:// (no WebCrypto), give a key kept outside browser storage
 const keysOverHttp = await createKeyPersistence({ type: 'indexeddb', encryptionKey });
+```
+
+**Automatic fix:** no
+
+## BC2-080: A DPoP-bound access token is never accepted as a bearer token
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a verified access token was served whatever its claims, so a token an identity provider had bound to a client's key (`cnf.jkt`, RFC 9449) was accepted with `Authorization: Bearer`, by anyone holding it. In 2.0 such a token is sender-constrained (#1614): it is accepted only with the `DPoP` scheme and a `DPoP` proof signed by the bound key for that request, and only by a server with `auth.dpop` (transparent, local and remote mode). Sent as a bearer token it is refused with 401 `invalid_token`, also on a server without `auth.dpop`, which can't check the proof; a token sent with the `DPoP` scheme that is not bound is refused the same way. Tokens without `cnf.jkt` are unchanged, and so is a server whose identity provider issues none. To change: if your identity provider issues DPoP-bound tokens, set `auth: { ..., dpop: {} }` and have your clients send proofs (`dpopFetch()` from `@frontmcp/auth`); otherwise configure the provider to issue bearer tokens for this server.
+
+**Before:**
+
+```typescript
+// 1.x: transparent mode, a provider token carrying cnf.jkt, sent as a bearer token
+POST /mcp  Authorization: Bearer eyJ...  (payload: { "sub": "u1", "cnf": { "jkt": "0ZcOCORZ..." } })
+HTTP/1.1 200 OK
+```
+
+**After:**
+
+```typescript
+// 2.0: the same request
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", error="invalid_token",
+  error_description="A DPoP-bound access token must be sent with the DPoP scheme"
+// 2.0, with auth.dpop: the token with the DPoP scheme and a proof by its key
+POST /mcp  Authorization: DPoP eyJ...  DPoP: eyJ0eXAiOiJkcG9wK2p3dCIs...
+HTTP/1.1 200 OK
 ```
 
 **Automatic fix:** no

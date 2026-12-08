@@ -4,16 +4,21 @@ import {
   createTokenStorageAdapter,
   DcrClientRegistry,
   deriveAuthorizationId,
+  DpopProofError,
   grantScopes,
+  IdJagError,
+  IdJagVerifier,
   InMemoryAuthorizationStore,
   InMemoryConsentStore,
   InMemoryFederatedAuthSessionStore,
   InMemoryOrchestratedTokenStore,
+  isAnonymousSubject,
   isGrantRedeemedError,
   isPersistentTokenStorage,
   isRedisTokenStorage,
   isSqliteTokenStorage,
   JwksService,
+  JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
   meetsRecordedClientAuth,
   refreshTokenFamilyOfCode,
@@ -27,12 +32,15 @@ import {
   tokenStorageKeyHashSecret,
   tokenVerifyFailureOf,
   verifyClientAssertion,
+  verifyDpopProof,
   verifyPkce,
   type AuthorizationStore,
   type ClientAssertionInput,
   type ConsentStore,
   type DcrRegistryConfig,
+  type DpopOptions,
   type FederatedAuthSessionStore,
+  type IdJagOptions,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
   type RegisteredClient,
@@ -143,7 +151,8 @@ export interface UserInfo {
  */
 export interface TokenResponse {
   access_token: string;
-  token_type: 'Bearer';
+  /** `DPoP` for a token bound to the client's DPoP key (RFC 9449 §5). */
+  token_type: 'Bearer' | 'DPoP';
   expires_in: number;
   refresh_token?: string;
   scope?: string;
@@ -469,6 +478,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * would write and read back its own nonce and both would win.
    */
   private ticketReplayStorage?: Promise<StorageAdapter>;
+  private idJagVerifier?: IdJagVerifier;
 
   /**
    * Per-session encrypted credential vault (Checkpoint 3b). Backs
@@ -1298,8 +1308,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     consentMetadata?: ConsentMetadata,
     /** The issuer to name (`iss`): {@link issuerFor} the request. Default: the boot-time issuer. */
     issuer?: string,
+    /** The thumbprint of the DPoP key the token is bound to (`cnf.jkt`, RFC 9449 §6). */
+    dpopJkt?: string,
   ): Promise<string> {
     const claims = this.accessTokenClaims(user, scopes, consentMetadata);
+    if (dpopJkt !== undefined) claims['cnf'] = { jkt: dpopJkt };
 
     const { SignJWT } = await loadJose();
     const jwt = new SignJWT(claims)
@@ -1331,6 +1344,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     issuer?: string,
     /** The client assertion a `private_key_jwt` client authenticates with (RFC 7523). */
     clientAssertion?: ClientAssertionInput,
+    /** The thumbprint of the DPoP key the request proved: the token is bound to it. */
+    dpopJkt?: string,
   ): Promise<TokenResponse | { error: string; error_description: string }> {
     // Authenticate confidential clients (RFC 6749 §2.3 / §3.2.1). Public and
     // unregistered / CIMD clients ('none' / 'unknown') carry no secret and are
@@ -1449,7 +1464,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // Every token names the resource it is for (#269); the authorize flow
     // records one, `defaultAudience` covers a grant that predates that.
     const resource = codeRecord.resource ?? defaultAudience;
-    const accessToken = await this.signAccessToken(user, codeRecord.scopes, resource, consentMetadata, issuer);
+    const accessToken = await this.signAccessToken(user, codeRecord.scopes, resource, consentMetadata, issuer, dpopJkt);
 
     // Migrate tokens from pending to real authorization ID (for federated auth)
     let providerTokensId: string | undefined;
@@ -1461,7 +1476,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     this.logger.info(`Tokens issued for user: ${user.sub}`);
     const tokens: TokenResponse = {
       access_token: accessToken,
-      token_type: 'Bearer',
+      token_type: dpopJkt === undefined ? 'Bearer' : 'DPoP',
       expires_in: this.accessTokenTtlSeconds,
       scope: codeRecord.scopes.join(' '),
     };
@@ -1489,6 +1504,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       providerTokensId,
       clientAuthMethod: clientAuthMethodToRecord(codeRecord.clientAuthMethod, declared.authMethod),
       familyId: refreshTokenFamilyOfCode(code),
+      dpopJkt: isPublicClientAuth(declared.authMethod) ? dpopJkt : undefined,
     });
     await this.authorizationStore.storeRefreshToken(refreshTokenRecord);
     // Bind the issued refresh token to the (already used-marked) code so a later
@@ -1517,7 +1533,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    */
   private async checkDeclaredGrant(
     clientId: string,
-    grantType: 'authorization_code' | 'refresh_token',
+    grantType: 'authorization_code' | 'refresh_token' | typeof JWT_BEARER_GRANT_TYPE,
     clientAssertion: ClientAssertionInput | undefined,
     registered: RegisteredClient | undefined,
   ): Promise<
@@ -1615,6 +1631,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     issuer?: string,
     /** The client assertion a `private_key_jwt` client authenticates with (RFC 7523). */
     clientAssertion?: ClientAssertionInput,
+    /** The thumbprint of the DPoP key the request proved: the token is bound to it. */
+    dpopJkt?: string,
   ): Promise<TokenResponse | { error: string; error_description: string }> {
     // Read first: a token not live at this read was replaced before this request, which ends its family below
     const tokenRecord = await this.authorizationStore.getRefreshToken(refreshToken);
@@ -1652,6 +1670,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       return { error: 'invalid_client', error_description: 'Client authentication failed' };
     }
 
+    if (tokenRecord.dpopJkt !== undefined && tokenRecord.dpopJkt !== dpopJkt) {
+      this.logger.warn('Refresh token is bound to a DPoP key the request did not prove');
+      return { error: 'invalid_dpop_proof', error_description: 'The refresh token is bound to another DPoP key' };
+    }
+
     // Generate new access token — rebuild the identity + consent/progressive-
     // auth metadata from the stored refresh record so the refreshed token keeps
     // its `consent` / `authorized_apps` / custom claims. Without this the tool
@@ -1678,7 +1701,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         : undefined;
     // A refresh token issued before tokens named their resource gets one now (#269).
     const resource = tokenRecord.resource ?? defaultAudience;
-    const accessToken = await this.signAccessToken(user, tokenRecord.scopes, resource, consentMetadata, issuer);
+    const accessToken = await this.signAccessToken(
+      user,
+      tokenRecord.scopes,
+      resource,
+      consentMetadata,
+      issuer,
+      dpopJkt,
+    );
     // Provider tokens are copied to the new access token, and leave the old one only once the rotation succeeded.
     const sourceId = tokenRecord.providerTokensId;
     const copiedTo = sourceId ? await this.copyProviderTokens(sourceId, accessToken) : undefined;
@@ -1706,6 +1736,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       skippedProviderIds: tokenRecord.skippedProviderIds,
       providerTokensId: copiedTo ?? sourceId,
       clientAuthMethod: clientAuthMethodToRecord(tokenRecord.clientAuthMethod, declared.authMethod),
+      dpopJkt: tokenRecord.dpopJkt,
     });
     try {
       await this.authorizationStore.rotateRefreshToken(refreshToken, newRefreshRecord);
@@ -1729,7 +1760,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     return {
       access_token: accessToken,
-      token_type: 'Bearer',
+      token_type: dpopJkt === undefined ? 'Bearer' : 'DPoP',
       expires_in: this.accessTokenTtlSeconds,
       refresh_token: newRefreshRecord.token,
       scope: tokenRecord.scopes.join(' '),
@@ -1762,6 +1793,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     requestedScopes: string[];
     audience: string;
     issuer: string;
+    dpopJkt?: string;
   }): Promise<TokenResponse | { error: string; error_description: string }> {
     const invalidClient = { error: 'invalid_client', error_description: 'Client authentication failed' };
     const client = this.dcrClientRegistryImpl.get(request.clientId);
@@ -1798,6 +1830,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       client_id: client.client_id,
       gty: 'client_credentials',
       scope: scopes.join(' '),
+      ...(request.dpopJkt !== undefined && { cnf: { jkt: request.dpopJkt } }),
     })
       .setProtectedHeader(this.tokenKeys.protectedHeader())
       .setIssuedAt()
@@ -1809,10 +1842,156 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     this.logger.info(`Machine token issued to client: ${client.client_id}`);
     return {
       access_token: accessToken,
-      token_type: 'Bearer',
+      token_type: request.dpopJkt === undefined ? 'Bearer' : 'DPoP',
       expires_in: this.accessTokenTtlSeconds,
       ...(scopes.length > 0 ? { scope: scopes.join(' ') } : {}),
     };
+  }
+
+  /** `auth.dpop`: the token endpoint binds tokens to the key of a request that sends a DPoP proof. */
+  get dpopOptions(): DpopOptions | undefined {
+    return (this.options as { dpop?: DpopOptions }).dpop;
+  }
+
+  /**
+   * Verify the DPoP proof of a token request (RFC 9449 §5): `htm` POST, `htu` the token endpoint, no access token.
+   * @returns the thumbprint of its key, or the refusal
+   */
+  async verifyTokenRequestProof(proof: string, url: string): Promise<{ jkt: string } | { refusal: string }> {
+    const options = this.dpopOptions;
+    try {
+      const { jkt } = await verifyDpopProof({
+        proof,
+        method: 'POST',
+        url,
+        algorithms: options?.algorithms,
+        maxAgeSeconds: options?.proofMaxAgeSeconds,
+        claimOnce: (key, ttlMs) => this.claimOnce(key, ttlMs),
+      });
+      return { jkt };
+    } catch (err) {
+      if (!(err instanceof DpopProofError)) throw err;
+      this.logger.warn(`DPoP proof refused at token endpoint: ${err.reason}`);
+      return { refusal: err.reason };
+    }
+  }
+
+  /** Whether `/oauth/token` redeems ID-JAGs (`urn:ietf:params:oauth:grant-type:jwt-bearer`): `auth.idJag` is set. */
+  isIdJagEnabled(): boolean {
+    return this.idJagOptions !== undefined;
+  }
+
+  private get idJagOptions(): IdJagOptions | undefined {
+    return (this.options as { idJag?: IdJagOptions }).idJag;
+  }
+
+  /**
+   * Redeem an ID-JAG (SEP-990, draft-ietf-oauth-identity-assertion-authz-grant §4.4): the client authenticates as
+   * registered (a public client by its id alone), the ID-JAG is verified for it, and the access token names the
+   * ID-JAG's subject (after the issuer's `subjectPrefix`), its client, and the ID-JAG's scopes within
+   * `allowedScopes`. Its audience is this server. No refresh token: the client presents the ID-JAG again (§4.4.3).
+   */
+  async issueIdJagToken(request: {
+    clientId: string;
+    clientSecret?: string;
+    clientAssertion: ClientAssertionInput;
+    assertion: string;
+    requestedScopes: string[];
+    audience: string;
+    issuer: string;
+    isThisResource(resource: string): boolean;
+    dpopJkt?: string;
+  }): Promise<TokenResponse | { error: string; error_description: string }> {
+    const options = this.idJagOptions;
+    if (!options) {
+      return { error: 'unsupported_grant_type', error_description: 'This server does not accept identity assertions' };
+    }
+    const authenticated = await this.authenticateIdJagClient(request);
+    if (authenticated) return authenticated;
+
+    this.idJagVerifier ??= new IdJagVerifier(options);
+    let claims: Awaited<ReturnType<IdJagVerifier['verify']>>;
+    try {
+      claims = await this.idJagVerifier.verify({
+        assertion: request.assertion,
+        audience: request.issuer,
+        clientId: request.clientId,
+        isThisResource: request.isThisResource,
+      });
+    } catch (err) {
+      if (!(err instanceof IdJagError)) throw err;
+      this.logger.warn(`Identity assertion refused at token endpoint: ${err.reason}`);
+      return { error: 'invalid_grant', error_description: err.message };
+    }
+    if (claims.cnf !== undefined && (claims.cnf.jkt === undefined || claims.cnf.jkt !== request.dpopJkt)) {
+      return {
+        error: 'invalid_grant',
+        error_description: 'The identity assertion is bound to a key the request did not prove',
+      };
+    }
+
+    const subject = `${this.idJagVerifier.issuerConfig(claims.iss)?.subjectPrefix ?? ''}${claims.sub}`;
+    if (isAnonymousSubject(subject) || this.isReservedPersonSubject(subject)) {
+      return { error: 'invalid_grant', error_description: 'The identity assertion names a reserved subject' };
+    }
+    const allowedScopes = (this.options as { allowedScopes?: string[] }).allowedScopes;
+    const assertedScopes = grantScopes(claims.scope?.split(' ') ?? [], allowedScopes);
+    const scopes = request.requestedScopes.length
+      ? assertedScopes.filter((scope) => request.requestedScopes.includes(scope))
+      : assertedScopes;
+
+    const { SignJWT } = await loadJose();
+    const accessToken = await new SignJWT({
+      sub: subject,
+      client_id: request.clientId,
+      scope: scopes.join(' '),
+      ...(claims.email !== undefined && { email: claims.email }),
+      ...(claims.name !== undefined && { name: claims.name }),
+      ...(claims.tenant !== undefined && { tenant: claims.tenant }),
+      ...(request.dpopJkt !== undefined && { cnf: { jkt: request.dpopJkt } }),
+    })
+      .setProtectedHeader(this.tokenKeys.protectedHeader())
+      .setIssuedAt()
+      .setIssuer(request.issuer)
+      .setAudience(request.audience)
+      .setExpirationTime(`${this.accessTokenTtlSeconds}s`)
+      .setJti(randomUUID())
+      .sign(await this.tokenKeys.signingKey());
+    this.logger.info(`Token issued for an identity assertion to client: ${request.clientId}`);
+    return {
+      access_token: accessToken,
+      token_type: request.dpopJkt === undefined ? 'Bearer' : 'DPoP',
+      expires_in: this.accessTokenTtlSeconds,
+      ...(scopes.length > 0 ? { scope: scopes.join(' ') } : {}),
+    };
+  }
+
+  /** Authenticate the client of a jwt-bearer request as registered: undefined when it may redeem an ID-JAG. */
+  private async authenticateIdJagClient(request: {
+    clientId: string;
+    clientSecret?: string;
+    clientAssertion: ClientAssertionInput;
+  }): Promise<{ error: string; error_description: string } | undefined> {
+    const invalidClient = { error: 'invalid_client', error_description: 'Client authentication failed' };
+    const registered = await this.dcrClientRegistryImpl.load(request.clientId);
+    const isCimdClient = !!this.cimdService?.enabled && this.cimdService.isCimdClientId(request.clientId);
+    if (!registered && !isCimdClient) {
+      this.logger.warn('Client authentication failed at token endpoint (jwt-bearer): unknown client');
+      return invalidClient;
+    }
+    if (registered && registered.token_endpoint_auth_method !== 'none') {
+      if (!(await this.authenticatesClient(registered, request))) {
+        this.logger.warn('Client authentication failed at token endpoint (jwt-bearer)');
+        return invalidClient;
+      }
+    }
+    const declared = await this.checkDeclaredGrant(
+      request.clientId,
+      JWT_BEARER_GRANT_TYPE,
+      request.clientAssertion,
+      registered,
+    );
+    return 'error' in declared ? declared : undefined;
   }
 
   /** Whether the request authenticates the client by the method it was registered with: its secret, or its key. */
@@ -2590,4 +2769,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (!isOrchestratedMode(this.options) || this.options.refresh?.enabled === false) return 0;
     return (this.options.refresh?.skewSeconds ?? 60) * 1000;
   }
+}
+
+/** Whether a client authenticates with nothing but its id (`none`, or unknown): its refresh tokens carry its DPoP key. */
+function isPublicClientAuth(authMethod: string | undefined): boolean {
+  return authMethod === undefined || authMethod === 'none';
 }

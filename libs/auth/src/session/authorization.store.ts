@@ -285,6 +285,8 @@ export interface RefreshTokenRecord {
    * Absent on records written before it was kept.
    */
   clientAuthMethod?: string;
+  /** The thumbprint of the DPoP key a public client's grant is bound to: a refresh must prove it (RFC 9449 §5). */
+  dpopJkt?: string;
 }
 
 /**
@@ -405,6 +407,7 @@ export interface CreateRefreshTokenRecordParams {
   selectedProviderIds?: string[];
   skippedProviderIds?: string[];
   providerTokensId?: string;
+  dpopJkt?: string;
   clientAuthMethod?: string;
   /** The family the token joins: a new one by default. The token's value starts with it, so it names it for good. */
   familyId?: string;
@@ -537,6 +540,7 @@ export function buildRefreshTokenRecord(params: CreateRefreshTokenRecordParams):
     skippedProviderIds: params.skippedProviderIds,
     providerTokensId: params.providerTokensId,
     clientAuthMethod: params.clientAuthMethod,
+    ...(params.dpopJkt !== undefined && { dpopJkt: params.dpopJkt }),
   };
 }
 

@@ -53,14 +53,14 @@ const bundle = {
   skills: [
     {
       id: 'invoices',
-      name: 'Invoices',
+      name: 'invoices',
       description: 'Look up and refund invoices.',
       instructions: '# Invoices\nUse getInvoice.',
       operationIds: ['getInvoice', 'refundInvoice', 'exportInvoices'],
     },
     {
       id: 'billing-admin',
-      name: 'Billing administration',
+      name: 'billing-admin',
       description: 'Void invoices.',
       instructions: '# Admin\nSecret runbook: void with voidInvoice.',
       operationIds: ['voidInvoice'],
@@ -224,17 +224,15 @@ describe('search_skill and the tools/list catalog only show skills the caller ma
     const describe = async (caller: DirectAuthContext) =>
       (await server.listTools({ authContext: caller })).tools.find((t) => t.name === 'search_skill')?.description ?? '';
 
-    expect(await describe(MALLORY)).not.toContain('Billing administration');
-    expect(await describe(ALICE)).toContain('Billing administration');
+    expect(await describe(MALLORY)).not.toContain('billing-admin');
+    expect(await describe(ALICE)).toContain('billing-admin');
     // A later caller's catalog must not leak into an earlier one's.
-    expect(await describe(MALLORY)).not.toContain('Billing administration');
+    expect(await describe(MALLORY)).not.toContain('billing-admin');
   });
 });
 
 describe("the SDK's skill surfaces hide a bundle skill the caller may not use", () => {
-  // Published under a name derived from its id, as its own name breaks the Agent Skills rules
   const ADMIN_SKILL_MD = 'skill://billing-admin/SKILL.md';
-  const ADMIN_NAME_ALIAS = 'skill://Billing%20administration/SKILL.md';
   const text = (result: Awaited<ReturnType<DirectMcpServer['readResource']>>) =>
     result.contents.map((c) => ('text' in c ? c.text : '')).join('');
 
@@ -243,23 +241,10 @@ describe("the SDK's skill surfaces hide a bundle skill the caller may not use", 
     await server.callTool('search_skill', { query: 'invoices' }, { authContext: ALICE });
   });
 
-  it('skill://index.json lists it only for a caller who satisfies its requiredAuthorities', async () => {
-    const asMallory = text(await server.readResource('skill://index.json', { authContext: MALLORY }));
-    const asAlice = text(await server.readResource('skill://index.json', { authContext: ALICE }));
-
-    expect(asMallory).toContain('Invoices');
-    expect(asMallory).not.toContain('Billing administration');
-    expect(asAlice).toContain('Billing administration');
-    expect(asAlice).toContain(ADMIN_SKILL_MD);
+  it("its SKILL.md is not found for a caller who doesn't satisfy its requiredAuthorities", async () => {
+    await expect(server.readResource(ADMIN_SKILL_MD, { authContext: MALLORY })).rejects.toThrow(/not found/i);
+    expect(text(await server.readResource(ADMIN_SKILL_MD, { authContext: ALICE }))).toContain('Secret runbook');
   });
-
-  it.each([ADMIN_SKILL_MD, ADMIN_NAME_ALIAS])(
-    "its SKILL.md is not found at %s for a caller who doesn't satisfy its requiredAuthorities",
-    async (uri) => {
-      await expect(server.readResource(uri, { authContext: MALLORY })).rejects.toThrow(/not found/i);
-      expect(text(await server.readResource(uri, { authContext: ALICE }))).toContain('Secret runbook');
-    },
-  );
 
   it('resources/list lists its SKILL.md only for a caller who satisfies its requiredAuthorities', async () => {
     const listed = async (caller: DirectAuthContext) =>
@@ -290,20 +275,18 @@ describe("a bundle skill's SKILL.md lists the actions the caller may run", () =>
     await server.callTool('search_skill', { query: 'invoices' }, { authContext: ALICE });
   });
 
-  it.each(['skill://Invoices/SKILL.md', 'skill://invoices/SKILL.md'])(
-    '%s leaves out the actions the caller cannot run, as load_skill does',
-    async (uri) => {
-      const asMallory = text(await server.readResource(uri, { authContext: MALLORY }));
-      const asFran = text(await server.readResource(uri, { authContext: FRAN }));
+  it('leaves out of skill://invoices/SKILL.md the actions the caller cannot run, as load_skill does', async () => {
+    const uri = 'skill://invoices/SKILL.md';
+    const asMallory = text(await server.readResource(uri, { authContext: MALLORY }));
+    const asFran = text(await server.readResource(uri, { authContext: FRAN }));
 
-      expect(asMallory).toContain('## Actions\n\nRun one with `execute_action` ({ actionId, input })');
-      expect(actionIds(asMallory)).toEqual(['getInvoice', 'refundInvoice']);
-      expect(actionIds(asFran)).toEqual(['getInvoice', 'refundInvoice', 'exportInvoices']);
-    },
-  );
+    expect(asMallory).toContain('## Actions\n\nRun one with `execute_action` ({ actionId, input })');
+    expect(actionIds(asMallory)).toEqual(['getInvoice', 'refundInvoice']);
+    expect(actionIds(asFran)).toEqual(['getInvoice', 'refundInvoice', 'exportInvoices']);
+  });
 
   it("gives each action load_skill's summary and schemas", async () => {
-    const skillMd = text(await server.readResource('skill://Invoices/SKILL.md', { authContext: MALLORY }));
+    const skillMd = text(await server.readResource('skill://invoices/SKILL.md', { authContext: MALLORY }));
     const { skill } = structured<{
       skill: {
         actions: Array<{ actionId: string; summary: string; inputJsonSchema: unknown; outputJsonSchema: unknown }>;

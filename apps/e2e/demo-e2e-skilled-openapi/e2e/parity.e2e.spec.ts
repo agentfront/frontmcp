@@ -72,7 +72,7 @@ const CREATE_THEN_GET_INVOICE =
 const TOOL_CALLS: readonly ParityCall[] = [
   { name: 'search_skill', args: { query: 'refund invoice' }, succeeds: true },
   { name: 'search_skill', args: { query: 'billing', tags: ['reports'] }, succeeds: true },
-  { name: 'load_skill', args: { skillId: 'Invoices' }, succeeds: true },
+  { name: 'load_skill', args: { skillId: 'invoices' }, succeeds: true },
   { name: 'load_skill', args: { skillIds: ['invoices', 'reports'] }, succeeds: true },
   { name: 'load_skill', args: { skillId: 'billing-admin' }, succeeds: false },
   { name: 'run_workflow', args: { script: CREATE_THEN_GET_INVOICE }, succeeds: true },

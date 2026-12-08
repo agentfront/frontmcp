@@ -13,11 +13,19 @@ import {
 } from '@frontmcp/protocol';
 
 import { servesClaudeCodeChannels } from '../channel/channel.utils';
-import { ServerRequestTokens, type HttpOutput, type HttpReadableLike, type StdioRequestOrigin } from '../common';
+import {
+  authInfoFromAuthorization,
+  ServerRequestTokens,
+  type Authorization,
+  type HttpOutput,
+  type HttpReadableLike,
+  type StdioRequestOrigin,
+} from '../common';
 import { type Scope } from '../scope';
 import {
   INITIALIZE_PROTOCOL_VERSIONS,
   isProtocol20260728Request,
+  resolveTaskPrincipal,
   unsupportedProtocolVersionError,
 } from './mcp-20260728';
 import { mcpFlowErrorOutput } from './mcp-refusal';
@@ -27,8 +35,10 @@ type MessageExtra = Parameters<NonNullable<Transport['onmessage']>>[1];
 
 export interface StdioRevisionRouterOptions {
   scope: Scope;
-  /** Names the connection; it owns the tasks its 2026-07-28 requests create. */
+  /** Names the connection; it owns the tasks its 2026-07-28 requests create when no `authorization` names a caller. */
   principal: string;
+  /** The caller `auth.stdio` names: every request is served as this caller, who owns its tasks. */
+  authorization?: Authorization;
 }
 
 /** A stream the client ends by cancelling it, so it never owes a reply. */
@@ -217,11 +227,17 @@ export class StdioRevisionRouter implements Transport {
     }
   }
 
+  private get callerPrincipal(): string {
+    const { authorization, principal } = this.options;
+    return authorization ? resolveTaskPrincipal({ ...authInfoFromAuthorization(authorization) }) : principal;
+  }
+
   private async runFlow(
     message: JSONRPCRequest | JSONRPCNotification,
     signal: AbortSignal,
   ): Promise<HttpOutput | undefined> {
-    const origin: StdioRequestOrigin = { principal: this.options.principal, signal };
+    const { authorization } = this.options;
+    const origin: StdioRequestOrigin = { principal: this.callerPrincipal, signal };
     const request = {
       method: 'POST',
       path: '/',
@@ -230,6 +246,7 @@ export class StdioRevisionRouter implements Transport {
       query: {},
       body: message,
       [ServerRequestTokens.stdio]: origin,
+      ...(authorization && { [ServerRequestTokens.auth]: authorization }),
     };
     try {
       return await this.options.scope.runFlow('handle:mcp-202607280728', { request, response: {} });

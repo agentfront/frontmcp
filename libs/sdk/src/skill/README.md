@@ -85,13 +85,14 @@ Skills are exposed through multiple MCP interfaces:
 
 **MCP Resources (SEP-2640 `skill://` URI scheme):**
 
-- **sep-2640/resources/skill-index.resource.ts** — `skill://index.json` static resource (agentskills.io discovery document listing every MCP-visible skill)
 - **sep-2640/resources/skill-md.resource.ts** — `skill://{+skillPath}/SKILL.md` template returning the **raw** SKILL.md (frontmatter + body) so the result is identical to a filesystem-sourced skill, per SEP-2640's "Hosts: Unified Treatment of Filesystem and MCP Skills" guidance
 - **sep-2640/resources/skill-file.resource.ts** — `skill://{+skillPath}/{+filePath}` template exposing every file inside a skill directory (`references/`, `examples/`, `scripts/`, `assets/`, top-level `LICENSE`, etc.) with path-traversal protection
 
 `{+skillPath}` may be a single segment (`git-workflow`) or nested
 (`acme/billing/refunds`). The final segment MUST equal the skill's
-frontmatter `name`. The legacy plural `skills://` scheme has been removed.
+frontmatter `name`. The legacy plural `skills://` scheme has been removed. A skill
+loaded with `skillDir()` serves its files byte-for-byte, `SKILL.md` included. A
+`skill://` URI that serves nothing the caller may read answers `-32602`.
 
 Both resource templates support auto-complete for `skillPath` and `filePath` parameters.
 
@@ -99,12 +100,13 @@ Both resource templates support auto-complete for `skillPath` and `filePath` par
 
 - **flows/search-skills.flow.ts** - `skills:search` MCP flow for skill discovery
 - **flows/load-skill.flow.ts** - `skills:load` MCP flow for loading skill content
+- **flows/list-skills.flow.ts**, **flows/get-skill.flow.ts**, **flows/read-skill-directory.flow.ts** - `skills:list`, `skills:get` and `resources:read-directory`, the hookable flows behind `skills/list`, `skills/get` and `resources/directory/read`
 
 **MCP Custom Methods (for DirectClient):**
 
 - `skills/search` - Search for skills via MCP protocol
 - `skills/load` - Load skills by ID via MCP protocol
-- `skills/list` - List available skills via MCP protocol
+- `skills/list` - The SEP-2640 entries (`uri`, `frontmatter`, `resources`), paged by `cursor`; changes are announced with `notifications/resources/list_changed`
 
 See `libs/sdk/src/transport/mcp-handlers/skills-*.handler.ts` for MCP handler implementations.
 
@@ -545,7 +547,6 @@ libs/sdk/src/
 │   │   ├── sep-2640.resource-helpers.ts
 │   │   └── resources/
 │   │       ├── index.ts
-│   │       ├── skill-index.resource.ts            ← skill://index.json
 │   │       ├── skill-md.resource.ts               ← skill://{+skillPath}/SKILL.md
 │   │       └── skill-file.resource.ts             ← skill://{+skillPath}/{+filePath}
 │   ├── session/

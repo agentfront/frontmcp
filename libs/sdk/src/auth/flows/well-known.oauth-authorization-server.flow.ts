@@ -1,7 +1,12 @@
 // auth/flows/well-known.oauth-authorization-server.flow.ts
 import 'reflect-metadata';
 
-import { advertisedScopes, CLIENT_ASSERTION_SIGNING_ALGORITHMS } from '@frontmcp/auth';
+import {
+  advertisedScopes,
+  CLIENT_ASSERTION_SIGNING_ALGORITHMS,
+  ID_JAG_GRANT_PROFILE,
+  JWT_BEARER_GRANT_TYPE,
+} from '@frontmcp/auth';
 import { trimSlash } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { isProduction } from '@frontmcp/utils';
@@ -28,6 +33,7 @@ import {
 } from '../../common';
 import { FlowInputMissingError } from '../../errors/sdk.errors';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { dpopAlgorithmsOf, dpopOptionsOf } from '../dpop-binding';
 
 /**
  * Resolve whether the local-AS Dynamic Client Registration endpoint is active
@@ -58,7 +64,7 @@ function resolveClientCredentials(auth: unknown): { enabled: boolean; keyClients
   return { enabled, keyClients: enabled && keyClients };
 }
 
-const grantTypeSchema = z.enum(['authorization_code', 'refresh_token', 'client_credentials']);
+const grantTypeSchema = z.enum(['authorization_code', 'refresh_token', 'client_credentials', JWT_BEARER_GRANT_TYPE]);
 
 const inputSchema = httpInputSchema;
 
@@ -111,6 +117,8 @@ export const wellKnownAsStateSchema = z.object({
     .default(['none', 'client_secret_basic', 'client_secret_post']),
   grantTypes: z.array(grantTypeSchema).default(['authorization_code', 'refresh_token']),
   dcrEnabled: z.boolean().default(true),
+  // The token endpoint redeems ID-JAGs (`auth.idJag`, SEP-990)
+  idJagEnabled: z.boolean().default(false),
   isOrchestrated: z.boolean(),
   // CIMD support
   cimdEnabled: z.boolean().default(true),
@@ -186,6 +194,7 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
     }
 
     const clientCredentials = resolveClientCredentials(metadata.auth);
+    const idJagEnabled = !!metadata.auth && isOrchestratedMode(metadata.auth) && !!metadata.auth.idJag;
 
     this.state.set(
       wellKnownAsStateSchema.parse({
@@ -200,9 +209,13 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
           cimdEnabled || clientCredentials.keyClients
             ? ['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt']
             : ['none', 'client_secret_basic', 'client_secret_post'],
-        grantTypes: clientCredentials.enabled
-          ? ['authorization_code', 'refresh_token', 'client_credentials']
-          : ['authorization_code', 'refresh_token'],
+        grantTypes: [
+          'authorization_code',
+          'refresh_token',
+          ...(clientCredentials.enabled ? (['client_credentials'] as const) : []),
+          ...(idJagEnabled ? [JWT_BEARER_GRANT_TYPE] : []),
+        ],
+        idJagEnabled,
         // #462 — advertise registration_endpoint only when local-AS DCR is
         // actually active (explicit auth.dcr.enabled, else dev/prod default).
         dcrEnabled: resolveDcrEnabled(metadata.auth),
@@ -222,11 +235,14 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
       tokenEndpointAuthMethods,
       grantTypes,
       dcrEnabled,
+      idJagEnabled,
       isOrchestrated,
       cimdEnabled,
     } = this.state.required;
     // Orchestrated => gateway is the AS
     if (isOrchestrated) {
+      // RFC 9449 §5.1: the token endpoint binds tokens to a DPoP key with `auth.dpop`
+      const dpop = dpopOptionsOf(this.scope.auth?.options);
       const baseIssuer = issuer ?? baseUrl;
       // OAuth endpoints live at the ROOT origin (oauthBaseUrl), not under the
       // entryPath-carrying issuer base — their flows register literal
@@ -259,6 +275,8 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
             : {}),
           response_types_supported: ['code'],
           grant_types_supported: grantTypes,
+          ...(idJagEnabled ? { authorization_grant_profiles_supported: [ID_JAG_GRANT_PROFILE] } : {}),
+          ...(dpop ? { dpop_signing_alg_values_supported: [...dpopAlgorithmsOf(dpop)] } : {}),
           scopes_supported: scopesSupported,
           code_challenge_methods_supported: ['S256'],
           // Every authorization response, error responses included, carries `iss` (RFC 9207 §2, §3).

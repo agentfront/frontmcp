@@ -160,7 +160,7 @@ describe('SkillRegistry — dynamic registration', () => {
     registry.setExternalProvider(new EmptyReadOnlyStore({ mode: 'read-only' }));
 
     await registry.registerSkillContent(
-      buildSkillContent({ id: 'store', name: 'Store', description: 'Count the pets in stock', bundleVersion: '2.0.0' }),
+      buildSkillContent({ id: 'store', name: 'store', description: 'Count the pets in stock', bundleVersion: '2.0.0' }),
     );
 
     expect((await registry.search('pets')).map((r) => r.bundleVersion)).toEqual(['2.0.0']);
@@ -217,7 +217,7 @@ describe('SkillRegistry — dynamic registration', () => {
     await registry.registerSkillContent(
       buildSkillContent({
         id: 'store',
-        name: 'Store',
+        name: 'store',
         description: 'Count the pets in stock',
         actions: [buildAction({ actionId: 'getInventory', summary: 'Returns pet inventories by status.' })],
       }),
@@ -434,14 +434,14 @@ describe('SkillRegistry — dynamic registration', () => {
     await registry.registerSkillContent(
       buildSkillContent({
         id: 'billing-id',
-        name: 'Billing display name',
+        name: 'billing-display-name',
         actions: [buildAction({ actionId: 'createRefund' })],
         bundleVersion: 'v42',
       }),
     );
 
     const loadedById = await registry.loadSkill('billing-id');
-    const loadedByName = await registry.loadSkill('Billing display name');
+    const loadedByName = await registry.loadSkill('billing-display-name');
 
     expect(loadedById?.skill.actions).toHaveLength(1);
     expect(loadedById?.skill.bundleVersion).toBe('v42');

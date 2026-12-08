@@ -71,14 +71,13 @@ describe('SkillContext overrides', () => {
     await expect(instructionsOf('plain')).resolves.toBe('Plain steps.');
   });
 
-  it('lists the description an overridden build() returns in skill://index.json, as SKILL.md has it', async () => {
-    const index = await client.readResource('skill://index.json');
-    const document = JSON.parse((index.contents[0] as { text: string }).text) as {
-      skills: Array<{ name?: string; description: string }>;
-    };
+  it('lists the description an overridden build() returns in skills/list, as SKILL.md has it', async () => {
+    const listed = await client.listSkills();
     const skillMd = await client.readResource('skill://triage/SKILL.md');
 
-    expect(document.skills.find((entry) => entry.name === 'triage')?.description).toBe('Triage tickets by severity');
+    expect(listed.skills.find((entry) => entry.frontmatter['name'] === 'triage')?.frontmatter['description']).toBe(
+      'Triage tickets by severity',
+    );
     expect((skillMd.contents[0] as { text: string }).text).toContain('description: Triage tickets by severity');
   });
 
@@ -120,7 +119,9 @@ describe('the description an overridden build() returns, wherever skills are lis
     const listed = await client.listSkills();
 
     expect(found.skills.find((skill) => skill.name === 'triage')?.description).toBe(builtDescription);
-    expect(listed.skills.find((skill) => skill.name === 'triage')?.description).toBe(builtDescription);
+    expect(listed.skills.find((skill) => skill.frontmatter['name'] === 'triage')?.frontmatter['description']).toBe(
+      builtDescription,
+    );
   });
 
   it('in the skill catalog and skill:// hints of the instructions', async () => {

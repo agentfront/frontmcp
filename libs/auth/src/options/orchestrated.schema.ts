@@ -15,14 +15,17 @@ import {
   cimdConfigSchema,
   connectLinkConfigSchema,
   consentConfigSchema,
+  dpopConfigSchema,
   federatedAuthConfigSchema,
   flatRemoteProviderFields,
+  idJagConfigSchema,
   incrementalAuthConfigSchema,
   localDcrConfigSchema,
   localSigningConfigSchema,
   principalResolverSchema,
   publicAccessConfigSchema,
   secureStoreConfigSchema,
+  stdioIdentitySchema,
   tenantResolverSchema,
   tokenRefreshConfigSchema,
   tokenStorageConfigSchema,
@@ -108,6 +111,11 @@ const sharedAuthFields = {
   // under splitByApp). Both optional; omitting them serves the built-in pages.
   ui: authUiMapSchema.optional(),
   extras: authExtrasMapSchema.optional(),
+  stdio: stdioIdentitySchema.optional(),
+  // Redeem enterprise ID-JAGs at the token endpoint (SEP-990)
+  idJag: idJagConfigSchema.optional(),
+  // Verify DPoP proofs, and bind issued tokens to the client's key (RFC 9449, SEP-1932)
+  dpop: dpopConfigSchema.optional(),
 };
 
 // ============================================
@@ -213,28 +221,3 @@ export type RemoteAuthOptionsInput = RemoteAuthOptionsInterface;
 // Unified type for local + remote
 export type LocalOrRemoteAuthOptions = LocalAuthOptions | RemoteAuthOptions;
 export type LocalOrRemoteAuthOptionsInput = LocalAuthOptionsInput | RemoteAuthOptionsInput;
-
-// ============================================
-// BACKWARDS COMPAT ALIASES (deprecated, remove in next major)
-// These map old names to new names for gradual migration
-// ============================================
-
-/** @deprecated Use localAuthSchema */
-export const orchestratedLocalSchema = localAuthSchema;
-/** @deprecated Use remoteAuthSchema */
-export const orchestratedRemoteSchema = remoteAuthSchema;
-
-/** @deprecated Use LocalAuthOptions */
-export type OrchestratedLocalOptions = LocalAuthOptions;
-/** @deprecated Use LocalAuthOptionsInput */
-export type OrchestratedLocalOptionsInput = LocalAuthOptionsInput;
-
-/** @deprecated Use RemoteAuthOptions */
-export type OrchestratedRemoteOptions = RemoteAuthOptions;
-/** @deprecated Use RemoteAuthOptionsInput */
-export type OrchestratedRemoteOptionsInput = RemoteAuthOptionsInput;
-
-/** @deprecated Use LocalOrRemoteAuthOptions */
-export type OrchestratedAuthOptions = LocalOrRemoteAuthOptions;
-/** @deprecated Use LocalOrRemoteAuthOptionsInput */
-export type OrchestratedAuthOptionsInput = LocalOrRemoteAuthOptionsInput;

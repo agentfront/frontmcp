@@ -5,7 +5,7 @@
  * In 1.8.3 the server decided once, while starting, whether it serves skills, from the skills
  * registered then. The bundle's skills are registered later, so a client that connected before the
  * bundle had loaded got `-32601 Method not found` for `skills/list` for as long as it stayed
- * connected, the SEP-2640 capability wasn't declared, and `skill://index.json` was never served.
+ * connected, and the SEP-2640 capability wasn't declared.
  *
  * The host here turns off background loading (`disablePolling`, as `@frontmcp/edge` does), so the
  * bundle loads only when a request asks for it: the client below connects strictly before the bundle
@@ -32,7 +32,7 @@ const bundle = {
   skills: [
     {
       id: 'invoices',
-      name: 'Invoices',
+      name: 'invoices',
       description: 'Look up customer invoices.',
       instructions: '# Invoices\nUse getInvoice.',
       operationIds: ['getInvoice'],
@@ -52,7 +52,7 @@ const bundle = {
   },
 };
 
-const skillsListSchema = z.object({ skills: z.array(z.object({ id: z.string() }).passthrough()) }).passthrough();
+const skillsListSchema = z.object({ skills: z.array(z.object({ uri: z.string() }).passthrough()) }).passthrough();
 const readResourceSchema = z
   .object({ contents: z.array(z.object({ uri: z.string(), text: z.string().optional() }).passthrough()) })
   .passthrough();
@@ -91,47 +91,29 @@ describe('Skilled OpenAPI: skills surfaces before the bundle has loaded', () => 
     await closeServer?.();
   });
 
-  const listSkillIds = async () =>
-    (await client.request({ method: 'skills/list', params: {} }, skillsListSchema)).skills.map((skill) => skill.id);
+  const listSkillUris = async () =>
+    (await client.request({ method: 'skills/list', params: {} }, skillsListSchema)).skills.map((skill) => skill.uri);
 
   it("answers skills/list with the bundle's skills from the first request: initialize waited for the bundle", async () => {
     // Up to 1.11.0 the list was empty until a meta-tool or tools/list loaded the bundle (#1067)
-    expect(await listSkillIds()).toEqual(['invoices']);
+    expect(await listSkillUris()).toEqual(['skill://invoices/SKILL.md']);
   });
 
   it('declared the skills capability at initialize', () => {
-    const capabilities = client.getServerCapabilities() as { experimental?: Record<string, unknown> } | undefined;
-    expect(capabilities?.experimental?.[SEP_2640_EXTENSION_ID]).toBeDefined();
+    const capabilities = client.getServerCapabilities() as { extensions?: Record<string, unknown> } | undefined;
+    expect(capabilities?.extensions?.[SEP_2640_EXTENSION_ID]).toBeDefined();
   });
 
-  it('serves skill://index.json with the bundle skills', async () => {
+  it("serves a bundle skill's SKILL.md at the URI skills/list gives, and not at a name-form URI", async () => {
     await client.listTools();
-    const index = await client.request(
-      { method: 'resources/read', params: { uri: 'skill://index.json' } },
-      readResourceSchema,
-    );
-    expect(index.contents[0]?.text).toContain('invoices');
-  });
-
-  it("serves a bundle skill's SKILL.md at the URI index.json lists, named by its id, and at its old name-form URI", async () => {
-    await client.listTools();
-    const index = await client.request(
-      { method: 'resources/read', params: { uri: 'skill://index.json' } },
-      readResourceSchema,
-    );
-    const listed = JSON.parse(index.contents[0]?.text ?? '{}') as { skills?: Array<{ url?: string }> };
-    const url = listed.skills?.[0]?.url;
-    expect(url).toBe('skill://invoices/SKILL.md');
-
     const read = (uri: string) =>
       client.request({ method: 'resources/read', params: { uri } }, readResourceSchema).then((r) => r.contents[0]);
-    const byName = await read('skill://Invoices/SKILL.md');
-    const byId = await read('skill://invoices/SKILL.md');
 
-    expect(byId?.text).toContain('name: invoices\n');
-    expect(byName?.text).toContain('name: Invoices\n');
-    expect(byName?.text?.replace('name: Invoices', 'name: invoices')).toBe(byId?.text);
-    expect(byId?.uri).toBe('skill://invoices/SKILL.md');
+    const skillMd = await read('skill://invoices/SKILL.md');
+
+    expect(skillMd?.text).toContain('name: invoices\n');
+    expect(skillMd?.uri).toBe('skill://invoices/SKILL.md');
+    await expect(read('skill://Invoices/SKILL.md')).rejects.toThrow();
   });
 
   it('does not resolve an id-shaped URI that names no skill', async () => {

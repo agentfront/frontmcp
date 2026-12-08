@@ -24,13 +24,11 @@ McpError (abstract base)
 │   ├── ToolError (a message for the model; this.fail('message') makes one)
 │   ├── ToolNotFoundError
 │   ├── ResourceNotFoundError
-│   ├── InvalidResourceUriError
 │   ├── InvalidInputError
 │   ├── InvalidMethodError
 │   ├── RateLimitError
 │   ├── QuotaExceededError
 │   ├── UnauthorizedError
-│   ├── SessionMissingError
 │   ├── UnsupportedClientVersionError
 │   ├── AuthConfigurationError
 │   ├── GlobalConfigNotFoundError
@@ -62,11 +60,10 @@ McpError (abstract base)
 
 ### Resource Errors
 
-| Error                     | Type     | Code | Description                                                                 |
-| ------------------------- | -------- | ---- | --------------------------------------------------------------------------- |
-| `ResourceNotFoundError`   | Public   | 404  | Resource does not exist                                                     |
-| `ResourceReadError`       | Internal | 500  | Failed to read resource                                                     |
-| `InvalidResourceUriError` | Public   | 400  | Invalid resource URI format (deprecated: nothing throws it; removed in 2.0) |
+| Error                   | Type     | Code | Description             |
+| ----------------------- | -------- | ---- | ----------------------- |
+| `ResourceNotFoundError` | Public   | 404  | Resource does not exist |
+| `ResourceReadError`     | Internal | 500  | Failed to read resource |
 
 ### Validation Errors
 
@@ -78,13 +75,12 @@ McpError (abstract base)
 
 ### Auth & Session Errors
 
-| Error                           | Type   | Code | Description                                                      |
-| ------------------------------- | ------ | ---- | ---------------------------------------------------------------- |
-| `UnauthorizedError`             | Public | 401  | Not authenticated                                                |
-| `SessionMissingError`           | Public | 401  | No valid session (deprecated: nothing throws it; removed in 2.0) |
-| `UnsupportedClientVersionError` | Public | 400  | Client version not supported                                     |
-| `AuthorizationRequiredError`    | Public | 403  | App authorization required (the user must act, see below)        |
-| `AuthConfigurationError`        | Public | 500  | Auth misconfiguration                                            |
+| Error                           | Type   | Code | Description                                               |
+| ------------------------------- | ------ | ---- | --------------------------------------------------------- |
+| `UnauthorizedError`             | Public | 401  | Not authenticated                                         |
+| `UnsupportedClientVersionError` | Public | 400  | Client version not supported                              |
+| `AuthorizationRequiredError`    | Public | 403  | App authorization required (the user must act, see below) |
+| `AuthConfigurationError`        | Public | 500  | Auth misconfiguration                                     |
 
 The errors `@frontmcp/auth` throws (`AuthProvidersNotConfiguredError`, `VaultLoadError` and the rest) reach the client
 under their own code, such as `AUTH_PROVIDERS_NOT_CONFIGURED`. Their message is redacted unless the error is public, as

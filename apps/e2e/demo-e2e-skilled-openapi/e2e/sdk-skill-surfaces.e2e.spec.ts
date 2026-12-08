@@ -1,7 +1,7 @@
-// The SDK's skill surfaces (skills/list, skills/search, skill://index.json, initialize) of a server whose bundle
+// The SDK's skill surfaces (skills/list, skills/search, a skill's SKILL.md, initialize) of a server whose bundle
 // server is down when it starts: they answer the retryable SKILL_BUNDLE_NOT_LOADED error, also to a stateless HTTP
 // client that skips initialize, instead of an empty catalog a client would cache. Once a poll loads the bundle they
-// list its skills with bundleVersion, and a connected client is sent notifications/skills/list_changed.
+// list its skills, and a connected client is sent notifications/resources/list_changed.
 import { expect, test, type McpTestClient, type ServerFixture } from '@frontmcp/testing';
 
 import {
@@ -22,7 +22,8 @@ interface JsonRpcAnswer {
 }
 
 interface ListedSkill {
-  id: string;
+  id?: string;
+  uri?: string;
   bundleVersion?: string;
 }
 
@@ -122,41 +123,36 @@ test.describe('a server whose bundle server is down when it starts', () => {
     expect(mcp.instructions).toContain("This server's skills have not loaded yet (");
   });
 
-  test('answers skills/list, skills/search and skill://index.json with the retryable not-loaded error', async ({
+  test("answers skills/list, skills/search and a skill's SKILL.md with the retryable not-loaded error", async ({
     mcp,
   }) => {
     expectNotLoaded(await sessionRequest(mcp, 'skills/list', {}));
     expectNotLoaded(await sessionRequest(mcp, 'skills/search', { query: 'invoices' }));
-    expectNotLoaded(await sessionRequest(mcp, 'resources/read', { uri: 'skill://index.json' }));
+    expectNotLoaded(await sessionRequest(mcp, 'resources/read', { uri: 'skill://invoices/SKILL.md' }));
   });
 
   test('gives the same answer to a stateless HTTP client that skips initialize', async ({ server }) => {
     expectNotLoaded(await statelessRequest(server, 'skills/list', {}));
-    expectNotLoaded(await statelessRequest(server, 'resources/read', { uri: 'skill://index.json' }));
+    expectNotLoaded(await statelessRequest(server, 'resources/read', { uri: 'skill://invoices/SKILL.md' }));
   });
 
-  test('lists the skills with their bundleVersion once a poll loads the bundle, after a list_changed', async ({
-    mcp,
-    server,
-  }) => {
+  test('lists the skills once a poll loads the bundle, after a resources list_changed', async ({ mcp, server }) => {
     const notifications = mcp.notifications.collect();
 
     bundleServer.mode = 'serving';
     await until(async () => (await sessionRequest(mcp, 'skills/list', {})).result !== undefined, 'a poll');
     await until(
-      () => notifications.received.some(({ method }) => method === 'notifications/skills/list_changed'),
-      'notifications/skills/list_changed',
+      () => notifications.received.some(({ method }) => method === 'notifications/resources/list_changed'),
+      'notifications/resources/list_changed',
     );
 
     const listed = listedSkills(await sessionRequest(mcp, 'skills/list', {}));
     const found = listedSkills(await sessionRequest(mcp, 'skills/search', { query: 'invoices' }));
     const statelessListed = listedSkills(await statelessRequest(server, 'skills/list', {}));
-    const index = await sessionRequest(mcp, 'resources/read', { uri: 'skill://index.json' });
 
-    expect(listed.map((skill) => skill.id).sort()).toEqual(['invoices', 'reports']);
-    expect(listed.map((skill) => skill.bundleVersion)).toEqual(['1.0.0', '1.0.0']);
+    expect(listed.map((skill) => skill.uri).sort()).toEqual(['skill://invoices/SKILL.md', 'skill://reports/SKILL.md']);
     expect(found).toContainEqual(expect.objectContaining({ id: 'invoices', bundleVersion: '1.0.0' }));
     expect(statelessListed).toEqual(listed);
-    expect(JSON.stringify(index.result)).toContain('skill://invoices/SKILL.md');
+    expect(notifications.received.map(({ method }) => method)).not.toContain('notifications/skills/list_changed');
   });
 });

@@ -33,7 +33,6 @@ const port = Number.isNaN(parsedPort) ? 3150 : parsedPort;
     anonymousScopes: ['anonymous'],
   },
   transport: {
-    sessionMode: 'stateful',
     protocol: {
       sse: true,
       streamable: true,

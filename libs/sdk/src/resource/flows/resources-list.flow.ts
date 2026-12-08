@@ -22,8 +22,8 @@ import { annotationsForClient, callerClientProfile, type ClientNameSources } fro
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
 import { listHookSlicesOf } from '../../hooks/own-app-slices';
-import { SEP_2640_META_NAMESPACE } from '../../skill/sep-2640/sep-2640.constants';
 import { filterServableSkills } from '../../skill/skill-filter.helper';
+import { buildSkillUri } from '../../skill/skill-uri';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
 import { isListedByAuthorities } from '../../surface/entry-authorized';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
@@ -268,21 +268,23 @@ export default class ResourcesListFlow extends FlowBase<typeof name> {
     this.logger.verbose('filterByAuthorities:done');
   }
 
-  /** Leave out a skill's SKILL.md the `skills:filter` flow keeps from this caller, as reading it and `skill://index.json` do. */
+  /** Leave out a skill's SKILL.md the `skills:filter` flow keeps from this caller, as reading it and `skills/list` do. */
   @Stage('filterSkillResources')
   async filterSkillResources() {
     const { resources } = this.state.required;
     const skillRegistry = this.scope.skills;
     if (!skillRegistry?.hasAny()) return;
 
-    const skillsByPath = new Map<string, SkillEntry>();
+    const skillsByUri = new Map<string, SkillEntry>();
     for (const skill of skillRegistry.getSkills({ visibility: 'mcp' })) {
-      if (!skillsByPath.has(skill.getSkillPath())) skillsByPath.set(skill.getSkillPath(), skill);
+      const skillMdUri = buildSkillUri(skill.getSkillPathSegments(), 'SKILL.md');
+      if (!skillsByUri.has(skillMdUri)) skillsByUri.set(skillMdUri, skill);
     }
     const skillOfResource = new Map<(typeof resources)[number], SkillEntry | undefined>();
     for (const item of resources) {
-      const skillPath = item.resource.metadata._meta?.[`${SEP_2640_META_NAMESPACE}path`];
-      if (typeof skillPath === 'string') skillOfResource.set(item, skillsByPath.get(skillPath));
+      const { metadata } = item.resource;
+      const skill = 'uri' in metadata ? skillsByUri.get(metadata.uri) : undefined;
+      if (skill) skillOfResource.set(item, skill);
     }
     if (skillOfResource.size === 0) return;
 

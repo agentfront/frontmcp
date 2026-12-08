@@ -1,6 +1,7 @@
 /**
  * Skills a read-only external provider serves follow the visibility rules every other skill follows, on every
- * surface: their `authorities`, `availableWhen` and `hideFromDiscovery`, and the `skills:filter` flow.
+ * surface: their `authorities`, `availableWhen` and `hideFromDiscovery`, and the `skills:filter` flow. A skill the
+ * caller may not see reads as an unknown one (-32602).
  */
 import 'reflect-metadata';
 
@@ -26,6 +27,7 @@ const SERVED = [
   served('agent-notes', { availableWhen: { surface: ['agent'] } }),
   served('admin-notes', { authorities: ADMIN }),
   served('hidden-notes', { hideFromDiscovery: true }),
+  served('bad_notes'),
 ];
 
 /** A read-only store whose skills carry the visibility metadata they were saved with. */
@@ -120,8 +122,8 @@ describe('skills served by an external provider', () => {
   });
 
   const namesListed = async (client: RawSessionClient, params: Record<string, unknown> = {}) =>
-    ((await client.request('skills/list', params)).result?.['skills'] as Array<{ name: string }>)
-      .map((listed) => listed.name)
+    ((await client.request('skills/list', params)).result?.['skills'] as Array<{ frontmatter: { name: string } }>)
+      .map((listed) => listed.frontmatter.name)
       .sort();
 
   /** A reply's error without the skill it names, so two answers compare by what they reveal. */
@@ -130,25 +132,10 @@ describe('skills served by an external provider', () => {
     return { code: reply.error?.code, message: reply.error?.message.split(name).join('<skill>') };
   };
 
-  it('lists only the skills the caller may see, as a registered skill is listed', async () => {
-    // With a read-only provider, skills/list lists the provider's skills
-    expect(await namesListed(viewer)).toEqual(['open-notes']);
-    expect(await namesListed(admin)).toEqual(['admin-notes', 'open-notes']);
-    expect(await namesListed(admin, { includeHidden: true })).toEqual(['admin-notes', 'hidden-notes', 'open-notes']);
-  });
-
-  it('indexes only the skills the caller may see in skill://index.json', async () => {
-    const reply = await viewer.request('resources/read', { uri: 'skill://index.json' });
-    const index = JSON.parse((reply.result?.['contents'] as Array<{ text: string }>)[0].text) as {
-      skills: Array<{ name?: string }>;
-    };
-
-    expect(
-      index.skills
-        .map((entry) => entry.name)
-        .filter(Boolean)
-        .sort(),
-    ).toEqual(['local-notes', 'open-notes']);
+  it('lists the registered skills and the provider skills the caller may see', async () => {
+    expect(await namesListed(viewer)).toEqual(['local-notes', 'open-notes']);
+    expect(await namesListed(admin)).toEqual(['admin-notes', 'local-notes', 'open-notes']);
+    expect(await namesListed(admin, { includeHidden: true })).toEqual(['admin-notes', 'local-notes', 'open-notes']);
   });
 
   it.each(['flagged-notes', 'agent-notes', 'admin-notes'])(
@@ -168,14 +155,22 @@ describe('skills served by an external provider', () => {
     }
   });
 
+  it('serves no skill whose name breaks the Agent Skills rules', async () => {
+    const read = await admin.request('resources/read', { uri: 'skill://bad_notes/SKILL.md' });
+    const get = await admin.request('skills/get', { uri: 'skill://bad_notes/SKILL.md' });
+
+    expect(read.error?.code).toBe(-32602);
+    expect(get.error?.code).toBe(-32602);
+  });
+
   it("reads a skill's SKILL.md with the answers a registered skill gives", async () => {
     const read = (client: RawSessionClient, name: string) =>
       client.request('resources/read', { uri: `skill://${name}/SKILL.md` });
 
     expect((await read(viewer, 'open-notes')).error).toBeUndefined();
-    expect((await read(viewer, 'flagged-notes')).error?.code).toBe(-32002);
-    expect((await read(viewer, 'agent-notes')).error?.code).toBe(-32002);
-    expect((await read(viewer, 'admin-notes')).error?.code).toBe(-32003);
+    expect((await read(viewer, 'flagged-notes')).error?.code).toBe(-32602);
+    expect((await read(viewer, 'agent-notes')).error?.code).toBe(-32602);
+    expect((await read(viewer, 'admin-notes')).error?.code).toBe(-32602);
     expect((await read(admin, 'admin-notes')).error).toBeUndefined();
   });
 

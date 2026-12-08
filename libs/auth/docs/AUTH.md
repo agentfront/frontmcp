@@ -964,10 +964,9 @@ type TransparentAuthOptions = {
   publicAccess?: PublicAccessConfig;
 };
 
-// Orchestrated local - self-contained auth
-type OrchestratedLocalOptions = {
-  mode: 'orchestrated';
-  type: 'local';
+// Local - self-contained auth
+type LocalAuthOptions = {
+  mode: 'local';
   local?: LocalSigningConfig;
   tokenStorage?: TokenStorageConfig; // default: { type: 'memory' }
   allowDefaultPublic?: boolean; // default: false
@@ -978,10 +977,9 @@ type OrchestratedLocalOptions = {
   expectedAudience?: string | string[];
 };
 
-// Orchestrated remote - proxy to upstream IdP
-type OrchestratedRemoteOptions = {
-  mode: 'orchestrated';
-  type: 'remote';
+// Remote - proxy to upstream IdP
+type RemoteAuthOptions = {
+  mode: 'remote';
   remote: RemoteProviderConfig; // required
   local?: LocalSigningConfig;
   tokenStorage?: TokenStorageConfig;

@@ -54,11 +54,10 @@ export type {
   AuthExtraResult,
   AuthExtraHandler,
   AuthExtrasMap,
-  // Deprecated compat aliases
-  OrchestratedLocalOptionsInterface,
-  OrchestratedRemoteOptionsInterface,
-  OrchestratedAuthOptionsInterface,
-  OrchestratedType,
+  StdioIdentityClaims,
+  StdioIdentityResolver,
+  StdioIdentityOptions,
+  DpopOptions,
 } from './interfaces';
 
 // ============================================
@@ -86,6 +85,9 @@ export {
   upstreamProviderSchema,
   localDcrClientSchema,
   localDcrConfigSchema,
+  stdioIdentitySchema,
+  idJagConfigSchema,
+  dpopConfigSchema,
 } from './shared.schemas';
 
 export type {
@@ -149,9 +151,6 @@ export {
   // Local login customization + authenticate() schemas (Checkpoint 3a)
   loginConfigSchema,
   authenticateFnSchema,
-  // Deprecated compat aliases
-  orchestratedLocalSchema,
-  orchestratedRemoteSchema,
 } from './orchestrated.schema';
 export type {
   LocalAuthOptions,
@@ -160,13 +159,6 @@ export type {
   RemoteAuthOptionsInput,
   LocalOrRemoteAuthOptions,
   LocalOrRemoteAuthOptionsInput,
-  // Deprecated compat aliases
-  OrchestratedLocalOptions,
-  OrchestratedLocalOptionsInput,
-  OrchestratedRemoteOptions,
-  OrchestratedRemoteOptionsInput,
-  OrchestratedAuthOptions,
-  OrchestratedAuthOptionsInput,
 } from './orchestrated.schema';
 
 // ============================================

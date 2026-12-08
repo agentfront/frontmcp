@@ -91,7 +91,6 @@ const upstreamProviders = buildUpstreamProviders();
     ...(process.env['PROVIDER_STEPS'] === '1' ? { incrementalAuth: { enabled: true, showAllAppsAtOnce: false } } : {}),
   },
   transport: {
-    sessionMode: 'stateful',
     protocol: {
       sse: true,
       streamable: true,

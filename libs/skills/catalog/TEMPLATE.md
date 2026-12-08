@@ -151,7 +151,7 @@ with auto-complete on `skillPath`:
 
 | URI                                        | Returns                                                                  |
 | ------------------------------------------ | ------------------------------------------------------------------------ |
-| `skill://index.json`                       | SEP-2640 discovery document (agentskills.io schema)                      |
+| `skills/list` (request)                    | Each skill's SEP-2640 entry: `uri`, `frontmatter`, `resources`           |
 | `skill://{skillPath}/SKILL.md`             | Raw SKILL.md (YAML frontmatter + markdown body, identical to filesystem) |
 | `skill://{skillPath}/references/{file}.md` | Reference markdown content                                               |
 | `skill://{skillPath}/examples/{file}.md`   | Example markdown content                                                 |

@@ -1,14 +1,15 @@
 /**
  * Skills MCP Handlers Tests
  *
- * Tests for the skills/search, skills/load, and skills/list MCP handlers. skills/search and skills/load
- * run the real `skills:search` / `skills:load` flows on the mock scope.
+ * Tests for the skills/search, skills/load, and skills/list MCP handlers, which run the real `skills:search`,
+ * `skills:load` and `skills:list` flows on the mock scope.
  */
 import { McpError } from '@frontmcp/protocol';
 
 import { runFlowStages } from '../../../__test-utils__';
 import { FrontMcpFlowTokens, type FlowMetadata, type FlowName, type FlowType } from '../../../common';
 import { MCP_ERROR_CODES, ProviderNotAvailableError } from '../../../errors';
+import ListSkillsFlow from '../../../skill/flows/list-skills.flow';
 import LoadSkillFlow from '../../../skill/flows/load-skill.flow';
 import SearchSkillsFlow from '../../../skill/flows/search-skills.flow';
 import { SkillCatalogSourceToken, type SkillCatalogSource } from '../../../skill/skill-catalog-source';
@@ -33,11 +34,25 @@ describe('Skills MCP Handlers', () => {
     search: jest.fn(),
     loadSkill: jest.fn(),
     listSkills: jest.fn(),
+    getExternalProvider: jest.fn(),
     hasAny: jest.fn().mockReturnValue(true),
     findByName: jest.fn(),
     findByQualifiedName: jest.fn(),
     getSkills: jest.fn().mockReturnValue([]),
     bundleVersionOf: jest.fn(),
+  };
+
+  // A registered skill whose files this mock can't read, so skills/list lists it at its path with "dynamic" files
+  const unreadableSkill = (name: string) => ({
+    name,
+    metadata: { id: name, name },
+    getSkillPathSegments: () => [name],
+  });
+  const registerUnreadableSkills = (dropped?: { name: string }) => {
+    mockSkillRegistry.findByName.mockImplementation((id: string) =>
+      dropped?.name === id ? dropped : unreadableSkill(id),
+    );
+    mockSkillRegistry.loadSkill.mockRejectedValue(new Error('no files in this mock'));
   };
 
   // The `skills:filter` flow, which every handler runs registered skills through
@@ -54,6 +69,10 @@ describe('Skills MCP Handlers', () => {
   const handlerFlows: Partial<Record<string, { flow: FlowType; stages: string[] }>> = {
     'skills:search': { flow: SearchSkillsFlow, stages: ['parseInput', 'ensureSkillsLoaded', 'search', 'finalize'] },
     'skills:load': { flow: LoadSkillFlow, stages: ['parseInput', 'loadSkills', 'activateSessions', 'finalize'] },
+    'skills:list': {
+      flow: ListSkillsFlow,
+      stages: ['parseInput', 'ensureSkillsLoaded', 'findSkills', 'authorizeSkills', 'buildEntries', 'finalize'],
+    },
   };
 
   const flowMetadataOf = (flow: FlowType, name: string) =>
@@ -410,38 +429,42 @@ describe('Skills MCP Handlers', () => {
   // ============================================
 
   describe('skillsListRequestHandler', () => {
-    it('should list all skills', async () => {
+    const nameOf = (entry: { frontmatter: Record<string, unknown> }) => entry.frontmatter['name'];
+
+    beforeEach(() => {
+      registerUnreadableSkills();
+    });
+
+    afterEach(() => {
+      mockSkillRegistry.findByName.mockReset();
+      mockSkillRegistry.loadSkill.mockReset();
+    });
+
+    it('lists every skill as its SEP-2640 entry alone', async () => {
       mockSkillRegistry.listSkills.mockResolvedValueOnce({
         skills: [
-          { id: 'skill-1', name: 'Skill One', description: 'First skill', tags: ['tag1'], priority: 1 },
-          { id: 'skill-2', name: 'Skill Two', description: 'Second skill', tags: ['tag2'], priority: 2 },
+          { id: 'skill-1', name: 'skill-1', description: 'First skill', tags: ['tag1'], priority: 1 },
+          { id: 'skill-2', name: 'skill-2', description: 'Second skill', tags: ['tag2'], priority: 2 },
         ],
         total: 2,
         hasMore: false,
       });
 
       const handler = skillsListRequestHandler(createHandlerOptions());
-      const request = {
-        method: 'skills/list' as const,
-        params: {},
-      };
-      const ctx = createContext();
+      const result = await handler.handler({ method: 'skills/list' as const, params: {} }, createContext() as any);
 
-      const result = await handler.handler(request, ctx as any);
-
-      expect(result.skills).toHaveLength(2);
-      expect(result.skills[0].id).toBe('skill-1');
-      expect(result.skills[1].id).toBe('skill-2');
-      expect(result.total).toBe(2);
-      expect(result.hasMore).toBe(false);
+      expect(result.skills.map(nameOf)).toEqual(['skill-1', 'skill-2']);
+      expect(Object.keys(result.skills[0]).sort()).toEqual(['frontmatter', 'resources', 'uri']);
+      expect(result).not.toHaveProperty('total');
+      expect(result).not.toHaveProperty('nextCursor');
     });
 
-    it('leaves out a skill visible over HTTP only, from the page and the total', async () => {
+    it('leaves out a skill visible over HTTP only', async () => {
       mockSkillRegistry.listSkills.mockResolvedValueOnce({
         skills: [
-          { id: 'skill-1', name: 'Skill One', description: 'Both surfaces' },
-          { id: 'http-only', name: 'HTTP Only', description: 'HTTP endpoints only', visibility: 'http' },
-          { id: 'mcp-only', name: 'MCP Only', description: 'MCP only', visibility: 'mcp' },
+          { id: 'skill-1', name: 'skill-1', description: 'Both surfaces' },
+          { id: 'http-only', name: 'http-only', description: 'HTTP endpoints only', visibility: 'http' },
+          { id: 'mcp-only', name: 'mcp-only', description: 'MCP only', visibility: 'mcp' },
         ],
         total: 3,
         hasMore: false,
@@ -450,49 +473,22 @@ describe('Skills MCP Handlers', () => {
       const handler = skillsListRequestHandler(createHandlerOptions());
       const result = await handler.handler({ method: 'skills/list' as const, params: {} }, createContext() as any);
 
-      expect(result.skills.map((skill) => skill.id)).toEqual(['skill-1', 'mcp-only']);
-      expect(result.total).toBe(2);
+      expect(result.skills.map(nameOf)).toEqual(['skill-1', 'mcp-only']);
     });
 
-    it('should pass list options to registry', async () => {
-      mockSkillRegistry.listSkills.mockResolvedValueOnce({
-        skills: [],
-        total: 0,
-        hasMore: false,
-      });
+    it('reads the whole catalog from the registry, with no filter options', async () => {
+      mockSkillRegistry.listSkills.mockResolvedValueOnce({ skills: [], total: 0, hasMore: false });
 
       const handler = skillsListRequestHandler(createHandlerOptions());
-      const request = {
-        method: 'skills/list' as const,
-        params: {
-          offset: 10,
-          limit: 20,
-          tags: ['tag1'],
-          sortBy: 'priority' as const,
-          sortOrder: 'desc' as const,
-          includeHidden: true,
-        },
-      };
-      const ctx = createContext();
+      await handler.handler({ method: 'skills/list' as const, params: undefined }, createContext() as any);
 
-      await handler.handler(request, ctx as any);
-
-      // The whole matching catalog is read (then filtered and paged), so the request's own
-      // offset and limit are applied after filtering, not passed to the registry.
-      expect(mockSkillRegistry.listSkills).toHaveBeenCalledWith({
-        offset: 0,
-        limit: 100,
-        tags: ['tag1'],
-        sortBy: 'priority',
-        sortOrder: 'desc',
-        includeHidden: true,
-      });
+      expect(mockSkillRegistry.listSkills).toHaveBeenCalledWith({ offset: 0, limit: 100 });
     });
 
-    it('should handle pagination correctly', async () => {
-      const catalog = Array.from({ length: 250 }, (_, i) => ({
+    it('pages 50 skills at a time by cursor', async () => {
+      const catalog = Array.from({ length: 120 }, (_, i) => ({
         id: `skill-${i}`,
-        name: `Skill ${i}`,
+        name: `skill-${i}`,
         description: 'd',
       }));
       mockSkillRegistry.listSkills.mockImplementation(async ({ offset = 0, limit = 50 }) => ({
@@ -502,33 +498,27 @@ describe('Skills MCP Handlers', () => {
       }));
 
       const handler = skillsListRequestHandler(createHandlerOptions());
-      const ctx = createContext();
-      const first = await handler.handler(
-        { method: 'skills/list' as const, params: { offset: 0, limit: 10 } },
-        ctx as any,
-      );
-      const last = await handler.handler(
-        { method: 'skills/list' as const, params: { offset: 240, limit: 20 } },
-        ctx as any,
-      );
+      const names: unknown[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const page = await handler.handler(
+          { method: 'skills/list' as const, params: cursor === undefined ? {} : { cursor } },
+          createContext() as any,
+        );
+        names.push(...page.skills.map(nameOf));
+        cursor = page.nextCursor;
+        pages += 1;
+      } while (cursor);
 
-      expect({ ids: first.skills.map((skill) => skill.id), total: first.total, hasMore: first.hasMore }).toEqual({
-        ids: catalog.slice(0, 10).map((skill) => skill.id),
-        total: 250,
-        hasMore: true,
-      });
-      expect({ count: last.skills.length, total: last.total, hasMore: last.hasMore }).toEqual({
-        count: 10,
-        total: 250,
-        hasMore: false,
-      });
+      expect({ pages, names }).toEqual({ pages: 3, names: catalog.map((skill) => skill.name) });
       mockSkillRegistry.listSkills.mockReset();
     });
 
     it('reads a large catalog in two registry calls, not one per 100 skills', async () => {
       const catalog = Array.from({ length: 2500 }, (_, i) => ({
         id: `skill-${i}`,
-        name: `Skill ${i}`,
+        name: `skill-${i}`,
         description: 'd',
       }));
       mockSkillRegistry.listSkills.mockImplementation(async ({ offset = 0, limit = 50 }) => ({
@@ -538,16 +528,8 @@ describe('Skills MCP Handlers', () => {
       }));
 
       const handler = skillsListRequestHandler(createHandlerOptions());
-      const result = await handler.handler(
-        { method: 'skills/list' as const, params: { offset: 2490, limit: 20 } },
-        createContext() as any,
-      );
+      await handler.handler({ method: 'skills/list' as const, params: {} }, createContext() as any);
 
-      expect({ count: result.skills.length, total: result.total, hasMore: result.hasMore }).toEqual({
-        count: 10,
-        total: 2500,
-        hasMore: false,
-      });
       expect(mockSkillRegistry.listSkills).toHaveBeenCalledTimes(2);
       mockSkillRegistry.listSkills.mockReset();
     });
@@ -555,7 +537,7 @@ describe('Skills MCP Handlers', () => {
     it('still reads the whole catalog from a registry that caps its page size', async () => {
       const catalog = Array.from({ length: 250 }, (_, i) => ({
         id: `skill-${i}`,
-        name: `Skill ${i}`,
+        name: `skill-${i}`,
         description: 'd',
       }));
       mockSkillRegistry.listSkills.mockImplementation(async ({ offset = 0, limit = 50 }) => {
@@ -568,34 +550,18 @@ describe('Skills MCP Handlers', () => {
       });
 
       const handler = skillsListRequestHandler(createHandlerOptions());
-      const result = await handler.handler(
-        { method: 'skills/list' as const, params: { offset: 240, limit: 20 } },
-        createContext() as any,
-      );
+      await handler.handler({ method: 'skills/list' as const, params: {} }, createContext() as any);
 
-      expect({ count: result.skills.length, total: result.total }).toEqual({ count: 10, total: 250 });
       expect(mockSkillRegistry.listSkills).toHaveBeenCalledTimes(3);
       mockSkillRegistry.listSkills.mockReset();
     });
 
-    it('should handle undefined params', async () => {
-      mockSkillRegistry.listSkills.mockResolvedValueOnce({
-        skills: [],
-        total: 0,
-        hasMore: false,
-      });
-
+    it('answers an invalid cursor with invalid params', async () => {
       const handler = skillsListRequestHandler(createHandlerOptions());
-      const request = {
-        method: 'skills/list' as const,
-        params: undefined,
-      };
-      const ctx = createContext();
 
-      const result = await handler.handler(request, ctx as any);
-
-      expect(mockSkillRegistry.listSkills).toHaveBeenCalledWith({ offset: 0, limit: 100 });
-      expect(result.skills).toHaveLength(0);
+      await expect(
+        handler.handler({ method: 'skills/list' as const, params: { cursor: 'not-a-cursor' } }, createContext() as any),
+      ).rejects.toMatchObject({ code: -32602 });
     });
 
     it('should throw if skills registry is not available', async () => {
@@ -603,13 +569,10 @@ describe('Skills MCP Handlers', () => {
       (options.scope as any).skills = null;
 
       const handler = skillsListRequestHandler(options);
-      const request = {
-        method: 'skills/list' as const,
-        params: {},
-      };
-      const ctx = createContext();
 
-      await expect(handler.handler(request, ctx as any)).rejects.toThrow(/Skills capability not available/);
+      await expect(
+        handler.handler({ method: 'skills/list' as const, params: {} }, createContext() as any),
+      ).rejects.toThrow(/Skills capability not available/);
     });
   });
 
@@ -621,7 +584,7 @@ describe('Skills MCP Handlers', () => {
     const droppedSkill = { name: 'skill-1', metadata: { id: 'skill-1', name: 'skill-1' } };
 
     beforeEach(() => {
-      mockSkillRegistry.findByName.mockImplementation((id: string) => (id === 'skill-1' ? droppedSkill : undefined));
+      registerUnreadableSkills(droppedSkill);
       mockRunFlowForOutput.mockImplementation(async (_flow: string, input: { skills: Array<{ name: string }> }) => ({
         skills: input.skills.filter((skill) => skill.name !== 'skill-1'),
       }));
@@ -629,6 +592,7 @@ describe('Skills MCP Handlers', () => {
 
     afterEach(() => {
       mockSkillRegistry.findByName.mockReset();
+      mockSkillRegistry.loadSkill.mockReset();
       mockRunFlowForOutput.mockReset();
     });
 
@@ -669,7 +633,7 @@ describe('Skills MCP Handlers', () => {
       expect(result.skills.map((skill) => skill.id)).toEqual(['external-skill']);
     });
 
-    it('leaves them out of skills/list and its total', async () => {
+    it('leaves them out of skills/list', async () => {
       mockSkillRegistry.listSkills.mockResolvedValueOnce({
         skills: [{ id: 'skill-1', name: 'skill-1', description: 'Dropped' }],
         total: 1,
@@ -680,35 +644,34 @@ describe('Skills MCP Handlers', () => {
       const result = await handler.handler({ method: 'skills/list' as const, params: {} }, createContext() as any);
 
       expect(result.skills).toEqual([]);
-      expect(result.total).toBe(0);
     });
 
-    it('pages skills/list after leaving them out, so they take no page slots and are not counted', async () => {
-      const catalog = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, name: id, description: id }));
-      const hidden = new Set(['a', 'd']);
+    it('pages skills/list after leaving them out, so they take no page slots', async () => {
+      const catalog = Array.from({ length: 60 }, (_, i) => ({ id: `s-${i}`, name: `s-${i}`, description: 'd' }));
+      const hidden = new Set(['s-0', 's-1']);
       mockSkillRegistry.listSkills.mockImplementation(async ({ offset = 0, limit = 50 }) => ({
         skills: catalog.slice(offset, offset + limit),
         total: catalog.length,
         hasMore: offset + limit < catalog.length,
       }));
-      mockSkillRegistry.findByName.mockImplementation((id: string) => ({ name: id, metadata: { id, name: id } }));
       mockRunFlowForOutput.mockImplementation(async (_flow: string, input: { skills: Array<{ name: string }> }) => ({
         skills: input.skills.filter((skill) => !hidden.has(skill.name)),
       }));
 
       const handler = skillsListRequestHandler(createHandlerOptions());
-      const page = async (offset: number) => {
-        const result = await handler.handler(
-          { method: 'skills/list' as const, params: { offset, limit: 2 } },
-          createContext() as any,
-        );
-        return { ids: result.skills.map((skill) => skill.id), total: result.total, hasMore: result.hasMore };
-      };
+      const first = await handler.handler({ method: 'skills/list' as const, params: {} }, createContext() as any);
+      const second = await handler.handler(
+        { method: 'skills/list' as const, params: { cursor: first.nextCursor } },
+        createContext() as any,
+      );
 
-      expect([await page(0), await page(2)]).toEqual([
-        { ids: ['b', 'c'], total: 3, hasMore: true },
-        { ids: ['e'], total: 3, hasMore: false },
-      ]);
+      expect(first.skills.map((entry) => entry.frontmatter['name'])).toEqual(
+        catalog.slice(2, 52).map((skill) => skill.name),
+      );
+      expect(second.skills.map((entry) => entry.frontmatter['name'])).toEqual(
+        catalog.slice(52).map((skill) => skill.name),
+      );
+      expect(second.nextCursor).toBeUndefined();
       mockSkillRegistry.listSkills.mockReset();
     });
 
@@ -821,7 +784,7 @@ describe('Skills MCP Handlers', () => {
       return error;
     }
 
-    const bundleSkill = { id: 'invoices', name: 'Invoices', description: 'Look up invoices.' };
+    const bundleSkill = { id: 'invoices', name: 'invoices', description: 'Look up invoices.' };
 
     beforeEach(() => {
       notLoadedReason = 'pull responded 503';
@@ -893,26 +856,24 @@ describe('Skills MCP Handlers', () => {
       expect(result.skills.map((skill) => skill.id)).toEqual(['invoices']);
     });
 
-    it("lists the skills once they have loaded, with each bundle skill's bundleVersion", async () => {
+    it('lists the skills once they have loaded', async () => {
       notLoadedReason = undefined;
+      registerUnreadableSkills();
       mockSkillRegistry.listSkills.mockResolvedValueOnce({
         skills: [bundleSkill, { id: 'local', name: 'local', description: 'A local skill.' }],
         total: 2,
         hasMore: false,
       });
-      mockSkillRegistry.bundleVersionOf.mockImplementation((id: string) => (id === 'invoices' ? '2.1.0' : undefined));
 
       const result = await skillsListRequestHandler(createSourceHandlerOptions()).handler(
         { method: 'skills/list' as const, params: {} },
         createContext() as any,
       );
 
-      // The fields skills/list has always had; the SEP-2640 ones sit beside them
-      expect(result.skills).toMatchObject([
-        { id: 'invoices', name: 'Invoices', description: 'Look up invoices.', bundleVersion: '2.1.0' },
-        { id: 'local', name: 'local', description: 'A local skill.' },
+      expect(result.skills.map((entry) => entry.uri)).toEqual([
+        `skill://${bundleSkill.name}/SKILL.md`,
+        'skill://local/SKILL.md',
       ]);
-      expect(result.skills[1]).not.toHaveProperty('bundleVersion');
     });
 
     it("searches once they have loaded, with each bundle skill's bundleVersion", async () => {

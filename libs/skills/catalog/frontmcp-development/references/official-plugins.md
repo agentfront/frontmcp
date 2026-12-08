@@ -993,12 +993,27 @@ gives every request, the fresh per-request id of a request without `mcp-session-
 `mcp-session-id` the server did not accept are not. A call with no identity at all skips the
 cache: the tool runs, and the plugin neither reads nor stores an entry for it.
 
+The key also holds a hash of the caller's granted scopes, roles and permissions (`partition: 'grants'`, the 2.0
+default, #1644), so one user signed in with narrower and broader access gets an entry for each. `partition: 'caller'`
+keeps the 1.x key, the caller alone; `partition: 'token'` keys by the bearer token.
+
 Set `keyByIdentity: false` **only** when every caller would get byte-identical output: public
 reference data, a currency table, a static document.
 
 ```typescript
 // Public data, identical for everyone -- safe to share one entry
 CachePlugin.init({ type: 'memory', toolPatterns: ['reference:*'], keyByIdentity: false });
+```
+
+### Concurrent identical misses run once
+
+`singleFlight` defaults to `true` (2.0, #1643): when identical calls miss the cache at the same time, the first runs
+the tool and the others wait for the entry it stores, up to `waitMs` (10 seconds by default), then run the tool
+themselves. On Redis the first call takes a lock, so calls on other instances wait too. Calls with other arguments or
+another caller run on their own. Set `singleFlight: false` for a cached tool whose concurrent calls must each run.
+
+```typescript
+CachePlugin.init({ type: 'redis', config: { host: 'localhost', port: 6379 }, singleFlight: { waitMs: 2_000 } });
 ```
 
 ### Installation
@@ -1368,13 +1383,13 @@ class ExperimentalTool extends ToolContext {
 
 The plugin hooks into listing and execution flows for tools, resources, resource templates, prompts, and skills. When a flag evaluates to `false`, the corresponding entry is filtered from list results and direct access is refused:
 
-| Capability        | Hidden from                                                                                                                                                                                                    | Refused on                                                                                                      |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Tool              | `tools/list`, and the `toolName` completion of `ui://widget/{toolName}.html`                                                                                                                                   | `tools/call`                                                                                                    |
-| Resource          | `resources/list`                                                                                                                                                                                               | `resources/read`, `completion/complete`                                                                         |
-| Resource template | `resources/templates/list`                                                                                                                                                                                     | `resources/read` of any URI it matches, `completion/complete`                                                   |
-| Prompt            | `prompts/list`                                                                                                                                                                                                 | `prompts/get`, `completion/complete`                                                                            |
-| Skill             | `skills/search`, `skills/list`, `skill://index.json`, its `skill://<path>/SKILL.md` entry in `resources/list`, `GET /skills`, `/llm.txt`, `/llm_full.txt`, `codecall.searchSkills`, `codecall.searchKnowledge` | `skills/load`, `skill://<path>/SKILL.md` and its files, `GET /skills/{id}` (same answer as a nonexistent skill) |
+| Capability        | Hidden from                                                                                                                                                                              | Refused on                                                                                                      |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Tool              | `tools/list`, and the `toolName` completion of `ui://widget/{toolName}.html`                                                                                                             | `tools/call`                                                                                                    |
+| Resource          | `resources/list`                                                                                                                                                                         | `resources/read`, `completion/complete`                                                                         |
+| Resource template | `resources/templates/list`                                                                                                                                                               | `resources/read` of any URI it matches, `completion/complete`                                                   |
+| Prompt            | `prompts/list`                                                                                                                                                                           | `prompts/get`, `completion/complete`                                                                            |
+| Skill             | `skills/search`, `skills/list`, its `skill://<path>/SKILL.md` entry in `resources/list`, `GET /skills`, `/llm.txt`, `/llm_full.txt`, `codecall.searchSkills`, `codecall.searchKnowledge` | `skills/load`, `skill://<path>/SKILL.md` and its files, `GET /skills/{id}` (same answer as a nonexistent skill) |
 
 The `toolName` completion of `ui://widget/{toolName}.html` runs the caller's `tools:list-tools` flow, so it offers only the UI tools `tools/list` shows that caller -- a flagged-off tool is left out there too ([#596](https://github.com/agentfront/frontmcp/issues/596)).
 

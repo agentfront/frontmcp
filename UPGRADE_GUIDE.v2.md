@@ -41,8 +41,8 @@
 | `transport.http.preferEnvPort` (frontmcp.config), `applyPort` and `envPrecedence: 'process'` (ConfigPlugin) | [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first                                                        |
 | `auth.foreignTokens`: `'reject'` becomes `'auto'`                                                           | [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted |
 | `providerConfig.discoveryEnabled: true`                                                                     | [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata                         |
-| `singleFlight: true` (CachePlugin)                                                                          | [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)                                                                       |
-| `keyBy: keyByGrants` (CachePlugin)                                                                          | [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)                                               |
+| `singleFlight: true` (CachePlugin)                                                                          | [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once                                                                                 |
+| `partition: 'grants'` (CachePlugin)                                                                         | [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions                                                         |
 | `observability.tracing.exportFromEnv: true`                                                                 | [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces                                                                     |
 | `keepThinking: true` (Anthropic adapter, `llm`)                                                             | [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks                                          |
 | `startStepsWhenReady: true` (workflow)                                                                      | [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch                                                 |
@@ -233,6 +233,7 @@ What a production server must set, and what it gets without asking.
 - [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly
 - [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default
 - [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default
+- [BC2-080](BREAKING_CHANGES.v2.md#bc2-080-a-dpop-bound-access-token-is-never-accepted-as-a-bearer-token): A DPoP-bound access token is never accepted as a bearer token. Check whether your identity provider puts `cnf.jkt` in the tokens it issues for this server; if it does, set `auth.dpop` and send proofs from your clients.
 
 Steps:
 
@@ -409,7 +410,7 @@ One code and shape per error class, on every path.
 - [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes
 - [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code`
 - [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
-- [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
+- [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -531,7 +532,18 @@ The MCP Skills extension (SEP-2640) only.
 
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
 
-<!-- TODO: what to check, what to change, how to verify -->
+**Check.** On the latest 1.15.x, the one-time notices for `skill://index.json`, `notifications/skills/list_changed`, the legacy `skills/list` params and the alias URIs name each client that still uses the draft surface. The warning logged when a skill's name breaks the Agent Skills rules names each skill 2.0 refuses. Search clients and tests for `skill://index.json`, `-32002`/`-32003` on `skill://` reads, and `skills/list` fields `id`, `name`, `total` and `hasMore`.
+
+**Change.**
+
+- List skills with `skills/list`, following `nextCursor`, and read each entry's `frontmatter`, not `id`, `name` or `description`.
+- Fetch one skill with `skills/get` or read the `SKILL.md` at its entry's `uri`; read its other files at the URIs its `resources` list, or with `resources/directory/read`.
+- Watch `notifications/resources/list_changed` for skill changes.
+- Treat `-32602` on a `skill://` read as "unknown or not yours to read".
+- Name every skill (`@Skill`, `skillDir()`, runtime, Skilled OpenAPI bundle, external provider) in lowercase kebab-case, at most 64 characters, with a description of 1 to 1024 characters.
+- Scripts that parse a generated CLI's `skills list --output json` read `skills[]` entries with `uri`, `frontmatter` and `resources`.
+
+**Verify.** `skills/list` lists every skill you expect, a `skill://` read of a hidden or unknown skill answers `-32602`, and a `skillDir()` skill's `SKILL.md` is served exactly as it is on disk.
 
 ### UI
 
@@ -549,8 +561,8 @@ Widget serving modes.
 
 Cache, config, CodeCall and the dashboard.
 
-- [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)
-- [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)
+- [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once
+- [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions
 - [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 - [BC2-056](BREAKING_CHANGES.v2.md#bc2-056-codecalls-and-the-dashboards-tools-are-named-with-): CodeCall's and the dashboard's tools are named with .
 
@@ -571,6 +583,18 @@ Cache, config, CodeCall and the dashboard.
   each call your tests make succeeds, and the dashboard page loads its graph (it calls `dashboard.graph`).
 
 <!-- TODO: what to check, what to change, how to verify -->
+
+**Cache: concurrent misses (BC2-046).**
+
+- **Check.** Find each `CachePlugin.init(...)` without `singleFlight`, and the cached tools whose concurrent identical calls must each run (a counter, a call with a side effect).
+- **Change.** Nothing for most servers. Set `singleFlight: false` to keep every miss running, or `singleFlight: { waitMs }` to wait less than 10 seconds.
+- **Verify.** Send three identical calls at once to a slow cached tool: it runs once, and each call gets its result.
+
+**Cache: the key (BC2-047).**
+
+- **Check.** Find each `CachePlugin.init(...)` and cached tool without `partition`, and any `keyBy: keyByGrants` you added on 1.15 (now redundant).
+- **Change.** Nothing for most servers: entries are missed once after the upgrade. Set `partition: 'caller'` to keep the 1.x key, and drop `keyBy: keyByGrants`.
+- **Verify.** Call a cached tool as one user with two sets of scopes: each gets its own result, and a repeat call with the same scopes is a hit.
 
 ### Observability and health
 
@@ -637,9 +661,9 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
 - [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 - [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed
-- [BC2-053](BREAKING_CHANGES.v2.md#bc2-053-the-pre-10-session-options-and-transportsessionmode-are-removed): The pre-1.0 session options and transport.sessionMode are removed (planned)
-- [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
-- [BC2-055](BREAKING_CHANGES.v2.md#bc2-055-the-orchestrated-auth-option-aliases-are-removed): The Orchestrated auth option aliases are removed (planned)
+- [BC2-053](BREAKING_CHANGES.v2.md#bc2-053-the-pre-10-session-options-and-transportsessionmode-are-removed): The pre-1.0 session options and transport.sessionMode are removed
+- [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed
+- [BC2-055](BREAKING_CHANGES.v2.md#bc2-055-the-orchestrated-auth-option-aliases-are-removed): The Orchestrated auth option aliases are removed
 
 - The 1.15 `future` flags `reservedClaims`, `finalizeHookAnswers`, `uniqueFlowNames`, `finalizeAfterStream`,
   `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage`: delete them. A JS or JSON config that still
@@ -674,6 +698,10 @@ To check: start the server once. The keys stay where they were (same `keyPrefix`
 read as before. A server that reaches Redis over TCP can use `redis: { url: process.env.REDIS_URL }` instead.
 
 <!-- TODO: what to check, what to change, how to verify -->
+
+- **BC2-053:** run `frontmcp upgrade`, or delete `session` and `transport.sessionMode` from `@FrontMcp({...})` by hand; nothing changes at runtime. Serve without sessions with `transport.protocol: 'stateless-api'`. Verify: the server starts; a leftover key fails validation naming BC2-053.
+- **BC2-054:** search for `InvalidResourceUriError`, `SessionMissingError` and the six removed `Remote*Error` classes; drop the checks or use the class FrontMCP throws (`UnauthorizedError`, `InvalidInputError`, `ResourceNotFoundError`). Verify: the project compiles.
+- **BC2-055:** run `frontmcp upgrade`, or import `localAuthSchema`, `remoteAuthSchema`, `LocalAuthOptions`, `RemoteAuthOptions` and `LocalOrRemoteAuthOptions` instead of the `Orchestrated*` names. Verify: the project compiles.
 
 ## New in 2.0, nothing to change
 

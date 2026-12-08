@@ -1,6 +1,7 @@
 /**
  * Cache key options (#1629): `keyBy` adds application context, `partition: 'token'` keys by the bearer token, and
- * `keyByGrants` / `keyByCredential` are opt-in helpers. Without them the key is the same as before.
+ * `keyByGrants` / `keyByCredential` are helpers. The default `partition: 'grants'` adds the caller's grants (#1644);
+ * `partition: 'caller'` keeps the 1.x key.
  */
 import 'reflect-metadata';
 
@@ -52,6 +53,54 @@ describe('cache key without key options', () => {
 
     await expect(keyOf({}, alice)).resolves.toBe(expected);
     await expect(keyOf({ partition: 'caller' }, alice)).resolves.toBe(expected);
+  });
+});
+
+describe("the default key holds the caller's grants (#1644)", () => {
+  const grantedTo = (scopes: string[], roles: string[] = [], permissions: string[] = []) => ({
+    auth: { scopes, roles, permissions },
+  });
+
+  async function keyWithGrants(options: Partial<CachePluginOptions>, grants: object) {
+    const { plugin, store } = createHarness(options);
+    await plugin.willWriteCache(flowCtx(alice, true, grants));
+    return store.setValue.mock.calls[0]?.[0] as string;
+  }
+
+  it('keeps one caller with narrower and broader grants apart', async () => {
+    const reader = await keyWithGrants({}, grantedTo(['reports:read']));
+    const admin = await keyWithGrants({}, grantedTo(['reports:read'], ['admin']));
+
+    expect(reader).not.toBe(admin);
+    expect(await keyWithGrants({}, grantedTo(['reports:read']))).toBe(reader);
+  });
+
+  it('adds the keyByGrants hash to the caller key', async () => {
+    const grants = grantedTo(['b', 'a'], ['viewer'], ['reports:read']);
+    const expected = sha256Hex(
+      JSON.stringify({
+        identity: 'client:alice',
+        tool: 'test:report',
+        input: { id: 1 },
+        surface: undefined,
+        grants: keyByGrants(grants as unknown as ToolContext),
+      }),
+    );
+
+    await expect(keyWithGrants({}, grants)).resolves.toBe(expected);
+  });
+
+  it("keeps the 1.x key with partition: 'caller', for the plugin or one tool", async () => {
+    const callerOnly = await keyWithGrants({ partition: 'caller' }, grantedTo(['reports:read']));
+
+    expect(await keyWithGrants({ partition: 'caller' }, grantedTo(['reports:read'], ['admin']))).toBe(callerOnly);
+    expect(callerOnly).toBe(await keyOf({}, alice));
+  });
+
+  it('leaves the grants out of an entry every caller shares', async () => {
+    const shared = await keyWithGrants({ keyByIdentity: false }, grantedTo(['reports:read']));
+
+    expect(await keyWithGrants({ keyByIdentity: false }, grantedTo(['admin:all']))).toBe(shared);
   });
 });
 

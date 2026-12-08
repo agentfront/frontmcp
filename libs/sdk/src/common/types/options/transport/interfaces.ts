@@ -17,18 +17,6 @@ import type { SqliteOptionsInput } from '../sqlite';
 export type { SessionMode, PlatformMappingEntry, PlatformDetectionConfig };
 
 // ============================================
-// SESSION MODE OPTION TYPES
-// ============================================
-
-/**
- * The value `transport.sessionMode` accepts: a literal, or a function of the issuer.
- *
- * @deprecated `transport.sessionMode` is ignored and will be removed in the next major; sessions
- * follow `transport.protocol` (`'stateless-api'` serves without them).
- */
-export type SessionModeOption = SessionMode | ((issuer: string) => Promise<SessionMode> | SessionMode);
-
-// ============================================
 // PROTOCOL CONFIGURATION TYPES
 // ============================================
 
@@ -415,23 +403,8 @@ export interface TransportOptionsInterface {
   // Session Lifecycle
   // ============================================
 
-  /**
-   * @deprecated Ignored since v1.0, and removed in the next major. Use `transport.protocol`:
-   * whether the server keeps sessions follows it — `'stateless-api'` serves without sessions,
-   * `'legacy'`, `'modern'` and `'full'` keep them. A value other than `'stateful'` logs a startup
-   * warning naming the replacement. Remove the option.
-   *
-   * @example Migration
-   * ```typescript
-   * // Before (ignored)
-   * transport: { sessionMode: 'stateless' }
-   * // After
-   * transport: { protocol: 'stateless-api' }
-   * ```
-   *
-   * @default 'stateful'
-   */
-  sessionMode?: SessionModeOption;
+  /** Removed in 2.0 (BC2-053): sessions follow `transport.protocol`; `'stateless-api'` serves without them. */
+  sessionMode?: never;
 
   /**
    * Configuration for detecting the AI platform from MCP client info.

@@ -18,7 +18,9 @@
  * as a network host.
  */
 
-import { SKILL_INDEX_URI, SKILL_URI_SCHEME } from './sep-2640.constants';
+import { SKILL_URI_SCHEME } from './sep-2640.constants';
+
+export { buildSkillUri } from '../skill-uri';
 
 /**
  * Decode a URI segment safely. Returns `undefined` for malformed
@@ -74,48 +76,15 @@ export function isSkillUri(uri: string): boolean {
 }
 
 /**
- * Test whether a URI is the well-known discovery index.
- */
-export function isSkillIndexUri(uri: string): boolean {
-  return uri === SKILL_INDEX_URI;
-}
-
-/**
- * Build a `skill://` URI from skill path segments and an optional file path.
- *
- * @example
- * buildSkillUri(['git-workflow'], 'SKILL.md') // skill://git-workflow/SKILL.md
- * buildSkillUri(['acme', 'billing', 'refunds'], 'templates/email.md')
- *   // skill://acme/billing/refunds/templates/email.md
- */
-export function buildSkillUri(skillPathSegments: string[], filePath?: string): string {
-  if (skillPathSegments.length === 0) {
-    throw new Error('skill path must contain at least one segment (the skill name)');
-  }
-  const skillPath = skillPathSegments.map(encodeURIComponent).join('/');
-  if (!filePath) {
-    return `${SKILL_URI_SCHEME}${skillPath}`;
-  }
-  // file path is server-controlled; encode each segment but keep slashes
-  const encodedFile = filePath
-    .split('/')
-    .filter((s) => s.length > 0)
-    .map(encodeURIComponent)
-    .join('/');
-  return `${SKILL_URI_SCHEME}${skillPath}/${encodedFile}`;
-}
-
-/**
  * Parse a `skill://` URI into its components.
  *
- * Returns `undefined` for malformed URIs. The well-known
- * `skill://index.json` does NOT parse as a skill URI — it's reserved.
+ * Returns `undefined` for malformed URIs.
  *
  * SEP-2640 §URI Scheme: the first segment occupies the RFC 3986 authority
  * position (parsed before the path), so we re-attach it to the path here.
  */
 export function parseSkillUri(uri: string): ParsedSkillUri | undefined {
-  if (!isSkillUri(uri) || isSkillIndexUri(uri)) return undefined;
+  if (!isSkillUri(uri)) return undefined;
 
   const remainder = uri.slice(SKILL_URI_SCHEME.length);
   if (remainder.length === 0) return undefined;
@@ -176,7 +145,7 @@ export function parseSkillUri(uri: string): ParsedSkillUri | undefined {
  * splits sub-file paths like `skill://my-skill/scripts/extract.py`.
  */
 export function parseSkillUriWithKnownSkill(uri: string, knownSkillPath: string): ParsedSkillUri | undefined {
-  if (!isSkillUri(uri) || isSkillIndexUri(uri)) return undefined;
+  if (!isSkillUri(uri)) return undefined;
 
   const remainder = uri.slice(SKILL_URI_SCHEME.length);
   // Require either an exact match or a `/` boundary so we don't match

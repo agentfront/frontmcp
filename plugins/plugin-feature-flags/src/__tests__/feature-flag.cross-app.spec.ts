@@ -189,7 +189,7 @@ describe('FeatureFlagPlugin installed on one app of a server with several apps',
 
   it("leaves another app's disabled skill out of skills/list and refuses to load it", async () => {
     const { skills } = await client.listSkills();
-    expect(skills.map((skill) => skill.id)).not.toContain('other-disabled-skill');
+    expect(skills.map((skill) => skill.frontmatter['name'])).not.toContain('other-disabled-skill');
 
     const loaded = await client.loadSkills(['other-disabled-skill']);
     expect(loaded.skills).toEqual([]);

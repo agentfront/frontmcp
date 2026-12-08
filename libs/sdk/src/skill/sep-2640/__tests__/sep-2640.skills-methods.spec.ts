@@ -18,6 +18,7 @@ import { RawSessionClient } from '../../../__test-utils__/helpers/raw-session-cl
 import { App, FlowHooksOf, Plugin, Skill, type FrontMcpConfigInput } from '../../../common';
 import { type Scope } from '../../../scope/scope.instance';
 import { createInMemoryServer } from '../../../transport/in-memory-server';
+import { encodeOffsetCursor } from '../../../transport/mcp-handlers/skills-cursor';
 import { skillDir } from '../../skill-directory-loader';
 import { parseSkillMdFrontmatter } from '../../skill-md-parser';
 
@@ -112,21 +113,16 @@ describe('SEP-2640 skills/list and skills/get', () => {
     return reply.result?.['skills'] as Entry[];
   }
 
-  it('lists each discoverable skill with its SKILL.md URI and the fields it had before', async () => {
+  it('lists each discoverable skill as its SEP-2640 entry alone', async () => {
     const skills = await listAll();
 
     expect(skills.map((skill) => skill.uri).sort()).toEqual([
       'skill://deploy-app/SKILL.md',
       'skill://review-pr/SKILL.md',
     ]);
-    expect(skills.find((skill) => skill.uri === 'skill://review-pr/SKILL.md')).toMatchObject({
-      id: 'review-pr',
-      name: 'review-pr',
-      description: 'Review a pull request',
-      tags: ['git'],
-      priority: 2,
-      frontmatter: { name: 'review-pr', description: 'Review a pull request' },
-    });
+    const reviewPr = skills.find((skill) => skill.uri === 'skill://review-pr/SKILL.md');
+    expect(reviewPr).toMatchObject({ frontmatter: { name: 'review-pr', description: 'Review a pull request' } });
+    expect(Object.keys(reviewPr ?? {}).sort()).toEqual(['frontmatter', 'resources', 'uri']);
   });
 
   it('lists every file of a skill once, with the digest and size of the bytes resources/read returns', async () => {
@@ -159,25 +155,19 @@ describe('SEP-2640 skills/list and skills/get', () => {
     }
   });
 
-  it('pages through nextCursor, and still pages by offset and limit with total and hasMore', async () => {
-    const first = await session.client.request('skills/list', { limit: 1 });
-    const second = await session.client.request('skills/list', { cursor: first.result?.['nextCursor'] });
-    const byOffset = await session.client.request('skills/list', { offset: 1, limit: 1 });
+  it('lists every skill on one page when they fit, with no nextCursor', async () => {
+    const page = await session.client.request('skills/list', {});
 
-    expect(first.result).toMatchObject({ total: 2, hasMore: true, nextCursor: expect.any(String) });
-    expect(second.result).toMatchObject({ total: 2, hasMore: false });
-    expect(second.result).not.toHaveProperty('nextCursor');
-    expect(second.result?.['skills']).toEqual(byOffset.result?.['skills']);
+    expect(page.result?.['skills']).toHaveLength(2);
+    expect(page.result).not.toHaveProperty('nextCursor');
+    expect(page.result).not.toHaveProperty('total');
   });
 
-  it('pages a fractional offset as slice() does, with a nextCursor that pages on', async () => {
-    const fractional = await session.client.request('skills/list', { offset: 0.5, limit: 1 });
-    const whole = await session.client.request('skills/list', { offset: 0, limit: 1 });
-    const next = await session.client.request('skills/list', { cursor: fractional.result?.['nextCursor'] });
+  it('starts a page where its cursor says', async () => {
+    const all = await listAll();
+    const fromSecond = await session.client.request('skills/list', { cursor: encodeOffsetCursor(1) });
 
-    expect(fractional.result).toEqual(whole.result);
-    expect(next.error).toBeUndefined();
-    expect(next.result).toMatchObject({ hasMore: false });
+    expect(fromSecond.result?.['skills']).toEqual(all.slice(1));
   });
 
   it('answers an invalid cursor with invalid params', async () => {
@@ -276,16 +266,14 @@ describe('a server with skillsConfig.mcpResources: false', () => {
     expect(capabilities['experimental']?.[SKILLS_EXTENSION_ID]).toBeUndefined();
   });
 
-  it('lists skills as before, without SEP-2640 fields, and does not serve skills/get', async () => {
-    const listed = await session.client.request('skills/list', {});
-    const got = await session.client.request('skills/get', { uri: 'skill://review-pr/SKILL.md' });
-
-    expect(listed.result).toMatchObject({ total: 2, hasMore: false });
-    for (const skill of listed.result?.['skills'] as Array<Record<string, unknown>>) {
-      expect(skill).not.toHaveProperty('uri');
-      expect(skill).not.toHaveProperty('resources');
+  it('serves none of the extension methods', async () => {
+    for (const [method, params] of [
+      ['skills/list', {}],
+      ['skills/get', { uri: 'skill://review-pr/SKILL.md' }],
+      ['resources/directory/read', { uri: 'skill://review-pr' }],
+    ] as const) {
+      expect((await session.client.request(method, params)).error?.code).toBe(-32601);
     }
-    expect(got.error?.code).toBe(-32601);
   });
 });
 
@@ -313,12 +301,12 @@ describe('skills/list with a skill whose files cannot be read', () => {
     const skills = reply.result?.['skills'] as Entry[] | undefined;
 
     expect(reply.error).toBeUndefined();
-    expect(skills?.find((skill) => skill.name === 'locked-skill')).toMatchObject({
+    expect(skills?.find((skill) => skill.frontmatter['name'] === 'locked-skill')).toMatchObject({
       uri: 'skill://locked-skill/SKILL.md',
       frontmatter: { name: 'locked-skill', description: 'One file is unreadable' },
       resources: 'dynamic',
     });
-    expect(skills?.find((skill) => skill.name === 'review-pr')?.resources).toEqual([
+    expect(skills?.find((skill) => skill.frontmatter['name'] === 'review-pr')?.resources).toEqual([
       expect.objectContaining({ uri: 'skill://review-pr/SKILL.md' }),
     ]);
     await chmod(joinPath(dir, 'assets', 'locked.txt'), 0o600);

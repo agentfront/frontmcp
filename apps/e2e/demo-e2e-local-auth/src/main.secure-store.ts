@@ -63,7 +63,6 @@ function resolveSecureStore(): SecureStoreConfig {
     },
   },
   transport: {
-    sessionMode: 'stateful',
     protocol: {
       sse: true,
       streamable: true,

@@ -13,7 +13,8 @@ import {
   type SearchSkillResponse,
 } from './helpers/skilled-client';
 
-const ADMIN_SKILL_NAME = 'Billing administration';
+const ADMIN_SKILL_NAME = 'billing-admin';
+let nextRequestId = 1;
 
 const environment = new ProductionEnvironment();
 
@@ -26,11 +27,10 @@ async function searchSkillCatalog(client: McpTestClient): Promise<string> {
   return tools.find((tool) => tool.name === 'search_skill')?.description ?? '';
 }
 
-async function indexedSkillNames(client: McpTestClient): Promise<string[]> {
-  const index = (await client.resources.read('skill://index.json')).json<{
-    skills: Array<{ type: string; name?: string }>;
-  }>();
-  return index.skills.filter((entry) => entry.type === 'skill-md').map((entry) => entry.name ?? '');
+async function listedSkillNames(client: McpTestClient): Promise<string[]> {
+  const response = await client.raw.request({ jsonrpc: '2.0', id: nextRequestId++, method: 'skills/list', params: {} });
+  const skills = (response.result?.['skills'] ?? []) as Array<{ frontmatter: { name: string } }>;
+  return skills.map((entry) => entry.frontmatter.name).sort();
 }
 
 function skillMdActionIds(skillMd: string): string[] {
@@ -55,8 +55,8 @@ test.describe('tools/list (C1)', () => {
     const viewerCatalog = await searchSkillCatalog(await asViewer({ server, auth }));
     const adminCatalog = await searchSkillCatalog(await asAdmin({ server, auth }));
 
-    expect(anonymousCatalog).toContain('- **Invoices**: Issue, query, and refund invoices');
-    expect(anonymousCatalog).toContain('- **Reports**: Revenue and usage reports');
+    expect(anonymousCatalog).toContain('- **invoices**: Issue, query, and refund invoices');
+    expect(anonymousCatalog).toContain('- **reports**: Revenue and usage reports');
     expect(anonymousCatalog).not.toContain(ADMIN_SKILL_NAME);
     expect(viewerCatalog).not.toContain(ADMIN_SKILL_NAME);
     expect(adminCatalog).toContain(`- **${ADMIN_SKILL_NAME}**: Look up and void invoices`);
@@ -123,9 +123,9 @@ test.describe('load_skill (D1)', () => {
   test('loads a skill by the name the catalog shows, with its instructions, actions and bundleVersion', async ({
     mcp,
   }) => {
-    const skill = await loadSkill(mcp, 'Invoices');
+    const skill = await loadSkill(mcp, 'invoices');
 
-    expect(skill).toMatchObject({ id: 'invoices', name: 'Invoices', bundleVersion: '1.0.0' });
+    expect(skill).toMatchObject({ id: 'invoices', name: 'invoices', bundleVersion: '1.0.0' });
     expect(skill?.instructions).toContain('# Invoices skill');
     expect(actionIdsOf(skill)).toEqual([
       'createInvoice',
@@ -139,7 +139,7 @@ test.describe('load_skill (D1)', () => {
   test('loads a skill by id, without the operation unprotectedOps "deny" blocks (G2)', async ({ mcp }) => {
     const skill = await loadSkill(mcp, 'reports');
 
-    expect(skill).toMatchObject({ id: 'reports', name: 'Reports', bundleVersion: '1.0.0' });
+    expect(skill).toMatchObject({ id: 'reports', name: 'reports', bundleVersion: '1.0.0' });
     expect(actionIdsOf(skill)).toEqual([
       'exportRevenueReport',
       'getAccountBalance',
@@ -149,7 +149,7 @@ test.describe('load_skill (D1)', () => {
   });
 
   test('loads several skills with skillIds, each once, in the order asked for', async ({ mcp }) => {
-    const result = await mcp.tools.call('load_skill', { skillIds: ['invoices', 'Reports', 'invoices'] });
+    const result = await mcp.tools.call('load_skill', { skillIds: ['invoices', 'reports', 'invoices'] });
 
     expect(result).toBeSuccessful();
     const loaded = result.json<LoadSkillResponse>().skills ?? [];
@@ -189,19 +189,18 @@ test.describe('skill:// resources (C5)', () => {
     const anonymousUris = (await mcp.resources.list()).map((resource) => resource.uri).sort();
     const adminUris = (await (await asAdmin({ server, auth })).resources.list()).map((resource) => resource.uri).sort();
 
-    expect(anonymousUris).toEqual(['skill://index.json', 'skill://invoices/SKILL.md', 'skill://reports/SKILL.md']);
+    expect(anonymousUris).toEqual(['skill://invoices/SKILL.md', 'skill://reports/SKILL.md']);
     expect(adminUris).toEqual([
       'skill://billing-admin/SKILL.md',
-      'skill://index.json',
       'skill://invoices/SKILL.md',
       'skill://reports/SKILL.md',
     ]);
   });
 
-  test('skill://index.json lists the skills the caller may use (G2)', async ({ mcp, server, auth }) => {
-    expect(await indexedSkillNames(mcp)).toEqual(['Invoices', 'Reports']);
-    expect(await indexedSkillNames(await asViewer({ server, auth }))).toEqual(['Invoices', 'Reports']);
-    expect(await indexedSkillNames(await asAdmin({ server, auth }))).toEqual([ADMIN_SKILL_NAME, 'Invoices', 'Reports']);
+  test('skills/list lists the skills the caller may use (G2)', async ({ mcp, server, auth }) => {
+    expect(await listedSkillNames(mcp)).toEqual(['invoices', 'reports']);
+    expect(await listedSkillNames(await asViewer({ server, auth }))).toEqual(['invoices', 'reports']);
+    expect(await listedSkillNames(await asAdmin({ server, auth }))).toEqual([ADMIN_SKILL_NAME, 'invoices', 'reports']);
   });
 
   test('SKILL.md has an Actions section listing the actions the caller may run, as load_skill does', async ({
@@ -222,20 +221,14 @@ test.describe('skill:// resources (C5)', () => {
     ]);
   });
 
-  test("a gated skill's SKILL.md is not found for a caller without the role, by name or by id (G2)", async ({
-    mcp,
-    server,
-    auth,
-  }) => {
-    const admin = await asAdmin({ server, auth });
+  test("a gated skill's SKILL.md is not found for a caller without the role (G2)", async ({ mcp, server, auth }) => {
+    const uri = 'skill://billing-admin/SKILL.md';
+    const refused = await mcp.resources.read(uri);
+    expect(refused.isError).toBe(true);
+    expect(refused.error?.code).toBe(-32602);
+    expect(refused.error?.message).toMatch(/Resource not found/);
 
-    for (const uri of ['skill://Billing%20administration/SKILL.md', 'skill://billing-admin/SKILL.md']) {
-      const refused = await mcp.resources.read(uri);
-      expect(refused.isError).toBe(true);
-      expect(refused.error?.message).toMatch(/Resource not found/);
-
-      const skillMd = (await admin.resources.read(uri)).text() ?? '';
-      expect(skillMdActionIds(skillMd)).toEqual(['getInvoice', 'voidInvoice', 'adminPing']);
-    }
+    const skillMd = (await (await asAdmin({ server, auth })).resources.read(uri)).text() ?? '';
+    expect(skillMdActionIds(skillMd)).toEqual(['getInvoice', 'voidInvoice', 'adminPing']);
   });
 });

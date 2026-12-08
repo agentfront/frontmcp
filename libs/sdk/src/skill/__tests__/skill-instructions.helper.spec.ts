@@ -88,8 +88,8 @@ describe('skill-instructions.helper', () => {
 
       const summary = buildSkillsCatalogSummary(registry);
       expect(summary).toContain('Available skills');
-      // Points at the discovery index the server actually serves, not the removed plural scheme.
-      expect(summary).toContain('skill://index.json');
+      // Points at the SEP-2640 listing the server serves, not the removed plural scheme.
+      expect(summary).toContain('skills/list');
       expect(summary).not.toContain('skills://');
       // Must NOT mislead the LLM about a non-existent MCP tool.
       expect(summary).not.toContain('searchSkills');
@@ -117,12 +117,12 @@ describe('skill-instructions.helper', () => {
       expect(summary.length).toBeLessThanOrEqual(16_000);
     });
 
-    it('points the truncation footer at the served index', () => {
+    it('points the truncation footer at skills/list', () => {
       const skills = Array.from({ length: 200 }, (_, i) => ({
         metadata: { name: `skill_${i}`, description: 'x'.repeat(200) },
       }));
       const summary = buildSkillsCatalogSummary(makeRegistry(skills));
-      expect(summary).toMatch(/catalog truncated — showing \d+ of 200 skills; read `skill:\/\/index\.json`/);
+      expect(summary).toMatch(/catalog truncated — showing \d+ of 200 skills; use `skills\/list` to browse/);
       expect(summary).not.toContain('skills://');
     });
 
@@ -350,7 +350,7 @@ describe('skill-instructions.helper', () => {
 
   describe("'compact' policy", () => {
     const resourceLine = (skills: string) =>
-      `This server has ${skills}: the \`skill://index.json\` resource lists each skill's \`SKILL.md\` URI.`;
+      `This server has ${skills}: the \`skills/list\` request gives each skill's \`SKILL.md\` URI.`;
     const twoSkills = makeRegistry([
       { metadata: { name: 'review_pr', description: 'Review a pull request' } },
       { metadata: { name: 'deploy', description: 'Deploy to production' } },
@@ -438,7 +438,7 @@ describe('skill-instructions.helper', () => {
 
   describe("a plugin's skill catalog source (#1067)", () => {
     const resourceLine = (skills: string) =>
-      `This server has ${skills}: the \`skill://index.json\` resource lists each skill's \`SKILL.md\` URI.`;
+      `This server has ${skills}: the \`skills/list\` request gives each skill's \`SKILL.md\` URI.`;
 
     const pointers = {
       header: 'Available skills (load one with `load_skill`):',
@@ -528,7 +528,7 @@ describe('skill-instructions.helper', () => {
     describe("while the source's skills haven't loaded (notLoadedReason)", () => {
       const notLoadedLine =
         "This server's skills have not loaded yet (pull responded 503). Ask for them again shortly; " +
-        'the server sends notifications/skills/list_changed once they load.';
+        'the server sends notifications/resources/list_changed once they load.';
       const notLoaded = (reason = 'pull responded 503') =>
         providing({ ready: async () => undefined, pointers, notLoadedReason: () => reason });
 

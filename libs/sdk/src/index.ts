@@ -567,6 +567,8 @@ export {
   SkillValidationError,
   // A plugin's runtime skills aren't loaded yet: the skill surfaces answer with it, retryable
   SkillBundleNotLoadedError,
+  // A skill:// URI that serves nothing the caller may read: -32602 on every protocol revision
+  SkillResourceNotFoundError,
   // The per-skill limits of the MCP Skills extension (SEP-2640)
   SKILL_LIMITS,
 } from './skill';
@@ -758,6 +760,9 @@ export type { default as HandleSseFlow } from './transport/flows/handle.sse.flow
 export type { default as HandleStatelessHttpFlow } from './transport/flows/handle.stateless-http.flow';
 export type { default as HandleStreamableHttpFlow } from './transport/flows/handle.streamable-http.flow';
 export type { default as ExecuteJobFlow } from './job/flows/execute-job.flow';
+export type { default as ListSkillsFlow } from './skill/flows/list-skills.flow';
+export type { default as GetSkillFlow } from './skill/flows/get-skill.flow';
+export type { default as ReadSkillDirectoryFlow } from './skill/flows/read-skill-directory.flow';
 export type { JobAttemptOutcome, JobAttemptWorkflowStep, JobRunRecorder } from './job';
 
 // Whether a plugin's hooks judge an entry, so its list hooks follow its own gate
@@ -855,10 +860,6 @@ export type {
   McpLogLevel,
   SkillAssetEntry,
   SkillAssetManifest,
-  Sep2640IndexEntry,
-  Sep2640SkillEntry,
-  Sep2640ResourceTemplateEntry,
-  Sep2640ArchiveEntry,
 } from './direct';
 
 // LLM platform utilities (for advanced use)

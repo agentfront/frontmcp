@@ -15,7 +15,6 @@ import type {
   McpLogLevel,
   SearchSkillsOptions,
   SearchSkillsResult,
-  Sep2640IndexEntry,
   SkillAssetManifest,
   SkillSearchResultItem,
 } from '../../../index';
@@ -37,7 +36,7 @@ export async function useClient(client: DirectClient): Promise<string[]> {
   const searchOptions: SearchSkillsOptions = { limit: 1 };
   const found: SearchSkillsResult = await client.searchSkills('release', searchOptions);
   const firstFound: SkillSearchResultItem | undefined = found.skills[0];
-  const listOptions: ListSkillsOptions = { limit: 1 };
+  const listOptions: ListSkillsOptions = { cursor: 'b2Zmc2V0OjE' };
   const listed: ListSkillsResult = await client.listSkills(listOptions);
   const completeOptions: CompleteOptions = {
     ref: { type: 'ref/prompt', name: 'summarize' },
@@ -46,7 +45,6 @@ export async function useClient(client: DirectClient): Promise<string[]> {
   const completed: CompleteResult = await client.complete(completeOptions);
   const level: McpLogLevel = 'info';
   await client.setLogLevel(level);
-  const index: Sep2640IndexEntry[] = await client.listSep2640Skills();
   const assets: SkillAssetManifest = await client.collectSkillAssets();
   return [
     format,
@@ -55,7 +53,6 @@ export async function useClient(client: DirectClient): Promise<string[]> {
     firstFound?.id ?? '',
     String(listed.skills.length),
     String(completed.completion.values.length),
-    String(index.length),
     String(assets.entries.length),
   ];
 }

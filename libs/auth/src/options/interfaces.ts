@@ -14,6 +14,8 @@ import type { TenantResolver } from '../authorities/authorities.context';
 import type { CimdConfigInput } from '../cimd';
 import type { AuthLogger } from '../common';
 import { type JSONWebKeySet, type JWK } from '../common/jwt.types';
+import type { DpopSigningAlgorithm } from '../dpop/dpop.constants';
+import type { IdJagOptions, JWT_BEARER_GRANT_TYPE } from '../id-jag/id-jag';
 import type { RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
 
@@ -476,7 +478,8 @@ export interface LocalDcrClient {
   /** Human-readable client name for consent/login screens. */
   clientName?: string;
   /**
-   * Token-endpoint auth method. `private_key_jwt` needs {@link jwks} and is for a `client_credentials`-only client.
+   * Token-endpoint auth method. `private_key_jwt` needs {@link jwks} and is for a client of the `client_credentials`
+   * and jwt-bearer grants only.
    * @default 'none'
    */
   tokenEndpointAuthMethod?: 'none' | 'client_secret_basic' | 'client_secret_post' | 'private_key_jwt';
@@ -485,10 +488,10 @@ export interface LocalDcrClient {
   /**
    * Allowed grant types, enforced at the token endpoint: without `refresh_token`, the client gets no refresh token.
    * `client_credentials` (RFC 6749 §4.4) also needs {@link LocalAuthOptionsInterface.clientCredentials}, and a client
-   * that authenticates.
+   * that authenticates. The jwt-bearer grant (an ID-JAG, SEP-990) also needs {@link LocalAuthOptionsInterface.idJag}.
    * @default ['authorization_code', 'refresh_token']
    */
-  grantTypes?: Array<'authorization_code' | 'refresh_token' | 'client_credentials'>;
+  grantTypes?: Array<'authorization_code' | 'refresh_token' | 'client_credentials' | typeof JWT_BEARER_GRANT_TYPE>;
   /**
    * Allowed response types.
    * @default ['code']
@@ -930,6 +933,54 @@ export type AuthExtraHandler = (
 export type AuthExtrasMap = Record<string, AuthExtraHandler>;
 
 // ============================================
+// DPOP
+// ============================================
+
+/**
+ * DPoP-bound access tokens (RFC 9449), as the MCP DPoP extension (SEP-1932, a draft) profiles them. With this option the
+ * server verifies the `DPoP` proof of every request that presents a token bound to a key (`cnf.jkt`), and advertises
+ * `dpop_signing_alg_values_supported`; in local and remote mode its token endpoint binds the tokens it issues to the
+ * key of a request that sends a proof.
+ */
+export interface DpopOptions {
+  /** Refuse every token that is not DPoP-bound (`dpop_bound_access_tokens_required`). @default false */
+  required?: boolean;
+  /** The algorithms a proof may use. @default every asymmetric algorithm FrontMCP verifies */
+  algorithms?: DpopSigningAlgorithm[];
+  /** How far a proof's `iat` may be from now, at most 300. @default 300 */
+  proofMaxAgeSeconds?: number;
+}
+
+// ============================================
+// STDIO IDENTITY
+// ============================================
+
+/** The claims a stdio caller's identity carries, as a verified token's payload would: `sub` and any others. */
+export interface StdioIdentityClaims {
+  sub: string;
+  [claim: string]: unknown;
+}
+
+/** Builds a stdio caller's identity from the process environment; `undefined` leaves the caller anonymous. */
+export type StdioIdentityResolver = (
+  env: Readonly<Record<string, string | undefined>>,
+) => StdioIdentityClaims | undefined | Promise<StdioIdentityClaims | undefined>;
+
+/**
+ * Who calls a server over stdio, where no request carries a token. Read once at startup; a failure stops the server.
+ * - `'env'`: a token verified exactly as an HTTP bearer is, by the server's auth mode. It is `token`, else the
+ *   `FRONTMCP_STDIO_TOKEN` environment variable.
+ * - `'os-user'`: the local OS user, unverified (`sub` is `os-user:<name>`, with no scopes or roles). Only a mode that
+ *   admits anonymous callers accepts it.
+ * - a function of the environment: its claims are used as a verified token's (a keychain, a CLI's stored login).
+ */
+export interface StdioIdentityOptions {
+  identity: 'env' | 'os-user' | StdioIdentityResolver;
+  /** The token `'env'` verifies. @default process.env.FRONTMCP_STDIO_TOKEN */
+  token?: string;
+}
+
+// ============================================
 // AUTH MODE INTERFACES
 // ============================================
 
@@ -965,6 +1016,11 @@ export interface PublicAuthOptionsInterface {
    * @default 'auto'
    */
   foreignTokens?: 'auto' | 'reject' | 'anonymous';
+  /**
+   * The identity of a caller over stdio (`FrontMcpInstance.runStdio`), which presents no token.
+   * @default none: stdio callers are anonymous
+   */
+  stdio?: StdioIdentityOptions;
 }
 
 /**
@@ -984,6 +1040,11 @@ export interface StaticAuthOptionsInterface {
   /** Realm reported in the WWW-Authenticate challenge. @default 'mcp' */
   realm?: string;
   publicAccess?: PublicAccessConfig;
+  /**
+   * The identity of a caller over stdio (`FrontMcpInstance.runStdio`), which presents no token.
+   * @default none: stdio callers are anonymous
+   */
+  stdio?: StdioIdentityOptions;
 }
 
 export interface TransparentAuthOptionsInterface {
@@ -1045,6 +1106,16 @@ export interface TransparentAuthOptionsInterface {
   allowAnonymous?: boolean;
   anonymousScopes?: string[];
   publicAccess?: PublicAccessConfig;
+  /**
+   * The identity of a caller over stdio (`FrontMcpInstance.runStdio`), which presents no token.
+   * @default none: stdio callers are anonymous
+   */
+  stdio?: StdioIdentityOptions;
+  /**
+   * DPoP-bound access tokens (RFC 9449, SEP-1932): verify the `DPoP` proof of a request whose token is bound to a key.
+   * @default none: a DPoP-bound token is refused
+   */
+  dpop?: DpopOptions;
 }
 
 /** The sign-in details a transparent-mode server publishes in its protected resource metadata. */
@@ -1235,6 +1306,23 @@ export interface LocalAuthOptionsInterface {
    * @see AuthExtraHandler
    */
   extras?: AuthExtrasMap;
+  /**
+   * The identity of a caller over stdio (`FrontMcpInstance.runStdio`), which presents no token.
+   * @default none: stdio callers are anonymous
+   */
+  stdio?: StdioIdentityOptions;
+  /**
+   * Redeem Identity Assertion JWT Authorization Grants (ID-JAG, SEP-990) at `/oauth/token`: an enterprise identity
+   * provider listed here vouches for a user, and the client gets an access token for this server without a sign-in.
+   * Advertised as `authorization_grant_profiles_supported`.
+   * @default none: the jwt-bearer grant is refused
+   */
+  idJag?: IdJagOptions;
+  /**
+   * DPoP-bound access tokens (RFC 9449, SEP-1932): verify the `DPoP` proof of a request whose token is bound to a key.
+   * @default none: a DPoP-bound token is refused
+   */
+  dpop?: DpopOptions;
 }
 
 export interface RemoteAuthOptionsInterface {
@@ -1294,6 +1382,23 @@ export interface RemoteAuthOptionsInterface {
    * See {@link LocalAuthOptionsInterface.extras}.
    */
   extras?: AuthExtrasMap;
+  /**
+   * The identity of a caller over stdio (`FrontMcpInstance.runStdio`), which presents no token.
+   * @default none: stdio callers are anonymous
+   */
+  stdio?: StdioIdentityOptions;
+  /**
+   * Redeem Identity Assertion JWT Authorization Grants (ID-JAG, SEP-990) at `/oauth/token`: an enterprise identity
+   * provider listed here vouches for a user, and the client gets an access token for this server without a sign-in.
+   * Advertised as `authorization_grant_profiles_supported`.
+   * @default none: the jwt-bearer grant is refused
+   */
+  idJag?: IdJagOptions;
+  /**
+   * DPoP-bound access tokens (RFC 9449, SEP-1932): verify the `DPoP` proof of a request whose token is bound to a key.
+   * @default none: a DPoP-bound token is refused
+   */
+  dpop?: DpopOptions;
 }
 
 // ============================================
@@ -1310,16 +1415,3 @@ export type AuthOptionsInterface =
 export type LocalOrRemoteAuthOptionsInterface = LocalAuthOptionsInterface | RemoteAuthOptionsInterface;
 
 export type AuthMode = 'public' | 'static' | 'transparent' | 'local' | 'remote';
-
-// ============================================
-// BACKWARDS COMPAT ALIASES (deprecated)
-// ============================================
-
-/** @deprecated Use LocalAuthOptionsInterface */
-export type OrchestratedLocalOptionsInterface = LocalAuthOptionsInterface;
-/** @deprecated Use RemoteAuthOptionsInterface */
-export type OrchestratedRemoteOptionsInterface = RemoteAuthOptionsInterface;
-/** @deprecated Use LocalOrRemoteAuthOptionsInterface */
-export type OrchestratedAuthOptionsInterface = LocalOrRemoteAuthOptionsInterface;
-/** @deprecated Removed - modes are now 'local' | 'remote' */
-export type OrchestratedType = 'local' | 'remote';

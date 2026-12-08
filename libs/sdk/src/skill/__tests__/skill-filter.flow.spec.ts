@@ -57,7 +57,6 @@ class RestrictedGuideSkill extends SkillContext {}
   name: 'vendor-guide',
   uri: 'skill://vendor-guide/SKILL.md',
   mimeType: 'text/markdown',
-  _meta: { 'io.modelcontextprotocol.skills/path': 'vendor-guide' },
 })
 class VendorGuideResource extends ResourceContext {
   async execute(uri: string) {
@@ -204,8 +203,8 @@ describe('skills:filter flow', () => {
       expectCallerSeen();
     });
 
-    it('runs for skill://index.json with the caller session and auth info', async () => {
-      await client.readResource('skill://index.json');
+    it('runs for skills/list with the caller session and auth info', async () => {
+      await client.listSkills();
 
       expectCallerSeen();
     });
@@ -229,10 +228,9 @@ describe('skills:filter flow', () => {
     });
 
     it('leaves a skill the flow drops out of skills/list', async () => {
-      const { skills, total } = await client.listSkills();
+      const { skills } = await client.listSkills();
 
-      expect(skills.map((skill) => skill.id)).toEqual(['public-guide']);
-      expect(total).toBe(1);
+      expect(skills.map((skill) => skill.frontmatter['name'])).toEqual(['public-guide']);
     });
 
     it('reports a skill the flow drops as not found from skills/load', async () => {
@@ -240,15 +238,6 @@ describe('skills:filter flow', () => {
 
       expect(skills.map((skill) => skill.id)).toEqual(['public-guide']);
       expect(summary.combinedWarnings).toEqual(['Skill "restricted-guide" not found']);
-    });
-
-    it('leaves a skill the flow drops out of skill://index.json', async () => {
-      const index = JSON.parse(textOf(await client.readResource('skill://index.json'))) as {
-        skills: Array<{ name: string }>;
-      };
-
-      expect(index.skills.map((entry) => entry.name)).toContain('public-guide');
-      expect(index.skills.map((entry) => entry.name)).not.toContain('restricted-guide');
     });
 
     it('leaves the SKILL.md of a skill the flow drops out of resources/list', async () => {
@@ -361,7 +350,7 @@ describe('skills:filter flow', () => {
       expect(await initializeInstructions(scope)).toBe(
         [
           'Guides server.',
-          "Available skills (read the `skill://index.json` resource for each skill's `SKILL.md` URI):\n\n- **public-guide**: Public onboarding guide",
+          "Available skills (the `skills/list` request gives each skill's `SKILL.md` URI):\n\n- **public-guide**: Public onboarding guide",
         ].join('\n\n---\n\n'),
       );
     });
@@ -374,7 +363,7 @@ describe('skills:filter flow', () => {
       expect(message.result?.['instructions']).toBe(
         [
           'Guides server.',
-          "Available skills (read the `skill://index.json` resource for each skill's `SKILL.md` URI):\n\n- **public-guide**: Public onboarding guide",
+          "Available skills (the `skills/list` request gives each skill's `SKILL.md` URI):\n\n- **public-guide**: Public onboarding guide",
         ].join('\n\n---\n\n'),
       );
     });

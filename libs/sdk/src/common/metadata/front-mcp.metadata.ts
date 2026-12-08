@@ -62,12 +62,10 @@ import {
   type RawZodShape,
   type RedisOptionsInput,
   type ServerInfoOptions,
-  type SessionOptionsInterface,
   type SkillsConfigOptionsInput,
   type SqliteOptionsInput,
   type TransportOptionsInput,
 } from '../types';
-import { legacySessionOptionsSchema } from '../types/options/session/schema';
 import { packageLoaderSchema, type PackageLoader } from './app.metadata';
 import { channelsConfigSchema, type ChannelsConfigInput } from './channel.metadata';
 import { type EnabledResolver } from './enabled.metadata';
@@ -112,7 +110,7 @@ export interface FrontMcpBaseMetadata {
    *
    * Keep this short — clients typically include it verbatim in the model
    * context window. The full skill catalog is exposed via the SEP-2640
-   * `skill://index.json` resource and `skill://{skillPath}/SKILL.md`
+   * `skills/list` request and `skill://{skillPath}/SKILL.md`
    * resources, or the `skills/search` and `skills/load` MCP extension
    * methods when `skillsConfig.mcpResources` is false.
    *
@@ -172,14 +170,8 @@ export interface FrontMcpBaseMetadata {
    */
   transport?: TransportOptionsInput; // Optional in input, but always defined in output
 
-  /**
-   * The pre-1.0 session options, replaced by `transport` in v1.0.
-   *
-   * @deprecated Ignored: sessions follow `transport.protocol` (`'stateless-api'` serves without
-   * them) and platform detection is `transport.platformDetection`. Accepted only so a config that
-   * still sets it gets a startup warning instead of losing it silently. Removed in the next major.
-   */
-  session?: SessionOptionsInterface;
+  /** Removed in 2.0 (BC2-053): use `transport.protocol` and `transport.platformDetection`. */
+  session?: never;
 
   /**
    * Providers every app of the server can inject. Each is one instance for the whole server: it is built once, before
@@ -861,8 +853,11 @@ export const frontMcpBaseSchema = z.object({
   redis: redisOptionsSchema.optional(),
   pubsub: pubsubOptionsSchema.optional(),
   transport: transportOptionsSchema.optional().transform((val) => val ?? transportOptionsSchema.parse({})),
-  // Deprecated and ignored (#702): kept so `warnIfSessionModeIgnored` can warn about it at startup
-  session: legacySessionOptionsSchema.optional(),
+  session: z
+    .never({
+      error: 'session is removed (BC2-053): use transport.protocol and transport.platformDetection',
+    })
+    .optional(),
   logging: loggingOptionsSchema.optional(),
   pagination: paginationOptionsSchema.optional(),
   fetch: outboundFetchOptionsSchema.optional(),

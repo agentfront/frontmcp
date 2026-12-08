@@ -17,6 +17,9 @@
  * For refresh: grant_type=refresh_token, refresh_token, client_id (and auth)
  *
  * For a client acting for itself (`auth.clientCredentials`): grant_type=client_credentials, client auth, scope, resource
+ *
+ * For an enterprise identity assertion (`auth.idJag`, SEP-990): grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer,
+ * assertion (the ID-JAG), client auth, scope
  */
 /**
  * Quick checklist (security & correctness)
@@ -58,7 +61,7 @@
  * That's it. No pages with complex consent screens are required; reuse your normal /oauth/authorize
  */
 
-import type { ClientAssertionInput } from '@frontmcp/auth';
+import { JWT_BEARER_GRANT_TYPE, type ClientAssertionInput } from '@frontmcp/auth';
 import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { parseAuthorizationCredentials, randomUUID } from '@frontmcp/utils';
@@ -83,6 +86,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { dpopRequestUrl } from '../dpop-binding';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 const inputSchema = httpInputSchema;
@@ -218,18 +222,33 @@ const clientCredentialsGrant = z.object({
   resource: z.string().url().optional(),
 });
 
+const jwtBearerGrant = z.object({
+  grant_type: z.literal(JWT_BEARER_GRANT_TYPE),
+  /** The ID-JAG an enterprise identity provider issued for this server (SEP-990) */
+  assertion: z.string().min(1, 'assertion is required'),
+  client_id: z.string().min(1),
+  client_secret: z.string().optional(),
+  client_assertion_type: z.string().optional(),
+  client_assertion: z.string().optional(),
+  /** Space-delimited scopes, within those the ID-JAG names */
+  scope: z.string().optional(),
+});
+
 const tokenRequestSchema = z.discriminatedUnion('grant_type', [
   anonymousGrant,
   authorizationCodeGrant,
   refreshTokenGrant,
   clientCredentialsGrant,
+  jwtBearerGrant,
 ]);
 
 type TokenRequest = z.infer<typeof tokenRequestSchema>;
 
 const stateSchema = z.object({
   body: tokenRequestSchema.optional(),
-  grantType: z.enum(['authorization_code', 'refresh_token', 'anonymous', 'client_credentials']).optional(),
+  grantType: z
+    .enum(['authorization_code', 'refresh_token', 'anonymous', 'client_credentials', JWT_BEARER_GRANT_TYPE])
+    .optional(),
   isDefaultAuthProvider: z
     .boolean()
     .describe('No sign-in to run: no auth options, or public mode (the same configuration, written out)'),
@@ -240,12 +259,14 @@ const stateSchema = z.object({
   tokenResponse: z
     .object({
       access_token: z.string(),
-      token_type: z.literal('Bearer'),
+      token_type: z.enum(['Bearer', 'DPoP']),
       expires_in: z.number(),
       refresh_token: z.string().optional(),
       scope: z.string().optional(),
     })
     .optional(),
+  // The thumbprint of the DPoP key the request proved (RFC 9449 §5): the issued token is bound to it
+  dpopJkt: z.string().optional(),
   // Error data
   error: z.string().optional(),
   errorDescription: z.string().optional(),
@@ -254,12 +275,13 @@ const stateSchema = z.object({
 const outputSchema = HttpJsonSchema;
 
 const plan = {
-  pre: ['checkIpFilter', 'acquireQuota', 'parseInput', 'validateInput'],
+  pre: ['checkIpFilter', 'acquireQuota', 'parseInput', 'validateInput', 'checkDpopProof'],
   execute: [
     'handleAuthorizationCodeGrant',
     'handleRefreshTokenGrant',
     'handleAnonymousGrant',
     'handleClientCredentialsGrant',
+    'handleJwtBearerGrant',
     'buildTokenResponse',
   ],
   post: ['validateOutput'],
@@ -385,6 +407,28 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     }
   }
 
+  /**
+   * A request with a `DPoP` header to a server with `auth.dpop` proves its key (RFC 9449 §5), and gets a token bound
+   * to it. Without `auth.dpop` the header is ignored and the token is a bearer token.
+   */
+  @Stage('checkDpopProof')
+  async checkDpopProof() {
+    const { request } = this.rawInput;
+    const proof = request.headers?.['dpop'];
+    const localAuth = this.scope.auth as LocalPrimaryAuth | undefined;
+    if (proof === undefined || !localAuth?.dpopOptions) return;
+    if (typeof proof !== 'string' || proof.includes(',')) {
+      this.respondWithTokenError('invalid_dpop_proof', 'Send exactly one DPoP proof');
+      return;
+    }
+    const result = await localAuth.verifyTokenRequestProof(proof, dpopRequestUrl(request));
+    if ('refusal' in result) {
+      this.respondWithTokenError('invalid_dpop_proof', `The DPoP proof was refused: ${result.refusal}`);
+      return;
+    }
+    this.state.set('dpopJkt', result.jkt);
+  }
+
   @Stage('handleAuthorizationCodeGrant', {
     filter: ({ state }) => state.grantType === 'authorization_code',
   })
@@ -424,6 +468,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       this.canonicalResource(),
       localAuth.issuerFor(this.rawInput.request),
       this.clientAssertion(body, localAuth),
+      this.state.dpopJkt,
     );
 
     if ('error' in result) {
@@ -496,6 +541,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       this.canonicalResource(),
       localAuth.issuerFor(this.rawInput.request),
       this.clientAssertion(body, localAuth),
+      this.state.dpopJkt,
     );
 
     if ('error' in result) {
@@ -616,6 +662,45 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       requestedScopes: body.scope ? body.scope.split(' ').filter(Boolean) : [],
       audience: canonicalResource,
       issuer: localAuth.issuerFor(this.rawInput.request),
+      dpopJkt: this.state.dpopJkt,
+    });
+    if ('error' in result) {
+      this.respondWithTokenError(result.error, result.error_description);
+      return;
+    }
+    this.state.set('tokenResponse', result);
+  }
+
+  @Stage('handleJwtBearerGrant', {
+    filter: ({ state }) => state.grantType === JWT_BEARER_GRANT_TYPE,
+  })
+  async handleJwtBearerGrant() {
+    const { body } = this.state.required;
+    if (body?.grant_type !== JWT_BEARER_GRANT_TYPE) return;
+
+    const localAuth = this.scope.auth as LocalPrimaryAuth | undefined;
+    if (!localAuth?.isIdJagEnabled?.()) {
+      this.respondWithTokenError('unsupported_grant_type', 'This server does not accept identity assertions');
+      return;
+    }
+    if (
+      this.state.basicAndBodyClientAuth ||
+      (body.client_secret !== undefined && body.client_assertion !== undefined)
+    ) {
+      this.respondWithTokenError('invalid_request', 'Use one client authentication method');
+      return;
+    }
+    const canonicalResource = this.canonicalResource();
+    const result = await localAuth.issueIdJagToken({
+      clientId: body.client_id,
+      clientSecret: body.client_secret,
+      clientAssertion: this.clientAssertion(body, localAuth),
+      assertion: body.assertion,
+      requestedScopes: body.scope ? body.scope.split(' ').filter(Boolean) : [],
+      audience: canonicalResource,
+      issuer: localAuth.issuerFor(this.rawInput.request),
+      isThisResource: (resource) => resourceUriMatches(resource, canonicalResource),
+      dpopJkt: this.state.dpopJkt,
     });
     if ('error' in result) {
       this.respondWithTokenError(result.error, result.error_description);

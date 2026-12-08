@@ -7,9 +7,17 @@ import type { StorageAdapter } from '@frontmcp/utils';
 import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import type { RawZodShape } from '../common/zod-utils';
+import { DPOP_PROOF_MAX_AGE_SECONDS, DPOP_SIGNING_ALGORITHMS } from '../dpop/dpop.constants';
+import type { IdJagIssuerConfig, IdJagOptions } from '../id-jag/id-jag';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
-import type { ConnectLinkConfig, SecureStoreCustomBackend } from './interfaces';
+import type {
+  ConnectLinkConfig,
+  DpopOptions,
+  SecureStoreCustomBackend,
+  StdioIdentityOptions,
+  StdioIdentityResolver,
+} from './interfaces';
 
 // ============================================
 // PUBLIC ACCESS CONFIG
@@ -364,7 +372,7 @@ export const localDcrClientSchema = z
     clientName: z.string().optional(),
     /**
      * Token-endpoint auth method. Defaults to `'none'` (public PKCE client). `private_key_jwt` needs `jwks` and is
-     * for a `client_credentials`-only client.
+     * for a client of the `client_credentials` and jwt-bearer grants only.
      */
     tokenEndpointAuthMethod: z
       .enum(['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt'])
@@ -373,10 +381,18 @@ export const localDcrClientSchema = z
     jwks: jsonWebKeySetSchema.optional(),
     /**
      * Allowed grant types; without `refresh_token`, the client gets no refresh token. Defaults to
-     * `authorization_code` and `refresh_token`. `client_credentials` also needs `auth.clientCredentials: true`.
+     * `authorization_code` and `refresh_token`. `client_credentials` also needs `auth.clientCredentials: true`, and
+     * the jwt-bearer grant (ID-JAG) `auth.idJag`.
      */
     grantTypes: z
-      .array(z.enum(['authorization_code', 'refresh_token', 'client_credentials']))
+      .array(
+        z.enum([
+          'authorization_code',
+          'refresh_token',
+          'client_credentials',
+          'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        ]),
+      )
       .default(['authorization_code', 'refresh_token']),
     /** Allowed response types. Defaults to `['code']`. */
     responseTypes: z.array(z.enum(['code'])).default(['code']),
@@ -901,3 +917,40 @@ export const tenantResolverSchema = z.custom<TenantResolver>(
 export const principalResolverSchema = z.custom<PrincipalResolver>((value) => typeof value === 'function', {
   message: 'auth.principal must be a function (claims, detected) => Partial<AuthPrincipal> | undefined',
 });
+
+/** `auth.stdio`: who calls a server over stdio, where no request carries a token. */
+export const stdioIdentitySchema = z.object({
+  identity: z.union([
+    z.literal('env'),
+    z.literal('os-user'),
+    z.custom<StdioIdentityResolver>((value) => typeof value === 'function', {
+      message: "auth.stdio.identity must be 'env', 'os-user' or a function (env) => claims",
+    }),
+  ]),
+  token: z.string().min(1).optional(),
+} satisfies RawZodShape<StdioIdentityOptions>);
+
+/** `auth.idJag`: the enterprise identity providers whose ID-JAGs the token endpoint redeems (SEP-990). */
+export const idJagConfigSchema = z.object({
+  issuers: z
+    .array(
+      z
+        .object({
+          issuer: z.string().min(1),
+          jwks: jsonWebKeySetSchema.optional(),
+          jwksUri: z.string().url().optional(),
+          subjectPrefix: z.string().optional(),
+        } satisfies RawZodShape<IdJagIssuerConfig>)
+        .refine((issuer) => !!issuer.jwks || !!issuer.jwksUri, {
+          message: 'auth.idJag.issuers entries need jwks or jwksUri',
+        }),
+    )
+    .min(1),
+} satisfies RawZodShape<IdJagOptions>);
+
+/** `auth.dpop`: DPoP-bound access tokens (RFC 9449, SEP-1932). */
+export const dpopConfigSchema = z.object({
+  required: z.boolean().optional(),
+  algorithms: z.array(z.enum(DPOP_SIGNING_ALGORITHMS)).min(1).optional(),
+  proofMaxAgeSeconds: z.number().int().min(1).max(DPOP_PROOF_MAX_AGE_SECONDS).optional(),
+} satisfies RawZodShape<DpopOptions>);

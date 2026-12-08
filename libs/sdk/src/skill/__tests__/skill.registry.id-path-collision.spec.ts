@@ -1,11 +1,9 @@
 /**
  * A skill's id may not be another skill's `<skill-path>`.
  *
- * `skill://<id>/SKILL.md` also addresses a skill by its id, as `skills/list`, `skills/search` and
- * the Skilled OpenAPI meta-tools report it (#629). When that id is another skill's path, the URI
- * resolves to the path's owner while `loadSkill(<id>)` finds the id's owner, so a client building
- * the URI from a reported id is served, or judged as, the other skill. The registry refuses that
- * state, for skills declared at startup and for `registerSkillContent`.
+ * `skills/search`, `skills/load` and the Skilled OpenAPI meta-tools name a skill by its id (#629), and `skill://`
+ * names it by its path. When an id is another skill's path, one name means two skills on different surfaces, so
+ * the registry refuses that state, for skills declared at startup and for `registerSkillContent`.
  */
 import 'reflect-metadata';
 
@@ -109,7 +107,7 @@ describe('SkillRegistry — a skill id that is another skill path', () => {
         /id "target" of skill "other" is the skill:\/\/ path of skill "target"/,
       );
 
-      expect(findSkillByPath(scopeOf(registry), 'target')?.metadata.id).toBe('target');
+      expect(findSkillByPath(scopeOf(registry), 'other')?.metadata.id).toBe('target');
       expect((await registry.loadSkill('target'))?.skill.name).toBe('other');
     });
 
@@ -145,7 +143,7 @@ describe('SkillRegistry — a skill id that is another skill path', () => {
 
       // First sync.
       await registry.registerSkillContent(content('invoices', 'invoices'));
-      await registry.registerSkillContent(content('reports', 'Reports'));
+      await registry.registerSkillContent(content('reports', 'reports'));
       // The next sync re-registers the same ids, one renamed, and adds one whose id is its path.
       await registry.registerSkillContent(content('invoices', 'invoices', { description: 'v2' }));
       await registry.registerSkillContent(content('reports', 'quarterly-reports'));
@@ -157,7 +155,7 @@ describe('SkillRegistry — a skill id that is another skill path', () => {
           .map((s) => s.metadata.id)
           .sort(),
       ).toEqual(['invoices', 'refunds', 'reports']);
-      expect(findSkillByPath(scopeOf(registry), 'reports')?.metadata.name).toBe('quarterly-reports');
+      expect(findSkillByPath(scopeOf(registry), 'quarterly-reports')?.metadata.id).toBe('reports');
     });
 
     it("keeps an unregistered skill's earlier handle from removing its next registration", async () => {
@@ -280,7 +278,7 @@ describe('SkillRegistry — a skill id that is another skill path', () => {
       // Removed in the same commit, so `skill://target/SKILL.md` and `loadSkill('target')` never
       // name different skills, even before the caller's own removal runs.
       expect(handle.removed).toEqual(['reports-v1']);
-      expect(findSkillByPath(scopeOf(registry), 'target')?.metadata.name).toBe('other');
+      expect(findSkillByPath(scopeOf(registry), 'other')?.metadata.id).toBe('target');
       expect(registry.getSkills().map((s) => s.metadata.id)).toEqual(['target']);
       await expect(previous.unregister()).resolves.toBeUndefined();
       expect(registry.getSkills().map((s) => s.metadata.id)).toEqual(['target']);
@@ -295,7 +293,7 @@ describe('SkillRegistry — a skill id that is another skill path', () => {
       await registry.registerSkillContent(content('reports', 'quarterly'));
 
       expect(findSkillByPath(scopeOf(registry), 'quarterly')?.metadata.id).toBe('reports');
-      expect(findSkillByPath(scopeOf(registry), 'target')?.metadata.name).toBe('other');
+      expect(findSkillByPath(scopeOf(registry), 'other')?.metadata.id).toBe('target');
     });
 
     it("keeps a removed skill's earlier handle from removing its next registration", async () => {
@@ -416,7 +414,7 @@ describe('SkillRegistry — a skill id that is another skill path', () => {
       await held.started;
 
       await expect(parent.loadSkill('reports-v1')).resolves.toBeUndefined();
-      expect(findSkillByPath(scopeOf(parent), 'target')?.metadata.name).toBe('other');
+      expect(findSkillByPath(scopeOf(parent), 'other')?.metadata.id).toBe('target');
       held.release();
       await registering;
     });
@@ -686,59 +684,5 @@ describe('SkillRegistry — a skill id that is another skill path', () => {
       await expect(registry.ready).resolves.toBeUndefined();
       expect(registry.getSkills()).toHaveLength(3);
     });
-  });
-});
-
-describe('SkillRegistry — skills published under a name derived from their id', () => {
-  it('refuses a skill whose path is the one another is published under', async () => {
-    const registry = await emptyRegistry();
-    await registry.registerSkillContent(content('Pet_Catalog', 'Pet catalog'));
-
-    await expect(registry.registerSkillContent(content('catalog-v2', 'pet-catalog'))).rejects.toThrow(
-      /skills "pet-catalog" and "Pet catalog" would both be served at skill:\/\/pet-catalog\/SKILL\.md/,
-    );
-    expect(findSkillByPath(scopeOf(registry), 'pet-catalog')?.metadata.id).toBe('Pet_Catalog');
-  });
-
-  it('takes the path from a superseded skill published under it, removing that skill in the same change', async () => {
-    const registry = await emptyRegistry();
-    await registry.registerSkillContent(content('Pet_Catalog', 'Pet catalog'));
-
-    const replaced = await registry.registerSkillContent(content('catalog-v2', 'pet-catalog'), {
-      supersedes: ['Pet_Catalog'],
-    });
-
-    expect(replaced.removed).toEqual(['Pet_Catalog']);
-    expect(findSkillByPath(scopeOf(registry), 'pet-catalog')?.metadata.id).toBe('catalog-v2');
-  });
-
-  it('removes a superseded skill published under the path its replacement is published under', async () => {
-    const registry = await emptyRegistry();
-    await registry.registerSkillContent(content('pet_catalog', 'Old catalog'));
-
-    const replaced = await registry.registerSkillContent(content('pet.catalog', 'New catalog'), {
-      supersedes: ['pet_catalog'],
-    });
-
-    expect(replaced.removed).toEqual(['pet_catalog']);
-    expect(registry.getSkills().map((skill) => skill.metadata.id)).toEqual(['pet.catalog']);
-    expect(findSkillByPath(scopeOf(registry), 'pet-catalog')?.metadata.id).toBe('pet.catalog');
-  });
-
-  it('leaves an alias to the skill registered first, and warns that the later one does not answer to it', async () => {
-    const registry = await emptyRegistry();
-    const warn = jest.spyOn(registry.scope.logger, 'warn');
-    await registry.registerSkillContent(content('billing', 'Invoices'));
-    await registry.registerSkillContent(content('Invoices', 'Reports'));
-    // A bundle sync re-registers the first skill, which puts it after the other
-    await registry.registerSkillContent(content('billing', 'Invoices', { description: 'v2' }));
-    const scope = scopeOf(registry);
-
-    expect(findSkillByPath(scope, 'Invoices')?.metadata.id).toBe('billing');
-    expect(findSkillByPath(scope, 'invoices')?.metadata.id).toBe('Invoices');
-    expect(findSkillByPath(scope, 'Reports')?.metadata.id).toBe('Invoices');
-    expect(warn.mock.calls.map(([message]) => String(message))).toContainEqual(
-      expect.stringContaining('skill://Invoices/SKILL.md already answers for another skill, so skill "Reports"'),
-    );
   });
 });

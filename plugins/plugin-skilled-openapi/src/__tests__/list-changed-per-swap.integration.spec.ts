@@ -56,10 +56,7 @@ function collidingBundle(version: string): ResolvedBundle {
   return colliding;
 }
 
-const ONE_RESOURCES_AND_SKILLS_LIST_CHANGED = {
-  'notifications/resources/list_changed': 1,
-  'notifications/skills/list_changed': 1,
-};
+const ONE_RESOURCES_LIST_CHANGED = { 'notifications/resources/list_changed': 1 };
 
 interface SkilledServer {
   refresh(): Promise<BundleSyncOutcome>;
@@ -197,7 +194,7 @@ describe('list_changed notifications of a bundle swap', () => {
       await server?.close();
     });
 
-    it('sends one resources and skills list_changed for a pulled bundle that changes its skills and operations', async () => {
+    it('sends one resources list_changed for a pulled bundle that changes its skills and operations', async () => {
       published = signed(
         billingBundle('2.0.0', { invoices: ['listInvoices'], refunds: ['refundInvoice', 'getRefund'] }),
       );
@@ -206,7 +203,7 @@ describe('list_changed notifications of a bundle swap', () => {
       const outcome = await server.refresh();
 
       expect(outcome.status).toBe('applied');
-      expect(server.listChangedSince(seen)).toEqual(ONE_RESOURCES_AND_SKILLS_LIST_CHANGED);
+      expect(server.listChangedSince(seen)).toEqual(ONE_RESOURCES_LIST_CHANGED);
     });
 
     it('sends nothing when a pull brings the bundle being served again', async () => {
@@ -218,7 +215,7 @@ describe('list_changed notifications of a bundle swap', () => {
       expect(server.listChangedSince(seen)).toEqual({});
     });
 
-    it('sends one resources and skills list_changed for a pushed bundle', async () => {
+    it('sends one resources list_changed for a pushed bundle', async () => {
       const seen = server.notificationCount();
 
       const response = await server.push(
@@ -226,7 +223,7 @@ describe('list_changed notifications of a bundle swap', () => {
       );
 
       expect(response.status).toBe(200);
-      expect(server.listChangedSince(seen)).toEqual(ONE_RESOURCES_AND_SKILLS_LIST_CHANGED);
+      expect(server.listChangedSince(seen)).toEqual(ONE_RESOURCES_LIST_CHANGED);
     });
 
     it('sends nothing for a bundle it refuses', async () => {
@@ -265,7 +262,7 @@ describe('list_changed notifications of a bundle swap', () => {
       expect(server.listChangedSince(seen)).toEqual({});
     });
 
-    it('sends one resources and skills list_changed for a rollback that could not restore a skill it replaced', async () => {
+    it('sends one resources list_changed for a rollback that could not restore a skill it replaced', async () => {
       const registerSkillContent = server.skills.registerSkillContent.bind(server.skills);
       const restoreFails = jest
         .spyOn(server.skills, 'registerSkillContent')
@@ -280,13 +277,13 @@ describe('list_changed notifications of a bundle swap', () => {
 
         expect(response.status).toBe(422);
         expect(server.skillIds()).toEqual(['disputes']);
-        expect(server.listChangedSince(seen)).toEqual(ONE_RESOURCES_AND_SKILLS_LIST_CHANGED);
+        expect(server.listChangedSince(seen)).toEqual(ONE_RESOURCES_LIST_CHANGED);
       } finally {
         restoreFails.mockRestore();
       }
     });
 
-    it('sends one resources and skills list_changed for a bundle with no skills that replaces one with skills', async () => {
+    it('sends one resources list_changed for a bundle with no skills that replaces one with skills', async () => {
       published = signed(billingBundle('5.0.0', {}));
       const seen = server.notificationCount();
 
@@ -294,7 +291,7 @@ describe('list_changed notifications of a bundle swap', () => {
 
       expect(outcome.status).toBe('applied');
       expect(server.skillIds()).toEqual([]);
-      expect(server.listChangedSince(seen)).toEqual(ONE_RESOURCES_AND_SKILLS_LIST_CHANGED);
+      expect(server.listChangedSince(seen)).toEqual(ONE_RESOURCES_LIST_CHANGED);
     });
   });
 
@@ -321,14 +318,14 @@ describe('list_changed notifications of a bundle swap', () => {
       expect(server.listChangedSince(seen)).toEqual({});
     });
 
-    it('sends one skills/list_changed when the first bundle loads with no skills, since the skills loaded', async () => {
+    it('sends one resources list_changed when the first bundle loads with no skills, since the skills loaded', async () => {
       published = signed(billingBundle('1.0.0', {}));
       const seen = server.notificationCount();
 
       const outcome = await server.refresh();
 
       expect(outcome.status).toBe('applied');
-      expect(server.listChangedSince(seen)).toEqual({ 'notifications/skills/list_changed': 1 });
+      expect(server.listChangedSince(seen)).toEqual(ONE_RESOURCES_LIST_CHANGED);
     });
   });
 });

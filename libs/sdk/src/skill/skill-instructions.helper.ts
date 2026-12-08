@@ -10,7 +10,7 @@
  *   policy ships one line with the skill count, and `'append'`, `'prepend'`
  *   and `'replace'` a bounded catalog summary (`**name**: description`). Both
  *   point to where the full content is served: the SEP-2640
- *   `skill://index.json` resource, or the `skills/search` and `skills/load`
+ *   `skills/list` request and `skill://` resources, or the `skills/search` and `skills/load`
  *   MCP extension methods when `skillsConfig.mcpResources` is false and no
  *   `skill://` resource exists.
  * - Resolution is sync — the registry already holds metadata at boot. The
@@ -32,7 +32,6 @@ import { resolveClientProfile } from '../answer/client-profile';
 import type { ScopeEntry, SkillEntry } from '../common';
 import { callSurfaceOf } from '../common/availability';
 import { mcpRequestSurface } from '../transport/mcp-handlers/mcp-surface';
-import { SKILL_INDEX_URI } from './sep-2640/sep-2640.constants';
 import { filterSkillsByAuthorities } from './skill-authorities.helper';
 import { readySkillCatalog, type SkillCatalogPointers } from './skill-catalog-source';
 import { filterServableSkills } from './skill-filter.helper';
@@ -83,7 +82,8 @@ export interface SkillsCatalogSummaryOptions {
   skills?: readonly SkillEntry[];
   /**
    * How the catalog tells a model to load and find skills, such as a plugin's own tools. Defaults to the
-   * `skill://index.json` resource, or the `skills/*` requests when `mcpResources` is false.
+   * `skills/list` request and `skill://` resources, or the `skills/search` and `skills/load` requests when
+   * `mcpResources` is false.
    */
   pointers?: SkillCatalogPointers;
 }
@@ -95,9 +95,9 @@ function pointersFor(options: SkillsCatalogSummaryOptions): CatalogPointers {
 }
 
 const RESOURCE_POINTERS: CatalogPointers = {
-  header: `Available skills (read the \`${SKILL_INDEX_URI}\` resource for each skill's \`SKILL.md\` URI):`,
-  truncationHint: `read \`${SKILL_INDEX_URI}\` to browse`,
-  compact: `the \`${SKILL_INDEX_URI}\` resource lists each skill's \`SKILL.md\` URI.`,
+  header: "Available skills (the `skills/list` request gives each skill's `SKILL.md` URI):",
+  truncationHint: 'use `skills/list` to browse',
+  compact: "the `skills/list` request gives each skill's `SKILL.md` URI.",
 };
 
 const METHOD_POINTERS: CatalogPointers = {
@@ -179,7 +179,7 @@ export function sanitizeName(raw: string | undefined): string {
  * Output shape:
  *
  * ```
- * Available skills (read the `skill://index.json` resource for each skill's `SKILL.md` URI):
+ * Available skills (the `skills/list` request gives each skill's `SKILL.md` URI):
  *
  * - **skill_name**: short description
  * - **another_skill**: ...
@@ -248,7 +248,7 @@ function buildSkillsNotLoadedLine(reason: string): string {
   const singleLineReason = reason.replace(/\s+/g, ' ').trim();
   return (
     `This server's skills have not loaded yet (${singleLineReason}). Ask for them again shortly; ` +
-    'the server sends notifications/skills/list_changed once they load.'
+    'the server sends notifications/resources/list_changed once they load.'
   );
 }
 

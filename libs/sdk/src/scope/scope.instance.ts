@@ -107,7 +107,6 @@ import { hasUIConfig, ToolUIRegistry } from '../tool/ui/ui-shared';
 import type { RedisTransportBus } from '../transport/bus';
 import { warnIfRequestStateKeyNotShared } from '../transport/mcp-20260728/request-state';
 import type { SessionRelayHandle } from '../transport/relay/relay-scope.helper';
-import { warnIfSessionModeIgnored } from '../transport/session-mode.check';
 import type { TransportService } from '../transport/transport.registry';
 import type WorkflowRegistry from '../workflow/workflow.registry';
 import {
@@ -451,7 +450,6 @@ export class Scope extends ScopeEntry {
       httpServing.loadStreamableHttpTransportOnStart(this);
     }
     warnIfRequestStateKeyNotShared({ logger: this.logger, metadata: this.metadata });
-    warnIfSessionModeIgnored({ logger: this.logger, transport: transportConfig, session: this.metadata.session });
     warnIfUnknownFutureFlags({ logger: this.logger, future: this.metadata.future });
 
     // Orphan session scanner (distributed mode only — scans for dead-pod sessions).

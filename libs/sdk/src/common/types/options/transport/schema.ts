@@ -9,7 +9,7 @@ import { isServerless } from '@frontmcp/utils';
 import { type RawZodShape } from '../../common.types';
 import { redisOptionsSchema } from '../redis';
 // Import session types for internal use (already exported from session folder)
-import { platformDetectionConfigSchema, type PlatformDetectionConfig, type SessionMode } from '../session';
+import { platformDetectionConfigSchema, type PlatformDetectionConfig } from '../session';
 import { sqliteOptionsSchema } from '../sqlite';
 // Import types from interfaces file
 // Note: SessionMode, PlatformMappingEntry, PlatformDetectionConfig
@@ -20,7 +20,6 @@ import type {
   PersistenceConfig,
   ProtocolConfig,
   ProtocolPreset,
-  SessionModeOption,
   TransportOptionsInterface,
   TransportSessionsOptions,
   TransportSseOptions,
@@ -32,7 +31,6 @@ export type {
   PersistenceConfig,
   ProtocolConfig,
   ProtocolPreset,
-  SessionModeOption,
   DistributedEnabled,
   EventStoreConfig,
 };
@@ -261,15 +259,12 @@ export const transportOptionsSchema = z.object({
   // Session Lifecycle
   // ============================================
 
-  /**
-   * @deprecated Ignored — sessions follow `protocol` (`'stateless-api'` serves without them). A value
-   * other than `'stateful'` logs a startup warning (`warnIfSessionModeIgnored`). Removed in the next
-   * major (#702).
-   */
   sessionMode: z
-    .union([z.literal('stateful'), z.literal('stateless'), z.function()])
-    .optional()
-    .default('stateful'),
+    .never({
+      error:
+        "transport.sessionMode is removed (BC2-053): sessions follow transport.protocol; 'stateless-api' serves without them",
+    })
+    .optional(),
 
   platformDetection: platformDetectionConfigSchema.optional(),
 
@@ -448,8 +443,6 @@ export function shouldCacheProviders(distributedMode?: DistributedEnabled, provi
  * @internal
  */
 export interface ExpandedTransportConfig extends LegacyProtocolFlags {
-  /** @deprecated Ignored (see `TransportOptionsInterface.sessionMode`); removed in the next major. */
-  sessionMode: SessionMode | ((issuer: string) => Promise<SessionMode> | SessionMode);
   platformDetection?: PlatformDetectionConfig;
   persistence?: false | TransportPersistenceConfig;
   distributedMode: DistributedEnabled;
@@ -464,10 +457,7 @@ export interface ExpandedTransportConfig extends LegacyProtocolFlags {
 export function expandTransportConfig(config: TransportOptions): ExpandedTransportConfig {
   const legacyFlags = toLegacyProtocolFlags(config.protocol);
 
-  // Cast sessionMode since z.function() infers a different type than our explicit interfaces
-  // At runtime, both the literal and function variants are valid
   return {
-    sessionMode: config.sessionMode as ExpandedTransportConfig['sessionMode'],
     platformDetection: config.platformDetection,
     persistence: config.persistence,
     distributedMode: config.distributedMode,

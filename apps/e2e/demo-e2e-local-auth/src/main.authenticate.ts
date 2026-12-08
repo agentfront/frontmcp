@@ -56,7 +56,6 @@ const EXPECTED_API_KEY = 'sk-test-fixed-secret';
     },
   },
   transport: {
-    sessionMode: 'stateful',
     protocol: {
       sse: true,
       streamable: true,

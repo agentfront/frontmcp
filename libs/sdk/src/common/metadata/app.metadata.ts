@@ -125,8 +125,8 @@ export interface LocalAppMetadata {
   /**
    * Skills that teach AI how to perform multi-step tasks using tools.
    * Skills are workflow guides that combine multiple tools into coherent
-   * recipes. They can be discovered via the `skill://index.json` MCP
-   * resource and loaded via `skill://{+skillPath}/SKILL.md` MCP resources
+   * recipes. They can be discovered via the `skills/list` MCP
+   * request and loaded via `skill://{+skillPath}/SKILL.md` MCP resources
    * (per MCP SEP-2640).
    */
   skills?: SkillType[];
@@ -699,3 +699,7 @@ export interface RemoteUrlAppOptions extends RemoteOptions {
   /** Include/exclude filter for selectively importing primitives */
   filter?: AppFilterConfig;
 }
+
+// An app's `auth.stdio.identity` may be a `StdioIdentityResolver`, and tsc names it in this file's declarations by
+// this re-export; without one it writes a path into the repository's auth build that a consumer cannot resolve.
+export type { StdioIdentityResolver } from '@frontmcp/auth';

@@ -209,13 +209,11 @@ describe('applyAutoTransportPersistence transform', () => {
       const config = {
         redis: { host: 'global-redis' },
         transport: {
-          sessionMode: 'stateless' as const,
           protocol: { legacy: true }, // New format: protocol.legacy instead of enableLegacySSE
         },
       };
       const result = testSchema.parse(config);
 
-      expect(result.transport?.sessionMode).toBe('stateless');
       expect(result.transport?.protocol).toBeDefined();
       const protocol = result.transport?.protocol;
       expect(typeof protocol === 'object' && 'legacy' in protocol ? protocol.legacy : undefined).toBe(true);
