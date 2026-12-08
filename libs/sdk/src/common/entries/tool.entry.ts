@@ -13,6 +13,7 @@ import { isDebug, isDevelopment } from '@frontmcp/utils';
 
 import type ProviderRegistry from '../../provider/provider.registry';
 import {
+  asObjectOutputSchema,
   assertObjectInputJsonSchema,
   isZodRawShape,
   requiredJsonSchema,
@@ -72,6 +73,12 @@ export interface OutputParseOptions {
   validateStructuredContent?: StructuredContentValidation;
   /** Called when such a result is sent as returned, under `'warn'`. */
   onInvalidStructuredContent?: () => void;
+  /**
+   * The tool's `outputJsonSchema`, for a Standard Schema output that gives no JSON Schema itself: whether it describes
+   * an object decides, as in tools/list, that a returned `CallToolResult`'s `structuredContent` is checked against it.
+   * A tool that is passed none uses its own.
+   */
+  outputJsonSchema?: Record<string, unknown>;
 }
 
 type OutputJsonSchemaResolution = { schema: Record<string, unknown> | null; unlistedReason?: string };
@@ -95,38 +102,6 @@ function literalOutputJsonSchema(literal: string): Record<string, unknown> | nul
 
 function objectJsonSchema(properties: Record<string, Record<string, unknown>>): Record<string, unknown> {
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
-}
-
-/** How zod refers to a schema registered with an id, or to a reused one: `#/$defs/<name>`. */
-const DEFINITION_REF_PREFIX = '#/$defs/';
-
-/**
- * The JSON Schema MCP accepts as a tool's `outputSchema`: an object schema as is, or a union
- * (`anyOf` / `oneOf`) or `$ref` that resolves to object schemas only, typed `object` at the top level.
- */
-function asObjectOutputSchema(json: Record<string, unknown>): Record<string, unknown> | null {
-  if (json['type'] === 'object') return json;
-  return isObjectSchema(json, json['$defs'], new Set()) ? { type: 'object', ...json } : null;
-}
-
-/** True for an object schema, a `#/$defs/` reference to one, or a union of those. */
-function isObjectSchema(schema: unknown, definitions: unknown, followedRefs: ReadonlySet<string>): boolean {
-  if (typeof schema !== 'object' || schema === null) return false;
-  const node = schema as Record<string, unknown>;
-  if (node['type'] === 'object') return true;
-  const ref = node['$ref'];
-  if (typeof ref === 'string') {
-    // Each `#/$defs/` reference is followed once: a recursive union can loop a validator forever
-    if (!ref.startsWith(DEFINITION_REF_PREFIX) || followedRefs.has(ref)) return false;
-    const definition = (definitions as Record<string, unknown> | undefined)?.[ref.slice(DEFINITION_REF_PREFIX.length)];
-    return isObjectSchema(definition, definitions, new Set([...followedRefs, ref]));
-  }
-  const members = node['anyOf'] ?? node['oneOf'];
-  return (
-    Array.isArray(members) &&
-    members.length > 0 &&
-    members.every((member) => isObjectSchema(member, definitions, followedRefs))
-  );
 }
 
 /** An output JSON Schema as tools/list lists it, or why it is left out. */
@@ -289,6 +264,20 @@ export abstract class ToolEntry<
   }
 
   /**
+   * The JSON Schema of the declared `outputSchema` whatever it describes, an object or not: `outputJsonSchema` when
+   * set, else the schema's own. Null for none, a literal, a list, or a schema that gives no JSON Schema.
+   */
+  getDeclaredOutputJsonSchema(): Record<string, unknown> | null {
+    const schema: unknown = this.outputSchema;
+    if (!schema || typeof schema === 'string' || Array.isArray(schema)) return null;
+    try {
+      return this.declaredJsonSchema('outputSchema', 'output');
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Why the declared `outputSchema` is left out of tools/list, or undefined when it is listed
    * or is a primitive / media / multi-content output, which is never listed by design.
    */
@@ -381,4 +370,12 @@ export abstract class ToolEntry<
     raw: Out | Partial<Out> | any,
     options?: OutputParseOptions,
   ): SafeTransformResult<ParsedToolResult>;
+
+  /** {@link safeParseOutput}, awaiting an `outputSchema` whose validator is asynchronous (a Standard Schema's may be). */
+  async safeParseOutputAsync(
+    raw: Out | Partial<Out> | unknown,
+    options?: OutputParseOptions,
+  ): Promise<SafeTransformResult<ParsedToolResult>> {
+    return this.safeParseOutput(raw, options);
+  }
 }

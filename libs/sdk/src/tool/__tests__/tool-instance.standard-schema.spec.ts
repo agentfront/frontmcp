@@ -89,4 +89,74 @@ describe('ToolInstance with a Standard Schema or JSON Schema', () => {
     await tool.ready;
     expect(tool.getOutputJsonSchema()).toEqual(tempJsonSchema);
   });
+
+  it('gives the declared output JSON Schema whatever it describes, outputJsonSchema first', async () => {
+    expect(forecastTool({ outputSchema: type('string[]') }).getDeclaredOutputJsonSchema()).toMatchObject({
+      type: 'array',
+      items: { type: 'string' },
+    });
+    const valibot = forecastTool({ outputSchema: v.array(v.string()), outputJsonSchema: { type: 'array' } });
+    expect(valibot.getDeclaredOutputJsonSchema()).toEqual({ type: 'array' });
+    const withoutJsonSchema = forecastTool({ outputSchema: v.array(v.string()) });
+    await expect(withoutJsonSchema.ready).rejects.toThrow(EntrySchemaError);
+    expect(withoutJsonSchema.getDeclaredOutputJsonSchema()).toBeNull();
+    expect(forecastTool({ outputSchema: 'string' }).getDeclaredOutputJsonSchema()).toBeNull();
+  });
+
+  describe('an asynchronous output validator', () => {
+    const asyncTemp = v.objectAsync({
+      temp: v.pipeAsync(
+        v.number(),
+        v.transformAsync(async (temp) => Math.round(temp)),
+      ),
+    });
+
+    it('validates the output and its transform once awaited', async () => {
+      const tool = forecastTool({ outputSchema: asyncTemp, outputJsonSchema: tempJsonSchema });
+      const parsed = await tool.safeParseOutputAsync({ temp: 20.6 });
+      expect(parsed.success && parsed.data.structuredContent).toEqual({ temp: 21 });
+      const refused = await tool.safeParseOutputAsync({ temp: 'warm' });
+      expect(refused.success).toBe(false);
+      expect(!refused.success && refused.error).toBeInstanceOf(InvalidOutputError);
+    });
+
+    it('checks a returned CallToolResult once awaited', async () => {
+      const tool = forecastTool({ outputSchema: asyncTemp, outputJsonSchema: tempJsonSchema });
+      const valid = { content: [{ type: 'text', text: '{"temp":21}' }], structuredContent: { temp: 21 } };
+      expect((await tool.safeParseOutputAsync(valid)).success).toBe(true);
+      const invalid = { content: [{ type: 'text', text: '{}' }], structuredContent: { temp: 'warm' } };
+      expect((await tool.safeParseOutputAsync(invalid)).success).toBe(false);
+    });
+
+    it('still validates a synchronous Standard Schema output through the async path', async () => {
+      const tool = forecastTool({ outputSchema: outputs.arktype });
+      const parsed = await tool.safeParseOutputAsync({ temp: 21 });
+      expect(parsed.success && parsed.data.structuredContent).toEqual({ temp: 21 });
+    });
+  });
+
+  describe('a returned CallToolResult is checked against the object output tools/list lists', () => {
+    it('reads outputJsonSchema for a Standard Schema that gives none', async () => {
+      const tool = forecastTool({ outputSchema: v.object({ temp: v.number() }), outputJsonSchema: tempJsonSchema });
+      const answer = { content: [{ type: 'text', text: '{}' }], structuredContent: { temp: 'bad' } };
+      expect(() => tool.parseOutput(answer)).toThrow(InvalidOutputError);
+      expect((await tool.safeParseOutputAsync(answer)).success).toBe(false);
+    });
+
+    it('reads a JSON Schema union of objects with no top-level type', async () => {
+      const union = {
+        anyOf: [
+          { type: 'object', properties: { x: { type: 'string' } }, required: ['x'] },
+          { type: 'object', properties: { y: { type: 'number' } }, required: ['y'] },
+        ],
+      };
+      const tool = forecastTool({ outputSchema: union });
+      await tool.ready;
+      expect(tool.getOutputJsonSchema()).toMatchObject({ type: 'object' });
+      const answer = { content: [{ type: 'text', text: '{}' }], structuredContent: { x: 42 } };
+      expect(() => tool.parseOutput(answer)).toThrow(InvalidOutputError);
+      const valid = { content: [{ type: 'text', text: '{"y":1}' }], structuredContent: { y: 1 } };
+      expect(tool.parseOutput(valid).structuredContent).toEqual({ y: 1 });
+    });
+  });
 });

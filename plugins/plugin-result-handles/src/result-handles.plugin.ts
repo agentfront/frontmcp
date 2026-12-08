@@ -74,11 +74,11 @@ function answerDataOf(result: CallToolResult): unknown {
 }
 
 /** The tool's answer for `folded`, or undefined when its Zod schema (no undeclared key) or JSON Schema rejects it. */
-function foldedAnswerOf(tool: FoldedTool, folded: FoldedAnswer): CallToolResult | undefined {
+async function foldedAnswerOf(tool: FoldedTool, folded: FoldedAnswer): Promise<CallToolResult | undefined> {
   const jsonSchema = tool.getRawOutputSchema();
   const hasJsonSchemaOnly = tool.outputSchema === undefined && typeof jsonSchema === 'object' && jsonSchema !== null;
   if (hasJsonSchemaOnly && !jsonSchemaAdmits(jsonSchema, folded)) return undefined;
-  const parsed = tool.safeParseOutput(folded, { undeclaredKeys: 'fail' });
+  const parsed = await tool.safeParseOutputAsync(folded, { undeclaredKeys: 'fail' });
   if (!parsed.success || parsed.data.structuredContent?.['handle'] !== folded.handle) return undefined;
   return parsed.data;
 }
@@ -159,7 +159,7 @@ export default class ResultHandlesPlugin extends DynamicPlugin<
     const store = this.get(ResultHandleStoreToken);
     const handle = store.newHandle();
     const preview = previewOf(answer, this.options.preview);
-    const folded = foldedAnswerOf(tool, { preview, shape: shapeOf(answer), handle });
+    const folded = await foldedAnswerOf(tool, { preview, shape: shapeOf(answer), handle });
     if (!folded) {
       this.warnUnfoldableOnce(tool, bytes);
       return;

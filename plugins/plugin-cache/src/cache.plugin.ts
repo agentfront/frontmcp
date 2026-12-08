@@ -521,7 +521,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
        * Double check the entry is still a result to serve: one that no longer matches the tool's
        * output schema, or an error result an earlier version cached, is dropped and the tool runs.
        */
-      if (!isServable(tool, cached)) {
+      if (!(await isServable(tool, cached))) {
         await cacheStore.delete(hash);
         return;
       }
@@ -540,7 +540,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     }
 
     const shared = await this.singleFlight?.join(cacheStore, hash, toolContext);
-    if (shared !== undefined && shared !== null && isServable(tool, shared)) {
+    if (shared !== undefined && shared !== null && (await isServable(tool, shared))) {
       if (!(await this.credentialChangesAllow(toolContext, 'read'))) return;
       serveFromCache(flowCtx, toolContext, shared);
     }
@@ -927,8 +927,11 @@ function resolveFromInput<Item>(
 }
 
 /** Whether a stored value is a result to answer with: no error result, and one that matches the tool's output schema. */
-function isServable(tool: { safeParseOutput(value: unknown): { success: boolean } }, value: unknown): boolean {
-  return !isErrorResult(value) && tool.safeParseOutput(value).success;
+async function isServable(
+  tool: { safeParseOutputAsync(value: unknown): Promise<{ success: boolean }> },
+  value: unknown,
+): Promise<boolean> {
+  return !isErrorResult(value) && (await tool.safeParseOutputAsync(value)).success;
 }
 
 /**
