@@ -54,6 +54,26 @@ describe('closeWhenStreamEnds', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it('settles an early return at once while a read is pending, and stops the source when that read settles', async () => {
+    const source = stalledSource();
+    const close = jest.fn(async () => undefined);
+    const iterator = closeWhenStreamEnds(source.frames, close)[Symbol.asyncIterator]();
+    await iterator.next();
+    const pending = iterator.next();
+
+    const settled = await Promise.race([
+      iterator.return?.().then(() => 'returned'),
+      new Promise((resolve) => setTimeout(() => resolve('still waiting'), 50)),
+    ]);
+
+    expect(settled).toBe('returned');
+    expect(close).toHaveBeenCalledTimes(1);
+    source.release();
+    await pending;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(await source.frames.next()).toEqual({ value: undefined, done: true });
+  });
+
   it('closes once when the source fails', async () => {
     async function* failing(): AsyncGenerator<string> {
       await Promise.resolve();

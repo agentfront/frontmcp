@@ -65,7 +65,9 @@ export function withKeepAlive(frames: AsyncIterable<Uint8Array>, idleMs: number)
           ended = true;
           clearTimeout(timer);
           wake?.();
-          await source.return?.();
+          // An async generator answers return() only after its pending read, which may never settle: don't wait then
+          if (reading) void Promise.resolve(source.return?.()).catch(() => undefined);
+          else await source.return?.();
           return { value: undefined, done: true };
         },
       };

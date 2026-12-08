@@ -110,6 +110,27 @@ describe('withKeepAlive', () => {
     expect(await iterator.next()).toEqual({ value: undefined, done: true });
   });
 
+  it('settles a return at once while a source read is pending, and stops the source once that read settles', async () => {
+    const source = controlledFrames();
+    const iterator = withKeepAlive(source.frames, 1_000)[Symbol.asyncIterator]();
+    source.push('data: first\n\n');
+    await iterator.next();
+    const waiting = iterator.next();
+
+    let returned = false;
+    const returning = iterator.return?.().then(() => (returned = true));
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(returned).toBe(true);
+    expect(await waiting).toEqual({ value: undefined, done: true });
+    expect(source.returned).not.toHaveBeenCalled();
+    source.end();
+    await returning;
+    await jest.advanceTimersByTimeAsync(0);
+    expect(source.returned).toHaveBeenCalled();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   it('passes a failing source on and leaves no timer behind', async () => {
     async function* failing(): AsyncGenerator<Uint8Array> {
       await Promise.resolve();

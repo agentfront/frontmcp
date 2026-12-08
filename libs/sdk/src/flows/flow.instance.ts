@@ -138,7 +138,8 @@ function failureOf(control: FlowControl): unknown {
 /**
  * `stream`, calling `close` once when it ends: drained, failed, or returned early (the client left). `close` never
  * fails the stream; the closing stages log their own errors. On an early return `close` runs before the source is
- * told to stop: an async generator answers `return()` only once a pending read settles, which may never happen.
+ * told to stop: an async generator answers `return()` only once a pending read settles, which may never happen, so
+ * with a read pending the return settles at once and the source stops when that read does.
  * @internal Exported for its tests.
  */
 export function closeWhenStreamEnds<T>(stream: AsyncIterable<T>, close: () => Promise<void>): AsyncIterable<T> {
@@ -147,8 +148,10 @@ export function closeWhenStreamEnds<T>(stream: AsyncIterable<T>, close: () => Pr
       const source = stream[Symbol.asyncIterator]();
       let closing: Promise<void> | undefined;
       const closeOnce = () => (closing ??= close().catch(() => undefined));
+      let pendingReads = 0;
       return {
         async next() {
+          pendingReads++;
           try {
             const step = await source.next();
             if (step.done) await closeOnce();
@@ -156,11 +159,19 @@ export function closeWhenStreamEnds<T>(stream: AsyncIterable<T>, close: () => Pr
           } catch (error) {
             await closeOnce();
             throw error;
+          } finally {
+            pendingReads--;
           }
         },
         async return(value?: unknown) {
           await closeOnce();
-          return (await source.return?.(value)) ?? { done: true, value: value as T };
+          const done = { done: true, value: value as T } as IteratorResult<T>;
+          // The source stops once its pending read settles; the cancel doesn't wait for that
+          if (pendingReads > 0) {
+            void Promise.resolve(source.return?.(value)).catch(() => undefined);
+            return done;
+          }
+          return (await source.return?.(value)) ?? done;
         },
         async throw(error?: unknown) {
           try {
