@@ -162,6 +162,62 @@ describe('useAITools', () => {
     expect(callB).toHaveBeenCalledWith('status_get_status', {});
   });
 
+  it('keeps the name a tool was given across an empty catalog of the same client', async () => {
+    // Like the SDK's: a tool keeps the name an earlier map gave it, then valid names keep theirs, then the others
+    const likeTheSdk = mockProviderToolNamesFor.getMockImplementation();
+    mockProviderToolNamesFor.mockImplementation(((
+      tools: { name: string }[],
+      _platform: string,
+      earlier?: { assigned: Map<string, string> },
+    ) => {
+      const assigned = new Map(earlier?.assigned);
+      const validFirst = [...tools].sort((a, b) => Number(a.name.includes('.')) - Number(b.name.includes('.')));
+      for (const { name } of validFirst) {
+        const cleaned = name.replace(/\./g, '_');
+        if (!assigned.has(name))
+          assigned.set(name, [...assigned.values()].includes(cleaned) ? `${cleaned}_2` : cleaned);
+      }
+      const byProvider = new Map([...assigned].map(([mcpName, providerName]) => [providerName, mcpName]));
+      return {
+        toProvider: (name: string) => assigned.get(name) ?? name,
+        toMcp: (name: string) => byProvider.get(name) ?? name,
+        assigned,
+      };
+    }) as never);
+    const callTool = jest.fn().mockResolvedValue({ content: [] });
+    mockFormatResultForPlatform.mockReturnValue('ok');
+    mockFormatToolsForPlatform.mockReturnValue([]);
+    const schema = { type: 'object' };
+    try {
+      const { result } = renderHook(() => useAITools('openai'), {
+        wrapper: makeWrapper({
+          tools: [{ name: 'a.b', inputSchema: schema }],
+          client: { callTool } as never as DirectClient,
+        }),
+      });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      act(() => serverRegistry.update('default', { tools: [] }));
+      await waitFor(() => expect(result.current.tools).toBeNull());
+      act(() =>
+        serverRegistry.update('default', {
+          tools: [
+            { name: 'a.b', inputSchema: schema },
+            { name: 'a_b', inputSchema: schema },
+          ],
+        }),
+      );
+      await waitFor(() => expect(mockFormatToolsForPlatform).toHaveBeenCalledTimes(2));
+
+      await act(async () => {
+        await result.current.callTool('a_b', {});
+      });
+
+      expect(callTool).toHaveBeenCalledWith('a.b', {});
+    } finally {
+      if (likeTheSdk) mockProviderToolNamesFor.mockImplementation(likeTheSdk);
+    }
+  });
+
   it('returns null tools when not connected', async () => {
     const { result } = renderHook(() => useAITools('openai'), {
       wrapper: makeWrapper({ status: 'idle', tools: [] }),

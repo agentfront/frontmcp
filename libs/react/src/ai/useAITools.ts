@@ -40,8 +40,8 @@ export function useAITools<P extends LLMPlatform>(platform: P, options?: AITools
   const names = useRef<{ platform: LLMPlatform; client: typeof client; map: ProviderToolNames } | undefined>(undefined);
 
   useEffect(() => {
+    // An empty catalog keeps the names: a tool listed again keeps the name a model may still call it by
     if (status !== 'connected' || toolInfos.length === 0) {
-      if (status === 'connected') names.current = undefined;
       setFormattedTools(null);
       setLoading(status !== 'connected' && status !== 'error');
       return;
@@ -52,7 +52,6 @@ export function useAITools<P extends LLMPlatform>(platform: P, options?: AITools
         .filter((t): t is typeof t & { inputSchema: Record<string, unknown> } => t.inputSchema != null)
         .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
       if (mcpTools.length === 0) {
-        names.current = undefined;
         setFormattedTools(null);
         setLoading(false);
         return;
