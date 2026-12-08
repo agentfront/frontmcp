@@ -37,7 +37,9 @@ export interface OutboundFetchOptionsInterface {
 
   /**
    * Where `this.fetch()` may connect. By default it refuses loopback, private, link-local and cloud metadata
-   * addresses, checked after DNS on each redirect hop, and connects to the address it checked.
+   * addresses, checked after DNS on each redirect hop, and connects to the address it checked. Where `fetch` goes
+   * through a proxy dispatcher, or a request passes its own `dispatcher`, each hop is checked before it is sent and the
+   * connection resolves the name again.
    */
   egress?: FetchEgressOptionsInterface;
 }
