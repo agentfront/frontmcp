@@ -186,8 +186,11 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
 
   logger = this.scopeLogger.child('CallAgentFlow');
 
-  /** The arguments `checkEntryAuthorities` parsed and decided on, which `validateInput` hands the agent. */
-  private authorizedParse?: { input: unknown; parsed: SettledParse };
+  /**
+   * The arguments `checkEntryAuthorities` parsed and decided on, which `validateInput` hands the agent, with the input
+   * and its `arguments` as they were then.
+   */
+  private authorizedParse?: { input: unknown; args: unknown; parsed: SettledParse };
 
   /** Whether the `invoke_<agent>` tool's flow already applied the agent's gates. */
   private get gatedByToolFlow(): boolean {
@@ -248,7 +251,9 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
     });
     // The `invoke_<agent>` tool's flow parsed these arguments with the agent's inputSchema and decided its authorities
     // on them: the agent runs with them as they are, never a second parse of the parsed value
-    if (this.gatedByToolFlow) this.authorizedParse = { input: params, parsed: { value: params.arguments ?? {} } };
+    if (this.gatedByToolFlow) {
+      this.authorizedParse = { input: params, args: params.arguments, parsed: { value: params.arguments ?? {} } };
+    }
     this.logger.verbose('parseInput:done');
   }
 
@@ -328,7 +333,7 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
     // Rules on `input.*` decide on the arguments the agent receives: validateInput hands the agent this same parse,
     // and sent ones that do not parse fail it there
     const parsed = await settledParse(() => agent.parseInput(stateInput as never));
-    this.authorizedParse = { input: stateInput, parsed };
+    this.authorizedParse = { input: stateInput, args: sentArgumentsOf(stateInput), parsed };
     await this.enforceAuthorities(agent, argumentsOf(stateInput, parsed));
     this.logger.verbose('checkEntryAuthorities:done');
   }
@@ -373,8 +378,8 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
 
   /**
    * The arguments the agent runs with: the parse `checkEntryAuthorities` decided on, so a Standard Schema whose result
-   * can change between parses never hands the agent a value its rules did not see. Arguments a hook replaced since are
-   * parsed again, and `recheck` says to decide on them again.
+   * can change between parses never hands the agent a value its rules did not see. Arguments a hook replaced since,
+   * as a new input or as new `arguments` on the same one, are parsed again, and `recheck` says to decide on them again.
    */
   private async parsedArgumentsFor(
     agent: CalledAgent,
@@ -382,7 +387,7 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
   ): Promise<{ parsed: unknown; recheck: boolean }> {
     const authorized = this.authorizedParse;
     this.authorizedParse = undefined;
-    if (authorized?.input !== input)
+    if (authorized?.input !== input || authorized.args !== sentArgumentsOf(input))
       return { parsed: await agent.parseInput(input), recheck: authorized !== undefined };
     if ('error' in authorized.parsed) throw authorized.parsed.error;
     return { parsed: authorized.parsed.value, recheck: false };
@@ -821,4 +826,9 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
     this.respond(result);
     this.logger.verbose('finalize:done');
   }
+}
+
+/** The `arguments` an agent call's input carries. */
+function sentArgumentsOf(input: unknown): unknown {
+  return (input as { arguments?: unknown } | undefined)?.arguments;
 }

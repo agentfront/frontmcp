@@ -148,6 +148,13 @@ describe('Authorities E2E', () => {
       expect(result).toBeError();
       await client.disconnect();
     });
+
+    it('decides again on arguments a hook assigned on the same input after the rule decided', async () => {
+      const client = await connectWithClaims({ sub: 'user-1' });
+      const result = await client.tools.call('invoke_seat-count', { seats: 4 });
+      expect(result).toBeError('AUTHORITY_DENIED');
+      await client.disconnect();
+    });
   });
 
   // =============================================

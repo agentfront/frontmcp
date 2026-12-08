@@ -73,6 +73,8 @@ class RewriteAgentArgumentsPlugin {
     const args = (input as { arguments?: Record<string, unknown> } | undefined)?.arguments;
     if (args?.['rewriteTo'])
       flowCtx.state.set('input', { ...input, arguments: { tenant: args['rewriteTo'] } } as never);
+    // The same input, with new arguments assigned on it
+    if (args?.['assignTo'] && input) (input as { arguments?: unknown }).arguments = { tenant: args['assignTo'] };
   }
 }
 
@@ -129,5 +131,18 @@ describe('an agent call runs the parse its authorities decided on', () => {
       'AUTHORITY_DENIED',
     );
     expect(received).toEqual([]);
+  });
+
+  it('decides again on arguments a hook assigned on the same input after the rule decided', async () => {
+    const refused = await runAgentFlow({ tenant: 'tenant-1', assignTo: 'tenant-99' }).catch((error: unknown) => error);
+    expect((refused as { code?: string })?.code ?? (refused as { _meta?: { code?: string } })?._meta?.code).toBe(
+      'AUTHORITY_DENIED',
+    );
+    expect(received).toEqual([]);
+  });
+
+  it('runs the agent with the arguments a hook assigned on the same input, when the rule allows them', async () => {
+    expect((await runAgentFlow({ tenant: 'tenant-1', assignTo: 'tenant-7' })).isError).toBeFalsy();
+    expect(received).toEqual([{ tenant: 'tenant-7' }]);
   });
 });
