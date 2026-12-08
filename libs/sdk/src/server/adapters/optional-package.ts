@@ -1,10 +1,18 @@
-/** A package the host uses when it is installed (`name`, or any it loads): undefined when it is not. */
-export function optionalPackage<T>(load: () => T, name?: string): T | undefined {
+/** A package the host uses when it is installed: undefined when `names` (any module when empty) is what is missing. */
+export function optionalPackage<T>(load: () => T, names: readonly string[] = []): T | undefined {
   try {
     return load();
   } catch (error) {
     const { code, message } = error as { code?: unknown; message?: unknown };
-    if (code === 'MODULE_NOT_FOUND' && (!name || String(message).includes(`'${name}`))) return undefined;
+    if (code === 'MODULE_NOT_FOUND' && (names.length === 0 || names.some((name) => missesModule(message, name)))) {
+      return undefined;
+    }
     throw error;
   }
+}
+
+/** Whether Node's "Cannot find module" message names the package `name` or a file of it. */
+function missesModule(message: unknown, name: string): boolean {
+  const text = String(message);
+  return text.includes(`'${name}'`) || text.includes(`'${name}/`);
 }

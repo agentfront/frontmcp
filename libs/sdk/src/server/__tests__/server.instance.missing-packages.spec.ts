@@ -73,6 +73,6 @@ describe('a server without the HTTP packages installed', () => {
     const instance = new FrontMcpServerInstance({ port: 0, entryPath: '', userContent: { root: __dirname } } as never);
     jest.spyOn(instance.host, 'start').mockResolvedValue(undefined);
 
-    await expect(instance.start()).rejects.toThrow(/http\.userContent .*npm i @frontmcp\/host-express express/);
+    await expect(instance.start()).rejects.toThrow(/http\.userContent .*npm i @frontmcp\/host-express express cors/);
   });
 });
