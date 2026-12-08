@@ -29,7 +29,6 @@ import {
   ServerNotFoundError,
 } from '../errors';
 import type { HealthService } from '../health';
-import { ServerReadinessProbes } from '../provider/server-readiness-probes';
 import type { FileLogTransportInstance } from '../logger/instances/instance.file-logger';
 import LoggerRegistry from '../logger/logger.registry';
 import type { MetricsService } from '../metrics';
@@ -37,6 +36,7 @@ import { serverProvidersOn } from '../provider/borrow-providers';
 import { containerHandleOf, type ContainerHandle } from '../provider/container-handle';
 import ProviderRegistry from '../provider/provider.registry';
 import { assertSharedServerProviders, splitServerProviders } from '../provider/server-providers';
+import { ServerReadinessProbes } from '../provider/server-readiness-probes';
 import { type ServerLifetime } from '../scope/memory-state';
 import { Scope } from '../scope/scope.instance';
 import { ScopeRegistry } from '../scope/scope.registry';
@@ -1011,6 +1011,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
     if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();
+    await frontMcp.reportInMemoryState('process');
 
     await frontMcp.startOrRelease();
     frontMcp.log?.info(`MCP server listening on unix://${socketPath}`);

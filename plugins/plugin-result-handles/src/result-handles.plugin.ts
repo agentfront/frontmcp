@@ -12,6 +12,7 @@ import {
   type PluginStoreInBrowser,
   type ProviderType,
 } from '@frontmcp/sdk';
+import { getDetectedStorageType } from '@frontmcp/utils';
 
 import { jsonBytes, previewOf, shapeOf, type FoldedAnswer } from './folded-answer';
 import { createResultHandleStore } from './result-handle-store.factory';
@@ -116,14 +117,24 @@ export default class ResultHandlesPlugin extends DynamicPlugin<
     this.options = parseResultHandlesOptions(options);
   }
 
-  /** A `storage` on Redis or SQLite, which a browser refuses at startup (#1033). */
+  /**
+   * A `storage` on Redis or SQLite, which a browser refuses at startup (#1033). A memory storage, or an `auto` one with
+   * no Redis to detect, is listed in a production server's startup report.
+   */
   static override browserStores = (input: ResultHandlesPluginOptionsInput): PluginStoreInBrowser[] => {
-    const { type } = parseResultHandlesOptions(input).storage;
+    const type = parseResultHandlesOptions(input).storage.type ?? 'auto';
+    const inMemory = type === 'memory' || (type === 'auto' && getDetectedStorageType() === 'memory');
     return [
       {
         plugin: 'ResultHandlesPlugin',
         option: type === 'redis' || type === 'sqlite' ? `storage: { type: '${type}' }` : undefined,
         memory: "storage: { type: 'memory' }",
+        ...(inMemory && {
+          inMemory: {
+            store: 'ResultHandlesPlugin folded answers',
+            option: "ResultHandlesPlugin storage: { type: 'redis' }",
+          },
+        }),
       },
     ];
   };

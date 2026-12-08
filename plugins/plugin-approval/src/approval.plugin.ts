@@ -16,7 +16,7 @@ import {
   type PluginStoreInBrowser,
   type ProviderType,
 } from '@frontmcp/sdk';
-import type { NamespacedStorage, RootStorage, StorageConfig } from '@frontmcp/utils';
+import { getDetectedStorageType, type NamespacedStorage, type RootStorage, type StorageConfig } from '@frontmcp/utils';
 
 import type { ApprovalContext, ToolApprovalRequirement } from './approval';
 import { resolveApprovalIdentity } from './approval.identity';
@@ -300,14 +300,21 @@ export default class ApprovalPlugin extends DynamicPlugin<ApprovalPluginOptions>
     };
   }
 
-  /** A `storage` on Redis or SQLite, which a browser refuses at startup (#1033); a `storageInstance` replaces it. */
+  /**
+   * A `storage` on Redis or SQLite, which a browser refuses at startup (#1033); a `storageInstance` replaces it. A memory
+   * storage, or an `auto` one with no Redis to detect, is listed in a production server's startup report.
+   */
   static override browserStores = ({ storage, storageInstance }: ApprovalPluginOptions): PluginStoreInBrowser[] => {
-    const type = storageInstance ? undefined : storage?.type;
+    const type = storageInstance ? undefined : (storage?.type ?? 'auto');
+    const inMemory = type === 'memory' || (type === 'auto' && getDetectedStorageType() === 'memory');
     return [
       {
         plugin: 'ApprovalPlugin',
         option: type === 'redis' || type === 'sqlite' ? `storage: { type: '${type}' }` : undefined,
         memory: "storage: { type: 'memory' }",
+        ...(inMemory && {
+          inMemory: { store: 'ApprovalPlugin approvals', option: "ApprovalPlugin storage: { type: 'redis' }" },
+        }),
       },
     ];
   };

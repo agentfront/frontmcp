@@ -77,3 +77,33 @@ describe('ApprovalPlugin on Node', () => {
     expect(() => ApprovalPlugin.init({ storage: sqliteStorage })).not.toThrow();
   });
 });
+
+describe('ApprovalPlugin in the startup report of state kept in memory', () => {
+  const inMemory = (options: ApprovalPluginOptions) => ApprovalPlugin.browserStores(options)[0].inMemory;
+  const savedRedisUrl = process.env['REDIS_URL'];
+
+  afterEach(() => {
+    if (savedRedisUrl === undefined) delete process.env['REDIS_URL'];
+    else process.env['REDIS_URL'] = savedRedisUrl;
+  });
+
+  it.each([[{}], [{ storage: { type: 'memory' } }], [{ storage: { type: 'auto' } }]] as Array<[ApprovalPluginOptions]>)(
+    'names a memory storage (%o)',
+    (options) => {
+      delete process.env['REDIS_URL'];
+
+      expect(inMemory(options)).toEqual({
+        store: 'ApprovalPlugin approvals',
+        option: "ApprovalPlugin storage: { type: 'redis' }",
+      });
+    },
+  );
+
+  it('leaves out a Redis storage, an auto storage that detects Redis, and a storage instance', () => {
+    process.env['REDIS_URL'] = 'redis://127.0.0.1:6379';
+
+    expect(inMemory({})).toBeUndefined();
+    expect(inMemory({ storage: redisStorage })).toBeUndefined();
+    expect(inMemory({ storageInstance: createMemoryStorage() })).toBeUndefined();
+  });
+});

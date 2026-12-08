@@ -4,6 +4,8 @@
  * Started by hand, to read what the server prints before it serves.
  */
 import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const SERVER = 'apps/e2e/demo-e2e-secure-defaults/src/main.ts';
 const PRODUCTION = { NODE_ENV: 'production', MCP_SESSION_SECRET: 'secure-defaults-e2e-session-secret-0123456789' };
@@ -71,6 +73,25 @@ describe('the state a production server keeps in memory', () => {
     const run = await runServer({ ...PRODUCTION, STORAGE_MEMORY: 'error' });
 
     expect(run.started).toBe(false);
+    expect(run.exitCode).not.toBe(0);
+    expect(run.output).toContain('IN_MEMORY_STATE');
+    expect(run.output).toContain('- sessions (set redis, or transport.persistence)');
+  }, 60_000);
+
+  it("lists the plugins' memory stores", async () => {
+    const run = await runServer({ ...PRODUCTION, PLUGIN_STORES: 'true' });
+
+    expect(run.started).toBe(true);
+    expect(run.output).toContain("- ApprovalPlugin approvals (set ApprovalPlugin storage: { type: 'redis' })");
+    expect(run.output).toContain(
+      "- ResultHandlesPlugin folded answers (set ResultHandlesPlugin storage: { type: 'redis' })",
+    );
+  }, 60_000);
+
+  it("refuses to start on a Unix socket with storage: { memory: 'error' }", async () => {
+    const socket = join(tmpdir(), `frontmcp-memory-state-${process.pid}.sock`);
+    const run = await runServer({ ...PRODUCTION, STORAGE_MEMORY: 'error', FRONTMCP_DAEMON_SOCKET: socket });
+
     expect(run.exitCode).not.toBe(0);
     expect(run.output).toContain('IN_MEMORY_STATE');
     expect(run.output).toContain('- sessions (set redis, or transport.persistence)');
