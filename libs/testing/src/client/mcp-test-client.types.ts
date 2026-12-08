@@ -222,6 +222,12 @@ export interface McpTestClientConfig {
    * ```
    */
   queryParams?: Record<string, string>;
+  /**
+   * The origins, besides the MCP server's own, that `tools.callWithFiles()`, `files.upload()` and `files.download()`
+   * may send to or read from. A file target is named by the server under test: leave this unset only when you trust
+   * that server, since the client then sends fixture bytes to, and returns responses from, any URL it names.
+   */
+  fileTargetOrigins?: string[];
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -398,6 +404,8 @@ export interface ToolCallOptions {
   idempotencyKey?: string;
   /** More request `_meta` fields to send with the call. */
   meta?: Record<string, unknown>;
+  /** Sent as `params.requestState`: the retry of a call the server answered `upload_required` (the files extension). */
+  requestState?: string;
 }
 
 export interface ProgressUpdate {

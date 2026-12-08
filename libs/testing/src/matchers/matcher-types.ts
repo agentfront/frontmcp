@@ -54,6 +54,17 @@ export interface McpResultMatchers<R = unknown> {
   toBeError(expectedCode?: number | string): R;
 
   /**
+   * Check that a `tools/call` was answered `upload_required` (the MCP files extension), optionally with a target
+   * for exactly these file ids
+   *
+   * @example
+   * ```typescript
+   * expect(await mcp.tools.call('save', { file: mcp.files.inputOf({ data: pdf }) })).toRequireUpload(['file-1']);
+   * ```
+   */
+  toRequireUpload(fileIds?: string[]): R;
+
+  /**
    * Check if tool result has text content, optionally containing specific text
    * @param expectedText - Optional text that should be contained in the result
    *

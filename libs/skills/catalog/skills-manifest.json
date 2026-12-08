@@ -65,6 +65,10 @@
           "description": "Flat sibling vs folder-per-tool layouts. <name>.schema.ts / <name>.tool.ts / <name>.tool.spec.ts."
         },
         {
+          "name": "files",
+          "description": "The MCP files extension (experimental) - take files in a tool with fileInput() and this.files.get(), inline or uploaded out of band in two calls, and return files with this.files.offer(); the files option, limits, storage and tests."
+        },
+        {
           "name": "function-style-builder",
           "description": "tool({...})(handler) — when to pick over a class, register, ctx parameter."
         },

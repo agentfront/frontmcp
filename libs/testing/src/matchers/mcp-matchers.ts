@@ -127,6 +127,28 @@ const toBeError: MatcherFunction<[expectedCode?: number | string]> = function (r
 };
 
 /**
+ * Check that a `tools/call` was answered `upload_required` (the MCP files extension), with a target per file
+ */
+const toRequireUpload: MatcherFunction<[fileIds?: string[]]> = function (received, fileIds) {
+  const raw = (received as ToolResultWrapper | undefined)?.raw as
+    | { resultType?: unknown; uploads?: Array<{ fileId?: unknown }>; requestState?: unknown }
+    | undefined;
+  const isUploadRequest =
+    raw?.resultType === 'upload_required' && Array.isArray(raw.uploads) && typeof raw.requestState === 'string';
+  const listed = isUploadRequest ? (raw.uploads ?? []).map((upload) => String(upload.fileId)).sort() : [];
+  const idsMatch = fileIds === undefined || JSON.stringify(listed) === JSON.stringify([...fileIds].sort());
+  return {
+    pass: isUploadRequest && idsMatch,
+    message: () =>
+      !isUploadRequest
+        ? `Expected an upload_required result, got resultType ${String(raw?.resultType)}`
+        : idsMatch
+          ? 'Expected the call not to be answered upload_required'
+          : `Expected upload targets for ${fileIds?.join(', ')}, got ${listed.join(', ')}`,
+  };
+};
+
+/**
  * Check if tool result or resource content has text content, optionally containing specific text
  * Works with both ToolResultWrapper and ResourceContentWrapper
  */
@@ -532,6 +554,7 @@ export const mcpMatchers = {
   toHaveImageContent,
   toHaveResourceContent,
   toPassOutputSchemaWhole,
+  toRequireUpload,
 
   // Resource matchers
   toContainResource,

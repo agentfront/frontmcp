@@ -5,6 +5,7 @@
 
 export { McpTestClient } from './mcp-test-client';
 export { McpTestClientBuilder } from './mcp-test-client.builder';
+export { fileInputOf, targetUrlOf, uploadToTarget, fetchDownload, type TestFile } from './file-transfer';
 export type {
   McpTestClientConfig,
   McpResponse,
