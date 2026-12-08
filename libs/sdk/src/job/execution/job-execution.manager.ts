@@ -807,28 +807,42 @@ export class JobExecutionManager {
     return state;
   }
 
-  /** Run the job's cleanup for a run whose runner is gone, on an instance built here for the run's input. */
+  /**
+   * Run the job's cleanup for a run whose runner is gone, on an instance built here for the run's input. Reconciliation
+   * waits for the input's validation as long as the cleanup may take; a validation still going on then is not waited
+   * for, and the cleanup runs once it ends.
+   */
   private async cleanupOrphan(record: JobRunRecord, reason: JobInterruptReason): Promise<void> {
     const job = this.options.findJob?.(record.jobName);
     if (!job?.metadata.cleanup) return;
-    try {
-      const { context } = withBackgroundContext<ExecuteJobOptions>(
-        { sessionId: record.sessionId, authInfo: {} },
-        this.scope ?? job.providers.getActiveScope(),
-      );
-      const contextProviders = context ? await jobContextProviders(job, context) : undefined;
-      const notValidated = (ms: number) => new Error(`its input was not validated within ${ms} ms`);
-      const input = await settledWithin(job.parseInput(record.input), undefined, cleanupTimeoutMs(job), notValidated);
-      const instance = job.create(input, {
-        authInfo: {},
-        contextProviders,
-        attempt: record.attempt,
-        runId: record.runId,
-      });
-      await runJobCleanup(job, instance, reason, this.logger);
-    } catch (error) {
+    const couldNotRun = (error: unknown) =>
       this.logger.warn(`The ${reason} cleanup of run ${record.runId} could not run: ${toJobError(error).message}`);
+    const building = this.orphanInstance(job, record);
+    let instance: Awaited<typeof building>;
+    try {
+      const stillValidating = (ms: number) => new OrphanInputPendingError(ms);
+      instance = await settledWithin(building, undefined, cleanupTimeoutMs(job), stillValidating);
+    } catch (error) {
+      if (!(error instanceof OrphanInputPendingError)) return couldNotRun(error);
+      this.logger.warn(
+        `The ${reason} cleanup of run ${record.runId} waits for its input, not validated within ${error.ms} ms: ` +
+          'it runs once the input is',
+      );
+      building.then((built) => runJobCleanup(job, built, reason, this.logger), couldNotRun);
+      return;
     }
+    await runJobCleanup(job, instance, reason, this.logger);
+  }
+
+  /** The job's instance for an orphaned run, built on the run's input as the job's `inputSchema` parses it. */
+  private async orphanInstance(job: JobEntry, record: JobRunRecord) {
+    const { context } = withBackgroundContext<ExecuteJobOptions>(
+      { sessionId: record.sessionId, authInfo: {} },
+      this.scope ?? job.providers.getActiveScope(),
+    );
+    const contextProviders = context ? await jobContextProviders(job, context) : undefined;
+    const input = await job.parseInput(record.input);
+    return job.create(input, { authInfo: {}, contextProviders, attempt: record.attempt, runId: record.runId });
   }
 
   /** End a detached run whose runner did not start, with `JobRunnerBootError`; why goes to the log only. */
@@ -1383,4 +1397,11 @@ function finishedStateOf(error: Error): JobExecutionState {
   if (error instanceof JobInterruptedError) return 'interrupted';
   if (error instanceof JobTimeoutError) return 'timed_out';
   return 'failed';
+}
+
+/** The input of an orphaned run is still being validated when its cleanup's time ran out. */
+class OrphanInputPendingError extends Error {
+  constructor(readonly ms: number) {
+    super(`its input was not validated within ${ms} ms`);
+  }
 }
