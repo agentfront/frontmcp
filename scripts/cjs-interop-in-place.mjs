@@ -19,6 +19,7 @@ function acrossLines(text) {
 }
 
 const TO_ESM_ACROSS_LINES = acrossLines(TO_ESM);
+const REWRITTEN = /\bmodule\.exports=__defProp\([\w$]+,"__esModule",\{value:true\}\);|\bvar __esmViews=new WeakMap;/;
 
 export function exportInPlace(source) {
   const match = COPIED_EXPORTS.exec(source);
@@ -30,12 +31,17 @@ export function shareInteropViews(source) {
   return TO_ESM_ACROSS_LINES.test(source) ? source.replace(TO_ESM_ACROSS_LINES, () => SHARED_TO_ESM) : undefined;
 }
 
+/** Whether a build step already rewrote `source`, as when a build runs again on an existing dist. */
+export function isRewritten(source) {
+  return REWRITTEN.test(source);
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   for (const file of process.argv.slice(2)) {
     const source = readFileSync(file, 'utf8');
     const inPlace = exportInPlace(source) ?? source;
     const rewritten = shareInteropViews(inPlace) ?? inPlace;
-    if (rewritten === source) throw new Error(`${file} has neither esbuild interop helper to rewrite`);
-    writeFileSync(file, rewritten);
+    if (rewritten !== source) writeFileSync(file, rewritten);
+    else if (!isRewritten(source)) throw new Error(`${file} has neither esbuild interop helper to rewrite`);
   }
 }
