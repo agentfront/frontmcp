@@ -92,6 +92,77 @@ describe('the node:http host', () => {
       expect(JSON.parse(answer.body)).toMatchObject({ error: { code: -32600 } });
     });
 
+    it.each([
+      ['application/json; profile="a; charset=iso-8859-1"; charset=utf-8', 200],
+      ['application/json; profile="a; charset=iso-8859-1"', 200],
+      ['application/json;charset="UTF-8"', 200],
+      ['application/json; charset="iso-8859-1"', 415],
+    ])('reads the charset of %s from its own parameter only', async (contentType, status) => {
+      const host = await started(native(), (h) => h.registerRoute('POST', '/json', echo as never));
+
+      const answer = await send(portOf(host), {
+        method: 'POST',
+        path: '/json',
+        headers: { 'content-type': contentType },
+        body: '{"a":1}',
+      });
+
+      expect(answer.status).toBe(status);
+      if (status === 200) expect(JSON.parse(answer.body).body).toEqual({ a: 1 });
+    });
+
+    it('replaces only the top-level charset of a string answer, keeping quoted parameters whole', async () => {
+      const host = await started(native(), (h) => {
+        h.registerRoute('GET', '/quoted', ((_req: ServerRequest, res: ServerResponse) => {
+          res.setHeader('Content-Type', 'text/plain; profile="a; charset=legacy"; charset=latin1');
+          res.send('hi');
+        }) as never);
+        h.registerRoute('GET', '/plain', ((_req: ServerRequest, res: ServerResponse) => {
+          res.setHeader('Content-Type', 'text/plain; charset=legacy');
+          res.send('hi');
+        }) as never);
+      });
+
+      const [quoted, plain] = await Promise.all([
+        send(portOf(host), { method: 'GET', path: '/quoted' }),
+        send(portOf(host), { method: 'GET', path: '/plain' }),
+      ]);
+
+      expect(quoted.headers['content-type']).toBe('text/plain; profile="a; charset=legacy"; charset=utf-8');
+      expect(plain.headers['content-type']).toBe('text/plain; charset=utf-8');
+    });
+
+    it('gives req.protocol as https when TLS ends in the process that mounts its listener', async () => {
+      const host = native();
+      host.registerRoute('GET', '/protocol', ((req: ServerRequest & { protocol?: string }, res: ServerResponse) =>
+        res.json({ protocol: req.protocol })) as never);
+      const listener = host.getRequestListener();
+      const tlsServer = http.createServer((req, res) => {
+        (req.socket as unknown as { encrypted: boolean }).encrypted = true;
+        listener(req, res);
+      });
+      const plainServer = http.createServer(listener);
+      const listen = (server: http.Server) =>
+        new Promise<number>((resolve) =>
+          server.listen(0, '127.0.0.1', () => resolve((server.address() as { port: number }).port)),
+        );
+      try {
+        const [tlsPort, plainPort] = await Promise.all([listen(tlsServer), listen(plainServer)]);
+
+        const [overTls, plain] = await Promise.all([
+          send(tlsPort, { method: 'GET', path: '/protocol' }),
+          send(plainPort, { method: 'GET', path: '/protocol' }),
+        ]);
+
+        expect([JSON.parse(overTls.body), JSON.parse(plain.body)]).toEqual([
+          { protocol: 'https' },
+          { protocol: 'http' },
+        ]);
+      } finally {
+        await Promise.all([tlsServer, plainServer].map((server) => new Promise((resolve) => server.close(resolve))));
+      }
+    });
+
     it('throws on an Express-only member, naming it and the package that brings Express', async () => {
       const host = await started(native(), (h) =>
         h.registerRoute('GET', '/file', ((_req: ServerRequest, res: ServerResponse & { sendFile?: unknown }) => {

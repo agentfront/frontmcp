@@ -507,7 +507,22 @@ describe('legacy SSE message bodies (#1582)', () => {
     });
   });
 
-  it.each(['application/json; charset=latin1', 'text/plain', ''])('refuses a %j body', async (contentType) => {
-    expect(await post('{"jsonrpc":"2.0","id":1,"method":"ping"}', contentType)).toEqual({ status: 400, received: [] });
-  });
+  it.each(['application/json;charset="utf-8"', 'application/json; charset=UTF-8; foo=bar', 'Application/JSON'])(
+    'reads a UTF-8 JSON body sent as %j',
+    async (contentType) => {
+      const message = { jsonrpc: '2.0', id: 1, method: 'ping' };
+
+      expect(await post(JSON.stringify(message), contentType)).toEqual({ status: 202, received: [message] });
+    },
+  );
+
+  it.each(['application/json; charset=latin1', 'application/json; charset="utf-16le"', 'text/plain', ''])(
+    'refuses a %j body',
+    async (contentType) => {
+      expect(await post('{"jsonrpc":"2.0","id":1,"method":"ping"}', contentType)).toEqual({
+        status: 400,
+        received: [],
+      });
+    },
+  );
 });

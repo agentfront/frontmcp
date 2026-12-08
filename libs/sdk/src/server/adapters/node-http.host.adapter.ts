@@ -24,6 +24,7 @@ import {
   type ExpressHostAdapterOptions,
   type HostValidation,
 } from './host-adapter.shared';
+import { charsetParameter } from './media-type';
 import { corsMiddleware } from './node-http/cors';
 import {
   bodyParserLimit,
@@ -70,8 +71,7 @@ function asReadError(error: BodyError): Error {
 
 /** The charset parameter of a request's Content-Type, lower-cased; `utf-8` without one. */
 function charsetOf(req: http.IncomingMessage): string {
-  const match = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(req.headers['content-type'] ?? '');
-  return match ? match[1].toLowerCase() : 'utf-8';
+  return charsetParameter(req.headers['content-type'] ?? '') ?? 'utf-8';
 }
 
 /**
@@ -258,6 +258,10 @@ function messageClasses(): { requestClass: typeof http.IncomingMessage; response
   class NodeHttpRequest extends http.IncomingMessage {
     get path(): string {
       return parseRequestUrl(this)?.pathname as string;
+    }
+    /** Express's `req.protocol` without `trust proxy`: `https` when TLS ends in this process. */
+    get protocol(): 'http' | 'https' {
+      return (this.socket as { encrypted?: boolean } | null)?.encrypted ? 'https' : 'http';
     }
   }
   Object.defineProperty(NodeHttpRequest.prototype, 'query', {
