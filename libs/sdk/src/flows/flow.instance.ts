@@ -130,9 +130,11 @@ function failureOf(control: FlowControl): unknown {
 
 /**
  * `stream`, calling `close` once when it ends: drained, failed, or returned early (the client left). `close` never
- * fails the stream; the closing stages log their own errors.
+ * fails the stream; the closing stages log their own errors. On an early return `close` runs before the source is
+ * told to stop: an async generator answers `return()` only once a pending read settles, which may never happen.
+ * @internal Exported for its tests.
  */
-function closeWhenStreamEnds<T>(stream: AsyncIterable<T>, close: () => Promise<void>): AsyncIterable<T> {
+export function closeWhenStreamEnds<T>(stream: AsyncIterable<T>, close: () => Promise<void>): AsyncIterable<T> {
   return {
     [Symbol.asyncIterator](): AsyncIterator<T> {
       const source = stream[Symbol.asyncIterator]();
@@ -150,11 +152,8 @@ function closeWhenStreamEnds<T>(stream: AsyncIterable<T>, close: () => Promise<v
           }
         },
         async return(value?: unknown) {
-          try {
-            return (await source.return?.(value)) ?? { done: true, value: value as T };
-          } finally {
-            await closeOnce();
-          }
+          await closeOnce();
+          return (await source.return?.(value)) ?? { done: true, value: value as T };
         },
         async throw(error?: unknown) {
           try {
@@ -945,8 +944,11 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
       const streamed = this.streamedAnswerOf(responded);
       if (streamed) {
         const storage = this.getContextStorage();
+        // The same flow binding the run had, so `context.flow` and `context.scope` name this flow in the closing stages
         const closeStages = async () => {
-          await runFinalizeStage({ suppressErrors: true });
+          await runAsFlow({ context: currentContext, flow: this, scope }, () =>
+            runFinalizeStage({ suppressErrors: true }),
+          );
         };
         const close = storage
           ? () => runRequestExclusive(() => storage.runWithContext(currentContext, closeStages))
