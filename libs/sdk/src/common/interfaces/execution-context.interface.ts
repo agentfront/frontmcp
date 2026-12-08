@@ -50,6 +50,15 @@ export type ExecutionContextBaseArgs = {
   runId?: string;
 };
 
+/** Where a `this.callTool()` runs: the scope whose `tools:call-tool` flow takes it, and what it sends there. */
+export interface ToolCallRoute {
+  scope: Pick<ScopeEntry, 'runFlow'> & Partial<ToolLookupScope>;
+  /** The name of the tool there; by default the name called. */
+  name?: string;
+  /** The caller context the call carries instead of an in-process call's `internalCall`. */
+  callerCtx?: Record<string, unknown>;
+}
+
 /**
  * Abstract base class for execution contexts (tools, resources, prompts, etc.).
  * Provides common functionality for dependency injection, logging, and flow control.
@@ -290,9 +299,10 @@ export abstract class ExecutionContextBase<Out = unknown> {
    * leaves that caller out answers as an unknown tool.
    *
    * A tool declared in `@Agent({ tools })` reaches what the agent's model may call: the agent's own tools, and the
-   * tools `execution.inheritParentTools` and `swarm` offer it from the scope the agent is registered in.
+   * tools `execution.inheritParentTools` and `swarm` offer it from the scope the agent is registered in. A call of one
+   * of the latter runs the tool the model is offered, as the model's call does (agent surface, no `internalCall`).
    *
-   * @param name Tool name, or one qualified with its app's id: `owner:name` or `owner.name`.
+   * @param name Tool name, or one qualified with its app's id: `owner.name`.
    * @param args Tool arguments — validated by the tool's input schema.
    * @param opts Optional progress token / abort signal forwarded into `_meta`, and the `idempotencyKey` the called tool
    *   reads as `this.idempotencyKey` (an `idempotent` tool replays its stored result for a repeated key).
@@ -312,8 +322,8 @@ export abstract class ExecutionContextBase<Out = unknown> {
     args?: Record<string, unknown>,
     opts?: { progressToken?: string | number; signal?: AbortSignal; idempotencyKey?: string },
   ): Promise<CallToolResult> {
-    const callScope = this.callToolScope(name);
-    const scope = callScope as unknown as {
+    const route = this.callToolRoute(name);
+    const scope = route.scope as unknown as {
       runFlow: (
         flowName: 'tools:call-tool',
         input: { request: unknown; ctx: unknown },
@@ -324,7 +334,7 @@ export abstract class ExecutionContextBase<Out = unknown> {
     const request = {
       method: 'tools/call' as const,
       params: {
-        name,
+        name: route.name ?? name,
         arguments: args ?? {},
         ...(Object.keys(requestMeta).length > 0 && { _meta: requestMeta }),
       },
@@ -333,8 +343,7 @@ export abstract class ExecutionContextBase<Out = unknown> {
     const ctx = {
       authInfo: this.getAuthInfo(),
       requestId: this.tryGetContext()?.requestId ?? this.runId,
-      internalCall: true as const,
-      ...(surface && { surface }),
+      ...(route.callerCtx ?? { internalCall: true as const, ...(surface && { surface }) }),
       ...(opts?.signal && { signal: opts.signal }),
       ...(opts?.idempotencyKey && { idempotencyKey: opts.idempotencyKey }),
     };
@@ -363,12 +372,13 @@ export abstract class ExecutionContextBase<Out = unknown> {
   }
 
   /**
-   * The scope whose `tools:call-tool` flow a {@link callTool} of `name` runs in: this context's scope,
-   * unless a context with tools of its own (an agent) holds that tool.
+   * Where a {@link callTool} of `name` runs: this context's scope, unless a context with tools of its own (an agent)
+   * holds that tool, or this context's scope sends it on (an agent's private scope, for a tool of the scope the agent
+   * is registered in that its model is offered).
    */
-  protected callToolScope(name: string): Pick<ScopeEntry, 'runFlow'> & Partial<ToolLookupScope> {
-    const scope = this.scope as ScopeEntry & { toolCallScope?: (name: string) => ScopeEntry | undefined };
-    return scope.toolCallScope?.(name) ?? scope;
+  protected callToolRoute(name: string): ToolCallRoute {
+    const scope = this.scope as ScopeEntry & { toolCallRoute?: (name: string) => ToolCallRoute | undefined };
+    return scope.toolCallRoute?.(name) ?? { scope };
   }
 
   /**
