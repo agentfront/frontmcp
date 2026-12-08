@@ -523,6 +523,21 @@ describe('internalZ', () => {
     ]);
   });
 
+  it('gives zod a context of its own on every parse, which an older zod may write to', () => {
+    const schema = internalZ.string();
+    const real = targetOf(schema).materialize() as unknown as { parse: (...args: unknown[]) => unknown };
+    const contexts: object[] = [];
+    jest.spyOn(real, 'parse').mockImplementation((data: unknown, context?: unknown) => {
+      contexts.push(Object.assign(context as object, { async: false }));
+      return data;
+    });
+
+    expect(schema.parse('a')).toBe('a');
+    expect(schema.parse('b')).toBe('b');
+    expect(contexts[0]).not.toBe(contexts[1]);
+    expect(contexts[1]).toEqual({ jitless: true, async: false });
+  });
+
   it('keeps no field it does not need: its arguments, and the factory or parent and method it builds from', () => {
     const fields = (schema: unknown) => Reflect.ownKeys(targetOf(schema) as object).length;
 

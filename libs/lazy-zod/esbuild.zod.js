@@ -79,6 +79,7 @@ async function buildZod(outdir) {
   });
   copyFileSync(path.join(zodDir, 'LICENSE'), path.join(outdir, 'zod.LICENSE'));
   writeFileSync(path.join(outdir, 'zod.d.ts'), "export * from 'zod';\nexport { default } from 'zod';\n");
+  mkdirSync(path.join(outdir, 'esm'), { recursive: true });
   writeFileSync(path.join(outdir, 'esm', 'zod.mjs'), "export * from 'zod';\nexport { default } from 'zod';\n");
 }
 

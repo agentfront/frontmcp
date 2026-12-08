@@ -9,7 +9,6 @@ import { isLazy } from './utils';
 const BUILT_WITH_PARENT: unique symbol = Symbol('builtWithParent');
 
 const NO_ARGS: readonly unknown[] = Object.freeze([]);
-const JITLESS = Object.freeze({ jitless: true });
 
 /**
  * A stand-in keeps what it is built from in fields: a closure per stand-in would cost more than the stand-in. A process
@@ -51,7 +50,7 @@ abstract class InternalLazySchema extends LazyZodSchema {
     const method = (real as unknown as Record<string, (data: unknown, params?: object) => unknown>)[key];
     return (...args: unknown[]) => {
       const [data, params] = args as [unknown, object | undefined];
-      return method.call(real, data, params === undefined ? JITLESS : { jitless: true, ...params });
+      return method.call(real, data, { jitless: true, ...params });
     };
   }
 

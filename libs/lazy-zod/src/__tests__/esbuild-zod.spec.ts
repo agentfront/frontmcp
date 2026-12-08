@@ -1,8 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { localeFilesOf } = require('../../esbuild.zod') as {
+const { buildZod, localeFilesOf } = require('../../esbuild.zod') as {
+  buildZod: (outdir: string) => Promise<void>;
   localeFilesOf: (source: string) => Record<string, string>;
 };
 
@@ -23,4 +25,19 @@ describe('localeFilesOf', () => {
   it('refuses an index it does not recognize', () => {
     expect(() => localeFilesOf('module.exports = {};')).toThrow("zod's locales index has an unknown layout");
   });
+});
+
+describe('buildZod', () => {
+  it('writes every file into an output folder that does not exist yet', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lazy-zod-build-'));
+    const outdir = join(root, 'dist');
+    try {
+      await buildZod(outdir);
+      for (const file of ['zod.js', 'zod.LICENSE', 'zod.d.ts', join('esm', 'zod.mjs')]) {
+        expect(existsSync(join(outdir, file))).toBe(true);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
