@@ -45,6 +45,23 @@ function webRequestOf(req: IncomingMessage, signal: AbortSignal): Request {
   return request as unknown as Request;
 }
 
+// Whether the response can take more after a full buffer: false once it closes or fails first
+function drained(res: ServerResponse): Promise<boolean> {
+  return new Promise((resolve) => {
+    const settle = (writable: boolean) => (): void => {
+      res.off('drain', onDrain);
+      res.off('close', onClose);
+      res.off('error', onClose);
+      resolve(writable);
+    };
+    const onDrain = settle(true);
+    const onClose = settle(false);
+    res.once('drain', onDrain);
+    res.once('close', onClose);
+    res.once('error', onClose);
+  });
+}
+
 async function writeResponse(response: NodeResponse, res: ServerResponse): Promise<void> {
   const headers: Record<string, string> = {};
   response.headers.forEach((value, key) => {
@@ -63,10 +80,11 @@ async function writeResponse(response: NodeResponse, res: ServerResponse): Promi
   const cancel = (): void => void reader.cancel().catch(() => undefined);
   res.once('close', cancel);
   try {
+    if (res.destroyed) return cancel();
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) break;
-      if (!res.write(value)) await new Promise((resolve) => res.once('drain', resolve));
+      if (done || res.destroyed) break;
+      if (!res.write(value) && !(await drained(res))) break;
     }
   } catch {
     // The client went away while the stream was open
@@ -130,6 +148,14 @@ export class NodeStreamableHTTPServerTransport implements Transport {
 
   setScopeChallengeResolver(resolver: Parameters<WebTransport['setScopeChallengeResolver']>[0]): void {
     this._webStandardTransport.setScopeChallengeResolver(resolver);
+  }
+
+  closeSSEStream(requestId: Parameters<WebTransport['closeSSEStream']>[0]): void {
+    this._webStandardTransport.closeSSEStream(requestId);
+  }
+
+  closeStandaloneSSEStream(): void {
+    this._webStandardTransport.closeStandaloneSSEStream();
   }
 
   async handleRequest(req: IncomingRequest, res: ServerResponse, parsedBody?: unknown): Promise<void> {

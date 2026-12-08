@@ -33,4 +33,26 @@ describe('lazy-mcp-server', () => {
     }
     expect(lazy.Server).toBe(eager.Server);
   });
+
+  it('builds an instance of its own class, and of a subclass with its overrides', () => {
+    const { AjvJsonSchemaValidator } = require('../lazy-mcp-server');
+    const { AjvJsonSchemaValidator: SdkValidator } = jest.requireActual(AJV_MODULE);
+    class CountingValidator extends AjvJsonSchemaValidator {
+      calls = 0;
+      getValidator(schema: object) {
+        this.calls++;
+        return super.getValidator(schema);
+      }
+    }
+
+    const plain = new AjvJsonSchemaValidator();
+    expect(plain).toBeInstanceOf(AjvJsonSchemaValidator);
+    expect(plain).toBeInstanceOf(SdkValidator);
+
+    const counting = new CountingValidator();
+    expect(counting).toBeInstanceOf(CountingValidator);
+    expect(counting).toBeInstanceOf(AjvJsonSchemaValidator);
+    expect(counting.getValidator({ type: 'string' })('ok')).toMatchObject({ valid: true });
+    expect(counting.calls).toBe(1);
+  });
 });

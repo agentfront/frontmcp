@@ -180,4 +180,72 @@ describe('NodeStreamableHTTPServerTransport', () => {
     expect(res.writeHead).toHaveBeenCalledWith(202, 'Accepted', {});
     expect(res.end).toHaveBeenCalledWith('{}');
   });
+
+  it('ends a stream waiting on a full buffer when the response closes', async () => {
+    const transport = new NodeStreamableHTTPServerTransport();
+    const web = (transport as unknown as { _webStandardTransport: { handleRequest: jest.Mock } })._webStandardTransport;
+    const cancelled = jest.fn();
+    const endless = new ReadableStream<Uint8Array>({
+      pull: (controller) => controller.enqueue(new Uint8Array([1])),
+      cancel: cancelled,
+    });
+    web.handleRequest = jest.fn(async () => new NodeResponse(endless, { status: 200 }));
+    const res = Object.assign(new EventEmitter(), {
+      destroyed: false,
+      writableEnded: false,
+      writeHead: jest.fn(),
+      flushHeaders: jest.fn(),
+      write: jest.fn(() => {
+        setImmediate(() => {
+          res.destroyed = true;
+          res.emit('close');
+        });
+        return false;
+      }),
+      end: jest.fn(),
+    });
+
+    await transport.handleRequest({ headers: {} } as IncomingMessage, res as unknown as ServerResponse);
+
+    expect(res.write).toHaveBeenCalledTimes(1);
+    expect(cancelled).toHaveBeenCalled();
+    expect(res.listenerCount('drain')).toBe(0);
+    expect(res.listenerCount('close')).toBe(0);
+  });
+
+  it('does not read a stream for a response that closed before it was written', async () => {
+    const transport = new NodeStreamableHTTPServerTransport();
+    const web = (transport as unknown as { _webStandardTransport: { handleRequest: jest.Mock } })._webStandardTransport;
+    const pulled = jest.fn();
+    const stream = new ReadableStream<Uint8Array>({ pull: pulled });
+    web.handleRequest = jest.fn(async () => new NodeResponse(stream, { status: 200 }));
+    const res = Object.assign(new EventEmitter(), {
+      destroyed: true,
+      writableEnded: false,
+      writeHead: jest.fn(),
+      flushHeaders: jest.fn(),
+      write: jest.fn(() => true),
+      end: jest.fn(),
+    });
+
+    await transport.handleRequest({ headers: {} } as IncomingMessage, res as unknown as ServerResponse);
+
+    expect(res.write).not.toHaveBeenCalled();
+    expect(res.end).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes an SSE stream and the standalone stream through the web-standard transport', () => {
+    const transport = new NodeStreamableHTTPServerTransport();
+    const web = (transport as unknown as { _webStandardTransport: Record<string, unknown> })._webStandardTransport;
+    const closeOne = jest.spyOn(web as never, 'closeSSEStream' as never).mockImplementation((() => undefined) as never);
+    const closeStandalone = jest
+      .spyOn(web as never, 'closeStandaloneSSEStream' as never)
+      .mockImplementation((() => undefined) as never);
+
+    transport.closeSSEStream(7);
+    transport.closeStandaloneSSEStream();
+
+    expect(closeOne).toHaveBeenCalledWith(7);
+    expect(closeStandalone).toHaveBeenCalledTimes(1);
+  });
 });

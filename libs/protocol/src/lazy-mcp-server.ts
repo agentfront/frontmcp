@@ -6,11 +6,16 @@ export { Server, type ServerOptions } from './compat-server';
 type AjvValidatorClass = typeof AjvValidator;
 export type AjvJsonSchemaValidator = AjvValidator;
 
+// Built with `new.target`, so the instance is one of this class and of a subclass, and the SDK's methods are inherited
 export const AjvJsonSchemaValidator = function AjvJsonSchemaValidator(
+  this: unknown,
   ...args: ConstructorParameters<AjvValidatorClass>
 ): AjvValidator {
   const { AjvJsonSchemaValidator: Validator } = require('@modelcontextprotocol/server/validators/ajv') as {
     AjvJsonSchemaValidator: AjvValidatorClass;
   };
-  return new Validator(...args);
+  const lazyPrototype = (AjvJsonSchemaValidator as unknown as AjvValidatorClass).prototype;
+  if (Object.getPrototypeOf(lazyPrototype) !== Validator.prototype)
+    Object.setPrototypeOf(lazyPrototype, Validator.prototype);
+  return Reflect.construct(Validator, args, new.target ?? AjvJsonSchemaValidator);
 } as unknown as AjvValidatorClass;

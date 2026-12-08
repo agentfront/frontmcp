@@ -76,6 +76,6 @@ describe("the SDK's Response and Headers", () => {
     expect(new NodeHeaders() instanceof Headers).toBe(true);
     expect(new globalThis.Headers() instanceof Headers).toBe(true);
     expect({ get: () => null, forEach: () => undefined } instanceof Headers).toBe(false);
-    expect((null as unknown as object) instanceof Headers).toBe(false);
+    expect(Headers[Symbol.hasInstance](null)).toBe(false);
   });
 });

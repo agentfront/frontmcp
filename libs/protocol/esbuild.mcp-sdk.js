@@ -134,7 +134,7 @@ function withDeferredValues(source, { schemas = [], values = [], shapeReaders = 
   for (const name of values) {
     const { start, from, end } = constDeclaration(result, name);
     const init = result.slice(from, end);
-    const rest = result.slice(end + 1).replace(new RegExp(`\\b${name}\\b`, 'g'), `${name}$()`);
+    const rest = result.slice(end + 1).replace(/\w+/g, (word) => (word === name ? `${name}$()` : word));
     if (!rest.includes(`${name}$()`)) throw new Error(`${name} is declared but never read`);
     result = `${result.slice(0, start)}let ${name}$value;\nconst ${name}$ = () => (${name}$value ??= ${init});${rest}`;
   }
