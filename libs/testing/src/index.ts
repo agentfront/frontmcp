@@ -45,6 +45,8 @@
 
 export { McpTestClient } from './client/mcp-test-client';
 export { McpTestClientBuilder } from './client/mcp-test-client.builder';
+// The client side of the MCP files extension: FileInputs and transfers to a server's targets
+export { fileInputOf, targetUrlOf, uploadToTarget, fetchDownload, type TestFile } from './client/file-transfer';
 export type {
   McpTestClientConfig,
   McpResponse,

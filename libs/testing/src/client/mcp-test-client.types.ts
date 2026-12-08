@@ -398,6 +398,8 @@ export interface ToolCallOptions {
   idempotencyKey?: string;
   /** More request `_meta` fields to send with the call. */
   meta?: Record<string, unknown>;
+  /** Sent as `params.requestState`: the retry of a call the server answered `upload_required` (the files extension). */
+  requestState?: string;
 }
 
 export interface ProgressUpdate {

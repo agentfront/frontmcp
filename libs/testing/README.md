@@ -69,7 +69,7 @@ module.exports = {
 
 ## Matchers
 
-**Tools**: `toContainTool`, `toBeSuccessful`, `toBeError`, `toHaveTextContent`, `toHaveImageContent`, `toHaveResourceContent`, `toPassOutputSchemaWhole`
+**Tools**: `toContainTool`, `toBeSuccessful`, `toBeError`, `toHaveTextContent`, `toHaveImageContent`, `toHaveResourceContent`, `toPassOutputSchemaWhole`, `toRequireUpload`
 
 **Resources**: `toContainResource`, `toContainResourceTemplate`, `toHaveMimeType`
 
@@ -109,6 +109,10 @@ A tool's progress and log messages reach `mcp.notifications` by the time `mcp.to
 ## Protocol versions
 
 The client speaks MCP `2025-06-18` by default, and any revision up to `2025-11-25` opens a session with `initialize`. With `protocolVersion: '2026-07-28'` it's stateless: it connects with `server/discover`, sends each request with its `_meta` and mirrored headers (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*`), answers a tool's `this.elicit()` through `input_required` with your `mcp.onElicitation()` handler, and listens for changes with `subscriptions/listen`. `mcp.discover()` sends `server/discover` from a client on any version.
+
+## Files
+
+For a server with the MCP files extension (`@FrontMcp({ files })`), `mcp.tools.callWithFiles(name, args, { file: { data, name, mimeType } })` builds each `FileInput`, sends the call, uploads the bytes to the targets of an `upload_required` answer and sends the retry with its `requestState`; `inline: true` sends a file inline instead. A client that uploads declares the extension: `server.createClientBuilder().withCapabilities({ extensions: { 'io.modelcontextprotocol/files': { upload: {}, download: {} } } })`. `mcp.files.inputOf()`, `mcp.files.upload(target, file)`, `mcp.files.downloadsOf(result)` and `mcp.files.download(target, range)` run the steps one by one, and `toRequireUpload()` checks an `upload_required` answer.
 
 ## Testing an HTTP host
 

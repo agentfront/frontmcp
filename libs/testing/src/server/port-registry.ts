@@ -119,6 +119,9 @@ export const E2E_PORT_RANGES = {
   // Connected-service recipes E2E tests (50840-50849)
   'demo-e2e-recipes': { start: 50840, size: 10 },
 
+  // MCP files extension E2E tests (50880-50889)
+  'demo-e2e-files': { start: 50880, size: 10 },
+
   // Mock servers and utilities (50900-50999)
   'mock-oauth': { start: 50900, size: 10 },
   'mock-api': { start: 50910, size: 10 },
