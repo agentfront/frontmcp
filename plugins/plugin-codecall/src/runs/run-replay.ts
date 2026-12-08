@@ -1,6 +1,7 @@
 import type { PostReviewAction, ReviewDecision, ReviewOptions } from '@enclave-vm/core/worker';
 
 import type { CodeCallVmEnvironment } from '../codecall.symbol';
+import { currentKeptValueCallName } from '../kept-values/kept-value-script';
 import type { CodeCallReplayedCall } from '../services/runtime/runtime.types';
 import type { ScriptToolCall } from './call-idempotency-key';
 import { isRefusedBeforeTool, markReachedTool } from './call-stage';
@@ -430,7 +431,7 @@ export class RunReplay {
 /** How a call differs in tool or arguments from the one recorded at its position, or undefined when it is that call. */
 function callMismatchOf(recorded: CodeCallPendingCall, toolName: string, args: unknown): string | undefined {
   const tool = journalToolNameOf(toolName);
-  if (recorded.tool !== tool) return `was to "${recorded.tool}", not "${tool}"`;
+  if (currentKeptValueCallName(recorded.tool) !== tool) return `was to "${recorded.tool}", not "${tool}"`;
   return recorded.argumentsHash === argumentsHashOf(args) ? undefined : `to "${recorded.tool}" had other arguments`;
 }
 

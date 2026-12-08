@@ -82,6 +82,7 @@ import {
   checkCodeCallToolPolicy,
   isBlockedSelfReference,
   readCodeCallPolicyConfig,
+  resolveCodeCallTool,
   toCodeCallPolicyTool,
   type CodeCallToolAccess,
 } from '../security';
@@ -467,6 +468,16 @@ export abstract class CodeCallScriptTool extends ToolContext {
       throw runNeedsReplayedCallsError(runId);
     }
     const correctedArguments = sentArguments ?? run.pause.arguments;
+    const legacyTool = this.legacyToolNameIn(run);
+    if (legacyTool) {
+      return {
+        status: 'denied',
+        reason:
+          `Tool "${legacyTool}" is named as FrontMCP 1.x named it; 2.0 names it with "." ` +
+          `("${legacyTool.split(':').join('.')}"), so the run was not resumed. Run the script again with the 2.0 names`,
+        runId,
+      };
+    }
     const refusedTool = await this.toolNoLongerAllowed(run);
     if (refusedTool) {
       return {
@@ -517,6 +528,17 @@ export abstract class CodeCallScriptTool extends ToolContext {
       sha256Hex(code),
     );
     return reviewInvocation(review, code, reviewContextOf(this, surface));
+  }
+
+  /**
+   * A tool the run's record names by a 1.x `owner:name` that no tool answers to in 2.0: its script would call it again,
+   * and find no tool. CodeCall's own `codecall:keep` and `codecall:recall` replay as their 2.0 names. TODO(3.0): remove.
+   */
+  private legacyToolNameIn(run: CodeCallPausedRunRecord): string | undefined {
+    const named = [...run.journal.map((entry) => entry.tool), run.pause.call.tool];
+    return named.find(
+      (name) => name.includes(':') && !isBlockedSelfReference(name) && !resolveCodeCallTool(this.scope, name),
+    );
   }
 
   /** A tool whose recorded result the run would replay that the caller may no longer call, as a live call would find. */
