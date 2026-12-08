@@ -164,7 +164,8 @@ export interface JobMetadata<
 
   /**
    * How long one attempt may run, in milliseconds, before it ends with `JobTimeoutError`; a run whose
-   * last attempt timed out is `timed_out`. `0` means no limit. Default: `jobs.defaultTimeoutMs`
+   * last attempt timed out is `timed_out`. It counts from the start of `execute()` and bounds the check of
+   * its result against `outputSchema` too. `0` means no limit. Default: `jobs.defaultTimeoutMs`
    * (300000, 5 min).
    */
   timeout?: number;

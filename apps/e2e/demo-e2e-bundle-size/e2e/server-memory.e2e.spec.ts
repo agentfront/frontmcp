@@ -15,16 +15,46 @@ import { workspaceRoot } from './helpers/browser-bundle';
 
 // 31.8 MB on the node:http host (34.3 MB on Express), plus 2 MB of headroom. Then +1.2 MB: the MCP SDK v2 (#1475),
 // which keeps both protocol eras' codecs and schemas in memory. Then -150 KB: startup schemas built on first use (#1623)
-const LIVE_HEAP_MAX_BYTES = 34_850_000;
-// 32 MiB: still twice the official SDK's 16 MiB (#948), but another doubling fails
-const NEW_SPACE_MAX_BYTES = 33_554_432;
+// Then -1.4 MB: a public-mode server leaves @frontmcp/auth unread (#948)
+// Then -2.13 MB: the MCP SDK runs from ASCII bundles that load Ajv on demand (#948)
+// Then -1.96 MB: zod from one ASCII bundle with its English messages alone (#951)
+// Then -840 KB: configs and app metadata parsed with the schemas of the keys they set (#948)
+// Then -560 KB: the MCP protocol schemas built on first use (#948)
+// Then -2.0 MB: Streamable HTTP served on Node without @hono/node-server or undici (#948)
+// Then -700 KB: zlib on first use, esbuild's interop in place, tool metadata parsed by set keys (#948)
+// Then -210 KB: flows keep the schemas they name unbuilt (#948)
+// Then +354 KB of headroom: when the JIT compiles under load moves the measure by up to 250 KB
+// Then -310 KB: the MCP bundles build no schema when they load, and hand ES modules back as they are (#948)
+// Then -50 KB: what a public-mode HTTP server never runs moves to chunks/http-extras.js (#948)
+// Then -140 KB: a config's http and transport options parsed by the keys they set (#948)
+// Then -30 KB: the well-known discovery flows load with the first request each one takes (#948)
+// Then -80 KB: lazy-zod stand-ins keep fewer fields (#948)
+// Then -300 KB: the sign-in routes, the manifest schemas and the zod facade copy leave a plain server's startup (#948)
+// Then -310 KB: FrontMCP's own schemas parse without zod's JIT (#948)
+// Then +620 KB of headroom: Linux CI measures about 0.55 MB more than macOS (25.44 MB there for the 24.9 MB measured
+// here a step before), and macOS measures 23.9 MB here
+const LIVE_HEAP_MAX_BYTES = 24_800_000;
+// 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
+// the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
+const NEW_SPACE_MAX_BYTES = 16_777_216;
+// And 16 MiB before that GC: startup and the first tools/call leave new space at V8's default (#948)
+const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // require('@frontmcp/sdk') alone: 22.9 MB, its cold chunks and @frontmcp/auth unread (#948), plus 1.5 MB of headroom.
 // Then +1.3 MB: the MCP SDK v2 (#1475). New space doubles to 32 MiB while it runs. Then -254 KB: schemas built on first
 // use (#1623)
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 25_446_000;
-// The modules each loads, measured: one more eager package or chunk fails here (#1623)
-const REQUIRE_MODULES_MAX = 132;
-const SERVER_MODULES_MAX = 140;
+// Then -2.02 MB: the MCP SDK from ASCII bundles, Ajv on demand, the events and skills clients in a cold chunk (#948)
+// Then -3.42 MB: zod's English messages alone, configs parsed by set keys, the MCP schemas on first use (#948, #951)
+// Then -260 KB: the SDK's namespace exported in place, without a getter per export (#948)
+// Then -330 KB: flows keep the schemas they name unbuilt (#948)
+// Then +188 KB of headroom: when the JIT compiles under load moves the measure
+// Then -1.28 MB: the MCP bundles build no schema at load, lazy-zod stand-ins keep fewer fields, and the manifest
+// schemas and the zod facade copy leave startup (#948)
+// Then +480 KB of headroom: Linux CI measures about 0.5 MB more than macOS, which measures 18.3 MB here
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_000_000;
+// The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
+// and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
+const REQUIRE_MODULES_MAX = 25;
+const SERVER_MODULES_MAX = 29;
 // About 300 ms on a laptop: these catch a startup that got several times slower, not noise (#1623)
 const REQUIRE_MAX_MS = 1_500;
 const FIRST_CALL_MAX_MS = 3_000;
@@ -32,10 +62,14 @@ const FIRST_CALL_MAX_MS = 3_000;
 interface Measurement {
   liveHeap: number;
   newSpace: number;
+  /** New space before the full GC that measures the live heap. */
+  newSpaceBeforeGc: number;
   rss: number;
   modules: number;
   /** The packages of the server's loaded modules, by name. */
   packages: string[];
+  /** Whether Node's fetch implementation was loaded, with the `report-undici.cjs` preload. */
+  undiciLoaded?: boolean;
 }
 
 function freePort(): Promise<number> {
@@ -110,7 +144,9 @@ async function post(port: number, body: unknown, sessionId?: string | null): Pro
 }
 
 /** Starts the one-tool server and makes its first `tools/call`, which must answer 5. */
-async function startAndCall(execArgv: string[] = []): Promise<{ server: ChildProcess; firstCallMs: number }> {
+async function startAndCall(
+  execArgv: string[] = [],
+): Promise<{ server: ChildProcess; firstCallMs: number; port: number; sessionId: string | null }> {
   const port = await freePort();
   const started = performance.now();
   const server = fork(
@@ -146,7 +182,7 @@ async function startAndCall(execArgv: string[] = []): Promise<{ server: ChildPro
     const reply = await jsonRpcReply(call);
     expect(reply).toMatchObject({ id: 2, result: { content: [{ type: 'text', text: '5' }] } });
     expect((reply.result as { isError?: boolean }).isError).not.toBe(true);
-    return { server, firstCallMs: performance.now() - started };
+    return { server, firstCallMs: performance.now() - started, port, sessionId };
   } catch (error) {
     // The caller gets no child to stop when the first call fails
     server.kill('SIGKILL');
@@ -169,13 +205,18 @@ describe('a one-tool server after its first tools/call', () => {
     process.stdout.write(
       `one-tool server after its first tools/call: live heap ${measured.liveHeap.toLocaleString('en-US')} bytes ` +
         `(budget ${LIVE_HEAP_MAX_BYTES.toLocaleString('en-US')}), new space ${measured.newSpace.toLocaleString('en-US')} ` +
-        `(budget ${NEW_SPACE_MAX_BYTES.toLocaleString('en-US')}), RSS ${measured.rss.toLocaleString('en-US')}\n`,
+        `(budget ${NEW_SPACE_MAX_BYTES.toLocaleString('en-US')}), ${measured.newSpaceBeforeGc.toLocaleString('en-US')} ` +
+        `before that GC (budget ${NEW_SPACE_BEFORE_GC_MAX_BYTES.toLocaleString('en-US')}), ` +
+        `RSS ${measured.rss.toLocaleString('en-US')}\n`,
     );
     expect(measured.liveHeap).toBeLessThanOrEqual(LIVE_HEAP_MAX_BYTES);
     expect(measured.newSpace).toBeLessThanOrEqual(NEW_SPACE_MAX_BYTES);
+    expect(measured.newSpaceBeforeGc).toBeLessThanOrEqual(NEW_SPACE_BEFORE_GC_MAX_BYTES);
     // A server whose routes are all FrontMCP's own runs on the node:http host
     expect(measured.packages).not.toContain('express');
     expect(measured.packages).not.toContain('body-parser');
+    // and the MCP SDK from @frontmcp/protocol's bundles (#948)
+    expect(measured.packages.filter((name) => name.startsWith('@modelcontextprotocol/'))).toEqual([]);
   });
 
   it('serves on the built-in host with express, cors, raw-body and content-type missing (#1539)', async () => {
@@ -198,6 +239,40 @@ describe('a one-tool server after its first tools/call', () => {
     );
     expect(firstCallMs).toBeLessThanOrEqual(FIRST_CALL_MAX_MS);
     expect(modules).toBeLessThanOrEqual(SERVER_MODULES_MAX);
+  });
+});
+
+describe('the Streamable HTTP transport of a Node server (#948)', () => {
+  let server: ChildProcess | undefined;
+
+  afterEach(() => {
+    server?.kill('SIGKILL');
+  });
+
+  it("answers its first tools/call without loading Node's fetch implementation", async () => {
+    ({ server } = await startAndCall(['--require', resolve(__dirname, 'helpers', 'report-undici.cjs')]));
+
+    const { undiciLoaded } = await measure(server);
+    expect(undiciLoaded).toBe(false);
+  });
+
+  it('keeps a GET event stream open until the client leaves', async () => {
+    let port: number;
+    let sessionId: string | null;
+    ({ server, port, sessionId } = await startAndCall());
+    const left = new AbortController();
+
+    const stream = await fetch(`http://127.0.0.1:${port}/`, {
+      headers: { accept: 'text/event-stream', 'mcp-session-id': sessionId ?? '', 'mcp-protocol-version': '2025-11-25' },
+      signal: left.signal,
+    });
+
+    expect(stream.status).toBe(200);
+    expect(stream.headers.get('content-type')).toContain('text/event-stream');
+    left.abort();
+    // The server still answers once the stream's client has gone
+    const ping = await post(port, { jsonrpc: '2.0', id: 3, method: 'ping' }, sessionId);
+    expect(await jsonRpcReply(ping)).toMatchObject({ id: 3, result: {} });
   });
 });
 
@@ -269,6 +344,7 @@ describe('the startup benchmark (scripts/bench-startup.mjs)', () => {
           firstCallMs: expect.any(Number),
           liveHeap: expect.any(Number),
           newSpace: expect.any(Number),
+          newSpaceBeforeGc: expect.any(Number),
           rss: expect.any(Number),
           modules: expect.any(Number),
           loadedBytes: expect.any(Number),

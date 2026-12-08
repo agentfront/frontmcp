@@ -28,6 +28,7 @@ import {
   FrontMcpResourceTokens,
 } from '../tokens';
 import { captureCallerFile } from '../utils/caller-dir.utils';
+import { PARSE_ONCE } from '../utils/parse-once';
 import { validateRemoteUrl } from '../utils/validate-remote-url';
 
 /** Basenames of THIS decorator file, skipped so the captured frame is the module that declares the resource. */
@@ -49,7 +50,7 @@ function workerModuleOf(metadata: { worker?: unknown }): string | undefined {
 function FrontMcpResource(providedMetadata: ResourceMetadata): ClassDecorator {
   const workerModule = workerModuleOf(providedMetadata);
   return (target: Function) => {
-    const metadata = frontMcpResourceMetadataSchema.parse(providedMetadata);
+    const metadata = frontMcpResourceMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     if (metadata.worker) registerWorkerResourceClass(target as WorkerResourceClass, metadata, workerModule);
 
     Reflect.defineMetadata(FrontMcpResourceTokens.type, true, target);
@@ -72,7 +73,7 @@ function FrontMcpResource(providedMetadata: ResourceMetadata): ClassDecorator {
 function FrontMcpResourceTemplate(providedMetadata: ResourceTemplateMetadata): ClassDecorator {
   const workerModule = workerModuleOf(providedMetadata);
   return (target: Function) => {
-    const metadata = frontMcpResourceTemplateMetadataSchema.parse(providedMetadata);
+    const metadata = frontMcpResourceTemplateMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     if (metadata.worker) registerWorkerResourceClass(target as WorkerResourceClass, metadata, workerModule);
 
     Reflect.defineMetadata(FrontMcpResourceTemplateTokens.type, true, target);
@@ -120,7 +121,7 @@ function frontMcpResource<T extends ResourceMetadata>(
 ): (handler: FrontMcpResourceExecuteHandler) => () => FrontMcpResourceExecuteHandler {
   const workerModule = workerModuleOf(providedMetadata);
   return (execute) => {
-    const metadata = frontMcpResourceMetadataSchema.parse(providedMetadata);
+    const metadata = frontMcpResourceMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     if (metadata.worker) registerWorkerResourceHandler(execute, metadata, workerModule);
     const resourceFunction = function () {
       return execute;
@@ -153,7 +154,7 @@ function frontMcpResourceTemplate<T extends ResourceTemplateMetadata>(
 ): (handler: FrontMcpResourceTemplateExecuteHandler) => () => FrontMcpResourceTemplateExecuteHandler {
   const workerModule = workerModuleOf(providedMetadata);
   return (execute) => {
-    const metadata = frontMcpResourceTemplateMetadataSchema.parse(providedMetadata);
+    const metadata = frontMcpResourceTemplateMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     if (metadata.worker) registerWorkerResourceHandler(execute, metadata, workerModule);
     const resourceFunction = function () {
       return execute;

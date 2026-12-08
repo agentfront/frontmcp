@@ -114,6 +114,21 @@ class UncoveredList extends DynamicPlugin<{ label: string }> {
   }
 }
 
+/** Reads its second tool, behind a filter that asks for two: the filter and the hook see the same slice. */
+@Plugin({ name: 'second-tool' })
+class SecondTool {
+  @ListToolsHook.Did('findTools', { filter: (ctx) => (ctx.state.tools ?? []).length >= 2 })
+  readSecond(ctx: FlowCtxOf<'tools:list-tools'>) {
+    seen['second:tools'] = [(ctx.state.tools ?? [])[1].tool.name];
+  }
+}
+
+@App({ id: 'solo', name: 'Solo', tools: [toolNamed('solo_tool')], plugins: [SecondTool] })
+class SoloApp {}
+
+@App({ id: 'pair', name: 'Pair', tools: [toolNamed('pair_one'), toolNamed('pair_two')], plugins: [SecondTool] })
+class PairApp {}
+
 @App({
   id: 'billing',
   name: 'Billing',
@@ -136,6 +151,35 @@ class AuditApp {}
 
 @App({ id: 'growth', name: 'Growth', tools: [toolNamed('grow')], plugins: [AddsOne] })
 class GrowthApp {}
+
+/** Removes one tool by name from its app's tools with `removeTool`. */
+@Plugin({ name: 'removes-by-name' })
+class RemovesByName extends DynamicPlugin<{ name: string }> {
+  constructor(readonly options: { name: string }) {
+    super();
+  }
+
+  @ListToolsHook.Did('filterByAuthorities')
+  remove(ctx: FlowCtxOf<'tools:list-tools'>) {
+    (ctx as unknown as { removeTool(name: string): void }).removeTool(this.options.name);
+  }
+}
+
+@App({
+  id: 'refunds',
+  name: 'Refunds',
+  tools: [toolNamed('refund'), toolNamed('void')],
+  plugins: [RemovesByName.init({ name: 'refund' })],
+})
+class RefundsApp {}
+
+@App({
+  id: 'payouts',
+  name: 'Payouts',
+  tools: [toolNamed('refund'), toolNamed('void')],
+  plugins: [RemovesByName.init({ name: 'void' })],
+})
+class PayoutsApp {}
 
 @Tool({ name: 'shared_query', inputSchema: {} })
 class SharedQueryTool extends ToolContext {
@@ -218,6 +262,20 @@ describe("an app's plugin hooks see only that app's entries", () => {
     expect(tools.map((tool) => tool.name).slice(2)).toEqual(['internal_health', 'restart']);
   });
 
+  it("checks a list hook's filter on the app's own slice, the state the hook gets", async () => {
+    server = await serve([SoloApp, OpsApp]);
+    const { tools } = await server.listTools();
+
+    expect(seen['second:tools']).toBeUndefined();
+    expect(tools.map((tool) => tool.name)).toEqual(['internal_health', 'restart', 'solo_tool']);
+
+    await server.dispose();
+    server = await serve([PairApp, OpsApp]);
+    await server.listTools();
+
+    expect(seen['second:tools']).toEqual(['pair_two']);
+  });
+
   it('scopes the prompts list the same way', async () => {
     server = await serve([BillingApp, OpsApp]);
     const { prompts } = await server.listPrompts();
@@ -232,6 +290,13 @@ describe("an app's plugin hooks see only that app's entries", () => {
     await server.callTool('no_such_tool', {}).catch(() => undefined);
 
     expect(calls).toEqual(['billing:charge']);
+  });
+
+  it("keeps another app's tool of a name an app's hook removed with removeTool", async () => {
+    server = await serve([RefundsApp, PayoutsApp]);
+    const { tools } = await server.listTools();
+
+    expect(tools.map((tool) => tool.name).sort()).toEqual(['payouts.refund', 'refunds.void']);
   });
 
   it('lists the tool one plugin installed on two apps contributes once, and serves it', async () => {

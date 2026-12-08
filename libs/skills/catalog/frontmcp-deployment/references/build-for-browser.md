@@ -108,11 +108,24 @@ non-extractable WebCrypto key it creates once and keeps in IndexedDB. The Indexe
 encrypted when it opens, then deleted. WebCrypto is missing on a page served over plain `http://` (other than
 localhost): pass `encryptionKey` there, or `'indexeddb'` throws `IndexedDBKeyRequiredError`.
 
-```typescript
-import { createKeyPersistence } from '@frontmcp/utils';
+When a 1.x record can't be moved, `createKeyPersistence()` throws `IndexedDBKeyMigrationError` (also with `'auto'`,
+which then does not fall back to another store) and keeps the clear-text records it did not move, so no key is lost;
+the error's `cause` holds the failure. The usual cause is an encrypted copy the key in use can't read: the page passes
+another `encryptionKey` than the one that wrote it, or the kept WebCrypto key was deleted. Pass the `encryptionKey` the
+records were written with.
 
-const keys = await createKeyPersistence();
-const session = await keys.getOrCreateSecret('session');
+```typescript
+import { createKeyPersistence, IndexedDBKeyMigrationError } from '@frontmcp/utils';
+
+try {
+  const keys = await createKeyPersistence();
+  const session = await keys.getOrCreateSecret('session');
+} catch (error) {
+  if (error instanceof IndexedDBKeyMigrationError) {
+    // a 1.x key record could not be encrypted: open with the encryptionKey it was written with
+  }
+  throw error;
+}
 ```
 
 A `KeyPersistence` that you build on a storage of your own (`new KeyPersistence({ storage })` or

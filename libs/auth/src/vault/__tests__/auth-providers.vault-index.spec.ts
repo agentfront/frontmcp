@@ -103,6 +103,45 @@ describe.each(stores)('the credential index on $name', ({ open }) => {
     expect(await vault.getCredential('s1', 'jira', 'user', 'alice')).toEqual(bearer('jira'));
   });
 
+  it('indexes a credential before writing it, and keeps no named connection it cannot index', async () => {
+    const vault = vaultOf({ knownProviders: () => ['crm'] });
+    const sets = storage as Required<StorageAdapter>;
+    const addToSet = jest.spyOn(sets, 'addToSet');
+    const set = jest.spyOn(storage, 'set');
+
+    await vault.storeCredential('s1', 'crm:home', bearer('home'), 'user', 'alice');
+    expect(addToSet.mock.invocationCallOrder[0]).toBeLessThan(set.mock.invocationCallOrder[0]);
+
+    addToSet.mockRejectedValueOnce(new Error('index unavailable'));
+    await expect(vault.storeCredential('s1', 'crm:work', bearer('work'), 'user', 'alice')).rejects.toThrow();
+    expect(await vault.getCredential('s1', 'crm:work', 'user', 'alice')).toBeNull();
+
+    addToSet.mockRejectedValueOnce(new Error('index unavailable'));
+    await vault.storeCredential('s1', 'crm', bearer('default'), 'user', 'alice');
+    expect((await vault.revokeAllCredentials('s1', 'alice', alice)).sort()).toEqual(['crm']);
+    expect(await vault.getAllCredentials('s1', 'user', 'alice')).toEqual([]);
+  });
+
+  it('keeps a named connection indexed when a revocation overlaps its write', async () => {
+    const vault = vaultOf({ knownProviders: () => ['crm'] });
+    const set = storage.set.bind(storage);
+    let overlapped = false;
+    jest.spyOn(storage, 'set').mockImplementation(async (key, value, options) => {
+      if (!overlapped && key.endsWith(':crm:home')) {
+        overlapped = true;
+        await vault.revokeCredential('s1', 'crm:home', 'user', 'alice', alice);
+      }
+      return set(key, value, options);
+    });
+
+    await vault.storeCredential('s1', 'crm:home', bearer('home'), 'user', 'alice');
+    jest.restoreAllMocks();
+
+    expect(overlapped).toBe(true);
+    expect(await vault.revokeAllCredentials('s1', 'alice', alice)).toEqual(['crm']);
+    expect(await vault.getCredential('s1', 'crm:home', 'user', 'alice')).toBeNull();
+  });
+
   it('finds every credential kept before the index with legacyKeyScan, and indexes none it does not need', async () => {
     await storeAlices(vaultOf());
     await storage.mdelete((await storage.keys('authproviders:*')).filter((key) => key.endsWith('#index')));

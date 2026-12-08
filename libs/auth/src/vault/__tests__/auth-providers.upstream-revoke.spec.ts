@@ -6,7 +6,11 @@
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
 import type { AuthLogger } from '../../common/auth-logger.interface';
-import { CredentialChangeRefusedError, CredentialProviderFailedError } from '../../errors/auth-internal.errors';
+import {
+  CredentialChangeRefusedError,
+  CredentialProviderFailedError,
+  CredentialStorageError,
+} from '../../errors/auth-internal.errors';
 import type { AuthorizationVault, Credential } from '../../session';
 import { AuthProvidersAccessorImpl } from '../auth-providers.accessor.impl';
 import { AuthProvidersRegistry } from '../auth-providers.registry';
@@ -42,10 +46,13 @@ async function setUp(providers: CredentialProviderConfig[], source?: CredentialS
     knownProviders: () => registry.getNames(),
     upstreamRevoker: createUpstreamRevoker(registry, logger as unknown as AuthLogger, (use) => void uses.push(use)),
   });
-  const deletes = jest.spyOn(storage, 'delete');
-  deletes.mockImplementation(async (key) => {
+  jest.spyOn(storage, 'delete').mockImplementation(async (key) => {
     steps.push(`vault.delete ${key.slice(key.lastIndexOf(':') + 1)}`);
     return MemoryStorageAdapter.prototype.delete.call(storage, key);
+  });
+  jest.spyOn(storage, 'deleteIfEquals').mockImplementation(async (key, expected) => {
+    if (!key.includes('#')) steps.push(`vault.delete ${key.slice(key.lastIndexOf(':') + 1)}`);
+    return MemoryStorageAdapter.prototype.deleteIfEquals.call(storage, key, expected);
   });
   const accessor = new AuthProvidersAccessorImpl(
     registry,
@@ -57,7 +64,7 @@ async function setUp(providers: CredentialProviderConfig[], source?: CredentialS
     CALLER,
     source,
   );
-  return { accessor, vault, logger, uses };
+  return { accessor, vault, logger, uses, storage, registry };
 }
 
 function recording(revoked: Revoked[], steps?: string[]) {
@@ -231,5 +238,140 @@ describe('onRevoke', () => {
     await env.accessor.revokeAll();
 
     expect(onRevoke).not.toHaveBeenCalled();
+  });
+
+  it('runs on revoke() and revokeAll() with the credential the source keeps, when the vault keeps none', async () => {
+    const revoked: Revoked[] = [];
+    const source: CredentialSource = {
+      get: async ({ provider: name, scope }) =>
+        name === 'crm' && scope === 'user' ? { type: 'bearer', token: CRM_TOKEN } : null,
+      delete: async () => undefined,
+    };
+    const env = await setUp(
+      [
+        provider('crm', { onRevoke: recording(revoked) }),
+        provider('notes', { scope: 'session', onRevoke: recording(revoked) }),
+      ],
+      source,
+    );
+
+    await env.accessor.revoke('crm');
+    await env.accessor.revokeAll();
+
+    expect(revoked.map(({ token, context }) => [token, context.reason])).toEqual([
+      [CRM_TOKEN, 'revoke'],
+      [CRM_TOKEN, 'revoke-all'],
+    ]);
+  });
+
+  it('runs on revoke() and revokeAll() with an expired credential the source keeps, which may still refresh', async () => {
+    const received: Credential[] = [];
+    const expired: Credential = {
+      type: 'oauth',
+      accessToken: CRM_TOKEN,
+      tokenType: 'Bearer',
+      scopes: [],
+      refreshToken: 'crm-placeholder-refresh-token',
+      expiresAt: Date.now() - 60_000,
+    };
+    const source: CredentialSource = {
+      get: async ({ provider: name }) => (name === 'crm' ? expired : null),
+      delete: async () => undefined,
+    };
+    const onRevoke = jest.fn(async (credential: Credential) => void received.push(credential));
+    const env = await setUp([provider('crm', { onRevoke })], source);
+
+    await env.accessor.revoke('crm');
+    await env.accessor.revokeAll();
+
+    expect(received).toEqual([expired, expired]);
+  });
+
+  it.each([
+    ['revoke()', (env: Awaited<ReturnType<typeof setUp>>) => env.accessor.revoke('crm')],
+    ['revokeAll()', (env: Awaited<ReturnType<typeof setUp>>) => env.accessor.revokeAll()],
+  ])(
+    'refuses %s of a credential only a source without delete() keeps before revoking it upstream',
+    async (_call, revoke) => {
+      const revoked: Revoked[] = [];
+      const source: CredentialSource = {
+        get: async ({ provider: name }) => (name === 'crm' ? { type: 'bearer', token: CRM_TOKEN } : null),
+      };
+      const env = await setUp([provider('crm', { onRevoke: recording(revoked) })], source);
+
+      await expect(revoke(env)).rejects.toThrow(CredentialChangeRefusedError);
+
+      expect(revoked).toEqual([]);
+      expect((await env.accessor.get('crm'))?.credential).toEqual({ type: 'bearer', token: CRM_TOKEN });
+    },
+  );
+
+  it('revokes upstream a credential the vault keeps when a source without delete() keeps none', async () => {
+    const revoked: Revoked[] = [];
+    const env = await setUp([provider('crm', { onRevoke: recording(revoked) })], { get: async () => null });
+    await env.accessor.set('crm', { type: 'bearer', token: CRM_TOKEN });
+
+    await env.accessor.revoke('crm');
+
+    expect(revoked.map(({ token }) => token)).toEqual([CRM_TOKEN]);
+    expect(await env.accessor.has('crm')).toBe(false);
+  });
+
+  it('with strictRevoke, deletes no credential it cannot decrypt, so its upstream revocation can be retried', async () => {
+    const onRevoke = jest.fn();
+    const env = await setUp([provider('crm', { onRevoke, strictRevoke: true }), provider('jira', { onRevoke })]);
+    await env.accessor.set('crm', { type: 'bearer', token: CRM_TOKEN });
+    await env.accessor.set('jira', { type: 'bearer', token: 'jira-placeholder' });
+    const otherKey = new AuthProvidersVault(env.storage, {
+      pepper: 'another-vault-secret',
+      knownProviders: () => env.registry.getNames(),
+      upstreamRevoker: createUpstreamRevoker(env.registry),
+    });
+
+    await expect(otherKey.revokeUpstream('alice-session', 'crm', 'user', 'alice', CALLER)).rejects.toMatchObject({
+      provider: 'crm',
+      stage: 'revoke',
+    });
+    await expect(otherKey.deleteUser({ sub: 'alice' })).rejects.toBeInstanceOf(CredentialProviderFailedError);
+
+    expect(onRevoke).not.toHaveBeenCalled();
+    expect(await env.vault.getCredential('alice-session', 'crm', 'user', 'alice')).toEqual({
+      type: 'bearer',
+      token: CRM_TOKEN,
+    });
+    await otherKey.revokeUpstream('alice-session', 'jira', 'user', 'alice', CALLER);
+  });
+
+  it('keeps a credential set while the one before it was revoked upstream, and revokes it on the next call', async () => {
+    const revoked: Revoked[] = [];
+    let replaceOnce = true;
+    const env = await setUp([
+      provider('crm', {
+        onRevoke: async (credential, context) => {
+          await recording(revoked)(credential, context);
+          if (!replaceOnce) return;
+          replaceOnce = false;
+          await env.vault.replaceCredential(
+            'alice-session',
+            'crm',
+            { type: 'bearer', token: 'crm-replacement' },
+            'user',
+            'alice',
+            { type: 'set', caller: CALLER },
+          );
+        },
+      }),
+    ]);
+    await env.accessor.set('crm', { type: 'bearer', token: CRM_TOKEN });
+
+    await expect(env.accessor.revoke('crm')).rejects.toBeInstanceOf(CredentialStorageError);
+    expect(await env.vault.getCredential('alice-session', 'crm', 'user', 'alice')).toEqual({
+      type: 'bearer',
+      token: 'crm-replacement',
+    });
+
+    await env.accessor.revoke('crm');
+    expect(revoked.map(({ token }) => token)).toEqual([CRM_TOKEN, 'crm-replacement']);
+    expect(await env.accessor.has('crm')).toBe(false);
   });
 });

@@ -1,14 +1,24 @@
 /**
  * A server that writes `auth: { mode: 'public' }`: it starts in production too, with the default server-wide throttle
  * unless `THROTTLE_OFF` turns it off, `STORAGE_MEMORY` sets `storage.memory`, `EGRESS_ALLOW_PRIVATE` lets
- * `this.fetch()` reach private addresses, and `PROVIDER_ORIGIN` adds two auth providers, one listing that origin.
+ * `this.fetch()` reach private addresses, `EGRESS_ALLOW` and `EGRESS_DENY` (comma lists) set `fetch.egress.allow` and
+ * `deny`, `PROVIDER_ORIGIN` adds two auth providers, one listing that origin, and `PLUGIN_STORES` adds ApprovalPlugin
+ * and ResultHandlesPlugin on their default storage.
  */
+import { ApprovalPlugin } from '@frontmcp/plugin-approval';
+import { ResultHandlesPlugin } from '@frontmcp/plugin-result-handles';
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
 import { SecureApp } from './apps/secure';
 
 const port = parseInt(process.env['PORT'] ?? '50700', 10);
 const providerOrigin = process.env['PROVIDER_ORIGIN'];
+const egressEntries = (name: string) => process.env[name]?.split(',').filter(Boolean);
+const egress = {
+  ...(process.env['EGRESS_ALLOW_PRIVATE'] === 'true' && { allowPrivate: true }),
+  ...(egressEntries('EGRESS_ALLOW') && { allow: egressEntries('EGRESS_ALLOW') }),
+  ...(egressEntries('EGRESS_DENY') && { deny: egressEntries('EGRESS_DENY') }),
+};
 
 function bearerProvider(name: string, origins?: string[]) {
   return {
@@ -27,10 +37,11 @@ function bearerProvider(name: string, origins?: string[]) {
   http: { port },
   auth: { mode: 'public' },
   ...(process.env['THROTTLE_OFF'] === 'true' && { throttle: { enabled: false } }),
-  ...(process.env['EGRESS_ALLOW_PRIVATE'] === 'true' && { fetch: { egress: { allowPrivate: true } } }),
+  ...(Object.keys(egress).length > 0 && { fetch: { egress } }),
   ...(providerOrigin && {
     authProvidersVault: { providers: [bearerProvider('listed', [providerOrigin]), bearerProvider('unlisted')] },
   }),
+  ...(process.env['PLUGIN_STORES'] === 'true' && { plugins: [ApprovalPlugin.init(), ResultHandlesPlugin.init()] }),
   ...(process.env['STORAGE_MEMORY'] && {
     storage: { memory: process.env['STORAGE_MEMORY'] as 'warn' | 'acknowledged' | 'error' },
   }),

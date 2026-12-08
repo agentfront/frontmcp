@@ -1,6 +1,7 @@
 /**
  * A server for the startup checks of entries. `ENTRY_CHECKS=values` adds an `availableWhen` value FrontMCP never
- * reports, and `=names` a second tool under one name: either refuses to start it (BC2-014, BC2-015).
+ * reports, `=names` a second tool under one name, and `=surfaces` two `audit` tools on one surface: each refuses to
+ * start it (BC2-014, BC2-015).
  */
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 

@@ -12,7 +12,7 @@ import { workspaceRoot } from './helpers/browser-bundle';
 type Step = { step: string; initialized: string[] };
 
 const SUBSYSTEM_MODULE =
-  /^libs\/sdk\/src\/((job|workflow|channel|remote-mcp|esm-loader)\/|transport\/(event-stores\/|adapters\/(base-sse|sse|streamable-http)-transport\.ts))/;
+  /^libs\/sdk\/src\/((job|workflow|channel|remote-mcp|esm-loader|event-client|skill-client)\/|transport\/(event-stores\/|adapters\/(base-sse|sse|streamable-http)-transport\.ts))/;
 // Helpers the startup path itself uses: the decorators parse `Tool.esm()` specifiers, the scope normalizes app entries
 const STARTUP_HELPERS = [
   'libs/sdk/src/esm-loader/package-specifier.ts',
@@ -52,6 +52,8 @@ describe('the subsystems of the SDK under require()', () => {
     ['RecreateableStreamableHTTPServerTransport', 'libs/sdk/src/transport/adapters/streamable-http-transport.ts'],
     ['SSEServerTransport', 'libs/sdk/src/transport/adapters/base-sse-transport.ts'],
     ['createEventStore', 'libs/sdk/src/transport/event-stores/event-store.factory.ts'],
+    ['EventsClient', 'libs/sdk/src/event-client/events-client.ts'],
+    ['SkillsExtensionClient', 'libs/sdk/src/skill-client/skills-client.ts'],
   ])('are set up when %s is read', (exportName, source) => {
     const [, read] = initializedModules(`read:${exportName}`);
 
@@ -69,12 +71,42 @@ describe('the cold chunks of the CommonJS build (#948)', () => {
       `const sdk = require(entry);`,
       `const atLoad = loadedChunks();`,
       `void sdk.JobRegistry;`,
-      `process.stdout.write(JSON.stringify({ atLoad, afterRead: loadedChunks() }));`,
+      `const afterJobs = loadedChunks();`,
+      `void sdk.EventsClient;`,
+      `process.stdout.write(JSON.stringify({ atLoad, afterRead: afterJobs, afterClient: loadedChunks() }));`,
     ].join('\n');
-    const { atLoad, afterRead } = JSON.parse(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }));
+    const { atLoad, afterRead, afterClient } = JSON.parse(
+      execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }),
+    );
 
     expect(atLoad).toEqual([]);
     expect(afterRead).toContain('jobs.js');
+    expect(afterRead).not.toContain('clients.js');
+    expect(afterClient).toContain('clients.js');
+  });
+
+  it('keep the SSE transport and event stores out of chunks/http.js, in a chunk read on first use', () => {
+    const script = [
+      `const { basename, dirname, join } = require('node:path');`,
+      `const entry = ${JSON.stringify(resolve(workspaceRoot, 'libs/sdk/dist/index.js'))};`,
+      `const chunksDir = join(dirname(require.resolve(entry)), 'chunks');`,
+      `const loadedChunks = () => Object.keys(require.cache).filter((file) => dirname(file) === chunksDir).map((file) => basename(file));`,
+      `const sdk = require(entry);`,
+      `void sdk.FrontMcpInstance;`,
+      `require(join(chunksDir, 'http.js'));`,
+      `const withHttp = loadedChunks();`,
+      `const store = new sdk.MemoryEventStore();`,
+      `const sse = typeof sdk.RecreateableSSEServerTransport;`,
+      `process.stdout.write(JSON.stringify({ withHttp, afterRead: loadedChunks(), store: typeof store.storeEvent, sse }));`,
+    ].join('\n');
+    const { withHttp, afterRead, store, sse } = JSON.parse(
+      execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }),
+    );
+
+    expect(withHttp).toContain('http.js');
+    expect(withHttp).not.toContain('http-extras.js');
+    expect(afterRead).toContain('http-extras.js');
+    expect({ store, sse }).toEqual({ store: 'function', sse: 'function' });
   });
 });
 
@@ -106,6 +138,71 @@ describe('@frontmcp/auth under require() (#948)', () => {
     );
 
     expect(result).toEqual({ afterCall: false, afterRead: true, sameFunction: true, sameSchema: true });
+  });
+});
+
+describe('@frontmcp/auth on a public-mode HTTP server (#948)', () => {
+  it('stays unloaded through a tools/call, and loads with the first bearer token to verify', () => {
+    const script = [
+      `const sdk = require(${JSON.stringify(resolve(workspaceRoot, 'libs/sdk/dist/index.js'))});`,
+      `const authLoaded = () => Object.keys(require.cache).some((file) => file.endsWith(require('node:path').join('auth', 'dist', 'index.js')));`,
+      `class AddTool extends sdk.ToolContext { async execute({ a, b }) { return String(a + b); } }`,
+      `sdk.Tool({ name: 'add', description: 'Add', inputSchema: { a: sdk.z.number(), b: sdk.z.number() } })(AddTool);`,
+      `class Calc {}`,
+      `sdk.App({ name: 'calc', tools: [AddTool] })(Calc);`,
+      `const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };`,
+      `(async () => {`,
+      `  const handler = await sdk.FrontMcpInstance.createFetchHandler({ info: { name: 'lazy-auth', version: '1.0.0' }, apps: [Calc], auth: { mode: 'public' }, logging: { level: sdk.LogLevel.Off } });`,
+      `  const post = (body, extra = {}) => handler(new Request('http://localhost/', { method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(body) }));`,
+      `  await (await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'lazy-auth', version: '1' } } })).text();`,
+      `  const answer = await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'add', arguments: { a: 2, b: 3 } } });`,
+      `  const realResponse = answer instanceof Response;`,
+      `  const call = await answer.text();`,
+      `  const afterCall = authLoaded();`,
+      `  const unsigned = await post({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, { authorization: 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl' });`,
+      `  process.stdout.write(JSON.stringify({ answered: call.includes('"value":"5"'), realResponse, afterCall, unsignedStatus: unsigned.status, afterBearer: authLoaded() }));`,
+      `})();`,
+    ].join('\n');
+    const result = JSON.parse(
+      execFileSync(process.execPath, ['-e', script], {
+        encoding: 'utf8',
+        env: { ...process.env, NODE_ENV: 'test', MCP_SESSION_SECRET: 'a'.repeat(64) },
+      }),
+    );
+
+    expect(result).toEqual({
+      answered: true,
+      realResponse: true,
+      afterCall: false,
+      unsignedStatus: 200,
+      afterBearer: true,
+    });
+  });
+});
+
+describe('the discovery documents of a public-mode server (#948)', () => {
+  it('load with the first request each one takes, not with another GET', () => {
+    const [, start, other, prm] = initializedModules(
+      'fetch:',
+      'fetch:GET /health',
+      'fetch:GET /.well-known/oauth-protected-resource',
+    );
+    const wellKnown = (step: Step) =>
+      step.initialized.filter((source) => /auth\/flows\/well-known\.[a-z-]+\.flow\.ts$/.test(source));
+
+    expect(wellKnown(start)).toEqual([]);
+    expect(wellKnown(other)).toEqual([]);
+    expect(wellKnown(prm)).toEqual(['libs/sdk/src/auth/flows/well-known.prm.flow.ts']);
+  });
+});
+
+describe('the people sign-in routes (#948)', () => {
+  it('are not built by a server without routes or people auth', () => {
+    const [load, start] = initializedModules('fetch:');
+
+    expect([...load.initialized, ...start.initialized]).not.toContain(
+      'libs/sdk/src/http-route/people-sign-in.routes.ts',
+    );
   });
 });
 

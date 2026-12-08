@@ -3,11 +3,16 @@
  * `Host`, as ngrok does. Started with the environment the CLI gives it behind a tunnel, the server accepts those
  * requests and reports the public URL; without it, its Host check refuses them.
  */
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
 
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
 
+import { resolveDevLaunch } from '../../../../libs/cli/src/commands/dev/dev';
 import { tunnelEnv } from '../../../../libs/cli/src/commands/dev/tunnel/tunnel';
 
 const PUBLIC_URL = 'https://calm-otter.example.test';
@@ -91,4 +96,48 @@ describe('frontmcp dev --tunnel E2E', () => {
 
     expect(response.status).toBeGreaterThanOrEqual(400);
   });
+
+  it('starts the server on the port the tunnel forwards to, though the app hard-codes another', async () => {
+    const tunnelPort = 50835;
+    const project = mkdtempSync(path.join(tmpdir(), 'frontmcp-dev-tunnel-'));
+    const entry = path.resolve('apps/e2e/demo-e2e-dev-tunnel/src/main.ts');
+    writeFileSync(
+      path.join(project, 'frontmcp.config.json'),
+      JSON.stringify({
+        name: 'tunnel-port',
+        entry,
+        deployments: [{ target: 'node' }],
+        transport: { http: { port: tunnelPort } },
+      }),
+    );
+    const cwd = jest.spyOn(process, 'cwd').mockReturnValue(project);
+    const savedPort = process.env['PORT'];
+    delete process.env['PORT'];
+    let launch: Awaited<ReturnType<typeof resolveDevLaunch>>;
+    try {
+      launch = await resolveDevLaunch({ _: [], tunnel: true } as never, { log: () => undefined });
+    } finally {
+      cwd.mockRestore();
+      if (savedPort !== undefined) process.env['PORT'] = savedPort;
+      rmSync(project, { recursive: true, force: true });
+    }
+
+    const child = spawn(process.execPath, ['--import', 'tsx', entry], { env: launch.childEnv, stdio: 'ignore' });
+    try {
+      let status: number | undefined;
+      for (const until = Date.now() + 50_000; status === undefined && Date.now() < until; ) {
+        status = await fetch(`http://127.0.0.1:${launch.port}/`, { method: 'GET' }).then(
+          (response) => response.status,
+          () => undefined,
+        );
+        if (status === undefined) await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+
+      expect(launch.port).toBe(tunnelPort);
+      expect(status).toBeDefined();
+    } finally {
+      child.kill('SIGTERM');
+      await new Promise((resolve) => child.once('exit', resolve));
+    }
+  }, 60_000);
 });

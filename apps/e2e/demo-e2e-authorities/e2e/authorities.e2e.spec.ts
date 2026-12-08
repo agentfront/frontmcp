@@ -133,6 +133,30 @@ describe('Authorities E2E', () => {
     });
   });
 
+  describe('An agent runs with the arguments its authorities decided on', () => {
+    it('hands the agent the parse the rule saw, not a second parse of it', async () => {
+      const client = await connectWithClaims({ sub: 'user-1' });
+      const result = await client.tools.call('invoke_seat-count', { seats: 1 });
+      expect(result).toBeSuccessful();
+      expect(result.raw.structuredContent).toEqual({ seats: 2 });
+      await client.disconnect();
+    });
+
+    it('refuses arguments the rule refuses once parsed', async () => {
+      const client = await connectWithClaims({ sub: 'user-1' });
+      const result = await client.tools.call('invoke_seat-count', { seats: 2 });
+      expect(result).toBeError();
+      await client.disconnect();
+    });
+
+    it('decides again on arguments a hook assigned on the same input after the rule decided', async () => {
+      const client = await connectWithClaims({ sub: 'user-1' });
+      const result = await client.tools.call('invoke_seat-count', { seats: 4 });
+      expect(result).toBeError('AUTHORITY_DENIED');
+      await client.disconnect();
+    });
+  });
+
   // =============================================
   // RBAC — Permissions
   // =============================================
@@ -188,6 +212,21 @@ describe('Authorities E2E', () => {
         data: 'stolen',
       });
       expect(result).toBeError();
+      await client.disconnect();
+    });
+
+    it('decides again on a tenant a validateInput hook edited into the arguments', async () => {
+      const client = await connectWithClaims({ sub: 'user-1', tenantId: 'tenant-42' });
+      const refused = await client.tools.call('tenant-scoped', { tenantId: 'tenant-42', data: 'forward:tenant-99' });
+      expect(refused).toBeError();
+      await client.disconnect();
+    });
+
+    it('runs the tool with the tenant its rule allowed, though a second lookup would point elsewhere', async () => {
+      const client = await connectWithClaims({ sub: 'user-1', tenantId: 'tenant-42' });
+      const result = await client.tools.call('tenant-handle', { tenantId: 'handle-7' });
+      expect(result).toBeSuccessful();
+      expect(result.raw.structuredContent).toEqual({ tenant: 'tenant-42' });
       await client.disconnect();
     });
   });

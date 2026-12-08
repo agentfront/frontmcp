@@ -234,6 +234,21 @@ describe('the stores a production server lists', () => {
     expect(start).not.toHaveBeenCalled();
   });
 
+  it('runUnixSocket() refuses with the same list, before the server listens', async () => {
+    const start = jest.spyOn(FrontMcpServerInstance.prototype, 'start').mockResolvedValue(undefined);
+
+    const refusal = FrontMcpInstance.runUnixSocket({
+      ...serverConfig(),
+      socketPath: '/tmp/frontmcp-memory-state.sock',
+    });
+
+    await expect(refusal).rejects.toMatchObject({
+      code: 'IN_MEMORY_STATE',
+      message: expect.stringContaining(SESSIONS),
+    });
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it('starts a server that acknowledges its memory stores', async () => {
     const listener = await FrontMcpInstance.createRequestListener(
       serverConfig({ storage: { memory: 'acknowledged' } }),

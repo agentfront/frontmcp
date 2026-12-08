@@ -6,19 +6,11 @@
 import type { JSONWebKeySet, JWTPayload, JWTVerifyGetKey } from 'jose';
 
 import { loadJose } from '../jwks/jose.loader';
+import { isSecureIdJagUrl } from './id-jag.config';
+import { ID_JAG_JWT_TYPE } from './id-jag.constants';
 
-/** The grant a client redeems an ID-JAG with (RFC 7523). */
-export const JWT_BEARER_GRANT_TYPE = 'urn:ietf:params:oauth:grant-type:jwt-bearer';
-/** The grant profile an authorization server that accepts ID-JAGs advertises in `authorization_grant_profiles_supported`. */
-export const ID_JAG_GRANT_PROFILE = 'urn:ietf:params:oauth:grant-profile:id-jag';
-/** The `requested_token_type` of the token exchange that asks an identity provider for an ID-JAG. */
-export const ID_JAG_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:id-jag';
-/** The `typ` header every ID-JAG carries. */
-export const ID_JAG_JWT_TYPE = 'oauth-id-jag+jwt';
-/** The token exchange grant (RFC 8693). */
-export const TOKEN_EXCHANGE_GRANT_TYPE = 'urn:ietf:params:oauth:grant-type:token-exchange';
-/** The `subject_token_type` of an OpenID Connect ID token (RFC 8693 §3). */
-export const ID_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:id_token';
+export * from './id-jag.config';
+export * from './id-jag.constants';
 
 /** Asymmetric algorithms only: never `none` or `HS*`, which a verifier holding only public keys cannot check. */
 const ID_JAG_SIGNING_ALGORITHMS = [
@@ -43,9 +35,12 @@ export interface IdJagIssuerConfig {
   issuer: string;
   /** Its public keys inline. */
   jwks?: JSONWebKeySet;
-  /** Where its public keys are, when not inline. */
+  /** Where its public keys are, when not inline: an https URL, or http on a loopback host; anything else fails startup. */
   jwksUri?: string;
-  /** Put before the ID-JAG's `sub` in the access token's `sub`, to keep the subjects of two issuers apart. */
+  /**
+   * Put before the ID-JAG's `sub` in the access token's `sub`, to keep the subjects of two issuers apart. With several
+   * issuers, every issuer but at most one needs one, and no prefix may start another; else the server does not start.
+   */
   subjectPrefix?: string;
 }
 
@@ -110,6 +105,20 @@ export class IdJagVerifier {
   }
 
   /**
+   * The access token's subject for a verified ID-JAG: its `sub` after its issuer's `subjectPrefix`. Undefined when an
+   * issuer without a prefix names a subject that starts with another issuer's prefix, so no two users share one.
+   */
+  subjectOf(claims: Pick<IdJagClaims, 'iss' | 'sub'>): string | undefined {
+    const prefix = this.issuerConfig(claims.iss)?.subjectPrefix ?? '';
+    const subject = `${prefix}${claims.sub}`;
+    const posesAsAnother = this.options.issuers.some(
+      ({ issuer, subjectPrefix }) =>
+        issuer !== claims.iss && !!subjectPrefix && subjectPrefix !== prefix && subject.startsWith(subjectPrefix),
+    );
+    return posesAsAnother ? undefined : subject;
+  }
+
+  /**
    * Verify an ID-JAG (draft §4.4.1): `typ` `oauth-id-jag+jwt`, an asymmetric signature by a trusted issuer's key,
    * `aud` exactly this server's issuer, `exp`, `iat`, `jti`, `sub` and a `client_id` naming the authenticated
    * client, and a `resource`, if any, naming this server. It may be presented again until it expires (§4.4.3).
@@ -160,6 +169,7 @@ export class IdJagVerifier {
     const cached = this.keySets.get(issuer.issuer);
     if (cached) return cached;
     const jose = await loadJose();
+    if (!issuer.jwks && !isSecureIdJagUrl(issuer.jwksUri ?? '')) throw new IdJagError('untrusted_issuer');
     const keys = issuer.jwks
       ? jose.createLocalJWKSet(issuer.jwks)
       : jose.createRemoteJWKSet(new URL(issuer.jwksUri ?? ''));

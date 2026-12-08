@@ -34,6 +34,12 @@ export interface SetOptions {
   ifExists?: boolean;
 }
 
+/** Options of `setIfEquals`. */
+export interface CompareAndSetOptions {
+  /** How long the new value lives, in seconds; unset, it keeps no expiry. */
+  ttlSeconds?: number;
+}
+
 /** Options of `addToSet`. */
 export interface SetMemberOptions {
   /** How long the members added live at least, in seconds; unset, the set keeps no expiry. */
@@ -307,15 +313,17 @@ export interface StorageAdapter {
 
   /**
    * Atomically replace a key's value only while it still holds `expectedValue` (compare-and-set).
-   * Like a plain `set(key, value)`, the key has no TTL afterwards.
+   * With `options.ttlSeconds` the new value expires after that many seconds, set in the same step; without, the key
+   * has no TTL afterwards, like a plain `set(key, value)`.
    *
    * @param key - Storage key
    * @param expectedValue - The exact value the key must hold
    * @param value - The value to store
+   * @param options - The TTL the new value takes
    * @returns true if this call stored `value`, false if the key was missing or held another value
    * @throws StorageNotSupportedError if the backend has no atomic compare-and-set
    */
-  setIfEquals?(key: string, expectedValue: string, value: string): Promise<boolean>;
+  setIfEquals?(key: string, expectedValue: string, value: string, options?: CompareAndSetOptions): Promise<boolean>;
 
   /**
    * Atomically add members to the set at `key`, creating it. The set lives at least as long as each member added: with
@@ -439,7 +447,7 @@ export interface NamespacedStorage extends StorageAdapter {
   extendTtl(key: string, ttlSeconds: number): Promise<boolean>;
 
   /** {@link StorageAdapter.setIfEquals}; throws StorageNotSupportedError when the adapter has none. */
-  setIfEquals(key: string, expectedValue: string, value: string): Promise<boolean>;
+  setIfEquals(key: string, expectedValue: string, value: string, options?: CompareAndSetOptions): Promise<boolean>;
 
   /** {@link StorageAdapter.addToSet}; throws StorageNotSupportedError when the adapter has none. */
   addToSet(key: string, members: string[], options?: SetMemberOptions): Promise<void>;

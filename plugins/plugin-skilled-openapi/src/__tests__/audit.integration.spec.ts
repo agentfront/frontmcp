@@ -152,4 +152,67 @@ describe('skillsConfig.audit with the plugin installed', () => {
       ),
     ).toEqual({ ok: true, verified: before + 2 });
   });
+
+  it('records a load_skill of several skills once per skill, after the whole answer', async () => {
+    const before = (await store.read()).length;
+    await server.callTool('load_skill', { skillIds: ['invoices', 'invoices'] }, { authContext: CALLER });
+
+    const records = (await recordsAfter(before + 1)).slice(before);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect((await store.read()).slice(before)).toEqual([
+      expect.objectContaining({ phase: 'skill-load', skillId: 'invoices', bundleVersion: '1.0.0' }),
+    ]);
+    expect(records).toHaveLength(1);
+  });
+
+  it('records no load when a load_skill of several skills fails on one', async () => {
+    const before = (await store.read()).length;
+    const answer = await server.callTool('load_skill', { skillIds: ['invoices', 'missing'] }, { authContext: CALLER });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect((answer as { isError?: boolean }).isError).toBe(true);
+    expect((await store.read()).slice(before)).toEqual([]);
+  });
+});
+
+describe('skillsConfig.audit on a server with no skills', () => {
+  const emptyStore = new MemoryAuditStore();
+  let empty: DirectMcpServer;
+
+  beforeAll(async () => {
+    empty = await FrontMcpInstance.createDirect({
+      info: { name: 'empty', version: '1.0.0' },
+      apps: [],
+      plugins: [
+        SkilledOpenApiPlugin.init({
+          source: { type: 'inline', content: { ...bundle, skills: [] } },
+          dev: true,
+          credentials: { 'billing-token': 'vault-secret' },
+        }),
+      ],
+      skillsConfig: {
+        enabled: true,
+        audit: { enabled: true, signer: new Hs256AuditSigner(SIGNING_SECRET, KEY_ID), store: emptyStore },
+      },
+      logging: { level: LogLevel.Off },
+    } as never);
+  });
+
+  afterAll(async () => {
+    await empty?.dispose();
+  });
+
+  it('records a search that found nothing, with no skills shown', async () => {
+    await empty.callTool('search_skill', { query: 'anything' }, { authContext: CALLER });
+
+    const deadline = Date.now() + 5_000;
+    while ((await emptyStore.read()).length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    expect(await emptyStore.read()).toEqual([
+      expect.objectContaining({ phase: 'skill-search', actionId: 'search_skill', resultSkillIds: [] }),
+    ]);
+  });
 });

@@ -82,13 +82,16 @@ const bearerProvider = (name: string, origins?: string[]): CredentialProviderCon
 const originalFetch = globalThis.fetch;
 let server: DirectMcpServer;
 
-function startServer(providers: CredentialProviderConfig[]): Promise<DirectMcpServer> {
+function startServer(
+  providers: CredentialProviderConfig[],
+  egress: { allow?: string[]; deny?: string[] } = { allow: ['127.0.0.1'] },
+): Promise<DirectMcpServer> {
   return FrontMcpInstance.createDirect({
     info: { name: 'fetch-provider-origins', version: '1.0.0' },
     apps: [DeskApp],
     logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
     authProvidersVault: { providers },
-    fetch: { egress: { allow: ['127.0.0.1'] } },
+    fetch: { egress },
   } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
 }
 
@@ -171,6 +174,29 @@ describe('a provider with origins', () => {
     }
     expect(await call('http://127.0.0.1:8080/health')).toBeNull();
     expect(sent.map(({ url }) => url)).toEqual(['http://127.0.0.1:8080/health']);
+  });
+});
+
+describe('a provider with origins, on a server whose fetch.egress denies an address', () => {
+  let denying: DirectMcpServer;
+
+  beforeAll(async () => {
+    denying = await startServer([bearerProvider('crm', ['https://*.files.crm.example'])], {
+      deny: ['203.0.113.0/24'],
+    });
+  });
+
+  afterAll(async () => {
+    await denying.dispose();
+  });
+
+  it('refuses a host a wildcard names when it resolves to the denied address, and sends nothing', async () => {
+    const answer = await denying.callTool('call', { url: 'https://eu.files.crm.example/f/1', provider: 'crm' });
+
+    expect((answer.structuredContent as { refused: unknown }).refused).toContain(
+      'eu.files.crm.example resolves to 203.0.113.10, listed in fetch.egress.deny (203.0.113.0/24)',
+    );
+    expect(sent).toEqual([]);
   });
 });
 

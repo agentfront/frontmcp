@@ -52,8 +52,8 @@ describe('Idempotency across server instances E2E', () => {
     rmSync(storeDir, { recursive: true, force: true });
   });
 
-  async function clientFor(server: TestServer, sub: string): Promise<McpTestClient> {
-    const token = await tokenFactory.createTestToken({ sub, claims: { sub } });
+  async function clientFor(server: TestServer, sub: string, org?: string): Promise<McpTestClient> {
+    const token = await tokenFactory.createTestToken({ sub, claims: { sub, ...(org ? { org } : {}) } });
     return McpTestClient.create({
       baseUrl: server.info.baseUrl,
       transport: 'streamable-http',
@@ -90,6 +90,27 @@ describe('Idempotency across server instances E2E', () => {
     } finally {
       await alice.disconnect();
       await bob.disconnect();
+    }
+  });
+
+  it('runs the call again for the same subject in another tenant, and replays it in the same tenant', async () => {
+    const acme = await clientFor(servers[0], 'carol', 'acme');
+    const acmeAgain = await clientFor(servers[1], 'carol', 'acme');
+    const globex = await clientFor(servers[1], 'carol', 'globex');
+    try {
+      const args = { amount: 7, currency: 'USD' };
+      const first = await acme.tools.call('charge_card', args, { idempotencyKey: 'cart-11' });
+      const sameTenant = await acmeAgain.tools.call('charge_card', args, { idempotencyKey: 'cart-11' });
+      const otherTenant = await globex.tools.call('charge_card', args, { idempotencyKey: 'cart-11' });
+
+      expect(sameTenant.json<Charge>().chargeId).toBe(first.json<Charge>().chargeId);
+      expect(sameTenant.raw._meta).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
+      expect(otherTenant.json<Charge>().chargeId).not.toBe(first.json<Charge>().chargeId);
+      expect(otherTenant.raw._meta?.['frontmcp/idempotency']).toBeUndefined();
+    } finally {
+      await acme.disconnect();
+      await acmeAgain.disconnect();
+      await globex.disconnect();
     }
   });
 });

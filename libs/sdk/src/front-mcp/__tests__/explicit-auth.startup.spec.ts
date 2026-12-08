@@ -99,5 +99,13 @@ describe('auth at startup in production', () => {
         new AuthModeRequiredError(['desk']),
       );
     });
+
+    it('names a lazy app, whose scope has no auth of its own: the @App it imports cannot declare one', () => {
+      const lazyBilling = { name: 'Billing', lazy: async () => BillingApp };
+
+      expect(() => assertExplicitAuth({ splitByApp: true, apps: [lazyBilling] })).toThrow(
+        new AuthModeRequiredError(['Billing']),
+      );
+    });
   });
 });

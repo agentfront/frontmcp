@@ -110,3 +110,6 @@ planning/
 # Draft GHSA replies — describe unpatched behaviour until release. Never commit.
 advisories/replies/
 /.playwright-mcp/
+
+# lazy-zod bundler spec scratch output
+libs/lazy-zod/.bundle-test-*

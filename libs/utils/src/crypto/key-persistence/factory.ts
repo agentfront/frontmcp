@@ -117,7 +117,9 @@ export async function createKeyPersistence(options?: CreateKeyPersistenceOptions
       try {
         adapter = await createIndexedDBKeyAdapter(options?.encryptionKey);
         connected = true;
-      } catch {
+      } catch (error) {
+        // A move of 1.x records that failed part way is not a store that is unavailable: another store would differ
+        if (error instanceof Error && error.name === 'IndexedDBKeyMigrationError') throw error;
         // Fall through to localStorage
         adapter =
           typeof localStorage !== 'undefined'

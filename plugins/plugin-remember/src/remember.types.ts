@@ -3,6 +3,8 @@ import { type Redis as RedisClient, type RedisOptions } from 'ioredis';
 import { z } from '@frontmcp/lazy-zod';
 import type { RedisClientInput, RedisClusterOption, StorageConfig } from '@frontmcp/utils';
 
+import type { RememberAuthInfo } from './providers/remember-identity';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Memory Scopes
 // ─────────────────────────────────────────────────────────────────────────────
@@ -221,8 +223,15 @@ export type RememberRetentionOptions = Partial<Record<RememberScope, number>> & 
   sweepEvery?: number | string;
 };
 
-/** Who `RememberEraser.eraseOwner()` erases: a signed-in user (with the token's issuer and tenant, if any), or a session. */
-export type RememberOwner = { userId: string; issuer?: string; tenant?: string } | { sessionId: string };
+/**
+ * Who `RememberEraser.eraseOwner()` erases: a signed-in user, a caller's auth info, or a session. User memory is keyed
+ * by the token's `iss` and the caller's tenant (`auth.tenant`) as well as the user id: pass the same `issuer` and
+ * `tenant` the user's tokens carry, or the caller's `authInfo` (`this.getAuthInfo()`), else nothing matches.
+ */
+export type RememberOwner =
+  | { userId: string; issuer?: string; tenant?: string }
+  | { authInfo: RememberAuthInfo }
+  | { sessionId: string };
 
 /**
  * In-memory storage options.

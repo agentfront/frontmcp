@@ -1,11 +1,22 @@
 import 'reflect-metadata';
 
-import { FlowBase, FrontMcpFlowTokens, type FlowName, type FlowType, type HttpMethod } from '../common';
+import {
+  FlowBase,
+  FrontMcpFlowTokens,
+  type CanActivateFlow,
+  type FlowName,
+  type FlowType,
+  type HttpMethod,
+} from '../common';
 
-/** What a deferred flow is registered by before its class loads: its name and its route. */
+/**
+ * What a deferred flow is registered by before its class loads: its name and its route, a path or the matchers that
+ * pick its requests (for a flow whose class matches with `static canActivate`). A request they refuse goes on without
+ * loading the class.
+ */
 export interface DeferredFlowDeclaration {
   name: FlowName;
-  middleware: { path: string; method?: HttpMethod };
+  middleware: { path?: string; method?: HttpMethod; canActivate?: CanActivateFlow[] };
 }
 
 const flowClassLoaders = new WeakMap<FlowType, () => Promise<FlowType>>();

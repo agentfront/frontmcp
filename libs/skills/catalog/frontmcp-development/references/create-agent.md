@@ -610,7 +610,7 @@ A tool declared in `tools` runs in the agent's private scope. Its `this.callTool
 - with `execution.inheritParentTools: true`, the tools of the scope the agent is registered in (its app's and the server's), other than agents;
 - with `swarm.canSeeOtherAgents: true`, the `invoke_<id>` tools of the other agents it sees (`swarm.visibleAgents`, and each one's `swarm.isVisible`).
 
-By default the agent sees neither, so any other name is refused with `CalledToolError` (`innerCode: 'TOOL_NOT_FOUND'`). An agent's own tool wins a name clash. A call outside the agent runs through the `tools:call-tool` flow of the scope that serves the tool, for the same caller: its hooks, `authorities`, rate limits and `availableWhen.surface` apply, and a tool whose `surface` leaves agents out is refused.
+By default the agent sees neither, so any other name is refused with `CalledToolError` (`innerCode: 'TOOL_NOT_FOUND'`). An agent's own tool wins a name clash. A call outside the agent runs the very tool the model is offered under that name (also by its full name `app.name`), through the `tools:call-tool` flow of the scope that serves the tool, as the model's own call does: on the agent surface and for the same caller, so its hooks, `authorities`, rate limits, `availableWhen.surface`, an anonymous caller's `publicAccess` and the caller's consent apply, and a tool whose `surface` leaves agents out is refused.
 
 ```typescript
 @Tool({ name: 'escalate', inputSchema: { orderId: z.string() } })

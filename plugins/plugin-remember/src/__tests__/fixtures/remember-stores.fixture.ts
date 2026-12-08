@@ -29,6 +29,16 @@ export class ExpiringRedisServer {
     return this.liveEntry(key) ? 1 : 0;
   }
 
+  /** Runs the store's compare-and-delete script, the only script this server knows. */
+  async eval(script: string, _keyCount: number, key: string, expected: string): Promise<number> {
+    if (!script.startsWith("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL'")) {
+      throw new Error(`ExpiringRedisServer cannot run: ${script}`);
+    }
+    if (this.liveEntry(key)?.value !== expected) return 0;
+    this.entries.delete(key);
+    return 1;
+  }
+
   async scan(_cursor: string, _match: string, pattern: string): Promise<[string, string[]]> {
     const prefix = pattern.replace(/\*$/, '');
     const liveKeys = [...this.entries.keys()].filter((key) => key.startsWith(prefix) && this.liveEntry(key));

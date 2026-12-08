@@ -43,6 +43,9 @@ import { writeHttpResponse } from './server.validation';
  */
 const DEFAULT_CORS: CorsOptions | undefined = undefined;
 
+/** `@frontmcp/host-express` and its peers: when one of them is missing, `http.userContent` names them to install. */
+const HOST_EXPRESS_PACKAGES = ['@frontmcp/host-express', 'express', 'cors'] as const;
+
 /** What `http.userContent` loads from `@frontmcp/host-express`. */
 interface UserContentModule {
   UserContentListener: new (
@@ -229,13 +232,15 @@ export class FrontMcpServerInstance extends FrontMcpServer {
     const mainListener = this.config.socketPath ?? this.config.port;
     await this.host.start(mainListener, bindAddress);
     if (this.config.userContent) {
-      const hostExpress = optionalPackage(() =>
-        requireOptionalModule('@frontmcp/host-express', () => require('@frontmcp/host-express') as UserContentModule),
+      const hostExpress = optionalPackage(
+        () =>
+          requireOptionalModule('@frontmcp/host-express', () => require('@frontmcp/host-express') as UserContentModule),
+        HOST_EXPRESS_PACKAGES,
       );
       if (!hostExpress) {
         throw new HttpHostFeatureError(
           'http.userContent',
-          'it serves files through Express; install npm i @frontmcp/host-express express',
+          `it serves files through Express; install npm i ${HOST_EXPRESS_PACKAGES.join(' ')}`,
         );
       }
       const { UserContentListener } = hostExpress;

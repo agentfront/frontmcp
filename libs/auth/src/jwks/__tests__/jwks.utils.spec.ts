@@ -1,7 +1,7 @@
 /**
  * JWKS Utilities Tests
  */
-import { decodeJwtPayloadSafe, normalizeIssuer, trimSlash } from '../jwks.utils';
+import { decodeJwtPayloadSafe, isOwnServerToken, normalizeIssuer, trimSlash } from '../jwks.utils';
 
 describe('trimSlash', () => {
   it('should remove trailing slash from URL', () => {
@@ -128,5 +128,38 @@ describe('decodeJwtPayloadSafe', () => {
     const decoded = decodeJwtPayloadSafe(token);
 
     expect(decoded).toEqual(payload);
+  });
+});
+
+describe('isOwnServerToken', () => {
+  const tokenFrom = (iss?: string) =>
+    `e30.${Buffer.from(JSON.stringify(iss === undefined ? {} : { iss })).toString('base64url')}.sig`;
+
+  it.each(['missing_claim', 'wrong_issuer', 'not_yet_valid', 'expired', 'wrong_audience'] as const)(
+    'counts a %s refusal as its own: the signature checked out under its keys',
+    (failure) => {
+      expect(isOwnServerToken({ ok: false, failure }, tokenFrom('https://idp.example'), [])).toBe(true);
+    },
+  );
+
+  it('counts a token naming one of its issuers as its own, trailing slash aside', () => {
+    expect(
+      isOwnServerToken({ ok: false, failure: 'unknown_key' }, tokenFrom('https://mcp.example/'), [
+        'https://mcp.example',
+      ]),
+    ).toBe(true);
+  });
+
+  it.each(['unknown_key', 'bad_signature', 'malformed', 'jwks_unavailable', undefined] as const)(
+    'counts a %s refusal from another issuer as foreign',
+    (failure) => {
+      expect(isOwnServerToken({ ok: false, failure }, tokenFrom('https://idp.example'), ['https://mcp.example'])).toBe(
+        false,
+      );
+    },
+  );
+
+  it('counts a token without an issuer as foreign', () => {
+    expect(isOwnServerToken({ ok: false, failure: 'bad_signature' }, tokenFrom(), ['https://mcp.example'])).toBe(false);
   });
 });

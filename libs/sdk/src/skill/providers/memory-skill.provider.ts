@@ -32,6 +32,7 @@ import {
   SkillEmbeddingIndex,
   skillEmbeddingText,
   type SkillEmbeddingOptions,
+  type SkillEmbeddingSearchOptions,
 } from './skill-embedding.index';
 
 /**
@@ -177,7 +178,7 @@ export class MemorySkillProvider implements MutableSkillStorageProvider {
   /** Search the embedding index, built for the current skill set; `undefined` without embeddings or once they failed. */
   private async embeddingSearch(
     query: string,
-    options: { topK: number; threshold: number; filter: (metadata: SkillDocumentMetadata) => boolean },
+    options: SkillEmbeddingSearchOptions<SkillDocumentMetadata>,
   ): Promise<Array<{ metadata: SkillDocumentMetadata; score: number }> | undefined> {
     const embeddings = this.embeddings;
     if (!embeddings) return undefined;
@@ -435,8 +436,13 @@ export class MemorySkillProvider implements MutableSkillStorageProvider {
     };
 
     let results =
-      (await this.embeddingSearch(query, { topK, threshold: minScore, filter })) ??
-      (await this.tfidfSearch(query, { topK, minScore, filter, options }));
+      (await this.embeddingSearch(query, {
+        topK,
+        threshold: minScore,
+        filter,
+        ...(options.negativeQuery !== undefined && { negativeQuery: options.negativeQuery }),
+        ...(options.negativeWeight !== undefined && { negativeWeight: options.negativeWeight }),
+      })) ?? (await this.tfidfSearch(query, { topK, minScore, filter, options }));
 
     // Fallback: if TF-IDF returns nothing (common with single-doc corpus where IDF=0),
     // do substring match against stored skills
@@ -640,6 +646,10 @@ export class MemorySkillProvider implements MutableSkillStorageProvider {
   async dispose(): Promise<void> {
     this.skills.clear();
     this.vectorDB?.clear();
+    const embeddingIndex = this.embeddingIndexLoading;
+    this.embeddingIndexLoading = undefined;
+    this.embeddingBuild = undefined;
+    await embeddingIndex?.then((index) => index.close()).catch(() => undefined);
     this.markStale();
     this.initialized = false;
   }

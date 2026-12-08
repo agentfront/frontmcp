@@ -14,7 +14,6 @@ import type {
 } from '../../schema/entry-schema.types';
 import { type ToolContext } from '../interfaces';
 import {
-  frontMcpToolMetadataSchema,
   type AudioOutputSchema,
   type EsmOptions,
   type ImageOutputSchema,
@@ -25,6 +24,7 @@ import {
   type ToolMetadata,
   type ToolOutputType,
 } from '../metadata';
+import { parseSetToolKeys } from '../metadata/set-tool-keys.parse';
 import { type ToolUIConfig } from '../metadata/tool-ui.metadata';
 import { ToolKind, type ToolEsmTargetRecord, type ToolRemoteRecord } from '../records/tool.record';
 import { extendedToolMetadata, FrontMcpToolTokens } from '../tokens';
@@ -35,7 +35,7 @@ import { validateRemoteUrl } from '../utils/validate-remote-url';
  */
 function FrontMcpTool(providedMetadata: ToolMetadata): ClassDecorator {
   return (target: any) => {
-    const metadata = frontMcpToolMetadataSchema.parse(providedMetadata);
+    const metadata = parseSetToolKeys(providedMetadata);
     Reflect.defineMetadata(FrontMcpToolTokens.type, true, target);
     const extended = {};
     for (const property in metadata) {
@@ -65,7 +65,7 @@ function frontMcpTool<
   OutSchema extends ToolOutputType = T['outputSchema'],
 >(providedMetadata: T): (handler: FrontMcpToolExecuteHandler<InSchema, OutSchema>) => () => void {
   return (execute) => {
-    const metadata = frontMcpToolMetadataSchema.parse(providedMetadata);
+    const metadata = parseSetToolKeys(providedMetadata);
     const toolFunction = function () {
       return execute;
     };

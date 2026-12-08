@@ -9,6 +9,17 @@ export const KEEP_CALL_NAME = 'codecall.keep';
 /** The reserved name a script's `recall(name)` reaches the tool handler under; CodeCall answers it itself. */
 export const RECALL_CALL_NAME = 'codecall.recall';
 
+/** The 1.x names of `keep` and `recall`, which the journal of a run paused before 2.0 holds. TODO(3.0): remove. */
+const LEGACY_KEPT_VALUE_CALL_NAMES: ReadonlyMap<string, string> = new Map([
+  ['codecall:keep', KEEP_CALL_NAME],
+  ['codecall:recall', RECALL_CALL_NAME],
+]);
+
+/** A journaled tool name as 2.0 calls it: a 1.x `codecall:keep` or `codecall:recall` is `codecall.keep` or `codecall.recall`. */
+export function currentKeptValueCallName(toolName: string): string {
+  return LEGACY_KEPT_VALUE_CALL_NAMES.get(toolName) ?? toolName;
+}
+
 /** The longest name a script can keep a value under. */
 export const MAX_KEPT_NAME_CHARS = 128;
 

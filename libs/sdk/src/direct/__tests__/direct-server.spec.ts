@@ -496,6 +496,20 @@ describe('DirectMcpServerImpl', () => {
       );
     });
 
+    it("keeps the caller's extra.user over the user FrontMCP sets there", async () => {
+      const mockScope = createMockScope();
+      mockScope.runFlowForOutput.mockResolvedValue({ tools: [] });
+      const override = { sub: 'alice', customClaim: 'value' };
+
+      const server = new DirectMcpServerImpl(mockScope as unknown as Scope);
+      await server.listTools({ authContext: { user: { sub: 'alice' }, extra: { user: override } } });
+
+      const authInfo = mockScope.runFlowForOutput.mock.calls[0][1].ctx.authInfo;
+      expect(authInfo.extra.user).toEqual(override);
+      expect(authInfo.user).toMatchObject({ sub: 'alice' });
+      expect(authInfo.user).not.toHaveProperty('customClaim');
+    });
+
     it('should pass metadata to flow context', async () => {
       const mockScope = createMockScope();
       mockScope.runFlowForOutput.mockResolvedValue({ tools: [] });

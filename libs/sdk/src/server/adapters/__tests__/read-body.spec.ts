@@ -13,10 +13,20 @@ async function read(
   body: string | Buffer,
   length = String(Buffer.byteLength(body)),
   headers: Record<string, string> = {},
+  prepare: (req: http.IncomingMessage) => void = () => undefined,
 ) {
   let outcome: { error: BodyError | null; body: string } | undefined;
   const server = http.createServer((req, res) => {
-    const stream = bodyStream(req);
+    prepare(req);
+    let stream: ReturnType<typeof bodyStream>;
+    try {
+      stream = bodyStream(req);
+    } catch (error) {
+      outcome = { error: error as BodyError, body: '' };
+      req.resume();
+      res.end();
+      return;
+    }
     readBody(stream, limit, stream === req ? req.headers['content-length'] : undefined, (error, bytes) => {
       outcome = { error, body: bytes.toString() };
       res.end();
@@ -58,5 +68,22 @@ describe('readBody without raw-body', () => {
       status: 413,
       type: 'entity.too.large',
     });
+  });
+
+  it('refuses a request whose encoding was set, before reading it', async () => {
+    const outcome = await read(100, '{"a":1}', undefined, {}, (req) => req.setEncoding('utf8'));
+
+    expect(outcome).toMatchObject({
+      error: { status: 500, expose: false, type: 'stream.encoding.set' },
+      body: '',
+    });
+  });
+
+  it('refuses a gzip request whose encoding was set, before decoding it', async () => {
+    const outcome = await read(100, gzipSync('{"a":1}'), undefined, { 'content-encoding': 'gzip' }, (req) =>
+      req.setEncoding('utf8'),
+    );
+
+    expect(outcome?.error).toMatchObject({ status: 500, type: 'stream.encoding.set' });
   });
 });

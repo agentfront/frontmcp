@@ -6,7 +6,7 @@ import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
  * {@link LocalPrimaryAuth.signAccessToken}:
  *
  * ```json
- * { "consent": { "enabled": true, "selectedTools": ["app:tool", ...] } }
+ * { "consent": { "enabled": true, "selectedTools": ["<tool id>", ...] } }
  * ```
  *
  * Only present when consent mode was enabled for the authorization that minted

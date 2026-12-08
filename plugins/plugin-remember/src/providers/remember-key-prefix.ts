@@ -1,3 +1,5 @@
+import { escapeGlob } from '@frontmcp/utils';
+
 /**
  * Key prefixing for the stores that take a `keyPrefix` (Redis, Upstash).
  *
@@ -17,9 +19,24 @@ export function doubledPrefixKey(keyPrefix: string, key: string): string | undef
   return keyPrefix && key.startsWith(keyPrefix) ? keyPrefix + key : undefined;
 }
 
+/** Whether a `keys()` glob already starts with the store's prefix, matched literally (escaped) or as given. */
+function patternCarriesPrefix(keyPrefix: string, pattern: string): boolean {
+  return keyPrefix !== '' && (pattern.startsWith(escapeGlob(keyPrefix)) || pattern.startsWith(keyPrefix));
+}
+
+/** The backend glob for a `keys()` glob: under the store's prefix, matched literally, unless it carries it already. */
+export function prefixedStorePattern(keyPrefix: string, pattern: string): string {
+  return keyPrefix === '' || patternCarriesPrefix(keyPrefix, pattern) ? pattern : escapeGlob(keyPrefix) + pattern;
+}
+
+/** Where releases up to 1.9.1 stored the keys a glob that carries the prefix matches: under the prefix twice. */
+export function doubledPrefixPattern(keyPrefix: string, pattern: string): string | undefined {
+  return patternCarriesPrefix(keyPrefix, pattern) ? escapeGlob(keyPrefix) + pattern : undefined;
+}
+
 /** A backend key found by `keys(pattern)`, as the caller names it. */
 export function callerKeyOf(keyPrefix: string, pattern: string, backendKey: string): string {
-  return keyPrefix && pattern.startsWith(keyPrefix) ? backendKey : backendKey.slice(keyPrefix.length);
+  return patternCarriesPrefix(keyPrefix, pattern) ? backendKey : backendKey.slice(keyPrefix.length);
 }
 
 /**

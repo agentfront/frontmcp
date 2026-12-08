@@ -177,9 +177,12 @@ describe('frontmcp dev — port conflict end-to-end (issue #398)', () => {
 });
 
 /** A project whose frontmcp.config.json sets `transport.http`; `frontmcp dev` runs from its folder. */
-async function makeProject(http: Record<string, unknown>): Promise<string> {
+async function makeProject(
+  http: Record<string, unknown>,
+  mainSource = 'setTimeout(() => {}, 60_000);\n',
+): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'dev-port-config-e2e-'));
-  await writeFile(path.join(dir, 'main.ts'), 'setTimeout(() => {}, 60_000);\n');
+  await writeFile(path.join(dir, 'main.ts'), mainSource);
   await writeFile(
     path.join(dir, 'frontmcp.config.json'),
     JSON.stringify({
@@ -232,6 +235,69 @@ describe('frontmcp dev — PORT and transport.http.port (BC2-022)', () => {
         expect(cleaned).toContain('#bc2-022-one-port-precedence-with-the-process-environment-first');
       } finally {
         await envPort.release();
+      }
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'sends a port --auto-port picked over a busy transport.http.port to the server as PORT',
+    async () => {
+      const configPort = await holdPort();
+      const dir = await makeProject(
+        { port: configPort.port },
+        "console.log(`child-env PORT=${process.env.PORT || '-'} FRONTMCP_HTTP_PORT=${process.env.FRONTMCP_HTTP_PORT || '-'}`);\n" +
+          'setTimeout(() => {}, 60_000);\n',
+      );
+      try {
+        const seen = await new Promise<{ picked: number; childPort: string; childConfigPort: string }>(
+          (resolve, reject) => {
+            const child = spawn(process.execPath, [FRONTMCP_BIN, 'dev', '--auto-port'], {
+              cwd: dir,
+              env: { ...process.env, NODE_ENV: 'test', PORT: '', FRONTMCP_HTTP_PORT: '' },
+              stdio: ['ignore', 'pipe', 'pipe'],
+            });
+            let buf = '';
+            let done = false;
+            const timer = setTimeout(() => {
+              child.kill('SIGINT');
+              reject(new Error(`child env line not seen; buffered:\n${stripAnsi(buf)}`));
+            }, TEST_TIMEOUT - 5_000);
+            const onChunk = (d: Buffer) => {
+              buf += d.toString('utf-8');
+              const cleaned = stripAnsi(buf);
+              const picked = cleaned.match(/auto-picked (\d+)/);
+              const env = cleaned.match(/child-env PORT=(\S+) FRONTMCP_HTTP_PORT=(\S+)/);
+              if (picked && env && !done) {
+                done = true;
+                clearTimeout(timer);
+                child.kill('SIGINT');
+                child.once('close', () =>
+                  resolve({ picked: Number(picked[1]), childPort: env[1], childConfigPort: env[2] }),
+                );
+              }
+            };
+            child.stdout?.on('data', onChunk);
+            child.stderr?.on('data', onChunk);
+            child.once('error', (err) => {
+              clearTimeout(timer);
+              reject(err);
+            });
+            child.once('close', (code, signal) => {
+              if (done) return;
+              clearTimeout(timer);
+              reject(
+                new Error(`child exited early (code=${String(code)}, signal=${String(signal)}):\n${stripAnsi(buf)}`),
+              );
+            });
+          },
+        );
+
+        expect(seen.picked).toBeGreaterThan(configPort.port);
+        expect(seen.childPort).toBe(String(seen.picked));
+        expect(seen.childConfigPort).toBe('-');
+      } finally {
+        await configPort.release();
       }
     },
     TEST_TIMEOUT,

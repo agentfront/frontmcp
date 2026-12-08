@@ -21,8 +21,10 @@
  *
  * In local and remote mode the connect link opens only in a browser signed in to the server as its user (#1694), so the
  * model may pass it on. It still stays out of the error's `message`, which reaches logs, workflow errors and audit
- * trails: only the public message adds it. A confirmation code (`authProvidersVault.confirmationCode`) is never in the
- * public message or data: only the URL elicitation's message shows it.
+ * trails: only the public message adds it. With `authProvidersVault.confirmationCode`, a provider's URL elicitation
+ * opens a link that asks for a code, and only its message shows the code. Where links are bound to a signed-in browser,
+ * the link the model reads asks for none, so an answer that asks the client nothing (a retry that already carries its
+ * answer, another provider without a page, a task) still gives a page the user can complete; elsewhere it gets none.
  */
 import { isAbsoluteHttpUrl, withLink } from './authorization-required.error';
 import { MCP_ERROR_CODES, PublicMcpError, type UrlElicitation } from './mcp.error';
@@ -58,8 +60,11 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
   /** Whether the caller has to sign in to this server before it can connect the provider(s). */
   readonly signInRequired: boolean;
 
-  /** The confirmation code each provider's connect page asks for, shown only with its URL elicitation (#1694). */
-  readonly confirmationCodes: Readonly<Record<string, string>>;
+  /**
+   * The connect page each provider's URL elicitation opens instead of its `authUrls` one, and the confirmation code it
+   * asks for, which only that elicitation shows (#1694).
+   */
+  declare readonly confirmations: Readonly<Record<string, { url: string; code: string }>>;
 
   constructor(params: {
     toolId: string;
@@ -67,8 +72,8 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
     authUrl?: string;
     /** The connect page of each provider; `authUrl` defaults to the first one. */
     authUrls?: Record<string, string>;
-    /** The confirmation code of each provider's connect page, where it asks for one. */
-    confirmationCodes?: Record<string, string>;
+    /** Where a provider's URL elicitation opens a page that asks for a confirmation code: that page and its code. */
+    confirmations?: Record<string, { url: string; code: string }>;
     signInRequired?: boolean;
     message?: string;
   }) {
@@ -78,7 +83,11 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
     this.authUrls = Object.assign(Object.create(null) as Record<string, string>, params.authUrls);
     this.authUrl = params.authUrl ?? params.providers.map((provider) => this.authUrls[provider]).find(Boolean);
     this.signInRequired = params.signInRequired === true;
-    this.confirmationCodes = Object.assign(Object.create(null) as Record<string, string>, params.confirmationCodes);
+    // Not enumerable, so an error serialized into a log never carries a code
+    Object.defineProperty(this, 'confirmations', {
+      value: Object.assign(Object.create(null) as Record<string, { url: string; code: string }>, params.confirmations),
+      enumerable: false,
+    });
   }
 
   /** What the model reads and tells the user: the message, with the connect page when there is one. */
@@ -107,18 +116,44 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
     if (this.signInRequired) return [];
     const pages = this.providers.map((provider) => ({
       provider,
-      url: this.authUrls[provider] ?? (this.providers.length === 1 ? this.authUrl : undefined),
+      url:
+        this.confirmations[provider]?.url ??
+        this.authUrls[provider] ??
+        (this.providers.length === 1 ? this.authUrl : undefined),
     }));
     if (pages.some((page) => !page.url || !isAbsoluteHttpUrl(page.url))) return [];
     return pages.map(({ provider, url }) => {
-      const code = this.confirmationCodes[provider];
+      const confirmation = this.confirmations[provider];
       const message = `Connect ${provider} to continue: tool "${this.toolId}" needs it.`;
       return {
         key: `connect-${provider}`,
         url: url as string,
-        message: code ? `${message} The page asks for this confirmation code: ${code}` : message,
+        message: confirmation ? `${message} The page asks for this confirmation code: ${confirmation.code}` : message,
       };
     });
+  }
+
+  /**
+   * The error a `-32042` answer carries next to the URL elicitations it lists: under the same id, it names the pages
+   * they open, which ask for the confirmation code, rather than the ones that ask for none.
+   */
+  urlElicitationError(): ToolCredentialsRequiredError {
+    const confirmed = Object.entries(this.confirmations);
+    if (confirmed.length === 0) return this;
+    const authUrls = {
+      ...this.authUrls,
+      ...Object.fromEntries(confirmed.map(([provider, { url }]) => [provider, url])),
+    };
+    const shown = new ToolCredentialsRequiredError({
+      toolId: this.toolId,
+      providers: this.providers,
+      authUrls,
+      authUrl: this.providers.map((provider) => authUrls[provider]).find(Boolean) ?? this.authUrl,
+      signInRequired: this.signInRequired,
+      message: this.message,
+    });
+    shown.errorId = this.errorId;
+    return shown;
   }
 }
 

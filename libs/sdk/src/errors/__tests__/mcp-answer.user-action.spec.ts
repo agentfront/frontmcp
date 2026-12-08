@@ -231,6 +231,56 @@ describe('toMcpAnswer: errors the user must act on', () => {
     );
   });
 
+  describe('a connect page that asks for a confirmation code (#1694)', () => {
+    const CODED_URL = 'https://server.example/oauth/connect?token=asks-for-the-code';
+    const coded = () =>
+      new ToolCredentialsRequiredError({
+        toolId: 'deploy_app',
+        providers: ['github'],
+        authUrls: { github: CONNECT_URL },
+        confirmations: { github: { url: CODED_URL, code: 'K7QM-2XRA' } },
+      });
+
+    it('names the page that asks for the code in the -32042 answer that shows the code', () => {
+      const answer = toMcpAnswer(coded(), {
+        method: 'tools/call',
+        protocolVersion: '2025-11-25',
+        client: { urlElicitation: true },
+      });
+
+      expect(answer).toMatchObject({
+        outcome: 'protocol',
+        jsonRpc: {
+          code: URL_ELICITATION_REQUIRED,
+          message: `Connect github to use deploy_app: ${CODED_URL}`,
+          data: { authUrl: CODED_URL, elicitations: [{ url: CODED_URL }] },
+        },
+      });
+    });
+
+    it.each([
+      ['a 2026-07-28 retry that carries the answer', '2026-07-28', true],
+      ['a task, with no client to ask', undefined, false],
+    ])('gives %s the page that asks for no code', (_case, protocolVersion, answered) => {
+      const answer = toMcpAnswer(coded(), {
+        method: 'tools/call',
+        ...(protocolVersion && { protocolVersion }),
+        ...(answered && {
+          client: {
+            urlElicitation: true,
+            inputExchange: exchangeOf(URL_MODE, { 'connect-github': { action: 'accept', content: {} } }),
+          },
+        }),
+      });
+
+      expect(answer).toMatchObject({
+        outcome: 'result',
+        result: { isError: true, content: [{ text: `Connect github to use deploy_app: ${CONNECT_URL}` }] },
+      });
+      expect(JSON.stringify(answer)).not.toMatch(/K7QM-2XRA|asks-for-the-code/);
+    });
+  });
+
   it('asks every provider at once', () => {
     const error = new ToolCredentialsRequiredError({
       toolId: 'deploy_app',

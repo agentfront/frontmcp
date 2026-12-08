@@ -6,7 +6,6 @@ import { getEnv, getEnvFlag, getRuntimeContext, isEdgeRuntime, randomUUID } from
 import { channelCapabilitiesOf } from '../channel/channel.utils';
 import {
   FrontMcpLogger,
-  frontMcpMetadataSchema,
   FrontMcpServer,
   getDecoratorConfig,
   loggingOptionsSchema,
@@ -17,6 +16,7 @@ import {
   type ScopeEntry,
 } from '../common';
 import { withoutStores } from '../common/metadata/front-mcp-stores';
+import { parseSetConfigKeys } from '../common/metadata/set-config-keys.parse';
 import { type SqliteOptionsInput } from '../common/types/options/sqlite/schema';
 import { authInfoFromAuthorization } from '../common/utils/auth-info.utils';
 import { DirectMcpServerImpl, type DirectMcpServer, type DirectServerOptions } from '../direct';
@@ -36,6 +36,7 @@ import { serverProvidersOn } from '../provider/borrow-providers';
 import { containerHandleOf, type ContainerHandle } from '../provider/container-handle';
 import ProviderRegistry from '../provider/provider.registry';
 import { assertSharedServerProviders, splitServerProviders } from '../provider/server-providers';
+import { ServerReadinessProbes } from '../provider/server-readiness-probes';
 import { type ServerLifetime } from '../scope/memory-state';
 import { Scope } from '../scope/scope.instance';
 import { ScopeRegistry } from '../scope/scope.registry';
@@ -50,7 +51,6 @@ import { markDirectOnly } from './direct-only.flag';
 import { createMcpGlobalProviders } from './front-mcp.providers';
 import { markManifestMode } from './manifest-mode.flag';
 import { checkSessionSecret, MISSING_SESSION_SECRET_WARNING, missingSessionSecretProbe } from './session-secret.check';
-import { parseSetConfigKeys } from './set-config-keys.parse';
 import {
   DEFAULT_SHUTDOWN_DEADLINE_MS,
   exitOnShutdownSignals,
@@ -250,7 +250,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
     const { shared, perEndpoint } = splitServerProviders(declared, Scope.frameworkTokens);
     assertSharedServerProviders(shared, perEndpoint, Scope.ownTokens);
     // Kept before it is ready, so a start that fails here still shuts down the providers it bootstrapped
-    this.serverProviders = new ProviderRegistry(shared, this.providers);
+    const readinessProbes = { provide: ServerReadinessProbes, useValue: new ServerReadinessProbes() };
+    this.serverProviders = new ProviderRegistry([readinessProbes, ...shared], this.providers);
     await this.serverProviders.ready;
   }
 
@@ -380,13 +381,18 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /**
    * Dispose every scope, then shut the server's shared providers down: what an in-process server (`connect()`) does
-   * once its last client is gone. Each runs once, whichever path asks first.
+   * once its last client is gone. Each runs once, whichever path asks first. The providers shut down even when a
+   * scope fails to dispose; the first such failure is thrown afterwards.
    *
    * @internal
    */
   async disposeScopes(): Promise<void> {
-    await Promise.all((this.scopes?.getScopes() ?? []).map((scope) => (scope as Scope).dispose()));
+    const disposed = await Promise.allSettled(
+      (this.scopes?.getScopes() ?? []).map((scope) => (scope as Scope).dispose()),
+    );
     await this.shutdownServerProviders();
+    const failed = disposed.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+    if (failed) throw failed.reason;
   }
 
   /** Run the shared server providers' `onShutdown()` (after every scope's), then release them; once. */
@@ -533,7 +539,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     // `frontmcp start --db`, `frontmcp socket --db` and the generated installer
     // hand the database location over as FRONTMCP_SQLITE_PATH.
     const sqlitePath = process.env['FRONTMCP_SQLITE_PATH'];
-    const parsedConfig = frontMcpMetadataSchema.parse(
+    const parsedConfig = parseSetConfigKeys(
       sqlitePath
         ? {
             ...options,
@@ -639,7 +645,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     options: FrontMcpConfigInput | FrontMcpConfigType,
     entry: string,
   ): Promise<{ instance: FrontMcpInstance; server: FrontMcpServer }> {
-    const parsedConfig = frontMcpMetadataSchema.parse(options);
+    const parsedConfig = parseSetConfigKeys(options);
     const sessionSecretMissing = checkSessionSecret(parsedConfig, 'legacy');
     (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
     (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
@@ -722,7 +728,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
       let sessionSecretMissing: boolean;
       try {
         // A fetch handler never listens, so it gets no HTTP host (a browser or worker build has no Express)
-        const parsedConfig = frontMcpMetadataSchema.parse({ ...options, serve: false });
+        const parsedConfig = parseSetConfigKeys({ ...options, serve: false });
         sessionSecretMissing = checkSessionSecret(parsedConfig, '2026-07-28');
         (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
         (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
@@ -816,7 +822,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
   public static async createForGraph(optionsOrClass: ConfigOrServerClass): Promise<FrontMcpInstance> {
     const options = resolveConfigInput(optionsOrClass, 'createForGraph()');
     // Never listens, so no HTTP host: a browser build has no Express
-    const parsedConfig = frontMcpMetadataSchema.parse({ ...options, serve: false });
+    const parsedConfig = parseSetConfigKeys({ ...options, serve: false });
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
     return frontMcp;
@@ -824,7 +830,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /** @internal The instance `connect()` serves in process: it never listens, and its scopes are direct-only. */
   public static async createForConnect(options: FrontMcpConfigInput): Promise<FrontMcpInstance> {
-    const parsedConfig = frontMcpMetadataSchema.parse({ ...options, serve: false });
+    const parsedConfig = parseSetConfigKeys({ ...options, serve: false });
     markDirectOnly(parsedConfig);
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
@@ -842,7 +848,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
    */
   public static async createForCli(options: FrontMcpConfigInput): Promise<FrontMcpInstance> {
     // Under the build flag the decorator left the store settings unvalidated (#1041), and the lite schema skips some
-    const config = getEnvFlag('FRONTMCP_BUILD_EXTRACT') ? frontMcpMetadataSchema.parse(options) : options;
+    const config = getEnvFlag('FRONTMCP_BUILD_EXTRACT') ? parseSetConfigKeys(options) : options;
     const frontMcp = new FrontMcpInstance(await parseCliConfig(config, { fileLog: true }));
     await frontMcp.ready;
     return frontMcp;
@@ -990,7 +996,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     }
 
     // Parse config with HTTP enabled, overriding socketPath
-    const parsedConfig = frontMcpMetadataSchema.parse({
+    const parsedConfig = parseSetConfigKeys({
       ...configInput,
       http: {
         ...((configInput.http as Record<string, unknown>) ?? {}),
@@ -1005,6 +1011,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
     if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();
+    await frontMcp.reportInMemoryState('process');
 
     await frontMcp.startOrRelease();
     frontMcp.log?.info(`MCP server listening on unix://${socketPath}`);
@@ -1127,7 +1134,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
       // clean for MCP JSON-RPC; structured logs also persist to
       // ~/.frontmcp/logs/ (fix: stdio servers were previously silent on the
       // terminal — see issue 03).
-      const parsedConfig = frontMcpMetadataSchema.parse({
+      const parsedConfig = parseSetConfigKeys({
         ...options,
         http: undefined,
         serve: false,

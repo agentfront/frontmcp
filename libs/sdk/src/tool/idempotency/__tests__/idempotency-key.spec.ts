@@ -32,6 +32,19 @@ describe('idempotency keys', () => {
     expect(idempotencyOwner({ authInfo: { clientId: 'anon:42' } })).toBeUndefined();
     expect(idempotencyOwner(undefined)).toBeUndefined();
   });
+
+  it("keeps one subject's results apart per tenant and per issuer, and the same for one identity", () => {
+    const caller = (iss: string, tenant?: string) => ({
+      authInfo: { extra: { sub: 'alice', user: { sub: 'alice', iss }, ...(tenant ? { tenant } : {}) } },
+    });
+    const acme = idempotencyOwner(caller('https://idp.example', 'acme'));
+
+    expect(acme).toBe(idempotencyOwner(caller('https://idp.example', 'acme')));
+    expect(acme).not.toBe(idempotencyOwner(caller('https://idp.example', 'globex')));
+    expect(acme).not.toBe(idempotencyOwner(caller('https://idp.example')));
+    expect(acme).not.toBe(idempotencyOwner(caller('https://other-idp.example', 'acme')));
+    expect(idempotencyOwner(caller('https://idp.example'))).not.toBe(idempotencyOwner(caller('https://other.example')));
+  });
 });
 
 describe('idempotencyStorageConfig', () => {
@@ -51,6 +64,20 @@ describe('idempotencyStorageConfig', () => {
     });
     expect(idempotencyStorageConfig({ sqlite: { path: '/tmp/s.sqlite' } })).toMatchObject({ type: 'sqlite' });
     expect(idempotencyStorageConfig({})).toMatchObject({ type: 'memory' });
+  });
+
+  it('shares results through Upstash, from idempotency.store.redis or the server redis', () => {
+    const upstash = { provider: 'upstash' as const, url: 'https://eu1.upstash.io', token: 'upstash-token' };
+
+    expect(idempotencyStorageConfig({ idempotency: { store: { redis: upstash } } })).toEqual({
+      type: 'upstash',
+      upstash: { url: 'https://eu1.upstash.io', token: 'upstash-token' },
+      prefix: 'mcp:idempotency:',
+      fallback: 'error',
+    });
+    expect(
+      idempotencyStorageConfig({ redis: { provider: 'upstash' }, sqlite: { path: '/tmp/s.sqlite' } }),
+    ).toMatchObject({ type: 'upstash' });
   });
 
   it('keeps results in memory with store: false', () => {

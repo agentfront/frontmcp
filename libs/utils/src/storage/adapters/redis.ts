@@ -18,7 +18,14 @@ import { hasRedisClusterNodes } from '../redis-client/config';
 import { adoptRedisClient, createRedisConnection, urlConnectionOptions } from '../redis-client/connection';
 import type { FrontMcpRedisClient, RedisConnectionSettings } from '../redis-client/types';
 import { attachRedisErrorListener, type RedisErrorListenerOptions } from '../redis-error-listener';
-import type { MessageHandler, RedisAdapterOptions, SetMemberOptions, SetOptions, Unsubscribe } from '../types';
+import type {
+  CompareAndSetOptions,
+  MessageHandler,
+  RedisAdapterOptions,
+  SetMemberOptions,
+  SetOptions,
+  Unsubscribe,
+} from '../types';
 import { validateOptionalTTL, validateTTL } from '../utils';
 import {
   ADD_TO_SET_SCRIPT,
@@ -288,13 +295,21 @@ export class RedisStorageAdapter extends BaseStorageAdapter {
     return extended === 1;
   }
 
-  override async setIfEquals(key: string, expectedValue: string, value: string): Promise<boolean> {
+  override async setIfEquals(
+    key: string,
+    expectedValue: string,
+    value: string,
+    options?: CompareAndSetOptions,
+  ): Promise<boolean> {
+    validateOptionalTTL(options?.ttlSeconds);
+    const ttl = options?.ttlSeconds === undefined ? [] : [String(options.ttlSeconds)];
     const stored = await this.getConnectedClient().eval(
       COMPARE_AND_SET_SCRIPT,
       1,
       this.prefixKey(key),
       expectedValue,
       value,
+      ...ttl,
     );
     return stored === 1;
   }

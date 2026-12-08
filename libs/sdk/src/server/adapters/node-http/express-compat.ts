@@ -6,6 +6,7 @@ import * as http from 'node:http';
 import { sha1 } from '@frontmcp/utils';
 
 import { toLocationHeader } from '../../../utils/http-location.utils';
+import { mediaTypeParts, parameterName } from '../media-type';
 import { parseRequestUrl } from './request-url';
 import type { NativeRequest, NativeResponse, NextFunction } from './router';
 
@@ -186,8 +187,8 @@ const SEND_TYPES = { html: 'text/html', bin: 'application/octet-stream', txt: 't
 
 /** Express's `setCharset(type, 'utf-8')`: the type with its charset parameter replaced. */
 function withUtf8Charset(type: string): string {
-  const [media, ...params] = type.split(';').map((part) => part.trim());
-  const kept = params.filter((param) => param && !/^charset\s*=/i.test(param));
+  const [media, ...params] = mediaTypeParts(type);
+  const kept = params.filter((param) => param && !(param.includes('=') && parameterName(param) === 'charset'));
   return [media.toLowerCase(), ...kept, 'charset=utf-8'].join('; ');
 }
 

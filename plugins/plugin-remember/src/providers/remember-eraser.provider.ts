@@ -1,9 +1,11 @@
 import { issuerTenantSubjectKey } from '@frontmcp/sdk';
-import { escapeGlob } from '@frontmcp/utils';
 
+import { RememberIdentityError } from '../remember.errors';
 import type { RememberOwner, RememberPluginOptions, RememberScope } from '../remember.types';
+import { signedInIdentityOf, verifiedSessionIdOf, type RememberAuthInfo } from './remember-identity';
 import {
   encodeKeyPart,
+  keysUnder,
   ownerIndex,
   ownerIndexKey,
   STORAGE_LAYOUT_VERSION,
@@ -19,9 +21,32 @@ export interface RememberErasure {
   scope?: Exclude<RememberScope, 'global'>;
 }
 
-/** The erasure of a server-side owner: a user (by issuer, tenant and subject) or a session. */
+/**
+ * The erasure of the caller an auth info names, keyed as the accessor keys it: the signed-in user (with the token's
+ * issuer and the caller's tenant) and its verified session, else the verified session. Undefined for neither.
+ */
+export function callerErasure(authInfo: RememberAuthInfo | undefined): RememberErasure | undefined {
+  const userIdentity = signedInIdentityOf(authInfo);
+  const sessionId = verifiedSessionIdOf(authInfo);
+  const sessionIdentities = [sessionId, userIdentity && `stateless-user:${userIdentity}`].filter(
+    (identity): identity is string => typeof identity === 'string',
+  );
+  if (userIdentity) return { owner: `user:${userIdentity}`, userIdentity, sessionIdentities };
+  return sessionId ? { owner: `session:${sessionId}`, sessionIdentities } : undefined;
+}
+
+/** The erasure of a server-side owner: a user (by issuer, tenant and subject), a caller's auth info, or a session. */
 export function erasureOf(owner: RememberOwner): RememberErasure {
   if ('sessionId' in owner) return { owner: `session:${owner.sessionId}`, sessionIdentities: [owner.sessionId] };
+  if ('authInfo' in owner) {
+    const erasure = callerErasure(owner.authInfo);
+    if (!erasure) {
+      throw new RememberIdentityError(
+        'Remember cannot erase for an auth info with neither a signed-in user nor a verified session.',
+      );
+    }
+    return erasure;
+  }
   const identity = issuerTenantSubjectKey(owner.issuer ?? '', owner.tenant, owner.userId);
   return { owner: `user:${identity}`, userIdentity: identity, sessionIdentities: [`stateless-user:${identity}`] };
 }
@@ -29,7 +54,15 @@ export function erasureOf(owner: RememberOwner): RememberErasure {
 /**
  * Erases what one owner stored, in every scope but `global`: the values its index lists (session values a signed-in
  * user stored under a session id included), and the values its user and session identities name. For account
- * deletion and privacy requests: `this.get(RememberEraserToken).eraseOwner({ userId })`.
+ * deletion and privacy requests.
+ *
+ * User memory is keyed by the token's issuer and the caller's tenant as well as the user id, so name all three:
+ * `eraseOwner({ userId, issuer, tenant })`, or pass the caller's auth info, `eraseOwner({ authInfo })`, to key it
+ * exactly as the accessor did. A user id alone matches only tokens with no `iss` on a server without `auth.tenant`.
+ *
+ * Session and tool values live under a session id. A signed-in user's are found by the owner index, which 2.0
+ * writes beside each value; values stored before it, or before the caller signed in, are not indexed: erase
+ * them with `eraseOwner({ sessionId })`, or let their TTL expire them.
  */
 export class RememberEraser {
   private readonly keyPrefix: string;
@@ -42,7 +75,7 @@ export class RememberEraser {
   }
 
   /** Erase every value `owner` stored; resolves to how many values were deleted. */
-  eraseOwner(owner: RememberOwner): Promise<number> {
+  async eraseOwner(owner: RememberOwner): Promise<number> {
     return this.erase(erasureOf(owner));
   }
 
@@ -69,20 +102,16 @@ export class RememberEraser {
     if (!scope || scope === 'session') {
       prefixes.push(...sessionIdentities.map((identity) => `${base}session:${encodeKeyPart(identity)}:`));
     }
-    const found = await Promise.all(prefixes.map((prefix) => this.keysUnder(prefix)));
+    const found = await Promise.all(prefixes.map((prefix) => keysUnder(this.store, this.keyPrefix, prefix)));
     const toolKeys = !scope || scope === 'tool' ? await this.toolKeys(sessionIdentities) : [];
     return [...found.flat(), ...toolKeys];
-  }
-
-  private async keysUnder(prefix: string): Promise<string[]> {
-    return (await this.store.keys(`${escapeGlob(prefix)}*`)).filter((key) => key.startsWith(prefix));
   }
 
   /** Tool-scoped keys (`<prefix>v2:tool:<tool>:<identity>:<key>`) whose identity is one of `identities`. */
   private async toolKeys(identities: string[]): Promise<string[]> {
     const toolBase = `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:tool:`;
     const encoded = new Set(identities.map(encodeKeyPart));
-    return (await this.keysUnder(toolBase)).filter((key) => {
+    return (await keysUnder(this.store, this.keyPrefix, toolBase)).filter((key) => {
       const [, identity] = key.slice(toolBase.length).split(':');
       return identity !== undefined && encoded.has(identity);
     });

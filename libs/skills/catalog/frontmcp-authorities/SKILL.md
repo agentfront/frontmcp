@@ -306,6 +306,14 @@ or `execute()` reads `this.auth`, so `this.auth.tenantId` is set there. Pipes ca
 and leaves its fields `undefined`. Pipes extend `this.auth` only -- authority policies still evaluate the claims from
 `claimsMapping` / `claimsResolver`. Up to 1.8.7 `pipes` never ran (their fields were always `undefined`).
 
+### Refused completions (`completion/complete`)
+
+A `completion/complete` for a prompt or resource whose `authorities` refuse the caller is not an error: it answers an
+empty completion, `{ completion: { values: [] } }`, on every protocol revision and in every environment, as for a
+prompt or resource the caller cannot see. The answer carries no policy path, expected or actual values, or scopes; the
+server log says why (at debug). Since 2.0 (BC2-110, #1751); 1.x refused it with an error naming the entry and the
+reason. Test it by asserting an empty `values` list, not an `AUTHORITY_DENIED` error.
+
 ### Skill Authorities (`@Skill({ authorities })`)
 
 `authorities` on `@Skill` is enforced exactly like the other entry types, across

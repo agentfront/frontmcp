@@ -39,6 +39,13 @@ describe('credentialFailureSummaryOf', () => {
     expect(credentialFailureSummaryOf(error)).toEqual({ name: 'TypeError', status: 503 });
   });
 
+  it('leaves out a name or code that holds a value of the credentials given', () => {
+    const credential: Credential = { type: 'api_key', key: 'sk_live_example_123456', headerName: 'X-Key' };
+    const error = Object.assign(new Error('x'), { name: 'sk_live_example_123456', code: 'sk_live_example_123456' });
+
+    expect(credentialFailureSummaryOf(error, [credential])).toEqual({ name: 'Error' });
+  });
+
   it('names what was thrown when it is not an error', () => {
     expect(credentialFailureSummaryOf(SECRET)).toEqual({ name: 'string' });
   });
@@ -55,6 +62,17 @@ describe('logCredentialError', () => {
       { level: 'warn', args: ['Failed to refresh "crm"', { name: 'TypeError' }] },
       { level: 'debug', args: ['Failed to refresh "crm": upstream refused [REDACTED]'] },
     ]);
+  });
+
+  it('keeps a credential value given out of the warn summary', () => {
+    const { logger, lines } = recordingLogger();
+    const credential: Credential = { type: 'api_key', key: 'sk_live_example_123456', headerName: 'X-Key' };
+
+    logCredentialError(logger, 'Failed', Object.assign(new Error('x'), { code: 'sk_live_example_123456' }), [
+      credential,
+    ]);
+
+    expect(JSON.stringify(lines)).not.toContain('sk_live_example_123456');
   });
 
   it('keeps a message on one line', () => {
@@ -83,6 +101,17 @@ describe('credentialFailureOf', () => {
     expect(lines.map(({ level }) => level)).toEqual(['warn', 'debug']);
     expect(lines[0].args[0]).toBe(`${failure.message} [${failure.errorId}]`);
     expect(JSON.stringify(lines)).not.toContain(SECRET);
+  });
+
+  it('keeps a code holding the existing credential out of the error and the logs', () => {
+    const { logger, lines } = recordingLogger();
+    const credential: Credential = { type: 'api_key', key: 'sk_live_example_123456', headerName: 'X-Key' };
+    const error = Object.assign(new Error('x'), { code: 'sk_live_example_123456', status: 401 });
+
+    const failure = credentialFailureOf(error, 'crm', 'refresh', logger, [credential]);
+
+    expect(failure.failure).toEqual({ name: 'Error', status: 401 });
+    expect(JSON.stringify(lines)).not.toContain('sk_live_example_123456');
   });
 
   it('names the refresh and the source in their messages', () => {

@@ -13,7 +13,11 @@ jest.mock('@frontmcp/utils', () => {
   const actual = jest.requireActual('@frontmcp/utils');
   return {
     ...actual,
-    createStorage: jest.fn(async (config: StorageConfig = {}) => actual.createMemoryStorage({ prefix: config.prefix })),
+    createStorage: jest.fn(async (config: StorageConfig = {}) => {
+      const storage = actual.createMemoryStorage({ prefix: config.prefix });
+      Object.defineProperty(storage.root, 'backendName', { value: config.type });
+      return storage;
+    }),
   };
 });
 

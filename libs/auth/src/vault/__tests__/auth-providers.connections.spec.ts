@@ -4,7 +4,11 @@
  */
 import { MemoryStorageAdapter, sha256Hex } from '@frontmcp/utils';
 
-import { AuthInvalidInputError, CredentialChangeRefusedError } from '../../errors/auth-internal.errors';
+import {
+  AuthInvalidInputError,
+  CredentialChangeRefusedError,
+  CredentialProviderFailedError,
+} from '../../errors/auth-internal.errors';
 import type { AuthorizationVault, Credential } from '../../session';
 import { AuthProvidersAccessorImpl } from '../auth-providers.accessor.impl';
 import { AuthProvidersRegistry } from '../auth-providers.registry';
@@ -46,6 +50,11 @@ async function setUp(providers: CredentialProviderConfig[] = [provider()], sourc
     source,
     onChange: (event) => void changes.push(event),
     knownProviders: () => registry.getNames(),
+    connectionProviders: (scope) =>
+      registry
+        .getByScope(scope)
+        .filter(({ connections }) => connections)
+        .map(({ name }) => name),
     upstreamRevoker: createUpstreamRevoker(registry, undefined, (use) => void uses.push(use)),
   });
   const accessorOf = () =>
@@ -225,5 +234,131 @@ describe('a named connection', () => {
     );
     await expect(accessor.get('crm', { connection: '../work' })).rejects.toThrow(AuthInvalidInputError);
     expect(await accessor.get('unregistered', { connection: 'work' })).toBeNull();
+  });
+});
+
+describe('revokeAll() and a credential source', () => {
+  it('drops every connection of a provider the source deleted, and keeps those of one it could not', async () => {
+    const source: CredentialSource = {
+      get: async () => null,
+      delete: async ({ provider: name }) => {
+        if (name === 'jira') throw new Error('source unavailable');
+      },
+    };
+    const env = await setUp([provider(), provider({ name: 'jira' })], source);
+    await env.accessor.set('crm', apiKey('crm-default-placeholder'));
+    await env.accessor.set('crm', apiKey('crm-work-placeholder'), { connection: 'work' });
+    await env.accessor.set('jira', apiKey('jira-work-placeholder'), { connection: 'work' });
+    expect(await env.accessor.get('crm', { connection: 'work' })).not.toBeNull();
+
+    await expect(env.accessor.revokeAll()).rejects.toThrow();
+
+    expect(await env.accessor.get('crm', { connection: 'work' })).toBeNull();
+    expect(await env.accessorOf().get('crm', { connection: 'work' })).toBeNull();
+    expect(await env.accessorOf().get('crm')).toBeNull();
+    expect((await env.accessorOf().get('jira', { connection: 'work' }))?.credential).toMatchObject({
+      key: 'jira-work-placeholder',
+    });
+  });
+
+  it('is refused while a source without delete() keeps a named connection the vault lists', async () => {
+    const kept = new Map([['crm:work', apiKey('crm-work-from-source')]]);
+    const source: CredentialSource = {
+      get: async ({ provider: name, connection }) => kept.get(credentialNameOf(name, connection)) ?? null,
+    };
+    const env = await setUp([provider()], source);
+    expect((await env.accessor.get('crm', { connection: 'work' }))?.credential).toMatchObject({
+      key: 'crm-work-from-source',
+    });
+
+    await expect(env.accessor.revokeAll()).rejects.toThrow(CredentialChangeRefusedError);
+    expect((await env.accessorOf().get('crm', { connection: 'work' }))?.credential).toMatchObject({
+      key: 'crm-work-from-source',
+    });
+    kept.clear();
+    await env.accessor.revokeAll();
+  });
+});
+
+describe('a credential source that lists connections', () => {
+  /** A source keeping `crm:work` and `crm:home` for alice, which the vault never kept. */
+  function listingSource(steps: string[], withDelete = true): CredentialSource {
+    const kept = new Map([
+      ['crm:work', apiKey('crm-work-only-in-source')],
+      ['crm:home', apiKey('crm-home-only-in-source')],
+    ]);
+    return {
+      get: async ({ provider: name, connection }) => kept.get(credentialNameOf(name, connection)) ?? null,
+      listConnections: async ({ provider: name, user }) => {
+        steps.push(`list ${name} ${user?.sub}`);
+        return user?.sub === 'alice' ? ['work', 'home', 'not an id'] : [];
+      },
+      ...(withDelete && {
+        delete: async ({ allConnections }: CredentialSourceRequest) => {
+          steps.push(`source.delete all=${allConnections === true}`);
+          kept.clear();
+        },
+      }),
+      deleteUser: async () => {
+        steps.push('source.deleteUser');
+        kept.clear();
+      },
+    };
+  }
+
+  function revoking(revoked: Array<[string | undefined, string, string]>) {
+    return async (credential: Credential, { connection, reason }: CredentialRevokeContext) =>
+      void revoked.push([connection, credential.type === 'api_key' ? credential.key : '', reason]);
+  }
+
+  it('lets revokeAll() revoke upstream each connection only the source keeps, then delete them there', async () => {
+    const steps: string[] = [];
+    const revoked: Array<[string | undefined, string, string]> = [];
+    const env = await setUp([provider({ onRevoke: revoking(revoked) })], listingSource(steps));
+
+    await env.accessor.revokeAll();
+
+    expect(revoked.sort()).toEqual([
+      ['home', 'crm-home-only-in-source', 'revoke-all'],
+      ['work', 'crm-work-only-in-source', 'revoke-all'],
+    ]);
+    expect(steps).toEqual(['list crm alice', 'source.delete all=true']);
+    expect(await env.accessorOf().get('crm', { connection: 'work' })).toBeNull();
+  });
+
+  it('lets deleteUser() revoke upstream each connection only the source keeps, before the source deletes the user', async () => {
+    const steps: string[] = [];
+    const revoked: Array<[string | undefined, string, string]> = [];
+    const env = await setUp([provider({ onRevoke: revoking(revoked) })], listingSource(steps));
+
+    await env.vault.deleteUser({ sub: 'alice' });
+
+    expect(revoked.sort()).toEqual([
+      ['home', 'crm-home-only-in-source', 'user-deleted'],
+      ['work', 'crm-work-only-in-source', 'user-deleted'],
+    ]);
+    expect(steps).toEqual(['list crm alice', 'source.deleteUser']);
+  });
+
+  it('refuses revokeAll() while a source without delete() keeps a connection it lists', async () => {
+    const env = await setUp([provider()], listingSource([], false));
+
+    await expect(env.accessor.revokeAll()).rejects.toThrow(CredentialChangeRefusedError);
+  });
+
+  it('with strictRevoke, fails revokeAll() and deletes nothing when the source cannot list them', async () => {
+    const source: CredentialSource = {
+      get: async () => null,
+      listConnections: async () => {
+        throw new Error('source unavailable');
+      },
+      delete: jest.fn(async () => undefined),
+    };
+    const env = await setUp([provider({ onRevoke: async () => undefined, strictRevoke: true })], source);
+    await env.accessor.set('crm', apiKey('crm-kept-in-vault'));
+
+    await expect(env.accessor.revokeAll()).rejects.toThrow(CredentialProviderFailedError);
+    expect(source.delete).not.toHaveBeenCalled();
+    expect(await env.accessorOf().has('crm')).toBe(true);
   });
 });

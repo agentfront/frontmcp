@@ -38,8 +38,10 @@ export const RememberAccessorToken: Reference<RememberAccessor> = Symbol(
 ) as Reference<RememberAccessor>;
 
 /**
- * DI token for the server-side eraser: `this.get(RememberEraserToken).eraseOwner({ userId })` deletes everything a
- * user (or a session) stored, for account deletion and privacy requests.
+ * DI token for the server-side eraser, for account deletion and privacy requests:
+ * `this.get(RememberEraserToken).eraseOwner({ userId, issuer, tenant })` deletes everything a user stored, with the
+ * `iss` and tenant its tokens carry; `eraseOwner({ authInfo: this.getAuthInfo() })` keys the caller exactly as the
+ * accessor does; `eraseOwner({ sessionId })` deletes one session.
  */
 export const RememberEraserToken: Reference<RememberEraser> = Symbol(
   'plugin:remember:eraser',

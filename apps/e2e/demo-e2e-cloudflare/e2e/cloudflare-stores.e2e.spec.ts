@@ -4,7 +4,8 @@
  * The server keeps rate-limit counts in the Durable Object store, Remember in D1 and cached results in KV. `wrangler
  * dev` is stopped and started again between the writes and the reads, so the reads run in a fresh isolate with empty
  * memory: only the Durable Object, the D1 database and the KV namespace, kept in wrangler's local state, carry them.
- * A tool also runs five compare-and-sets and five counts at once on the D1 and Durable Object stores.
+ * A tool also runs five compare-and-sets and five counts at once on the D1 and Durable Object stores; others set a
+ * value and its TTL in one compare-and-set, and keep keys in a D1 table named by an SQL keyword.
  */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -178,6 +179,24 @@ describe('FrontMCP build target cloudflare with KV, D1 and Durable Object stores
       expect(JSON.parse(answer.text ?? '{}')).toEqual({ won: 1, counts: [1, 2, 3, 4, 5] });
     },
   );
+
+  it.each(['cloudflare-d1', 'cloudflare-durable-object'])(
+    'sets a value and its TTL in one compare-and-set on %s',
+    async (type) => {
+      const answer = await callTool('expiring_set', { type, key: `expiring-${type}` });
+
+      const { stored, ttl } = JSON.parse(answer.text ?? '{}') as { stored: boolean; ttl: number };
+      expect(stored).toBe(true);
+      expect(ttl).toBeGreaterThan(100);
+      expect(ttl).toBeLessThanOrEqual(120);
+    },
+  );
+
+  it('keeps keys in a D1 table whose name is an SQL keyword', async () => {
+    const answer = await callTool('keyword_table');
+
+    expect(JSON.parse(answer.text ?? '{}')).toEqual({ value: 'open', keys: ['ticket'] });
+  });
 
   it('keeps rate-limit counts, Remember and the cache for the next isolate', async () => {
     expect((await callTool('limited')).text).toBe('ok');

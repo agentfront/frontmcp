@@ -297,6 +297,17 @@ test.describe('A skillDir() skill served byte-for-byte', () => {
     expect(checklist).toBe(readFileSync(resolve(fixtureDir, 'references/checklist.md'), 'utf-8'));
   });
 
+  test("renders a skill registered from its own file, not the SKILL.md next to it, and serves none of that folder's files", async ({
+    mcp,
+  }) => {
+    const skillMd = extractResourceText(await mcp.resources.read('skill://digest/SKILL.md'));
+
+    expect(skillMd).toContain('name: digest');
+    expect(skillMd).toContain('Write the weekly digest.');
+    expect(skillMd).not.toContain('# Release notes');
+    expect(await mcp.resources.read('skill://digest/references/checklist.md')).toBeError();
+  });
+
   test('lists the frontmatter of the file in skills/list', async ({ mcp }) => {
     const entry = (await listedSkills(mcp)).find((skill) => skill.uri === 'skill://release-notes/SKILL.md');
 

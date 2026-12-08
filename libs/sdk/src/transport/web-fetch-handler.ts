@@ -409,11 +409,12 @@ function buildWebFetchHandler(
       return new Response(null, { status: 204, headers: corsHeadersFor(request) });
     }
 
-    // Liveness/readiness — cheap, no MCP server spin-up.
+    // Liveness/readiness — cheap, no MCP server spin-up. A probe is a GET, as on the Node server: other methods go on.
     if (
-      options.healthPaths
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      (options.healthPaths
         ? options.healthPaths.includes(url.pathname)
-        : healthEnabled || (legacyHealthRoute && url.pathname === '/health')
+        : healthEnabled || (legacyHealthRoute && url.pathname === '/health'))
     ) {
       const isReadyz = !options.healthPaths && url.pathname === readyzPath && readyzEnabled;
       const isHealthz = options.healthPaths

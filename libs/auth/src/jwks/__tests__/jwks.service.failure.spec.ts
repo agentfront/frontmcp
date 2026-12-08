@@ -4,9 +4,18 @@
  */
 import { createSign, generateKeyPairSync, type KeyObject } from 'node:crypto';
 
-import { base64url, exportJWK, generateKeyPair, SignJWT, type JWK, type JWTPayload } from 'jose';
+import {
+  base64url,
+  createLocalJWKSet,
+  exportJWK,
+  generateKeyPair,
+  jwtVerify,
+  SignJWT,
+  type JWK,
+  type JWTPayload,
+} from 'jose';
 
-import { JwksService } from '../jwks.service';
+import { JwksService, tokenVerifyFailureOf } from '../jwks.service';
 import type { ProviderVerifyRef } from '../jwks.types';
 
 const ISSUER = 'https://idp.failure.example';
@@ -127,5 +136,27 @@ describe('JwksService.verifyTransparentToken names the check on the weak-RSA fal
     const result = await new JwksService().verifyTransparentToken(makeToken(), [weakProvider]);
 
     expect(result).toMatchObject({ ok: false, failure });
+  });
+});
+
+describe('tokenVerifyFailureOf', () => {
+  const refusalOf = async (claims: JWTPayload, audience: string) => {
+    const key = await providerKey('k1');
+    try {
+      await jwtVerify(await key.sign(claims), createLocalJWKSet(key.jwks), { issuer: ISSUER, audience });
+    } catch (error) {
+      return error;
+    }
+    throw new Error('expected a refusal');
+  };
+
+  it('names a token for another audience wrong_audience', async () => {
+    expect(tokenVerifyFailureOf(await refusalOf({ aud: 'https://other.example' }, 'https://api.example'))).toBe(
+      'wrong_audience',
+    );
+  });
+
+  it('names a token without the audience claim missing_claim', async () => {
+    expect(tokenVerifyFailureOf(await refusalOf({}, 'https://api.example'))).toBe('missing_claim');
   });
 });

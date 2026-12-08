@@ -97,6 +97,7 @@ export function tokenVerifyFailureOf(error: unknown): TokenVerifyFailure {
     case 'ERR_JWT_CLAIM_VALIDATION_FAILED':
       if (claim === 'iss') return 'wrong_issuer';
       if (reason === 'missing') return 'missing_claim';
+      if (claim === 'aud') return 'wrong_audience';
       return claim === 'nbf' && reason === 'check_failed' ? 'not_yet_valid' : 'malformed';
     default:
       return 'malformed';

@@ -5,9 +5,12 @@
  */
 import 'reflect-metadata';
 
+import { MCP_20260728_META, PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
+
 import {
   createTestFetchServer,
   rpc20260728,
+  TEST_CLIENT_INFO,
   type TestFetchServer,
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers } from '../../../__test-utils__/helpers/oauth-flow.helpers';
@@ -22,6 +25,7 @@ import {
   ToolContext,
   type LogRecord,
 } from '../../../common';
+import { FrontMcpContextStorage } from '../../../context';
 
 const HttpHook = FlowHooksOf('http:request');
 const events: string[] = [];
@@ -44,23 +48,39 @@ class ExportTicketsTool extends ToolContext {
   }
 }
 
-@Plugin({ name: 'request-audit' })
-class RequestAudit {
-  @HttpHook.Did('finalize')
-  closed() {
-    events.push('http:finalize');
+let releaseStuck: () => void = () => undefined;
+
+/** Reports progress, then waits on a read that settles only when the test releases it. */
+@Tool({ name: 'stuck_export', inputSchema: {} })
+class StuckExportTool extends ToolContext {
+  async execute() {
+    await this.progress(1, 2);
+    await new Promise<void>((resolve) => (releaseStuck = resolve));
+    return { exported: true };
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [ExportTicketsTool] })
+const closingFlows: Array<string | undefined> = [];
+
+@Plugin({ name: 'request-audit' })
+class RequestAudit {
+  @HttpHook.Did('finalize')
+  closed(ctx: { get<T>(token: unknown): T }) {
+    events.push('http:finalize');
+    closingFlows.push(ctx.get<FrontMcpContextStorage>(FrontMcpContextStorage).getStore()?.flow?.name);
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [ExportTicketsTool, StuckExportTool] })
 class DeskApp {}
 
-function createServer(): Promise<TestFetchServer> {
+function createServer(heartbeatMs?: false): Promise<TestFetchServer> {
   return createTestFetchServer({
     info: { name: 'finalize-after-stream', version: '1.0.0' },
     apps: [DeskApp],
     plugins: [RequestAudit],
     logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
+    ...(heartbeatMs === false ? { transport: { sse: { heartbeatMs } } } : {}),
   });
 }
 
@@ -97,6 +117,61 @@ describe('the closing stages of http:request for a 2026-07-28 call answered with
 
     expect(events).toEqual(['tool:start', 'tool:end', 'http:finalize']);
     expect(warnings.filter((message) => message.includes('closing stages'))).toEqual([]);
+  });
+
+  it('run in the flow they close: the context names http:request', async () => {
+    closingFlows.length = 0;
+    await exportTickets(server);
+
+    expect(closingFlows).toEqual(['http:request']);
+  });
+
+  it.each([
+    ['with keep-alives', undefined],
+    ['without keep-alives', false as const],
+  ])('run once when the client cancels the stream while the tool is still working, %s', async (_label, heartbeat) => {
+    const cancelling = heartbeat === false ? await createServer(false) : server;
+    const response = await cancelling.handler(
+      new Request('http://localhost/', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': PROTOCOL_2026_07_28,
+          'mcp-method': 'tools/call',
+          'mcp-name': 'stuck_export',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 41,
+          method: 'tools/call',
+          params: {
+            name: 'stuck_export',
+            arguments: {},
+            _meta: {
+              [MCP_20260728_META.protocolVersion]: PROTOCOL_2026_07_28,
+              [MCP_20260728_META.clientInfo]: TEST_CLIENT_INFO,
+              [MCP_20260728_META.clientCapabilities]: {},
+              progressToken: 'stuck-1',
+            },
+          },
+        }),
+      }),
+    );
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain('notifications/progress');
+    // The next read waits on the tool, which is still working
+    const pending = reader.read();
+
+    await reader.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(events.filter((event) => event === 'http:finalize')).toHaveLength(1);
+    releaseStuck();
+    await pending.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events.filter((event) => event === 'http:finalize')).toHaveLength(1);
+    if (cancelling !== server) await disposeServers([cancelling]);
   });
 
   it('leave an answer that is not streamed as it is', async () => {

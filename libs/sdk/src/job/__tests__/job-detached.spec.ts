@@ -624,6 +624,87 @@ describe('reconcile on boot', () => {
     );
   });
 
+  it('goes on to the next run past the cleanup time of an orphan whose input validator never settles', async () => {
+    const first = await open();
+    const manager = managerOf(first);
+    const scopeId = scopeOf(first).id;
+    await storeOf(first).createRun(orphan('stuck-1', scopeId, { startedAt: Date.now() - 1_000 }));
+    await storeOf(first).createRun(orphan('after-1', scopeId));
+    const job = jobOf(first, 'wait_job');
+    const parseInput = job.parseInput.bind(job);
+    jest
+      .spyOn(job, 'parseInput')
+      .mockImplementation((input) =>
+        (input as { tag?: string }).tag === 'stuck-1' ? new Promise<never>(() => undefined) : parseInput(input),
+      );
+    const warned = jest.spyOn((manager as unknown as { logger: { warn: () => void } }).logger, 'warn');
+
+    await manager.reconcile();
+
+    expect(events).toEqual(['after-1:cleanup:interrupt']);
+    expect((await stateOf(first, 'stuck-1'))?.state).toBe('interrupted');
+    expect(warned).toHaveBeenCalledWith(
+      'The interrupt cleanup of run stuck-1 waits for its input, not validated within 3000 ms: it runs once the input is',
+    );
+  }, 15_000);
+
+  it('runs the cleanup of an orphan whose input is validated after the cleanup time', async () => {
+    const first = await open();
+    const manager = managerOf(first);
+    await storeOf(first).createRun(orphan('slow-1', scopeOf(first).id));
+    const job = jobOf(first, 'wait_job');
+    const parseInput = job.parseInput.bind(job);
+    let validate: () => void = () => undefined;
+    const validated = new Promise<void>((resolve) => {
+      validate = resolve;
+    });
+    jest.spyOn(job, 'parseInput').mockImplementation(async (input) => {
+      await validated;
+      return parseInput(input);
+    });
+
+    await manager.reconcile();
+    expect(events).toEqual([]);
+    expect((await stateOf(first, 'slow-1'))?.state).toBe('interrupted');
+
+    validate();
+    await waitFor(() => events.includes('slow-1:cleanup:interrupt'), 'the cleanup');
+    expect(events).toEqual(['slow-1:cleanup:interrupt']);
+  }, 15_000);
+
+  it('waits at shutdown for the cleanup of an orphan whose input is still being validated', async () => {
+    const first = await open();
+    const manager = managerOf(first);
+    await storeOf(first).createRun(orphan('late-1', scopeOf(first).id));
+    const job = jobOf(first, 'wait_job');
+    const parseInput = job.parseInput.bind(job);
+    jest.spyOn(job, 'parseInput').mockImplementation(async (input) => {
+      await new Promise((resolve) => setTimeout(resolve, 3_200));
+      return parseInput(input);
+    });
+
+    await manager.reconcile();
+    expect(events).toEqual([]);
+    await manager.dispose(5_000);
+
+    expect(events).toEqual(['late-1:cleanup:interrupt']);
+  }, 15_000);
+
+  it('logs at shutdown the orphan whose cleanup still waits for its input past the shutdown time', async () => {
+    const first = await open();
+    const manager = managerOf(first);
+    await storeOf(first).createRun(orphan('stuck-2', scopeOf(first).id));
+    const job = jobOf(first, 'wait_job');
+    jest.spyOn(job, 'parseInput').mockImplementation(() => new Promise<never>(() => undefined));
+    const warned = jest.spyOn((manager as unknown as { logger: { warn: () => void } }).logger, 'warn');
+
+    await manager.reconcile();
+    await manager.dispose(50);
+
+    expect(warned).toHaveBeenCalledWith('The cleanup of orphaned run stuck-2 did not end before shutdown');
+    expect(warned).not.toHaveBeenCalledWith(expect.stringContaining('The interrupted job runs did not end'));
+  }, 15_000);
+
   it('fails, without a cleanup, a detached run whose runner never took it over', async () => {
     const first = await open();
     await storeOf(first).createRun(orphan('never-1', scopeOf(first).id, { state: 'pending' }));

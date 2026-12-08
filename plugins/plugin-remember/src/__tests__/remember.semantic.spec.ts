@@ -4,7 +4,7 @@ import type { FrontMcpContext } from '@frontmcp/sdk';
 
 import { RememberAccessor } from '../providers/remember-accessor.provider';
 import RememberMemoryProvider from '../providers/remember-memory.provider';
-import { cosineSimilarity, embeddingText, localEmbedder } from '../providers/remember-semantic';
+import { compactVector, cosineSimilarity, embeddingText, localEmbedder } from '../providers/remember-semantic';
 import RememberPlugin from '../remember.plugin';
 import type { RememberEmbedder, RememberPluginOptions } from '../remember.types';
 import { createRememberTools } from '../tools';
@@ -126,6 +126,60 @@ describe('Remember semantic recall (#1636)', () => {
     } finally {
       EmbeddingService.clearTransformersModule();
     }
+  });
+
+  it('stores a value without an embedding when the embedder fails, and search() skips it', async () => {
+    const failing: RememberEmbedder = {
+      embed: jest.fn(async (texts: string[]) => {
+        if (texts[0] === 'tea') throw new Error('embedding API unavailable');
+        return wordEmbedder.embed(texts);
+      }),
+    };
+    const logger = { warn: jest.fn(), debug: jest.fn() };
+    const options = config({ semantic: { embedder: failing } });
+    const alice = new RememberAccessor(store, caller('alice', 's-a'), options, logger, failing);
+
+    await expect(alice.set('drink', 'tea')).resolves.toMatchObject({ value: 'tea' });
+    await expect(alice.update('drink', 'tea')).resolves.toBe(true);
+    await alice.set('animal', 'dog');
+
+    await expect(alice.get('drink')).resolves.toBe('tea');
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('embedding API unavailable'));
+    await expect(alice.search('dog tea', { minScore: 0 })).resolves.toMatchObject([{ key: 'animal' }]);
+  });
+
+  it('loads the local model again after a failed load, instead of keeping the failure', async () => {
+    let attempts = 0;
+    const pipelineFactory = jest.fn(async () => {
+      if (++attempts === 1) throw new Error('model download failed');
+      return async (text: string) => ({
+        data: Float32Array.from(VOCABULARY.map((word) => (text.includes(word) ? 1 : 0))),
+      });
+    });
+    EmbeddingService.setTransformersModule({ pipeline: pipelineFactory });
+    try {
+      const embedder = localEmbedder('retry-model');
+
+      await expect(embedder.embed(['coffee'])).rejects.toThrow();
+      await expect(embedder.embed(['coffee'])).resolves.toHaveLength(1);
+      expect(pipelineFactory).toHaveBeenCalledTimes(2);
+    } finally {
+      EmbeddingService.clearTransformersModule();
+    }
+  });
+
+  it('keeps the direction of a vector with tiny components, so an identical query still matches', async () => {
+    expect(compactVector([1e-7, 0])).toEqual([1, 0]);
+    expect(cosineSimilarity([1e-7, 0], compactVector([1e-7, 0]))).toBeCloseTo(1, 5);
+    expect(compactVector([3, 4])).toEqual([0.6, 0.8]);
+    expect(compactVector([0, 0])).toEqual([0, 0]);
+
+    const tiny: RememberEmbedder = { embed: async (texts) => texts.map(() => [1e-7, 2e-7]) };
+    const options = config({ semantic: { embedder: tiny } });
+    const alice = new RememberAccessor(store, caller('alice', 's-a'), options, undefined, tiny);
+    await alice.set('note', 'anything');
+
+    await expect(alice.search('anything')).resolves.toMatchObject([{ key: 'note' }]);
   });
 
   it('turns a value into the text it embeds', () => {

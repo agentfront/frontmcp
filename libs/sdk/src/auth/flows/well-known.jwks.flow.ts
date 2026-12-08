@@ -120,3 +120,6 @@ export default class WellKnownJwksFlow extends FlowBase<typeof name> {
     }
   }
 }
+
+/** By name too, for the loader of its deferred registration (well-known-flows.ts). */
+export { WellKnownJwksFlow };

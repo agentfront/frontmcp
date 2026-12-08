@@ -135,6 +135,8 @@ frontmcp dev --tunnel --tunnel-domain calm-otter.ngrok.app   # or NGROK_DOMAIN: 
 
 - The provider is ngrok (`--tunnel ngrok`, the default); it carries streamed (SSE) answers. Other providers plug into
   the same `TunnelProvider` interface.
+- The tunnel forwards to the port `frontmcp dev` picked, which goes to the server as `PORT`, ahead of a port hard-coded
+  in `@FrontMcp({ http: { port } })`, so the public URL always reaches the server.
 - While the tunnel is up the server runs with `FRONTMCP_PUBLIC_URL` set to the tunnel's URL (issuer, protected-resource
   metadata, MCP Apps origins) and the tunnel's host added to `FRONTMCP_ALLOWED_HOSTS`, so sign-in works when auth is on.
 - The token is read by ngrok from `NGROK_AUTHTOKEN`; the CLI never prints it. Without it, or without `@ngrok/ngrok`,

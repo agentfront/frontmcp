@@ -7,7 +7,13 @@ import 'reflect-metadata';
 
 import { SignJWT } from 'jose';
 
-import { browserSigninCookieValue, type CredentialProviderConfig, type CredentialUseEvent } from '@frontmcp/auth';
+import {
+  browserSigninCookieValue,
+  issuerTenantSubjectKey,
+  qualifiedUser,
+  type CredentialProviderConfig,
+  type CredentialUseEvent,
+} from '@frontmcp/auth';
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
 import {
@@ -436,6 +442,47 @@ describe('the connect page of a provider in remote mode, bound to the signed-in 
   });
 });
 
+describe('the connect page of a user in a tenant, bound to the signed-in browser (#1694)', () => {
+  let server: TestFetchServer;
+  let auth: LocalPrimaryAuth;
+
+  beforeAll(async () => {
+    server = await serverWith(remoteMode({ tenant: 'org' } as Partial<AuthConfig>));
+    auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
+  });
+
+  const tokenIn = (sub: string, org: string) =>
+    new SignJWT({ sub, scope: 'openid', org })
+      .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+      .setIssuer(auth.issuer)
+      .setAudience(RESOURCE)
+      .setIssuedAt()
+      .setExpirationTime('10m')
+      .sign(new TextEncoder().encode(SECRET));
+
+  const browserSignedInTo = (sub: string, org: string) => {
+    const owner = qualifiedUser(sub, issuerTenantSubjectKey(auth.issuer, org, sub));
+    return { cookie: `frontmcp_browser=${browserSigninCookieValue([], owner, auth.signingSecret)}` };
+  };
+
+  it('is refused in a browser signed in as the same subject in another tenant, and opens for its own tenant', async () => {
+    const connectPath = await connectPathFrom(server, await tokenIn('123', 'tenant-b'));
+
+    const otherTenant = await httpGet(server.handler, connectPath, HOST, browserSignedInTo('123', 'tenant-a'));
+    const bareSubject = await httpGet(server.handler, connectPath, HOST, signedInBrowser(server, '123'));
+    const refusedSubmit = await submit(server, connectPath, 'crm_planted_p1an', browserSignedInTo('123', 'tenant-a'));
+
+    expect(otherTenant.status).toBe(403);
+    expect(bareSubject.status).toBe(403);
+    expect(refusedSubmit).toContain('signed_in_browser_required');
+    expect((await callContact(server, await tokenIn('123', 'tenant-b'))).result?.['isError']).toBe(true);
+    expect(await submit(server, connectPath, 'crm_tenant_b0b0', browserSignedInTo('123', 'tenant-b'))).toContain(
+      'is now connected',
+    );
+    expect((await callContact(server, await tokenIn('123', 'tenant-a'))).result?.['isError']).toBe(true);
+  });
+});
+
 describe('a confirmation code on the connect page (#1694)', () => {
   const URL_MODE = { elicitation: { url: {} } };
   let issuer: TestJwtIssuer;
@@ -510,13 +557,69 @@ describe('a confirmation code on the connect page (#1694)', () => {
     ]);
   });
 
-  it("isn't asked for by the link a client without URL-mode elicitation gives the model", async () => {
+  it('gives a retry that carries the answer to the URL elicitation no link that skips the code', async () => {
+    const { message } = await rpc20260728(
+      server.handler,
+      'tools/call',
+      { name: 'crm_contact', arguments: {}, inputResponses: { 'connect-crm': { action: 'accept', content: {} } } },
+      {
+        headers: { host: HOST, authorization: `Bearer ${await issuer.sign({ aud: RESOURCE }, 'sara')}` },
+        capabilities: URL_MODE,
+      },
+    );
+
+    expect(message.result?.['isError']).toBe(true);
+    expect((message.result?.['_meta'] as { authUrl?: unknown } | undefined)?.authUrl).toBeUndefined();
+    expect(JSON.stringify(message.result)).not.toContain('/oauth/connect');
+  });
+
+  it('gives a client without URL-mode elicitation no link, since no browser binds it to its user', async () => {
     const message = await callContact(server, await issuer.sign({ aud: RESOURCE }, 'quinn'));
-    const connectPath = await connectPathFrom(server, await issuer.sign({ aud: RESOURCE }, 'quinn'));
+
+    expect(message.result?.['isError']).toBe(true);
+    expect((message.result?.['_meta'] as { authUrl?: unknown } | undefined)?.authUrl).toBeUndefined();
+    expect(JSON.stringify(message.result)).not.toContain('/oauth/connect');
+  });
+});
+
+describe('a confirmation code on a connect page bound to the signed-in browser (#1694)', () => {
+  const URL_MODE = { elicitation: { url: {} } };
+  let server: TestFetchServer;
+  let tokenFor: (sub: string) => Promise<string>;
+
+  beforeAll(async () => {
+    server = await serverWith(remoteMode(), crm, undefined, DeskApp, {
+      confirmationCode: true,
+      elicitation: { enabled: true },
+    });
+    tokenFor = remoteTokenFor(server);
+  });
+
+  it('gives a retry that carries the answer to the URL elicitation a link that asks for no code', async () => {
+    const { message } = await rpc20260728(
+      server.handler,
+      'tools/call',
+      { name: 'crm_contact', arguments: {}, inputResponses: { 'connect-crm': { action: 'accept', content: {} } } },
+      { headers: { host: HOST, authorization: `Bearer ${await tokenFor('sara')}` }, capabilities: URL_MODE },
+    );
+    const authUrl = String((message.result?.['_meta'] as { authUrl?: unknown } | undefined)?.authUrl);
+    const connectPath = authUrl.slice(RESOURCE.length);
+    const browser = signedInBrowser(server, 'sara');
+
+    expect(message.result?.['isError']).toBe(true);
+    expect(JSON.stringify(message.result)).not.toMatch(/confirmation code/i);
+    expect(await (await httpGet(server.handler, connectPath, HOST, browser)).text()).not.toContain('confirmationCode');
+    expect(await submit(server, connectPath, 'crm_sara_s4ra', browser)).toContain('is now connected');
+  });
+
+  it("isn't asked for by the link a client without URL-mode elicitation gives the model", async () => {
+    const message = await callContact(server, await tokenFor('quinn'));
+    const connectPath = await connectPathFrom(server, await tokenFor('quinn'));
+    const browser = signedInBrowser(server, 'quinn');
 
     expect(JSON.stringify(message.result)).not.toMatch(/confirmation code/i);
-    expect(await (await httpGet(server.handler, connectPath, HOST)).text()).not.toContain('confirmationCode');
-    expect(await submit(server, connectPath, 'crm_quinn_qu1n')).toContain('is now connected');
+    expect(await (await httpGet(server.handler, connectPath, HOST, browser)).text()).not.toContain('confirmationCode');
+    expect(await submit(server, connectPath, 'crm_quinn_qu1n', browser)).toContain('is now connected');
   });
 });
 
@@ -566,5 +669,21 @@ describe('the outcomes of a connect page, as credential uses (#1672)', () => {
     }
 
     expect(outcomes().at(-1)).toEqual({ type: 'connect-refused', providers: ['crm'], reason: 'exhausted' });
+  });
+
+  it('reports a link opened after it expired, and still refuses it', async () => {
+    const connectPath = await connectPathFrom(server, await tokenFor('tess'));
+    const later = Date.now() + 11 * 60_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => later);
+    try {
+      const page = await submit(server, connectPath, 'crm_tess_t3ss', signedInBrowser(server, 'tess'));
+
+      expect(page).toContain('invalid or has expired');
+    } finally {
+      jest.restoreAllMocks();
+    }
+
+    expect(outcomes()).toEqual([{ type: 'connect-refused', providers: ['crm'], reason: 'expired' }]);
+    expect(uses[0].caller.user?.sub).toBe('tess');
   });
 });

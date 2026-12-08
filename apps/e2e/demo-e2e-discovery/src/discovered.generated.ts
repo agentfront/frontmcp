@@ -3,6 +3,7 @@ import type { DiscoveredEntries } from '@frontmcp/sdk';
 
 import prompt0 from './prompts/greet.prompt';
 import resource0 from './resources/readme.resource';
+import resource1 from './resources/ticket.resource';
 import tool0 from './tools/add.tool';
 import tool1 from './tools/echo.tool';
 import tool2 from './tools/math/multiply.tool';
@@ -16,6 +17,7 @@ export const discovered: DiscoveredEntries = {
   ],
   resources: [
     { file: 'src/resources/readme.resource.ts', entry: resource0 },
+    { file: 'src/resources/ticket.resource.ts', entry: resource1 },
   ],
   prompts: [
     { file: 'src/prompts/greet.prompt.ts', entry: prompt0 },

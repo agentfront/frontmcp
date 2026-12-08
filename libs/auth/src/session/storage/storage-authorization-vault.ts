@@ -21,7 +21,6 @@
 
 import {
   escapeControlCharacters,
-  NAMESPACED_NAME_SEPARATOR,
   randomUUID,
   TypedStorage,
   type NamespacedStorage,
@@ -37,6 +36,7 @@ import {
   type VaultConsentRecord,
   type VaultFederatedRecord,
 } from '../authorization-vault';
+import { isConsentedToolOfApp, knownAppIdsOf, type ToolOwnerOf } from '../consent-tool-owner';
 
 /**
  * Options for StorageAuthorizationVault
@@ -59,6 +59,12 @@ export interface StorageAuthorizationVaultOptions {
    * @default false
    */
   validateOnRead?: boolean;
+
+  /**
+   * The app that registered a tool, by the id a consent selects it under. With it, consent for a tool counts for its
+   * registered app only, whatever app ids its id starts with. FrontMCP passes one built from the server's tools.
+   */
+  toolOwner?: ToolOwnerOf;
 }
 
 /**
@@ -68,23 +74,16 @@ export interface StorageAuthorizationVaultOptions {
  * Supports all AuthorizationVault interface methods.
  */
 
-/**
- * Whether a consented tool id is one of `appId`'s: `app.tool`, or `app:tool` in a consent stored before 2.0, which is
- * read until 3.0 so stored consents survive the upgrade (BC2-045).
- */
-function isToolOfApp(toolId: string, appId: string): boolean {
-  // TODO(3.0): drop the 1.x `:` form
-  return toolId.startsWith(`${appId}${NAMESPACED_NAME_SEPARATOR}`) || toolId.startsWith(`${appId}:`);
-}
-
 export class StorageAuthorizationVault implements AuthorizationVault {
   private readonly storage: TypedStorage<AuthorizationVaultEntry>;
   private readonly namespace: string;
   private readonly pendingAuthTtlMs: number;
+  private readonly toolOwner?: ToolOwnerOf;
 
   constructor(storage: StorageAdapter | NamespacedStorage, options: StorageAuthorizationVaultOptions = {}) {
     this.namespace = options.namespace ?? 'vault';
     this.pendingAuthTtlMs = options.pendingAuthTtlMs ?? 10 * 60 * 1000;
+    this.toolOwner = options.toolOwner;
 
     // Create a namespaced view if we have a NamespacedStorage
     const namespacedStorage = this.isNamespacedStorage(storage) ? storage.namespace(this.namespace) : storage;
@@ -364,8 +363,11 @@ export class StorageAuthorizationVault implements AuthorizationVault {
 
     // Filter by consent - only return credentials for apps that have tools in consent selection
     const consentedToolIds = new Set(entry.consent.selectedToolIds);
+    const appIds = knownAppIdsOf(entry);
     return allCredentials.filter((cred) => {
-      return Array.from(consentedToolIds).some((toolId) => isToolOfApp(toolId, cred.appId));
+      return Array.from(consentedToolIds).some((toolId) =>
+        isConsentedToolOfApp(toolId, cred.appId, appIds, this.toolOwner),
+      );
     });
   }
 
@@ -404,7 +406,7 @@ export class StorageAuthorizationVault implements AuthorizationVault {
 
     // Check if any tool for this app is in consent selection
     const consentedToolIds = consent.selectedToolIds;
-    return consentedToolIds.some((toolId) => isToolOfApp(toolId, appId));
+    return consentedToolIds.some((toolId) => isConsentedToolOfApp(toolId, appId, knownAppIdsOf(entry), this.toolOwner));
   }
 
   async invalidateCredential(vaultId: string, appId: string, providerId: string, reason: string): Promise<void> {

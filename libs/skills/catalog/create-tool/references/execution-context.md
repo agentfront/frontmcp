@@ -113,8 +113,8 @@ this.fetch(url, {
 @FrontMcp({
   fetch: {
     egress: {
-      allow: ['orders.internal', '*.svc.cluster.local', '10.20.0.0/16'], // reached whatever their address; hosts are not resolved first
-      deny: ['10.20.9.0/24'], // refused over allow and allowPrivate
+      allow: ['orders.internal', '*.svc.cluster.local', '10.20.0.0/16'], // reached whatever their address, except a denied one
+      deny: ['10.20.9.0/24'], // refused over allow and allowPrivate, also when an allowed host resolves to it
     },
   },
 })

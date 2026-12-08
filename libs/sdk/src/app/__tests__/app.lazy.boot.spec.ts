@@ -11,6 +11,8 @@ import {
   App,
   Duty,
   event,
+  Flow,
+  FlowBase,
   FlowHooksOf,
   Job,
   JobContext,
@@ -309,6 +311,9 @@ class FlaggedFreeTool extends ToolContext {
   }
 }
 
+@Flow({ name: 'billing:sync', plan: { execute: ['run'] }, inputSchema: z.object({}), access: 'public' } as never)
+class LazyFlow extends FlowBase<never> {}
+
 const invoicePaid = event({ name: 'invoice.paid', payloadSchema: { invoiceId: z.string() } });
 
 describe('an app that cannot be lazy', () => {
@@ -316,6 +321,7 @@ describe('an app that cannot be lazy', () => {
     ['skills', { skills: [RefundsSkill] }, /skills/],
     ['jobs', { jobs: [NightlyJob] }, /jobs/],
     ['events', { events: [invoicePaid] }, /it declares events/],
+    ['flows', { flows: [LazyFlow] }, /it declares flows/],
     ['its own auth', { auth: { mode: 'public' } }, /auth/],
     ['a standalone scope', { standalone: true }, /standalone/],
     ['an entry with authorities', { tools: [GatedTool] }, /tool "gated".*authorities/],

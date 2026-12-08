@@ -5,7 +5,13 @@ import { ExecutionTimeoutError, withTimeout, type SemaphoreTicket } from '@front
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { CallToolRequestSchema, CallToolResultSchema, type AuthInfo } from '@frontmcp/protocol';
 
-import { argumentsAsParsed } from '../../builtin/authorities/authorities-input';
+import {
+  argumentsOf,
+  authorizedParseOf,
+  isStillAuthorized,
+  settledParse,
+  type AuthorizedParse,
+} from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import { completionEventsOf, completionOutputText } from '../../channel/sources/completion-events';
 import {
@@ -104,6 +110,9 @@ const stateSchema = z.object({
   outputError: z.any().optional(),
 });
 
+/** The agent a call names, as the flow's state holds it. */
+type CalledAgent = z.infer<typeof stateSchema>['agent'];
+
 // ============================================================================
 // Flow Plan
 // ============================================================================
@@ -183,6 +192,9 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
 
   logger = this.scopeLogger.child('CallAgentFlow');
 
+  /** The arguments `checkEntryAuthorities` parsed and decided on, which `validateInput` hands the agent. */
+  private authorizedParse?: AuthorizedParse;
+
   /** Whether the `invoke_<agent>` tool's flow already applied the agent's gates. */
   private get gatedByToolFlow(): boolean {
     return this.input.gatedBy === 'tools:call-tool';
@@ -240,6 +252,9 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
       progressToken,
       jsonRpcRequestId,
     });
+    // The `invoke_<agent>` tool's flow parsed these arguments with the agent's inputSchema and decided its authorities
+    // on them: the agent runs with them as they are, never a second parse of the parsed value
+    if (this.gatedByToolFlow) this.authorizedParse = authorizedParseOf(params, { value: params.arguments ?? {} });
     this.logger.verbose('parseInput:done');
   }
 
@@ -310,12 +325,24 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
     if (!agent) return;
 
     const metadata = agent.metadata as unknown as Record<string, unknown>;
-    const authorities = metadata['authorities'];
-    if (!authorities) {
+    if (!metadata['authorities']) {
       this.logger.verbose('checkEntryAuthorities:skip (no authorities on agent)');
       return;
     }
 
+    const stateInput = this.state.input;
+    // Rules on `input.*` decide on the arguments the agent receives: validateInput hands the agent this same parse,
+    // and sent ones that do not parse fail it there
+    const parsed = await settledParse(() => agent.parseInput(stateInput as never));
+    this.authorizedParse = authorizedParseOf(stateInput, parsed);
+    await this.enforceAuthorities(agent, argumentsOf(stateInput, parsed));
+    this.logger.verbose('checkEntryAuthorities:done');
+  }
+
+  /** Evaluate the agent's `authorities` on `input` (the parsed arguments), and refuse the call when they deny it. */
+  private async enforceAuthorities(agent: CalledAgent, input: Record<string, unknown>): Promise<void> {
+    const authorities = (agent.metadata as unknown as Record<string, unknown>)['authorities'];
+    if (!authorities) return;
     const engine = this.scope.authoritiesEngine;
     const ctxBuilder = this.scope.authoritiesContextBuilder;
     if (!engine || !ctxBuilder) {
@@ -325,16 +352,7 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
         deniedBy: AUTHORITIES_NOT_CONFIGURED,
       });
     }
-
     const authInfo = this.state.authInfo ?? {};
-    const stateInput = this.state.input;
-    const sent = ((stateInput as Record<string, unknown>)?.['arguments'] ?? stateInput ?? {}) as Record<
-      string,
-      unknown
-    >;
-    // Rules on `input.*` decide on the arguments the agent receives; sent ones that do not parse fail validateInput
-    const input = await argumentsAsParsed(() => agent.parseInput(stateInput as never), sent);
-
     const evalCtx = ctxBuilder.build(authInfo as Record<string, unknown>, input);
     const result = await engine.evaluate(authorities as import('@frontmcp/auth').AuthoritiesMetadata, evalCtx);
 
@@ -357,8 +375,25 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
         requiredScopes,
       });
     }
+  }
 
-    this.logger.verbose('checkEntryAuthorities:done');
+  /**
+   * The arguments the agent runs with: the parse `checkEntryAuthorities` decided on, so a Standard Schema whose result
+   * can change between parses never hands the agent a value its rules did not see. Arguments a hook changed since (the
+   * input replaced, its `arguments` assigned or edited in place) are parsed again, and `recheck` says to decide on them
+   * again.
+   */
+  private async parsedArgumentsFor(
+    agent: CalledAgent,
+    input: Parameters<CalledAgent['parseInput']>[0],
+  ): Promise<{ parsed: unknown; recheck: boolean }> {
+    const authorized = this.authorizedParse;
+    this.authorizedParse = undefined;
+    if (!isStillAuthorized(authorized, input)) {
+      return { parsed: await agent.parseInput(input), recheck: authorized !== undefined };
+    }
+    if ('error' in authorized.parsed) throw authorized.parsed.error;
+    return { parsed: authorized.parsed.value, recheck: false };
   }
 
   /**
@@ -538,9 +573,10 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
     }
     agentContext.mark('validateInput');
 
+    let argumentsFor: { parsed: unknown; recheck: boolean };
     try {
-      agentContext.input = await agent.parseInput(input);
-      this.logger.verbose('validateInput:done');
+      argumentsFor = await this.parsedArgumentsFor(agent, input);
+      agentContext.input = argumentsFor.parsed as typeof agentContext.input;
     } catch (err) {
       if (err instanceof z.ZodError) {
         throw new InvalidInputError('Invalid agent input', err.issues);
@@ -549,6 +585,8 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
       this.logger.error('validateInput: failed to parse input', err);
       throw new InvalidInputError('Unknown error occurred when trying to parse agent input');
     }
+    if (argumentsFor.recheck) await this.enforceAuthorities(agent, argumentsOf(input, { value: argumentsFor.parsed }));
+    this.logger.verbose('validateInput:done');
   }
 
   /**
@@ -682,7 +720,7 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
   async parseOutput() {
     const { agent, rawOutput } = this.state;
     if (!agent || rawOutput === undefined) return;
-    const parseResult = agent.safeParseOutput(rawOutput);
+    const parseResult = await agent.safeParseOutputAsync(rawOutput);
     if (parseResult.success) this.state.set('parsedOutput', parseResult.data);
     else this.state.set('outputError', parseResult.error);
   }

@@ -46,6 +46,8 @@ const RECORDS_NAMESPACE = 'records';
 const SLOTS_NAMESPACE = 'slots';
 
 const DEFAULT_PAGE_SIZE = 50;
+/** How often a running task reads its record for a cancel on a shared store without pub/sub (D1, Durable Objects). */
+export const CANCEL_POLL_INTERVAL_MS = 1000;
 const MAX_UPDATE_ATTEMPTS = 8;
 
 function recordKey(sessionId: string, taskId: string): string {
@@ -73,6 +75,7 @@ export class StorageTaskStore implements TaskStore {
   private readonly logger?: FrontMcpLogger;
   private readonly listFrom: TaskListSource;
   private readonly maxTtlMs: number;
+  private readonly cancelPollIntervalMs?: number;
 
   private readonly terminalCallbacks = new Map<string, Set<TaskTerminalCallback>>();
   private readonly terminalSubs = new Map<string, Unsubscribe>();
@@ -82,12 +85,13 @@ export class StorageTaskStore implements TaskStore {
   constructor(
     storage: NamespacedStorage,
     logger?: FrontMcpLogger,
-    options: { listFrom?: TaskListSource; maxTtlMs?: number } = {},
+    options: { listFrom?: TaskListSource; maxTtlMs?: number; cancelPollIntervalMs?: number } = {},
   ) {
     this.storage = storage;
     this.logger = logger;
     this.listFrom = options.listFrom ?? 'index';
     this.maxTtlMs = options.maxTtlMs ?? TASK_DEFAULTS.maxTtlMs;
+    this.cancelPollIntervalMs = options.cancelPollIntervalMs;
     this.rawRecords = storage.namespace(RECORDS_NAMESPACE);
     this.records = new TypedStorage(this.rawRecords);
     this.slots = storage.namespace(SLOTS_NAMESPACE);
@@ -192,14 +196,12 @@ export class StorageTaskStore implements TaskStore {
   private async writeOver(key: string, stored: string, record: TaskRecord, ttlSeconds: number): Promise<boolean> {
     const serialized = JSON.stringify(record);
     try {
-      if (!(await this.rawRecords.setIfEquals(key, stored, serialized))) return false;
+      return await this.rawRecords.setIfEquals(key, stored, serialized, { ttlSeconds });
     } catch (error) {
       if (!(error instanceof StorageNotSupportedError)) throw error;
       await this.rawRecords.set(key, serialized, { ttlSeconds });
       return true;
     }
-    await this.rawRecords.expireIfEquals(key, serialized, ttlSeconds);
-    return true;
   }
 
   async delete(taskId: string, sessionId: string): Promise<void> {
@@ -423,7 +425,7 @@ export class StorageTaskStore implements TaskStore {
     }
   }
 
-  async subscribeCancel(taskId: string, _sessionId: string, cb: TaskCancelCallback): Promise<TaskUnsubscribe> {
+  async subscribeCancel(taskId: string, sessionId: string, cb: TaskCancelCallback): Promise<TaskUnsubscribe> {
     const channel = CANCEL_CHANNEL_PREFIX + taskId;
     let set = this.cancelCallbacks.get(taskId);
     if (!set) {
@@ -431,6 +433,10 @@ export class StorageTaskStore implements TaskStore {
       this.cancelCallbacks.set(taskId, set);
     }
     set.add(cb);
+
+    if (!this.cancelSubs.has(taskId) && !this.storage.supportsPubSub() && this.cancelPollIntervalMs) {
+      this.cancelSubs.set(taskId, this.pollForCancel(taskId, sessionId, this.cancelPollIntervalMs));
+    }
 
     if (!this.cancelSubs.has(taskId) && this.storage.supportsPubSub()) {
       const unsubscribe = await this.storage.subscribe(channel, () => {
@@ -466,42 +472,59 @@ export class StorageTaskStore implements TaskStore {
     };
   }
 
-  async publishCancel(taskId: string, _sessionId: string): Promise<void> {
-    const channel = CANCEL_CHANNEL_PREFIX + taskId;
-    const fanOutLocal = () => {
-      const subs = this.cancelCallbacks.get(taskId);
-      if (!subs) return;
-      for (const fn of subs) {
-        try {
-          fn();
-        } catch {
-          // best effort
-        }
-      }
-    };
-    if (this.storage.supportsPubSub()) {
-      try {
-        await this.storage.publish(channel, '1');
-      } catch (err) {
-        this.logger?.error('[StorageTaskStore] failed to publish cancel; falling back to local callbacks', {
-          taskId,
-          error: err instanceof Error ? err.message : String(err),
+  /** Without pub/sub, a cancel made on another instance reaches this one when the record it polls says `cancelled`. */
+  private pollForCancel(taskId: string, sessionId: string, intervalMs: number): Unsubscribe {
+    let polling = false;
+    const timer = setInterval(() => {
+      if (polling) return;
+      polling = true;
+      this.records
+        .get(recordKey(sessionId, taskId))
+        .then((record) => {
+          if (record && !isTerminal(record.status)) return;
+          clearInterval(timer);
+          if (record?.status === 'cancelled') this.fanOutCancel(taskId);
+        })
+        .catch((error: unknown) =>
+          this.logger?.warn('[StorageTaskStore] failed to check a task for a cancel', {
+            taskId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        )
+        .finally(() => {
+          polling = false;
         });
-        // Same-process cancel subscribers still need to fire when pub/sub fails.
-        fanOutLocal();
-        return;
+    }, intervalMs);
+    (timer as { unref?: () => void }).unref?.();
+    return async () => clearInterval(timer);
+  }
+
+  private fanOutCancel(taskId: string): void {
+    const subs = this.cancelCallbacks.get(taskId);
+    if (!subs) return;
+    for (const fn of subs) {
+      try {
+        fn();
+      } catch {
+        // best effort
       }
-    } else {
-      const subs = this.cancelCallbacks.get(taskId);
-      if (subs) {
-        for (const fn of subs) {
-          try {
-            fn();
-          } catch {
-            // best effort
-          }
-        }
-      }
+    }
+  }
+
+  async publishCancel(taskId: string, _sessionId: string): Promise<void> {
+    if (!this.storage.supportsPubSub()) {
+      this.fanOutCancel(taskId);
+      return;
+    }
+    try {
+      await this.storage.publish(CANCEL_CHANNEL_PREFIX + taskId, '1');
+    } catch (err) {
+      this.logger?.error('[StorageTaskStore] failed to publish cancel; falling back to local callbacks', {
+        taskId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      // Same-process cancel subscribers still need to fire when pub/sub fails.
+      this.fanOutCancel(taskId);
     }
   }
 

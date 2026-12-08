@@ -1,7 +1,7 @@
 import { Duty, type DutyRunContext, type FrontMcpLogger } from '@frontmcp/sdk';
 
 import type { RememberPluginOptions } from '../remember.types';
-import { allOwnerIndexPattern, readIndexEntry } from './remember-owner-index';
+import { allOwnerIndexPattern, parseIndexEntry } from './remember-owner-index';
 import type { RememberStoreInterface } from './remember-store.interface';
 
 /** How often the sweep runs when `retention.sweepEvery` is not set. */
@@ -25,20 +25,41 @@ export class RememberRetentionSweep {
     let deleted = 0;
     for (const indexKey of await this.store.keys(allOwnerIndexPattern(this.keyPrefix))) {
       if (signal?.aborted) break;
-      const entry = await readIndexEntry(this.store, indexKey);
+      const storedIndex = await this.store.getValue<unknown>(indexKey);
+      const entry = parseIndexEntry(storedIndex);
       const maxAge = entry ? retention[entry.scope] : undefined;
       if (!entry || !maxAge || entry.createdAt + maxAge * 1000 > now) continue;
-      await this.store.delete(entry.key);
-      await this.store.delete(indexKey);
-      deleted++;
+      if (await this.deleteUnlessReplaced(indexKey, storedIndex, entry.key)) deleted++;
     }
     if (deleted > 0) this.logger?.info(`Remember retention: deleted ${deleted} values past their retention`);
     return deleted;
   }
 
+  /**
+   * Deletes a value and its index entry unless a write replaced them since the index was read. Writes put the index
+   * entry before the value, so an index entry unchanged after the value was read means the value read is the old one;
+   * a store with `deleteIfEquals` then deletes each only while it still holds what was read.
+   */
+  private async deleteUnlessReplaced(indexKey: string, storedIndex: unknown, valueKey: string): Promise<boolean> {
+    const storedValue = await this.store.getValue<unknown>(valueKey);
+    if (!sameStored(await this.store.getValue<unknown>(indexKey), storedIndex)) return false;
+    if (storedValue !== undefined) await this.deleteIfUnchanged(valueKey, storedValue);
+    await this.deleteIfUnchanged(indexKey, storedIndex);
+    return true;
+  }
+
+  private async deleteIfUnchanged(key: string, expected: unknown): Promise<void> {
+    if (this.store.deleteIfEquals) await this.store.deleteIfEquals(key, expected);
+    else await this.store.delete(key);
+  }
+
   async run(context: DutyRunContext): Promise<void> {
     await this.sweep(Date.now(), context.signal);
   }
+}
+
+function sameStored(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** The retention sweep as a `@Duty`, run every `retention.sweepEvery` in one process of the machine. */

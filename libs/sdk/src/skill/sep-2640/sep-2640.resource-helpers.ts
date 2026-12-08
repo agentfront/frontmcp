@@ -58,7 +58,12 @@ export function getSepServedSkills(scope: ScopeEntry): SkillEntry[] {
 export async function getExternalProviderSkills(scope: ScopeEntry): Promise<SkillMetadata[]> {
   const registry = scope.skills;
   if (registry?.getExternalProvider()?.isReadOnly() !== true) return [];
-  const { skills } = await registry.listSkills({ limit: Number.MAX_SAFE_INTEGER });
+  const skills: SkillMetadata[] = [];
+  for (;;) {
+    const page = await registry.listSkills({ offset: skills.length, limit: Number.MAX_SAFE_INTEGER });
+    skills.push(...page.skills);
+    if (!page.hasMore || page.skills.length === 0) break;
+  }
   return skills.filter((metadata) => !registry.findByName(metadata.name) && !brokenAgentSkillRule(metadata));
 }
 
@@ -196,7 +201,10 @@ export async function renderServedSkillMd(
 }
 
 async function readPublishedSkillMd(skill: SkillEntry, publishedDir: string): Promise<string> {
-  const skillMd = await readFileInside(joinPath(publishedDir, 'SKILL.md'), publishedDir);
+  const skillMd = await readFileInside(joinPath(publishedDir, 'SKILL.md'), publishedDir).catch((err: unknown) => {
+    if (isFileMissingError(err)) return undefined;
+    throw err;
+  });
   if (skillMd === undefined) {
     throw new SkillResourceNotFoundError(buildSkillUri(skill.getSkillPathSegments(), 'SKILL.md'));
   }

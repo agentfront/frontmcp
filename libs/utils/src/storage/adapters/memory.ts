@@ -8,7 +8,14 @@
 import { EventEmitter } from '#event-emitter';
 
 import { StorageOperationError } from '../errors';
-import type { MemoryAdapterOptions, MessageHandler, SetMemberOptions, SetOptions, Unsubscribe } from '../types';
+import type {
+  CompareAndSetOptions,
+  MemoryAdapterOptions,
+  MessageHandler,
+  SetMemberOptions,
+  SetOptions,
+  Unsubscribe,
+} from '../types';
 import { createGlobMatcher } from '../utils/pattern';
 import { parseStoredSet, serializeStoredSet, storedSetTtlMs } from '../utils/stored-set';
 import { expiresAtToTTL, isExpired, ttlToExpiresAt, validateOptionalTTL, validateTTL } from '../utils/ttl';
@@ -199,11 +206,17 @@ export class MemoryStorageAdapter extends BaseStorageAdapter {
     return this.expire(key, ttlSeconds);
   }
 
-  override async setIfEquals(key: string, expectedValue: string, value: string): Promise<boolean> {
+  override async setIfEquals(
+    key: string,
+    expectedValue: string,
+    value: string,
+    options?: CompareAndSetOptions,
+  ): Promise<boolean> {
     this.ensureConnected();
+    validateOptionalTTL(options?.ttlSeconds);
     const entry = this.store.get(key);
     if (!entry || isExpired(entry.expiresAt) || entry.value !== expectedValue) return false;
-    await this.doSet(key, value);
+    await this.doSet(key, value, options?.ttlSeconds === undefined ? undefined : { ttlSeconds: options.ttlSeconds });
     return true;
   }
 
@@ -238,7 +251,9 @@ export class MemoryStorageAdapter extends BaseStorageAdapter {
 
   private liveEntry(key: string): MemoryEntry | undefined {
     const entry = this.store.get(key);
-    return entry && !isExpired(entry.expiresAt) ? entry : undefined;
+    if (!entry || isExpired(entry.expiresAt)) return undefined;
+    this.touchLRU(key);
+    return entry;
   }
 
   async exists(key: string): Promise<boolean> {

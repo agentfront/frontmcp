@@ -5,7 +5,12 @@ import { FlowControl, type ScopeEntry } from '../common';
 import { type JobEntry } from '../common/entries/job.entry';
 import { type JobProgressTarget } from '../common/interfaces/job.interface';
 import { type FrontMcpLogger } from '../common/interfaces/logger.interface';
-import { type JobCleanup, type JobInterruptReason, type JobRetryConfig } from '../common/metadata/job.metadata';
+import {
+  MAX_JOB_TIMER_MS,
+  type JobCleanup,
+  type JobInterruptReason,
+  type JobRetryConfig,
+} from '../common/metadata/job.metadata';
 import { FrontMcpContextStorage, type FrontMcpContext } from '../context';
 import {
   InvalidInputError,
@@ -94,6 +99,14 @@ export interface JobAttemptRequest {
   progressTarget?: JobProgressTarget;
 }
 
+/**
+ * Where an attempt leaves how to settle the answer its flow returned: an answer a hook gave that no stage checked (one
+ * given after `finalize`, or by a hook that skipped it) is checked then, before the attempt returns it.
+ */
+export interface JobLateAnswer {
+  resultOf?: (answer: JobAttemptResult) => Promise<JobAttemptResult>;
+}
+
 /** What a successful attempt returns. */
 export interface JobAttemptResult {
   /** The job's result, as its `outputSchema` parses it. */
@@ -114,8 +127,9 @@ export async function runJobAttemptFlow(request: JobAttemptRequest): Promise<Job
   const scope = job.providers.getActiveScope();
   // The slot the attempt's `admit` stage takes is freed here, however the flow ends.
   const admission: JobAdmissionSlot | undefined = request.admission?.slot();
-  const run = () =>
-    scope.runFlowForOutput(EXECUTE_JOB_FLOW, {
+  const lateAnswer: JobLateAnswer = {};
+  const run = async () => {
+    const answer = await scope.runFlowForOutput(EXECUTE_JOB_FLOW, {
       job,
       input: request.input,
       attempt: request.attempt,
@@ -129,13 +143,17 @@ export async function runJobAttemptFlow(request: JobAttemptRequest): Promise<Job
         timeoutMs: request.timeoutMs,
         admission,
         progressTarget: request.progressTarget,
+        lateAnswer,
       },
     });
+    return lateAnswer.resultOf ? lateAnswer.resultOf(answer) : answer;
+  };
 
   try {
     const storage = contextStorageOf(scope);
-    if (!context || !storage || storage.getStore() === context) return await run();
-    return await storage.runWithContext(context, run);
+    return !context || !storage || storage.getStore() === context
+      ? await run()
+      : await storage.runWithContext(context, run);
   } finally {
     admission?.release();
   }
@@ -185,7 +203,8 @@ export async function runJobCleanup(
 ): Promise<void> {
   const cleanup = job.metadata.cleanup;
   if (!cleanup) return;
-  const { run, timeoutMs = DEFAULT_CLEANUP_TIMEOUT_MS } = typeof cleanup === 'function' ? { run: cleanup } : cleanup;
+  const run = typeof cleanup === 'function' ? cleanup : cleanup.run;
+  const timeoutMs = cleanupTimeoutMs(job);
   try {
     if (await outlasts(() => run(jobContext, reason), timeoutMs)) {
       logger.warn(`cleanup: the ${reason} cleanup did not finish within ${timeoutMs} ms`);
@@ -193,6 +212,12 @@ export async function runJobCleanup(
   } catch (error) {
     logger.warn(`cleanup: the ${reason} cleanup failed: ${toJobError(error).message}`);
   }
+}
+
+/** How long the job's `cleanup` may take: its own `timeoutMs`, else {@link DEFAULT_CLEANUP_TIMEOUT_MS}. */
+export function cleanupTimeoutMs(job: JobEntry): number {
+  const cleanup = job.metadata.cleanup;
+  return (typeof cleanup === 'object' ? cleanup.timeoutMs : undefined) ?? DEFAULT_CLEANUP_TIMEOUT_MS;
 }
 
 /** What the job's `cleanup` is told about why its attempt stopped, from the reason its signal was aborted with. */
@@ -210,6 +235,43 @@ export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<
     else signal.addEventListener('abort', aborted, { once: true });
     work.then(resolve, reject).finally(() => signal.removeEventListener('abort', aborted));
   });
+}
+
+/**
+ * `work`'s outcome, or a rejection with `signal`'s reason as soon as it aborts, or with `timedOut(timeoutMs)` once
+ * `timeoutMs` passes (no limit when unset or 0); `work` itself keeps going.
+ */
+export async function settledWithin<T>(
+  work: Promise<T>,
+  signal: AbortSignal | undefined,
+  timeoutMs: number | undefined,
+  timedOut: (timeoutMs: number) => Error,
+): Promise<T> {
+  if (!signal && !timeoutMs) return work;
+  const bound = new AbortController();
+  const follow = () => bound.abort(signal?.reason);
+  if (signal?.aborted) follow();
+  else signal?.addEventListener('abort', follow, { once: true });
+  const stopTimer = timeoutMs ? afterDelay(timeoutMs, () => bound.abort(timedOut(timeoutMs))) : undefined;
+  try {
+    return await untilAborted(work, bound.signal);
+  } finally {
+    stopTimer?.();
+    signal?.removeEventListener('abort', follow);
+  }
+}
+
+/** Call `fire` once `ms` passed, a delay longer than one timer holds included; answers a function that stops it. */
+export function afterDelay(ms: number, fire: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (left: number) => {
+    timer = setTimeout(
+      () => (left > MAX_JOB_TIMER_MS ? arm(left - MAX_JOB_TIMER_MS) : fire()),
+      Math.min(left, MAX_JOB_TIMER_MS),
+    );
+  };
+  arm(ms);
+  return () => clearTimeout(timer);
 }
 
 /** Wait `ms`, or reject with `signal`'s reason as soon as it aborts. */

@@ -157,8 +157,21 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +135 and +135: remote mode's dcr policy and its per-IP registration limit (#1707)
   // Then +1,458 and +1,458: the built-in request, session, tool call and auth counters (#1707)
   // Then +5,189 and +5,190: idempotency keys, file-based registration and their follow-ups (#1638, #1639)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_419_535 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_426_728 },
+  // Then +943 and +949: configs and app metadata parsed with the schemas of the keys they set (#948)
+  // Then +766 and +769: tool metadata parsed with the schemas of the keys it sets (#948)
+  // Then +172 and +172: z.instanceof(Object) passes a stand-in without building it (#948)
+  // Then +8 and +8: .loose() is a deferred chain method of lazy-zod (#948)
+  // Then +772 and +778: configs parse http and transport options by the keys they set (#948)
+  // Then +204 and +205: the well-known discovery flows load with their first request (#948)
+  // Then +394 and +388: stand-ins keep fewer fields and parse without zod's JIT, and leftovers leave startup (#948)
+  // Then +9,159 and +9,163: the review fixes of the 2.0 stack (name collisions, async output checks, flow owners)
+  // Then +325 and +321: the review follow-ups (consent bound to the registered app, agent authorities on one parse)
+  // Then +142 and +141: the #1773 review fixes (quoted Content-Type parameters, the landing page under throttle.global)
+  // Then +3,390 and +3,392: the #1783, #1803, #1823 and #1839 review fixes (ID-JAG endpoint checks, idempotent replays)
+  // Then +771 and +776: the last #1839 review fixes (name groups, refused structuredContent, global providers in app flows)
+  // Then +611 and +611: the #1839 re-review fixes (connect links with a code where no browser binds them, idempotent UI replays)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_437_192 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_444_401 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -240,7 +253,18 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +134: remote mode's dcr policy and its per-IP registration limit (#1707)
 // Then +14: the built-in request, session, tool call and auth counters (#1707)
 // Then +8,448: idempotency keys, file-based registration and their follow-ups (#1638, #1639)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 828_636;
+// Then +262: configs and app metadata parsed with the schemas of the keys they set (#948)
+// Then +823: tool metadata parsed with the schemas of the keys it sets (#948)
+// Then +159: z.instanceof(Object) passes a stand-in without building it (#948)
+// Then +6: .loose() is a deferred chain method of lazy-zod (#948)
+// Then +90: configs parse http and transport options by the keys they set (#948)
+// Then +61: the well-known discovery flows load with their first request (#948)
+// Then +356: stand-ins keep fewer fields and parse without zod's JIT, and leftovers leave startup (#948)
+// Then +820: the review fixes of the 2.0 stack (name collisions, async output checks, flow owners)
+// Then +101: the #1773 review fixes (quoted Content-Type parameters, the landing page under throttle.global)
+// Then +1,790: the #1783, #1803, #1823 and #1839 review fixes (ID-JAG endpoint checks, idempotent replays)
+// Then +20: the #1839 re-review fixes (connect links with a code where no browser binds them, idempotent UI replays)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 833_124;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

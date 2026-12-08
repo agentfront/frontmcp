@@ -1,5 +1,6 @@
 import { Tool } from '@frontmcp/sdk';
 
+import { requestKeyOf } from '../runs/run-continuation';
 import { CodeCallRunStoreToken } from '../runs/run-record.types';
 import type { CodeCallExecuteResult } from './execute.schema';
 import { CodeCallScriptTool } from './execute.tool';
@@ -27,13 +28,21 @@ import {
   outputSchema: resumeToolOutputSchema,
 })
 export default class ResumeTool extends CodeCallScriptTool {
+  private resumeRequest = '';
+
+  protected requestKey(): string {
+    return this.resumeRequest;
+  }
+
   async execute({ runId, arguments: sentArguments }: ResumeToolInput): Promise<CodeCallExecuteResult> {
+    this.resumeRequest = requestKeyOf('codecall.resume', { runId, arguments: sentArguments });
     const runs = this.tryGet(CodeCallRunStoreToken);
     if (!runs?.keepsResultsOf(this)) throw runNotFoundError(runId);
     const carried = this.carriedContinuation();
     const run = await readPausedRun(runs, runId, this);
     if (carried && (carried.runId !== runId || carried.pauseId !== run.pause.id)) throw runAlreadyContinuedError(runId);
-    // A client's retry repeats the request that stopped the run: its arguments were applied then, to the call they named
+    // A client's retry repeats the request that stopped the run: its arguments were applied then, to the call they named,
+    // and a pause kept before any call holds them
     return this.continuePausedRun(run, this.isInputRetry() ? undefined : sentArguments);
   }
 }

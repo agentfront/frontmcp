@@ -184,7 +184,10 @@ export {
   isLocalMode,
   isRemoteMode,
   isOrchestratedMode,
+  requiresSignedInBrowser,
   isOrchestratedLocal,
   isOrchestratedRemote,
   allowsPublicAccess,
+  admitsAnonymousCallers,
+  discoversRemoteEndpoints,
 } from './utils';

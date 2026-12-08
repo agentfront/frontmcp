@@ -217,6 +217,47 @@ describe('frontmcp upgrade across majors (1.x and 2.0 catalogs)', () => {
     expect(read(projectDir, 'test/auth.spec.ts')).toBe(AUTH_TEST);
   });
 
+  itWithShellStub(
+    'follows Remember options held in a variable, adds @upstash/redis, and keeps code a namespace runs',
+    () => {
+      const projectDir = createProject('2.0.0-rc.1');
+      projects.push(projectDir);
+      const manifestFile = path.join(projectDir, 'package.json');
+      const manifest = JSON.parse(read(projectDir, 'package.json')) as { dependencies: Record<string, string> };
+      manifest.dependencies['@vercel/kv'] = '^3.0.0';
+      fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+      const remember =
+        "import { RememberPlugin } from '@frontmcp/plugin-remember';\n" +
+        "const remember = { type: 'vercel-kv' as const };\n" +
+        'export const plugins = [RememberPlugin.init(remember)];\n';
+      const mounts =
+        "import { App } from '@frontmcp/sdk';\n" +
+        "export const configured = App.esm('@acme/tools', { namespace: void configure() });\n" +
+        "export function mount(undefined: string) { return App.esm('@acme/other', { namespace: undefined }); }\n";
+      fs.writeFileSync(path.join(projectDir, 'src', 'remember.ts'), remember);
+      fs.writeFileSync(path.join(projectDir, 'src', 'mounts.ts'), mounts);
+      const binDir = path.join(projectDir, '.stub-bin');
+      fs.mkdirSync(binDir);
+      fs.writeFileSync(path.join(binDir, 'npm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+      const { stdout, stderr, exitCode } = runCli(cli, ['upgrade', '--to', '2.0.0'], projectDir, {
+        PATH: `${binDir}${path.delimiter}${process.env['PATH'] ?? ''}`,
+      });
+
+      expect(stderr).toBe('');
+      expect(exitCode).toBe(0);
+      expect(read(projectDir, 'src/remember.ts')).toContain(
+        "const remember = { type: 'upstash' as const, url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] };",
+      );
+      expect(read(projectDir, 'src/mounts.ts')).toBe(mounts);
+      expect(stdout).toContain('src/mounts.ts:2  BC2-044:');
+      expect(JSON.parse(read(projectDir, 'package.json')).dependencies).toMatchObject({
+        '@vercel/kv': '^3.0.0',
+        '@upstash/redis': '^1.34.0',
+      });
+    },
+  );
+
   it('runs no fix at all for a project on 2.0.0 that is already at the target', () => {
     const projectDir = createProject('2.0.0');
     projects.push(projectDir);

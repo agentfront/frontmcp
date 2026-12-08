@@ -21,6 +21,7 @@ import {
   LogLevel,
   Provider,
   ProviderScope,
+  ScopeEntry,
   Tool,
   ToolContext,
   type FlowCtxOf,
@@ -255,6 +256,20 @@ describe('server providers: one instance per server', () => {
     expect(second.providers.get(Pool)).toBeInstanceOf(Pool);
   });
 
+  it('shuts the shared providers down after every scope settled when one fails to dispose, then throws', async () => {
+    const instance = await start({ splitByApp: true });
+    started.push(instance);
+    const [first, second] = instance.getScopes() as Scope[];
+    const refusal = new Error('first scope refused');
+    jest.spyOn(first, 'dispose').mockRejectedValue(refusal);
+    const secondDisposed = jest.spyOn(second, 'dispose');
+
+    await expect(instance.disposeScopes()).rejects.toBe(refusal);
+
+    expect(secondDisposed).toHaveBeenCalled();
+    expect(phases).toContain('shutdown:pool');
+  });
+
   it('serves the same instance to the tools of every endpoint of one server', async () => {
     // A fetch handler is never shut down: it serves every endpoint of one server
     const handler = await FrontMcpInstance.createFetchHandler(config({ providers: [Pool, EndpointCache, Auditor] }));
@@ -278,6 +293,19 @@ describe('server providers: one instance per server', () => {
 
     expect(instance.getScopes().length).toBe(2);
     expect(sweeps).toEqual({ built: 1, ready: 1 });
+  });
+
+  it("shows a @Duty server provider on every endpoint's /readyz", async () => {
+    const instance = await start({ splitByApp: true, providers: [Pool, SweepDuty] });
+    started.push(instance);
+    await instance.emitProvidersReady();
+
+    const scopes = instance.getScopes() as Scope[];
+    for (const scope of scopes) {
+      expect(scope.healthProbes.map((probe) => probe.name)).toContain('duty:sweep');
+      const readiness = await scope.healthService?.getReadyz();
+      expect(readiness?.probes?.['duty:sweep']).toBeDefined();
+    }
   });
 
   it('keeps a provider built per request in each endpoint, as before', async () => {
@@ -326,6 +354,35 @@ describe('server providers: one instance per server', () => {
 
     await expect(instance.ready).rejects.toThrow(PerEndpointProviderError);
     await expect(createContainer({ apps: [CachedApp] })).rejects.toThrow(PerEndpointProviderError);
+  });
+
+  it('splits a token declared twice by its last declaration, which replaces the first', async () => {
+    const token = Symbol('replaced');
+    const instance = await start({
+      splitByApp: true,
+      providers: [
+        Pool,
+        { provide: token, inject: () => [ScopeEntry] as const, useFactory: (scope: ScopeEntry) => ({ scope }) },
+        { provide: token, useValue: { replaced: true } },
+      ],
+    });
+    started.push(instance);
+
+    for (const scope of instance.getScopes() as Scope[]) expect(scope.providers.get(token)).toEqual({ replaced: true });
+  });
+
+  it('shares a token whose later declaration is GLOBAL over an earlier per-request one', async () => {
+    const token = Symbol('shared-override');
+    const instance = await start({
+      providers: [
+        Pool,
+        { provide: token, scope: ProviderScope.CONTEXT, useFactory: () => ({ perRequest: true }) },
+        { provide: token, useValue: { shared: true } },
+      ],
+    });
+    started.push(instance);
+
+    expect((instance.getScopes()[0] as Scope).providers.get(token)).toEqual({ shared: true });
   });
 
   it('takes perEndpoint on an object provider too', async () => {

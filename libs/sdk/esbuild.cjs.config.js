@@ -41,19 +41,40 @@ const COLD_CHUNKS = {
     'job/job-run-access.ts',
     'job/job-permission.guard.ts',
   ),
+  // What chunks/http.js held that a server on the Streamable HTTP transport in public mode never runs (#948): UI tools,
+  // the registry card, the landing page, SSE and IPC transports, event stores and stdio identity
+  'http-extras': sourcePaths(
+    'tool/ui/',
+    'mcp-registry/',
+    'landing-page/',
+    'transport/stdio-revision-router.ts',
+    'transport/event-stores/redis.event-store.ts',
+    'transport/event-stores/event-store.factory.ts',
+    'transport/adapters/polyfills/',
+    'transport/adapters/sse-transport.ts',
+    'transport/adapters/base-sse-transport.ts',
+    'transport/ipc-server.transport.ts',
+    'transport/persistent-session-owner.ts',
+    'workflow/trigger/',
+    'auth/stdio-identity.ts',
+  ),
   'shared-server': sourcePaths('shared/'),
   elicitation: sourcePaths('elicitation/'),
   'direct-client': sourcePaths('direct/'),
   ha: sourcePaths('ha/', 'transport/bus/', 'transport/relay/'),
   'storage-sqlite': ['libs/storage-sqlite/'],
+  clients: sourcePaths('event-client/', 'skill-client/'),
 };
 
 const LAZY_AUTH = 'lazy-auth';
-// The facade loads @frontmcp/auth on its first read, which a server without auth never makes: it reads ./schemas (#948)
+// The facade reads the names @frontmcp/auth/schemas has from there, and loads @frontmcp/auth on the first read of any
+// other name, which a server without auth or in public mode never makes (#948)
 const LAZY_AUTH_FACADE = `import*as auth from "${LAZY_AUTH}:facade";
 export*from "${LAZY_AUTH}:names";
+const light=()=>require("@frontmcp/auth/schemas");
 const loadAuth=()=>Object.setPrototypeOf(auth,require("@frontmcp/auth"));
-Object.setPrototypeOf(auth,new Proxy({},{get:(_,name)=>loadAuth()[name],has:(_,name)=>name in loadAuth()}));`;
+const owner=(name)=>name in light()?light():loadAuth();
+Object.setPrototypeOf(auth,new Proxy({},{get:(_,name)=>owner(name)[name],has:(_,name)=>name in light()||name in loadAuth()}));`;
 
 const lazyAuth = {
   name: LAZY_AUTH,

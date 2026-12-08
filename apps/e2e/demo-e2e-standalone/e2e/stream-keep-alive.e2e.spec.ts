@@ -2,7 +2,8 @@
  * E2E: an open MCP stream sends keep-alive comments at `transport.sse.heartbeatMs` while it has nothing else to send,
  * so a proxy's idle timeout does not cut a long tool call (#1479). The server's heartbeat is 300 ms and its tool waits
  * 1.2 s without a byte: the Streamable HTTP response and `GET` streams, the 2026-07-28 request stream and the legacy
- * SSE stream each receive comments, and the call's answer still arrives whole.
+ * SSE stream each receive comments, and the call's answer still arrives whole. A 2026-07-28 request stream the client
+ * cancels while its tool still waits runs its closing stages at once, not when the tool ends.
  */
 import { expect, test } from '@frontmcp/testing';
 
@@ -156,6 +157,50 @@ test.describe('MCP stream keep-alive', () => {
     const text = await readUntil(response, (sent) => answered(sent, 3));
     expect(comments(framesBeforeMessage(text), ': keep-alive')).toBeGreaterThanOrEqual(2);
     expect(answerOf(text, 3).result?.content?.[0]?.text).toContain('waited 1200 ms');
+  });
+
+  test('runs the closing stages of a 2026-07-28 request stream at once when the client cancels it', async ({
+    server,
+    mcp,
+  }) => {
+    const response = await fetch(`${server.info.baseUrl}/`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: JSON_AND_SSE,
+        'mcp-protocol-version': '2026-07-28',
+        'mcp-method': 'tools/call',
+        'mcp-name': 'slow-wait',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: {
+          name: 'slow-wait',
+          arguments: { ms: 5000 },
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientInfo': { name: 'keep-alive-e2e', version: '1' },
+            'io.modelcontextprotocol/clientCapabilities': {},
+            progressToken: 'keep-alive-5',
+          },
+        },
+      }),
+    });
+    // The first keep-alive shows the stream is open while the tool waits; readUntil then cancels it
+    await readUntil(response, (sent) => comments(framesOf(sent), ': keep-alive') >= 1);
+    const cancelledAt = Date.now();
+
+    let closedAt: number | undefined;
+    for (let attempt = 0; attempt < 30 && closedAt === undefined; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const log = (await mcp.tools.call('closed-requests', {})).json<{ closed: { name: string; at: number }[] }>();
+      closedAt = log.closed.find((entry) => entry.name === 'slow-wait' && entry.at >= cancelledAt - 1000)?.at;
+    }
+
+    expect(closedAt).toBeDefined();
+    expect((closedAt as number) - cancelledAt).toBeLessThan(2000);
   });
 
   test('keeps the legacy SSE stream alive after its endpoint event', async ({ server }) => {

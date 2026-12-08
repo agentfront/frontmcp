@@ -1,15 +1,16 @@
 // A local-mode server whose authProvidersVault keeps credentials in its SQLite auth.tokenStorage
 // (e2e/local-auth-auth-providers-storage.e2e.spec.ts), and two global providers (e2e/local-auth-global-providers).
-// INSTANCE_NAME tells the credentials of each process apart.
+// INSTANCE_NAME tells the credentials of each process apart. GITHUB_ON_REVOKE=1 gives github an onRevoke.
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
-import { AuthProvidersApp, recordCallerFields } from './apps/auth-providers';
+import { AuthProvidersApp, recordCallerFields, upstreamRevocations } from './apps/auth-providers';
 
 const port = parseInt(process.env['PORT'] ?? '3160', 10);
 const instanceName = process.env['INSTANCE_NAME'] ?? 'instance';
 const apiKey = 'sk-test-auth-providers';
 // Options accepted but not applied yet, which the server names at startup (e2e/local-auth-unapplied-options.e2e.spec.ts)
 const unappliedOptions = process.env['AUTH_PROVIDERS_UNAPPLIED_OPTIONS'] === '1';
+const githubOnRevoke = process.env['GITHUB_ON_REVOKE'] === '1';
 
 let acquisitions = 0;
 let serverKeys = 0;
@@ -48,6 +49,7 @@ let serverKeys = 0;
           recordCallerFields('github', context);
           return { type: 'bearer', token: `github-${instanceName}-${++acquisitions}` };
         },
+        ...(githubOnRevoke && { onRevoke: async () => void upstreamRevocations.github++ }),
       },
       ...['server-key', 'rotating-key'].map((name) => ({
         name,

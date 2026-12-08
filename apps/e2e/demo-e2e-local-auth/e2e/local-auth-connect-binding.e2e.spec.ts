@@ -47,6 +47,42 @@ async function connectLinkFor(client: McpTestClient): Promise<string> {
   return authUrl;
 }
 
+/** One raw 2026-07-28 request (no session), signed in with a bearer token. */
+async function call20260728(
+  baseUrl: string,
+  token: string,
+  params: Record<string, unknown>,
+): Promise<{ result?: Record<string, unknown>; error?: { code: number } }> {
+  const response = await fetch(baseUrl, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      authorization: `Bearer ${token}`,
+      'mcp-protocol-version': '2026-07-28',
+      'mcp-method': 'tools/call',
+      'mcp-name': String(params['name']),
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        ...params,
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          'io.modelcontextprotocol/clientCapabilities': URL_ELICITATION,
+          'io.modelcontextprotocol/clientInfo': { name: 'connect-binding-e2e', version: '1.0.0' },
+        },
+      },
+    }),
+  });
+  const text = (await response.text()).trim();
+  const frames = text.startsWith('event:') || text.startsWith('data:') ? text.split(/\r?\n/) : [];
+  const last = frames.filter((line) => line.startsWith('data:')).pop();
+  return JSON.parse(last ? last.slice('data:'.length) : text);
+}
+
 function submit(
   browser: BrowserFetch,
   baseUrl: string,
@@ -106,6 +142,18 @@ describe('a connect link bound to the signed-in browser (default in local mode)'
       expect((await bob.tools.call('ticketing-status', {})).isError).toBe(true);
     } finally {
       await alice.disconnect();
+      await bob.disconnect();
+    }
+  });
+
+  it("is signed as a 2.0 link, a kind a 1.x server, which checks no browser, doesn't accept", async () => {
+    const bob = await signedInClient(baseUrl, newBrowser(), 'sk-test-bob');
+    try {
+      const token = new URL(await connectLinkFor(bob)).searchParams.get('token') ?? '';
+      const signed = JSON.parse(Buffer.from(token, 'base64url').toString('utf8')) as { data: { kind: string } };
+
+      expect(signed.data.kind).toBe('authproviders-connect.v2');
+    } finally {
       await bob.disconnect();
     }
   });
@@ -208,6 +256,151 @@ describe('a connect link with authProvidersVault.confirmationCode', () => {
       expect(await (await browser(connectUrl, { redirect: 'manual' })).text()).not.toContain('confirmationCode');
     } finally {
       await bob.disconnect();
+    }
+  });
+
+  it('gives a 2026-07-28 retry that carries the answer to its URL elicitation a link that asks for no code', async () => {
+    const browser = newBrowser();
+    const token = await signInWithApiKey(baseUrl, {
+      clientId: CLIENT_ID,
+      redirectUri: REDIRECT_URI,
+      apiKey: 'sk-test-bob',
+      browser,
+    });
+    const first = await call20260728(baseUrl, token, { name: 'ticketing-status', arguments: {} });
+
+    const retry = await call20260728(baseUrl, token, {
+      name: 'ticketing-status',
+      arguments: {},
+      inputResponses: { 'connect-ticketing': { action: 'accept', content: {} } },
+      requestState: first.result?.['requestState'],
+    });
+    const connectUrl = String((retry.result?.['_meta'] as ConnectAnswerData | undefined)?.authUrl);
+
+    expect(retry.result?.['isError']).toBe(true);
+    expect(JSON.stringify(retry.result)).not.toMatch(/confirmation code/i);
+    expect(await (await browser(connectUrl, { redirect: 'manual' })).text()).not.toContain('confirmationCode');
+    expect(await (await submit(browser, baseUrl, connectUrl, 'tk_bob_r3tr')).text()).toContain('is now connected');
+  });
+});
+
+describe('a connect link of a user in a tenant (auth.tenant)', () => {
+  let server: TestServer;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    server = await startServer({ TENANT: 'true' });
+    baseUrl = server.info.baseUrl;
+  }, 90000);
+
+  afterAll(async () => {
+    if (server) await server.stop();
+  });
+
+  it('is refused in a browser signed in as the same subject in another tenant', async () => {
+    const tenantABrowser = newBrowser();
+    const tenantBBrowser = newBrowser();
+    const inTenantA = await signedInClient(baseUrl, tenantABrowser, 'sk-tenant-a');
+    const inTenantB = await signedInClient(baseUrl, tenantBBrowser, 'sk-tenant-b');
+    try {
+      const connectUrl = await connectLinkFor(inTenantB);
+
+      const pageInTenantA = await tenantABrowser(connectUrl, { redirect: 'manual' });
+      const plantedInTenantA = await submit(tenantABrowser, baseUrl, connectUrl, 'tk_planted_0000');
+      const connected = await submit(tenantBBrowser, baseUrl, connectUrl, 'tk_tenant_b0b0');
+
+      expect(pageInTenantA.status).toBe(403);
+      expect(plantedInTenantA.status).toBe(403);
+      expect(await connected.text()).toContain('is now connected');
+      expect((await inTenantB.tools.call('ticketing-status', {})).json<{ keyEndsWith: string }>()).toEqual({
+        keyEndsWith: 'b0b0',
+      });
+      expect((await inTenantA.tools.call('ticketing-status', {})).isError).toBe(true);
+    } finally {
+      await inTenantA.disconnect();
+      await inTenantB.disconnect();
+    }
+  });
+});
+
+describe('a connect link with confirmationCode on a server that binds no link to a browser', () => {
+  let server: TestServer;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    server = await startServer({ REQUIRE_SIGNED_IN_BROWSER: 'false', CONFIRMATION_CODE: 'true' });
+    baseUrl = server.info.baseUrl;
+  }, 90000);
+
+  afterAll(async () => {
+    if (server) await server.stop();
+  });
+
+  it('gives a client without URL-mode elicitation no link that skips the code', async () => {
+    const alice = await signedInClient(baseUrl, newBrowser(), 'sk-test-alice');
+    try {
+      const result = await alice.tools.call('ticketing-status', {});
+
+      expect(result.isError).toBe(true);
+      expect((result.raw._meta as ConnectAnswerData | undefined)?.authUrl).toBeUndefined();
+      expect(JSON.stringify(result.raw)).not.toContain('/oauth/connect');
+    } finally {
+      await alice.disconnect();
+    }
+  });
+
+  it('takes a value through the elicited link only with its code, in any browser', async () => {
+    const strangerBrowser = newBrowser();
+    const bob = await signedInClient(baseUrl, newBrowser(), 'sk-test-bob', URL_ELICITATION);
+    try {
+      const refused = await bob.tools.call('ticketing-status', {});
+      expect(refused.error?.code).toBe(-32042);
+      const asked = (refused.error?.data as ConnectAnswerData | undefined)?.elicitations?.[0];
+      const code = asked?.message.match(/confirmation code: (\S+)$/)?.[1] ?? '';
+      const url = asked?.url ?? '';
+
+      const withoutCode = await submit(strangerBrowser, baseUrl, url, 'tk_planted_0000', '');
+      const withCode = await submit(strangerBrowser, baseUrl, url, 'tk_bob_c0de', code);
+
+      expect(await withoutCode.text()).toContain('The confirmation code does not match this link.');
+      expect(await withCode.text()).toContain('is now connected');
+      expect((await bob.tools.call('ticketing-status', {})).json<{ keyEndsWith: string }>()).toEqual({
+        keyEndsWith: 'c0de',
+      });
+    } finally {
+      await bob.disconnect();
+    }
+  });
+});
+
+describe("a connect link of a user whose tenant is the token's audience (auth.tenant: 'aud')", () => {
+  let server: TestServer;
+
+  beforeAll(async () => {
+    server = await startServer({ TENANT: 'aud' });
+  }, 90000);
+
+  afterAll(async () => {
+    if (server) await server.stop();
+  });
+
+  it('opens in the browser its user signed in with', async () => {
+    const baseUrl = server.info.baseUrl;
+    const browser = newBrowser();
+    const alice = await signedInClient(baseUrl, browser, 'sk-test-alice');
+    try {
+      const connectUrl = await connectLinkFor(alice);
+
+      const page = await browser(connectUrl, { redirect: 'manual' });
+      const connected = await submit(browser, baseUrl, connectUrl, 'tk_alice_aud0');
+
+      expect(page.status).toBe(200);
+      expect(await connected.text()).toContain('is now connected');
+      expect((await alice.tools.call('ticketing-status', {})).json<{ keyEndsWith: string }>()).toEqual({
+        keyEndsWith: 'aud0',
+      });
+    } finally {
+      await alice.disconnect();
     }
   });
 });

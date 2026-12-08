@@ -31,6 +31,29 @@ describe('httpOptionsSchema', () => {
       }
     });
 
+    it.each(['65536', '0', '-1', '3000.5', 'abc'])('skips PORT=%s, which no socket can listen on', (envPort) => {
+      const originalPort = process.env['PORT'];
+      process.env['PORT'] = envPort;
+      try {
+        expect(httpOptionsSchema.parse({ port: 3100 }).port).toBe(3100);
+        expect(httpOptionsSchema.parse({ port: 65535 }).port).toBe(65535);
+      } finally {
+        if (originalPort === undefined) delete process.env['PORT'];
+        else process.env['PORT'] = originalPort;
+      }
+    });
+
+    it('takes PORT=65535, the highest port', () => {
+      const originalPort = process.env['PORT'];
+      process.env['PORT'] = '65535';
+      try {
+        expect(httpOptionsSchema.parse({ port: 3100 }).port).toBe(65535);
+      } finally {
+        if (originalPort === undefined) delete process.env['PORT'];
+        else process.env['PORT'] = originalPort;
+      }
+    });
+
     it('should apply default entryPath of empty string', () => {
       const result = httpOptionsSchema.parse({});
       expect(result.entryPath).toBe('');

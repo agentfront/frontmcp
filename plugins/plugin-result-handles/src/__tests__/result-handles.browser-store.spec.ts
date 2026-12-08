@@ -75,3 +75,32 @@ describe('ResultHandlesPlugin on Node', () => {
     expect(() => ResultHandlesPlugin.init({ storage: sqliteStorage })).not.toThrow();
   });
 });
+
+describe('ResultHandlesPlugin in the startup report of state kept in memory', () => {
+  const inMemory = (options: ResultHandlesPluginOptionsInput) => ResultHandlesPlugin.browserStores(options)[0].inMemory;
+  const savedRedisUrl = process.env['REDIS_URL'];
+
+  afterEach(() => {
+    if (savedRedisUrl === undefined) delete process.env['REDIS_URL'];
+    else process.env['REDIS_URL'] = savedRedisUrl;
+  });
+
+  it.each([[{}], [{ storage: { type: 'memory' } }], [{ storage: {} }]] as Array<[ResultHandlesPluginOptionsInput]>)(
+    'names a memory storage (%o)',
+    (options) => {
+      delete process.env['REDIS_URL'];
+
+      expect(inMemory(options)).toEqual({
+        store: 'ResultHandlesPlugin folded answers',
+        option: "ResultHandlesPlugin storage: { type: 'redis' }",
+      });
+    },
+  );
+
+  it('leaves out a Redis storage and an auto storage that detects Redis', () => {
+    process.env['REDIS_URL'] = 'redis://127.0.0.1:6379';
+
+    expect(inMemory({})).toBeUndefined();
+    expect(inMemory({ storage: redisStorage })).toBeUndefined();
+  });
+});

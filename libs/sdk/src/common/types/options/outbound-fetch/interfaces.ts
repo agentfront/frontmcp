@@ -37,13 +37,16 @@ export interface OutboundFetchOptionsInterface {
 
   /**
    * Where `this.fetch()` may connect. By default it refuses loopback, private, link-local and cloud metadata
-   * addresses, checked after DNS on each redirect hop, and connects to the address it checked.
+   * addresses, checked after DNS on each redirect hop, and connects to the address it checked. Where `fetch` goes
+   * through a proxy dispatcher, or a request passes its own `dispatcher`, each hop is checked before it is sent and the
+   * connection resolves the name again.
    */
   egress?: FetchEgressOptionsInterface;
 }
 
 /**
- * The destinations `this.fetch()` may reach. A `deny` entry wins over an `allow` entry, which wins over the defaults.
+ * The destinations `this.fetch()` may reach. A `deny` entry wins over an `allow` entry, which wins over the defaults:
+ * a `deny` address or CIDR refuses a host an `allow` entry names when its DNS answer holds that address.
  * An entry is a host (`api.internal`, or `*.internal` for its subdomains), an IP address or a CIDR (`10.0.0.0/8`).
  */
 export interface FetchEgressOptionsInterface {
@@ -54,9 +57,15 @@ export interface FetchEgressOptionsInterface {
    */
   allowPrivate?: boolean;
 
-  /** Destinations reached whatever their address. A host listed here is not resolved first. @default [] */
+  /**
+   * Destinations reached whatever their address, except an address a `deny` entry lists. A host listed here is
+   * resolved only while `deny` lists an address or CIDR. @default []
+   */
   allow?: string[];
 
-  /** Destinations always refused. @default [] */
+  /**
+   * Destinations always refused, over `allow` and `allowPrivate`. An address or CIDR entry also refuses a host whose DNS
+   * answer holds it. @default []
+   */
   deny?: string[];
 }

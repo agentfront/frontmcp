@@ -112,6 +112,10 @@ On a Cloudflare Worker, keep memories in D1 (`storage: { type: 'cloudflare-d1' }
 RememberPlugin.init({ type: 'storage', storage: { type: 'cloudflare-d1' } });
 ```
 
+The servers built from one `init()` with `type: 'storage'` share its store, each with a lease of its own: the store
+connects when the first of them starts and disconnects when the last of them stops, also on a shared
+`FrontMcpContainer`. A server that starts while it disconnects waits, then connects a new one.
+
 A browser build (`create()` in a web page, WebMCP) has no TCP socket for Redis: there `'redis'` and `'redis-client'`
 throw `BrowserStoreUnavailableError` from `init()`, and `'global-store'` on a Redis `redis` throws it when the server
 starts, before anything connects. The message names `type: 'memory'`. Upstash, over HTTPS, is allowed.
@@ -152,12 +156,24 @@ conversation-sized state a `ttl`.
 
 ## Privacy
 
-- **Erase a user.** `this.get(RememberEraserToken).eraseOwner({ userId })` deletes every value a user stored in the
-  `session`, `user` and `tool` scopes, in every session, for account deletion and privacy requests. Pass `issuer`
-  (the token's `iss`) and `tenant` when your tokens carry them, as user memory is keyed by them; `{ sessionId }` erases
-  one session. `this.remember.forgetAll()` does the same for the caller. `global` values belong to no one and stay.
+- **Erase a user.** `this.get(RememberEraserToken).eraseOwner({ userId, issuer, tenant })` deletes every value a user
+  stored in the `session`, `user` and `tool` scopes, in every session, for account deletion and privacy requests.
+  User memory is keyed by the token's `iss` and the caller's tenant (`auth.tenant`) as well as the user id, so pass
+  the same `issuer` and `tenant` the user's tokens carry: with a user id alone it finds nothing of a user whose tokens
+  name an issuer, and resolves to 0. In-process callers (`create()`, `connect()`) have the issuer `direct`. Inside a
+  request, `eraseOwner({ authInfo: this.getAuthInfo() })` keys the caller exactly as the accessor does.
+  `{ sessionId }` erases one session. `this.remember.forgetAll()` does the same for the caller. `global` values belong
+  to no one and stay.
+- **What erasure finds.** User values are found by the user's identity. Session and tool values live under a session
+  id: a signed-in user's are found by the owner index written beside each value. Values stored before 2.0,
+  or in a session before the caller signed in, have no index entry: erase them with `eraseOwner({ sessionId })`, or
+  let their TTL expire them. Quotas and the retention sweep likewise count only indexed values, so enabling them on an
+  existing store does not cover what it already holds.
 - **Quotas.** With `quota`, a `set()` or `update()` that would take its owner (the signed-in user, else the verified
   session) past `maxEntries` or `maxBytes` fails with `RememberQuotaExceededError` (`REMEMBER_QUOTA_EXCEEDED`).
+  A refused write takes back only its own index entry: on the memory and Redis stores, which compare and delete in
+  one step, a write of the same key that another instance finished meanwhile keeps its entry. On one instance, the
+  writes of one key run one at a time on every store.
 - **Retention.** With `retention: { session: 3600 }`, a value is read as missing an hour after it was stored, `set()`
   never gives it a longer TTL, and a `@Duty` (`remember-retention`, one process per machine) deletes the expired ones
   every `sweepEvery`.

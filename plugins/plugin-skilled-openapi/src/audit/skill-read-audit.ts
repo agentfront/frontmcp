@@ -28,8 +28,10 @@ export class SkillReadAudit {
     this.detach(this.writer.writeSkillSearch({ ...this.base, input }, resultSkillIds), 'skill-search');
   }
 
-  load(input: unknown, skillId: string): void {
-    this.detach(this.writer.writeSkillLoad({ ...this.base, input, skillId }), 'skill-load');
+  /** A skill returned, with the bundle version it was loaded from when it carries one. */
+  load(input: unknown, skillId: string, bundleVersion?: string): void {
+    const bundle = { ...this.base, bundleVersion: bundleVersion ?? this.base.bundleVersion };
+    this.detach(this.writer.writeSkillLoad({ ...bundle, input, skillId }), 'skill-load');
   }
 
   private detach(write: Promise<void>, phase: string): void {

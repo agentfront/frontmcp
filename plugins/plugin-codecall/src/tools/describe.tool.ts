@@ -19,6 +19,14 @@ import {
 /** JSON Schema type from Zod v4 */
 type JsonSchema = JSONSchema.JSONSchema;
 
+/** A Standard Schema that is not Zod's: Valibot, ArkType, ... */
+function isOtherStandardSchema(value: unknown): boolean {
+  if ((typeof value !== 'object' && typeof value !== 'function') || value === null || value instanceof ZodType) {
+    return false;
+  }
+  return typeof (value as { '~standard'?: { validate?: unknown } })['~standard']?.validate === 'function';
+}
+
 @Tool({
   name: 'codecall.describe',
   cache: {
@@ -92,7 +100,7 @@ export default class DescribeTool extends ToolContext {
       // leaving those tools with no output schema. Otherwise convert the declared Zod
       // output. Unlike `tools/list`, codecall keeps unions / non-object schemas (useful
       // context for the model), so it uses its own permissive converter.
-      const outputSchema = this.toJsonSchema(tool.rawOutputSchema ?? tool.outputSchema);
+      const outputSchema = this.getOutputSchema(tool);
 
       // Generate usage examples: user-provided > smart generation > basic fallback
       const usageExamples = this.generateExamples(tool, inputSchema ?? undefined);
@@ -151,6 +159,17 @@ export default class DescribeTool extends ToolContext {
       typeof declared === 'function' ||
       (typeof declared === 'object' && declared !== null && Object.keys(declared).length > 0);
     return isOtherSchema ? (tool.getInputJsonSchema() as JsonSchema | null) : null;
+  }
+
+  /**
+   * The tool's output as JSON Schema: its `rawOutputSchema` (OpenAPI / remote tools) or its declared Zod schema or
+   * JSON Schema converted, and for any other Standard Schema (an ArkType one is a function) the JSON Schema tools/list
+   * takes from it, `outputJsonSchema` when set. Unlike tools/list, a non-object schema is kept: useful to the model.
+   */
+  private getOutputSchema(tool: ToolEntry): JsonSchema | null {
+    const declared: unknown = tool.rawOutputSchema ?? tool.outputSchema;
+    if (isOtherStandardSchema(declared)) return tool.getDeclaredOutputJsonSchema() as JsonSchema | null;
+    return this.toJsonSchema(declared);
   }
 
   /**

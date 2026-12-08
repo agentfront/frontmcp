@@ -19,6 +19,7 @@ import {
 import { FlowNameConflictError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
+import FlowRegistry from '../flow.registry';
 
 const warnings: string[] = [];
 
@@ -81,6 +82,15 @@ describe('a flow registered under a name another class registered', () => {
 
     await expect(listTools(scope)).resolves.toEqual(expect.objectContaining({ tools: [] }));
     expect(warnings.filter((message) => message.includes('tools:list-tools'))).toEqual([]);
+  });
+
+  it('refuses two classes of one name in the list it is built with', async () => {
+    @Flow({ name: ownName, plan, inputSchema: z.any(), outputSchema: z.any(), access: 'authorized' } as never)
+    class OtherTicketList extends FlowBase<typeof listName> {}
+
+    const registry = new FlowRegistry(scope.providers as never, [TicketList, OtherTicketList]);
+
+    await expect(registry.ready).rejects.toBeInstanceOf(FlowNameConflictError);
   });
 
   it('allows the same class registered again', async () => {

@@ -1,4 +1,12 @@
-import type { Identifier, Node, ObjectLiteralExpression, ScriptKind, SourceFile, TypeChecker } from 'typescript';
+import type {
+  ExportSpecifier,
+  Identifier,
+  Node,
+  ObjectLiteralExpression,
+  ScriptKind,
+  SourceFile,
+  TypeChecker,
+} from 'typescript';
 
 export type TypeScript = typeof import('typescript');
 
@@ -63,22 +71,49 @@ export function importedBindings(
   return bindings;
 }
 
-/** Identifiers that refer to `binding`; a local declaration of the same name shadows it and is left out. */
-export function referencesTo(ts: TypeScript, parsed: ParsedSource, binding: Identifier): Identifier[] {
+/**
+ * Identifiers that refer to `binding`; a local declaration of the same name shadows it and is left out.
+ * `namedUses` adds the names that also name something else: `{ binding }` shorthand properties and local
+ * `export { binding }` specifiers.
+ */
+export function referencesTo(
+  ts: TypeScript,
+  parsed: ParsedSource,
+  binding: Identifier,
+  options: { namedUses?: boolean } = {},
+): Identifier[] {
   const symbol = parsed.checker.getSymbolAtLocation(binding);
   if (!symbol) return [];
+  const symbolOf = (node: Identifier) => {
+    const parent = node.parent;
+    if (options.namedUses && ts.isShorthandPropertyAssignment(parent) && parent.name === node) {
+      return parsed.checker.getShorthandAssignmentValueSymbol(parent);
+    }
+    if (options.namedUses && isLocalExportName(ts, node)) {
+      return parsed.checker.getExportSpecifierLocalTargetSymbol(node.parent as ExportSpecifier);
+    }
+    return parsed.checker.getSymbolAtLocation(node);
+  };
   const references: Identifier[] = [];
   const visit = (node: Node): void => {
     const isReference =
-      ts.isIdentifier(node) &&
-      node !== binding &&
-      node.text === binding.text &&
-      parsed.checker.getSymbolAtLocation(node) === symbol;
+      ts.isIdentifier(node) && node !== binding && node.text === binding.text && symbolOf(node) === symbol;
     if (isReference) references.push(node);
     ts.forEachChild(node, visit);
   };
   visit(parsed.sourceFile);
   return references;
+}
+
+/** `name` in `export { name }` with no `from`: it names both the local binding and the export. */
+export function isLocalExportName(ts: TypeScript, node: Identifier): boolean {
+  const specifier = node.parent;
+  return (
+    ts.isExportSpecifier(specifier) &&
+    specifier.name === node &&
+    specifier.propertyName === undefined &&
+    specifier.parent.parent.moduleSpecifier === undefined
+  );
 }
 
 export function lineOf(sourceFile: SourceFile, node: Node): number {

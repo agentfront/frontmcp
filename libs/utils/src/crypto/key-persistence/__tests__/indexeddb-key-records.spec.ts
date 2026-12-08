@@ -6,7 +6,7 @@ import { IDBFactory } from 'fake-indexeddb';
 
 import { randomBytes } from '../../index';
 import { createKeyPersistence } from '../factory';
-import { IndexedDBKeyRequiredError } from '../indexeddb-key-records';
+import { IndexedDBKeyMigrationError, IndexedDBKeyRequiredError } from '../indexeddb-key-records';
 import { UnreadableKeyRecordError } from '../local-storage-key';
 import type { SecretKeyData } from '../types';
 
@@ -132,6 +132,33 @@ describe('createKeyPersistence with IndexedDB', () => {
 
     expect(await keys.getSecret('session')).toEqual(secret);
     expect((await storedRecords()).map((record) => record.k)).toEqual([`${RECORD_PREFIX}session`]);
+  });
+
+  it('keeps a clear-text record whose encrypted copy the key cannot read, and fails instead of deleting it', async () => {
+    await (await createKeyPersistence({ type: 'indexeddb', encryptionKey: randomBytes(32) })).getOrCreateSecret('s');
+    await plainRecordOf(await newSecret('s'));
+
+    const opened = createKeyPersistence({ type: 'indexeddb', encryptionKey: randomBytes(32) });
+
+    await expect(opened).rejects.toThrow(IndexedDBKeyMigrationError);
+    expect((await storedRecords()).map((record) => record.k).sort()).toEqual([
+      `${RECORD_PREFIX}s`,
+      `${PLAIN_RECORD_PREFIX}s`,
+    ]);
+  });
+
+  it("fails in 'auto' when the move fails part way, rather than keeping keys in another store", async () => {
+    const encryptionKey = randomBytes(32);
+    await (await createKeyPersistence({ type: 'indexeddb', encryptionKey: randomBytes(32) })).getOrCreateSecret('b');
+    await plainRecordOf(await newSecret('a'));
+    await plainRecordOf(await newSecret('b'));
+    browserLike = true;
+    try {
+      await expect(createKeyPersistence({ type: 'auto', encryptionKey })).rejects.toThrow(IndexedDBKeyMigrationError);
+    } finally {
+      browserLike = false;
+    }
+    expect((await storedRecords()).map((record) => record.k)).toContain(`${PLAIN_RECORD_PREFIX}b`);
   });
 
   it('reads a record another key encrypted as missing, and refuses to replace it', async () => {

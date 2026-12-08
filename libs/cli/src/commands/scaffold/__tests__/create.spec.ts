@@ -1062,6 +1062,13 @@ describe('Nx scaffold (--nx flag)', () => {
     );
   });
 
+  it('refuses --discover before writing anything, instead of scaffolding without it', async () => {
+    await expect(runCreate('my-nx-app', { nx: true, discover: true })).rejects.toThrow('process.exit called');
+
+    expect(await fileExists(path.join(tempDir, 'my-nx-app'))).toBe(false);
+    expect(mockedRunCmd).not.toHaveBeenCalled();
+  });
+
   it('should run install twice (bootstrap + full)', async () => {
     await runCreate('my-nx-app', { nx: true });
 
@@ -1161,6 +1168,11 @@ describe('validateCreateFlags', () => {
   it('returns no problems for undefined flags and accepted values', () => {
     expect(validateCreateFlags()).toEqual([]);
     expect(validateCreateFlags({ target: 'vercel', redis: 'none', pm: 'pnpm', skills: 'full' })).toEqual([]);
+  });
+
+  it('refuses --discover with --nx instead of ignoring it', () => {
+    expect(validateCreateFlags({ nx: true, discover: true })).toEqual([expect.stringContaining('--discover')]);
+    expect(validateCreateFlags({ discover: true })).toEqual([]);
   });
 
   it('lists every invalid flag with the accepted choices', () => {

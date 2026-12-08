@@ -173,6 +173,20 @@ describe('create and update permission rules', () => {
       expect(ran).toEqual(['open']);
     });
 
+    it('takes startStepsWhenReady from register_workflow and update_workflow, and keeps it when not given', async () => {
+      await server.callTool('register_workflow', { name: 'batched', steps, startStepsWhenReady: false });
+      expect(entries().workflows.findByName('batched')?.metadata.startStepsWhenReady).toBe(false);
+
+      await server.callTool('update_workflow', { name: 'batched', tags: ['t'] });
+      expect(entries().workflows.findByName('batched')?.metadata.startStepsWhenReady).toBe(false);
+
+      await server.callTool('update_workflow', { name: 'batched', startStepsWhenReady: true });
+      expect(entries().workflows.findByName('batched')?.metadata.startStepsWhenReady).toBe(true);
+
+      await server.callTool('register_workflow', { name: 'eager', steps });
+      expect(entries().workflows.findByName('eager')?.metadata).not.toHaveProperty('startStepsWhenReady');
+    });
+
     it('refuses a workflow registered or updated at runtime with more than 100 steps', async () => {
       const stepsOf = (count: number) =>
         Array.from({ length: count }, (_, index) => ({ id: `s${index}`, jobName: 'open' }));

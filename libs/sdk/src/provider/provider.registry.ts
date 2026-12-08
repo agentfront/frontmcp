@@ -827,6 +827,19 @@ export default class ProviderRegistry
     return this.getFor(token, this);
   }
 
+  /** Whether `get(token)` reads `token` from a GLOBAL provider of this registry or one above it. */
+  providesGlobal(token: Token): boolean {
+    return this.providesGlobalFor(token, this);
+  }
+
+  private providesGlobalFor(token: Token, requester: ProviderRegistry): boolean {
+    const visible = !this.hidesFrom(token, requester);
+    if (visible && this.instances.has(token)) return true;
+    const rec = visible ? this.defs.get(token) : undefined;
+    if (rec) return this.getProviderScope(rec) === ProviderScope.GLOBAL;
+    return this.providers?.providesGlobalFor(token, requester) ?? false;
+  }
+
   private getFor<T>(token: Token<T>, requester: ProviderRegistry): T {
     const visible = !this.hidesFrom(token, requester);
     if (visible && this.instances.has(token)) return this.instances.get(token) as T;

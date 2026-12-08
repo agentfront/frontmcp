@@ -11,6 +11,7 @@ import {
   type DurableObjectKeyValueStorage,
 } from '@frontmcp/utils';
 
+import { RememberStorageProvider } from '../providers/remember-storage.provider';
 import type { RememberStoreInterface } from '../providers/remember-store.interface';
 import RememberPlugin from '../remember.plugin';
 
@@ -54,12 +55,79 @@ describe("RememberPlugin type: 'storage'", () => {
     expect([...namespace.rows.keys()]).toEqual(['remember:v2:session:abc:theme']);
   });
 
-  it('connects the store once for the servers of one init()', async () => {
+  type Lease = RememberStoreInterface & { onShutdown(): Promise<void>; isOpen: boolean };
+  const leaseFactory = () => {
     const providers = RememberPlugin.dynamicProviders({ type: 'storage', storage: { type: 'memory' } });
-    const factory = (providers.find((entry) => entry.name === 'remember:store:storage') as { useFactory: () => unknown })
+    return (providers.find((entry) => entry.name === 'remember:store:storage') as { useFactory: () => Promise<Lease> })
       .useFactory;
+  };
 
-    expect(await factory()).toBe(await factory());
+  it('connects the store once for the servers of one init(), each server with its own lease', async () => {
+    const factory = leaseFactory();
+    const first = await factory();
+    const second = await factory();
+
+    expect(second).not.toBe(first);
+    await first.setValue('k', 'v');
+    expect(await second.getValue('k')).toBe('v');
+  });
+
+  it('closes the shared store on shutdown, and a server started after that connects a new one', async () => {
+    const factory = leaseFactory();
+    const first = await factory();
+    await first.setValue('k', 'v');
+
+    await first.onShutdown();
+
+    expect(first.isOpen).toBe(false);
+    const next = await factory();
+    expect(next.isOpen).toBe(true);
+    expect(await next.getValue('k')).toBeUndefined();
+    await next.setValue('k', 'w');
+    expect(await next.getValue('k')).toBe('w');
+  });
+
+  it('keeps the shared store open while another server of the same init() still holds it', async () => {
+    const factory = leaseFactory();
+    const first = await factory();
+    const second = await factory();
+
+    await first.onShutdown();
+    await first.onShutdown();
+
+    expect(second.isOpen).toBe(true);
+    await second.setValue('k', 'v');
+    expect(await second.getValue('k')).toBe('v');
+    await second.onShutdown();
+    expect(second.isOpen).toBe(false);
+  });
+
+  it('gives a server started while the last lease closes the store a new store, never the closing one', async () => {
+    const factory = leaseFactory();
+    const first = await factory();
+    const close = RememberStorageProvider.prototype.close;
+    let finishClose: () => void = () => undefined;
+    const closeHeld = new Promise<void>((resolve) => {
+      finishClose = resolve;
+    });
+    const spy = jest.spyOn(RememberStorageProvider.prototype, 'close').mockImplementation(async function (
+      this: RememberStorageProvider,
+    ) {
+      await closeHeld;
+      return close.call(this);
+    });
+
+    const stopping = first.onShutdown();
+    const starting = factory();
+    finishClose();
+    await stopping;
+    const next = await starting;
+
+    expect(next.isOpen).toBe(true);
+    await next.setValue('k', 'v');
+    expect(await next.getValue('k')).toBe('v');
+    spy.mockRestore();
+    await next.onShutdown();
   });
 
   it('refuses type storage without the store it names', () => {

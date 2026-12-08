@@ -44,12 +44,12 @@ describe('StorageTaskStore.update(), conditional on the stored status', () => {
   function cancelBetweenReadAndWrite(): void {
     const setIfEquals = storage.root.setIfEquals?.bind(storage.root) as NonNullable<typeof storage.root.setIfEquals>;
     let cancelled = false;
-    jest.spyOn(storage.root, 'setIfEquals').mockImplementation(async (key, expected, value) => {
+    jest.spyOn(storage.root, 'setIfEquals').mockImplementation(async (key, expected, value, options) => {
       if (!cancelled) {
         cancelled = true;
         await store.update('task-1', 'session-A', { status: 'cancelled', statusMessage: 'cancelled by request' });
       }
-      return setIfEquals(key, expected, value);
+      return setIfEquals(key, expected, value, options);
     });
   }
 
@@ -84,12 +84,12 @@ describe('StorageTaskStore.update(), conditional on the stored status', () => {
   it('applies a change made between its read and its write before it writes, keeping both', async () => {
     const setIfEquals = storage.root.setIfEquals?.bind(storage.root) as NonNullable<typeof storage.root.setIfEquals>;
     let interleaved = false;
-    jest.spyOn(storage.root, 'setIfEquals').mockImplementation(async (key, expected, value) => {
+    jest.spyOn(storage.root, 'setIfEquals').mockImplementation(async (key, expected, value, options) => {
       if (!interleaved) {
         interleaved = true;
         await store.update('task-1', 'session-A', { executor: { host: 'in-process' } });
       }
-      return setIfEquals(key, expected, value);
+      return setIfEquals(key, expected, value, options);
     });
 
     const updated = await store.update('task-1', 'session-A', { statusMessage: 'halfway' });
@@ -103,6 +103,24 @@ describe('StorageTaskStore.update(), conditional on the stored status', () => {
     const ttl = await storage.namespace('records').ttl('session-A:task-1');
     expect(ttl).toBeGreaterThan(0);
     expect(ttl).toBeLessThanOrEqual(60);
+  });
+
+  it('writes the record and its expiry in one compare-and-set, with no separate expiry write', async () => {
+    const setIfEquals = jest.spyOn(storage.root, 'setIfEquals');
+    const expireIfEquals = jest.spyOn(storage.root, 'expireIfEquals').mockRejectedValue(new Error('connection reset'));
+
+    const cancelled = await store.update('task-1', 'session-A', { status: 'cancelled' });
+
+    expect(cancelled).toMatchObject({ status: 'cancelled' });
+    expect(expireIfEquals).not.toHaveBeenCalled();
+    expect(setIfEquals).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      expect.any(String),
+      expect.objectContaining({ ttlSeconds: expect.any(Number) }),
+    );
+    const ttl = await storage.namespace('records').ttl('session-A:task-1');
+    expect(ttl).toBeGreaterThan(0);
   });
 
   it('releases the concurrency slot once, when the cancel wins the race', async () => {

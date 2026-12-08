@@ -186,6 +186,43 @@ describe('resolveDevLaunch', () => {
       expect(launch.childEnv['PORT']).toBeUndefined();
     });
 
+    it('sends the port a --tunnel forwards to as PORT, so a hard-coded http.port cannot move the server off it', async () => {
+      await configurePort({ port: 4317 });
+      delete process.env['PORT'];
+
+      const launch = await resolveDevLaunch({ _: [], tunnel: true } as never, { log: jest.fn() });
+
+      expect(launch.port).toBe(4317);
+      expect(launch.childEnv['PORT']).toBe('4317');
+      expect(launch.childEnv['FRONTMCP_HTTP_PORT']).toBeUndefined();
+    });
+
+    it('sends a port --auto-port picked as PORT, ahead of a hard-coded http.port on the busy one', async () => {
+      const holder = net.createServer();
+      await new Promise<void>((resolve) => holder.listen(0, '127.0.0.1', resolve));
+      const busyPort = (holder.address() as net.AddressInfo).port;
+      try {
+        await configurePort({ port: busyPort });
+        const launch = await resolveDevLaunch({ _: [], autoPort: true } as never, { log: jest.fn() });
+
+        expect(launch.port).not.toBe(busyPort);
+        expect(launch.childEnv['PORT']).toBe(String(launch.port));
+        expect(launch.childEnv['FRONTMCP_HTTP_PORT']).toBeUndefined();
+      } finally {
+        await new Promise((resolve) => holder.close(resolve));
+      }
+    });
+
+    it('keeps a free transport.http.port behind code under --auto-port', async () => {
+      await configurePort({ port: 4317 });
+
+      const launch = await resolveDevLaunch({ _: [], autoPort: true } as never, { log: jest.fn() });
+
+      expect(launch.port).toBe(4317);
+      expect(launch.childEnv['FRONTMCP_HTTP_PORT']).toBe('4317');
+      expect(launch.childEnv['PORT']).toBeUndefined();
+    });
+
     it('says once that transport.http.preferEnvPort is no longer an option, naming BC2-022', async () => {
       await configurePort({ port: 4317, preferEnvPort: false });
       process.env['PORT'] = '4319';

@@ -844,6 +844,7 @@ export class FrontMcpContext {
           const result = await this._credentialMiddleware.applyCredentials(
             requestUrlOf(input),
             init as FrontMcpFetchInit,
+            { checkAddresses: egress.egressAddressCheck(this.config.egress, requestUrlOf(input)), fallback: send },
           );
           effectiveInit = result.init;
           if (result.send) send = egress.egressCheckedSend(this.config.egress, result.send);

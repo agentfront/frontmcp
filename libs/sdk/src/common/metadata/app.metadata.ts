@@ -42,6 +42,7 @@ import { discoveredEntriesSchema, type DiscoveredEntries } from './discover.meta
 import { enabledOptionSchema, type EnabledOption } from './enabled.metadata';
 import { inputPolicySchema, type InputPolicy } from './input-policy';
 import { outputPolicySchema, type OutputPolicy } from './output-policy';
+import { parseShapes } from './parse-shapes';
 import { type EsmOptions, type RemoteOptions } from './remote-primitive.metadata';
 import type { WidgetServingMode } from './tool-ui.metadata';
 import { widgetServingModeSchema } from './ui-serving-mode';
@@ -179,7 +180,8 @@ export interface LocalAppMetadata {
    * `@Flow` classes the scope serving this app registers at startup, after the built-in flows. They are the app's:
    * `this.get()` in a stage finds its providers, and its plugins' hooks run. A flow with `middleware` is mounted on
    * the HTTP server. Run one with
-   * `scope.runFlow(name, input)`; a name another flow took fails startup with `FlowNameConflictError`.
+   * `scope.runFlow(name, input)`; a name another flow took fails startup with `FlowNameConflictError`, and a flow class
+   * another app (or the server) also declares with `FlowOwnerConflictError`. A lazy app cannot declare flows.
    */
   flows?: FlowType[];
 
@@ -238,7 +240,7 @@ export interface LocalAppMetadata {
   __sourceDir?: string;
 }
 
-export const frontMcpLocalAppMetadataSchema = z.looseObject({
+const frontMcpLocalAppMetadataShape = {
   id: z.string().optional(),
   name: z.string().min(1),
   // Captured call-site dir (#469 — anchors auth.ui relative paths for splitByApp).
@@ -278,7 +280,11 @@ export const frontMcpLocalAppMetadataSchema = z.looseObject({
     .union([z.literal('includeInParent'), z.boolean()])
     .optional()
     .default(false),
-} satisfies RawZodShape<LocalAppMetadata>);
+} satisfies RawZodShape<LocalAppMetadata>;
+
+export const frontMcpLocalAppMetadataSchema = z.looseObject(frontMcpLocalAppMetadataShape);
+
+parseShapes.app = frontMcpLocalAppMetadataShape;
 
 // ═══════════════════════════════════════════════════════════════════
 // REMOTE APP TYPES

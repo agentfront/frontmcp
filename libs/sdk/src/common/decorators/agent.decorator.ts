@@ -26,6 +26,7 @@ import {
 
 import { AgentKind, type AgentEsmTargetRecord, type AgentRemoteRecord } from '../records/agent.record';
 import { extendedAgentMetadata, FrontMcpAgentTokens } from '../tokens';
+import { PARSE_ONCE } from '../utils/parse-once';
 import { validateRemoteUrl } from '../utils/validate-remote-url';
 
 // Forward reference - AgentContext will be defined in agent.interface.ts
@@ -50,7 +51,7 @@ function FrontMcpAgent<
   OutSchema extends ToolOutputType = ToolOutputType,
 >(providedMetadata: AgentMetadata<InSchema, OutSchema>): ClassDecorator {
   return (target: any) => {
-    const metadata = frontMcpAgentMetadataSchema.parse(providedMetadata);
+    const metadata = frontMcpAgentMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     Reflect.defineMetadata(FrontMcpAgentTokens.type, true, target);
     const extended: Record<string, unknown> = {};
     for (const property in metadata) {
@@ -113,7 +114,7 @@ function frontMcpAgent<
   providedMetadata: T,
 ): (handler: FrontMcpAgentExecuteHandler<InSchema, OutSchema>) => FrontMcpAgentFunction<InSchema, OutSchema> {
   return (execute) => {
-    const metadata = frontMcpAgentMetadataSchema.parse(providedMetadata);
+    const metadata = frontMcpAgentMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     const agentFunction = function () {
       return execute;
     } as FrontMcpAgentFunction<InSchema, OutSchema>;

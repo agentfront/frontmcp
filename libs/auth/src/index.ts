@@ -40,6 +40,7 @@ export {
   trimSlash,
   normalizeIssuer,
   decodeJwtPayloadSafe,
+  isOwnServerToken,
   tokenVerifyFailureOf,
 } from './jwks';
 export type {
@@ -121,6 +122,7 @@ export {
   browserSigninCookieName,
   browserSigninCookieValue,
   browserSignedInAs,
+  connectPageOpensIn,
   readBrowserSignins,
   verifyPkce,
   generatePkceChallenge,
@@ -214,6 +216,8 @@ export {
   getTokenSignatureFingerprint,
   deriveTypedUser,
   anonymousCallerClaims,
+  anonymousScopesOf,
+  inProcessAuthInfo,
   extractBearerToken,
   getKey,
   encryptJson,
@@ -296,6 +300,8 @@ export {
 export type {
   // Anonymous / static-key caller claims
   AnonymousCallerClaimsOptions,
+  InProcessAuthInfo,
+  InProcessCaller,
   // The principal of a token, and a server's own resolver of it
   AuthPrincipal,
   PrincipalKind,
@@ -309,6 +315,7 @@ export type {
   SigninBinding,
   SigninBindingCookieOptions,
   BrowserSignin,
+  ConnectPageBrowser,
   RefreshTokenRecord,
   ConsentStateRecord,
   FederatedLoginStateRecord,
@@ -359,6 +366,7 @@ export type {
   ClientKeyBinding,
   StorageTokenStoreOptions,
   StorageAuthorizationVaultOptions,
+  ToolOwnerOf,
   // Crypto types (re-exported from @frontmcp/utils)
   EncryptedBlob,
   // Transport Session types
@@ -677,6 +685,7 @@ export {
   type ConnectRefusalReason,
   type CredentialAuditOptions,
   type CredentialSource,
+  type CredentialSourceListRequest,
   type CredentialSourceRequest,
   type CredentialRevokeReason,
   type CredentialRevokeContext,
@@ -697,6 +706,7 @@ export {
   REDACTED_CREDENTIAL_VALUE,
   MIN_REDACTED_SECRET_LENGTH,
   redactedCredential,
+  credentialSecretForms,
   credentialSecretsOf,
   withRedactedSerialization,
   redactCredentialText,
@@ -829,6 +839,7 @@ export type {
   FetchCredentialApplier,
   TokenAccessor,
   CredentialApplier,
+  CredentialDestinationRules,
   FrontMcpCredentials,
   FrontMcpFetchInit,
 } from './fetch';

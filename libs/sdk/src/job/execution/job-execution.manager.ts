@@ -18,17 +18,24 @@ import {
   JobRunnerUnavailableError,
   JobRunNotFoundError,
   JobTimeoutError,
+  WorkflowTimeoutError,
 } from '../../errors';
 import { outlasts } from '../../provider/provider.lifecycle';
 import { isAlive } from '../../task/helpers/process-liveness';
-import { WorkflowEngine, type WorkflowStepRunResult } from '../../workflow/engine/workflow.engine';
+import {
+  DEFAULT_WORKFLOW_TIMEOUT_MS,
+  WorkflowEngine,
+  type WorkflowStepRunResult,
+} from '../../workflow/engine/workflow.engine';
 import { parseWorkflowInput } from '../../workflow/workflow.utils';
 import { type JobAdmissionGate } from '../job-admission';
 import {
   abortableDelay,
+  cleanupTimeoutMs,
   retryDelayMs,
   runJobAttemptFlow,
   runJobCleanup,
+  settledWithin,
   toJobError,
   willRetryJobAttempt,
   type JobAttemptOutcome,
@@ -189,6 +196,8 @@ export class JobExecutionManager {
   private readonly watchers = new Map<string, ReturnType<typeof setInterval>>();
   /** The detached runs this server started or watches until they end, with the caller each counts for. */
   private readonly detachedRuns = new Map<string, string | undefined>();
+  /** The cleanups of orphaned runs that wait for their input's validation, by run: shutdown waits for them. */
+  private readonly orphanCleanups = new Map<string, Promise<void>>();
   /** The progress writes of the detached runs this process runs, at most one per {@link DETACHED_FLUSH_MS}. */
   private readonly progressFlushers = new Map<string, LatestValueFlusher<JobRunProgress>>();
   /** The log writes of the job runs this process runs, at most one per {@link DETACHED_FLUSH_MS}. */
@@ -267,7 +276,7 @@ export class JobExecutionManager {
     }
 
     if (opts.background) {
-      const runOpts = withBackgroundContext(opts, (this.scope ?? job.providers.getActiveScope()).id);
+      const runOpts = withBackgroundContext(opts, this.scope ?? job.providers.getActiveScope());
       // Spawn background execution, as its own request (it outlives this one; a no-op on Node)
       void runRequestExclusive(() => this.executeJobBackground(job, input, runId, runOpts))
         .catch(async (err) => {
@@ -403,7 +412,7 @@ export class JobExecutionManager {
   ): Promise<InlineJobResult | BackgroundJobResult> {
     const { runId } = record;
     if (runOptions.background) {
-      const runOpts = withBackgroundContext(runOptions, (this.scope ?? workflow.providers.getActiveScope()).id);
+      const runOpts = withBackgroundContext(runOptions, this.scope ?? workflow.providers.getActiveScope());
       runRequestExclusive(() => this.executeWorkflowBackground(workflow, jobRegistry, runId, runOpts)).catch(
         async (err) => {
           this.logger.error(`Background workflow execution failed: ${err}`);
@@ -478,8 +487,9 @@ export class JobExecutionManager {
 
   /**
    * Interrupt every run this manager is executing, as the scope shuts down: each is aborted with
-   * `JobInterruptedError`, runs its job's `cleanup`, and ends as `interrupted`. With `timeoutMs`, waits
-   * for them at most that long.
+   * `JobInterruptedError`, runs its job's `cleanup`, and ends as `interrupted`. The cleanups of orphaned runs
+   * still waiting for their input are waited for too. With `timeoutMs`, waits for them at most that long, and logs
+   * each orphaned run whose cleanup did not end.
    */
   async dispose(timeoutMs?: number): Promise<void> {
     // The detached runs keep running in their own processes
@@ -488,11 +498,15 @@ export class JobExecutionManager {
     this.detachedRuns.clear();
     const runs = [...this.activeRuns.entries()];
     for (const [runId, run] of runs) run.controller.abort(new JobInterruptedError(runId));
-    const ended = () => Promise.all(runs.map(([, run]) => run.settled));
+    const orphanCleanups = [...this.orphanCleanups.values()];
+    const ended = () => Promise.all([...runs.map(([, run]) => run.settled), ...orphanCleanups]);
     if (timeoutMs === undefined) {
       await ended();
     } else if (await outlasts(ended, timeoutMs)) {
-      this.logger.warn(`The interrupted job runs did not end within ${timeoutMs} ms`);
+      if (runs.length > 0) this.logger.warn(`The interrupted job runs did not end within ${timeoutMs} ms`);
+      for (const runId of this.orphanCleanups.keys()) {
+        this.logger.warn(`The cleanup of orphaned run ${runId} did not end before shutdown`);
+      }
     }
   }
 
@@ -539,8 +553,10 @@ export class JobExecutionManager {
     try {
       const runner = { ...record.runner, pid: currentPid(), hostname: getHostname() };
       if (!(await this.updateState(runId, { runner }))) return;
-      const scopeId = this.scope?.id ?? job.providers.getActiveScope().id;
-      const opts = withBackgroundContext<ExecuteJobOptions>({ sessionId: record.sessionId, authInfo: {} }, scopeId);
+      const opts = withBackgroundContext<ExecuteJobOptions>(
+        { sessionId: record.sessionId, authInfo: {} },
+        this.scope ?? job.providers.getActiveScope(),
+      );
       await this.executeJobInline(job, record.input, runId, opts).catch(() => undefined);
     } finally {
       flusher.stop();
@@ -558,23 +574,27 @@ export class JobExecutionManager {
       await this.failToBoot(record, `the server has no workflow named "${record.workflowName}"`);
       return;
     }
-    let workflowInput: Record<string, unknown>;
-    try {
-      // The caller's input, parsed here once, as a detached job's attempt parses its own
-      workflowInput = await parseWorkflowInput(workflow, record.input as Record<string, unknown> | undefined);
-    } catch (error) {
-      await this.endRun(record, toJobError(error));
-      return;
-    }
+    // Held from here, so the boot lease cannot lapse while an asynchronous validator checks the input
     const warn = (error: unknown) => this.logger.warn(`Detached run ${runId}: ${toJobError(error).message}`);
     const release = await new RunnerHeartbeat(this.stateStore, runner.id, warn).hold();
     try {
+      let workflowInput: Record<string, unknown>;
+      try {
+        // The caller's input, parsed here once, as a detached job's attempt parses its own, within the run's timeout
+        const timeoutMs =
+          workflow.metadata.timeout ?? this.options.defaultWorkflowTimeoutMs ?? DEFAULT_WORKFLOW_TIMEOUT_MS;
+        const parsing = parseWorkflowInput(workflow, record.input as Record<string, unknown> | undefined);
+        const timedOut = (ms: number) => new WorkflowTimeoutError(workflow.name, ms);
+        workflowInput = await settledWithin(parsing, undefined, timeoutMs, timedOut);
+      } catch (error) {
+        await this.endRun(record, toJobError(error));
+        return;
+      }
       if (!(await this.updateState(runId, { runner: { ...runner, pid: currentPid(), hostname: getHostname() } })))
         return;
-      const scopeId = this.scope?.id ?? workflow.providers.getActiveScope().id;
       const opts = withBackgroundContext<ExecuteWorkflowOptions>(
         { sessionId: record.sessionId, authInfo: {}, workflowInput },
-        scopeId,
+        this.scope ?? workflow.providers.getActiveScope(),
       );
       const jobs = this.options.workflows?.jobs;
       if (!jobs) throw new JobRunnerBootError(runId, 'the server has no jobs for the steps');
@@ -794,27 +814,45 @@ export class JobExecutionManager {
     return state;
   }
 
-  /** Run the job's cleanup for a run whose runner is gone, on an instance built here for the run's input. */
+  /**
+   * Run the job's cleanup for a run whose runner is gone, on an instance built here for the run's input. Reconciliation
+   * waits for the input's validation as long as the cleanup may take; a validation still going on then is not waited
+   * for, and the cleanup runs once it ends, which the manager's shutdown waits for.
+   */
   private async cleanupOrphan(record: JobRunRecord, reason: JobInterruptReason): Promise<void> {
     const job = this.options.findJob?.(record.jobName);
     if (!job?.metadata.cleanup) return;
-    try {
-      const scopeId = this.scope?.id ?? job.providers.getActiveScope().id;
-      const { context } = withBackgroundContext<ExecuteJobOptions>(
-        { sessionId: record.sessionId, authInfo: {} },
-        scopeId,
-      );
-      const contextProviders = context ? await jobContextProviders(job, context) : undefined;
-      const instance = job.create(await job.parseInput(record.input), {
-        authInfo: {},
-        contextProviders,
-        attempt: record.attempt,
-        runId: record.runId,
-      });
-      await runJobCleanup(job, instance, reason, this.logger);
-    } catch (error) {
+    const couldNotRun = (error: unknown) =>
       this.logger.warn(`The ${reason} cleanup of run ${record.runId} could not run: ${toJobError(error).message}`);
+    const building = this.orphanInstance(job, record);
+    let instance: Awaited<typeof building>;
+    try {
+      const stillValidating = (ms: number) => new OrphanInputPendingError(ms);
+      instance = await settledWithin(building, undefined, cleanupTimeoutMs(job), stillValidating);
+    } catch (error) {
+      if (!(error instanceof OrphanInputPendingError)) return couldNotRun(error);
+      this.logger.warn(
+        `The ${reason} cleanup of run ${record.runId} waits for its input, not validated within ${error.ms} ms: ` +
+          'it runs once the input is',
+      );
+      const cleanup = building
+        .then((built) => runJobCleanup(job, built, reason, this.logger), couldNotRun)
+        .finally(() => this.orphanCleanups.delete(record.runId));
+      this.orphanCleanups.set(record.runId, cleanup);
+      return;
     }
+    await runJobCleanup(job, instance, reason, this.logger);
+  }
+
+  /** The job's instance for an orphaned run, built on the run's input as the job's `inputSchema` parses it. */
+  private async orphanInstance(job: JobEntry, record: JobRunRecord) {
+    const { context } = withBackgroundContext<ExecuteJobOptions>(
+      { sessionId: record.sessionId, authInfo: {} },
+      this.scope ?? job.providers.getActiveScope(),
+    );
+    const contextProviders = context ? await jobContextProviders(job, context) : undefined;
+    const input = await job.parseInput(record.input);
+    return job.create(input, { authInfo: {}, contextProviders, attempt: record.attempt, runId: record.runId });
   }
 
   /** End a detached run whose runner did not start, with `JobRunnerBootError`; why goes to the log only. */
@@ -1254,9 +1292,9 @@ export class JobExecutionManager {
 /**
  * A background run outlives the request, so it runs with a context of its own: a copy of the caller's
  * context (same session, auth, trace and context tokens, no transport), or, for a caller without one
- * (a trigger, in-process code), a fresh context for its auth and session in scope `scopeId`.
+ * (a trigger, in-process code), a fresh context for its auth and session in `scope`, with the scope's `fetch` settings.
  */
-function withBackgroundContext<Options extends ExecuteJobOptions>(opts: Options, scopeId: string): Options {
+function withBackgroundContext<Options extends ExecuteJobOptions>(opts: Options, scope: ScopeEntry): Options {
   // The call ends before the run does: progress is kept on the run, not sent under the call's token
   opts = { ...opts, progressTarget: undefined };
   if (opts.context) return { ...opts, context: detachedRunContext(opts.context) };
@@ -1265,9 +1303,10 @@ function withBackgroundContext<Options extends ExecuteJobOptions>(opts: Options,
     opts.sessionId ?? (typeof sessionFromAuth === 'string' && sessionFromAuth ? sessionFromAuth : undefined);
   const context = new FrontMcpContext({
     sessionId: sessionId ?? `anon:${randomUUID()}`,
-    scopeId,
+    scopeId: scope.id,
     // The caller's auth as it handed it to the job execution manager
     authInfo: opts.authInfo as ConstructorParameters<typeof FrontMcpContext>[0]['authInfo'],
+    config: scope.metadata.fetch,
   });
   return { ...opts, context };
 }
@@ -1368,4 +1407,11 @@ function finishedStateOf(error: Error): JobExecutionState {
   if (error instanceof JobInterruptedError) return 'interrupted';
   if (error instanceof JobTimeoutError) return 'timed_out';
   return 'failed';
+}
+
+/** The input of an orphaned run is still being validated when its cleanup's time ran out. */
+class OrphanInputPendingError extends Error {
+  constructor(readonly ms: number) {
+    super(`its input was not validated within ${ms} ms`);
+  }
 }

@@ -1,4 +1,4 @@
-import { credentialSecretsOf, REDACTED_CREDENTIAL_VALUE, type Credential } from '@frontmcp/auth';
+import { credentialSecretForms, REDACTED_CREDENTIAL_VALUE, type Credential } from '@frontmcp/auth';
 
 /** The credential values `this.authProviders` handed out during one request, and the provider of each. */
 interface HandedOutCredentials {
@@ -10,9 +10,9 @@ interface HandedOutCredentials {
 
 const handedOutByRequest = new WeakMap<object, HandedOutCredentials>();
 
-/** Remember a credential handed out during the request, to keep its values out of the tool's result. */
+/** Remember a credential handed out during the request, to keep its values (and their JSON-escaped form) out of the tool's result. */
 export function noteHandedOutCredential(request: object, providerName: string, credential: Credential): void {
-  const secrets = credentialSecretsOf(credential);
+  const secrets = credentialSecretForms(credential);
   if (secrets.length === 0) return;
   let handedOut = handedOutByRequest.get(request);
   if (!handedOut) {

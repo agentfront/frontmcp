@@ -5,11 +5,15 @@ import * as path from 'node:path';
 
 const fixtureDir = path.join(__dirname, '..', 'fixture');
 
-function run(fixture: string, hiddenPackages: string[]): string {
+function run(fixture: string, hiddenPackages: string[], env: Record<string, string> = {}): string {
   const result = spawnSync(
     process.execPath,
     ['--import', path.join(fixtureDir, 'hide-packages.mjs'), path.join(fixtureDir, fixture)],
-    { encoding: 'utf8', env: { ...process.env, FRONTMCP_HIDDEN_PACKAGES: hiddenPackages.join(',') }, timeout: 30_000 },
+    {
+      encoding: 'utf8',
+      env: { ...process.env, FRONTMCP_HIDDEN_PACKAGES: hiddenPackages.join(','), ...env },
+      timeout: 30_000,
+    },
   );
   return result.stdout;
 }
@@ -33,5 +37,21 @@ describe('optional peers of @frontmcp/sdk', () => {
     expect(run('skill-search.cjs', ['vectoriadb'])).toContain(
       'refused: MCP error -32603: Skill search needs the vectoriadb package: install it with npm i vectoriadb',
     );
+  });
+});
+
+describe('a production server started with only the Vercel KV variables (BC2-052)', () => {
+  const production = { NODE_ENV: 'production', KV_REST_API_URL: 'https://kv.example.invalid', KV_REST_API_TOKEN: 't' };
+
+  it('refuses to keep the approvals its 1.x store held in process memory', () => {
+    expect(run('vercel-kv-variables.cjs', [], production)).toContain(
+      'failed: VercelKvRemovedError: Detecting Vercel KV from KV_REST_API_URL and KV_REST_API_TOKEN is removed (BC2-052)',
+    );
+  });
+
+  it('starts without them', () => {
+    expect(
+      run('vercel-kv-variables.cjs', [], { NODE_ENV: 'production', KV_REST_API_URL: '', KV_REST_API_TOKEN: '' }),
+    ).toBe('started\n');
   });
 });

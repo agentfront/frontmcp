@@ -485,15 +485,13 @@ export type {
 export { EVENTS_EXTENSION_ID } from '@frontmcp/protocol';
 export type { EventDefinition, EventDeliveryMode, EventOccurrence } from '@frontmcp/protocol';
 // The client side of the MCP Skills extension (SEP-2640): list, get and read skills, each file checked
-export {
-  SkillsExtensionClient,
-  SkillVerificationError,
-  skillEntryProblems,
-  type SkillDirectoryResource,
-  type SkillFile,
-  type SkillsClientTransport,
-  type SkillsPage,
-  type SkillVerificationReason,
+export { SkillsExtensionClient, SkillVerificationError, skillEntryProblems } from './subsystems';
+export type {
+  SkillDirectoryResource,
+  SkillFile,
+  SkillsClientTransport,
+  SkillsPage,
+  SkillVerificationReason,
 } from './skill-client';
 // The client side of MCP Events: subscribe as a client, and receive webhook deliveries
 export {
@@ -503,7 +501,7 @@ export {
   EventSubscriptionTerminatedError,
   DuplicateEventSubscriptionError,
   NoCompatibleDeliveryModeError,
-} from './event-client';
+} from './subsystems';
 export type {
   EventCursorStore,
   EventsClientOptions,

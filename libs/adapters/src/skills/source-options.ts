@@ -5,7 +5,7 @@
 // options (outbound/SSRF, credentials) re-import what they need from here.
 
 import { z } from '@frontmcp/lazy-zod';
-import type { StorageConfig, StorageType } from '@frontmcp/utils';
+import { vercelKvRemovedMessage, type StorageConfig, type StorageType } from '@frontmcp/utils';
 
 // SaaS endpoints carry pinned bearer tokens and JWKS material; both must be
 // HTTPS so the JWT and verification keys are not exposed in plaintext.
@@ -31,6 +31,18 @@ const pushReplayStorageSchema = z
     message: 'must be a storage config, such as { type: "redis", redis: { url } }',
   })
   .superRefine((storage, ctx) => {
+    const legacy = storage as { type?: unknown; vercelKv?: unknown };
+    if (legacy.type === 'vercel-kv' || legacy.vercelKv !== undefined) {
+      const vercelKvType = legacy.type === 'vercel-kv';
+      ctx.addIssue({
+        code: 'custom',
+        path: [vercelKvType ? 'type' : 'vercelKv'],
+        message: vercelKvType
+          ? vercelKvRemovedMessage("type 'vercel-kv'", "type: 'upstash'")
+          : vercelKvRemovedMessage('vercelKv', 'upstash: { url, token }'),
+      });
+      return;
+    }
     if (!storage.type || !SHARED_REPLAY_STORAGE_TYPES.includes(storage.type)) {
       ctx.addIssue({
         code: 'custom',

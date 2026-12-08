@@ -64,6 +64,18 @@ import {
 import { buildExecuteToolDescription } from './tools/execute.schema';
 import { buildSearchToolDescription } from './tools/search.schema';
 
+const CODECALL_META_TOOLS: readonly (abstract new (...args: never[]) => unknown)[] = [
+  SearchTool,
+  SearchSkillsTool,
+  SearchKnowledgeTool,
+  DescribeTool,
+  ExecuteTool,
+  InvokeTool,
+  ResumeTool,
+  StatusTool,
+  CancelTool,
+];
+
 /**
  * What a CodeCall audit event contributes to a log line.
  *
@@ -469,17 +481,16 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
   }
 
   /**
-   * Check if a tool is a CodeCall meta-tool.
-   * CodeCall meta-tools always remain visible.
+   * Whether a tool is one of CodeCall's own meta-tools, which always stay visible: a tool a plugin registered from one
+   * of CodeCall's tool classes. An app tool whose name merely starts with `codecall.` follows the mode like any other.
    */
-
   private isCodeCallTool(tool: ToolEntry<any, any, any, any>): boolean {
-    // Guard against missing/non-string names — tool entries from external
-    // sources can have either field absent, and calling `.startsWith` on a
-    // falsy value would throw inside the list_tools filter (taking down
-    // the whole listing instead of returning false for this single tool).
-    const name = tool.name || tool.fullName;
-    return typeof name === 'string' && name.startsWith('codecall.');
+    const provide: unknown = tool.record?.provide;
+    return (
+      tool.owner?.kind === 'plugin' &&
+      typeof provide === 'function' &&
+      CODECALL_META_TOOLS.some((metaTool) => provide === metaTool || provide.prototype instanceof metaTool)
+    );
   }
 
   /**

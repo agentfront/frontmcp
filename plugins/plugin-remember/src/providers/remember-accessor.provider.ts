@@ -1,16 +1,14 @@
 import {
   getRunningTool,
   isAnonymousSubject,
-  issuerTenantSubjectKey,
   Provider,
   ProviderScope,
-  resolveIssuer,
   STATELESS_SESSION_ID,
-  tenantOf,
   type FrontMcpContext,
   type FrontMcpLogger,
+  type RunningTool,
 } from '@frontmcp/sdk';
-import { escapeGlob, NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
+import { NAMESPACED_NAME_SEPARATOR, randomUUID } from '@frontmcp/utils';
 
 import { deserializeAndDecrypt, encryptAndSerialize, getKeySourceForScope } from '../remember.crypto';
 import { RememberConfigurationError, RememberIdentityError, RememberQuotaExceededError } from '../remember.errors';
@@ -29,11 +27,15 @@ import type {
   RememberSearchResult,
   RememberSetOptions,
 } from '../remember.types';
-import { RememberEraser } from './remember-eraser.provider';
+import { callerErasure, RememberEraser } from './remember-eraser.provider';
+import { signedInIdentityOf, userIdentityOf, userIdOf, verifiedSessionIdOf } from './remember-identity';
 import {
   encodeKeyPart,
+  isExpiredIndexEntry,
+  keysUnder,
   ownerIndex,
   ownerIndexKey,
+  readIndexEntry,
   STORAGE_LAYOUT_VERSION,
   type RememberIndexEntry,
 } from './remember-owner-index';
@@ -56,22 +58,47 @@ function byteLength(text: string): number {
 }
 
 /**
- * The 1.x full name of a tool, whose owner and name were joined with `:`: `notebook:notes` for `notebook.notes` (the
- * first `.` becomes `:`). `undefined` for a name with no `.`. Tool-scoped memory stored under it is read when the 2.0
- * name has none, so it survives the upgrade; new values are written under the 2.0 name only.
+ * The 1.x full name of a tool, whose owner id and name were joined with `:`: `notebook:notes` for `notebook.notes`.
+ * The running tool's `name` marks where its owner id ends, so a dotted owner id or name keeps its dots
+ * (`acme.api:notes` for app `acme.api`), and an `App.esm()` or `App.remote()` namespace was joined with `:` too
+ * (`billing:esm:echo` for `billing.esm.echo`). `undefined` for a tool with no owner prefix. Tool-scoped memory stored
+ * under it is read when the 2.0 name has none, so it survives the upgrade; new values are written under the 2.0 name.
  *
  * TODO(3.0): remove the 1.x tool-name fallback.
  */
-export function legacyToolNameOf(toolName: string): string | undefined {
-  const at = toolName.indexOf(NAMESPACED_NAME_SEPARATOR);
-  if (at < 0) return undefined;
-  return `${toolName.slice(0, at)}:${toolName.slice(at + NAMESPACED_NAME_SEPARATOR.length)}`;
+export function legacyToolNameOf(tool: RunningTool | undefined): string | undefined {
+  if (!tool) return undefined;
+  const ownerEnd = tool.fullName.length - tool.name.length - NAMESPACED_NAME_SEPARATOR.length;
+  if (ownerEnd <= 0 || !tool.fullName.endsWith(`${NAMESPACED_NAME_SEPARATOR}${tool.name}`)) return undefined;
+  const namespacePrefix = tool.namespace && `${tool.namespace}${NAMESPACED_NAME_SEPARATOR}`;
+  const name =
+    namespacePrefix && tool.name.startsWith(namespacePrefix)
+      ? `${tool.namespace}:${tool.name.slice(namespacePrefix.length)}`
+      : tool.name;
+  return `${tool.fullName.slice(0, ownerEnd)}:${name}`;
 }
 
 /**
  * The whole seconds left until `expiresAt`, as a storage TTL: rounded up, and at least 1, since
  * stores take a positive integer (and an entry `getEntry()` just read has not expired yet).
  */
+/** The indexed writes in progress on each store, by index key. */
+const indexedWrites = new WeakMap<object, Map<string, Promise<void>>>();
+
+/** Runs `write` once the earlier writes of `indexKey` to `store` on this instance settled. */
+async function oneWriteAtATime(store: object, indexKey: string, write: () => Promise<void>): Promise<void> {
+  const writes = indexedWrites.get(store) ?? new Map<string, Promise<void>>();
+  indexedWrites.set(store, writes);
+  const run = (writes.get(indexKey) ?? Promise.resolve()).then(write);
+  const settled = run.catch(() => undefined);
+  writes.set(indexKey, settled);
+  try {
+    await run;
+  } finally {
+    if (writes.get(indexKey) === settled) writes.delete(indexKey);
+  }
+}
+
 function remainingSeconds(expiresAt: number, now: number): number {
   return Math.max(1, Math.ceil((expiresAt - now) / 1000));
 }
@@ -121,7 +148,7 @@ export class RememberAccessor {
     store: RememberStoreInterface,
     ctx: FrontMcpContext,
     config: RememberPluginOptions,
-    logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
+    private readonly logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
     private readonly embedder?: RememberEmbedder,
   ) {
     this.store = store;
@@ -176,11 +203,14 @@ export class RememberAccessor {
       ? await encryptAndSerialize(stored, this.getKeySource(scope))
       : JSON.stringify(stored);
 
-    const indexEntry: RememberIndexEntry = { key: storageKey, bytes: byteLength(serialized), createdAt: now, scope };
-    await this.assertWithinQuota(scope, indexEntry);
-    await this.store.setValue(storageKey, serialized, ttlSeconds);
-    await this.forgetLegacyToolEntry(key, scope);
-    await this.writeIndexEntry(indexEntry, ttlSeconds);
+    const indexEntry: RememberIndexEntry = {
+      key: storageKey,
+      bytes: byteLength(serialized),
+      createdAt: now,
+      scope,
+      ...(entry.expiresAt !== undefined && { expiresAt: entry.expiresAt }),
+    };
+    await this.writeIndexedValue(key, indexEntry, serialized, ttlSeconds);
     return entry;
   }
 
@@ -219,8 +249,8 @@ export class RememberAccessor {
   async forget(key: string, options: RememberForgetOptions = {}): Promise<void> {
     const scope = options.scope ?? 'session';
     const storageKey = this.buildStorageKey(key, scope);
-    await this.store.delete(storageKey);
     await this.forgetLegacyToolEntry(key, scope);
+    await this.store.delete(storageKey);
     await this.deleteIndexEntry(scope, storageKey);
   }
 
@@ -231,18 +261,9 @@ export class RememberAccessor {
    * @returns How many values were deleted
    */
   async forgetAll(options: RememberForgetAllOptions = {}): Promise<number> {
-    const owner = this.owner;
-    if (!owner) throw this.identityRequired();
-    const userIdentity = this.signedInIdentity;
-    const sessionIdentities = [this.verifiedSessionId, userIdentity && `stateless-user:${userIdentity}`].filter(
-      (identity): identity is string => typeof identity === 'string',
-    );
-    return new RememberEraser(this.store, this.config).erase({
-      owner,
-      userIdentity,
-      sessionIdentities,
-      scope: options.scope,
-    });
+    const erasure = callerErasure(this.ctx.authInfo);
+    if (!erasure) throw this.identityRequired();
+    return new RememberEraser(this.store, this.config).erase({ ...erasure, scope: options.scope });
   }
 
   /**
@@ -267,7 +288,7 @@ export class RememberAccessor {
     const scope = options.scope ?? 'session';
     const keys = (await this.scopeEntries(scope, options.pattern)).map(([key]) => key);
     // TODO(3.0): remove the 1.x tool-name fallback.
-    const legacyToolName = scope === 'tool' ? legacyToolNameOf(this.toolName) : undefined;
+    const legacyToolName = scope === 'tool' ? legacyToolNameOf(getRunningTool()) : undefined;
     if (!legacyToolName) return keys;
     const legacyKeys = (await this.scopeEntries(scope, options.pattern, legacyToolName)).map(([key]) => key);
     return [...new Set([...keys, ...legacyKeys])];
@@ -305,10 +326,7 @@ export class RememberAccessor {
   ): Promise<Array<[string, StoredEntry<T>]>> {
     const scopePrefix = this.buildScopePrefix(scope, toolName);
     // An id may hold `*`, which encoding keeps: the ids are matched literally, and the prefix checked again.
-    const literalPrefix = this.keyPrefix + escapeGlob(scopePrefix.slice(this.keyPrefix.length));
-    const storageKeys = (await this.store.keys(literalPrefix + pattern)).filter((storageKey) =>
-      storageKey.startsWith(scopePrefix),
-    );
+    const storageKeys = await keysUnder(this.store, this.keyPrefix, scopePrefix, pattern);
     const entries = await Promise.all(storageKeys.map((storageKey) => this.readEntry<T>(storageKey, scope, toolName)));
     return storageKeys.flatMap((storageKey, index) => {
       const entry = entries[index];
@@ -316,14 +334,26 @@ export class RememberAccessor {
     });
   }
 
-  /** The entry with its value's embedding, when semantic recall is on and the value has text to embed. */
+  /**
+   * The entry with its value's embedding, when semantic recall is on and the value has text to embed. When the
+   * embedder fails the value is still stored, without an embedding, so `search()` skips it.
+   */
   private async withEmbedding<T>(entry: RememberEntry<T>): Promise<StoredEntry<T>> {
     const semantic = this.config.semantic;
     if (!semantic || !this.embedder) return entry;
     const text = embeddingText(entry.value, semantic.field);
     if (text === undefined) return entry;
-    const [vector] = await this.embedder.embed([text]);
-    return { ...entry, embedding: compactVector(vector) };
+    try {
+      const [vector] = await this.embedder.embed([text]);
+      return { ...entry, embedding: compactVector(vector) };
+    } catch (error) {
+      this.logger?.warn(
+        `Remember semantic: the embedder failed, so the value is stored without an embedding and search() skips it: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return entry;
+    }
   }
 
   /**
@@ -369,11 +399,9 @@ export class RememberAccessor {
       bytes: byteLength(serialized),
       createdAt: existing.createdAt,
       scope,
+      ...(expiresAt !== undefined && { expiresAt }),
     };
-    await this.assertWithinQuota(scope, indexEntry);
-    await this.store.setValue(storageKey, serialized, storageTtl);
-    await this.forgetLegacyToolEntry(key, scope);
-    await this.writeIndexEntry(indexEntry, storageTtl);
+    await this.writeIndexedValue(key, indexEntry, serialized, storageTtl);
     return true;
   }
 
@@ -395,14 +423,7 @@ export class RememberAccessor {
    * Get the user ID from context (if available).
    */
   get userId(): string | undefined {
-    // Try to get userId from various auth info fields
-    const authInfo = this.ctx.authInfo;
-    return (
-      (authInfo?.extra?.['userId'] as string | undefined) ??
-      (authInfo?.extra?.['sub'] as string | undefined) ??
-      authInfo?.clientId ??
-      undefined
-    );
+    return userIdOf(this.ctx.authInfo);
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -415,16 +436,12 @@ export class RememberAccessor {
    * server sets `auth.tenant`.
    */
   private get userIdentity(): string | undefined {
-    const userId = this.userId;
-    if (!userId) return undefined;
-    const authInfo = this.ctx.authInfo as Partial<Record<string, unknown>> | undefined;
-    return issuerTenantSubjectKey(resolveIssuer(authInfo), tenantOf(this.ctx.authInfo), userId);
+    return userIdentityOf(this.ctx.authInfo);
   }
 
   /** The signed-in user's identity, or undefined for an anonymous caller. */
   private get signedInIdentity(): string | undefined {
-    const userId = this.userId;
-    return userId && !isAnonymousSubject(userId) ? this.userIdentity : undefined;
+    return signedInIdentityOf(this.ctx.authInfo);
   }
 
   /**
@@ -466,27 +483,80 @@ export class RememberAccessor {
     return expiresAt === undefined ? limit : Math.min(expiresAt, limit);
   }
 
-  /** Refuse a write that would take the caller past `quota`, counting the value it replaces once. */
-  private async assertWithinQuota(scope: RememberScope, entry: RememberIndexEntry): Promise<void> {
-    const quota = this.config.quota;
-    const owner = scope === 'global' ? undefined : this.owner;
-    if (!quota || !owner) return;
-    const index = await ownerIndex(this.store, this.keyPrefix, owner);
-    const replaced = index.get(ownerIndexKey(this.keyPrefix, owner, entry.key));
-    const entries = index.size + (replaced ? 0 : 1);
-    if (quota.maxEntries !== undefined && entries > quota.maxEntries) {
-      throw new RememberQuotaExceededError('maxEntries', quota.maxEntries);
-    }
-    const bytes = [...index.values()].reduce((sum, indexed) => sum + indexed.bytes, 0) - (replaced?.bytes ?? 0);
-    if (quota.maxBytes !== undefined && bytes + entry.bytes > quota.maxBytes) {
-      throw new RememberQuotaExceededError('maxBytes', quota.maxBytes);
-    }
+  /**
+   * Writes a value after its index entry, so a failed write never leaves a value that quota, the retention sweep and
+   * erasure cannot see, and checks the quota with that entry already in the index: writers racing for the last slot
+   * may all be refused, but never all pass. A refused or failed write puts the previous index entry back, only while
+   * the index still holds its own entry; writes of one key on this instance run one at a time.
+   */
+  private async writeIndexedValue(
+    key: string,
+    entry: RememberIndexEntry,
+    serialized: string,
+    ttlSeconds: number | undefined,
+  ): Promise<void> {
+    const owner = this.indexOwnerFor(entry.scope);
+    const indexKey = owner && ownerIndexKey(this.keyPrefix, owner, entry.key);
+    const write = async () => {
+      const previous = indexKey ? await readIndexEntry(this.store, indexKey) : undefined;
+      const written = JSON.stringify({ ...entry, writeId: randomUUID() });
+      if (indexKey) await this.store.setValue(indexKey, written, ttlSeconds);
+      try {
+        await this.assertWithinQuota(entry);
+        await this.store.setValue(entry.key, serialized, ttlSeconds);
+      } catch (error) {
+        if (indexKey) await this.restoreIndexEntry(indexKey, written, previous);
+        throw error;
+      }
+    };
+    await (indexKey ? oneWriteAtATime(this.store, indexKey, write) : write());
+    // The 1.x copy goes only once its replacement is written
+    await this.forgetLegacyToolEntry(key, entry.scope);
   }
 
-  private async writeIndexEntry(entry: RememberIndexEntry, ttlSeconds: number | undefined): Promise<void> {
-    const owner = this.indexOwnerFor(entry.scope);
-    if (!owner) return;
-    await this.store.setValue(ownerIndexKey(this.keyPrefix, owner, entry.key), JSON.stringify(entry), ttlSeconds);
+  /**
+   * Puts `previous` back under `indexKey` (or deletes it) while it still holds `written`: a store that compares and
+   * deletes in one step does so, and the previous entry is then put back only where no other write set one meanwhile.
+   */
+  private async restoreIndexEntry(indexKey: string, written: string, previous: RememberIndexEntry | undefined) {
+    const now = Date.now();
+    const restored = previous && !isExpiredIndexEntry(previous, now) ? previous : undefined;
+    const ttlSeconds = restored?.expiresAt !== undefined ? remainingSeconds(restored.expiresAt, now) : undefined;
+    if (this.store.deleteIfEquals) {
+      if (!(await this.store.deleteIfEquals(indexKey, written)) || !restored) return;
+      if (this.store.setIfAbsent) await this.store.setIfAbsent(indexKey, JSON.stringify(restored), ttlSeconds);
+      else await this.store.setValue(indexKey, JSON.stringify(restored), ttlSeconds);
+      return;
+    }
+    const current = await this.store.getValue<unknown>(indexKey);
+    if (current !== undefined && current !== written) return;
+    if (restored) await this.store.setValue(indexKey, JSON.stringify(restored), ttlSeconds);
+    else await this.store.delete(indexKey);
+  }
+
+  /**
+   * Refuse a write that takes the caller past `quota`. The owner index already holds `entry` (it replaced the entry of
+   * the value it replaces), and expired entries do not count.
+   */
+  private async assertWithinQuota(entry: RememberIndexEntry): Promise<void> {
+    const quota = this.config.quota;
+    const owner = entry.scope === 'global' ? undefined : this.owner;
+    if (!quota || !owner) return;
+    const now = Date.now();
+    const index = new Map(
+      [...(await ownerIndex(this.store, this.keyPrefix, owner))].filter(
+        ([, indexed]) => !isExpiredIndexEntry(indexed, now),
+      ),
+    );
+    // A store whose listing lags (Cloudflare KV) may not list the entry just written yet.
+    index.set(ownerIndexKey(this.keyPrefix, owner, entry.key), entry);
+    if (quota.maxEntries !== undefined && index.size > quota.maxEntries) {
+      throw new RememberQuotaExceededError('maxEntries', quota.maxEntries);
+    }
+    const bytes = [...index.values()].reduce((sum, indexed) => sum + indexed.bytes, 0);
+    if (quota.maxBytes !== undefined && bytes > quota.maxBytes) {
+      throw new RememberQuotaExceededError('maxBytes', quota.maxBytes);
+    }
   }
 
   private async deleteIndexEntry(scope: RememberScope, storageKey: string): Promise<void> {
@@ -516,20 +586,20 @@ export class RememberAccessor {
     const entry = await this.readEntry<T>(this.buildStorageKey(key, scope), scope);
     if (entry || scope !== 'tool') return entry;
     // TODO(3.0): remove the 1.x tool-name fallback.
-    const legacyToolName = legacyToolNameOf(this.toolName);
+    const legacyToolName = legacyToolNameOf(getRunningTool());
     if (!legacyToolName) return undefined;
     return this.readEntry<T>(this.buildStorageKey(key, scope, legacyToolName), scope, legacyToolName);
   }
 
   /**
-   * Deletes the 1.x entry of a tool-scoped `key` once the 2.0 one is written or forgotten, so the fallback read never
-   * brings an older value back.
+   * Deletes the 1.x entry of a tool-scoped `key`: after `set()` and `update()` wrote the 2.0 one, so a failed write keeps
+   * the older value, and before `forget()` deletes the 2.0 one, so a failed delete cannot bring the older value back.
    *
    * TODO(3.0): remove the 1.x tool-name fallback.
    */
   private async forgetLegacyToolEntry(key: string, scope: RememberScope): Promise<void> {
     if (scope !== 'tool') return;
-    const legacyToolName = legacyToolNameOf(this.toolName);
+    const legacyToolName = legacyToolNameOf(getRunningTool());
     if (legacyToolName) await this.store.delete(this.buildStorageKey(key, scope, legacyToolName));
   }
 
@@ -543,13 +613,9 @@ export class RememberAccessor {
    * transport's shared `__stateless__` id identifies no one.
    */
   private get verifiedSessionId(): string | undefined {
-    const authInfo = this.ctx.authInfo;
     // The first usable id: a stateless transport's `__stateless__` must not hide a session that
     // session verification recorded in `extra.sessionId`.
-    return [authInfo?.sessionId, authInfo?.extra?.['sessionId']].find(
-      (candidate): candidate is string =>
-        typeof candidate === 'string' && candidate.length > 0 && candidate !== STATELESS_SESSION_ID,
-    );
+    return verifiedSessionIdOf(this.ctx.authInfo);
   }
 
   /**

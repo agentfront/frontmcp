@@ -37,16 +37,19 @@ describe('an authorities refusal answer (#1751)', () => {
   });
 
   it.each([true, false])(
-    'answers tools/call and prompts/get without the policy (isDevelopment %s)',
+    'answers tools/call and prompts/get without the policy, its stack included (isDevelopment %s)',
     (isDevelopment) => {
       const tool = toMcpAnswer(denial(), { method: 'tools/call', isDevelopment });
       const prompt = toMcpAnswer(denial(), { method: 'prompts/get', isDevelopment });
-      const withoutStack = (value: unknown) =>
-        JSON.stringify(value, (key, field) => (key === 'stack' ? undefined : field));
+      // What a client receives: the answer without the server-side error it was built from
+      const answer = (value: object) => JSON.stringify({ ...value, error: undefined });
 
       expect(tool.outcome).toBe('result');
-      expect(withoutStack(tool)).not.toMatch(/finance|roles\.any|deniedBy/);
-      expect(withoutStack(prompt)).not.toMatch(/finance|roles\.any|deniedBy/);
+      expect(answer(tool)).not.toMatch(/finance|roles\.any|deniedBy/);
+      expect(answer(prompt)).not.toMatch(/finance|roles\.any|deniedBy/);
+      expect(JSON.stringify(new AuthorityDeniedMcpError(denial()).toMcpError(isDevelopment))).not.toMatch(
+        /finance|roles\.any/,
+      );
       expect(prompt).toMatchObject({
         outcome: 'protocol',
         jsonRpc: { code: -32003, data: { code: 'AUTHORITY_DENIED' } },

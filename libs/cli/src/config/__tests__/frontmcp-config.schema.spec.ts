@@ -89,8 +89,16 @@ describe('frontmcpConfigSchema', () => {
         name: 'cf-server',
         deployments: [
           { target: 'cloudflare', sessions: {} },
-          { target: 'cloudflare', outDir: 'dist/desk', sessions: { binding: 'DESK_SESSIONS', className: 'DeskSession' } },
-          { target: 'cloudflare', outDir: 'dist/auth', authStore: { binding: 'DESK_AUTH', className: 'DeskAuthStore' } },
+          {
+            target: 'cloudflare',
+            outDir: 'dist/desk',
+            sessions: { binding: 'DESK_SESSIONS', className: 'DeskSession' },
+          },
+          {
+            target: 'cloudflare',
+            outDir: 'dist/auth',
+            authStore: { binding: 'DESK_AUTH', className: 'DeskAuthStore' },
+          },
         ],
       });
       expect(result.success).toBe(true);
@@ -355,6 +363,27 @@ describe('frontmcpConfigSchema', () => {
         deployments: [{ target: 'cloudflare', sessions: { className: 'Desk-Session' } }],
       });
       expect(result.success).toBe(false);
+    });
+
+    it.each(['worker', 'class', 'default', 'createDecoratedWorker', 'optionalPeer0'])(
+      'should reject the store class name %s, which the generated entry cannot export',
+      (className) => {
+        const result = frontmcpConfigSchema.safeParse({
+          name: 'my-server',
+          deployments: [{ target: 'cloudflare', storage: { durableObject: { className } } }],
+        });
+        expect(result.success).toBe(false);
+      },
+    );
+
+    it('should accept the default store class name and other identifiers', () => {
+      for (const className of ['FrontMcpStore', 'Workers', '$Store']) {
+        const result = frontmcpConfigSchema.safeParse({
+          name: 'my-server',
+          deployments: [{ target: 'cloudflare', storage: { durableObject: { className } } }],
+        });
+        expect(result.success).toBe(true);
+      }
     });
 
     it('should reject wrangler on non-cloudflare target', () => {

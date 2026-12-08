@@ -68,3 +68,48 @@ describe("replaceAll() on the scope's tools", () => {
     expect(run.isError).not.toBe(true);
   });
 });
+
+describe('replaceAll() with a name longer than MCP allows', () => {
+  @Tool({ name: 'x'.repeat(129), inputSchema: {} })
+  class OverlongTool extends ToolContext {
+    async execute() {
+      return {};
+    }
+  }
+
+  @Tool({ name: 'swap_in_overlong', inputSchema: {} })
+  class SwapInOverlongTool extends ToolContext {
+    async execute() {
+      const desk = this.scope.apps.getApps().find((app) => app.id === 'swap')!;
+      desk.tools.replaceAll([OverlongTool], desk.tools.owner!);
+      return {};
+    }
+  }
+
+  @Tool({ name: 'stays', inputSchema: {} })
+  class StaysTool extends ToolContext {
+    async execute() {
+      return { stayed: true };
+    }
+  }
+
+  @App({ id: 'swap', name: 'Swap', tools: [StaysTool] })
+  class SwapApp {}
+
+  it('refuses the refresh and keeps the tools it would have replaced', async () => {
+    const server = await FrontMcpInstance.createDirect({
+      info: { name: 'tool-registry-replace-all-overlong', version: '1.0.0' },
+      apps: [SwapApp],
+      tools: [SwapInOverlongTool],
+      logging: { level: LogLevel.Off },
+    });
+    const refused = await server.callTool('swap_in_overlong', {});
+    const stays = await server.callTool('stays', {});
+    const names = (await server.listTools()).tools.map((tool) => tool.name);
+    await server.dispose();
+
+    expect(refused.isError).toBe(true);
+    expect(stays.structuredContent).toEqual({ stayed: true });
+    expect(names).toEqual(expect.arrayContaining(['stays', 'swap_in_overlong']));
+  });
+});

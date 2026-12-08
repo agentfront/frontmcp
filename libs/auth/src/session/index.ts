@@ -69,9 +69,10 @@ export {
   browserSigninCookieName,
   browserSigninCookieValue,
   browserSignedInAs,
+  connectPageOpensIn,
   readBrowserSignins,
 } from './browser-signin';
-export type { BrowserSignin } from './browser-signin';
+export type { BrowserSignin, ConnectPageBrowser } from './browser-signin';
 
 // Storage-backed Authorization Store (memory / Redis / SQLite via StorageAdapter)
 export { StorageAuthorizationStore } from './storage-authorization.store';
@@ -269,6 +270,8 @@ export {
   getTokenSignatureFingerprint,
   deriveTypedUser,
   anonymousCallerClaims,
+  anonymousScopesOf,
+  inProcessAuthInfo,
   extractBearerToken,
   getKey,
   encryptJson,
@@ -286,7 +289,14 @@ export {
   reservePrincipalClaims,
   resolvePrincipal,
 } from './utils';
-export type { AnonymousCallerClaimsOptions, AuthPrincipal, PrincipalKind, PrincipalResolver } from './utils';
+export type {
+  AnonymousCallerClaimsOptions,
+  AuthPrincipal,
+  InProcessAuthInfo,
+  InProcessCaller,
+  PrincipalKind,
+  PrincipalResolver,
+} from './utils';
 
 // Storage-backed implementations (using @frontmcp/utils/storage)
 export {
@@ -311,6 +321,7 @@ export type {
   StorageAuthorizationVaultOptions,
   InMemoryAuthorizationVaultOptions,
 } from './storage';
+export type { ToolOwnerOf } from './consent-tool-owner';
 
 // Redis Session Store
 export { RedisSessionStore } from './redis-session.store';

@@ -22,6 +22,7 @@ import {
 import { findProjectRoot } from '../common/types/options/sqlite/resolve';
 import { UnsafeDutyStoreError } from '../errors/duty.errors';
 import { isManifestMode } from '../front-mcp/manifest-mode.flag';
+import { ServerReadinessProbes } from '../provider/server-readiness-probes';
 import type ProviderRegistry from '../provider/provider.registry';
 import { findReplaceableDirectory } from '../server/security/replaceable-directory';
 
@@ -59,15 +60,26 @@ export function startsBackgroundWork(config: FrontMcpConfigType): boolean {
   return !isManifestMode(config) && (config as { runBackground?: boolean }).runBackground !== false;
 }
 
-/** Add `probe` to the `/readyz` of the scope `providers` serve; a container has none, so it adds nothing there. */
+/**
+ * Add `probe` to the `/readyz` of the scope `providers` serve, or, for the server's shared providers, to every scope's
+ * (`ServerReadinessProbes`). A container has neither, so it adds nothing there.
+ */
 export function registerReadinessProbe(providers: ProviderRegistry, probe: HealthProbeDefinition): () => void {
   let scope: ScopeEntry;
   try {
     scope = providers.getActiveScope();
   } catch {
-    return () => undefined;
+    return serverReadinessProbesOf(providers)?.register(probe) ?? (() => undefined);
   }
   return scope.registerHealthProbe(probe);
+}
+
+function serverReadinessProbesOf(providers: ProviderRegistry): ServerReadinessProbes | undefined {
+  try {
+    return providers.get(ServerReadinessProbes);
+  } catch {
+    return undefined;
+  }
 }
 
 /**

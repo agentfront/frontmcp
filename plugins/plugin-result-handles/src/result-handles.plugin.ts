@@ -12,6 +12,7 @@ import {
   type PluginStoreInBrowser,
   type ProviderType,
 } from '@frontmcp/sdk';
+import { getDetectedStorageType } from '@frontmcp/utils';
 
 import { jsonBytes, previewOf, shapeOf, type FoldedAnswer } from './folded-answer';
 import { createResultHandleStore } from './result-handle-store.factory';
@@ -74,11 +75,11 @@ function answerDataOf(result: CallToolResult): unknown {
 }
 
 /** The tool's answer for `folded`, or undefined when its Zod schema (no undeclared key) or JSON Schema rejects it. */
-function foldedAnswerOf(tool: FoldedTool, folded: FoldedAnswer): CallToolResult | undefined {
+async function foldedAnswerOf(tool: FoldedTool, folded: FoldedAnswer): Promise<CallToolResult | undefined> {
   const jsonSchema = tool.getRawOutputSchema();
   const hasJsonSchemaOnly = tool.outputSchema === undefined && typeof jsonSchema === 'object' && jsonSchema !== null;
   if (hasJsonSchemaOnly && !jsonSchemaAdmits(jsonSchema, folded)) return undefined;
-  const parsed = tool.safeParseOutput(folded, { undeclaredKeys: 'fail' });
+  const parsed = await tool.safeParseOutputAsync(folded, { undeclaredKeys: 'fail' });
   if (!parsed.success || parsed.data.structuredContent?.['handle'] !== folded.handle) return undefined;
   return parsed.data;
 }
@@ -116,14 +117,24 @@ export default class ResultHandlesPlugin extends DynamicPlugin<
     this.options = parseResultHandlesOptions(options);
   }
 
-  /** A `storage` on Redis or SQLite, which a browser refuses at startup (#1033). */
+  /**
+   * A `storage` on Redis or SQLite, which a browser refuses at startup (#1033). A memory storage, or an `auto` one with
+   * no Redis to detect, is listed in a production server's startup report.
+   */
   static override browserStores = (input: ResultHandlesPluginOptionsInput): PluginStoreInBrowser[] => {
-    const { type } = parseResultHandlesOptions(input).storage;
+    const type = parseResultHandlesOptions(input).storage.type ?? 'auto';
+    const inMemory = type === 'memory' || (type === 'auto' && getDetectedStorageType() === 'memory');
     return [
       {
         plugin: 'ResultHandlesPlugin',
         option: type === 'redis' || type === 'sqlite' ? `storage: { type: '${type}' }` : undefined,
         memory: "storage: { type: 'memory' }",
+        ...(inMemory && {
+          inMemory: {
+            store: 'ResultHandlesPlugin folded answers',
+            option: "ResultHandlesPlugin storage: { type: 'redis' }",
+          },
+        }),
       },
     ];
   };
@@ -159,7 +170,7 @@ export default class ResultHandlesPlugin extends DynamicPlugin<
     const store = this.get(ResultHandleStoreToken);
     const handle = store.newHandle();
     const preview = previewOf(answer, this.options.preview);
-    const folded = foldedAnswerOf(tool, { preview, shape: shapeOf(answer), handle });
+    const folded = await foldedAnswerOf(tool, { preview, shape: shapeOf(answer), handle });
     if (!folded) {
       this.warnUnfoldableOnce(tool, bytes);
       return;

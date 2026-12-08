@@ -103,17 +103,28 @@ function legacyKeyPart(part: string): string {
   return part;
 }
 
+/** The most `.` an id can hold for every 1.x spelling of it to be read; past it, the two likeliest are. */
+const MAX_LEGACY_SEPARATORS = 4;
+
 /**
- * The 1.x id of a tool, whose owner and name were joined with `:`: `billing:refund` for `billing.refund` (the first
- * `.` becomes `:`). `undefined` for an id with no `.`. Approvals stored under it are read when the 2.0 id has none,
- * so they survive the upgrade; new records are written under the 2.0 id only.
+ * The 1.x ids of a tool, whose full name joined its owner's id and its name with `:`: `billing:refund` for
+ * `billing.refund`. Owner ids, namespaces and tool names can all hold a `.`, so `billing.esm.refund` was
+ * `billing:esm:refund`, `billing:esm.refund` or `billing.esm:refund`; each spelling with at least one `:` is given, the
+ * first `.` as `:` first. Empty for an id with no `.`. Approvals stored under them are read when the 2.0 id has none, so
+ * they survive the upgrade; new records are written under the 2.0 id only.
  *
  * TODO(3.0): remove the 1.x tool-id fallback.
  */
-export function legacyToolIdOf(toolId: string): string | undefined {
-  const at = toolId.indexOf(NAMESPACED_NAME_SEPARATOR);
-  if (at < 0) return undefined;
-  return `${toolId.slice(0, at)}:${toolId.slice(at + NAMESPACED_NAME_SEPARATOR.length)}`;
+export function legacyToolIdsOf(toolId: string): string[] {
+  const parts = toolId.split(NAMESPACED_NAME_SEPARATOR);
+  const separators = parts.length - 1;
+  if (separators === 0) return [];
+  const spell = (colonAt: (index: number) => boolean) =>
+    parts.reduce((id, part, index) => `${id}${colonAt(index - 1) ? ':' : NAMESPACED_NAME_SEPARATOR}${part}`);
+  if (separators > MAX_LEGACY_SEPARATORS) return [spell((index) => index === 0), spell(() => true)];
+  const ids: string[] = [];
+  for (let colons = 1; colons < 2 ** separators; colons++) ids.push(spell((index) => (colons & (2 ** index)) !== 0));
+  return ids;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -342,7 +353,7 @@ export class ApprovalStorageStore implements ApprovalStore {
 
   /**
    * The caller's records of a tool in `storage`, each read from a key of its own owner and naming the tool. An owner
-   * with no record under `toolId` has its record under the tool's 1.x id read instead (`billing:refund` for
+   * with no record under `toolId` has its records under the tool's 1.x ids read instead (`billing:refund` for
    * `billing.refund`), so approvals and denials stored before 2.0 keep applying until 3.0.
    */
   private async readCallerRecords(
@@ -352,9 +363,9 @@ export class ApprovalStorageStore implements ApprovalStore {
     userId?: string,
     context?: ApprovalContext,
   ): Promise<StoredCallerRecord[]> {
+    const ownerKey = (owner: KeyOwner) => this.buildKey('', owner);
     const found: StoredCallerRecord[] = [];
     const ownersFound = new Set<string>();
-    const ownerKey = (owner: KeyOwner) => this.buildKey('', owner);
     const read = async (id: string, skipOwnersFound: boolean) => {
       for (const { key, owner } of this.callerKeys(id, sessionId, userId, context)) {
         if (skipOwnersFound && ownersFound.has(ownerKey(owner))) continue;
@@ -368,15 +379,43 @@ export class ApprovalStorageStore implements ApprovalStore {
 
     await read(toolId, false);
     // TODO(3.0): remove the 1.x tool-id fallback.
-    const legacyToolId = legacyToolIdOf(toolId);
-    if (legacyToolId) await read(legacyToolId, true);
+    for (const legacyToolId of legacyToolIdsOf(toolId)) await read(legacyToolId, true);
     return found;
+  }
+
+  /**
+   * Deletes the records the tool's 1.x ids hold for the owner of a record just written under its 2.0 id: a record
+   * written to that owner's key replaced the one before it in 1.x, so the older grant or denial must not come back once
+   * the new one is used up or expires.
+   *
+   * TODO(3.0): remove the 1.x tool-id fallback.
+   */
+  private async deleteSupersededLegacyRecords(options: GrantApprovalOptions): Promise<void> {
+    const owner: KeyOwner = {
+      sessionId: options.sessionId,
+      userId: options.userId,
+      context: options.context,
+      timeLimited: options.scope === ApprovalScope.TIME_LIMITED && !options.context,
+    };
+    const idOfKey = new Map<string, string>();
+    for (const id of legacyToolIdsOf(options.toolId)) {
+      for (const key of [this.buildKey(id, owner), this.buildKey(id, owner, legacyKeyPart)]) idOfKey.set(key, id);
+    }
+    if (idOfKey.size === 0) return;
+    const keys = [...idOfKey];
+    const values = await this.storage.mget(keys.map(([key]) => key));
+    for (const [index, [key, id]] of keys.entries()) {
+      const value = values[index];
+      const record = this.parseRecord(value);
+      if (value === null || !record || record.toolId !== id || !this.isOwnedBy(record, owner)) continue;
+      await this.deleteIfUnchanged(key, value);
+    }
   }
 
   /**
    * Every unexpired record that applies to this caller: session, user, time-limited and, when
    * `context` is given, context-specific approvals and denials. A record that names another
-   * session, user or context than the key it was read from is ignored. A record stored under the tool's 1.x id
+   * session, user or context than the key it was read from is ignored. A record stored under one of the tool's 1.x ids
    * (`billing:refund` for `billing.refund`) is returned, with that id, when its owner has none under `toolId`.
    */
   async getApprovals(
@@ -488,6 +527,7 @@ export class ApprovalStorageStore implements ApprovalStore {
     const key = this.recordKey(options);
     const ttlSeconds = options.ttlMs !== undefined ? Math.ceil(options.ttlMs / 1000) : undefined;
     await this.storage.set(key, JSON.stringify(record), { ttlSeconds });
+    await this.deleteSupersededLegacyRecords(options);
     this.options.audit?.record({
       type: state === ApprovalState.DENIED ? 'approval.denied' : 'approval.granted',
       ...auditFieldsOf(record),
@@ -511,7 +551,7 @@ export class ApprovalStorageStore implements ApprovalStore {
 
     // Approvals stored under the tool's 1.x id are revoked too, or the fallback that reads them would keep them in force.
     // TODO(3.0): remove the 1.x tool-id fallback.
-    const toolIds = [toolId, legacyToolIdOf(toolId)].filter((id): id is string => id !== undefined);
+    const toolIds = [toolId, ...legacyToolIdsOf(toolId)];
     const keys: string[] = [];
     const keyToolIds: string[] = [];
     for (const id of toolIds) {

@@ -42,6 +42,21 @@ describe('resolveStdioAuthorization', () => {
       });
     });
 
+    it.each([
+      [{ header: 'X-Api-Key', scheme: '' }, { 'x-api-key': 'env-token' }],
+      [{ header: 'x-mcp-auth', scheme: 'Token' }, { 'x-mcp-auth': 'Token env-token' }],
+      [{}, { authorization: 'Bearer env-token' }],
+    ])('presents the token in the header and scheme static mode reads (%j)', async (placement, sent) => {
+      const { scope, runFlow } = scopeWith(
+        { mode: 'static', tokens: ['env-token'], ...placement, stdio: { identity: 'env' } },
+        verified,
+      );
+
+      await resolveStdioAuthorization(scope, { [STDIO_TOKEN_ENV]: 'env-token' });
+
+      expect(runFlow.mock.calls[0][1].request.headers).toEqual({ host: 'localhost', ...sent });
+    });
+
     it('prefers auth.stdio.token over the environment', async () => {
       const { scope, runFlow } = scopeWith(
         { ...transparent, stdio: { identity: 'env', token: 'config-token' } },

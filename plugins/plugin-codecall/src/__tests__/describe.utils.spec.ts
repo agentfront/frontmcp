@@ -198,6 +198,15 @@ describe('Intent-Specific Example Generators', () => {
       expect(result.code).toContain('id:');
     });
 
+    it('declares a valid variable for a dotted tool name with a hyphen, and calls the tool by its name', () => {
+      const schema: JsonSchema = { type: 'object' as const, properties: { id: { type: 'string' } }, required: ['id'] };
+
+      for (const example of [generateGetExample('user-service.get', schema), generateGetExample('user-service.get')]) {
+        expect(example.code).toMatch(/^const result = await callTool\('user-service\.get', /);
+        expect(example.code).toContain('return result;');
+      }
+    });
+
     it('should detect userId parameter', () => {
       const schema: JsonSchema = {
         type: 'object' as const,

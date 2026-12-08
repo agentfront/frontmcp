@@ -195,6 +195,35 @@ describe('ID-JAG grant (SEP-990)', () => {
     expect(refused.body['error']).toBe('invalid_grant');
   });
 
+  it('refuses a subject from an unprefixed issuer that would pass as a user of a prefixed one', async () => {
+    const server = await serverWith({
+      idJag: {
+        issuers: [
+          { issuer: IDP, jwks: { keys: [idpJwk] } },
+          { issuer: 'https://other.idp.example', jwks: { keys: [idpJwk] }, subjectPrefix: 'other:' },
+        ],
+      },
+    });
+
+    expect((await redeem(server, await idJag({ sub: 'U1' }))).status).toBe(200);
+    const posing = await redeem(server, await idJag({ sub: 'other:U1' }));
+    expect(posing.status).toBe(400);
+    expect(posing.body['error']).toBe('invalid_grant');
+  });
+
+  it.each([
+    ['two issuers without a subjectPrefix', [{}, {}]],
+    ['two issuers with the same subjectPrefix', [{ subjectPrefix: 'acme:' }, { subjectPrefix: 'acme:' }]],
+    ['an http jwksUri off this machine', [{ jwks: undefined, jwksUri: 'http://acme.idp.example/keys' }]],
+  ])('refuses to start with %s', async (_case, overrides) => {
+    const issuers = overrides.map((override, index) => ({
+      issuer: `${IDP}/${index}`,
+      jwks: { keys: [idpJwk] },
+      ...override,
+    }));
+    await expect(serverWith({ idJag: { issuers } })).rejects.toThrow(/subjectPrefix|jwksUri/);
+  });
+
   it('refuses a client with a wrong secret, an unknown client, and one that did not declare the grant', async () => {
     const server = await serverWith();
     const assertion = await idJag();

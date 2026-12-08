@@ -1,7 +1,7 @@
 /**
  * `health.enabled: false` and the legacy `GET /health`. `/health` stays by default (BC2-021), answering
  * `{ status: 'ok' }`, while `/healthz` and `/readyz` answer 404; `health.keepLegacyRoute: false` turns it off too,
- * as 1.x did. No warning either way. On the Node server and on the fetch handler alike.
+ * as 1.x did. No warning either way. Only a GET is a probe. On the Node server and on the fetch handler alike.
  */
 import 'reflect-metadata';
 
@@ -47,19 +47,20 @@ const config = (health: HealthOptionsInterface) => ({
   logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningTransport] },
 });
 
-function get(port: number, path: string): Promise<number> {
+function send(port: number, path: string, method: string): Promise<number> {
   return new Promise((resolve, reject) => {
     http
-      .get({ host: '127.0.0.1', port, path }, (response) => {
+      .request({ host: '127.0.0.1', port, path, method }, (response) => {
         response.resume();
         resolve(response.statusCode ?? 0);
       })
-      .on('error', reject);
+      .on('error', reject)
+      .end();
   });
 }
 
 /** The status of each health path on a Node server started with these options. */
-async function nodeStatuses(health: HealthOptionsInterface): Promise<Record<string, number>> {
+async function nodeStatuses(health: HealthOptionsInterface, method = 'GET'): Promise<Record<string, number>> {
   const original = http.Server.prototype.listen;
   const opened: http.Server[] = [];
   const listen = jest.spyOn(http.Server.prototype, 'listen').mockImplementation(function (
@@ -79,7 +80,7 @@ async function nodeStatuses(health: HealthOptionsInterface): Promise<Record<stri
   try {
     const { port } = opened[0].address() as net.AddressInfo;
     const statuses: Record<string, number> = {};
-    for (const path of ['/health', '/healthz', '/readyz']) statuses[path] = await get(port, path);
+    for (const path of ['/health', '/healthz', '/readyz']) statuses[path] = await send(port, path, method);
     return statuses;
   } finally {
     await instance.shutdown();
@@ -87,11 +88,11 @@ async function nodeStatuses(health: HealthOptionsInterface): Promise<Record<stri
 }
 
 /** The status of each health path on the fetch handler built with these options. */
-async function fetchStatuses(health: HealthOptionsInterface): Promise<Record<string, number>> {
+async function fetchStatuses(health: HealthOptionsInterface, method = 'GET'): Promise<Record<string, number>> {
   const handler = await FrontMcpInstance.createFetchHandler(config(health));
   const statuses: Record<string, number> = {};
   for (const path of ['/health', '/healthz', '/readyz']) {
-    statuses[path] = (await handler(new Request(`http://localhost${path}`))).status;
+    statuses[path] = (await handler(new Request(`http://localhost${path}`, { method }))).status;
   }
   return statuses;
 }
@@ -124,5 +125,10 @@ describe.each([
       '/readyz': 404,
     });
     expect(warnings.filter((message) => message.includes('keepLegacyRoute'))).toEqual([]);
+  });
+
+  it('answers the probes to GET only: a POST goes on to the routes, which have none here', async () => {
+    expect(await statuses({ enabled: false }, 'POST')).toEqual({ '/health': 404, '/healthz': 404, '/readyz': 404 });
+    expect(await statuses({}, 'POST')).toEqual({ '/health': 404, '/healthz': 404, '/readyz': 404 });
   });
 });

@@ -1,9 +1,11 @@
 import {
+  anonymousScopesOf,
   clientAuthMethodToRecord,
   createSecureStore,
   createTokenStorageAdapter,
   DcrClientRegistry,
   deriveAuthorizationId,
+  discoversRemoteEndpoints,
   DpopProofError,
   grantScopes,
   IdJagError,
@@ -22,6 +24,7 @@ import {
   LocalTokenKeys,
   meetsRecordedClientAuth,
   refreshTokenFamilyOfCode,
+  requiresSignedInBrowser,
   reservePrincipalClaims,
   resolveUpstreamClient,
   SessionCredentialVault,
@@ -96,9 +99,7 @@ import { createCredentialsProviders } from '../credentials';
 import { credentialsContextExtension } from '../credentials/credentials.context-extension';
 import { oauthFlows } from '../flows/oauth-flows';
 import SessionVerifyFlow from '../flows/session.verify.flow';
-import WellKnownJwksFlow from '../flows/well-known.jwks.flow';
-import WellKnownAsFlow from '../flows/well-known.oauth-authorization-server.flow';
-import WellKnownPrmFlow from '../flows/well-known.prm.flow';
+import { wellKnownAsFlow, wellKnownJwksFlow, wellKnownPrmFlow } from '../flows/well-known-flows';
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
 
@@ -421,9 +422,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** Whether {@link secret} is the configured `JWT_SECRET`, not the random per-process fallback. */
   private readonly secretConfigured: boolean;
   readonly logger: FrontMcpLogger;
-  private jwks = new JwksService();
-  /** The keys this server signs and verifies its own tokens with: `signKey`, else HS256 with {@link secret}. */
-  private readonly tokenKeys: LocalTokenKeys;
+  private readonly jwks = new JwksService();
+  private tokenKeysImpl?: LocalTokenKeys;
   private cimdService: CimdService | undefined;
 
   /**
@@ -440,19 +440,19 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private readonly tokenStorage: TokenStorageConfig | undefined;
 
   /** OAuth authorization-code / pending / refresh-token store. */
-  private authorizationStoreImpl: AuthorizationStore;
+  private authorizationStoreImpl?: AuthorizationStore;
 
   /** Federated auth session store for multi-provider flows. */
-  private federatedSessionStoreImpl: FederatedAuthSessionStore;
+  private federatedSessionStoreImpl?: FederatedAuthSessionStore;
 
   /** Token store for upstream provider tokens. */
-  private orchestratedTokenStoreImpl: TokenStore;
+  private orchestratedTokenStoreImpl?: TokenStore;
 
   /** Remembered per-(user, client) consent selections (`rememberConsent`). */
-  private consentStoreImpl: ConsentStore;
+  private consentStoreImpl?: ConsentStore;
 
   /** The clients each user approved on remote mode's approval page, per (user, client). */
-  private clientApprovalStoreImpl: ConsentStore;
+  private clientApprovalStoreImpl?: ConsentStore;
 
   /**
    * Local-AS Dynamic Client Registration registry (#462). Seeded with any
@@ -460,7 +460,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * pre-registered clients without a DCR round-trip, and mutated by
    * `POST /oauth/register`. Always present (empty when no `dcr` is configured).
    */
-  private readonly dcrClientRegistryImpl: DcrClientRegistry;
+  private dcrClientRegistryImpl?: DcrClientRegistry;
 
   /** Storage adapter backing the persistent stores (kept for disposal). */
   private storageAdapter?: StorageAdapter;
@@ -505,19 +505,35 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return this.secureStoreBackendImpl;
   }
 
+  /** The keys this server signs and verifies its own tokens with: `signKey`, else HS256 with {@link secret}. */
+  private get tokenKeys(): LocalTokenKeys {
+    if (!this.tokenKeysImpl) {
+      this.tokenKeysImpl = LocalTokenKeys.fromConfig(
+        this.signingConfig(this.options),
+        this.secret,
+        isPublicMode(this.options) ? 'auth' : 'auth.local',
+      );
+      this.jwks.setPublicJwks(this.tokenKeysImpl.publicJwks);
+    }
+    return this.tokenKeysImpl;
+  }
+
   /** OAuth authorization-code / pending / refresh-token store. */
   get authorizationStore(): AuthorizationStore {
-    return this.authorizationStoreImpl;
+    return (this.authorizationStoreImpl ??= new InMemoryAuthorizationStore());
   }
 
   /** Federated auth session store for multi-provider flows. */
   get federatedSessionStore(): FederatedAuthSessionStore {
-    return this.federatedSessionStoreImpl;
+    return (this.federatedSessionStoreImpl ??= new InMemoryFederatedAuthSessionStore());
   }
 
   /** Token store for upstream provider tokens. */
   get orchestratedTokenStore(): TokenStore {
-    return this.orchestratedTokenStoreImpl;
+    return (this.orchestratedTokenStoreImpl ??= new InMemoryOrchestratedTokenStore({
+      encryptionKey: this.secret,
+      refreshSkewMs: this.providerRefreshSkewMs(),
+    }));
   }
 
   /**
@@ -526,12 +542,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * (memory by default; Redis/SQLite when persistent storage is configured).
    */
   get consentStore(): ConsentStore {
-    return this.consentStoreImpl;
+    return (this.consentStoreImpl ??= new InMemoryConsentStore());
   }
 
   /** The clients each user approved on remote mode's approval page (`consent.rememberConsent`); no tool ids. */
   get clientApprovalStore(): ConsentStore {
-    return this.clientApprovalStoreImpl;
+    return (this.clientApprovalStoreImpl ??= new InMemoryConsentStore());
   }
 
   /**
@@ -540,7 +556,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * look up pre-registered + dynamically-registered clients.
    */
   get dcrClientRegistry(): DcrClientRegistry {
-    return this.dcrClientRegistryImpl;
+    return (this.dcrClientRegistryImpl ??= new DcrClientRegistry(this.getDcrConfig() ?? {}));
   }
 
   /** The `dcr` policy of `local` and `remote` mode; `undefined` in every other mode. */
@@ -564,24 +580,36 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return !isProduction();
   }
 
-  /** The process-local limiter of `dcr.rateLimit` for a server without `throttle`. */
+  /** The limiter of `dcr.rateLimit` for a server without a scope guard, on `throttle.storage`; destroyed with it. */
   private dcrRateLimiter?: Promise<GuardManager>;
 
   /** Count a registration request against `dcr.rateLimit`, per client IP; `undefined` when no limit is set. */
   async checkDcrRegistrationRate(clientIp: string | undefined): Promise<RateLimitResult | undefined> {
     const limit = this.getDcrConfig()?.rateLimit;
     if (!limit) return undefined;
-    const manager =
-      this.scope.rateLimitManager ??
-      (await (this.dcrRateLimiter ??= createGuardManager({
-        config: { enabled: true, storage: { type: 'memory' } },
-        logger: this.logger,
-      })));
+    const manager = this.scope.rateLimitManager ?? (await (this.dcrRateLimiter ??= this.createDcrRateLimiter()));
     return manager.checkRateLimit(
       'oauth:register',
       { maxRequests: limit.maxRequests, windowMs: limit.windowMs ?? 60_000, partitionBy: 'ip' },
       { sessionId: 'anonymous', clientIp },
     );
+  }
+
+  /**
+   * A guard for `dcr.rateLimit` alone, counting on `throttle.storage` (so instances that share it share the limit), or
+   * in memory without one; it enables no other limit.
+   */
+  private createDcrRateLimiter(): Promise<GuardManager> {
+    const storage = this.scope.metadata.throttle?.storage ?? { type: 'memory' as const };
+    const created = createGuardManager({ config: { enabled: true, storage }, logger: this.logger });
+    const close = async () => (await created).destroy();
+    this.storageClosers.push(close);
+    created.catch(() => {
+      this.dcrRateLimiter = undefined;
+      const index = this.storageClosers.indexOf(close);
+      if (index !== -1) this.storageClosers.splice(index, 1);
+    });
+    return created;
   }
 
   /** Provider configurations (indexed by provider ID) */
@@ -667,36 +695,16 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.secret = getDefaultNoAuthSecret();
     }
 
-    this.tokenKeys = LocalTokenKeys.fromConfig(
-      this.signingConfig(options),
-      this.secret,
-      isPublicMode(options) ? 'auth' : 'auth.local',
-    );
-    this.jwks.setPublicJwks(this.tokenKeys.publicJwks);
+    // A public server without its own keys builds them, its OAuth stores and its DCR registry with the first OAuth
+    // request, so it never loads @frontmcp/auth before then (#948); every other mode builds them now
+    const signing = this.signingConfig(options);
+    if (!isPublicMode(options) || signing.signKey !== undefined || signing.jwks !== undefined) void this.tokenKeys;
 
     // Read the token-storage selection. Only local/remote/orchestrated modes
     // carry `tokenStorage`; public mode does not (treated as 'memory').
     this.tokenStorage = this.readTokenStorage(options);
-
-    // Default (memory) path: construct in-memory stores synchronously so the
-    // out-of-the-box behavior is byte-for-byte identical to before. Persistent
-    // backends (redis/sqlite) are swapped in by `initializeStores()` during the
-    // async `initialize()` step below.
-    this.authorizationStoreImpl = new InMemoryAuthorizationStore();
-    this.federatedSessionStoreImpl = new InMemoryFederatedAuthSessionStore();
-    this.orchestratedTokenStoreImpl = new InMemoryOrchestratedTokenStore({
-      encryptionKey: this.secret, // Reuse JWT secret for token encryption
-      refreshSkewMs: this.providerRefreshSkewMs(),
-    });
-    this.consentStoreImpl = new InMemoryConsentStore();
-    this.clientApprovalStoreImpl = new InMemoryConsentStore();
     this.scope.onDispose(() => this.releaseResources());
-
-    // Local-AS DCR registry (#462). Seed any declarative `dcr.clients` so the
-    // authorize/token flows accept those trusted clients without a DCR
-    // round-trip. `getDcrConfig()` returns undefined outside local mode, so the
-    // registry is simply empty there (preserving the historical behavior).
-    this.dcrClientRegistryImpl = new DcrClientRegistry(this.getDcrConfig() ?? {});
+    if (!isPublicMode(options)) this.createInMemoryStores();
 
     // Initialize CIMD service if orchestrated mode
     if (isOrchestratedMode(options)) {
@@ -841,9 +849,22 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * their encryption key, so upstream provider tokens stay encrypted at rest in
    * every backend.
    */
+  /**
+   * The in-memory stores and the DCR registry, seeded with any declarative `dcr.clients` so the authorize and token
+   * flows accept those trusted clients without a DCR round-trip (#462).
+   */
+  private createInMemoryStores(): void {
+    void this.authorizationStore;
+    void this.federatedSessionStore;
+    void this.orchestratedTokenStore;
+    void this.consentStore;
+    void this.clientApprovalStore;
+    void this.dcrClientRegistry;
+  }
+
   private async initializeStores(): Promise<void> {
-    if (!isPersistentTokenStorage(this.tokenStorage)) {
-      return; // memory default — keep the synchronously-constructed in-memory stores
+    if (this.tokenStorage === undefined || !isPersistentTokenStorage(this.tokenStorage)) {
+      return; // memory default — keep the in-memory stores
     }
 
     try {
@@ -868,7 +889,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.clientApprovalStoreImpl = new StorageConsentStore(adapter, { namespace: 'approved-clients' });
       // Dynamically registered clients are kept next to the tokens issued to them (#1478)
       if (this.isDcrEnabled()) {
-        this.dcrClientRegistryImpl.useStore(adapter, {
+        this.dcrClientRegistry.useStore(adapter, {
           onError: (operation, error) =>
             this.logger.warn(
               `Dynamic client registration: cannot ${operation} a client in the token storage, so only this ` +
@@ -916,7 +937,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * on by default in local and remote mode, the modes whose users sign in to this server in a browser).
    */
   get requiresSignedInBrowser(): boolean {
-    return isOrchestratedMode(this.options) && this.options.connect?.requireSignedInBrowser !== false;
+    return requiresSignedInBrowser(this.options);
   }
 
   /**
@@ -1143,10 +1164,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /** Stop the in-memory stores' cleanup timers (they are replaced by persistent stores, or the scope is disposed). */
   private disposeInMemoryStores(): void {
-    if (this.federatedSessionStoreImpl instanceof InMemoryFederatedAuthSessionStore) {
+    if (this.federatedSessionStoreImpl && this.federatedSessionStoreImpl instanceof InMemoryFederatedAuthSessionStore) {
       this.federatedSessionStoreImpl.dispose();
     }
-    if (this.orchestratedTokenStoreImpl instanceof InMemoryOrchestratedTokenStore) {
+    if (this.orchestratedTokenStoreImpl && this.orchestratedTokenStoreImpl instanceof InMemoryOrchestratedTokenStore) {
       this.orchestratedTokenStoreImpl.dispose();
     }
   }
@@ -1199,8 +1220,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /** The scopes an anonymous caller holds: `anonymousScopes`, default `['anonymous']`. */
   private anonymousScopes(): string[] {
-    const scopes = (this.options as { anonymousScopes?: unknown }).anonymousScopes;
-    return Array.isArray(scopes) ? scopes.filter((s): s is string => typeof s === 'string') : ['anonymous'];
+    return anonymousScopesOf(this.options);
   }
 
   /**
@@ -1370,8 +1390,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // unaffected; a registered confidential client MUST present a matching
     // secret (timing-safe) — previously the secret was never checked.
     // The registration load returns is the one checked: a load for another client can drop it from memory meanwhile
-    const client = await this.dcrClientRegistryImpl.load(clientId);
-    if (this.dcrClientRegistryImpl.verifyClientSecret(clientId, clientSecret, client) === 'invalid') {
+    const client = await this.dcrClientRegistry.load(clientId);
+    if (this.dcrClientRegistry.verifyClientSecret(clientId, clientSecret, client) === 'invalid') {
       this.logger.warn('Client authentication failed at token endpoint (authorization_code)');
       return { error: 'invalid_client', error_description: 'Client authentication failed' };
     }
@@ -1490,7 +1510,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       providerTokensId = await this.moveProviderTokens(`pending:${codeRecord.pendingAuthId}`, accessToken);
     }
 
-    await this.dcrClientRegistryImpl.touch(clientId);
+    await this.dcrClientRegistry.touch(clientId);
     this.logger.info(`Tokens issued for user: ${user.sub}`);
     const tokens: TokenResponse = {
       access_token: accessToken,
@@ -1657,8 +1677,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // Authenticate confidential clients on refresh too (RFC 6749 §6): a stolen
     // refresh token must not be redeemable with just the public client_id.
     // The registration load returns is the one checked: a load for another client can drop it from memory meanwhile
-    const client = await this.dcrClientRegistryImpl.load(clientId);
-    if (this.dcrClientRegistryImpl.verifyClientSecret(clientId, clientSecret, client) === 'invalid') {
+    const client = await this.dcrClientRegistry.load(clientId);
+    if (this.dcrClientRegistry.verifyClientSecret(clientId, clientSecret, client) === 'invalid') {
       this.logger.warn('Client authentication failed at token endpoint (refresh_token)');
       return { error: 'invalid_client', error_description: 'Client authentication failed' };
     }
@@ -1773,7 +1793,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       }
     }
 
-    await this.dcrClientRegistryImpl.touch(clientId);
+    await this.dcrClientRegistry.touch(clientId);
     this.logger.info(`Tokens refreshed for user: ${user.sub}`);
 
     return {
@@ -1814,7 +1834,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     dpopJkt?: string;
   }): Promise<TokenResponse | { error: string; error_description: string }> {
     const invalidClient = { error: 'invalid_client', error_description: 'Client authentication failed' };
-    const client = this.dcrClientRegistryImpl.get(request.clientId);
+    const client = this.dcrClientRegistry.get(request.clientId);
     if (!client?.preRegistered) {
       this.logger.warn('Client authentication failed at token endpoint (client_credentials): unknown client');
       return invalidClient;
@@ -1948,8 +1968,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     }
 
-    const subject = `${this.idJagVerifier.issuerConfig(claims.iss)?.subjectPrefix ?? ''}${claims.sub}`;
-    if (isAnonymousSubject(subject) || this.isReservedPersonSubject(subject)) {
+    const subject = this.idJagVerifier.subjectOf(claims);
+    if (subject === undefined || isAnonymousSubject(subject) || this.isReservedPersonSubject(subject)) {
       return { error: 'invalid_grant', error_description: 'The identity assertion names a reserved subject' };
     }
     const allowedScopes = (this.options as { allowedScopes?: string[] }).allowedScopes;
@@ -1991,7 +2011,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     clientAssertion: ClientAssertionInput;
   }): Promise<{ error: string; error_description: string } | undefined> {
     const invalidClient = { error: 'invalid_client', error_description: 'Client authentication failed' };
-    const registered = await this.dcrClientRegistryImpl.load(request.clientId);
+    const registered = await this.dcrClientRegistry.load(request.clientId);
     const isCimdClient = !!this.cimdService?.enabled && this.cimdService.isCimdClientId(request.clientId);
     if (!registered && !isCimdClient) {
       this.logger.warn('Client authentication failed at token endpoint (jwt-bearer): unknown client');
@@ -2019,7 +2039,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   ): Promise<boolean> {
     const method = client.token_endpoint_auth_method;
     if (method === 'client_secret_basic' || method === 'client_secret_post') {
-      return this.dcrClientRegistryImpl.verifyClientSecret(client.client_id, presented.clientSecret, client) === 'ok';
+      return this.dcrClientRegistry.verifyClientSecret(client.client_id, presented.clientSecret, client) === 'ok';
     }
     const keys = client.jwks;
     if (method !== 'private_key_jwt' || !keys) return false;
@@ -2110,7 +2130,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   protected async initialize(): Promise<void> {
     // A configured signKey that can't be imported stops the server here, not on the first token.
-    await this.tokenKeys.signingKey();
+    await this.tokenKeysImpl?.signingKey();
 
     // Swap in persistent (Redis/SQLite) stores when configured. Runs before the
     // server signals ready, so flows always see the final store instances.
@@ -2179,9 +2199,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private async registerAuthFlows() {
     const scope = this.providers.getActiveScope();
     await scope.registryFlows(
-      WellKnownPrmFlow /** /.well-known/oauth-protected-resource */,
-      WellKnownAsFlow /** /.well-known/oauth-authorization-server */,
-      WellKnownJwksFlow /** /.well-known/jwks.json */,
+      wellKnownPrmFlow /** /.well-known/oauth-protected-resource */,
+      wellKnownAsFlow /** /.well-known/oauth-authorization-server */,
+      wellKnownJwksFlow /** /.well-known/jwks.json */,
       SessionVerifyFlow /** Session verification flow */,
       ...oauthFlows,
     );
@@ -2237,7 +2257,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    */
   private async discardProviderCredentials(providerId: string): Promise<void> {
     try {
-      const store = this.orchestratedTokenStoreImpl as {
+      const store = this.orchestratedTokenStore as {
         deleteTokensForProvider?: (providerId: string) => Promise<void>;
       };
 
@@ -2360,7 +2380,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       return;
     }
 
-    const discovered = this.discoversEndpoints(cfg)
+    const discovered = discoversRemoteEndpoints(cfg)
       ? await discoverRemoteProviderEndpoints(options.provider)
       : undefined;
 
@@ -2382,16 +2402,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       additionalIssuers: cfg?.additionalIssuers,
       verifyIssuer: cfg?.verifyIssuer,
     });
-  }
-
-  /**
-   * Whether remote mode reads its provider's endpoints from the provider's metadata (BC2-024): with
-   * `providerConfig.discoveryEnabled: true`, and by default when the config leaves an endpoint unset. With `false`,
-   * an endpoint the config does not set is the provider URL followed by a standard path, as 1.x did by default.
-   */
-  private discoversEndpoints(cfg: RemoteAuthOptions['providerConfig']): boolean {
-    if (cfg?.discoveryEnabled !== undefined) return cfg.discoveryEnabled;
-    return !(cfg?.authEndpoint && cfg.tokenEndpoint && cfg.userInfoEndpoint && (cfg.jwksUri || cfg.jwks));
   }
 
   /**

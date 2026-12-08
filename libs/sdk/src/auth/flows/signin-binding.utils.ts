@@ -5,19 +5,24 @@
  */
 import {
   BROWSER_SIGNIN_MAX_AGE_SECONDS,
-  browserSignedInAs,
   browserSigninCookieName,
   browserSigninCookieValue,
+  connectPageOpensIn,
   createSigninBinding,
+  credentialUserOwner,
   readBrowserSignins,
+  resolveTenant,
   SIGNIN_BINDING_MAX_AGE_SECONDS,
   signinBindingCookieName,
   signinBindingMatches,
   type SigninBinding,
+  type TenantResolver,
+  type UserStoreOwner,
 } from '@frontmcp/auth';
 import { isSecureRequest } from '@frontmcp/utils';
 
 import { getRequestBaseUrl, ServerRequestTokens, type HttpCookie, type ServerRequest } from '../../common';
+import type { ConsentMetadata, LocalPrimaryAuth, UserInfo } from '../instances/instance.local-primary-auth';
 
 /**
  * Path of the binding cookie: `/oauth`, where the OAuth endpoints live, unless
@@ -103,15 +108,44 @@ export function requestHoldsSigninBinding(
 }
 
 /**
- * The cookie that names `sub`, with the earlier sign-ins of the browser, as signed in to this server there (#1694):
- * HttpOnly and SameSite=Lax, the `__Host-` cookie over https, otherwise scoped to `path`.
+ * Who a browser sign-in signs in, as the access token it mints names them to every per-user store: with `auth.tenant`,
+ * the qualified user of the token's issuer, the tenant read from its claims (with its `aud`, the resource the grant is
+ * for) and the subject; else the subject alone.
  */
-export function browserSigninCookie(request: ServerRequest, sub: string, secret: string, path: string): HttpCookie {
+export function signedInOwnerOf(
+  localAuth: Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims'>,
+  request: ServerRequest,
+  user: UserInfo,
+  scopes: string[],
+  token: { audience?: string; consentMetadata?: ConsentMetadata } = {},
+): UserStoreOwner {
+  const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
+  if (tenantResolver === undefined) return user.sub;
+  const issuer = localAuth.issuerFor(request);
+  const claims = {
+    ...localAuth.accessTokenClaims(user, scopes, token.consentMetadata, () => undefined),
+    iss: issuer,
+    ...(token.audience !== undefined && { aud: token.audience }),
+  };
+  return credentialUserOwner({ sub: user.sub, issuer, tenantId: resolveTenant(claims, tenantResolver) });
+}
+
+/**
+ * The cookie that names `owner` (with their tenant, for a user of a tenant), with the earlier sign-ins of the browser,
+ * as signed in to this server there (#1694): HttpOnly and SameSite=Lax, the `__Host-` cookie over https, otherwise
+ * scoped to `path`.
+ */
+export function browserSigninCookie(
+  request: ServerRequest,
+  owner: UserStoreOwner,
+  secret: string,
+  path: string,
+): HttpCookie {
   const secure = signinOverHttps(request);
   const earlier = readBrowserSignins(cookieHeaderOf(request), secret, { secure });
   return {
     name: browserSigninCookieName({ secure }),
-    value: browserSigninCookieValue(earlier, sub, secret),
+    value: browserSigninCookieValue(earlier, owner, secret),
     path: secure ? '/' : path,
     httpOnly: true,
     sameSite: 'lax',
@@ -120,9 +154,23 @@ export function browserSigninCookie(request: ServerRequest, sub: string, secret:
   };
 }
 
-/** Whether the browser that sent `request` signed in to this server as `sub` (see {@link browserSigninCookie}). */
-export function requestSignedInAs(request: ServerRequest, sub: string, secret: string): boolean {
-  return browserSignedInAs(cookieHeaderOf(request), sub, secret, { secure: signinOverHttps(request) });
+/**
+ * Whether a connect page for `owner` opens in the browser that sent `request`: on a server that binds connect links
+ * (`bound`), only where `owner` signed in (see {@link browserSigninCookie}).
+ */
+export function requestOpensConnectPage(
+  request: ServerRequest,
+  bound: boolean,
+  owner: UserStoreOwner | undefined,
+  secret: string,
+): boolean {
+  return connectPageOpensIn({
+    bound,
+    owner,
+    secret,
+    cookieHeader: cookieHeaderOf(request),
+    secure: signinOverHttps(request),
+  });
 }
 
 function cookieHeaderOf(request: ServerRequest): string | undefined {

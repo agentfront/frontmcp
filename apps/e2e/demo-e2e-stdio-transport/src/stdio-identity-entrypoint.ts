@@ -1,7 +1,8 @@
 /**
  * Stdio entrypoint whose caller identity comes from the environment (`auth.stdio`).
  * STDIO_IDENTITY picks the form: 'env' verifies FRONTMCP_STDIO_TOKEN against IDENTITY_JWKS (transparent mode),
- * 'os-user' names the OS user (public mode), 'function' builds claims from CLI_USER and CLI_ROLES (public mode).
+ * 'static' verifies it as the bare x-api-key value STATIC_TOKEN names (static mode), 'os-user' names the OS user
+ * (public mode), 'function' builds claims from CLI_USER and CLI_ROLES (public mode).
  */
 import { FrontMcpInstance, LogLevel } from '@frontmcp/sdk';
 
@@ -19,6 +20,15 @@ function authConfig() {
       providerConfig: { jwks: JSON.parse(process.env['IDENTITY_JWKS'] ?? '{"keys":[]}') },
       expectedAudience: IDENTITY_AUDIENCE,
       tenant: 'org',
+      stdio: { identity: 'env' as const },
+    };
+  }
+  if (identity === 'static') {
+    return {
+      mode: 'static' as const,
+      tokens: [process.env['STATIC_TOKEN'] ?? ''],
+      header: 'x-api-key',
+      scheme: '',
       stdio: { identity: 'env' as const },
     };
   }

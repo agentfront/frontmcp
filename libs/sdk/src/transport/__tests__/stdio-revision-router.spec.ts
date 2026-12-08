@@ -22,6 +22,7 @@ import {
   ResourceContext,
   Tool,
   ToolContext,
+  type Authorization,
   type ChannelNotification,
   type FrontMcpConfigInput,
 } from '../../common';
@@ -89,6 +90,13 @@ class EditNoteTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'context_caller', inputSchema: {} })
+class ContextCallerTool extends ToolContext {
+  async execute() {
+    return { caller: this.context.authInfo.clientId ?? null };
+  }
+}
+
 @Resource({ name: 'today-note', uri: NOTE_URI, mimeType: 'text/plain' })
 class TodayNoteResource extends ResourceContext {
   async execute() {
@@ -99,7 +107,7 @@ class TodayNoteResource extends ResourceContext {
 @App({
   id: 'router',
   name: 'Router',
-  tools: [AddTool, ConfirmTool, ChattyTool, WaitForCancelTool, ReportTool, EditNoteTool],
+  tools: [AddTool, ConfirmTool, ChattyTool, WaitForCancelTool, ReportTool, EditNoteTool, ContextCallerTool],
   resources: [TodayNoteResource],
 })
 class RouterApp {}
@@ -219,9 +227,9 @@ async function createScope(config: Partial<FrontMcpConfigInput> = {}): Promise<S
   return scope;
 }
 
-async function connect(scope: Scope, principal = 'stdio:spec') {
+async function connect(scope: Scope, principal = 'stdio:spec', authorization?: Authorization) {
   const stdio = new FakeStdioTransport();
-  const router = new StdioRevisionRouter(stdio, { scope, principal });
+  const router = new StdioRevisionRouter(stdio, { scope, principal, authorization });
   const legacy = jest.fn();
   router.onmessage = legacy;
   await router.start();
@@ -519,6 +527,21 @@ describe('StdioRevisionRouter', () => {
       expect(releases).toHaveLength(1);
       expect(releases[0]).toHaveBeenCalledTimes(1);
       expect(stdio.written).toEqual([]);
+    });
+  });
+
+  describe('the caller auth.stdio names', () => {
+    it('is the caller of the request context, and an unnamed caller stays anonymous', async () => {
+      const alice = { token: '', user: { sub: 'alice' } } as Authorization;
+      const named = await connect(scope, 'stdio:spec', alice);
+      const call = modernRequest('tools/call', { name: 'context_caller', arguments: {} });
+      named.stdio.receive(call);
+      expect((await named.stdio.reply(call.id)).result?.['structuredContent']).toEqual({ caller: 'alice' });
+
+      const anonymous = await connect(scope);
+      const anonymousCall = modernRequest('tools/call', { name: 'context_caller', arguments: {} });
+      anonymous.stdio.receive(anonymousCall);
+      expect((await anonymous.stdio.reply(anonymousCall.id)).result?.['structuredContent']).toEqual({ caller: null });
     });
   });
 

@@ -16,6 +16,8 @@ import {
   type FlowOutputOf,
   type FlowType,
   type FrontMcpAuth,
+  type ToolCallRoute,
+  type ToolEntry,
 } from '../common';
 import { lookupTool } from '../common/utils/tool-lookup.utils';
 import type { PersistentQuestions } from '../elicitation/questions/question-scope.helper';
@@ -54,11 +56,11 @@ export interface AgentScopeOptions {
    */
   providers?: ProviderRegistry;
   /**
-   * Whether the agent's model may call `name` in the scope the agent is registered in: a tool
-   * `execution.inheritParentTools` offers, or another agent's `invoke_<agent>` that `swarm` lets it see.
-   * The agent's tools may then call it with `this.callTool()` too.
+   * The tool of the scope the agent is registered in that the agent's model is offered under `name` (a tool
+   * `execution.inheritParentTools` offers, or another agent's `invoke_<agent>` that `swarm` lets it see), and the
+   * caller context the model's call of it carries. The agent's tools' `this.callTool(name)` calls that tool so.
    */
-  reachesParentTool?: (name: string) => boolean;
+  parentToolCall?: (name: string) => { tool: ToolEntry; callerCtx: Record<string, unknown> } | undefined;
 }
 
 /**
@@ -377,13 +379,15 @@ export class AgentScope {
   // ============================================================================
 
   /**
-   * The scope a `this.callTool(name)` of one of the agent's tools runs in: the scope the agent is registered in
-   * for a name the agent's model may call there ({@link AgentScopeOptions.reachesParentTool}) and that is none of
-   * the agent's own; otherwise undefined, and the call stays in this scope.
+   * Where a `this.callTool(name)` of one of the agent's tools runs: for a name that is none of the agent's own and
+   * that the agent's model is offered in the scope the agent is registered in ({@link AgentScopeOptions.parentToolCall}),
+   * that scope, by the full name of the very tool offered and with the model's caller context, so the checks the
+   * model's call meets apply; otherwise undefined, and the call stays in this scope.
    */
-  toolCallScope(name: string): ScopeEntry | undefined {
-    if (!this.options?.reachesParentTool || lookupTool(this, name)) return undefined;
-    return this.options.reachesParentTool(name) ? this.parentScope : undefined;
+  toolCallRoute(name: string): ToolCallRoute | undefined {
+    if (!this.options?.parentToolCall || lookupTool(this, name)) return undefined;
+    const call = this.options.parentToolCall(name);
+    return call && { scope: this.parentScope, name: call.tool.fullName, callerCtx: call.callerCtx };
   }
 
   async registryFlows(...flows: FlowType[]): Promise<void> {
@@ -483,9 +487,9 @@ class AgentScopeEntry {
     return undefined;
   }
 
-  /** See {@link AgentScope.toolCallScope}. */
-  toolCallScope(name: string): ScopeEntry | undefined {
-    return this.agentScope.toolCallScope(name);
+  /** See {@link AgentScope.toolCallRoute}. */
+  toolCallRoute(name: string): ToolCallRoute | undefined {
+    return this.agentScope.toolCallRoute(name);
   }
 
   /** See {@link AgentScope.rateLimitManager}. */

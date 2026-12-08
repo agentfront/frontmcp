@@ -336,7 +336,8 @@ export interface AgentExecutionConfig {
    * agents it can call). They run through that scope's `tools:call-tool` flow, with the hooks and
    * gates that apply there. Only tools whose `availableWhen.surface` offers them to agents are
    * offered, and the agent's own tools win a name clash. The agent's own tools may call them with
-   * `this.callTool()` too, through the same flow and for the same caller, so their authorities apply.
+   * `this.callTool()` too: the tool the model is offered under that name, through the same flow, as the model's own
+   * call (agent surface, same caller), so their authorities, `publicAccess` and consent apply.
    * @default false (the model is offered the agent's own tools only, which call only each other)
    */
   inheritParentTools?: boolean;

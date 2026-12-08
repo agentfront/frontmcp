@@ -122,6 +122,35 @@ describe('ToolResultWrapper.hasToolUI()', () => {
     expect(methods).not.toContain('tools/list');
   });
 
+  it('keeps the list a tools.list() made while its own listing failed', async () => {
+    let lists = 0;
+    let firstListStarted!: () => void;
+    let releaseFailure!: () => void;
+    const started = new Promise<void>((resolve) => (firstListStarted = resolve));
+    const failureGate = new Promise<void>((resolve) => (releaseFailure = resolve));
+    const answer = server(() => DATA);
+    stubFetch((body) => {
+      if (body.method !== 'tools/list' || ++lists > 1) return answer(body);
+      firstListStarted();
+      return { error: { code: -32603, message: 'no list' } };
+    });
+    const stubbed = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await stubbed(input, init);
+      if (lists === 1 && JSON.parse(String(init?.body)).method === 'tools/list') await failureGate;
+      return response;
+    }) as typeof fetch;
+    const client = await connectedClient();
+
+    const call = client.tools.call('weather');
+    await started;
+    await client.tools.list();
+    releaseFailure();
+
+    expect((await call).hasToolUI()).toBe(true);
+    expect((await client.tools.call('weather')).hasToolUI()).toBe(true);
+  });
+
   it('is false when tools/list fails, which it tries once per connection', async () => {
     const { methods } = stubFetch((body) =>
       body.method === 'tools/list' ? { error: { code: -32603, message: 'no list' } } : { result: DATA },
@@ -131,5 +160,30 @@ describe('ToolResultWrapper.hasToolUI()', () => {
     expect((await client.tools.call('weather')).hasToolUI()).toBe(false);
     expect((await client.tools.call('weather')).hasToolUI()).toBe(false);
     expect(methods.filter((method) => method === 'tools/list')).toHaveLength(1);
+  });
+});
+
+describe('ToolResultWrapper.json()', () => {
+  const realFetch = globalThis.fetch;
+  const SUMMARY = { content: [{ type: 'text', text: 'Sunny in Lisbon' }], structuredContent: { city: 'Lisbon' } };
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it('returns structuredContent for a tool listed with a widget resource', async () => {
+    stubFetch(server(() => SUMMARY));
+    const client = await connectedClient();
+
+    expect((await client.tools.call('weather')).json()).toEqual({ city: 'Lisbon' });
+  });
+
+  it('parses the text of an ordinary result', async () => {
+    stubFetch(server(() => SUMMARY));
+    const client = await connectedClient();
+
+    const plain = await client.tools.call('plain');
+
+    expect(() => plain.json()).toThrow(SyntaxError);
   });
 });

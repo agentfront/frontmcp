@@ -1,5 +1,9 @@
+import { getRuntimeContext, isEntryAvailable, MAX_TOOL_NAME_LENGTH } from '@frontmcp/utils';
+
+import { describeQualifiedNameCollisions, surfacesOverlap } from '../availability/availability.utils';
 import type { ScopeEntry } from '../entries/scope.entry';
 import type { ToolEntry } from '../entries/tool.entry';
+import { resolveToolVisibility } from '../metadata/tool.metadata';
 
 /** Where a tool is looked up: the scope's tools, then the remote apps its providers hold (when it has them). */
 export type ToolLookupScope = Pick<ScopeEntry, 'tools'> & Partial<Pick<ScopeEntry, 'providers'>>;
@@ -26,14 +30,16 @@ export function toolAliasesOf(tool: Pick<ToolEntry, 'metadata'>): readonly strin
  */
 export function lookupTool(scope: ToolLookupScope, name: string): ToolEntry | undefined {
   const scopeTools = scope.tools.getTools(true);
+  const [exact, ...fallbacks] = toolNameCandidates(name);
   return (
     findTool(scope, scopeTools, (entry) => toolAliasesOf(entry).includes(name)) ??
-    findTool(scope, scopeTools, matchesName(name))
+    findTool(scope, scopeTools, matchesName([exact])) ??
+    (fallbacks.length > 0 ? findTool(scope, scopeTools, matchesName(fallbacks)) : undefined)
   );
 }
 
 /** A tool, or the names of one about to be built, as alias conflicts are read from it. */
-export type ToolAliasCandidate = Pick<ToolEntry, 'name' | 'fullName' | 'metadata'>;
+export type ToolAliasCandidate = Pick<ToolEntry, 'name' | 'fullName' | 'metadata'> & { owner?: { id: string } };
 
 /**
  * One line per alias that is also the name of a tool in `tools` or the alias of another one, which would make a call
@@ -41,19 +47,18 @@ export type ToolAliasCandidate = Pick<ToolEntry, 'name' | 'fullName' | 'metadata
  */
 export function describeToolAliasConflicts(tools: readonly ToolAliasCandidate[]): string[] {
   const uniqueTools = [...new Set(tools)];
-  const toolByName = new Map<string, ToolAliasCandidate>();
+  const toolsByName = new Map<string, ToolAliasCandidate[]>();
   for (const tool of uniqueTools) {
-    toolByName.set(tool.name, tool);
-    toolByName.set(tool.fullName, tool);
+    for (const key of new Set([tool.name, tool.fullName]))
+      toolsByName.set(key, [...(toolsByName.get(key) ?? []), tool]);
   }
   const toolByAlias = new Map<string, ToolAliasCandidate>();
   const conflicts: string[] = [];
   for (const tool of uniqueTools) {
     for (const alias of toolAliasesOf(tool)) {
       // An alias that is the tool's own full name (`billing.charge` on billing's `charge`) reaches that tool anyway
-      const named = toolByName.get(alias);
-      if (named && !(named === tool && alias === tool.fullName))
-        conflicts.push(`alias "${alias}" of tool "${tool.name}" is the name of tool "${named.name}"`);
+      const named = toolsByName.get(alias)?.find((other) => other !== tool || alias !== tool.fullName);
+      if (named) conflicts.push(`alias "${alias}" of tool "${tool.name}" is the name of tool "${named.name}"`);
       const declarer = toolByAlias.get(alias);
       if (declarer && declarer !== tool) {
         conflicts.push(`alias "${alias}" is declared by both "${declarer.fullName}" and "${tool.fullName}"`);
@@ -64,8 +69,36 @@ export function describeToolAliasConflicts(tools: readonly ToolAliasCandidate[])
   return conflicts;
 }
 
-function matchesName(name: string): (entry: ToolEntry) => boolean {
-  const candidateNames = toolNameCandidates(name);
+/**
+ * One line per pair of tools a client could not tell apart by name (see {@link describeQualifiedNameCollisions}), and
+ * per tool whose name another app's tool shares when its full name `owner.name`, which `tools/list` gives it then,
+ * is longer than MCP allows.
+ */
+export function describeToolNameCollisions(tools: readonly ToolAliasCandidate[]): string[] {
+  const problems = describeQualifiedNameCollisions('Tool', tools);
+  const ctx = getRuntimeContext();
+  const listed = [...new Set(tools)].filter(
+    (tool) => isEntryAvailable(tool.metadata.availableWhen, ctx) && resolveToolVisibility(tool.metadata) === 'public',
+  );
+  for (const tool of listed) {
+    if (tool.fullName.length <= MAX_TOOL_NAME_LENGTH) continue;
+    const shared = listed.some(
+      (other) =>
+        other.name === tool.name &&
+        other.owner?.id !== tool.owner?.id &&
+        surfacesOverlap(other.metadata.availableWhen, tool.metadata.availableWhen),
+    );
+    if (shared) {
+      problems.push(
+        `tool "${tool.name}" shares its name with another app's tool, so it is listed as "${tool.fullName.slice(0, 40)}…", ` +
+          `${tool.fullName.length} characters long; MCP allows at most ${MAX_TOOL_NAME_LENGTH}`,
+      );
+    }
+  }
+  return problems;
+}
+
+function matchesName(candidateNames: readonly string[]): (entry: ToolEntry) => boolean {
   return (entry) => candidateNames.includes(entry.fullName) || candidateNames.includes(entry.name);
 }
 

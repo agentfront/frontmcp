@@ -1,9 +1,12 @@
 import { CodeCallPlugin } from '@frontmcp/plugins';
 import { App, FrontMcp, LogLevel } from '@frontmcp/sdk';
 
+import ActivitiesCountTool from './apps/crm/tools/activities-count.tool';
 import ActivitiesListTool from './apps/crm/tools/activities-list.tool';
 import ActivitiesLogTool from './apps/crm/tools/activities-log.tool';
+import DeploysCheckedTool from './apps/crm/tools/deploys-checked.tool';
 import DeploysConfirmTool from './apps/crm/tools/deploys-confirm.tool';
+import DeploysLoggedTool from './apps/crm/tools/deploys-logged.tool';
 import GithubConnectTool from './apps/crm/tools/github-connect.tool';
 import GithubDeployTool from './apps/crm/tools/github-deploy.tool';
 
@@ -26,7 +29,16 @@ const sqlitePath = process.env['CODECALL_E2E_RUNS_SQLITE'];
       runs: { storage: sqlitePath ? { type: 'sqlite', sqlite: { path: sqlitePath } } : { type: 'memory' } },
     }),
   ],
-  tools: [ActivitiesLogTool, ActivitiesListTool, DeploysConfirmTool, GithubDeployTool, GithubConnectTool],
+  tools: [
+    ActivitiesLogTool,
+    ActivitiesListTool,
+    ActivitiesCountTool,
+    DeploysConfirmTool,
+    GithubDeployTool,
+    GithubConnectTool,
+    DeploysCheckedTool,
+    DeploysLoggedTool,
+  ],
 })
 class CrmWithContinuedRunsApp {}
 

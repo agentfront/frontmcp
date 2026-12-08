@@ -11,10 +11,15 @@ import type { RedisClientRememberPluginOptions, RedisRememberPluginOptions } fro
 import {
   callerKeyOf,
   doubledPrefixKey,
+  doubledPrefixPattern,
   prefixedStoreKey,
+  prefixedStorePattern,
   SET_IF_NEITHER_KEY_EXISTS_SCRIPT,
 } from './remember-key-prefix';
 import type { RememberStoreInterface } from './remember-store.interface';
+
+/** Deletes KEYS[1] only while it holds ARGV[1]. */
+const DELETE_IF_EQUALS_SCRIPT = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0`;
 
 /**
  * Combined options type for Redis provider.
@@ -192,6 +197,12 @@ export default class RememberRedisProvider implements RememberStoreInterface {
     await this.deleteDoubledPrefixKey(key);
   }
 
+  /** Delete a key only while it holds `expected`, compared and deleted by one script. */
+  async deleteIfEquals(key: string, expected: unknown): Promise<boolean> {
+    const fullKey = prefixedStoreKey(this.keyPrefix, key);
+    return Number(await this.client.eval(DELETE_IF_EQUALS_SCRIPT, 1, fullKey, JSON.stringify(expected))) === 1;
+  }
+
   /**
    * Check if a key exists.
    */
@@ -207,10 +218,10 @@ export default class RememberRedisProvider implements RememberStoreInterface {
    */
   async keys(pattern = '*'): Promise<string[]> {
     const result = new Set<string>();
-    for (const key of await this.scan(prefixedStoreKey(this.keyPrefix, pattern))) {
+    for (const key of await this.scan(prefixedStorePattern(this.keyPrefix, pattern))) {
       result.add(callerKeyOf(this.keyPrefix, pattern, key));
     }
-    const doubledPattern = doubledPrefixKey(this.keyPrefix, pattern);
+    const doubledPattern = doubledPrefixPattern(this.keyPrefix, pattern);
     if (doubledPattern) {
       for (const key of await this.scan(doubledPattern)) result.add(key.slice(this.keyPrefix.length));
     }

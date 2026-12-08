@@ -61,8 +61,9 @@ test.describe('Agents E2E', () => {
 
     test('should have correct number of agent tools', async ({ mcp }) => {
       const tools = await mcp.tools.list();
+      // The Agents app's six, and the Orders Agent app's three order-relay agents
       const agentTools = tools.filter((t) => t.name.startsWith('invoke_'));
-      expect(agentTools.length).toBe(6);
+      expect(agentTools.length).toBe(9);
     });
 
     test('should have required property markers in schemas', async ({ mcp }) => {

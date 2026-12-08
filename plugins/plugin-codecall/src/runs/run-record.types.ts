@@ -88,7 +88,10 @@ export interface CodeCallRunPause {
   script: string;
   /** The script's own `allowedTools`, which narrow the resumed run too. */
   allowedTools?: string[];
-  /** The corrected arguments a resume sent for the paused call, when the run paused at that same call again. */
+  /**
+   * The corrected arguments a resume sent for the paused call, when the run paused at that same call again, or was kept
+   * paused there because it ended before any call.
+   */
   arguments?: Record<string, unknown>;
   /** Its replay needs an Enclave that judges replayed calls by their recorded times (2.21.1 and later). */
   needsReplayedCalls?: boolean;
@@ -107,6 +110,14 @@ export interface CodeCallRunPause {
 export interface CodeCallRunContinuation {
   runId: string;
   pauseId?: string;
+}
+
+/**
+ * A continuation as a client's retry carries it: `ended` marks a run that answered in an earlier round of the request
+ * after a call with effects, which the retry refuses rather than run those calls again.
+ */
+export interface CarriedRunContinuation extends CodeCallRunContinuation {
+  ended?: true;
 }
 
 /** What one `codecall.execute` did, kept for its owner until `runs.ttlSeconds` runs out. */

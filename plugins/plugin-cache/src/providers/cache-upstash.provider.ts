@@ -64,9 +64,9 @@ export default class CacheUpstashProvider implements CacheStoreInterface {
     return `${this.keyPrefix}${key}`;
   }
 
-  /** Set a value (auto-stringifies objects) */
+  /** Set a value, JSON-encoded so a string, object or JSON primitive reads back with its type */
   async setValue(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
-    const strValue = typeof value === 'string' ? value : JSON.stringify(value);
+    const strValue = JSON.stringify(value);
     const ttl = ttlSeconds ?? this.defaultTTL;
     const kv = await this.kv();
 

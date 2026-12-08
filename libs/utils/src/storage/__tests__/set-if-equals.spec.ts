@@ -55,6 +55,23 @@ describe('setIfEquals()', () => {
       await expect(adapter.ttl('board')).resolves.toBe(-1);
     });
 
+    it('gives the new value the TTL passed, in the same step', async () => {
+      await adapter.set('board', 'v1');
+
+      await expect(adapter.setIfEquals('board', 'v1', 'v2', { ttlSeconds: 30 })).resolves.toBe(true);
+      await expect(adapter.get('board')).resolves.toBe('v2');
+      const ttl = await adapter.ttl('board');
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(30);
+    });
+
+    it('refuses an invalid TTL', async () => {
+      await adapter.set('board', 'v1');
+
+      await expect(adapter.setIfEquals('board', 'v1', 'v2', { ttlSeconds: 0 })).rejects.toThrow();
+      await expect(adapter.get('board')).resolves.toBe('v1');
+    });
+
     it('keeps a key that now holds another value', async () => {
       await adapter.set('board', 'v3');
 
@@ -107,6 +124,15 @@ describe('setIfEquals()', () => {
       expect(client.eval).toHaveBeenCalledWith(COMPARE_AND_SET_SCRIPT, 1, 'app:board', 'v1', 'v2');
     });
 
+    it('passes the TTL to the script as its third argument', async () => {
+      const client = { ping: jest.fn().mockResolvedValue('PONG'), eval: jest.fn().mockResolvedValue(1) };
+      const adapter = new RedisStorageAdapter({ client: client as unknown as import('ioredis').Redis });
+      await adapter.connect();
+
+      await expect(adapter.setIfEquals('board', 'v1', 'v2', { ttlSeconds: 30 })).resolves.toBe(true);
+      expect(client.eval).toHaveBeenCalledWith(COMPARE_AND_SET_SCRIPT, 1, 'board', 'v1', 'v2', '30');
+    });
+
     it('runs the script on Upstash', async () => {
       const adapter = new UpstashStorageAdapter({
         url: 'https://example.upstash.io',
@@ -124,6 +150,7 @@ describe('setIfEquals()', () => {
     it('compares with GET and writes with SET inside the script', () => {
       expect(COMPARE_AND_SET_SCRIPT).toContain("redis.call('GET', KEYS[1]) == ARGV[1]");
       expect(COMPARE_AND_SET_SCRIPT).toContain("redis.call('SET', KEYS[1], ARGV[2])");
+      expect(COMPARE_AND_SET_SCRIPT).toContain("redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])");
     });
   });
 
@@ -150,6 +177,8 @@ describe('setIfEquals()', () => {
 
       await expect(boards.setIfEquals('main', 'v1', 'v2')).resolves.toBe(true);
       await expect(adapter.get('boards:main')).resolves.toBe('v2');
+      await expect(boards.setIfEquals('main', 'v2', 'v3', { ttlSeconds: 30 })).resolves.toBe(true);
+      await expect(adapter.ttl('boards:main')).resolves.toBeGreaterThan(0);
       await adapter.disconnect();
     });
 

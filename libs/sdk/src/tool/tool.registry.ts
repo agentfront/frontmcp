@@ -15,7 +15,11 @@ import {
 import { logAvailabilityFiltering, reportDuplicateEntryNames } from '../common/availability';
 import { resolveToolVisibility } from '../common/metadata/tool.metadata';
 import { externalEntryAfterStartup } from '../common/utils/external-entry.utils';
-import { describeToolAliasConflicts, type ToolAliasCandidate } from '../common/utils/tool-lookup.utils';
+import {
+  describeToolAliasConflicts,
+  describeToolNameCollisions,
+  type ToolAliasCandidate,
+} from '../common/utils/tool-lookup.utils';
 import { isSendElicitationResultTool } from '../elicitation/send-elicitation-result.utils';
 import {
   EntryValidationError,
@@ -23,6 +27,7 @@ import {
   RegistryDefinitionNotFoundError,
   RegistryGraphEntryNotFoundError,
   ToolAliasConflictError,
+  ToolNameCollisionError,
 } from '../errors';
 import type ProviderRegistry from '../provider/provider.registry';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
@@ -34,7 +39,7 @@ import ToolsListFlow from './flows/tools-list.flow';
 import { assertPluginToolSources } from './plugin-tool-names.check';
 import { loadExternalToolRecords } from './tool-external.loader';
 import { ToolEmitter, type ToolChangeEvent } from './tool.events';
-import { ToolInstance } from './tool.instance';
+import { assertToolNameLength, ToolInstance } from './tool.instance';
 import { DEFAULT_EXPORT_OPTS, type ExportNameOptions, type IndexedTool } from './tool.types';
 import { isExternalToolRecord, normalizeTool, toolDiscoveryDeps } from './tool.utils';
 
@@ -196,11 +201,15 @@ export default class ToolRegistry extends RegistryAbstract<
   async registerExternalTools(records: readonly ToolExternalRecord[]): Promise<void> {
     const scope = this.providers.getActiveScope();
     const loads = records.map((record) => loadExternalToolRecords(scope, record));
+    const instances: ToolInstance[] = [];
     for (const record of (await Promise.all(loads)).flat()) {
       const instance = new ToolInstance(record, this.providers, this.owner);
       await instance.ready;
-      this.registerToolInstance(instance);
+      instances.push(instance);
     }
+    // A loaded tool under the name of one already here, both available, fails startup as two local ones do (BC2-015)
+    reportDuplicateEntryNames('Tool', [...this.localRows.map((row) => row.instance), ...instances]);
+    for (const instance of instances) this.registerToolInstance(instance);
   }
 
   /* -------------------- Adoption: reference child instances (no cloning) -------------------- */
@@ -639,7 +648,10 @@ export default class ToolRegistry extends RegistryAbstract<
     const replacedRows = this.localRows.filter((row) => this.isReplacedBy(row, owner));
     const replaced = new Set<ToolEntry>(replacedRows.map((row) => row.instance));
     const kept = [...this.listAllInstances(), ...this.scopeToolsBeside()].filter((tool) => !replaced.has(tool));
-    assertNoAliasConflicts([...kept, ...[...defs.values()].map((rec) => aliasCandidateOf(rec, owner))]);
+    const incoming = [...defs.values()].map((rec) => aliasCandidateOf(rec, owner));
+    // Checked before any tool is dropped, so a refresh that fails keeps the tools it would have replaced
+    for (const tool of incoming) assertToolNameLength(tool.name);
+    assertNoAliasConflicts([...kept, ...incoming]);
 
     // Drop the replaced rows and instances; the rows other owners registered stay, remote apps' tracked with them
     this.localRows = this.localRows.filter((row) => !replaced.has(row.instance));
@@ -830,15 +842,18 @@ export default class ToolRegistry extends RegistryAbstract<
   }
 }
 
+/** Refuse aliases that reach the wrong tool, and names a client could not tell apart (see `describeToolNameCollisions`). */
 function assertNoAliasConflicts(tools: readonly ToolAliasCandidate[]): void {
   const conflicts = describeToolAliasConflicts(tools);
   if (conflicts.length > 0) throw new ToolAliasConflictError(conflicts);
+  const collisions = describeToolNameCollisions(tools);
+  if (collisions.length > 0) throw new ToolNameCollisionError(collisions);
 }
 
 /** The names the tool built from `record` under `owner` will answer to, read without building it (and its hooks). */
 function aliasCandidateOf(record: ToolRecord, owner: EntryOwnerRef): ToolAliasCandidate {
   const name = record.metadata.id || record.metadata.name;
-  return { name, fullName: namespacedName(owner.id, name), metadata: record.metadata };
+  return { name, fullName: namespacedName(owner.id, name), metadata: record.metadata, owner };
 }
 
 /* -------------------- lineage utility -------------------- */

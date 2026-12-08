@@ -29,6 +29,18 @@ describe('redactHandedOutCredentials', () => {
     expect(redaction?.providers).toEqual(['long']);
   });
 
+  it('replaces a multiline credential in JSON text, where its newlines and quotes are escaped', () => {
+    const keyData = '-----BEGIN PRIVATE KEY-----\nMIIEvQ"placeholder"\n-----END PRIVATE KEY-----';
+    const request = {};
+    noteHandedOutCredential(request, 'signer', { type: 'private_key', format: 'pem', keyData });
+    const text = JSON.stringify({ key: keyData });
+
+    const redaction = redactHandedOutCredentials(request, { content: [{ type: 'text', text }] });
+
+    expect(redaction?.value).toEqual({ content: [{ type: 'text', text: '{"key":"[REDACTED]"}' }] });
+    expect(redaction?.providers).toEqual(['signer']);
+  });
+
   it('copies only what changed, and leaves the given value as it was', () => {
     const request = requestWith(['crm', SHORT]);
     const untouched = { note: 'kept' };

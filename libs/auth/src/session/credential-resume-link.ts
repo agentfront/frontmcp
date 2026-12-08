@@ -20,8 +20,11 @@ import { randomUUID, signData, verifyData } from '@frontmcp/utils';
 
 import { isQualifiedUser, qualifiedUser, subjectOfOwner, type UserStoreOwner } from '../utils/user-store-owner';
 
-/** The kind every resume token carries, so no other payload signed with the same secret reads as one. */
-export const CREDENTIAL_RESUME_KIND = 'credential-resume';
+/**
+ * The kind every resume token carries, so no other payload signed with the same secret reads as one. Not 1.x's
+ * `credential-resume`: a 1.x server, which does not check the browser, refuses a link a 2.0 server made.
+ */
+export const CREDENTIAL_RESUME_KIND = 'credential-resume.v2';
 
 /**
  * The payload signed into a credential resume token.

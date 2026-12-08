@@ -27,26 +27,53 @@ const BODY_HEADERS = ['content-type', 'content-length', 'content-encoding', 'con
 const ORIGIN_BOUND_HEADERS = ['authorization', 'cookie', 'proxy-authorization'];
 
 const sendsByOptions = new WeakMap<FetchEgressOptionsInterface, EgressSend>();
+const policiesByOptions = new WeakMap<FetchEgressOptionsInterface, EgressPolicy>();
 let defaultSend: EgressSend | undefined;
+let defaultPolicy: EgressPolicy | undefined;
 
 /** The send of a server's `fetch.egress`, built once per options object; the defaults without one. */
 export function egressSendFor(options: FetchEgressOptionsInterface | undefined): EgressSend {
-  if (!options) return (defaultSend ??= createEgressSend(new EgressPolicy()));
+  if (!options) return (defaultSend ??= createEgressSend(policyFor(undefined)));
   let send = sendsByOptions.get(options);
   if (!send) {
-    send = createEgressSend(new EgressPolicy(options));
+    send = createEgressSend(policyFor(options));
     sendsByOptions.set(options, send);
   }
   return send;
 }
 
+function policyFor(options: FetchEgressOptionsInterface | undefined): EgressPolicy {
+  if (!options) return (defaultPolicy ??= new EgressPolicy());
+  let policy = policiesByOptions.get(options);
+  if (!policy) {
+    policy = new EgressPolicy(options);
+    policiesByOptions.set(options, policy);
+  }
+  return policy;
+}
+
 /** `send`, for a destination another check pinned already, refused first when `fetch.egress` refuses its host. */
 export function egressCheckedSend(options: FetchEgressOptionsInterface | undefined, send: EgressSend): EgressSend {
-  const policy = new EgressPolicy(options);
+  const policy = policyFor(options);
   return (input, init) => {
     const url = URL.parse(requestUrlOf(input));
     if (url) assertHostAllowed(policy, url);
     return send(input, init);
+  };
+}
+
+/**
+ * A check, for a request to `url` that another check pinned to the DNS answer it judged, that throws EgressDeniedError
+ * when `fetch.egress` refuses one of those addresses.
+ */
+export function egressAddressCheck(
+  options: FetchEgressOptionsInterface | undefined,
+  url: string,
+): (hostname: string, addresses: ReadonlyArray<{ address: string }>) => void {
+  const policy = policyFor(options);
+  return (hostname, addresses) => {
+    const refusal = policy.addressesRefusal(hostname, addresses);
+    if (refusal) throw new EgressDeniedError(URL.parse(url)?.origin ?? hostname, refusal);
   };
 }
 
@@ -130,6 +157,7 @@ async function withEgressRefusal(response: Promise<Response>): Promise<Response>
 /**
  * Where no agent can pin connections, each hop is checked before it is sent: its host, and on Node the addresses a
  * lookup returns (the connection resolves again). A browser follows redirects itself, so only the first hop is checked.
+ * A body is sent as it streams; a copy kept for a redirect that sends it again is read only when one does.
  */
 async function fetchCheckingEachHop(
   policy: EgressPolicy,
@@ -143,31 +171,51 @@ async function fetchCheckingEachHop(
     return fetch(input, init);
   }
   let request = new Request(input, { ...init, redirect: 'manual' });
-  const body = request.body ? await request.clone().arrayBuffer() : undefined;
+  let replay: Request | ArrayBuffer | undefined = request.body && !isStream(init.body) ? request.clone() : undefined;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     await assertDestinationAllowed(policy, new URL(request.url));
     const response = await fetch(request, dispatcherInit);
     const location = response.headers.get('location');
-    if (!REDIRECT_STATUSES.has(response.status) || location === null) return response;
+    if (!REDIRECT_STATUSES.has(response.status) || location === null) {
+      if (replay instanceof Request) await replay.body?.cancel();
+      return response;
+    }
     await response.body?.cancel();
-    request = redirectedRequest(request, response.status, new URL(location, request.url), body);
+    ({ request, replay } = await redirectedRequest(request, response.status, new URL(location, request.url), replay));
   }
   throw new TypeError(`fetch failed: more than ${MAX_REDIRECTS} redirects`);
 }
 
-function redirectedRequest(request: Request, status: number, location: URL, body: ArrayBuffer | undefined): Request {
+/** The next hop's request, as fetch builds it: a body sent as a stream cannot be sent again, except to a 303. */
+async function redirectedRequest(
+  request: Request,
+  status: number,
+  location: URL,
+  replay: Request | ArrayBuffer | undefined,
+): Promise<{ request: Request; replay: ArrayBuffer | undefined }> {
+  if (request.body && status !== 303 && !replay) {
+    throw new TypeError('fetch failed: a request body sent as a stream cannot be sent again to follow a redirect');
+  }
   const becomesGet =
     status === 303 ? request.method !== 'HEAD' : (status === 301 || status === 302) && request.method === 'POST';
+  const keepsBody = request.body !== null && !becomesGet;
+  if (!keepsBody && replay instanceof Request) await replay.body?.cancel();
+  const body = keepsBody ? (replay instanceof Request ? await replay.arrayBuffer() : replay) : undefined;
   const headers = new Headers(request.headers);
   if (becomesGet) for (const name of BODY_HEADERS) headers.delete(name);
   if (location.origin !== new URL(request.url).origin) for (const name of ORIGIN_BOUND_HEADERS) headers.delete(name);
-  return new Request(location, {
+  const next = new Request(location, {
     method: becomesGet ? 'GET' : request.method,
     headers,
-    body: becomesGet ? undefined : body,
+    body,
     redirect: 'manual',
     signal: request.signal,
   });
+  return { request: next, replay: body };
+}
+
+function isStream(body: BodyInit | null | undefined): boolean {
+  return body instanceof ReadableStream || (typeof body === 'object' && body !== null && Symbol.asyncIterator in body);
 }
 
 function assertHostAllowed(policy: EgressPolicy, url: URL): void {

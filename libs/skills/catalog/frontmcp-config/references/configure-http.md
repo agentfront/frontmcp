@@ -641,6 +641,12 @@ http: {
 
 The built-in page runs no scripts: it is sent with `Content-Security-Policy: default-src 'none'` and a hash for its
 style sheet, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. Escape what `render` takes from `info`.
+
+The MCP URL on the page is built as the OAuth discovery documents build theirs: `FRONTMCP_PUBLIC_URL` when set, else the
+request's `Host` and scheme (`https` when TLS ends in the Node process), with `X-Forwarded-Host` and `X-Forwarded-Proto`
+read only under `FRONTMCP_TRUST_PROXY`. Behind a proxy that ends TLS, set one of them, or the page shows an `http://` URL.
+The page answers before the caller is verified, so a `throttle.global` keyed on `'caller'` (the production default) or
+by a function counts it under the client IP; a `'session'`, `'userId'` or `'tenant'` limit does not count it.
 Off by default in 1.x; on by default in 2.0 (BC2-006).
 
 ## Entry Path Prefix
@@ -799,7 +805,7 @@ lists `express`, `cors`, `raw-body` or `content-type` as peers. What it does dif
 - An Express-only request or response member throws `HttpHostFeatureError`, naming it.
 - The startup line reads `MCP HTTP (node:http) on <host>:<port>`.
 - `http.cors` needs no package: the host sends the headers and the `204` preflight the `cors` package sends.
-- `http.userContent` serves files through Express, so it needs `@frontmcp/host-express` and `express` installed.
+- `http.userContent` serves files through Express, so it needs `@frontmcp/host-express`, `express` and `cors` installed.
 
 Express is an explicit choice. Installing `@frontmcp/host-express` alone changes nothing:
 

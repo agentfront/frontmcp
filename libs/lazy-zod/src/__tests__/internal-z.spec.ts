@@ -313,6 +313,24 @@ describe('internalZ', () => {
     });
   });
 
+  it('passes a stand-in to z.instanceof(Object) without building it, and refuses what Zod refuses', () => {
+    const plan = internalZ.object({ name: internalZ.string() });
+    const metadata = internalZ.object({ plan: internalZ.instanceof(Object) });
+
+    expect(metadata.parse({ plan }).plan).toBe(plan);
+    expect(isBuilt(plan)).toBe(false);
+    for (const input of [{ plan: 1 }, { plan: 'a' }, { plan: null }, { plan: Object.create(null) }, {}]) {
+      expectSameResult(metadata, realZ.object({ plan: realZ.instanceof(Object) }), input);
+    }
+  });
+
+  it('leaves z.instanceof of any other class as Zod’s own', () => {
+    const date = internalZ.instanceof(Date);
+
+    expect(date.safeParse(internalZ.object({})).success).toBe(false);
+    expectSameResult(date, realZ.instanceof(Date), new Date(0));
+  });
+
   it('builds leaf children with their parent, so the built schema holds Zod’s own leaves', () => {
     const name = internalZ.string().min(1);
     const tags = internalZ.array(internalZ.string());
@@ -485,9 +503,47 @@ describe('internalZ', () => {
 
     for (const build of builds) {
       const first = functionsOf(build());
-      expect(first.length).toBeGreaterThan(0);
+      // At most its factory, zod's own: a chained stand-in holds its parent and method name alone
+      expect(first.length).toBeLessThanOrEqual(1);
       expect(functionsOf(build())).toEqual(first);
     }
+  });
+
+  it('parses without zod’s JIT unless the caller asks for it, and gives zod’s result', () => {
+    const schema = internalZ.object({ name: internalZ.string() });
+    const real = targetOf(schema).materialize() as unknown as { safeParse: (...args: unknown[]) => unknown };
+    const safeParse = jest.spyOn(real, 'safeParse');
+
+    expect(schema.safeParse({ name: 'a' })).toEqual(realZ.object({ name: realZ.string() }).safeParse({ name: 'a' }));
+    schema.safeParse({ name: 'b' }, { jitless: false, reportInput: true });
+
+    expect(safeParse.mock.calls).toEqual([
+      [{ name: 'a' }, { jitless: true }],
+      [{ name: 'b' }, { jitless: false, reportInput: true }],
+    ]);
+  });
+
+  it('gives zod a context of its own on every parse, which an older zod may write to', () => {
+    const schema = internalZ.string();
+    const real = targetOf(schema).materialize() as unknown as { parse: (...args: unknown[]) => unknown };
+    const contexts: object[] = [];
+    jest.spyOn(real, 'parse').mockImplementation((data: unknown, context?: unknown) => {
+      contexts.push(Object.assign(context as object, { async: false }));
+      return data;
+    });
+
+    expect(schema.parse('a')).toBe('a');
+    expect(schema.parse('b')).toBe('b');
+    expect(contexts[0]).not.toBe(contexts[1]);
+    expect(contexts[1]).toEqual({ jitless: true, async: false });
+  });
+
+  it('keeps no field it does not need: its arguments, and the factory or parent and method it builds from', () => {
+    const fields = (schema: unknown) => Reflect.ownKeys(targetOf(schema) as object).length;
+
+    expect(fields(internalZ.string())).toBe(2);
+    expect(fields(internalZ.string().optional())).toBe(3);
+    expect(fields(internalZ.object({ a: internalZ.string() }))).toBe(2);
   });
 
   it('lets a built stand-in go of the arguments it was made with', () => {

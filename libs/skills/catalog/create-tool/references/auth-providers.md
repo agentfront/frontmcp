@@ -79,11 +79,12 @@ export default class Server {}
 - `origins: ['https://api.example.com', 'https://*.example.com']` on a provider limits where
   `this.fetch(url, { credentials: { provider } })` sends its credential: any other origin, or a loopback, private or
   link-local address not listed exactly, is refused with `CredentialOriginNotAllowedError`. On Node.js a host a
-  wildcard entry names is resolved first: one resolving to such an address is refused too, and a request with a string
-  body or none connects only to the addresses checked. Since 2.0 a provider without `origins` sends its credential
+  wildcard entry names is resolved first: one resolving to such an address, or to one a `fetch.egress.deny` entry lists,
+  is refused too, and a request with a string body or none connects only to the addresses checked (any other request
+  goes through the `fetch.egress` checks). Since 2.0 a provider without `origins` sends its credential
   nowhere through `this.fetch`: the first such request is refused with `CredentialOriginNotAllowedError`
   (`CREDENTIAL_ORIGIN_NOT_ALLOWED`), naming `origins` (BC2-010). A provider read only through `get()` or `headers()`
-  needs no `origins`. `fetch.egress` applies on top: a private origin listed here also needs an egress rule.
+  needs no `origins`, and an empty `origins` list is refused the same way. `fetch.egress` applies on top: a private origin listed here also needs an egress rule.
 - A `session` credential of an anonymous caller without a verified session isn't kept, since no later request can
   belong to that session.
 - A provider name listed twice is refused at startup (`CredentialProviderAlreadyRegisteredError`), and so is a
@@ -453,7 +454,8 @@ with a signed-in user (`transparent` and `remote` included):
 Two guards decide who can use a link (#1694):
 
 - **Signed-in browser** (`local` and `remote` mode, on by default). The page opens only in a browser that signed in to
-  the server as the link's user: the sign-in sets an HttpOnly cookie that names its users. In any other browser it
+  the server as the link's user: the sign-in sets an HttpOnly cookie that names its users (with `auth.tenant`, each
+  with their issuer and tenant, so the same subject in another tenant is another user). In any other browser it
   answers 403 `signed_in_browser_required`, takes no attempt, and the link still works for its user. It guards against
   a link that reaches someone else (through the model, a log or a forwarded message), and against a user entering their
   secret on another user's link. Turn it off with `auth: { connect: { requireSignedInBrowser: false } }` only when users
@@ -463,8 +465,12 @@ Two guards decide who can use a link (#1694):
   URL-mode elicitation shows a code with the page it opens (`... The page asks for this confirmation code: K7QM-2XRA`),
   and the page takes a value only with it; a wrong code uses one of the five attempts. It proves the person on the
   page is the one the MCP client asked. Turn it on where links can't be bound to a browser and your users' clients
-  declare URL-mode elicitation (it needs `elicitation: { enabled: true }`). The link an `isError` result gives the
-  model, for a client without URL-mode elicitation, asks for no code.
+  declare URL-mode elicitation (it needs `elicitation: { enabled: true }`). The URL elicitation opens its own link,
+  which asks for the code. Where links are bound to a signed-in browser, the link an `isError` result gives the model
+  asks for none. That is the answer for a client without URL-mode elicitation, and for one that has it when the answer
+  asks it nothing: a 2026-07-28 retry that already carries its answer, a tool whose other provider has no connect page,
+  or a task. Where links are not bound (`transparent` mode, `requireSignedInBrowser: false`), every link asks for the
+  code and the `isError` result gives the model no link: only a client with URL-mode elicitation can connect.
 
 ## Several accounts per provider
 
@@ -489,6 +495,10 @@ class WorkReposTool extends ToolContext {
   `this.fetch({ credentials: { provider, connection } })` take the connection. Without one (or with `'default'`) they
   use the default connection, which keeps the credential and the key a provider had before: nothing changes for
   credentials already kept.
+- `FetchCredentialMiddleware` from `@frontmcp/auth` (the standalone middleware that sends a token from a
+  `TokenAccessor`) sends the default connection only: `credentials: { provider, connection: 'work' }` throws
+  `AuthInvalidInputError` (`AUTH_INVALID_INPUT`) before it reads a token. Send a named connection with `this.fetch` in
+  a tool, or outside one with `providerHeadersCredentials()`, which resolves the headers of the connection it is given.
 - A connection id is 1 to 64 letters, digits, `_` or `-`, starting with a letter or a digit (`CREDENTIAL_CONNECTION_PATTERN`
   from `@frontmcp/sdk`, for a tool input that names one). Another value throws `AuthInvalidInputError`; a named
   connection on a provider without `connections: true` throws `CredentialChangeRefusedError`.
@@ -570,10 +580,15 @@ const nangoSource: CredentialSource = {
   credential stays in the vault and in use, and the call throws `CredentialStorageError`: set it again to store it in
   the source too. Without `set()` only the vault changes.
 - `delete()` (optional) gets the caller's `revoke()` and `revokeAll()` before the vault does. Without it, a revocation
-  is refused with `CredentialChangeRefusedError`, and the vault is left unchanged, when `get()` still answers a live
-  credential for the caller: the next read would take it from the source again. When `delete()` fails for some
+  is refused with `CredentialChangeRefusedError`, before any `onRevoke` runs and with the vault unchanged, when `get()`
+  still answers a live credential for the caller: the next read would take it from the source again. When `delete()` fails for some
   providers on `revokeAll()`, the others are revoked and the failure is thrown, so it can be retried.
 - `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does. Without it only the vault changes.
+- `listConnections()` (optional, for providers with `connections: true`) answers the connection ids the source keeps for
+  the caller (`['work', 'personal']`). `revokeAll()` and `deleteUser()` then run `onRevoke` for each connection only
+  the source keeps (taking its credential with `get({ connection })`) before `delete()` and `deleteUser()`, and a source
+  without `delete()` is checked for each before `revokeAll()` goes ahead. Without it, only the connections the vault
+  lists are. A provider with `strictRevoke` fails the call, and nothing is deleted, when it throws.
 - One caller's changes run one after another on an instance, so the source and the vault keep the same credential.
 
 ## Rotating the vault secret

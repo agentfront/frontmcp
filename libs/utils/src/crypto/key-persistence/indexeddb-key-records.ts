@@ -26,15 +26,35 @@ class IndexedDBKeyRecordAdapter extends IndexedDBStorageAdapter {
     await super.set(key, value, options);
   }
 
-  /** Encrypt each clear-text record that has no encrypted copy yet, then delete every clear-text one. */
+  /**
+   * Encrypt each clear-text record that has no encrypted copy yet (never over one another tab wrote meanwhile), then
+   * delete the clear-text one once an encrypted copy this key reads is stored. One it cannot read keeps the clear-text
+   * record, and throws.
+   */
   async movePlainRecords(plainRecords: IndexedDBStorageAdapter): Promise<void> {
     for (const kid of await plainRecords.keys()) {
       const value = await plainRecords.get(kid);
-      if (value !== null && !(await this.holdsRecord(kid))) {
-        await super.set(kid, value);
+      if (value !== null) {
+        if (!(await this.holdsRecord(kid))) await this.addIfAbsent(kid, value);
+        if ((await this.get(kid)) === null) throw new UnreadableKeyRecordError(kid);
       }
       await plainRecords.delete(kid);
     }
+  }
+}
+
+/**
+ * The clear-text key records 1.x wrote could not all be moved to encrypted ones: those not moved are kept. Thrown
+ * rather than keeping keys in another store, where a key already moved would be created again.
+ */
+export class IndexedDBKeyMigrationError extends Error {
+  constructor(cause: unknown) {
+    super(
+      'createKeyPersistence: the key records saved in IndexedDB by an earlier version could not all be encrypted; ' +
+        'the ones not moved are kept. A record encrypted with another encryptionKey is not readable with this one.',
+      { cause },
+    );
+    this.name = 'IndexedDBKeyMigrationError';
   }
 }
 
@@ -61,6 +81,8 @@ async function keptIndexedDBKey(): Promise<CryptoKey> {
 /**
  * Key records in IndexedDB, encrypted with `encryptionKey`, or else with a non-extractable key kept in IndexedDB.
  * The clear-text records 1.x wrote are encrypted once and deleted.
+ *
+ * @throws IndexedDBKeyMigrationError when a clear-text record could not be moved
  */
 export async function createIndexedDBKeyAdapter(encryptionKey?: Uint8Array): Promise<StorageAdapter> {
   const plainRecords = new IndexedDBStorageAdapter({ prefix: PLAIN_KEY_RECORD_PREFIX });
@@ -68,7 +90,12 @@ export async function createIndexedDBKeyAdapter(encryptionKey?: Uint8Array): Pro
   try {
     const records = new IndexedDBKeyRecordAdapter(encryptionKey ?? (await keptIndexedDBKey()));
     await records.connect();
-    await records.movePlainRecords(plainRecords);
+    try {
+      await records.movePlainRecords(plainRecords);
+    } catch (error) {
+      await records.disconnect();
+      throw new IndexedDBKeyMigrationError(error);
+    }
     return records;
   } finally {
     await plainRecords.disconnect();

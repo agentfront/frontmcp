@@ -211,11 +211,13 @@ export {
   NameDisambiguationError,
   EntryValidationError,
   ToolNameConflictError,
+  ToolNameCollisionError,
   ToolAliasConflictError,
   ReservedAppIdError,
   DuplicateAppIdError,
   FlowNotRegisteredError,
   FlowNameConflictError,
+  FlowOwnerConflictError,
   UnsupportedHookOwnerKindError,
   HookOrderCycleError,
 } from './registry.errors';

@@ -15,7 +15,7 @@ import { MAX_RUNTIME_WORKFLOW_STEPS } from './runtime-workflow.limits';
 @Tool({
   name: 'update_workflow',
   description:
-    'Update a workflow registered at runtime: its steps, description or tags. The fields given replace its own.',
+    'Update a workflow registered at runtime: its steps, description, tags or scheduling. The fields given replace its own.',
   inputSchema: {
     name: z.string().describe('Workflow name to update'),
     description: z.string().optional().describe('New description'),
@@ -39,6 +39,10 @@ import { MAX_RUNTIME_WORKFLOW_STEPS } from './runtime-workflow.limits';
       .optional()
       .describe('New step definitions'),
     tags: z.array(z.string()).optional().describe('New tags'),
+    startStepsWhenReady: z
+      .boolean()
+      .optional()
+      .describe('New scheduling: true starts each step once its dependencies are done, false runs batches'),
   },
   outputSchema: {
     success: z.boolean(),
@@ -59,6 +63,7 @@ export default class UpdateWorkflowTool extends ToolContext {
       timeout?: number;
     }>;
     tags?: string[];
+    startStepsWhenReady?: boolean;
   }) {
     const workflowRegistry = this.scope.workflows;
     if (!workflowRegistry) {
@@ -95,7 +100,7 @@ export default class UpdateWorkflowTool extends ToolContext {
     if (workflowRegistry.findByName(input.name) !== workflow) {
       return this.fail(new JobNotAuthorizedError(input.name));
     }
-    const { description, steps, tags } = input;
+    const { description, steps, tags, startStepsWhenReady } = input;
     workflowRegistry.registerDynamic({
       ...record,
       metadata: {
@@ -103,6 +108,7 @@ export default class UpdateWorkflowTool extends ToolContext {
         ...(description === undefined ? {} : { description }),
         ...(steps === undefined ? {} : { steps }),
         ...(tags === undefined ? {} : { tags }),
+        ...(startStepsWhenReady === undefined ? {} : { startStepsWhenReady }),
       },
     });
 

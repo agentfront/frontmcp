@@ -11,8 +11,9 @@ import {
   setServerlessHandlerPromise,
 } from '../../front-mcp/serverless-handler';
 import { isOffloadWorker } from '../../offload/offload-worker.globals';
-import { frontMcpMetadataSchema, type FrontMcpMetadata, type FrontMcpMetadataInput } from '../metadata';
+import { type FrontMcpMetadata, type FrontMcpMetadataInput } from '../metadata';
 import { withoutStores, withStoresOf } from '../metadata/front-mcp-stores';
+import { safeParseSetConfigKeys } from '../metadata/set-config-keys.parse';
 import { FrontMcpTokens } from '../tokens';
 import { captureCallerDir } from '../utils/caller-dir.utils';
 
@@ -89,7 +90,7 @@ export function FrontMcp(providedMetadata: FrontMcpMetadataInput): ClassDecorato
         : (providedMetadata as FrontMcpMetadata);
     // A build opens no store, so their settings are validated when the server starts (#1041)
     const isBuildExtract = getEnvFlag('FRONTMCP_BUILD_EXTRACT');
-    const { error, data: parsed } = frontMcpMetadataSchema.safeParse(
+    const { error, data: parsed } = safeParseSetConfigKeys(
       isBuildExtract ? withoutStores(withSourceDir) : withSourceDir,
     );
     if (error) {

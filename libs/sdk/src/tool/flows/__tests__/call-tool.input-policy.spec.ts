@@ -1,5 +1,8 @@
 import 'reflect-metadata';
 
+import { toStandardJsonSchema } from '@valibot/to-json-schema';
+import * as v from 'valibot';
+
 import { z } from '@frontmcp/lazy-zod';
 
 import {
@@ -72,7 +75,29 @@ class ScheduledWaitTool extends ToolContext {
   }
 }
 
-@App({ id: 'agents', name: 'Agents', tools: [AgentWaitTool, LenientWaitTool, CachedWaitTool, ScheduledWaitTool] })
+@Tool({
+  name: 'search_text',
+  inputSchema: toStandardJsonSchema(
+    v.object({
+      query: v.pipe(
+        v.object({ text: v.string() }),
+        v.transform(({ text }) => text),
+      ),
+    }),
+  ),
+  outputSchema: 'string',
+})
+class SearchTextTool extends ToolContext {
+  async execute(input: { query: string }) {
+    return `searched ${input.query}`;
+  }
+}
+
+@App({
+  id: 'agents',
+  name: 'Agents',
+  tools: [AgentWaitTool, LenientWaitTool, CachedWaitTool, ScheduledWaitTool, SearchTextTool],
+})
 class AgentsApp {}
 
 @Tool({ name: 'strict_wait', inputSchema: { timeoutSec: z.number().default(45) }, outputSchema: 'string' })
@@ -196,6 +221,18 @@ describe('tools/call input.undeclaredKeys', () => {
       "These arguments are not declared and were ignored: 'wait.timeoutMs' (did you mean 'wait.timeoutSec'?).",
     ]);
     expect(refused.wire).toContain("Unknown arguments: 'wait.timeoutMs' (did you mean 'wait.timeoutSec'?)");
+  });
+
+  it("runs a Standard Schema tool whose transform rewrote a declared field under 'fail' and names a dropped key", async () => {
+    const server = await startServer({ undeclaredKeys: 'fail' });
+
+    expect(await callWait(server, 'search_text', { query: { text: 'rain' } })).toMatchObject({
+      isError: false,
+      texts: ['searched rain'],
+    });
+    const refused = await callWait(server, 'search_text', { query: { text: 'rain' }, limit: 5 });
+    expect(refused.wire).toContain("Unknown arguments: 'limit'");
+    expect(refused.wire).not.toContain('query.text');
   });
 
   it("does not compare the arguments under 'strip'", async () => {

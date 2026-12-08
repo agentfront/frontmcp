@@ -1,0 +1,236 @@
+// The MCP SDK as a Node process loads it from @frontmcp/protocol: its CommonJS builds bundled into dist/mcp/ (#948).
+// Its shims build Ajv only when a server or client is given no validator, which FrontMCP always gives, and the
+// bundles are written as ASCII, so V8 keeps their source one byte per character. Browser and workerd builds keep
+// importing the SDK's packages (see the #mcp-sdk/* imports of package.json).
+const path = require('node:path');
+const { copyFileSync, mkdirSync, readFileSync } = require('node:fs');
+const esbuild = require('esbuild');
+
+const NAMESPACE = 'mcp-sdk';
+// What the core bundle's zod reads a schema deferred by DEFERRED from
+const DEFERRED_SCHEMA = '__frontmcpDeferredSchema';
+// The SDK's zod is the one FrontMCP's schemas use, so a server loads a single copy (#951)
+const BUNDLED_ZOD = new Set(['zod', 'zod/v4']);
+// The protocol's schemas, of which a server uses a few, are built with FrontMCP's lazy factories on first use (#948)
+const LAZY_SCHEMA_BUNDLES = new Set(['core']);
+const LAZY_ZOD = `const zod=require("@frontmcp/lazy-zod/zod");const{internalZ,lazyZ}=require("@frontmcp/lazy-zod");
+const lazy={};for(const name of Object.keys(zod))lazy[name]=typeof internalZ[name]==="function"?internalZ[name]:zod[name];
+module.exports=lazy;Object.defineProperty(lazy,${JSON.stringify(DEFERRED_SCHEMA)},{value:lazyZ});
+Object.defineProperty(lazy,"__esModule",{value:true});`;
+const SDK_PACKAGE = /^@modelcontextprotocol\/(core|server|client|node)(\/.*)?$/;
+// Module-level values of the SDK that build protocol schemas when it loads, each built on first use instead (#948):
+// a core schema that spreads other schemas' shapes, and the elicitation key sets that read five schemas' shapes.
+const DEFERRED = [
+  { file: /[\\/]@modelcontextprotocol[\\/]core[\\/]dist[\\/](?:auth|schemas)-[\w-]+\.cjs$/, shapeReaders: true },
+  {
+    file: /[\\/]@modelcontextprotocol[\\/]server[\\/]dist[\\/]src-[\w-]+\.cjs$/,
+    values: ['ROOT_KEYS', 'PROPERTY_KEYS_BY_TYPE', 'SUPPORTED_STRING_FORMATS'],
+  },
+];
+
+const OWN_SOURCES = path.join(__dirname, 'src', 'mcp-sdk');
+// The SDK's Responses and Headers: plain ones inside a request the Node transport handles (src/mcp-sdk/node-web.ts)
+const NODE_WEB_GLOBALS = 'var{Response,Headers}=require("./web.js");';
+
+// Each bundle by the SDK modules it holds; a second module of a bundle is read the first time one of its exports is.
+// web and node are FrontMCP's own: the Node transport without @hono/node-server and Node's fetch implementation (#948)
+const BUNDLES = {
+  core: { from: '@modelcontextprotocol/core/internal' },
+  server: {
+    from: '@modelcontextprotocol/server',
+    lazy: { StdioServerTransport: '@modelcontextprotocol/server/stdio' },
+    banner: NODE_WEB_GLOBALS,
+  },
+  'server-ajv': { from: '@modelcontextprotocol/server/validators/ajv' },
+  web: { file: path.join(OWN_SOURCES, 'node-web.ts') },
+  node: { file: path.join(OWN_SOURCES, 'node-streamable-http.ts') },
+  client: {
+    from: '@modelcontextprotocol/client',
+    lazy: { StdioClientTransport: '@modelcontextprotocol/client/stdio' },
+  },
+};
+
+// The bundle that serves each SDK specifier FrontMCP or the SDK imports, and the #mcp-sdk/* import FrontMCP's build
+// names it by
+const BUNDLE_OF = {
+  '@modelcontextprotocol/core': ['core', 'core'],
+  '@modelcontextprotocol/core/internal': ['core', 'core-internal'],
+  '@modelcontextprotocol/server': ['server', 'server'],
+  '@modelcontextprotocol/server/stdio': ['server', 'server-stdio'],
+  '@modelcontextprotocol/server/validators/ajv': ['server-ajv', 'server-ajv'],
+  '@modelcontextprotocol/node': ['node', 'node'],
+  '@modelcontextprotocol/client': ['client', 'client'],
+  '@modelcontextprotocol/client/stdio': ['client', 'client-stdio'],
+};
+
+const SHIMS = {
+  '@modelcontextprotocol/server/_shims': `exports.process=require("node:process");
+Object.defineProperty(exports,"DefaultJsonSchemaValidator",{enumerable:true,get:()=>require("./server-ajv.js").AjvJsonSchemaValidator});`,
+  '@modelcontextprotocol/client/_shims': `exports.CORS_IS_POSSIBLE=false;
+Object.defineProperty(exports,"DefaultJsonSchemaValidator",{enumerable:true,get:()=>require("./server-ajv.js").AjvJsonSchemaValidator});`,
+};
+
+const literal = (value) => JSON.stringify(value);
+
+function entrySource({ from, lazy = {} }) {
+  const lazyExports = Object.entries(lazy).map(
+    ([name, specifier]) =>
+      `Object.defineProperty(exports,${literal(name)},{enumerable:true,get:()=>require(${literal(specifier)})[${literal(name)}]});`,
+  );
+  return `Object.defineProperties(exports,Object.getOwnPropertyDescriptors(require(${literal(from)})));${lazyExports.join('')}`;
+}
+
+/** Where `const <name> = <init>;` starts at the start of a line, and where its initializer starts and ends. */
+function constDeclaration(source, name) {
+  const declaration = `const ${name} = `;
+  const start = source.startsWith(declaration) ? 0 : source.indexOf(`\n${declaration}`) + 1;
+  if (start === 0 && !source.startsWith(declaration)) {
+    throw new Error(
+      `The MCP SDK no longer declares ${name} at the top of a module: update DEFERRED in esbuild.mcp-sdk.js`,
+    );
+  }
+  const from = start + declaration.length;
+  let depth = 0;
+  let quote;
+  for (let index = from; index < source.length; index++) {
+    const char = source[index];
+    if (quote) {
+      if (char === '\\') index++;
+      else if (char === quote) quote = undefined;
+    } else if (char === '`') {
+      throw new Error(`${name} is initialized with a template literal, which DEFERRED doesn't read`);
+    } else if (char === '"' || char === "'") quote = char;
+    else if ('([{'.includes(char)) depth++;
+    else if (')]}'.includes(char)) depth--;
+    else if (char === ';' && depth === 0) return { start, from, end: index };
+  }
+  throw new Error(`${name}'s declaration doesn't end`);
+}
+
+/** The module-level `const <name>Schema = ...;` of a module whose initializer reads another schema's `.shape`. */
+function schemasReadingShapes(source) {
+  const names = [...source.matchAll(/^const (\w+Schema) = /gm)].map((match) => match[1]);
+  const readers = names.filter((name) => {
+    const { from, end } = constDeclaration(source, name);
+    return source.slice(from, end).includes('.shape');
+  });
+  if (names.length > 0 && readers.length === 0)
+    throw new Error('No MCP SDK schema reads a shape any more: drop shapeReaders');
+  return readers;
+}
+
+/**
+ * The source of an SDK module with the module-level values DEFERRED names built on first use: a schema becomes a
+ * lazy-zod stand-in, and a value becomes a function that builds it once, called where the value was read.
+ */
+function withDeferredValues(source, { schemas = [], values = [], shapeReaders = false }) {
+  let result = source;
+  if (shapeReaders) schemas = [...schemas, ...schemasReadingShapes(source)];
+  for (const name of schemas) {
+    const { from, end } = constDeclaration(result, name);
+    const init = result.slice(from, end);
+    result = `${result.slice(0, from)}require("zod/v4").${DEFERRED_SCHEMA}(() => ${init})${result.slice(end)}`;
+  }
+  for (const name of values) {
+    const { start, from, end } = constDeclaration(result, name);
+    const init = result.slice(from, end);
+    const rest = result.slice(end + 1).replace(/\w+/g, (word) => (word === name ? `${name}$()` : word));
+    if (!rest.includes(`${name}$()`)) throw new Error(`${name} is declared but never read`);
+    result = `${result.slice(0, start)}let ${name}$value;\nconst ${name}$ = () => (${name}$value ??= ${init});${rest}`;
+  }
+  return result;
+}
+
+/** Points `@modelcontextprotocol/*` imports of FrontMCP's own build at `#mcp-sdk/<bundle>`. */
+const mcpSdkImports = {
+  name: 'mcp-sdk-imports',
+  setup(build) {
+    build.onResolve({ filter: SDK_PACKAGE }, (args) =>
+      BUNDLE_OF[args.path] ? { path: `#mcp-sdk/${BUNDLE_OF[args.path][1]}`, external: true } : undefined,
+    );
+  },
+};
+
+function vendorPlugin(name, owner) {
+  const ownerRequire = `require("node:module").createRequire(require.resolve(${literal(owner)}))`;
+  return {
+    name: 'mcp-sdk-vendor',
+    setup(build) {
+      build.onResolve({ filter: /.*/, namespace: NAMESPACE }, (args) => ({ path: args.path, external: true }));
+      build.onResolve({ filter: /^\.\/node-web$/ }, () =>
+        name === 'web' ? undefined : { path: './web.js', external: true },
+      );
+      build.onResolve({ filter: /^[^./]/ }, (args) => {
+        if (args.kind === 'entry-point') return undefined;
+        if (SHIMS[args.path]) return { path: args.path, namespace: NAMESPACE, pluginData: 'shim' };
+        const [bundle] = BUNDLE_OF[args.path] ?? [];
+        if (bundle) return bundle === name ? undefined : { path: `./${bundle}.js`, external: true };
+        if (SDK_PACKAGE.test(args.path)) throw new Error(`${args.path} is not one of the MCP SDK bundles`);
+        if (args.path.startsWith('node:')) return { path: args.path, external: true };
+        if (BUNDLED_ZOD.has(args.path)) {
+          return LAZY_SCHEMA_BUNDLES.has(name)
+            ? { path: args.path, namespace: NAMESPACE, pluginData: 'lazy-zod' }
+            : { path: '@frontmcp/lazy-zod/zod', external: true };
+        }
+        return { path: args.path, namespace: NAMESPACE, pluginData: 'dependency' };
+      });
+      build.onLoad({ filter: /\.cjs$/ }, (args) => {
+        const deferred = DEFERRED.find(({ file }) => file.test(args.path));
+        return deferred
+          ? { contents: withDeferredValues(readFileSync(args.path, 'utf8'), deferred), loader: 'js' }
+          : undefined;
+      });
+      build.onLoad({ filter: /.*/, namespace: NAMESPACE }, (args) => ({
+        contents:
+          args.pluginData === 'shim'
+            ? SHIMS[args.path]
+            : args.pluginData === 'lazy-zod'
+              ? LAZY_ZOD
+              : `module.exports=${ownerRequire}(${literal(args.path)});`,
+        loader: 'js',
+      }));
+    },
+  };
+}
+
+/** Writes dist/mcp/<bundle>.js for each bundle, with the SDK's license next to them. */
+async function buildMcpSdk(outdir) {
+  mkdirSync(outdir, { recursive: true });
+  for (const [name, bundle] of Object.entries(BUNDLES)) {
+    const owner = bundle.from?.split('/').slice(0, 2).join('/') ?? '@modelcontextprotocol/server';
+    await esbuild.build({
+      ...(bundle.file
+        ? { entryPoints: [bundle.file] }
+        : {
+            stdin: {
+              contents: entrySource(bundle),
+              resolveDir: process.cwd(),
+              loader: 'js',
+              sourcefile: `mcp-sdk/${name}.js`,
+            },
+          }),
+      ...(bundle.banner ? { banner: { js: bundle.banner } } : {}),
+      outfile: path.join(outdir, `${name}.js`),
+      bundle: true,
+      format: 'cjs',
+      platform: 'node',
+      target: 'node24',
+      minifyWhitespace: true,
+      charset: 'ascii',
+      legalComments: 'none',
+      logLevel: 'warning',
+      plugins: [vendorPlugin(name, owner)],
+    });
+  }
+  const serverPackage = path.resolve(path.dirname(require.resolve('@modelcontextprotocol/server')), '..');
+  copyFileSync(path.join(serverPackage, 'LICENSE'), path.join(outdir, 'LICENSE'));
+}
+
+module.exports = { BUNDLE_OF, buildMcpSdk, mcpSdkImports, withDeferredValues };
+
+if (require.main === module) {
+  buildMcpSdk(path.resolve(process.argv[2] ?? 'libs/protocol/dist/mcp')).catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

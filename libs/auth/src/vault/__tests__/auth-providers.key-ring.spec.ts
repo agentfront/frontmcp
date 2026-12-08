@@ -7,9 +7,11 @@ import { EncryptedTypedStorage, hkdfSha256, MemoryStorageAdapter, StorageNotSupp
 
 import type { AuthLogger } from '../../common/auth-logger.interface';
 import type { AppCredential, Credential } from '../../session';
+import { AuthProvidersRegistry } from '../auth-providers.registry';
 import { authProvidersVaultOptionsSchema } from '../auth-providers.types';
 import { AuthProvidersVault } from '../auth-providers.vault';
 import { CredentialKeyRing, LEGACY_CREDENTIAL_KID } from '../credential-key-ring';
+import { createUpstreamRevoker } from '../credential-upstream-revoke';
 
 const OLD_SECRET = 'old-vault-secret-0123456789';
 const NEW_SECRET = 'new-vault-secret-9876543210';
@@ -361,5 +363,53 @@ describe('AuthProvidersVault credentials no key decrypts', () => {
 
     expect(await vault.getCredential('s', 'jira', 'user', 'alice')).toBeNull();
     expect(vault.undecryptableCount).toBe(0);
+  });
+});
+
+describe('AuthProvidersVault revoking a credential written under a previous secret', () => {
+  it.each([
+    ['revoke()', 'revoke'],
+    ['revokeAll()', 'revoke-all'],
+  ])('revokes it upstream and deletes it in one %s, without encrypting it again first', async (_call, kind) => {
+    const storage = await memoryStorage();
+    await new AuthProvidersVault(storage, { pepper: OLD_SECRET }).storeCredential(
+      's',
+      'jira',
+      bearer(),
+      'user',
+      'alice',
+    );
+    const key = await credentialKey(storage);
+    await storage.expire(key, 600);
+    const revoked: Credential[] = [];
+    const registry = new AuthProvidersRegistry({
+      providers: [
+        {
+          name: 'jira',
+          scope: 'user',
+          loading: 'lazy',
+          factory: async () => null,
+          onRevoke: async (credential) => void revoked.push(credential),
+        },
+      ],
+    });
+    const rotated = new AuthProvidersVault(storage, {
+      pepper: NEW_SECRET,
+      previousPeppers: [OLD_SECRET],
+      knownProviders: () => ['jira'],
+      upstreamRevoker: createUpstreamRevoker(registry),
+    });
+    const caller = { user: { sub: 'alice' } };
+
+    if (kind === 'revoke') {
+      const seen = await rotated.revokeUpstream('s', 'jira', 'user', 'alice', caller);
+      await rotated.revokeCredential('s', 'jira', 'user', 'alice', caller, seen);
+    } else {
+      const seen = await rotated.revokeAllUpstream('s', 'alice', caller);
+      expect(await rotated.revokeAllCredentials('s', 'alice', caller, seen)).toEqual(['jira']);
+    }
+
+    expect(revoked).toEqual([bearer()]);
+    expect(await storage.exists(key)).toBe(false);
   });
 });

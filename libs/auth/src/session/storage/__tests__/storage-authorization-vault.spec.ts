@@ -582,6 +582,62 @@ describe('StorageAuthorizationVault', () => {
       });
     });
 
+    describe('consent of an app whose id has a dot', () => {
+      const consentFor = (selectedToolIds: string[]) => ({
+        enabled: true,
+        selectedToolIds,
+        availableToolIds: selectedToolIds,
+        consentedAt: Date.now(),
+        version: '1.0',
+      });
+
+      it("does not count billing.eu's consented tool as consent for billing", async () => {
+        const entry = await vault.create({
+          userSub: 'user123',
+          clientId: 'client456',
+          consent: consentFor(['billing.eu.charge']),
+        });
+        const updated = await vault.get(entry.id);
+        if (updated) {
+          updated.appCredentials['billing:google'] = createTestCredential('billing', 'google');
+          updated.appCredentials['billing.eu:google'] = createTestCredential('billing.eu', 'google');
+          await vault.update(entry.id, updated);
+        }
+
+        const filtered = await vault.getAllCredentials(entry.id, true);
+
+        expect(filtered.map((credential) => credential.appId)).toEqual(['billing.eu']);
+      });
+
+      it("binds the consent to the tool's registered app when the vault is given one, in an entry that knows no app", async () => {
+        const owned = new StorageAuthorizationVault(adapter, {
+          toolOwner: (toolId) => (toolId === 'billing.eu.charge' ? 'billing.eu' : undefined),
+        });
+        const entry = await owned.create({
+          userSub: 'user123',
+          clientId: 'client456',
+          consent: consentFor(['billing.eu.charge', 'billing:refund']),
+        });
+
+        expect(await owned.shouldStoreCredential(entry.id, 'billing.eu')).toBe(true);
+        expect(await owned.shouldStoreCredential(entry.id, 'billing')).toBe(true);
+        await owned.update(entry.id, { ...entry, consent: consentFor(['billing.eu.charge']) });
+        expect(await owned.shouldStoreCredential(entry.id, 'billing')).toBe(false);
+      });
+
+      it('does not store a credential for billing on consent to a tool of billing.eu, an authorized app', async () => {
+        const entry = await vault.create({
+          userSub: 'user123',
+          clientId: 'client456',
+          consent: consentFor(['billing.eu.charge']),
+          authorizedAppIds: ['billing.eu'],
+        });
+
+        expect(await vault.shouldStoreCredential(entry.id, 'billing')).toBe(false);
+        expect(await vault.shouldStoreCredential(entry.id, 'billing.eu')).toBe(true);
+      });
+    });
+
     describe('updateCredential', () => {
       it('should update credential metadata', async () => {
         const entry = await vault.create({

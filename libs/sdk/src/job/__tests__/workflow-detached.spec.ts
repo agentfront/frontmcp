@@ -91,11 +91,41 @@ class TwoStepsFlow {}
 })
 class ShoutedFlow {}
 
+let openInputGate: () => void = () => undefined;
+let inputGate: Promise<void> = Promise.resolve();
+let inputChecks = 0;
+
+/** An input schema whose validator waits for `inputGate`. */
+const gatedInput = {
+  '~standard': {
+    version: 1 as const,
+    vendor: 'gated',
+    validate: async (value: unknown) => {
+      inputChecks++;
+      await inputGate;
+      return { value };
+    },
+    jsonSchema: {
+      input: () => ({ type: 'object', properties: { tag: { type: 'string' } } }),
+      output: () => ({ type: 'object', properties: { tag: { type: 'string' } } }),
+    },
+  },
+};
+
+@Workflow({
+  name: 'gated',
+  runner: 'detached',
+  permissions: OPEN,
+  inputSchema: gatedInput,
+  steps: [{ id: 'second', jobName: 'second_step' }],
+})
+class GatedFlow {}
+
 @App({
   id: 'flows',
   name: 'Flows',
   jobs: [FirstStepJob, SecondStepJob, GuardedStepJob],
-  workflows: [TwoStepsFlow, ShoutedFlow],
+  workflows: [TwoStepsFlow, ShoutedFlow, GatedFlow],
 })
 class FlowsApp {}
 
@@ -396,6 +426,40 @@ describe('a detached workflow run', () => {
       }),
     );
     expect(steps).toEqual([]);
+  });
+
+  it('holds its runner heartbeat while an asynchronous validator checks the input', async () => {
+    inputChecks = 0;
+    inputGate = new Promise((resolve) => {
+      openInputGate = resolve;
+    });
+    const server = await open();
+    const store = storeOf(server);
+    await store.createRun({
+      runId: 'gated-1',
+      jobId: 'gated',
+      jobName: 'gated',
+      workflowName: 'gated',
+      state: 'pending',
+      input: { tag: 'g1' },
+      startedAt: Date.now(),
+      attempt: 1,
+      maxAttempts: 1,
+      logs: [],
+      background: true,
+      stepResults: {},
+      scopeId: scopeOf(server).id,
+      runner: { kind: 'detached', id: 'runner-gated', pid: process.pid, hostname: os.hostname() },
+    } as WorkflowRunRecord);
+
+    const running = starterOn(server).runDetached('gated-1');
+    await waitFor(() => inputChecks > 0, 'the validator to start');
+
+    await expect(store.isRunnerAlive?.('runner-gated')).resolves.toBe(true);
+    openInputGate();
+    await running;
+    expect(await runOf(server, 'gated-1')).toEqual(expect.objectContaining({ state: 'completed' }));
+    expect(steps).toEqual(['g1:second']);
   });
 
   it('fails its runner with a typed failure when the workflow is not on the server', async () => {

@@ -486,6 +486,28 @@ describe('MemoryStorageAdapter', () => {
       await lruAdapter.disconnect();
     });
 
+    it('should update access order when a set is read or shrunk', async () => {
+      const lruAdapter = new MemoryStorageAdapter({ maxEntries: 2, enableSweeper: false });
+      await lruAdapter.connect();
+
+      await lruAdapter.addToSet('a', ['1']);
+      await lruAdapter.addToSet('b', ['1']);
+      await lruAdapter.setMembers('a');
+      await lruAdapter.addToSet('c', ['1']); // Should evict b
+
+      expect(await lruAdapter.setMembers('a')).toEqual(['1']);
+      expect(await lruAdapter.setMembers('b')).toEqual([]);
+
+      await lruAdapter.addToSet('c', ['2']);
+      await lruAdapter.removeFromSet('a', ['missing']);
+      await lruAdapter.addToSet('d', ['1']); // Should evict c
+
+      expect(await lruAdapter.setMembers('a')).toEqual(['1']);
+      expect(await lruAdapter.setMembers('c')).toEqual([]);
+
+      await lruAdapter.disconnect();
+    });
+
     it('should evict an entry whose key is the empty string', async () => {
       const lruAdapter = new MemoryStorageAdapter({ maxEntries: 1, enableSweeper: false });
       await lruAdapter.connect();

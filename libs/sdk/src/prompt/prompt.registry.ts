@@ -15,7 +15,11 @@ import {
   type PromptType,
   type ScopeEntry,
 } from '../common';
-import { logAvailabilityFiltering, reportDuplicateEntryNames } from '../common/availability';
+import {
+  describeQualifiedNameCollisions,
+  logAvailabilityFiltering,
+  reportDuplicateEntryNames,
+} from '../common/availability';
 import { externalEntryAfterStartup } from '../common/utils/external-entry.utils';
 import {
   EntryValidationError,
@@ -180,6 +184,9 @@ export default class PromptRegistry extends RegistryAbstract<
       'Prompt',
       this.localRows.map((row) => row.instance),
     );
+    // A prompt named like another's full name `owner.name` would share the name prompts/list gives that one
+    const collisions = describeQualifiedNameCollisions('Prompt', this.listAllInstances());
+    if (collisions.length > 0) throw new EntryValidationError('Prompt', `${collisions.join('; ')}. Rename one of them`);
 
     this.bump('reset');
 

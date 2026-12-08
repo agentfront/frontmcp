@@ -22,6 +22,13 @@ const DEFAULT_EVENTS_FILE = path.join('.frontmcp', 'dev-events.jsonl');
 /** How long children get to exit after a shutdown signal before `SIGKILL`. */
 const SHUTDOWN_GRACE_MS = 2000;
 
+/** The port `frontmcp dev` asks for before any `--auto-port` pick: `--port`, `PORT`, the config port, else the default. */
+export function requestedDevPort(opts: { port?: number; envPort?: string; fallbackPort?: number }): number {
+  const explicit =
+    opts.port ?? (opts.envPort !== undefined && opts.envPort !== '' ? Number(opts.envPort) : opts.fallbackPort);
+  return explicit !== undefined && Number.isFinite(explicit) && explicit > 0 ? explicit : DEFAULT_DEV_PORT;
+}
+
 /**
  * Resolve the port the dev child should bind to and report any conflict
  * clearly. Returns the chosen port — or never returns and exits the process
@@ -43,12 +50,7 @@ export async function resolveDevPort(opts: {
 }): Promise<number> {
   const exit = opts.exit ?? ((code: number) => process.exit(code) as never);
   const log = opts.log ?? ((msg: string) => console.error(msg));
-  const explicit =
-    opts.port ?? (opts.envPort !== undefined && opts.envPort !== '' ? Number(opts.envPort) : opts.fallbackPort);
-  const port =
-    explicit !== undefined && Number.isFinite(explicit) && (explicit as number) > 0
-      ? (explicit as number)
-      : DEFAULT_DEV_PORT;
+  const port = requestedDevPort(opts);
 
   if (await isPortFree(port)) return port;
 
@@ -97,8 +99,8 @@ export function buildDevChildEnv(params: {
   baseEnv: NodeJS.ProcessEnv;
   port: number;
   /**
-   * Whether `--port` or `PORT` chose the port, which then goes to the child as `PORT`, ahead of
-   * `@FrontMcp({ http: { port } })`. Otherwise it is the CLI config port or the default, and goes as
+   * Whether `--port`, `PORT` or an `--auto-port` pick chose the port, which then goes to the child as `PORT`, ahead
+   * of `@FrontMcp({ http: { port } })`. Otherwise it is the CLI config port or the default, and goes as
    * `FRONTMCP_HTTP_PORT`, behind it (BC2-022).
    * @default true
    */
@@ -211,8 +213,6 @@ export async function resolveDevLaunch(opts: ParsedArgs, options: ResolveDevLaun
         '#bc2-022-one-port-precedence-with-the-process-environment-first',
     );
   }
-  // The stdio bridge (`autoPortWhenUnset`) proxies to the port it picked, so the server must listen there
-  const portAheadOfCode = cliPort !== undefined || envPortSet || !!options.autoPortWhenUnset;
   const port =
     options.listens === false
       ? (cliPort ?? (Number(envPort) || configPort || DEFAULT_DEV_PORT))
@@ -224,6 +224,14 @@ export async function resolveDevLaunch(opts: ParsedArgs, options: ResolveDevLaun
           fallbackPort: configPort,
           log: options.log,
         });
+  // A port the stdio bridge or `--auto-port` picked must be the one the server listens on, so it goes ahead of code
+  // So does the port a `--tunnel` forwards to: a hard-coded `http.port` would leave the tunnel pointing at nothing
+  const portAheadOfCode =
+    cliPort !== undefined ||
+    envPortSet ||
+    !!options.autoPortWhenUnset ||
+    !!args.tunnel ||
+    port !== requestedDevPort({ port: cliPort, envPort, fallbackPort: configPort });
 
   // Issue #446 — honor the configured MCP mount path in dev. `transport.http.path`
   // already drives the generated client URLs (eject); propagate it to the spawned
@@ -298,15 +306,10 @@ export async function runDev(opts: ParsedArgs): Promise<void> {
   if (resolved.configPath || resolved.configDir) {
     console.log(`${c('gray', '[dev]')} config: ${resolved.configPath ?? resolved.configDir}`);
   }
-  const discover = resolved.config?.discover;
   let stopDiscoverWatch: (() => void) | undefined;
-  if (discover) {
-    const { syncDiscoveredForConfig } = await import('../discover/run-discover.js');
-    const { watchDiscovered } = await import('../discover/discover.js');
-    await syncDiscoveredForConfig(cwd, resolved.config);
-    stopDiscoverWatch = watchDiscovered(cwd, discover, (error) =>
-      console.warn(`${c('yellow', '[dev]')} discover: ${error instanceof Error ? error.message : String(error)}`),
-    );
+  if (resolved.config?.discover) {
+    const { startDiscovery } = await import('../discover/run-discover.js');
+    stopDiscoverWatch = await startDiscovery(cwd, resolved.config, { watch: true });
   }
   console.log(`${c('cyan', '[dev]')} listening on port: ${port}`);
   const tunnel = opts.tunnel ? await openTunnelOrExit(opts.tunnel, port, opts.tunnelDomain) : undefined;

@@ -397,13 +397,14 @@ function urlElicitationAnswerOf(
 
   // -32042 was retired in 2026-07-28: a request of that revision without an exchange answers as the class says
   if (isModernProtocol(context.protocolVersion)) return undefined;
-  const data = answerDataOf(error, isDevelopment);
+  const shown = typeof error.urlElicitationError === 'function' ? error.urlElicitationError() : error;
+  const data = answerDataOf(shown, isDevelopment);
   return {
     outcome: 'protocol',
     error,
     jsonRpc: {
       code: URL_ELICITATION_REQUIRED,
-      message: answerMessageOf(error, isDevelopment),
+      message: answerMessageOf(shown, isDevelopment),
       data: {
         ...data,
         elicitations: pages.map((page) => ({

@@ -8,6 +8,7 @@ import {
   HttpJsonSchema,
   httpRespond,
   Provider,
+  ProviderScope,
   Tool,
   ToolContext,
   type FlowPlan,
@@ -16,7 +17,7 @@ import {
 
 const plan = { execute: ['answer'] } as const satisfies FlowPlan<string>;
 const deskInput = z.object({ ticket: z.string() });
-const deskOutput = z.object({ ticket: z.string(), owner: z.string() });
+const deskOutput = z.object({ ticket: z.string(), owner: z.string(), visit: z.number(), directory: z.string() });
 const noState = z.object({});
 
 declare global {
@@ -43,6 +44,19 @@ export class DeskTeam {
   readonly name = 'desk-team';
 }
 
+let visits = 0;
+
+/** Built per request: an app flow reads it with `this.get()` like the app's tools do. */
+@Provider({ name: 'DeskVisit', scope: ProviderScope.CONTEXT })
+export class DeskVisit {
+  readonly number = ++visits;
+}
+
+/** The server provides it globally and the app per request: an app flow reads the server's. */
+export class DeskDirectory {
+  constructor(readonly source: string) {}
+}
+
 /** Registered by `@FrontMcp({ flows })` and mounted on the HTTP server. */
 @Flow({
   name: 'flows-config:status-page',
@@ -59,7 +73,7 @@ export class StatusPageFlow extends FlowBase<'flows-config:status-page'> {
   }
 }
 
-/** Registered by `@App({ flows })`: its stage reads the app's provider. */
+/** Registered by `@App({ flows })`: its stage reads the app's providers, a per-request one included. */
 @Flow({
   name: 'flows-config:ticket-owner',
   plan,
@@ -70,7 +84,12 @@ export class StatusPageFlow extends FlowBase<'flows-config:status-page'> {
 export class TicketOwnerFlow extends FlowBase<'flows-config:ticket-owner'> {
   @(FlowHooksOf('flows-config:ticket-owner').Stage('answer'))
   async answer() {
-    this.respond({ ticket: this.input.ticket, owner: this.get(DeskTeam).name });
+    this.respond({
+      ticket: this.input.ticket,
+      owner: this.get(DeskTeam).name,
+      visit: this.get(DeskVisit).number,
+      directory: this.get(DeskDirectory).source,
+    });
   }
 }
 
@@ -81,5 +100,20 @@ export class TicketOwnerTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'desk', providers: [DeskTeam], tools: [TicketOwnerTool], flows: [TicketOwnerFlow] })
+@App({
+  id: 'desk',
+  name: 'desk',
+  providers: [
+    DeskTeam,
+    DeskVisit,
+    {
+      name: 'AppDeskDirectory',
+      provide: DeskDirectory,
+      scope: ProviderScope.CONTEXT,
+      useFactory: () => new DeskDirectory('app'),
+    },
+  ],
+  tools: [TicketOwnerTool],
+  flows: [TicketOwnerFlow],
+})
 export class DeskApp {}

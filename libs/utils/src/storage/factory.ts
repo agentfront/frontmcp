@@ -70,9 +70,14 @@ function warnNoDistributedStorage(): void {
 /** Whether this process already said that the Vercel KV variables are no longer read. */
 let vercelKvVariablesWarned = false;
 
+/** Whether both variables 1.x auto-detected Vercel KV from are set. */
+function hasVercelKvVariables(): boolean {
+  return !!getEnv('KV_REST_API_URL') && !!getEnv('KV_REST_API_TOKEN');
+}
+
 /** Warn once that auto-detection no longer reads KV_REST_API_URL / KV_REST_API_TOKEN (BC2-052). */
 function warnVercelKvVariablesIgnored(): void {
-  if (vercelKvVariablesWarned || !getEnv('KV_REST_API_URL') || !getEnv('KV_REST_API_TOKEN')) return;
+  if (vercelKvVariablesWarned || !hasVercelKvVariables()) return;
   vercelKvVariablesWarned = true;
   console.warn(
     '[storage] Warning: KV_REST_API_URL and KV_REST_API_TOKEN are no longer read (BC2-052): FrontMCP 2.0 has no ' +
@@ -166,6 +171,8 @@ async function createAdapter(type: StorageType, config: StorageConfig): Promise<
  *
  * @param config - Storage configuration
  * @returns Promise<RootStorage> - Namespaced storage instance
+ * @throws VercelKvRemovedError for a config that names Vercel KV, and in production when auto-detection finds only
+ *   `KV_REST_API_URL` and `KV_REST_API_TOKEN` (BC2-052): set `type: 'upstash'`, or `type: 'memory'` / `fallback: 'memory'`
  *
  * @example Basic usage with auto-detection
  * ```typescript
@@ -212,7 +219,15 @@ export async function createStorage(config: StorageConfig = {}): Promise<RootSto
   if (type === 'auto') {
     type = detectStorageType();
 
-    if (type === 'memory' && isProduction()) warnNoDistributedStorage();
+    if (type === 'memory' && isProduction()) {
+      if (fallback === 'error' && hasVercelKvVariables()) {
+        throw new VercelKvRemovedError(
+          'Detecting Vercel KV from KV_REST_API_URL and KV_REST_API_TOKEN',
+          "type: 'upstash' (or type: 'memory' or fallback: 'memory' to keep this store in the process)",
+        );
+      }
+      warnNoDistributedStorage();
+    }
   }
 
   if (type === 'sqlite') parseSqliteOptions(config.sqlite);

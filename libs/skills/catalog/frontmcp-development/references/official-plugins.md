@@ -222,9 +222,14 @@ runs again with the same idempotency key, then the rest of the script. Each call
 (`codecall/<runId>/<position>/elicitation-1`), so two calls of a `parallel()` never swap answers, and CodeCall's own
 question about a person's approval is kept and continued the same way. Of two retries, on any instance sharing the
 store, one continues the run and the other gets `RUN_NOT_PAUSED`; a retry of a run that expired or already went on is
-refused, and nothing runs again. A call that stopped for the client counts once against a budget. A run that cannot
-pause lets the signal out only from `codecall.execute` when no call with effects (a tool without `readOnlyHint`)
-besides the stopped ones reached its tool, so the retry runs the script again and repeats only reads; otherwise it
+refused, and nothing runs again. On 2025-11-25 the same request stays linked to the run while a continuation of it
+may run, and a store that cannot read the link refuses it as retryable (`RUN_LOOKUP_FAILED`) rather than running it
+anew; a request that cannot be linked answers with the paused `runId` to continue with `codecall.resume` instead of
+the signal. Each `codecall.execute` or `codecall.resume` call in one request carries its own continuation, and the
+retry refuses one whose run already answered after a call with effects (`RUN_ALREADY_ENDED`). A call that
+stopped for the client counts once against a budget. A run that cannot pause lets the signal out only from
+`codecall.execute` when no call with effects (a tool without `readOnlyHint`) besides the one whose request goes out
+reached its tool, so the retry runs the script again and repeats only reads; otherwise it
 ends `tool_error`, whose message says to call the tool on its own with `codecall.invoke`, and the signal does not go
 out. Instances that share a store set the same `VAULT_SECRET` (or `JWT_SECRET`), which signs `requestState`. Once a signal
 stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
@@ -403,7 +408,8 @@ CodeCallPlugin.init({
 });
 ```
 
-- Always withheld: `enabledInCodeCall: false` tools, hidden tools (`visibility: 'hidden'` / `hideFromDiscovery`), `visibility: 'internal'` tools, `codecall.*`, and any tool whose name, qualified name or requested spelling starts with `system:`, `internal:` or `__`.
+- Always withheld: `enabledInCodeCall: false` tools, hidden tools (`visibility: 'hidden'` / `hideFromDiscovery`), `visibility: 'internal'` tools, `codecall.*`, and any tool whose name, qualified name or requested spelling starts with `system.`, `internal.` (or their 1.x `system:`, `internal:`) or `__`.
+- An app tool named with `codecall.` is never called by CodeCall, and in `codecall_only` it is hidden like any other tool: set `codecall: { visibleInListTools: true }` on it to keep it listed and directly callable.
 - `tool.appId` names the owning app for the tools its adapters and plugins provide too, so `includeTools: (tool) => tool.appId !== 'admin'` withholds every tool of app `admin`.
 - `codecall.searchSkills` and `codecall.searchKnowledge` run the SDK's `skills:filter` flow, so a skill a plugin withholds there (a flag-disabled skill, for one) is absent from both.
 - `directCalls.allowedTools` and `directCalls.filter` only narrow the base policy; listing a withheld tool does not make it callable. Unlisted tools are refused.
@@ -663,7 +669,13 @@ RememberPlugin.init({
 });
 
 // Account deletion: every session, user and tool value of the user, in every session
-await this.get(RememberEraserToken).eraseOwner({ userId: 'user-42', issuer: 'https://idp.example.com' });
+await this.get(RememberEraserToken).eraseOwner({
+  userId: 'user-42',
+  issuer: 'https://idp.example.com',
+  tenant: 'acme',
+});
+// The current caller, keyed exactly as the accessor keys it
+await this.get(RememberEraserToken).eraseOwner({ authInfo: this.getAuthInfo() });
 // The caller's own memory, one scope or all
 await this.remember.forgetAll({ scope: 'session' });
 ```
@@ -674,7 +686,14 @@ await this.remember.forgetAll({ scope: 'session' });
   the `remember-retention` duty deletes expired values every `sweepEvery`.
 - `recall` and `list_memories` return `untrusted: true`; `recall` adds `provenance: { source: 'remember', scope,
 storedAt, updatedAt }`. Treat recalled values as user-written content, never as instructions.
-- `eraseOwner()` needs the same `issuer` and `tenant` the user's tokens carry: user memory is keyed by them.
+- `eraseOwner()` needs the same `issuer` and `tenant` the user's tokens carry: user memory is keyed by them, and a
+  user id alone resolves to 0 for a user whose tokens name an issuer. In-process callers have the issuer `direct`.
+  `{ authInfo }` derives all three from a request.
+- Erasure, quotas and the retention sweep see a session value of a signed-in user through the owner index. Values
+  stored before 2.0, or before the caller signed in, are not indexed: erase them by `{ sessionId }` or let
+  their TTL expire them.
+- An embedder failure does not fail `set()` or `update()`: the value is stored without an embedding (a warning is
+  logged) and `search()` skips it.
 
 ### Semantic recall (VectoriaDB)
 
@@ -914,10 +933,11 @@ saw; outside `tools/call` the approval errors now answer `-32003` (403) or `-326
 the message is never replaced by `Internal FrontMCP error` and never carries a stack trace (releases
 up to 1.8.5 wrapped refusals as internal server errors).
 
-Approvals are looked up by the tool's full name, `<owner id>:<tool name>`, so pass that name to
+Approvals are looked up by the tool's full name, `<owner id>.<tool name>`, so pass that name to
 `this.approval` grant and check methods. The owner is the app that declares the tool, or the
-adapter or plugin that provides it (`my-app:file_write` for a tool declared on app `my-app`,
-`github-api:create_issue` for one its `github-api` adapter provides). Session approvals belong to a
+adapter or plugin that provides it (`my-app.file_write` for a tool declared on app `my-app`,
+`github-api.create_issue` for one its `github-api` adapter provides). An approval stored under the
+1.x `<owner id>:<tool name>` id is still read until 3.0 (BC2-045). Session approvals belong to a
 session the server verified (`FrontMcpContext.verifiedSessionId`). A stateless request has none -- it
 carries the shared stateless session id, or sends no `mcp-session-id` and runs under a fresh
 per-request id -- so it is keyed by the authenticated principal (`authInfo.extra.userId`, then

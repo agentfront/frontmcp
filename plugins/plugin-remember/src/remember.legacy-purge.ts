@@ -1,4 +1,5 @@
 import type { FrontMcpLogger } from '@frontmcp/sdk';
+import { escapeGlob } from '@frontmcp/utils';
 
 import type { RememberStoreInterface } from './providers/remember-store.interface';
 
@@ -211,7 +212,8 @@ async function sweepLegacyRememberEntries(
   }
 
   for (const scope of LEGACY_SCOPES) {
-    const pattern = `${keyPrefix}${scope}:*`;
+    const prefix = `${keyPrefix}${scope}:`;
+    const pattern = `${escapeGlob(prefix)}*`;
     let keys: string[];
     try {
       keys = await store.keys(pattern);
@@ -227,6 +229,7 @@ async function sweepLegacyRememberEntries(
     }
 
     for (const key of keys) {
+      if (!key.startsWith(prefix)) continue;
       try {
         if (!isRememberEntryValue(await store.getValue<unknown>(key))) continue;
         await store.delete(key);

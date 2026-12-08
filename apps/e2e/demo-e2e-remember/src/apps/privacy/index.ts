@@ -12,6 +12,8 @@ import MySessionTool from './tools/my-session.tool';
   plugins: [
     RememberPlugin.init({
       type: 'memory',
+      // Glob characters in the prefix are matched literally when the quota lists the owner's values
+      keyPrefix: 'privacy[e2e]*:',
       quota: { maxEntries: 3 },
       retention: { session: 2, sweepEvery: '1s' },
       tools: { enabled: true, prefix: 'llm_', allowedScopes: ['session'] },

@@ -189,7 +189,7 @@ Steps for the host:
 2. **Port or keep Express** ([BC2-005](BREAKING_CHANGES.v2.md#bc2-005-web-standard-routes-are-the-default-style-of-httproutes)): rewrite such a route as a `fetch` route (`fetch: (request, { params }) => Response`), or set headers with `res.setHeader()`. To keep Express, install `@frontmcp/host-express`, `express` and `cors`, and set `http: { hostFactory: expressHost() }`. Installing the package alone does not switch the host.
 3. **Handlers you export** ([BC2-003](BREAKING_CHANGES.v2.md#bc2-003-gethandler-returns-a-node-request-listener)): `createHandler()` and `getHandler()` return a `(req, res)` listener. Code that calls `app.use()` on the result serves on `expressHost()` instead. The `frontmcp build` entries for Lambda and Vercel need no change.
 4. **Bodies and query strings** ([BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8)): read nested form and query keys as flat keys (`req.body['b[c]']`), and have clients send JSON as UTF-8.
-5. **Dependencies** ([BC2-002](BREAKING_CHANGES.v2.md#bc2-002-express-cors-raw-body-and-content-type-are-not-peers-of-frontmcpsdk)): the SDK no longer brings `express`, `cors`, `raw-body` or `content-type`. Add the ones your own code imports to your `dependencies`. `http.cors` needs no package. `http.userContent` and `expressHost()` need `@frontmcp/host-express`, `express` and `cors`. Import `ExpressHostAdapter` from `@frontmcp/host-express`.
+5. **Dependencies** ([BC2-002](BREAKING_CHANGES.v2.md#bc2-002-express-cors-raw-body-and-content-type-are-not-peers-of-frontmcpsdk)): the SDK no longer brings `express`, `cors`, `raw-body` or `content-type`. Add the ones your own code imports to your `dependencies`. `http.cors` needs no package. `http.userContent` and `expressHost()` need `@frontmcp/host-express`, `express` and `cors`. Import `ExpressHostAdapter` from `@frontmcp/host-express`; the `ExpressHostModule` type is gone from `@frontmcp/sdk` (use `typeof import('@frontmcp/host-express')`).
 6. **Remove the flag:** delete `future.builtInHost` from your config. 2.0 logs one warning while it is there.
 7. **Landing page** ([BC2-006](BREAKING_CHANGES.v2.md#bc2-006-the-landing-page-is-on-by-default)): a browser that opens the MCP URL gets a page with the server's name and tools. Set `http.landingPage: false` to keep the 1.x error answer.
 8. **Verify:** the server's startup line reads `MCP HTTP (node:http) on ...` (or `(Express)` on `expressHost()`), and your route tests pass.
@@ -235,7 +235,7 @@ What a production server must set, and what it gets without asking.
 - [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default
 - [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default
 - [BC2-080](BREAKING_CHANGES.v2.md#bc2-080-a-dpop-bound-access-token-is-never-accepted-as-a-bearer-token): A DPoP-bound access token is never accepted as a bearer token. Check whether your identity provider puts `cnf.jkt` in the tokens it issues for this server; if it does, set `auth.dpop` and send proofs from your clients.
-- [BC2-110](BREAKING_CHANGES.v2.md#bc2-110-an-authorities-refusal-names-the-entry-only): An authorities refusal names the entry only
+- [BC2-110](BREAKING_CHANGES.v2.md#bc2-110-an-authorities-refusal-names-the-entry-only): An authorities refusal names the entry only. A `completion/complete` for a prompt or resource the caller's `authorities` refuse answers an empty completion (`{ completion: { values: [] } }`), not an error, with no policy path, values or scopes.
 
 Steps:
 
@@ -292,9 +292,12 @@ Connect links in `local` and `remote` mode (BC2-070):
   link with plain HTTP signs in with the same cookie jar first, or sets that option.
 - How to verify: open a connect link in a private window. The page answers 403 `signed_in_browser_required` and names
   the account; the same link still works in the browser you signed in with.
+- During a rolling upgrade: a connect link made by a 1.x instance fails on a 2.0 one, and the reverse. The user runs
+  the tool again for a new link.
 - Optional: `authProvidersVault: { confirmationCode: true }` makes the connect page ask for a code that only the
   client's URL elicitation shows. Turn it on where links can't be bound to a browser (`transparent` mode, or
-  `requireSignedInBrowser: false`) and your users' clients declare URL-mode elicitation.
+  `requireSignedInBrowser: false`) and your users' clients declare URL-mode elicitation. There every link asks for the
+  code, so a client without URL-mode elicitation gets no connect link.
 
 Steps for BC2-010 and BC2-028:
 
@@ -317,7 +320,8 @@ Credential values in tool results and logs (BC2-072):
 
 - What to check: tools that return, throw or log what `this.authProviders.get()`, `getMany()`, `headers()` or
   `refresh()` gave them, and code that serializes a resolved credential, such as a cache key built from
-  `JSON.stringify(resolved.credential)`.
+  `JSON.stringify(resolved.credential)`. Every value in a `custom` credential's `data` counts as secret, so a tool that
+  answers a plain value kept there (a region, an account name) answers it from configuration instead.
 - What to change: send credentials with `this.fetch(url, { credentials: { provider } })` or `headers()`, and keep their
   values out of results and error messages. A cache key hashes a spread copy (`{ ...resolved.credential }`) or the
   member it needs. A server whose tools must answer with a credential sets
@@ -349,6 +353,9 @@ How `revokeAll()` and `deleteUser()` find credentials (BC2-074):
   `authproviders:user:<hash>#index` lists the user's providers while they keep credentials, and is gone after.
 - Optional: give providers whose tokens can be revoked an `onRevoke` that calls the provider's revocation endpoint
   (RFC 7009). It runs before the copies are deleted; with `strictRevoke: true` a failure keeps them and throws.
+- Optional: with `authProvidersVault.source` and providers with `connections: true`, give the source
+  `listConnections(request)`, answering the connection ids it keeps for the caller. `revokeAll()` and `deleteUser()`
+  then revoke upstream the connections only the source keeps too; without it, only those the vault lists are.
 
 Several accounts per provider, and provider names (BC2-075):
 
@@ -524,7 +531,8 @@ difference in what is built, but every server is checked at startup.
 - Change: write them with `.` (`billing.refund`, `status.get_status`). Shorten a namespace that makes a tool name
   longer than 128 characters. Stored approvals and tool-scoped remembered values need nothing: the approval and
   remember plugins read the ones stored under a 1.x name (`billing:refund`) when the 2.0 name has none, until 3.0.
-- Verify: the server starts (`TOOL_NAME_TOO_LONG` names a tool that is too long), `tools/list` shows dotted names,
+- Verify: the server starts (`TOOL_NAME_TOO_LONG` names a tool that is too long, `TOOL_NAME_COLLISION` a tool named
+  like another app's `app.name`, or a shared name that becomes too long), `tools/list` shows dotted names,
   and each client you support lists and calls them. An OpenAI or Claude model sees them with `_` through FrontMCP's
   LLM formats and agent adapters, which map the calls back.
 
@@ -583,6 +591,8 @@ Cache, config, CodeCall and the dashboard.
   and audit events (`codecall:execution:start`) keep their `:`.
 - Verify: `tools/list` shows `codecall.search`, `codecall.describe`, `codecall.execute` and the other CodeCall tools,
   each call your tests make succeeds, and the dashboard page loads its graph (it calls `dashboard.graph`).
+- Runs paused before the upgrade: one whose journal names a tool by a 1.x `owner:name` is not resumed
+  (`codecall.resume` answers `denied`); run its script again with the 2.0 names.
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -635,7 +645,8 @@ The Anthropic adapter, step scheduling and run errors.
 - [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 
 - **BC2-022:** `frontmcp dev` passes `--port`, or the `PORT` it found, to the server as `PORT`, and
-  `transport.http.port` as `FRONTMCP_HTTP_PORT`, which a hard-coded `http.port` wins over. A built node or distributed
+  `transport.http.port` as `FRONTMCP_HTTP_PORT`, which a hard-coded `http.port` wins over. A port `--auto-port` picked
+  because the requested one was busy goes as `PORT`, and so does the port a `--tunnel` forwards to. A built node or distributed
   server reads a deployment's `server.http.port` as `FRONTMCP_HTTP_PORT` too. Remove `transport.http.preferEnvPort`.
 
 ### Servers in the browser
@@ -682,7 +693,9 @@ storage. A config that still names it stops the server at startup with a message
 same REST API: replace `'vercel-kv'` with `'upstash'`, a `vercelKv` block with `upstash`, and install
 `@upstash/redis`. Upstash reads `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`; a store Vercel migrated keeps
 its URL and token in `KV_REST_API_URL` and `KV_REST_API_TOKEN`, so pass those as `url` and `token`, or set the same
-values under the Upstash names. `frontmcp upgrade` makes these edits where the config is a literal.
+values under the Upstash names. `frontmcp upgrade` makes these edits where the config is a literal. A production server that
+left its store to auto-detection with only `KV_REST_API_URL` and `KV_REST_API_TOKEN` set no longer starts: set the
+Upstash variables, or `type: 'memory'` where process memory is what you want.
 
 ```typescript
 // 1.x

@@ -109,6 +109,12 @@ describe('continuationOf', () => {
     expect(continuationOf(JSON.stringify({ runId }))).toEqual({ runId });
   });
 
+  it('reads the mark of a run that ended, only without a pause id', () => {
+    expect(continuationOf(JSON.stringify({ runId, ended: true }))).toEqual({ runId, ended: true });
+    expect(continuationOf(JSON.stringify({ runId, pauseId, ended: true }))).toBeUndefined();
+    expect(continuationOf(JSON.stringify({ runId, ended: 'yes' }))).toBeUndefined();
+  });
+
   it('reads nothing that is not a continuation', () => {
     for (const text of [
       undefined,

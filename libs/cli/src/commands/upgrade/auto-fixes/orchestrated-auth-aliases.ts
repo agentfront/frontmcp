@@ -1,5 +1,7 @@
+import type { Identifier, Node, SourceFile } from 'typescript';
+
 import type { AutoFix, AutoFixContext } from './auto-fix';
-import { applyEdits, parseSource, referencesTo, type TextEdit } from './typescript';
+import { applyEdits, isLocalExportName, parseSource, referencesTo, type TextEdit, type TypeScript } from './typescript';
 
 const MODULES = ['@frontmcp/auth', '@frontmcp/auth/schemas', '@frontmcp/sdk'];
 
@@ -33,6 +35,7 @@ export const orchestratedAuthAliases: AutoFix = {
 function renameEdits(context: AutoFixContext, file: string, text: string): TextEdit[] {
   const ts = context.ts;
   const parsed = parseSource(ts, file, text);
+  const names = identifierNames(ts, parsed.sourceFile);
   const edits: TextEdit[] = [];
   for (const statement of parsed.sourceFile.statements) {
     const isAliasModule =
@@ -47,12 +50,41 @@ function renameEdits(context: AutoFixContext, file: string, text: string): TextE
       const imported = element.propertyName ?? element.name;
       const replacement = RENAMED[imported.text];
       if (!replacement) continue;
-      edits.push({ start: imported.getStart(parsed.sourceFile), end: imported.end, text: replacement });
-      if (element.propertyName || !ts.isImportDeclaration(statement) || !ts.isIdentifier(element.name)) continue;
-      for (const reference of referencesTo(ts, parsed, element.name)) {
-        edits.push({ start: reference.getStart(parsed.sourceFile), end: reference.end, text: replacement });
+      const start = imported.getStart(parsed.sourceFile);
+      const renamesUses = !element.propertyName && ts.isImportDeclaration(statement) && ts.isIdentifier(element.name);
+      if (renamesUses && names.has(replacement)) {
+        edits.push({ start, end: imported.end, text: `${replacement} as ${imported.text}` });
+        continue;
+      }
+      edits.push({ start, end: imported.end, text: replacement });
+      if (!renamesUses) continue;
+      for (const reference of referencesTo(ts, parsed, element.name as Identifier, { namedUses: true })) {
+        edits.push(renameEdit(ts, parsed.sourceFile, reference, replacement));
       }
     }
   }
   return edits;
+}
+
+/** Renames a use of an import; a `{ name }` property or an `export { name }` keeps its own name. */
+function renameEdit(ts: TypeScript, sourceFile: SourceFile, reference: Identifier, replacement: string): TextEdit {
+  const start = reference.getStart(sourceFile);
+  if (ts.isShorthandPropertyAssignment(reference.parent)) {
+    return { start, end: reference.end, text: `${reference.text}: ${replacement}` };
+  }
+  if (isLocalExportName(ts, reference)) {
+    return { start, end: reference.end, text: `${replacement} as ${reference.text}` };
+  }
+  return { start, end: reference.end, text: replacement };
+}
+
+/** Every identifier the file spells, so a rename never takes a name already in use. */
+function identifierNames(ts: TypeScript, sourceFile: SourceFile): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: Node): void => {
+    if (ts.isIdentifier(node)) names.add(node.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return names;
 }

@@ -20,7 +20,7 @@ import {
   type ToolEntry,
 } from '../../common';
 import { isPrimitiveIncluded } from '../../common/utils/primitive-filter';
-import { ToolAliasConflictError } from '../../errors';
+import { ToolAliasConflictError, ToolNameCollisionError } from '../../errors';
 import PromptRegistry from '../../prompt/prompt.registry';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { type McpClientService } from '../../remote-mcp';
@@ -316,12 +316,12 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
     }
   }
 
-  /** A remote tool named like a local tool's alias is left out, so the alias keeps reaching the local tool. */
+  /** A remote tool named like a local tool's alias or full name is left out, so that name keeps reaching the local tool. */
   private registerRemoteTool(instance: ToolEntry, logger: FrontMcpLogger): void {
     try {
       this._tools.registerToolInstance(instance);
     } catch (error) {
-      if (!(error instanceof ToolAliasConflictError)) throw error;
+      if (!(error instanceof ToolAliasConflictError || error instanceof ToolNameCollisionError)) throw error;
       logger.warn(`Remote app ${this.id}: tool "${instance.name}" is not loaded. ${error.message}`);
     }
   }

@@ -167,9 +167,11 @@ function setup(initial: SkillEntry, options: RegisterOptions = {}) {
     },
   } as unknown as ScopeEntry;
   const unregistered: unknown[] = [];
+  const notifyListChanged = jest.fn();
   const resourceRegistry = {
     registerDynamicResource: (record: ResourceFunctionRecord) => records.push(record),
     unregisterResourceInstance: (token: unknown) => unregistered.push(token),
+    notifyListChanged,
   } as unknown as ResourceRegistry;
   const logger = { verbose: jest.fn(), warn: jest.fn() } as unknown as FrontMcpLogger;
 
@@ -179,6 +181,7 @@ function setup(initial: SkillEntry, options: RegisterOptions = {}) {
     metadata: () => (records[0]?.metadata ?? {}) as unknown as Record<string, unknown>,
     records,
     unregistered,
+    notifyListChanged,
     dispose: () => disposers.forEach((callback) => callback()),
     replaceWith: (skill?: SkillEntry) => {
       served = skill ? [skill] : [];
@@ -246,6 +249,26 @@ describe('registerPerSkillResources when a skill is replaced at the same path (#
     expect('featureFlag' in harness.metadata()).toBe(false);
     expect('authorities' in harness.metadata()).toBe(false);
     expect(harness.metadata()).toMatchObject({ uri: 'skill://report/SKILL.md', description: 'Open report' });
+  });
+
+  it('announces a resource list change when a replacement changes the description in place', async () => {
+    const harness = setup(plain);
+    await harness.register();
+
+    harness.replaceWith(makeSkill({ name: 'report', description: 'Open the weekly report' }));
+
+    expect(harness.records).toHaveLength(1);
+    expect(harness.metadata()['description']).toBe('Open the weekly report');
+    expect(harness.notifyListChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('announces nothing when the skill registry changes but the served skill does not', async () => {
+    const harness = setup(plain);
+    await harness.register();
+
+    harness.replaceWith(plain);
+
+    expect(harness.notifyListChanged).not.toHaveBeenCalled();
   });
 
   it('unregisters the resource while no skill serves the path, and registers a new one when one does', async () => {

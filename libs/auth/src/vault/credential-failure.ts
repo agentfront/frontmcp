@@ -13,12 +13,20 @@ import { redactCredentialText } from './credential-secrets';
 
 const LOGGABLE_IDENTIFIER = /^[\w.:-]{1,64}$/;
 
-function loggableIdentifier(value: unknown): string | undefined {
-  return typeof value === 'string' && LOGGABLE_IDENTIFIER.test(value) ? value : undefined;
+/** An identifier safe to log: short, plain, and holding no value of the credentials given nor one that looks like one. */
+function loggableIdentifier(value: unknown, credentials: readonly Credential[]): string | undefined {
+  if (typeof value !== 'string' || !LOGGABLE_IDENTIFIER.test(value)) return undefined;
+  return redactCredentialText(value, credentials) === value ? value : undefined;
 }
 
-/** The name, code and HTTP status of an error: what is logged of it above debug level, never its message. */
-export function credentialFailureSummaryOf(error: unknown): CredentialFailureSummary {
+/**
+ * The name, code and HTTP status of an error: what is logged of it above debug level, never its message. A name or
+ * code that holds a value of `credentials` is left out.
+ */
+export function credentialFailureSummaryOf(
+  error: unknown,
+  credentials: readonly Credential[] = [],
+): CredentialFailureSummary {
   if (!(error instanceof Error)) return { name: typeof error };
   const { code, status, statusCode, response } = error as {
     code?: unknown;
@@ -29,9 +37,9 @@ export function credentialFailureSummaryOf(error: unknown): CredentialFailureSum
   const httpStatus = [status, statusCode, response?.status].find((value) => Number.isInteger(value)) as
     | number
     | undefined;
-  const loggableCode = typeof code === 'number' && Number.isFinite(code) ? code : loggableIdentifier(code);
+  const loggableCode = typeof code === 'number' && Number.isFinite(code) ? code : loggableIdentifier(code, credentials);
   return {
-    name: loggableIdentifier(error.name) ?? 'Error',
+    name: loggableIdentifier(error.name, credentials) ?? 'Error',
     ...(loggableCode !== undefined && { code: loggableCode }),
     ...(httpStatus !== undefined && { status: httpStatus }),
   };
@@ -48,7 +56,7 @@ export function logCredentialError(
   credentials: readonly Credential[] = [],
 ): void {
   if (!logger) return;
-  logger.warn(what, credentialFailureSummaryOf(error));
+  logger.warn(what, credentialFailureSummaryOf(error, credentials));
   const message = error instanceof Error ? error.message : String(error);
   logger.debug(`${what}: ${escapeControlCharacters(redactCredentialText(message, credentials))}`);
 }
@@ -65,7 +73,7 @@ export function credentialFailureOf(
   credentials: readonly Credential[] = [],
 ): CredentialProviderFailedError {
   if (error instanceof CredentialProviderFailedError) return error;
-  const failure = new CredentialProviderFailedError(provider, stage, credentialFailureSummaryOf(error));
+  const failure = new CredentialProviderFailedError(provider, stage, credentialFailureSummaryOf(error, credentials));
   logCredentialError(logger, `${failure.message} [${failure.errorId}]`, error, credentials);
   return failure;
 }

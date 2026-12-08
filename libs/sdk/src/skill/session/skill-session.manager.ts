@@ -495,6 +495,11 @@ export class SkillSessionManager extends EventEmitter {
     return this.checkToolAuthorization(toolName).allowed;
   }
 
+  /** Whether `toolName` was denied for the current session (`denyToolForSession`). */
+  isToolDenied(toolName: string): boolean {
+    return this.getActiveSession()?.deniedTools.has(toolName) ?? false;
+  }
+
   /**
    * Get the list of tools allowed by the current skill.
    */

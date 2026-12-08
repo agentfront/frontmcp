@@ -38,21 +38,30 @@ export function dpopClaimOnce(scope: ScopeEntry): (key: string, ttlMs: number) =
   const auth = scope.auth as { claimOnce?: (key: string, ttlMs: number) => Promise<boolean> } | undefined;
   if (typeof auth?.claimOnce === 'function') return (key, ttlMs) => auth.claimOnce!(key, ttlMs);
   return async (key, ttlMs) => {
-    let store = replayStores.get(scope);
-    if (!store) {
-      const redis = scope.metadata.redis as RedisConnectionOptions | undefined;
-      const backend =
-        redis && isRedisConnectionOptions(redis) ? redisStorageConfigOf(redis) : { type: 'memory' as const };
-      store = createStorage({ ...backend, prefix: 'mcp:dpop:', fallback: 'error' });
-      replayStores.set(scope, store);
-    }
-    const storage = await store;
-    const claim = randomUUID();
     try {
+      const storage = await replayStoreOf(scope);
+      const claim = randomUUID();
       await storage.set(key, claim, { ifNotExists: true, ttlSeconds: Math.max(1, Math.ceil(ttlMs / 1000)) });
       return (await storage.get(key)) === claim;
     } catch {
       return false;
     }
   };
+}
+
+/** The scope's replay store, created on first use and disconnected with the scope; a failed connect is retried. */
+function replayStoreOf(scope: ScopeEntry): Promise<RootStorage> {
+  const existing = replayStores.get(scope);
+  if (existing) return existing;
+  const redis = scope.metadata.redis as RedisConnectionOptions | undefined;
+  const backend = redis && isRedisConnectionOptions(redis) ? redisStorageConfigOf(redis) : { type: 'memory' as const };
+  const created = createStorage({ ...backend, prefix: 'mcp:dpop:', fallback: 'error' });
+  replayStores.set(scope, created);
+  created.then(
+    (storage) => scope.onDispose(() => storage.disconnect()),
+    () => {
+      if (replayStores.get(scope) === created) replayStores.delete(scope);
+    },
+  );
+  return created;
 }

@@ -21,7 +21,7 @@ test.describe('Entry startup checks E2E with entries that pass', () => {
 });
 
 /** Starts the server with entries one check refuses; it must exit, and the error it logs is returned. */
-async function refusedStartup(check: 'values' | 'names'): Promise<string> {
+async function refusedStartup(check: 'values' | 'names' | 'surfaces'): Promise<string> {
   let server: TestServer | undefined;
   try {
     server = await TestServer.start({
@@ -48,6 +48,12 @@ describe('Entry startup checks E2E with entries a check refuses', () => {
   it('refuses two available tools under one name', async () => {
     expect(await refusedStartup('names')).toContain(
       'EntryValidationError: Tool entry validation failed: Tool "echo" is declared 2 times in app "entry-checks"',
+    );
+  });
+
+  it('refuses two tools of one name on one surface, though the first of the name is on another', async () => {
+    expect(await refusedStartup('surfaces')).toContain(
+      'EntryValidationError: Tool entry validation failed: Tool "audit" is declared 2 times in app "entry-checks"',
     );
   });
 });

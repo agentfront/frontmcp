@@ -568,7 +568,7 @@ describe('CachePlugin', () => {
       const mockTool = {
         fullName: 'test:tool',
         name: 'test:tool',
-        safeParseOutput: jest.fn().mockReturnValue({ success: true }),
+        safeParseOutputAsync: jest.fn().mockResolvedValue({ success: true }),
       };
       const flowCtx = {
         state: hitState({
@@ -592,7 +592,7 @@ describe('CachePlugin', () => {
       const mockTool = {
         fullName: 'test:tool',
         name: 'test:tool',
-        safeParseOutput: jest.fn().mockReturnValue({ success: true }),
+        safeParseOutputAsync: jest.fn().mockResolvedValue({ success: true }),
       };
       const flowCtx = {
         state: hitState({
@@ -611,7 +611,7 @@ describe('CachePlugin', () => {
       const mockTool = {
         fullName: 'test:tool',
         name: 'test:tool',
-        safeParseOutput: jest.fn().mockReturnValue({ success: true }),
+        safeParseOutputAsync: jest.fn().mockResolvedValue({ success: true }),
       };
       const flowCtx = {
         state: hitState({
@@ -633,7 +633,7 @@ describe('CachePlugin', () => {
       const mockTool = {
         fullName: 'test:tool',
         name: 'test:tool',
-        safeParseOutput: jest.fn().mockReturnValue({ success: true }),
+        safeParseOutputAsync: jest.fn().mockResolvedValue({ success: true }),
       };
       const flowCtx = {
         state: hitState({
@@ -659,7 +659,7 @@ describe('CachePlugin', () => {
       const mockTool = {
         fullName: 'test:tool',
         name: 'test:tool',
-        safeParseOutput: jest.fn().mockReturnValue({ success: true }),
+        safeParseOutputAsync: jest.fn().mockResolvedValue({ success: true }),
       };
       const flowCtx = {
         state: hitState({
@@ -684,7 +684,7 @@ describe('CachePlugin', () => {
       const mockTool = {
         fullName: 'test:tool',
         name: 'test:tool',
-        safeParseOutput: jest.fn().mockReturnValue({ success: false }),
+        safeParseOutputAsync: jest.fn().mockResolvedValue({ success: false }),
       };
       const flowCtx = {
         state: {
@@ -705,7 +705,7 @@ describe('CachePlugin', () => {
       const mockTool = {
         fullName: 'test:tool',
         name: 'test:tool',
-        safeParseOutput: jest.fn().mockReturnValue({ success: true }),
+        safeParseOutputAsync: jest.fn().mockResolvedValue({ success: true }),
       };
       const flowCtx = {
         state: hitState({
@@ -731,7 +731,7 @@ describe('CachePlugin', () => {
       const mockTool = {
         fullName: 'test:tool',
         name: 'test:tool',
-        safeParseOutput: jest.fn().mockReturnValue({ success: true }),
+        safeParseOutputAsync: jest.fn().mockResolvedValue({ success: true }),
       };
       const flowCtx = {
         state: hitState({

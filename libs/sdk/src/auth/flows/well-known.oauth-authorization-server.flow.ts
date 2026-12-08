@@ -298,3 +298,6 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
     this.respond(httpRespond.redirect(`${trimSlash(this.scope.auth.issuer)}/.well-known/oauth-authorization-server`));
   }
 }
+
+/** By name too, for the loader of its deferred registration (well-known-flows.ts). */
+export { WellKnownAsFlow };

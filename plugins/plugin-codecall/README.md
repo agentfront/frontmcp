@@ -235,7 +235,8 @@ those beside it in a `parallel()`, see [Inside `parallel()`](#inside-parallel)) 
 running again, `Date` and `Math.random()` read their recorded values, and the paused call runs live, then the rest of
 the script. Its optional `arguments` replace the paused call's arguments, and only that call's; the
 recorded results and the script's variables never change. A run that pauses at that same call again keeps them, so a
-later resume without `arguments` runs the call with them. The answer is a `codecall.execute` result, which may pause
+later resume without `arguments` runs the call with them. Arguments that would take the record past
+`runs.maxRecordBytes` are refused (`RUN_CORRECTION_TOO_LARGE`), and the run stays paused as it was. The answer is a `codecall.execute` result, which may pause
 again at a later call. `codecall.status` reads a run's status (`paused` and until when, `resuming` while a resume
 runs it, `cancelled`, or how it ended), and `codecall.cancel` ends a paused run.
 
@@ -336,7 +337,13 @@ at that call, the calls that completed before it and beside it with their result
   owner continues the run while it waits, for example after the user connected the account the `-32042` page or the
   `isError` result asked for. `codecall.resume` with the `runId` continues it too, and `codecall.status` shows it
   `paused`. The calls that completed answer from the record and never run again; the stopped call runs again, from its
-  start, with the same idempotency key, then the rest of the script.
+  start, with the same idempotency key, then the rest of the script. A tool that calls `codecall.execute` or
+  `codecall.resume` more than once in one request gets each call's own continuation back; a call whose run already
+  answered in that request after a call with effects is refused on the retry (`RUN_ALREADY_ENDED`) rather than run
+  again. When the request cannot be
+  linked to the pause (the store failed) and the request carries no continuation, the run answers with its `runId`
+  and `paused` instead of the request, saying to continue it with `codecall.resume`, so the retry does not run the
+  script again.
 - **Each call asks under its own keys.** A call's requests for input are keyed by the run and the call's position
   (`codecall/<runId>/<position>/elicitation-1`), and CodeCall's own question about a person's approval by the run and
   the call it covers (`codecall/<runId>/<position>/approval/elicitation-1`): two calls of a `parallel()` that ask at
@@ -345,13 +352,18 @@ at that call, the calls that completed before it and beside it with their result
 - **Once.** The retry claims the pause as a resume does: of two retries, on this instance or another one sharing the
   storage, one continues the run and the other is refused with `RUN_NOT_PAUSED`. A retry whose run expired, was
   cancelled, or already went on is refused (`RUN_NOT_FOUND`, `RUN_NOT_PAUSED`), and nothing runs again. A retry whose
-  replay does not match the record ends `RunDivergedError` before any call runs live. On 2025-11-25 a request that
-  comes again after the run went on is a new run, since nothing tells it from one.
+  replay does not match the record ends `RunDivergedError` before any call runs live. On 2025-11-25 the same request
+  is linked to the run until its pause expires, and for as long as a continuation of it may run: meanwhile it is
+  refused (`RUN_NOT_PAUSED`) once the run is being continued, went on or ended, and when the store cannot read the
+  link it is refused as retryable (`RUN_LOOKUP_FAILED`), never run anew. After that it is a new run. A continuation
+  that ends before any call (its script review refused it) keeps the run paused and linked, with the corrected
+  arguments a `codecall.resume` sent, so the next retry runs the call as corrected.
 - **Budgets.** A call that stopped for the client gives back what admitting it took, so the call counts once across
   the stop and its retry. Replayed calls are not counted again.
 - **When the run cannot pause** (no owner, `runs.resume` off, a call still running, results past
-  `runs.maxRecordBytes`): the request goes out only from `codecall.execute`, and only when no call besides the stopped
-  ones reached a tool without `readOnlyHint`, so the retry runs the script again and repeats only reads (it keeps the
+  `runs.maxRecordBytes`): the request goes out only from `codecall.execute`, and only when no call besides the one whose
+  request goes out reached a tool without `readOnlyHint` (a call beside it that asked too, after it entered its tool,
+  counts), so the retry runs the script again and repeats only reads (it keeps the
   run id, so the calls ask under the same keys). Otherwise the run ends `tool_error`, saying to call the tool on its own
   with `codecall.invoke`, and the request does not go out.
 

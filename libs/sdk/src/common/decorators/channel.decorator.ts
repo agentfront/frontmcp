@@ -3,6 +3,7 @@ import 'reflect-metadata';
 import { type ChannelContext } from '../interfaces';
 import { frontMcpChannelMetadataSchema, type ChannelMetadata, type ChannelNotification } from '../metadata';
 import { FrontMcpChannelTokens } from '../tokens';
+import { PARSE_ONCE } from '../utils/parse-once';
 
 /**
  * Decorator that marks a class as a Channel and provides metadata.
@@ -24,7 +25,7 @@ import { FrontMcpChannelTokens } from '../tokens';
  */
 function FrontMcpChannel(providedMetadata: ChannelMetadata): ClassDecorator {
   return (target: any) => {
-    const metadata = frontMcpChannelMetadataSchema.parse(providedMetadata);
+    const metadata = frontMcpChannelMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     Reflect.defineMetadata(FrontMcpChannelTokens.type, true, target);
     for (const property in metadata) {
       if (FrontMcpChannelTokens[property as keyof typeof FrontMcpChannelTokens]) {
@@ -63,7 +64,7 @@ export type ChannelMessageHandler = (
  */
 function frontMcpChannel(providedMetadata: ChannelMetadata): (handler: ChannelMessageHandler) => () => void {
   return (handler) => {
-    const metadata = frontMcpChannelMetadataSchema.parse(providedMetadata);
+    const metadata = frontMcpChannelMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     const channelFunction = function () {
       return handler;
     };

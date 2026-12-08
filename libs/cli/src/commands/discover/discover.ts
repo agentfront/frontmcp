@@ -1,4 +1,4 @@
-import { watch, type FSWatcher } from 'fs';
+import { existsSync, watch, type FSWatcher } from 'fs';
 import * as path from 'path';
 
 import type { DiscoverConfig } from '../../config/frontmcp-config.types';
@@ -59,9 +59,10 @@ export async function findDiscoveredFiles(
   projectRoot: string,
   settings: Required<DiscoverConfig>,
 ): Promise<Record<Kind, string[]>> {
+  const outFile = path.resolve(projectRoot, settings.out);
   const result = {} as Record<Kind, string[]>;
   for (const kind of KINDS) {
-    const files = await listEntryFiles(path.resolve(projectRoot, settings[kind]));
+    const files = (await listEntryFiles(path.resolve(projectRoot, settings[kind]))).filter((file) => file !== outFile);
     result[kind] = files.map((file) => toPosix(path.relative(projectRoot, file))).sort((a, b) => (a < b ? -1 : 1));
   }
   return result;
@@ -128,28 +129,73 @@ export async function syncDiscovered(
   return { outFile, changed, files };
 }
 
-/** Regenerate when a file is added to or removed from a discovered folder; returns the function that stops. */
+/** The closest folder at or above `dir` that exists, so a watcher can wait there for `dir` to appear. */
+function existingAncestor(dir: string, projectRoot: string): string | undefined {
+  for (let current = path.dirname(dir); ; current = path.dirname(current)) {
+    if (existsSync(current)) return current;
+    if (current === projectRoot || current === path.dirname(current)) return undefined;
+  }
+}
+
+/**
+ * Regenerate when a file is added to or removed from a discovered folder, one run at a time; a folder that does not
+ * exist yet is watched from its closest existing parent until it appears. Returns the function that stops.
+ */
 export function watchDiscovered(
   projectRoot: string,
   discover: DiscoverConfig | true,
   onError: (error: unknown) => void,
 ): () => void {
   const settings = discoverSettings(discover);
+  const outFile = path.resolve(projectRoot, settings.out);
+  let stopped = false;
   let timer: NodeJS.Timeout | undefined;
+  let running: Promise<void> = Promise.resolve();
   const schedule = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => void syncDiscovered(projectRoot, discover).catch(onError), 100);
+    timer = setTimeout(() => {
+      running = running
+        .then(async () => {
+          if (!stopped) await syncDiscovered(projectRoot, discover);
+        })
+        .catch(onError);
+    }, 100);
   };
-  const watchers: FSWatcher[] = [];
-  for (const kind of KINDS) {
+  const watchers = new Map<Kind, FSWatcher>();
+  const attach = (kind: Kind): void => {
+    if (stopped) return;
+    const dir = path.resolve(projectRoot, settings[kind]);
+    watchers.get(kind)?.close();
+    watchers.delete(kind);
     try {
-      watchers.push(watch(path.resolve(projectRoot, settings[kind]), { recursive: true }, schedule));
+      const watcher = watch(dir, { recursive: true }, (_event, name) => {
+        if (!name || path.resolve(dir, String(name)) !== outFile) schedule();
+      });
+      watcher.on('error', onError);
+      watchers.set(kind, watcher);
+      return;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') onError(error);
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return onError(error);
     }
-  }
+    const parent = existingAncestor(dir, projectRoot);
+    if (!parent) return;
+    try {
+      const watcher = watch(parent, () => {
+        if (!existsSync(dir) && existingAncestor(dir, projectRoot) === parent) return;
+        attach(kind);
+        schedule();
+      });
+      watcher.on('error', onError);
+      watchers.set(kind, watcher);
+    } catch (error) {
+      onError(error);
+    }
+  };
+  for (const kind of KINDS) attach(kind);
   return () => {
+    stopped = true;
     clearTimeout(timer);
-    for (const watcher of watchers) watcher.close();
+    for (const watcher of watchers.values()) watcher.close();
+    watchers.clear();
   };
 }

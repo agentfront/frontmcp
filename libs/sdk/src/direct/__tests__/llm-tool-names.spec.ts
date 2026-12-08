@@ -69,7 +69,22 @@ class MonthlySummaryTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [CloseTicketTool, MonthlySummaryTool] })
+@Tool({ name: 'tickets_close', inputSchema: {} })
+class LateCloseTool extends ToolContext {
+  async execute() {
+    return { late: true };
+  }
+}
+
+@Tool({ name: 'add_late_tool', inputSchema: {} })
+class AddLateTool extends ToolContext {
+  async execute() {
+    this.scope.tools.replaceAll([LateCloseTool], this.scope.tools.owner!);
+    return { added: true };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [CloseTicketTool, MonthlySummaryTool, AddLateTool] })
 class DeskApp {}
 
 const config: FrontMcpConfigInput = {
@@ -92,6 +107,21 @@ describe('Direct client tool names', () => {
     expect(longName.length).toBeLessThanOrEqual(64);
     expect(JSON.stringify(closed)).toContain('closed');
     expect(JSON.stringify(summary)).toContain('summary');
+  });
+
+  it('keeps the name a model was given on its tool when a later list adds a tool under that name', async () => {
+    const client = await connectOpenAI(config);
+    await client.listTools();
+    await client.callTool('add_late_tool', {});
+    const relisted = ((await client.listTools()) as OpenAITool[]).map((tool) => tool.function.name);
+    const answer = await client.callTool('tickets_close', {});
+    const lateName = relisted.find((name) => name.startsWith('tickets_close_')) ?? '';
+    const lateAnswer = await client.callTool(lateName, {});
+    await client.close();
+
+    expect(JSON.stringify(answer)).toContain('closed');
+    expect(relisted.filter((name) => name.startsWith('tickets_close'))).toHaveLength(2);
+    expect(JSON.stringify(lateAnswer)).toContain('late');
   });
 
   it('still takes the MCP name in callTool()', async () => {

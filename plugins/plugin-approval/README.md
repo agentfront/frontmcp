@@ -78,7 +78,7 @@ class HelpDeskApp {}
 export default class Server {}
 ```
 
-- **Tool ids are `<app id>:<tool name>`**, like `help-desk:delete_ticket`. Granting `'delete_ticket'` records an
+- **Tool ids are `<app id>.<tool name>`**, like `help-desk.delete_ticket`. Granting `'delete_ticket'` records an
   approval nothing checks.
 - **Approvals belong to the caller**, so use the plugin with signed-in users. An anonymous caller can get a new
   identity on every request, and an approval granted to them then never applies to their next call.
@@ -116,7 +116,7 @@ it says `required: false`.
 ## `this.approval`
 
 The plugin adds `this.approval` to the tools, resources and prompts of the apps it's registered for. It acts for the
-current caller, and takes tool ids in the `<app id>:<tool name>` form.
+current caller, and takes tool ids in the `<app id>.<tool name>` form.
 
 | Method                                                                                              | What it does                                                                 |
 | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |

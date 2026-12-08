@@ -57,6 +57,7 @@ import { CREDENTIAL_CACHE } from './credential-cache';
 import type { CredentialChanges } from './credential-changes';
 import { CREDENTIAL_CHANGES } from './credential-changes.token';
 import { noteHandedOutCredential } from './credential-exposure';
+import { registeredToolOwner } from './registered-tool-owner';
 
 /**
  * Token for lazy loader (internal use)
@@ -89,6 +90,8 @@ export interface AuthProvidersConnectSite {
   confirmationCode: boolean;
   /** Whether the client of a request is asked to open a page by URL elicitation */
   asksByUrlElicitation: (ctx: FrontMcpContext) => boolean;
+  /** Whether a link opens only in a browser signed in as its user (`auth.connect.requireSignedInBrowser`) */
+  linksBoundToBrowser: () => boolean;
 }
 
 /**
@@ -134,6 +137,11 @@ export function createAuthProvidersProviders(
         storeName: store.name,
         ...(registry && {
           knownProviders: () => registry.getNames(),
+          connectionProviders: (scope) =>
+            registry
+              .getByScope(scope)
+              .filter(({ connections }) => connections)
+              .map(({ name }) => name),
           upstreamRevoker: createUpstreamRevoker(registry, logger, changes && ((use) => changes.emitUse(use))),
         }),
       }),
@@ -291,7 +299,11 @@ export async function registerAuthProvidersVault(
   noteUnappliedProviderOptions(options, logger);
   const { close, ...store } = await vaultStoreOf(options, tokenStorage, logger);
   try {
-    await providers.addDynamicProviders(createAuthProvidersProviders(options, store));
+    // Credential factories' vault binds a consented tool to the app that registered it
+    const baseVault = new InMemoryAuthorizationVault({
+      toolOwner: registeredToolOwner(() => providers.getActiveScope()),
+    });
+    await providers.addDynamicProviders(createAuthProvidersProviders(options, store, baseVault));
     const connectSite = connectSiteOf(providers, options, logger);
     if (connectSite) {
       await providers.addDynamicProviders([createAuthProvidersConnectProvider(store.storage, connectSite)]);
@@ -370,6 +382,8 @@ function connectSiteOf(
     signingSecret: bytesToHex(hkdfSha256(keyMaterial, new Uint8Array(0), CONNECT_LINK_KEY_INFO, 32)),
     confirmationCode: options.confirmationCode === true,
     asksByUrlElicitation: (ctx) => clientAsksByUrlElicitation(scope.notifications, ctx),
+    linksBoundToBrowser: () =>
+      (scope.auth as { requiresSignedInBrowser?: boolean } | undefined)?.requiresSignedInBrowser === true,
   };
 }
 

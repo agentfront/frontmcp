@@ -53,6 +53,37 @@ test.describe('Idempotency keys E2E', () => {
     expect(again.raw._meta?.['frontmcp/idempotency']).toBeUndefined();
   });
 
+  test('replays a result whose output holds a Date, as the first call sent it', async ({ mcp }) => {
+    const first = await mcp.tools.call('issue_receipt', { amount: 9 }, { idempotencyKey: 'receipt-1' });
+    const repeat = await mcp.tools.call('issue_receipt', { amount: 9 }, { idempotencyKey: 'receipt-1' });
+
+    expect(first).toBeSuccessful();
+    expect(repeat).toBeSuccessful();
+    expect(repeat.raw.structuredContent).toEqual(first.raw.structuredContent);
+    expect(repeat.raw._meta).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
+  });
+
+  test("replays a UI tool's result with its UI, rendered from the data the first call sent", async ({ mcp }) => {
+    const first = await mcp.tools.call('receipt_card', { amount: 12 }, { idempotencyKey: 'card-1' });
+    const repeat = await mcp.tools.call('receipt_card', { amount: 12 }, { idempotencyKey: 'card-1' });
+
+    expect(first).toBeSuccessful();
+    expect(first.raw._meta?.['ui/html']).toContain('<b id="receipt-amount">12</b>');
+    expect(repeat.raw._meta?.['ui/html']).toContain('<b id="receipt-amount">12</b>');
+    expect(repeat.raw._meta).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
+    expect(repeat.raw.content).toEqual(first.raw.content);
+    expect(repeat.raw.structuredContent).toEqual(first.raw.structuredContent);
+  });
+
+  test('sends the first caller the result its repeats get, checked by the output schema once', async ({ mcp }) => {
+    const first = await mcp.tools.call('stamped_quote', { amount: 3 }, { idempotencyKey: 'quote-1' });
+    const repeat = await mcp.tools.call('stamped_quote', { amount: 3 }, { idempotencyKey: 'quote-1' });
+
+    expect(first).toBeSuccessful();
+    expect(first.json<{ price: number; stamp: number }>().price).toBe(6);
+    expect(repeat.raw.structuredContent).toEqual(first.raw.structuredContent);
+  });
+
   test('runs every call without a key', async ({ mcp }) => {
     const first = await mcp.tools.call('charge_card', { amount: 5, currency: 'EUR' });
     const second = await mcp.tools.call('charge_card', { amount: 5, currency: 'EUR' });

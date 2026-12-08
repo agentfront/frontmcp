@@ -122,6 +122,13 @@ function describeValue(value: unknown): string {
 }
 
 /** The error a fail() carried, or an Error naming why the flow was aborted. */
+/** The HTTP status of a response a stage answered with: its `status`, or a Web `Response`'s for a `web-response`. */
+function responseStatusOf(output: unknown): number | undefined {
+  const answer = output as { status?: unknown; kind?: unknown; response?: { status?: unknown } } | undefined;
+  const status = answer?.kind === 'web-response' ? answer.response?.status : answer?.status;
+  return typeof status === 'number' ? status : undefined;
+}
+
 function failureOf(control: FlowControl): unknown {
   const originalError = (control as { originalError?: unknown }).originalError;
   if (originalError !== undefined) return originalError;
@@ -130,16 +137,21 @@ function failureOf(control: FlowControl): unknown {
 
 /**
  * `stream`, calling `close` once when it ends: drained, failed, or returned early (the client left). `close` never
- * fails the stream; the closing stages log their own errors.
+ * fails the stream; the closing stages log their own errors. On an early return `close` runs before the source is
+ * told to stop: an async generator answers `return()` only once a pending read settles, which may never happen, so
+ * with a read pending the return settles at once and the source stops when that read does.
+ * @internal Exported for its tests.
  */
-function closeWhenStreamEnds<T>(stream: AsyncIterable<T>, close: () => Promise<void>): AsyncIterable<T> {
+export function closeWhenStreamEnds<T>(stream: AsyncIterable<T>, close: () => Promise<void>): AsyncIterable<T> {
   return {
     [Symbol.asyncIterator](): AsyncIterator<T> {
       const source = stream[Symbol.asyncIterator]();
       let closing: Promise<void> | undefined;
       const closeOnce = () => (closing ??= close().catch(() => undefined));
+      let pendingReads = 0;
       return {
         async next() {
+          pendingReads++;
           try {
             const step = await source.next();
             if (step.done) await closeOnce();
@@ -147,14 +159,19 @@ function closeWhenStreamEnds<T>(stream: AsyncIterable<T>, close: () => Promise<v
           } catch (error) {
             await closeOnce();
             throw error;
+          } finally {
+            pendingReads--;
           }
         },
         async return(value?: unknown) {
-          try {
-            return (await source.return?.(value)) ?? { done: true, value: value as T };
-          } finally {
-            await closeOnce();
+          await closeOnce();
+          const done = { done: true, value: value as T } as IteratorResult<T>;
+          // The source stops once its pending read settles; the cancel doesn't wait for that
+          if (pendingReads > 0) {
+            void Promise.resolve(source.return?.(value)).catch(() => undefined);
+            return done;
           }
+          return (await source.return?.(value)) ?? done;
         },
         async throw(error?: unknown) {
           try {
@@ -235,7 +252,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     record: FlowRecord,
     deps: Set<Reference>,
     globalProviders: ProviderRegistry,
-    private readonly ownerAppId?: string,
+    readonly ownerAppId?: string,
   ) {
     super(scope, record);
     this.deps = [...deps];
@@ -354,17 +371,26 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
   private loadFlowClass(): Promise<void> {
     const load = deferredFlowLoader(this.FlowClass);
     if (!load) return Promise.resolve();
-    this.flowClassLoad ??= load().then((flowClass) => {
-      Object.assign(this.metadata, collectFlowMetadata(flowClass));
-      this.plan = this.metadata.plan;
-      this.stages = collectFlowHookMap(flowClass);
-      this.FlowClass = flowClass;
-    });
+    this.flowClassLoad ??= load().then(
+      (flowClass) => {
+        Object.assign(this.metadata, collectFlowMetadata(flowClass));
+        this.plan = this.metadata.plan;
+        this.stages = collectFlowHookMap(flowClass);
+        this.FlowClass = flowClass;
+      },
+      (error: unknown) => {
+        // A failed load is tried again by the next request that reaches the flow
+        this.flowClassLoad = undefined;
+        throw error;
+      },
+    );
     return this.flowClassLoad;
   }
 
   async canActivate(request: ServerRequest): Promise<boolean> {
     if (this.method && request.method !== this.method) return false;
+    // A deferred flow declared with matchers loads its class only for a request they take (#948)
+    if (deferredFlowLoader(this.FlowClass) && !(await this.declaredMatchersTake(request))) return false;
     try {
       await this.loadFlowClass();
     } catch {
@@ -380,6 +406,12 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
 
     const results = await Promise.all(canActivate.map((m) => m(request, this.scope)));
     return results.every((r) => r);
+  }
+
+  private async declaredMatchersTake(request: ServerRequest): Promise<boolean> {
+    const matchers = this.metadata.middleware?.canActivate ?? [];
+    const results = await Promise.all(matchers.map((matcher) => matcher(request, this.scope)));
+    return results.every(Boolean);
   }
 
   /**
@@ -572,6 +604,18 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     for (const [token, instance] of views.context) {
       mergedDeps.set(token, instance as Type);
     }
+    // An app's flow (`@App({ flows })`) gets its app's per-request providers too; the server's still win
+    const ownerProviders =
+      this.ownerAppId === undefined
+        ? undefined
+        : scope.apps.getApps().find((app) => app.id === this.ownerAppId)?.providers;
+    if (ownerProviders) {
+      const appViews = await ownerProviders.buildViews(sessionKey, new Map(mergedDeps), this.globalProviders);
+      for (const [token, instance] of appViews.context) {
+        if (!mergedDeps.has(token) && !this.globalProviders.providesGlobal(token))
+          mergedDeps.set(token, instance as Type);
+      }
+    }
 
     // The class's stage map is shared by every run: a run that merges hooks clones it first.
     const baseStages = this.stages;
@@ -602,24 +646,27 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     const traceObserver = trace && recordHookTrace(trace);
     // A list flow runs each app's hooks on that app's entries only (BC2-042)
     const listSlices = (FlowClass as typeof FlowBase).listHookSlices;
-    const runHook: HookRunner = ({ stage, target, metadata }, unsliced) => {
-      const run =
-        listSlices && runsOnOwnSlice(metadata)
-          ? () => runOnOwnSlice(context.state, scope, name, listSlices, metadata, unsliced)
-          : unsliced;
-      const installed = observersOf(currentContext);
-      const observers = traceObserver ? [...installed, traceObserver] : installed;
-      if (observers.length === 0) return run();
-      const hook = {
-        flowName: name,
-        stage,
-        type: metadata.type,
-        owner: hookOwnerName(metadata),
-        method: metadata.method,
-        target,
-        flowContext: context,
+    const runHook: HookRunner = ({ stage, target, metadata }, { admitted, run, skip }) => {
+      const observed = () => {
+        const installed = observersOf(currentContext);
+        const observers = traceObserver ? [...installed, traceObserver] : installed;
+        if (observers.length === 0) return run();
+        const hook = {
+          flowName: name,
+          stage,
+          type: metadata.type,
+          owner: hookOwnerName(metadata),
+          method: metadata.method,
+          target,
+          flowContext: context,
+        };
+        return runObservedHook(observers, hook, run, (error, observer) => this.logObserverFailure(observer, error));
       };
-      return runObservedHook(observers, hook, run, (error, observer) => this.logObserverFailure(observer, error));
+      // The filter reads the same slice the hook gets
+      const runIfAdmitted = async () => ((await admitted()) ? observed() : skip());
+      return listSlices && runsOnOwnSlice(metadata)
+        ? runOnOwnSlice(context.state, scope, name, listSlices, metadata, runIfAdmitted)
+        : runIfAdmitted();
     };
     const answer = (output: FlowOutputOf<Name> | undefined) => (trace ? withHookTrace(output, trace) : output);
 
@@ -721,9 +768,8 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
       if (e instanceof FlowControl) {
         if (e.type === 'respond') {
           responded = e.output as FlowOutputOf<Name>;
-          const status = (e.output as { status?: unknown } | undefined)?.status;
           // Finalize stages and their hooks read the HTTP status of the latest response from `state.statusCode`
-          context.state.set('statusCode' as never, (typeof status === 'number' ? status : undefined) as never);
+          context.state.set('statusCode' as never, responseStatusOf(e.output) as never);
         }
         return { outcome: e.type, control: e };
       }
@@ -916,8 +962,11 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
       const streamed = this.streamedAnswerOf(responded);
       if (streamed) {
         const storage = this.getContextStorage();
+        // The same flow binding the run had, so `context.flow` and `context.scope` name this flow in the closing stages
         const closeStages = async () => {
-          await runFinalizeStage({ suppressErrors: true });
+          await runAsFlow({ context: currentContext, flow: this, scope }, () =>
+            runFinalizeStage({ suppressErrors: true }),
+          );
         };
         const close = storage
           ? () => runRequestExclusive(() => storage.runWithContext(currentContext, closeStages))

@@ -397,6 +397,13 @@ describe('SqliteStorageAdapter', () => {
       expect(await adapter.ttl('board')).toBe(-1);
     });
 
+    it('setIfEquals gives the new value the TTL passed, in the same write', async () => {
+      await adapter.set('board', 'v1');
+      expect(await adapter.setIfEquals('board', 'v1', 'v2', { ttlSeconds: 30 })).toBe(true);
+      expect(await adapter.get('board')).toBe('v2');
+      expect(await adapter.ttl('board')).toBe(30);
+    });
+
     it('setIfEquals returns false for a missing or expired key', async () => {
       expect(await adapter.setIfEquals('missing', 'x', 'y')).toBe(false);
       expect(await adapter.exists('missing')).toBe(false);

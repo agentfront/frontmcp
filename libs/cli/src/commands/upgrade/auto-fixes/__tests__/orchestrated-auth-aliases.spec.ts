@@ -54,6 +54,42 @@ describe('orchestrated-auth-aliases automatic fix (BC2-055)', () => {
     expect(transform(before).output).toBe(after);
   });
 
+  it('keeps the local name when the file already uses the new name', () => {
+    const before = [
+      "import { type LocalAuthOptions, type OrchestratedLocalOptions } from '@frontmcp/auth';",
+      'let local: LocalAuthOptions;',
+      'let legacy: OrchestratedLocalOptions;',
+      '',
+    ].join('\n');
+    const after = [
+      "import { type LocalAuthOptions, type LocalAuthOptions as OrchestratedLocalOptions } from '@frontmcp/auth';",
+      'let local: LocalAuthOptions;',
+      'let legacy: OrchestratedLocalOptions;',
+      '',
+    ].join('\n');
+
+    expect(transform(before).output).toBe(after);
+  });
+
+  it('keeps the names of shorthand properties and local exports it renames', () => {
+    const before = [
+      "import { orchestratedLocalSchema, type OrchestratedLocalOptions } from '@frontmcp/auth';",
+      'export const schemas = { orchestratedLocalSchema };',
+      'export type { OrchestratedLocalOptions };',
+      'export { orchestratedLocalSchema as localSchema };',
+      '',
+    ].join('\n');
+    const after = [
+      "import { localAuthSchema, type LocalAuthOptions } from '@frontmcp/auth';",
+      'export const schemas = { orchestratedLocalSchema: localAuthSchema };',
+      'export type { LocalAuthOptions as OrchestratedLocalOptions };',
+      'export { localAuthSchema as localSchema };',
+      '',
+    ].join('\n');
+
+    expect(transform(before).output).toBe(after);
+  });
+
   it('leaves a file alone that imports the names from another module', () => {
     const before = "import { OrchestratedLocalOptions } from './local';\nlet local: OrchestratedLocalOptions;\n";
 

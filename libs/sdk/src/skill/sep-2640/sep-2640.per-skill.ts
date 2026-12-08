@@ -186,11 +186,13 @@ export async function registerPerSkillResources(options: {
       registered.delete(skillPath);
     }
     const lastModifiedUpdates: Promise<void>[] = [];
+    let refreshed = false;
     for (const [skillPath, skill] of served) {
       const resource = registered.get(skillPath);
-      if (resource) refreshFromSkill(resource, skill);
-      else lastModifiedUpdates.push(register(skill));
+      if (!resource) lastModifiedUpdates.push(register(skill));
+      else if (refreshFromSkill(resource, skill)) refreshed = true;
     }
+    if (refreshed) resourceRegistry.notifyListChanged();
     return lastModifiedUpdates;
   };
 
@@ -238,8 +240,9 @@ function servedSkillsByPath(skillRegistry: Pick<SkillRegistryInterface, 'getSkil
   return served;
 }
 
-/** Copy the description, availability and policy metadata of the skill now served at the resource's path. */
-function refreshFromSkill(resource: PerSkillResource, skill: SkillEntry): void {
+/** Copy the description, availability and policy metadata of the skill now served at the resource's path; true when any changed. */
+function refreshFromSkill(resource: PerSkillResource, skill: SkillEntry): boolean {
+  const before = { ...resource.metadata };
   const extensions = skillExtensionMetadata(skill);
   for (const key of resource.extensionKeys) {
     if (!(key in extensions)) Reflect.deleteProperty(resource.metadata, key);
@@ -249,4 +252,6 @@ function refreshFromSkill(resource: PerSkillResource, skill: SkillEntry): void {
   if (skill.metadata.availableWhen === undefined) Reflect.deleteProperty(resource.metadata, 'availableWhen');
   else resource.metadata['availableWhen'] = skill.metadata.availableWhen;
   resource.extensionKeys = Object.keys(extensions);
+  const keys = new Set([...Object.keys(before), ...Object.keys(resource.metadata)]);
+  return [...keys].some((key) => before[key] !== resource.metadata[key]);
 }

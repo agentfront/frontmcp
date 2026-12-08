@@ -50,6 +50,16 @@ jest.mock('../adapters/transport.streamable-http.adapter', () => ({
   loadStreamableHttpTransport: jest.fn().mockResolvedValue(undefined),
 }));
 
+const sessionsCounted: Array<Record<string, string>> = [];
+
+jest.mock('@frontmcp/observability', () => ({
+  createCounter: (name: string) => ({
+    inc: (_by: number, attributes: Record<string, string>) => {
+      if (name === 'frontmcp_session_opened_total') sessionsCounted.push(attributes);
+    },
+  }),
+}));
+
 // Mock the flows to prevent them from actually registering
 jest.mock('../flows/handle.streamable-http.flow', () => ({}));
 jest.mock('../flows/handle.sse.flow', () => ({}));
@@ -839,6 +849,23 @@ describe('TransportService', () => {
         mockResponse as never,
       );
       expect(transport1).toBe(transport2);
+    });
+
+    it('counts no session opened for a stateless transport, and one for each stateful session', async () => {
+      const metricsScope = { ...mockScope, metadata: { metrics: { enabled: true } } };
+      const metered = new TransportService(metricsScope as never);
+      await metered.ready;
+      sessionsCounted.length = 0;
+      try {
+        await metered.getOrCreateAnonymousStatelessTransport('stateless-http', mockResponse as never);
+        await metered.getOrCreateAuthenticatedStatelessTransport('stateless-http', 'test-token', mockResponse as never);
+        expect(sessionsCounted).toEqual([]);
+
+        await metered.createTransporter('streamable-http', 'test-token', 'session-123', mockResponse as never);
+        expect(sessionsCounted).toEqual([{ transport: 'streamable-http' }]);
+      } finally {
+        await metered.destroy();
+      }
     });
 
     it('creates one transport when the first requests for a stateless key arrive together', async () => {

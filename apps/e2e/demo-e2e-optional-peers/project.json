@@ -8,7 +8,7 @@
     "test": {
       "executor": "@nx/jest:jest",
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-optional-peers"],
-      "dependsOn": [{ "projects": ["sdk"], "target": "build" }],
+      "dependsOn": [{ "projects": ["sdk", "plugin-approval"], "target": "build" }],
       "options": {
         "jestConfig": "apps/e2e/demo-e2e-optional-peers/jest.e2e.config.ts",
         "runInBand": true

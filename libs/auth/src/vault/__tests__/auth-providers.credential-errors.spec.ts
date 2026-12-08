@@ -177,4 +177,23 @@ describe('an eager credential factory that throws', () => {
     expect(log.aboveDebug()).not.toContain(SECRET);
     expect(log.debug().join('\n')).not.toContain(SECRET);
   });
+
+  it('reports each failure under the eager provider that failed, also when it failed loading another provider', async () => {
+    const crmFailure = new CredentialProviderFailedError('crm', 'factory', { name: 'Error' });
+    const registry = new AuthProvidersRegistry({
+      providers: ['reporting', 'billing'].map((name) => ({
+        name,
+        scope: 'session' as const,
+        loading: 'eager' as const,
+        factory: async () => {
+          throw crmFailure;
+        },
+      })),
+    });
+
+    const result = await new EagerCredentialLoader(registry, new CredentialCache()).loadForSession(caller);
+
+    expect([...result.failed.keys()].sort()).toEqual(['billing', 'reporting']);
+    expect(result.failed.get('reporting')).toBe(crmFailure);
+  });
 });

@@ -39,7 +39,7 @@ import { tool as toolDecorator } from '../common/decorators/tool.decorator';
 import { runOnSurface } from '../context/call-surface';
 import type { FrontMcpContext } from '../context/frontmcp-context';
 import { FrontMcpContextStorage } from '../context/frontmcp-context-storage';
-import { runAsTool } from '../context/running-tool';
+import { runAsTool, runningToolOf } from '../context/running-tool';
 import {
   AgentConfigKeyNotFoundError,
   AgentConfigurationError,
@@ -63,7 +63,12 @@ import { isZodRawShape, resolveEntrySchema } from '../schema/entry-schema';
 import { assertEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { resolveStructuredContentValidation } from '../tool/tool-output-policy';
 import { ToolInstance } from '../tool/tool.instance';
-import { buildAgentToolDefinition, buildParsedToolResult, normalizeTool } from '../tool/tool.utils';
+import {
+  buildAgentToolDefinition,
+  buildParsedToolResult,
+  buildParsedToolResultAsync,
+  normalizeTool,
+} from '../tool/tool.utils';
 import { createAdapter, withProviderToolNames, type ConfigResolver, type CreateAdapterOptions } from './adapters';
 import {
   AGENT_BUILTIN_TOOL_DEFINITIONS,
@@ -292,8 +297,13 @@ export class AgentInstance<
     this.agentScope = new AgentScope(this.scope, this.id, metadata, this.record.provide, {
       ownerId: this.owner.id,
       providers: this.providerRegistry,
-      reachesParentTool: (name) =>
-        this.getModelTools().some((tool) => tool.kind === 'tool' && tool.via === 'parent-scope' && tool.name === name),
+      parentToolCall: (name) => {
+        const offered = this.getModelTools().find(
+          (tool): tool is Extract<AgentModelTool, { kind: 'tool' }> =>
+            tool.kind === 'tool' && tool.via === 'parent-scope' && answersTo(tool, name),
+        );
+        return offered && { tool: offered.entry, callerCtx: this.modelCallerCtx(this.scope) };
+      },
     });
 
     await this.agentScope.ready;
@@ -907,10 +917,7 @@ export class AgentInstance<
     return async (toolName: string, args: Record<string, unknown>): Promise<unknown> => {
       // A tool the model isn't offered (one whose `surface` leaves out agents, say) answers the model
       // as a tool the agent doesn't have.
-      const offered = modelTools.find(
-        (t) =>
-          t.name === toolName || (t.kind === 'tool' && (t.entry.name === toolName || t.entry.fullName === toolName)),
-      );
+      const offered = modelTools.find((t) => t.name === toolName || (t.kind === 'tool' && answersTo(t, toolName)));
 
       if (!offered) {
         throw new AgentToolNotFoundError(
@@ -937,7 +944,7 @@ export class AgentInstance<
       // Direct execution - faster but bypasses plugins/hooks, never the tool's `enabled` or `authorities`
       await this.assertToolEnabled(tool);
       await this.assertToolAuthorized(tool, ctx.authInfo, args);
-      const runningTool = { name: tool.name, fullName: tool.fullName };
+      const runningTool = runningToolOf(tool);
       // The tool's code sees the agent's surface as `getCallSurface()`, as it would through the flow.
       return runOnSurface(AGENT_SURFACE, async () => {
         // The agent's context providers are the agent's, not the tool's: the tool builds its own.
@@ -973,8 +980,7 @@ export class AgentInstance<
           // The tool stops with the agent's call: a persistent question it waits on then stops waiting
           signal: ctx.signal,
           _skipUI: true, // Skip UI rendering - agent returns structured data
-          surface: AGENT_SURFACE,
-          ...(this.isAgentPrivateScope(scope) && { agentPrivateCall: true }),
+          ...this.modelCallerCtx(scope),
         },
       })
       .catch((error: unknown) => {
@@ -984,6 +990,11 @@ export class AgentInstance<
 
     // Extract the actual result from MCP CallToolResult format
     return this.extractToolResult(result);
+  }
+
+  /** What a call of the agent's model into `scope` carries: the agent surface, and whether `scope` is private. */
+  private modelCallerCtx(scope: Pick<ScopeEntry, 'runFlowForOutput'>): Record<string, unknown> {
+    return { surface: AGENT_SURFACE, ...(this.isAgentPrivateScope(scope) && { agentPrivateCall: true }) };
   }
 
   /** This agent's private scope, or that of the agent it is nested in: the consent screen offers neither. */
@@ -1148,6 +1159,17 @@ export class AgentInstance<
     }
   }
 
+  override async safeParseOutputAsync(
+    raw: Out | Partial<Out> | unknown,
+  ): Promise<SafeTransformResult<ParsedAgentResult>> {
+    try {
+      const options = { validateStructuredContent: this.structuredContentValidation() };
+      return { success: true, data: await buildParsedToolResultAsync(this.outputSchema, raw, options) };
+    } catch (error: unknown) {
+      return { success: false, error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  }
+
   /**
    * Get the MCP Tool definition for this agent.
    * This allows the agent to be invoked as a tool by other agents or clients.
@@ -1239,4 +1261,9 @@ class FunctionAgentContext<
     const handler = this.record.provide();
     return (await handler(input, this)) as Out;
   }
+}
+
+/** Whether the model tool `tool` is the one `name` calls: by the name the model is given, the tool's own or its full name. */
+function answersTo(tool: Extract<AgentModelTool, { kind: 'tool' }>, name: string): boolean {
+  return tool.name === name || tool.entry.name === name || tool.entry.fullName === name;
 }

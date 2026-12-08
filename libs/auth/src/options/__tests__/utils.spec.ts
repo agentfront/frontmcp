@@ -5,9 +5,12 @@
  */
 import { ZodError } from '@frontmcp/lazy-zod';
 
+import type { PublicAuthOptions } from '../public.schema';
 import type { AuthOptions } from '../schema';
 import {
+  admitsAnonymousCallers,
   allowsPublicAccess,
+  discoversRemoteEndpoints,
   isLocalMode,
   isOrchestratedLocal,
   isOrchestratedMode,
@@ -16,6 +19,7 @@ import {
   isRemoteMode,
   isTransparentMode,
   parseAuthOptions,
+  requiresSignedInBrowser,
 } from '../utils';
 
 describe('parseAuthOptions', () => {
@@ -231,6 +235,19 @@ describe('isRemoteMode', () => {
   });
 });
 
+describe('requiresSignedInBrowser', () => {
+  it('binds connect links to the signed-in browser in local and remote mode, unless turned off', () => {
+    expect(requiresSignedInBrowser({ mode: 'local' })).toBe(true);
+    expect(requiresSignedInBrowser({ mode: 'remote', provider: 'https://auth.example.com' })).toBe(true);
+    expect(requiresSignedInBrowser({ mode: 'local', connect: { requireSignedInBrowser: false } })).toBe(false);
+  });
+
+  it('binds none in the modes without a browser sign-in', () => {
+    expect(requiresSignedInBrowser({ mode: 'public' })).toBe(false);
+    expect(requiresSignedInBrowser({ mode: 'transparent', provider: 'https://auth.example.com' })).toBe(false);
+  });
+});
+
 describe('isOrchestratedMode', () => {
   it('should return true for local mode options', () => {
     const options: AuthOptions = parseAuthOptions({ mode: 'local' });
@@ -369,5 +386,47 @@ describe('allowsPublicAccess', () => {
       allowDefaultPublic: true,
     });
     expect(allowsPublicAccess(options)).toBe(true);
+  });
+});
+
+describe('admitsAnonymousCallers', () => {
+  const publicOptions = (publicAccess?: { tools: string[] | 'all'; prompts: string[] | 'all' }) =>
+    ({ mode: 'public', publicAccess: publicAccess && { ...publicAccess, rateLimit: 60 } }) as PublicAuthOptions;
+
+  it('admits them without publicAccess', () => {
+    expect(admitsAnonymousCallers(publicOptions())).toBe(true);
+  });
+
+  it('admits them when publicAccess lists a tool or a prompt', () => {
+    expect(admitsAnonymousCallers(publicOptions({ tools: ['echo'], prompts: [] }))).toBe(true);
+    expect(admitsAnonymousCallers(publicOptions({ tools: [], prompts: 'all' }))).toBe(true);
+  });
+
+  it('refuses them when publicAccess lists no tool and no prompt', () => {
+    expect(admitsAnonymousCallers(publicOptions({ tools: [], prompts: [] }))).toBe(false);
+  });
+});
+
+describe('discoversRemoteEndpoints', () => {
+  const allEndpoints = {
+    dcrEnabled: false,
+    authEndpoint: 'https://idp.example/authorize',
+    tokenEndpoint: 'https://idp.example/token',
+    userInfoEndpoint: 'https://idp.example/userinfo',
+    jwksUri: 'https://idp.example/jwks',
+  };
+
+  it('follows discoveryEnabled when set', () => {
+    expect(discoversRemoteEndpoints({ ...allEndpoints, discoveryEnabled: true })).toBe(true);
+    expect(discoversRemoteEndpoints({ dcrEnabled: false, discoveryEnabled: false })).toBe(false);
+  });
+
+  it('discovers by default when the config leaves an endpoint unset', () => {
+    expect(discoversRemoteEndpoints(undefined)).toBe(true);
+    expect(discoversRemoteEndpoints({ ...allEndpoints, userInfoEndpoint: undefined })).toBe(true);
+  });
+
+  it('does not discover when the config sets every endpoint', () => {
+    expect(discoversRemoteEndpoints(allEndpoints)).toBe(false);
   });
 });

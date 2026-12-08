@@ -26,6 +26,7 @@ import {
   storedSetTtlMs,
   validateOptionalTTL,
   validateTTL,
+  type CompareAndSetOptions,
   type SetMemberOptions,
   type SetOptions,
 } from '@frontmcp/utils';
@@ -158,11 +159,18 @@ export class SqliteStorageAdapter extends BaseStorageAdapter {
     return this.connection.write(() => this.kv.get(key) === expectedValue && this.kv.expire(key, ttlSeconds * 1000));
   }
 
-  override async setIfEquals(key: string, expectedValue: string, value: string): Promise<boolean> {
+  override async setIfEquals(
+    key: string,
+    expectedValue: string,
+    value: string,
+    options?: CompareAndSetOptions,
+  ): Promise<boolean> {
     this.ensureConnected();
+    validateOptionalTTL(options?.ttlSeconds);
+    const ttlMs = options?.ttlSeconds === undefined ? undefined : options.ttlSeconds * 1000;
     return this.connection.write(() => {
       if (this.kv.get(key) !== expectedValue) return false;
-      this.kv.set(key, value);
+      this.kv.set(key, value, ttlMs);
       return true;
     });
   }

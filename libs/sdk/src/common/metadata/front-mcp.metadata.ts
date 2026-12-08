@@ -85,6 +85,7 @@ import { idempotencyOptionsSchema, type IdempotencyOptions } from './idempotency
 import { inputPolicySchema, type InputPolicy } from './input-policy';
 import { MAX_JOB_TIMER_MS, timerLimitMessage } from './job.metadata';
 import { outputPolicySchema, type OutputPolicy } from './output-policy';
+import { parseShapes } from './parse-shapes';
 import type { WidgetServingMode } from './tool-ui.metadata';
 import { widgetServingModeSchema } from './ui-serving-mode';
 
@@ -862,7 +863,7 @@ export interface FutureOptions {}
 // (`warnIfUnknownFutureFlags`) instead of failing validation.
 const futureOptionsSchema = z.looseObject({});
 
-export const frontMcpBaseSchema = z.object({
+const frontMcpBaseShape = {
   info: serverInfoOptionsSchema,
   // Captured call-site dir (#469 — anchors auth.ui relative paths). Passthrough
   // so it survives the strict-object parse and reaches the scope metadata.
@@ -1042,27 +1043,33 @@ export const frontMcpBaseSchema = z.object({
       message: 'tasks.store: false keeps tasks in memory, so it takes no tasks.redis, tasks.sqlite or tasks.storage',
     })
     .optional(),
-} satisfies RawZodShape<FrontMcpBaseMetadata>);
+} satisfies RawZodShape<FrontMcpBaseMetadata>;
+
+export const frontMcpBaseSchema = z.object(frontMcpBaseShape);
 
 export interface FrontMcpMultiAppMetadata extends FrontMcpBaseMetadata {
   splitByApp?: false;
   auth?: AuthOptionsInput;
 }
 
-const frontMcpMultiAppSchema = frontMcpBaseSchema.extend({
+const frontMcpMultiAppShape = {
   splitByApp: z.literal(false).default(false).describe('If true, each app gets its own scope & basePath.'),
   auth: authOptionsSchema.optional().describe("Configures the server's default authentication provider."),
-} satisfies RawZodShape<FrontMcpMultiAppMetadata, FrontMcpBaseMetadata>);
+} satisfies RawZodShape<FrontMcpMultiAppMetadata, FrontMcpBaseMetadata>;
+
+const frontMcpMultiAppSchema = frontMcpBaseSchema.extend(frontMcpMultiAppShape);
 
 export interface FrontMcpSplitByAppMetadata extends FrontMcpBaseMetadata {
   splitByApp: true;
   auth?: AuthOptionsInput;
 }
 
-const frontMcpSplitByAppSchema = frontMcpBaseSchema.extend({
+const frontMcpSplitByAppShape = {
   splitByApp: z.literal(true).describe('If false, apps are grouped under the same scope & basePath.'),
   auth: authOptionsSchema.optional().describe("Configures the server's default authentication provider."),
-} satisfies RawZodShape<FrontMcpSplitByAppMetadata, FrontMcpBaseMetadata>);
+} satisfies RawZodShape<FrontMcpSplitByAppMetadata, FrontMcpBaseMetadata>;
+
+const frontMcpSplitByAppSchema = frontMcpBaseSchema.extend(frontMcpSplitByAppShape);
 
 export type FrontMcpMetadata = FrontMcpMultiAppMetadata | FrontMcpSplitByAppMetadata;
 
@@ -1166,13 +1173,20 @@ export const frontMcpMetadataSchema = frontMcpMultiAppSchema
   .or(frontMcpSplitByAppSchema)
   .transform(applyAutoTransportPersistence);
 
+parseShapes.config = {
+  base: frontMcpBaseShape,
+  multiApp: frontMcpMultiAppShape,
+  splitByApp: frontMcpSplitByAppShape,
+  transform: applyAutoTransportPersistence,
+};
+
 /** The server's schema checks the value of `key`, which CLI mode keeps as given: the server's defaults would change it. */
-function checkedAsServer(key: keyof typeof frontMcpBaseSchema.shape) {
+function checkedAsServer(key: keyof typeof frontMcpBaseShape) {
   return z
     .unknown()
     .superRefine((value, ctx) => {
       if (value === undefined) return;
-      const issues = frontMcpBaseSchema.shape[key].safeParse(value).error?.issues ?? [];
+      const issues = frontMcpBaseShape[key].safeParse(value).error?.issues ?? [];
       for (const issue of issues) ctx.addIssue({ ...issue });
     })
     .optional();
@@ -1225,12 +1239,12 @@ const frontMcpLiteSchema = z.object({
   extApps: checkedAsServer('extApps'),
   ui: checkedAsServer('ui'),
   // The CLI host picks the stores and runners of its tasks and jobs from these
-  redis: frontMcpBaseSchema.shape.redis,
-  sqlite: frontMcpBaseSchema.shape.sqlite,
-  jobs: frontMcpBaseSchema.shape.jobs,
-  idempotency: frontMcpBaseSchema.shape.idempotency,
-  tasks: frontMcpBaseSchema.shape.tasks,
-  events: frontMcpBaseSchema.shape.events,
+  redis: frontMcpBaseShape.redis,
+  sqlite: frontMcpBaseShape.sqlite,
+  jobs: frontMcpBaseShape.jobs,
+  idempotency: frontMcpBaseShape.idempotency,
+  tasks: frontMcpBaseShape.tasks,
+  events: frontMcpBaseShape.events,
   throttle: checkedAsServer('throttle'),
   health: checkedAsServer('health'),
   metrics: checkedAsServer('metrics'),

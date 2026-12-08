@@ -26,7 +26,7 @@ import type {
 } from '../codecall.types';
 
 /** Namespaces CodeCall never calls, whatever the configuration says. */
-const BLOCKED_NAMESPACE_PATTERNS: readonly RegExp[] = Object.freeze([/^system:/, /^internal:/, /^__/]);
+const BLOCKED_NAMESPACE_PATTERNS: readonly RegExp[] = Object.freeze([/^system[.:]/, /^internal[.:]/, /^__/]);
 
 /** An owner in a registry entry's lineage: an app, adapter, plugin or the scope. */
 interface CodeCallPolicyOwner {
@@ -70,7 +70,7 @@ export function isOfferedToCaller(
 export interface CodeCallPolicyTool {
   /** The tool's own name: the `name` search indexes and `includeTools` receives. */
   name: string;
-  /** The qualified `<owner>:<name>` spelling, which the flow dispatches as well. */
+  /** The qualified `<owner>.<name>` spelling, which the flow dispatches as well. */
   fullName?: string;
   /**
    * Further spellings, such as the name the caller asked for.

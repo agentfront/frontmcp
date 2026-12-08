@@ -32,6 +32,7 @@ import {
   type ProviderPkce,
   type ProviderTokens,
   type ProviderUserInfo,
+  type UserStoreOwner,
 } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import {
@@ -72,6 +73,7 @@ import {
   browserSigninCookie,
   clearedSigninBindingCookie,
   requestHoldsSigninBinding,
+  signedInOwnerOf,
   SIGNIN_BINDING_REFUSED,
   signinCookiePath,
   withCookie,
@@ -969,6 +971,21 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const grant = session.authorizedAppIds ?? initialAuthorizedApps(this.scope.auth?.options, apps, undefined);
     const authorizedAppIds = grant && withoutSkippedApps(grant, apps, skippedProviderIds);
 
+    const customClaims = this.forwardedProviderClaims(session);
+    const signedIn = { sub: userSub, email: session.userInfo.email, name: session.userInfo.name };
+    const signedInOwner = signedInOwnerOf(localAuth, this.rawInput.request, signedIn, session.scopes, {
+      audience: session.resource,
+      consentMetadata: {
+        selectedToolIds,
+        selectedProviderIds,
+        skippedProviderIds,
+        consentEnabled: consentEnabled || undefined,
+        federatedLoginUsed: true,
+        authorizedAppIds,
+        customClaims,
+      },
+    });
+
     // Create authorization code with consent/federated data
     // Include pendingAuthId for token migration in token exchange flow
     const code = await localAuth.createAuthorizationCode({
@@ -992,7 +1009,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       // Token migration: pendingAuthId links to tokens stored during provider callbacks
       pendingAuthId: session.pendingAuthId,
       clientAuthMethod: session.clientAuthMethod,
-      customClaims: this.forwardedProviderClaims(session),
+      customClaims,
     });
 
     // Delete the federated session (no longer needed)
@@ -1004,14 +1021,18 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     this.logger.info(
       `Federated auth complete: ${selectedProviderIds.length} providers authenticated, redirecting to client`,
     );
-    this.respondToClient(session, { code }, userSub);
+    this.respondToClient(session, { code }, signedInOwner);
   }
 
   /**
    * Redirect to the client with the authorization response `params`, and remove the sign-in binding cookie. A sign-in
-   * that succeeded as `signedInSub` names that user in the browser's sign-in cookie.
+   * that succeeded as `signedIn` names that user in the browser's sign-in cookie.
    */
-  private respondToClient(session: FederatedAuthSession, params: Record<string, string>, signedInSub?: string): void {
+  private respondToClient(
+    session: FederatedAuthSession,
+    params: Record<string, string>,
+    signedIn?: UserStoreOwner,
+  ): void {
     const localAuth = this.getLocalAuth();
     const url = new URL(session.redirectUri);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
@@ -1030,8 +1051,8 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       clearedSigninBindingCookie(request, session.pendingAuthId, cookiePath),
     );
     this.respond(
-      signedInSub && localAuth.requiresSignedInBrowser
-        ? withCookie(redirect, browserSigninCookie(request, signedInSub, localAuth.signingSecret, cookiePath))
+      signedIn !== undefined && localAuth.requiresSignedInBrowser
+        ? withCookie(redirect, browserSigninCookie(request, signedIn, localAuth.signingSecret, cookiePath))
         : redirect,
     );
   }

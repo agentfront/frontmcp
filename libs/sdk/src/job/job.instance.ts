@@ -1,4 +1,5 @@
 import { type Token } from '@frontmcp/di';
+import { type ZodType } from '@frontmcp/lazy-zod';
 
 import {
   type EntryOwnerRef,
@@ -152,15 +153,12 @@ export class JobInstance<
   /** The result as the job's `outputSchema` accepts it; an empty raw shape checks nothing. */
   override parseOutput(raw: Out | Partial<Out>): unknown {
     const schema = outputCheckOf(this.outputSchema);
-    if (!schema) return raw;
+    return schema ? checkedOutput(schema.safeParse(raw)) : raw;
+  }
 
-    const parsed = schema.safeParse(raw);
-    if (parsed.success) return parsed.data;
-    const firstIssue = parsed.error.issues[0];
-    throw new InvalidOutputError({
-      reason: 'output does not match outputSchema',
-      path: firstIssue?.path.length ? firstIssue.path.join('.') : undefined,
-    });
+  override async parseOutputAsync(raw: Out | Partial<Out>): Promise<unknown> {
+    const schema = outputCheckOf(this.outputSchema);
+    return schema ? checkedOutput(await schema.safeParseAsync(raw)) : raw;
   }
 
   override safeParseOutput(
@@ -227,4 +225,14 @@ class FunctionJobContext<
   execute(input: In): Promise<Out> {
     return this.record.provide(input, this);
   }
+}
+
+/** The parsed output, or `InvalidOutputError` at the first issue. */
+function checkedOutput(parsed: ReturnType<ZodType['safeParse']>): unknown {
+  if (parsed.success) return parsed.data;
+  const firstIssue = parsed.error.issues[0];
+  throw new InvalidOutputError({
+    reason: 'output does not match outputSchema',
+    path: firstIssue?.path.length ? firstIssue.path.join('.') : undefined,
+  });
 }

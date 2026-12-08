@@ -285,7 +285,7 @@ describe('AuthProvidersVault', () => {
         'global',
       );
 
-      expect(await storage.keys('*')).toEqual(['custom:global:github', 'custom:global#index']);
+      expect((await storage.keys('*')).sort()).toEqual(['custom:global#index', 'custom:global:github']);
     });
 
     it('logs what it stored', async () => {

@@ -1,6 +1,9 @@
 import { App } from '@frontmcp/sdk';
 
 import AdminRelayAgent from './agents/admin-relay.agent';
+import SeatCountAgent from './agents/seat-count.agent';
+import { ForwardTenantPlugin } from './plugins/forward-tenant.plugin';
+import SeatRewritePlugin from './plugins/seat-rewrite.plugin';
 import AdminBriefingPrompt from './prompts/admin-briefing.prompt';
 import EscalationBriefPrompt from './prompts/escalation-brief.prompt';
 import AdminConfigResource from './resources/admin-config.resource';
@@ -14,6 +17,7 @@ import PermissionsTool from './tools/permissions.tool';
 import ProfileAdminTool from './tools/profile-admin.tool';
 import ProfileMultiTool from './tools/profile-multi.tool';
 import PublicTool from './tools/public.tool';
+import TenantHandleTool from './tools/tenant-handle.tool';
 import TenantScopedTool from './tools/tenant-scoped.tool';
 
 @App({
@@ -24,6 +28,7 @@ import TenantScopedTool from './tools/tenant-scoped.tool';
     AdminOnlyTool,
     EditorOrAdminTool,
     TenantScopedTool,
+    TenantHandleTool,
     ProfileAdminTool,
     ProfileMultiTool,
     PermissionsTool,
@@ -31,9 +36,10 @@ import TenantScopedTool from './tools/tenant-scoped.tool';
     AuditedExportTool,
     AuditedExportGuardRunsTool,
   ],
-  agents: [AdminRelayAgent],
+  agents: [AdminRelayAgent, SeatCountAgent],
   resources: [AdminConfigResource, PublicInfoResource],
   prompts: [EscalationBriefPrompt, AdminBriefingPrompt],
   routes: [TenantReportRoute],
+  plugins: [SeatRewritePlugin, ForwardTenantPlugin],
 })
 export class AuthoritiesApp {}

@@ -229,7 +229,7 @@ export function useOpenAITools() {
 }
 ```
 
-`tools` is the server's tool list, components' tools included, in the platform's format; `callTool(name, args)` runs a tool and converts its result. `useAITools()` takes `"openai"`, `"claude"`, `"langchain"`, `"vercel-ai"` or `"raw"`. `useTools(platform)`, for `"openai"`, `"claude"` or `"vercel-ai"`, returns `processToolCalls(calls)` instead, which runs a batch of the model's tool calls and returns the messages to send back. Outside React, `createToolCallHandler(server, platform)` gives you the same `callTool`. Keep API keys on a server of your own.
+`tools` is the server's tool list, components' tools included, in the platform's format; `callTool(name, args)` runs a tool and converts its result; a tool that fails rejects it with `ToolCallError` from `@frontmcp/sdk` (its `result` is the tool's answer), except on `"raw"`, which returns the result with `isError: true`. `useAITools()` takes `"openai"`, `"claude"`, `"langchain"`, `"vercel-ai"` or `"raw"`. `useTools(platform)`, for `"openai"`, `"claude"` or `"vercel-ai"`, returns `processToolCalls(calls)` instead, which runs a batch of the model's tool calls and returns the messages to send back. Outside React, `createToolCallHandler(server, platform)` gives you the same `callTool`. Keep API keys on a server of your own.
 
 ### Letting a model move around the app
 

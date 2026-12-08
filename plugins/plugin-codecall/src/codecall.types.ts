@@ -24,7 +24,7 @@ export interface CodeCallFilterToolAnnotations {
  */
 export interface DirectCallsFilterToolInfo {
   name: string;
-  /** The qualified `<owner>:<name>` spelling. */
+  /** The qualified `<owner>.<name>` spelling. */
   fullName?: string;
   appId?: string;
   source?: string;

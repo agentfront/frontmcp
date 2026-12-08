@@ -80,7 +80,6 @@ export default class LoadSkillTool extends ToolContext {
       const skill = result.skill;
       if (!(await visibility.isVisible(skillId)) || !(await visibility.isVisible(skill.id))) throw notFound();
       const actions = skill.actions ? await visibility.visibleActions(skill.id, skill.actions, hiddenOps) : undefined;
-      audit?.load(input, skill.id);
       return {
         skill: {
           id: skill.id,
@@ -95,7 +94,16 @@ export default class LoadSkillTool extends ToolContext {
       };
     };
 
-    if (input.skillId !== undefined) return load(input.skillId);
+    // Audited once the whole answer is ready: a call that fails on one skill records none
+    const audited = (results: LoadSkillResult[]) => {
+      for (const { skill } of results) audit?.load(input, skill.id, skill.bundleVersion);
+    };
+
+    if (input.skillId !== undefined) {
+      const result = await load(input.skillId);
+      audited([result]);
+      return result;
+    }
 
     // Each skill once, in the order asked for; a name and its id are the same skill.
     const skills: LoadSkillResult[] = [];
@@ -106,6 +114,7 @@ export default class LoadSkillTool extends ToolContext {
       loaded.add(result.skill.id);
       skills.push(result);
     }
+    audited(skills);
     return { skills };
   }
 }

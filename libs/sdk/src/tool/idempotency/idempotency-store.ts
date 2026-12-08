@@ -2,6 +2,7 @@ import { createStorage, type StorageConfig } from '@frontmcp/utils';
 
 import {
   isRedisConnectionOptions,
+  isUpstashProvider,
   redisOptionsSchema,
   redisStorageConfigOf,
   type IdempotencyOptions,
@@ -20,7 +21,12 @@ export interface IdempotencyStoreSources {
 
 function redisStorageOf(redis: unknown): StorageConfig | undefined {
   const parsed = redis === undefined ? undefined : redisOptionsSchema.safeParse(redis);
-  return parsed?.success && isRedisConnectionOptions(parsed.data) ? redisStorageConfigOf(parsed.data) : undefined;
+  if (!parsed?.success) return undefined;
+  if (isUpstashProvider(parsed.data)) {
+    const { url, token } = parsed.data;
+    return { type: 'upstash', upstash: { url, token } };
+  }
+  return isRedisConnectionOptions(parsed.data) ? redisStorageConfigOf(parsed.data) : undefined;
 }
 
 function sqliteStorageOf(sqlite: SqliteOptionsInput | undefined): StorageConfig | undefined {

@@ -209,6 +209,8 @@ export interface CredentialRevokeRequest {
 export interface CredentialUpstreamRevoker {
   /** Whether the provider has `onRevoke`. */
   revokes(provider: string): boolean;
+  /** Whether the provider has `strictRevoke`: a credential it cannot revoke upstream is then never deleted. */
+  strict?(provider: string): boolean;
   revoke(request: CredentialRevokeRequest): Promise<void>;
 }
 
@@ -298,14 +300,17 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
   /**
    * Revoke the credential at its upstream provider (RFC 7009 for OAuth), on `revoke()`, `revokeAll()` and the vault's
    * `deleteUser()`. It runs first, before `authProvidersVault.source` and the vault delete their copies, and is given the
-   * kept credential, expired or not. A failure, or a run longer than 10 seconds, is logged without its message and
-   * reported as a `revoke-error` use, and the credential is still deleted, unless `strictRevoke` is set.
+   * kept credential, expired or not; on `revoke()` and `revokeAll()`, one only the source keeps is taken from it. A
+   * failure, or a run longer than 10 seconds, is logged without its message and reported as a `revoke-error` use, and
+   * the credential is still deleted, unless `strictRevoke` is set. A credential set while it ran is not deleted: the
+   * call throws, and calling again revokes that one too.
    */
   onRevoke?: CredentialRevokeFn<T>;
 
   /**
-   * When `onRevoke` fails, keep every credential the call would delete and throw the failure
-   * (`CredentialProviderFailedError`, stage `revoke`), so calling again retries (default: false).
+   * When `onRevoke` fails, or the vault keeps a credential none of its keys decrypts, keep every credential the call
+   * would delete and throw the failure (`CredentialProviderFailedError`, stage `revoke`), so calling again retries
+   * (default: false).
    */
   strictRevoke?: boolean;
 
@@ -470,11 +475,24 @@ export interface CredentialSource {
   get(request: CredentialSourceRequest): Promise<Credential | null>;
   /** Keep a credential the caller set or rotated. */
   set?(request: CredentialSourceRequest, credential: Credential): Promise<void>;
-  /** Delete the caller's credential for the provider. */
+  /**
+   * Delete the caller's credential for the provider. Without it, `revoke()` and `revokeAll()` are refused while `get()`
+   * answers a live credential: for each connection of a provider with `connections: true` the vault lists.
+   */
   delete?(request: CredentialSourceRequest): Promise<void>;
   /** Delete every credential of a user. */
   deleteUser?(user: CredentialPrincipal): Promise<void>;
+  /**
+   * The named connections the source keeps for the caller with a provider that has `connections: true` (`'work'`,
+   * `'personal'`; not `'default'`). With it, `revokeAll()` and `deleteUser()` also revoke upstream (`onRevoke`) the
+   * connections only the source keeps, which the vault does not list, and a source without `delete()` is checked for
+   * each of them before `revokeAll()` goes ahead. Without it, only the connections the vault lists are.
+   */
+  listConnections?(request: CredentialSourceListRequest): Promise<string[]>;
 }
+
+/** What `CredentialSource.listConnections()` is asked: the provider, the scope, and the caller. */
+export type CredentialSourceListRequest = Omit<CredentialSourceRequest, 'connection' | 'allConnections'>;
 
 /** A secret the vault encrypts credentials with; `kid` defaults to a hash of the key derived from the secret. */
 export interface AuthProvidersVaultKey {
@@ -527,7 +545,9 @@ export interface AuthProvidersVaultOptions {
    * `elicitation: { enabled: true }`), and the page takes a value only with it; a wrong code uses one of the link's
    * five attempts. It proves that the person on the page is the one their MCP client asked, which matters most where
    * the link can't be bound to a signed-in browser (`transparent` mode, `auth.connect.requireSignedInBrowser: false`).
-   * The link given to the model in an `isError` result, for a client without URL-mode elicitation, asks for no code.
+   * The elicitation opens its own link. Where links are bound to a signed-in browser, the link given to the model in an
+   * `isError` result asks for no code, also when a client with URL-mode elicitation is asked nothing (a 2026-07-28
+   * retry that carries its answer, a task). Where they are not, every link asks for the code and the model gets none.
    * @default false
    */
   confirmationCode?: boolean;

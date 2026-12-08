@@ -11,6 +11,7 @@ import { frontMcpPromptMetadataSchema, type EsmOptions, type PromptMetadata, typ
 
 import { PromptKind, type PromptEsmTargetRecord, type PromptRemoteRecord } from '../records/prompt.record';
 import { extendedPromptMetadata, FrontMcpPromptTokens } from '../tokens';
+import { PARSE_ONCE } from '../utils/parse-once';
 import { validateRemoteUrl } from '../utils/validate-remote-url';
 
 /**
@@ -18,7 +19,7 @@ import { validateRemoteUrl } from '../utils/validate-remote-url';
  */
 function FrontMcpPrompt(providedMetadata: PromptMetadata): ClassDecorator {
   return (target: Function) => {
-    const metadata = frontMcpPromptMetadataSchema.parse(providedMetadata);
+    const metadata = frontMcpPromptMetadataSchema.parse(providedMetadata, PARSE_ONCE);
 
     Reflect.defineMetadata(FrontMcpPromptTokens.type, true, target);
 
@@ -51,7 +52,7 @@ function frontMcpPrompt<T extends PromptMetadata>(
   providedMetadata: T,
 ): (handler: FrontMcpPromptExecuteHandler) => FunctionalPromptResult {
   return (execute) => {
-    const metadata = frontMcpPromptMetadataSchema.parse(providedMetadata);
+    const metadata = frontMcpPromptMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     const toolFunction = function () {
       return execute;
     } as FunctionalPromptResult;

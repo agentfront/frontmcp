@@ -10,6 +10,7 @@ import { StorageNotSupportedError, StorageOperationError } from '../errors';
 import type {
   CloudflareDurableObjectAdapterOptions,
   CloudflareDurableObjectNamespace,
+  CompareAndSetOptions,
   MessageHandler,
   SetEntry,
   SetOptions,
@@ -217,7 +218,8 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
   async incrBy(key: string, amount: number): Promise<number> {
     this.ensureConnected();
     const entry = await this.liveEntry(key);
-    if (entry && !/^-?\d+$/.test(entry.value)) throw new StorageOperationError('incrBy', key, 'Value is not an integer');
+    if (entry && !/^-?\d+$/.test(entry.value))
+      throw new StorageOperationError('incrBy', key, 'Value is not an integer');
     const next = (entry ? Number(entry.value) : 0) + amount;
     const kept: StoredEntry = { value: String(next) };
     if (entry?.expiresAt !== undefined) kept.expiresAt = entry.expiresAt;
@@ -240,11 +242,18 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
     return this.expire(key, ttlSeconds);
   }
 
-  override async setIfEquals(key: string, expectedValue: string, value: string): Promise<boolean> {
+  override async setIfEquals(
+    key: string,
+    expectedValue: string,
+    value: string,
+    options?: CompareAndSetOptions,
+  ): Promise<boolean> {
     this.ensureConnected();
+    this.validateSetOptions(options);
     const entry = await this.liveEntry(key);
     if (entry?.value !== expectedValue) return false;
-    await this.write(key, { value });
+    const ttlSeconds = options?.ttlSeconds;
+    await this.write(key, ttlSeconds === undefined ? { value } : { value, expiresAt: Date.now() + ttlSeconds * 1000 });
     return true;
   }
 }
@@ -321,7 +330,13 @@ export class CloudflareDurableObjectStorageAdapter implements StorageAdapter {
   private durableObjectNamespace(): CloudflareDurableObjectNamespace {
     return (
       this.boundNamespace ??
-      checkedBinding(this.bindingValue(), this.binding, BACKEND, '[[durable_objects.bindings]]', isDurableObjectNamespace)
+      checkedBinding(
+        this.bindingValue(),
+        this.binding,
+        BACKEND,
+        '[[durable_objects.bindings]]',
+        isDurableObjectNamespace,
+      )
     );
   }
 
@@ -420,8 +435,10 @@ export class CloudflareDurableObjectStorageAdapter implements StorageAdapter {
     return this.call('expireIfEquals', key, expectedValue, ttlSeconds);
   }
 
-  setIfEquals(key: string, expectedValue: string, value: string): Promise<boolean> {
-    return this.call('setIfEquals', key, expectedValue, value);
+  setIfEquals(key: string, expectedValue: string, value: string, options?: CompareAndSetOptions): Promise<boolean> {
+    return options === undefined
+      ? this.call('setIfEquals', key, expectedValue, value)
+      : this.call('setIfEquals', key, expectedValue, value, options);
   }
 
   supportsPubSub(): boolean {

@@ -472,8 +472,8 @@ export class TestServer {
       }
     });
 
-    // Handle process exit - track early failures
-    this.process.once('exit', (code) => {
+    // Handle process exit once its output is read in full - track early failures
+    this.process.once('close', (code) => {
       processExited = true;
       exitCode = code;
       this.log(`Server process exited with code ${code}`);

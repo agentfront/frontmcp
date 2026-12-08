@@ -335,3 +335,112 @@ describe('ApprovalPlugin installed on the server and on an app, each with its ow
     expect(await storedKeys(serverStorage)).toEqual([]);
   });
 });
+
+@Tool({
+  name: 'gamma_deploy',
+  inputSchema: {},
+  approval: { required: true, preApprovedContexts: [{ type: 'org', identifier: 'acme' }] },
+})
+class GammaDeployTool extends ToolContext {
+  async execute() {
+    executedDeployments.push('gamma');
+    return { deployed: 'gamma' };
+  }
+}
+
+describe('ApprovalPlugin on the server and on an app, each resolving its own context', () => {
+  const GAMMA_DEPLOY_ID = 'gamma.gamma_deploy';
+  const TENANT_CALLER: DirectAuthContext = { sessionId: SESSION_ID, user: { sub: 'alice', org: 'acme', tenant: 't1' } };
+  let serverStorage: RootStorage;
+  let appStorage: RootStorage;
+  let server: DirectMcpServer;
+
+  async function recordGammaDenial(context?: { type: string; identifier: string }): Promise<void> {
+    const key = context
+      ? `${GAMMA_DEPLOY_ID}:session:${SESSION_ID}:ctx:${context.type}:${context.identifier}`
+      : `${GAMMA_DEPLOY_ID}:session:${SESSION_ID}`;
+    const record = {
+      toolId: GAMMA_DEPLOY_ID,
+      state: ApprovalState.DENIED,
+      scope: context ? ApprovalScope.CONTEXT_SPECIFIC : ApprovalScope.SESSION,
+      grantedAt: Date.now(),
+      sessionId: SESSION_ID,
+      ...(context && { context }),
+      grantedBy: { source: 'admin', identifier: 'security-team' },
+    };
+    await appStorage.namespace('approval').set(key, JSON.stringify(record));
+  }
+
+  async function deploy(): Promise<unknown> {
+    try {
+      return await server.callTool('gamma_deploy', {}, { authContext: TENANT_CALLER });
+    } catch (error) {
+      return error;
+    }
+  }
+
+  beforeEach(async () => {
+    executedDeployments.length = 0;
+    serverStorage = createMemoryStorage();
+    appStorage = createMemoryStorage();
+    await Promise.all([serverStorage.connect(), appStorage.connect()]);
+
+    @App({
+      id: 'gamma',
+      name: 'Gamma',
+      plugins: [
+        ApprovalPlugin.init({
+          storageInstance: appStorage,
+          contextFrom: ({ user }) =>
+            typeof user?.['tenant'] === 'string' ? { type: 'tenant', identifier: user['tenant'] } : undefined,
+        }),
+      ],
+      tools: [GammaDeployTool],
+    })
+    class GammaApp {}
+
+    @Plugin({
+      name: 'server-approvals',
+      plugins: [
+        ApprovalPlugin.init({
+          storageInstance: serverStorage,
+          contextFrom: ({ user }) =>
+            typeof user?.['org'] === 'string' ? { type: 'org', identifier: user['org'] } : undefined,
+        }),
+      ],
+    })
+    class ServerApprovalsPlugin {}
+
+    server = throwingOnToolError(
+      await FrontMcpInstance.createDirect({
+        info: { name: 'approval-gate-contexts', version: '1.0.0' },
+        apps: [GammaApp],
+        plugins: [ServerApprovalsPlugin],
+        logging: { level: LogLevel.Off },
+      }),
+    );
+  });
+
+  afterEach(async () => {
+    await server.dispose();
+  });
+
+  it("refuses the call when the app gate's own context holds a denial, though the server gate's context is pre-approved", async () => {
+    await recordGammaDenial({ type: 'tenant', identifier: 't1' });
+
+    expect(await deploy()).toBeInstanceOf(ApprovalRequiredError);
+    expect(executedDeployments).toEqual([]);
+  });
+
+  it('refuses the call when the app store holds a session-wide denial', async () => {
+    await recordGammaDenial();
+
+    expect(await deploy()).toBeInstanceOf(ApprovalRequiredError);
+    expect(executedDeployments).toEqual([]);
+  });
+
+  it('runs the call in the pre-approved context when no store holds a denial', async () => {
+    expect(await deploy()).not.toBeInstanceOf(Error);
+    expect(executedDeployments).toEqual(['gamma']);
+  });
+});

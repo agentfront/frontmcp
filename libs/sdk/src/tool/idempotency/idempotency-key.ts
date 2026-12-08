@@ -1,7 +1,8 @@
-import { isAnonymousSubject } from '@frontmcp/auth';
+import { isAnonymousSubject, issuerTenantSubjectKey, tenantOf } from '@frontmcp/auth';
 import { sha256Hex } from '@frontmcp/utils';
 
 import { IDEMPOTENCY_KEY_META, MAX_IDEMPOTENCY_KEY_LENGTH } from '../../common/metadata/idempotency.metadata';
+import { resolveIssuer } from '../../common/utils/issuer-subject.utils';
 import { InvalidRequestParamsError } from '../../errors';
 
 /** Printable ASCII, no spaces: what an `Idempotency-Key` header takes, and safe to log. */
@@ -47,8 +48,8 @@ export function resolveIdempotencyKey(
 }
 
 /**
- * Who a stored result belongs to: the signed-in user, else the verified session. Undefined for an anonymous caller
- * without a session, whose results are never stored, so nobody else can replay them.
+ * Who a stored result belongs to: the signed-in user of its issuer and tenant, else the verified session. Undefined
+ * for an anonymous caller without a session, whose results are never stored, so nobody else can replay them.
  */
 export function idempotencyOwner(
   context:
@@ -58,7 +59,9 @@ export function idempotencyOwner(
   const extra = context?.authInfo?.extra;
   const user =
     nonEmptyString(extra?.['userId']) ?? nonEmptyString(extra?.['sub']) ?? nonEmptyString(context?.authInfo?.clientId);
-  if (user && !isAnonymousSubject(user)) return `user:${user}`;
+  if (user && !isAnonymousSubject(user)) {
+    return `user:${issuerTenantSubjectKey(resolveIssuer(context?.authInfo), tenantOf(context?.authInfo), user)}`;
+  }
   const session = nonEmptyString(context?.verifiedSessionId);
   return session ? `session:${session}` : undefined;
 }

@@ -78,9 +78,9 @@ export default class CacheMemoryProvider implements CacheStoreInterface {
     (this.sweeper as { unref?: () => void }).unref?.();
   }
 
-  /** Set a value (auto-stringifies objects) */
+  /** Set a value, JSON-encoded so a string, object or JSON primitive reads back with its type */
   async setValue(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
-    const strValue = typeof value === 'string' ? value : JSON.stringify(value);
+    const strValue = JSON.stringify(value);
 
     // drop any previous entry (and its timeout) on this key
     this.remove(key);

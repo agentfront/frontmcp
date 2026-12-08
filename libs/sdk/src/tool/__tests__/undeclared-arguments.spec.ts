@@ -1,6 +1,13 @@
+import * as v from 'valibot';
+
 import { z } from '@frontmcp/lazy-zod';
 
-import { declaredKeysAt, findUndeclaredArguments, formatKeyPath } from '../undeclared-arguments';
+import {
+  declaredKeysAt,
+  findUndeclaredArguments,
+  formatKeyPath,
+  jsonSchemaDeclaresKeyPath,
+} from '../undeclared-arguments';
 import { describeUndeclaredArguments, undeclaredArgumentsWarning } from '../undeclared-arguments-message';
 
 describe('findUndeclaredArguments', () => {
@@ -51,6 +58,65 @@ describe('findUndeclaredArguments', () => {
 
   it('keeps a key whose name holds a dot or a bracket as one segment, not a path under a declared field', () => {
     expect(undeclared({ 'window.from': 'monday', 'lines[0]': 'x' })).toEqual([['lines[0]'], ['window.from']]);
+  });
+
+  it('names no key below a value a Standard Schema transform replaced with a string or a list with an object', async () => {
+    const schema = v.object({
+      query: v.pipe(
+        v.object({ text: v.string() }),
+        v.transform(({ text }) => text),
+      ),
+      tags: v.pipe(
+        v.array(v.object({ name: v.string() })),
+        v.transform((tags) => ({ count: tags.length })),
+      ),
+    });
+    const sent = { query: { text: 'rain' }, tags: [{ name: 'a' }], extra: 1 };
+    const result = await schema['~standard'].validate(sent);
+    const parsed = 'value' in result ? result.value : undefined;
+
+    expect(findUndeclaredArguments({}, sent, parsed)).toEqual([['extra']]);
+  });
+});
+
+describe('jsonSchemaDeclaresKeyPath', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      query: { type: 'object', properties: { text: { type: 'string' } }, additionalProperties: false },
+      lines: { type: 'array', items: { $ref: '#/$defs/line' } },
+      either: {
+        anyOf: [
+          { type: 'object', properties: { a: {} } },
+          { type: 'object', properties: { b: {} } },
+        ],
+      },
+      loose: { type: 'object', properties: {}, additionalProperties: true },
+    },
+    additionalProperties: false,
+    $defs: { line: { type: 'object', properties: { sku: { type: 'string' } } } },
+  };
+
+  it('declares a key an object at its parent path lists', () => {
+    expect(jsonSchemaDeclaresKeyPath(schema, ['query', 'text'])).toBe(true);
+    expect(jsonSchemaDeclaresKeyPath(schema, ['lines', '[]', 'sku'])).toBe(true);
+    expect(jsonSchemaDeclaresKeyPath(schema, ['either', 'b'])).toBe(true);
+    expect(jsonSchemaDeclaresKeyPath(schema, ['loose', 'anything'])).toBe(true);
+  });
+
+  it('does not declare a key no object at its parent path lists or takes', () => {
+    expect(jsonSchemaDeclaresKeyPath(schema, ['extra'])).toBe(false);
+    expect(jsonSchemaDeclaresKeyPath(schema, ['query', 'owner'])).toBe(false);
+    expect(jsonSchemaDeclaresKeyPath(schema, ['lines', '[]', 'margin'])).toBe(false);
+  });
+
+  it('counts a path the schema does not resolve to an object as declared', () => {
+    expect(jsonSchemaDeclaresKeyPath(schema, ['query', 'text', 'deeper'])).toBe(true);
+  });
+
+  it('stops at a $ref that loops back to itself', () => {
+    const recursive = { $ref: '#/$defs/node', $defs: { node: { $ref: '#/$defs/node' } } };
+    expect(jsonSchemaDeclaresKeyPath(recursive, ['a'])).toBe(true);
   });
 });
 

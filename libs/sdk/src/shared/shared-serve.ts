@@ -6,12 +6,12 @@ import { ProviderScope } from '@frontmcp/di';
 import { watchPath } from '@frontmcp/utils';
 
 import {
-  frontMcpMetadataSchema,
   type FrontMcpConfigInput,
   type FrontMcpConfigType,
   type HttpOptionsInput,
   type ScopeEntry,
 } from '../common';
+import { parseSetConfigKeys } from '../common/metadata/set-config-keys.parse';
 import { InternalMcpError } from '../errors';
 import { SharedServerStartError } from '../errors/shared-server.errors';
 import { markEntryServer } from '../front-mcp/detached-job.flag';
@@ -192,7 +192,7 @@ async function startSharedServer(
   const port = options.transport === 'http' ? await freeLoopbackPort() : undefined;
   const endpoint = port === undefined ? unixEndpoint(files.socketPath) : httpEndpoint(port);
   const lifecycle = new SharedServerLifecycle();
-  const parsed = frontMcpMetadataSchema.parse({
+  const parsed = parseSetConfigKeys({
     ...config,
     serve: true,
     http: sharedHttpOptions(port === undefined ? { socketPath: files.socketPath } : { port }, config.http),

@@ -288,5 +288,10 @@ reviews:
     - "!apps/e2e/**"
     - "!**/*.md"
     - "!libs/skills/catalog/**"
-    - "!**/*.json"
+    # Data JSON only: package.json, project.json, nx.json and the tsconfig files stay in the review
+    # and in the sandbox checkout, which these filters also shape.
+    - "!breaking-changes.v*.json"
+    - "!**/*.schema.json"
+    - "!**/*fixtures/**/*.json"
+    - "!.vscode/**"
     - "!security-tests"

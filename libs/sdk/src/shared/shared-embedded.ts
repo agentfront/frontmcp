@@ -3,7 +3,8 @@ import * as path from 'node:path';
 import { createSharedServerSecret, deriveSharedServerKeys } from '@frontmcp/auth';
 import { randomBytes } from '@frontmcp/utils';
 
-import { frontMcpMetadataSchema, type FrontMcpConfigInput, type FrontMcpConfigType } from '../common';
+import { type FrontMcpConfigInput, type FrontMcpConfigType } from '../common';
+import { parseSetConfigKeys } from '../common/metadata/set-config-keys.parse';
 import { InternalMcpError } from '../errors';
 import { markEntryServer } from '../front-mcp/detached-job.flag';
 import type { Scope } from '../scope/scope.instance';
@@ -67,7 +68,7 @@ export async function bootEmbeddedServer(
 ): Promise<BootedEmbeddedServer> {
   const { token } = deriveSharedServerKeys(createSharedServerSecret());
   const listener = await embeddedListener(options);
-  const parsed = frontMcpMetadataSchema.parse({
+  const parsed = parseSetConfigKeys({
     ...config,
     serve: listener !== undefined,
     ...(listener ? { http: sharedHttpOptions(listener, config.http) } : {}),

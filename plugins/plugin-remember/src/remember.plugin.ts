@@ -23,7 +23,7 @@ import RememberMemoryProvider from './providers/remember-memory.provider';
 import RememberRedisProvider from './providers/remember-redis.provider';
 import { retentionSweepDuty } from './providers/remember-retention.duty';
 import { embedderOf } from './providers/remember-semantic';
-import { RememberStorageProvider } from './providers/remember-storage.provider';
+import { SharedRememberStorage } from './providers/remember-storage.provider';
 import RememberUpstashProvider from './providers/remember-upstash.provider';
 import { RememberConfigurationError } from './remember.errors';
 import {
@@ -43,7 +43,15 @@ function withCheckedOptions(options: RememberPluginOptionsInput): RememberPlugin
   if ((options.type as string | undefined) === 'vercel-kv') {
     throw new RememberConfigurationError(vercelKvRemovedMessage("RememberPlugin type 'vercel-kv'", "type: 'upstash'"));
   }
-  const { storage } = options as { storage?: unknown };
+  const { storage, config, client } = options as { storage?: unknown; config?: unknown; client?: unknown };
+  if (options.type === 'redis' && !config) {
+    throw new RememberConfigurationError(
+      "RememberPlugin type: 'redis' needs config, the Redis to connect to, such as { host: 'localhost', port: 6379 }",
+    );
+  }
+  if (options.type === 'redis-client' && !client) {
+    throw new RememberConfigurationError("RememberPlugin type: 'redis-client' needs client, a Redis client you made");
+  }
   if (options.type === 'storage' && (typeof storage !== 'object' || storage === null)) {
     throw new RememberConfigurationError(
       "RememberPlugin type: 'storage' needs storage, the store to keep memories in, such as { type: 'cloudflare-kv' }",
@@ -280,24 +288,18 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
         break;
 
       case 'storage': {
-        const { storage } = config;
-        let store: Promise<RememberStorageProvider> | undefined;
+        const shared = new SharedRememberStorage({
+          storage: config.storage,
+          namespace: '',
+          defaultTTLSeconds: config.defaultTTL,
+        });
         providers.push(
           storeProvider({
             name: 'remember:store:storage',
             provide: RememberStoreToken,
-            // The servers of one `init()` share the store, connected once when the first server starts.
+            // Each server leases the store its `init()` shares; the last lease released disconnects it
             inject: () => [] as const,
-            useFactory: () =>
-              (store ??= (async () => {
-                const provider = new RememberStorageProvider({
-                  storage,
-                  namespace: '',
-                  defaultTTLSeconds: config.defaultTTL,
-                });
-                await provider.initialize();
-                return provider;
-              })()),
+            useFactory: () => shared.lease(),
           }),
         );
         break;

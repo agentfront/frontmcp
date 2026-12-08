@@ -37,7 +37,8 @@ import type { NotificationService } from '../../notification/notification.servic
 
 /** How long a connect link works: ten minutes, as the `this.credentials` links of local mode. */
 const CONNECT_LINK_TTL_MS = 600_000;
-const LINK_KIND = 'authproviders-connect';
+/** Not 1.x's `authproviders-connect`: a 1.x server, which checks neither the browser nor the code, refuses these. */
+const LINK_KIND = 'authproviders-connect.v2';
 
 /**
  * What a connect link is signed over: the provider and connection, the signed-in user it was made for, and its
@@ -71,6 +72,8 @@ export interface AuthProvidersConnectOptions {
   confirmationCode?: boolean;
   /** Whether the client of a request is asked to open a page by URL elicitation, rather than told by the model. */
   asksByUrlElicitation?: (ctx: FrontMcpContext) => boolean;
+  /** Whether a link opens only in a browser signed in as its user (`auth.connect.requireSignedInBrowser`). */
+  linksBoundToBrowser?: () => boolean;
 }
 
 /**
@@ -90,14 +93,16 @@ export class AuthProvidersConnect {
   /**
    * The connect page of a provider for the caller of a request: its link, or `signInRequired` for a caller who isn't
    * signed in. Undefined when the provider has no connect page, or a named `connection` and no `connections: true`.
-   * With `confirmationCode`, a link the client is asked to open by URL elicitation comes with its confirmation code,
-   * which only that elicitation shows.
+   * With `confirmationCode`, for a client that is asked to open pages by URL elicitation, `url` asks for
+   * `confirmationCode`, which only that elicitation shows, and `codeFreeUrl` is a second link that asks for none: the one
+   * an answer that asks the client nothing gives the model. Where links are not bound to a signed-in browser, every link
+   * asks for the code and there is no `codeFreeUrl`: only a URL elicitation can then connect the provider.
    */
   linkFor(
     providerName: string,
     ctx: FrontMcpContext | undefined,
     connection?: string,
-  ): { url: string; confirmationCode?: string } | { signInRequired: true } | undefined {
+  ): { url: string; confirmationCode?: string; codeFreeUrl?: string } | { signInRequired: true } | undefined {
     const config = this.options.registry.get(providerName);
     if (!config?.connect || config.scope !== 'user') return undefined;
     const named = namedConnectionOf(connection);
@@ -105,7 +110,7 @@ export class AuthProvidersConnect {
     const user = ctx?.authInfo?.user;
     if (!ctx || !user || isAnonymousSubject(user.sub)) return { signInRequired: true };
 
-    const link: AuthProvidersConnectLink = {
+    const link = (confirm: boolean): AuthProvidersConnectLink => ({
       kind: LINK_KIND,
       provider: providerName,
       ...(named !== undefined && { connection: named }),
@@ -113,17 +118,41 @@ export class AuthProvidersConnect {
       account: connectAccountOf(user),
       jti: randomUUID(),
       exp: Date.now() + CONNECT_LINK_TTL_MS,
-      ...(this.options.confirmationCode && this.options.asksByUrlElicitation?.(ctx) && { confirm: true as const }),
+      ...(confirm && { confirm: true as const }),
+    });
+    const bound = this.options.linksBoundToBrowser?.() === true;
+    if (!this.options.confirmationCode || (bound && !this.options.asksByUrlElicitation?.(ctx))) {
+      return { url: this.urlOf(link(false), ctx) };
+    }
+    const confirmed = link(true);
+    return {
+      url: this.urlOf(confirmed, ctx),
+      confirmationCode: connectConfirmationCode(this.options.signingSecret, confirmed.jti),
+      ...(bound && { codeFreeUrl: this.urlOf(link(false), ctx) }),
     };
-    const { signingSecret } = this.options;
-    const token = base64urlEncode(new TextEncoder().encode(signData(link, { secret: signingSecret })));
+  }
+
+  /** The URL of a signed connect link. */
+  private urlOf(link: AuthProvidersConnectLink, ctx: FrontMcpContext): string {
+    const token = base64urlEncode(new TextEncoder().encode(signData(link, { secret: this.options.signingSecret })));
     const origin = ctx.metadata.serverUrl ?? this.options.fallbackOrigin;
-    const url = buildCredentialResumeUrl(`${origin}${this.options.scopePath}`, token);
-    return link.confirm ? { url, confirmationCode: connectConfirmationCode(signingSecret, link.jti) } : { url };
+    return buildCredentialResumeUrl(`${origin}${this.options.scopePath}`, token);
   }
 
   /** The link a token carries, when this server signed it, it is a connect link, and it has not expired. */
   verify(token: string): AuthProvidersConnectLink | undefined {
+    const link = this.signedLinkOf(token);
+    return link && Date.now() < link.exp ? link : undefined;
+  }
+
+  /** The link a token carries when this server signed it and it has expired: refused, and reported as `expired`. */
+  expiredLink(token: string): AuthProvidersConnectLink | undefined {
+    const link = this.signedLinkOf(token);
+    return link && Date.now() >= link.exp ? link : undefined;
+  }
+
+  /** The connect link a token carries, when this server signed it, whether or not it has expired. */
+  private signedLinkOf(token: string): AuthProvidersConnectLink | undefined {
     let signed: string;
     try {
       signed = new TextDecoder().decode(base64urlDecode(token));
@@ -135,8 +164,7 @@ export class AuthProvidersConnect {
     if (typeof link.user?.sub !== 'string' || typeof link.account !== 'string') return undefined;
     if (link.confirm !== undefined && link.confirm !== true) return undefined;
     if (link.connection !== undefined && !isCredentialConnection(link.connection)) return undefined;
-    if (!Number.isFinite(link.exp) || Date.now() >= link.exp) return undefined;
-    return link;
+    return Number.isFinite(link.exp) ? link : undefined;
   }
 
   /** The label of the page's field. */

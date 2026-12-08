@@ -73,6 +73,16 @@ describe('CloudflareDurableObjectStorageAdapter', () => {
     expect(outcomes.filter(Boolean)).toHaveLength(1);
   });
 
+  it('gives a replaced value the TTL passed with the compare-and-set', async () => {
+    const adapter = new CloudflareDurableObjectStorageAdapter({ namespace: fakeNamespace() });
+    await adapter.set('task', 'working');
+
+    expect(await adapter.setIfEquals('task', 'working', 'cancelled', { ttlSeconds: 45 })).toBe(true);
+    expect(await adapter.ttl('task')).toBe(45);
+    expect(await adapter.setIfEquals('task', 'cancelled', 'done')).toBe(true);
+    expect(await adapter.ttl('task')).toBe(-1);
+  });
+
   it('reports a call the instance refused with its operation and error', async () => {
     const adapter = new CloudflareDurableObjectStorageAdapter({ namespace: fakeNamespace() });
     await adapter.set('text', 'abc');
@@ -103,7 +113,10 @@ describe('serveDurableObjectStorageCall', () => {
   it('refuses a body that is not JSON, and a call that is not a storage operation', async () => {
     const adapter = new DurableObjectStorageAdapter(fakeStorage());
 
-    const notJson = await serveDurableObjectStorageCall(adapter, new Request('https://s/', { method: 'POST', body: 'x' }));
+    const notJson = await serveDurableObjectStorageCall(
+      adapter,
+      new Request('https://s/', { method: 'POST', body: 'x' }),
+    );
     const notOperation = await serveDurableObjectStorageCall(
       adapter,
       new Request('https://s/', { method: 'POST', body: JSON.stringify({ op: 'disconnect', args: [] }) }),

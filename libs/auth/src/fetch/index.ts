@@ -23,6 +23,7 @@ export type {
   TokenAccessor,
   CredentialApplier,
   CredentialApplyResult,
+  CredentialDestinationRules,
   CredentialSend,
   FrontMcpCredentials,
   FrontMcpFetchInit,

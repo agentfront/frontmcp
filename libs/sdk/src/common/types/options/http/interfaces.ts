@@ -312,6 +312,13 @@ export interface HttpOptionsInterface {
    * The page runs no scripts: it is sent with `Content-Security-Policy: default-src 'none'` and a hash for its one
    * style sheet, and every value from the server's metadata is escaped. `render` replaces the page.
    *
+   * The MCP URL it shows is built as the OAuth discovery documents build theirs: `FRONTMCP_PUBLIC_URL` when set, else
+   * the request's `Host` and scheme (`https` when TLS ends in this process), with `X-Forwarded-Host` and
+   * `X-Forwarded-Proto` read only under `FRONTMCP_TRUST_PROXY`. Behind a proxy that ends TLS, set one of them.
+   *
+   * It answers before the caller is verified: a `throttle.global` keyed on the caller (the production default) or by
+   * a function counts it under the client IP, and a `'session'`, `'userId'` or `'tenant'` limit does not count it.
+   *
    * On by default since 2.0; `false` turns it off, and a browser `GET` on the MCP path then gets an error, as in 1.x.
    *
    * @default true
@@ -324,7 +331,7 @@ export interface HttpOptionsInterface {
    * server opens it: serverless, fetch (Workers) and stdio servers ignore it with a startup warning.
    * Another port is another origin but the same cookie host: its files are sent with a sandbox
    * policy by default, and a production server serves them from a registrable domain of its own.
-   * It serves files through Express: install `@frontmcp/host-express` and `express`. See {@link UserContentOptions}.
+   * It serves files through Express: install `@frontmcp/host-express`, `express` and `cors`. See {@link UserContentOptions}.
    */
   userContent?: UserContentOptions;
 }

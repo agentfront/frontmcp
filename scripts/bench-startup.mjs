@@ -1,5 +1,11 @@
 #!/usr/bin/env node
 // Startup benchmark of a one-tool server on FrontMCP and the official MCP SDK (#1623): node scripts/bench-startup.mjs [--runs 5] [--out <file>]
+// The JSON holds, per subject, the median of each field over the runs (bytes, milliseconds, counts):
+// - require: processMs (the whole `node -e`), requireMs, modules loaded, liveHeap (heapUsed after a full GC);
+// - oneToolServer, read over IPC 1 s after its first tools/call: listenMs and firstCallMs from fork, liveHeap after a
+//   full GC, newSpace (V8's committed young generation: 16 MiB is its default, 32 MiB means startup doubled it, #948),
+//   newSpaceBeforeGc (the same before that full GC, which promotes every young object and can double it), rss, modules
+//   and loadedBytes (the size of their files).
 import { execFileSync, fork } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -137,8 +143,8 @@ async function measureServer(subject) {
     const firstCallMs = Math.round(performance.now() - started);
     if (!reply.includes('"text":"5"')) throw new Error(`${script} answered its first tools/call with ${reply}`);
     await new Promise((resolveWait) => setTimeout(resolveWait, 1_000));
-    const { liveHeap, newSpace, rss, modules, loadedBytes } = await measureOverIpc(child);
-    return { listenMs, firstCallMs, liveHeap, newSpace, rss, modules, loadedBytes };
+    const { liveHeap, newSpace, newSpaceBeforeGc, rss, modules, loadedBytes } = await measureOverIpc(child);
+    return { listenMs, firstCallMs, liveHeap, newSpace, newSpaceBeforeGc, rss, modules, loadedBytes };
   } finally {
     child.kill('SIGKILL');
   }

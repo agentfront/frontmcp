@@ -11,7 +11,7 @@ import {
 } from '../common';
 import { DiscoveredEntryConflictError, InvalidDiscoveredEntryError } from '../errors/discovery.errors';
 import { normalizePrompt } from '../prompt/prompt.utils';
-import { normalizeResource, normalizeResourceTemplate } from '../resource/resource.utils';
+import { isResourceTemplate, normalizeResource, normalizeResourceTemplate } from '../resource/resource.utils';
 import { normalizeTool } from '../tool/tool.utils';
 
 type Kind = 'tool' | 'resource' | 'prompt';
@@ -36,10 +36,16 @@ function nameOf(kind: Kind, entry: unknown): string {
   if (!isOfKind(kind, entry)) throw new Error(`it is not decorated as a ${kind}`);
   if (kind === 'tool') return normalizeTool(entry).metadata.name;
   if (kind === 'prompt') return normalizePrompt(entry).metadata.name;
+  if (isResourceTemplate(entry)) return normalizeResourceTemplate(entry).metadata.uriTemplate;
+  return normalizeResource(entry).metadata.uri;
+}
+
+/** An entry's name, or undefined when it has none to read. */
+function nameIfAny(kind: Kind, entry: unknown): string | undefined {
   try {
-    return normalizeResource(entry).metadata.uri;
+    return nameOf(kind, entry);
   } catch {
-    return normalizeResourceTemplate(entry).metadata.uriTemplate;
+    return undefined;
   }
 }
 
@@ -54,7 +60,10 @@ function nameOrRefuse(kind: Kind, entry: unknown, file?: string): string {
   }
 }
 
-/** The explicit entries, then the discovered ones whose name no explicit entry has; two discovered with one name fail. */
+/**
+ * The explicit entries, then the discovered ones whose name no explicit entry has; two discovered with one name fail,
+ * unless an explicit entry has that name.
+ */
 function merge<T>(kind: Kind, explicit: T[] | undefined, discovered: DiscoveredEntry<T>[] | undefined): T[] {
   const listed = explicit ?? [];
   if (!discovered?.length) return listed;
@@ -63,12 +72,28 @@ function merge<T>(kind: Kind, explicit: T[] | undefined, discovered: DiscoveredE
   const added: T[] = [];
   for (const { file, entry } of discovered) {
     const name = nameOrRefuse(kind, entry, file);
+    if (explicitNames.has(name)) continue;
     const earlier = files.get(name);
     if (earlier) throw new DiscoveredEntryConflictError(kind, name, earlier, file);
     files.set(name, file);
-    if (!explicitNames.has(name)) added.push(entry);
+    added.push(entry);
   }
   return [...listed, ...added];
+}
+
+/** The discovered entries no explicit entry overrides, unchecked: one without a readable name is kept. */
+function notOverridden(
+  kind: Kind,
+  explicit: readonly unknown[] | undefined,
+  discovered: DiscoveredEntry<unknown>[] | undefined,
+) {
+  const explicitNames = new Set((explicit ?? []).map((entry) => nameIfAny(kind, entry)));
+  return (discovered ?? [])
+    .map(({ entry }) => entry)
+    .filter((entry) => {
+      const name = nameIfAny(kind, entry);
+      return name === undefined || !explicitNames.has(name);
+    });
 }
 
 /** An app's tools, resources and prompts with its discovered entries added; explicit lists win on a name. */
@@ -86,17 +111,19 @@ export function withDiscoveredEntries(metadata: {
   };
 }
 
-/** The lists with every discovered entry appended, unchecked: for scans that only read entries' metadata. */
+/**
+ * The lists with the discovered entries no explicit entry overrides appended, unchecked: for scans that only read
+ * entries' metadata.
+ */
 export function listsWithDiscovered<
   T extends { tools?: readonly unknown[]; resources?: readonly unknown[]; prompts?: readonly unknown[] },
 >(metadata: T & { discover?: DiscoveredEntries }): T {
   const { discover } = metadata;
   if (!discover) return metadata;
-  const entries = (list: DiscoveredEntry<unknown>[] | undefined) => (list ?? []).map(({ entry }) => entry);
   return {
     ...metadata,
-    tools: [...(metadata.tools ?? []), ...entries(discover.tools)],
-    resources: [...(metadata.resources ?? []), ...entries(discover.resources)],
-    prompts: [...(metadata.prompts ?? []), ...entries(discover.prompts)],
+    tools: [...(metadata.tools ?? []), ...notOverridden('tool', metadata.tools, discover.tools)],
+    resources: [...(metadata.resources ?? []), ...notOverridden('resource', metadata.resources, discover.resources)],
+    prompts: [...(metadata.prompts ?? []), ...notOverridden('prompt', metadata.prompts, discover.prompts)],
   };
 }

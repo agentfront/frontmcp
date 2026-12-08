@@ -33,7 +33,7 @@ import type ProviderRegistry from '../provider/provider.registry';
 import { resolveEntrySchema } from '../schema/entry-schema';
 import { toolClassHooksJoin } from './flows/call-tool.flow';
 import { resolveStructuredContentValidation, toolOutputPolicies } from './tool-output-policy';
-import { buildParsedToolResult } from './tool.utils';
+import { buildParsedToolResult, buildParsedToolResultAsync } from './tool.utils';
 
 const looseArgumentsSchema = z.looseObject({});
 
@@ -239,11 +239,24 @@ export class ToolInstance<
     }
   }
 
-  /** The caller's options, with the tool's own `validateStructuredContent` (Tool > App > server) where it passes none. */
+  override async safeParseOutputAsync(
+    raw: Out | Partial<Out> | unknown,
+    options?: OutputParseOptions,
+  ): Promise<SafeTransformResult<ParsedToolResult>> {
+    try {
+      const data = await buildParsedToolResultAsync(this.outputSchema, raw, this.withOwnOutputPolicy(options));
+      return { success: true, data };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  }
+
+  /** The caller's options, with the tool's own `validateStructuredContent` (Tool > App > server) and `outputJsonSchema`. */
   private withOwnOutputPolicy(options: OutputParseOptions = {}): OutputParseOptions {
-    if (options.validateStructuredContent !== undefined) return options;
+    const outputJsonSchema = options.outputJsonSchema ?? this.metadata.outputJsonSchema;
+    if (options.validateStructuredContent !== undefined) return { ...options, outputJsonSchema };
     const policies = toolOutputPolicies(this as unknown as ToolEntry, this.scope);
-    return { ...options, validateStructuredContent: resolveStructuredContentValidation(...policies) };
+    return { ...options, outputJsonSchema, validateStructuredContent: resolveStructuredContentValidation(...policies) };
   }
 }
 
@@ -269,7 +282,7 @@ class FunctionToolContext<
  * The MCP spec caps a tool name at 128 characters; a longer one (a long name, or a long ESM or remote namespace before
  * it) stops startup rather than reach clients that reject it.
  */
-function assertToolNameLength(name: string): void {
+export function assertToolNameLength(name: string): void {
   if (name.length <= MAX_TOOL_NAME_LENGTH) return;
   throw new InternalMcpError(
     `Tool name "${name.slice(0, 40)}…" is ${name.length} characters long; MCP allows at most ${MAX_TOOL_NAME_LENGTH}. ` +

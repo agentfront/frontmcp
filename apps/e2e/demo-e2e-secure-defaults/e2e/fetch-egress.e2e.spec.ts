@@ -1,7 +1,7 @@
 /**
  * E2E: `this.fetch()` refuses loopback, private, link-local and cloud metadata destinations by default (#1645,
  * BC2-028), before anything is sent. `fetch: { egress: { allowPrivate: true } }` reaches a local upstream, and still
- * refuses a cloud metadata address.
+ * refuses a cloud metadata address. A `deny` address entry wins over an `allow` entry that names the host.
  */
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -67,5 +67,39 @@ test.describe('a server with fetch: { egress: { allowPrivate: true } }', () => {
 
   test('still refuses a cloud metadata address', async ({ mcp }) => {
     expect((await fetchThroughTool(mcp, METADATA_URL)).code).toBe('EGRESS_DENIED');
+  });
+});
+
+test.describe('a server whose fetch.egress allows localhost and denies loopback addresses', () => {
+  test.use({
+    server: SERVER,
+    project: PROJECT,
+    publicMode: true,
+    env: { NODE_ENV: 'development', EGRESS_ALLOW: 'localhost', EGRESS_DENY: '127.0.0.0/8,::1/128' },
+  });
+
+  test('refuses localhost, since its DNS answer holds a denied address, sending nothing', async ({ mcp }) => {
+    const requestsBefore = upstreamRequests;
+    const { result, code } = await fetchThroughTool(mcp, `http://localhost:${upstreamPort}/`);
+
+    expect(result.isError).toBe(true);
+    expect(code).toBe('EGRESS_DENIED');
+    expect(upstreamRequests).toBe(requestsBefore);
+  });
+});
+
+test.describe('a server whose fetch.egress allows localhost and denies another address', () => {
+  test.use({
+    server: SERVER,
+    project: PROJECT,
+    publicMode: true,
+    env: { NODE_ENV: 'development', EGRESS_ALLOW: 'localhost', EGRESS_DENY: '203.0.113.0/24' },
+  });
+
+  test('reaches localhost, a loopback name the allow entry opens', async ({ mcp }) => {
+    const { result } = await fetchThroughTool(mcp, `http://localhost:${upstreamPort}/`);
+
+    expect(result).toBeSuccessful();
+    expect(result.json()).toEqual({ status: 200, body: 'internal answer' });
   });
 });

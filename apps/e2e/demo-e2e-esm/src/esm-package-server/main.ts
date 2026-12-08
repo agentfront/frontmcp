@@ -120,6 +120,28 @@ module.exports = {
 };
 `;
 
+/** A tool that reads or forgets the value its tool-scoped memory keeps, through the host's RememberPlugin. */
+const ESM_NOTES_BUNDLE = `
+module.exports = {
+  default: {
+    name: '@test/esm-notes',
+    version: '1.0.0',
+    tools: [
+      {
+        name: 'note',
+        description: 'Reads, or forgets, the note this tool remembers',
+        inputSchema: { type: 'object', properties: { forget: { type: 'boolean' } } },
+        execute: async (input, context) => {
+          if (input.forget) await context.remember.forget('note', { scope: 'tool' });
+          const note = (await context.remember.get('note', { scope: 'tool' })) ?? null;
+          return { content: [{ type: 'text', text: JSON.stringify({ note }) }] };
+        },
+      },
+    ],
+  },
+};
+`;
+
 // ═══════════════════════════════════════════════════════════════════
 // DECORATED FIXTURE (esbuild-transpiled TypeScript with real decorators)
 // ═══════════════════════════════════════════════════════════════════
@@ -205,6 +227,12 @@ packages.set('@test/esm-resources-decorated', {
 packages.set('@test/esm-prompts-decorated', {
   name: '@test/esm-prompts-decorated',
   versions: { '1.0.0': createVersionEntry('@test/esm-prompts-decorated', '1.0.0', ESM_PROMPTS_DECORATED_BUNDLE) },
+  'dist-tags': { latest: '1.0.0' },
+});
+
+packages.set('@test/esm-notes', {
+  name: '@test/esm-notes',
+  versions: { '1.0.0': createVersionEntry('@test/esm-notes', '1.0.0', ESM_NOTES_BUNDLE) },
   'dist-tags': { latest: '1.0.0' },
 });
 

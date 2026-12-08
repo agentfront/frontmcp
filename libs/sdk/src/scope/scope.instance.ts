@@ -31,6 +31,7 @@ import {
   type FlowOutputOf,
   type FlowType,
   type FrontMcpAuth,
+  type HealthProbeDefinition,
   type LateAppRegistries,
   type LateEntryKind,
   type PublicAuthOptions,
@@ -84,6 +85,7 @@ import PromptRegistry from '../prompt/prompt.registry';
 import { serverProvidersOn } from '../provider/borrow-providers';
 import ProviderRegistry from '../provider/provider.registry';
 import { splitServerProviders } from '../provider/server-providers';
+import { ServerReadinessProbes } from '../provider/server-readiness-probes';
 import { MaterializedResources } from '../resource/materialized/materialized-resources';
 import ResourceRegistry from '../resource/resource.registry';
 import type { HttpRouteRegistrar, RegisteredHttpRoute } from '../server/custom-routes.helper';
@@ -303,6 +305,16 @@ export class Scope extends ScopeEntry {
   /** The server's providers shared by every scope, built before them; undefined when this scope builds them all. */
   private readonly sharedServerProviders?: ProviderRegistry;
 
+  /** The readiness checks of the shared server providers (a shared `@Duty` or `@Worker`), run on this scope's `/readyz`. */
+  private readonly serverReadinessProbes?: ServerReadinessProbes;
+
+  /** The checks added to this scope, then the shared server providers' ones. */
+  override get healthProbes(): readonly HealthProbeDefinition[] {
+    const own = super.healthProbes;
+    const shared = this.serverReadinessProbes?.list ?? [];
+    return shared.length === 0 ? own : [...own, ...shared];
+  }
+
   /** CLI mode flag — skips non-essential initialization for faster startup */
   private readonly cliMode: boolean;
 
@@ -351,6 +363,7 @@ export class Scope extends ScopeEntry {
     const split = splitServerProviders(declared, Scope.frameworkTokens);
     const userProviders = serverProviders ? [...split.perEndpoint, ...split.framework] : declared;
     this.sharedServerProviders = serverProviders;
+    this.serverReadinessProbes = serverProviders && serverReadinessProbesIn(serverProviders);
     this.scopeProviders = new ProviderRegistry(
       [...userProviders, ...this.defaultScopeProviders],
       serverProviders ?? globalProviders,
@@ -584,8 +597,12 @@ export class Scope extends ScopeEntry {
     const isTaskWorker = !!(this.metadata as unknown as Record<string, unknown>)['__taskWorkerMode'];
     const tasksSharedStorage =
       tasksMemoryStorage && tasksMemoryStorage.type !== 'memory' ? tasksMemoryStorage : undefined;
+    const tasksRedis = tasksConfig?.redis ?? serverRedisForTasks;
+    // An explicit `tasks.sqlite` always wins; the top-level `sqlite` backs tasks only when neither a redis source nor
+    // `tasks.storage` names their store, so two backends never reach createTaskStore (issue #401 review).
+    const tasksSqlite = tasksConfig?.sqlite ?? (tasksRedis || tasksMemoryStorage ? undefined : serverSqliteForTasks);
     const hasPersistentBackend = Boolean(
-      tasksConfig?.sqlite || tasksConfig?.redis || tasksSharedStorage || serverRedisForTasks || serverSqliteForTasks,
+      tasksConfig?.sqlite || tasksConfig?.redis || tasksSharedStorage || serverRedisForTasks || tasksSqlite,
     );
     const tasksEnabledForCli = this.cliMode && hasPersistentBackend;
 
@@ -615,12 +632,8 @@ export class Scope extends ScopeEntry {
 
     // The redis option's Upstash store runs without pub/sub, so it cannot back tasks. Unless tasks
     // were explicitly requested, skip them instead of crashing startup (#646).
-    const gateTasksRedis = tasksConfig?.redis ?? serverRedisForTasks;
-    const tasksUseSqlite = Boolean(
-      tasksConfig?.sqlite ?? (gateTasksRedis || tasksSharedStorage ? undefined : serverSqliteForTasks),
-    );
     const tasksUnavailableOnUpstash =
-      !tasksExplicitlyEnabled && !tasksUseSqlite && resolvesToUpstashTaskBackend(gateTasksRedis, tasksMemoryStorage);
+      !tasksExplicitlyEnabled && !tasksSqlite && resolvesToUpstashTaskBackend(tasksRedis, tasksMemoryStorage);
     if (tasksUnavailableOnUpstash && !tasksExplicitlyDisabled) {
       this.logger.warn(
         "[tasks] Background tasks are disabled: the redis option's Upstash store runs without pub/sub, which " +
@@ -642,13 +655,6 @@ export class Scope extends ScopeEntry {
       ? (async () => {
           taskModule = await import('../task/task-scope.runtime.js');
           if (useCliRunner) cliTaskRunner = (await import('../task/helpers/cli-task-runner.js')).CliTaskRunner;
-          const tasksRedis = tasksConfig?.redis ?? serverRedisForTasks;
-          // Mirror the elicitation precedence: an explicit `tasks.sqlite` is
-          // always honored, but the top-level `metadata.sqlite` fallback only
-          // applies when there's no redis source — never pass both backends to
-          // createTaskStore (issue #401 review).
-          const tasksSqlite =
-            tasksConfig?.sqlite ?? (tasksRedis || tasksSharedStorage ? undefined : serverSqliteForTasks);
           const onEdge = onEdgeRuntime;
           if (onEdge) {
             const msg =
@@ -706,25 +712,14 @@ export class Scope extends ScopeEntry {
           if (!this._taskStore || !this._taskRegistry || !tasks) return;
           // Runner selection: explicit `tasks.runner` wins; a task worker is
           // ALWAYS in-process regardless of config (it's the worker itself).
-          if (
-            useCliRunner &&
-            !tasksConfig?.sqlite &&
-            !tasksConfig?.redis &&
-            !tasksSharedStorage &&
-            !serverRedisForTasks &&
-            !serverSqliteForTasks
-          ) {
-            // The CLI runner spawns a detached worker that HAS to read task state
-            // from a shared backend. Memory-backed storage can't be shared across
-            // processes, so accepting this config silently would guarantee broken
-            // tasks at runtime. Refuse at startup.
-            //
-            // Top-level `metadata.sqlite` is also acceptable here — the task
-            // store auto-wires it (see `tasksSqlite` resolution above), so
-            // the CLI runner gets the same shared backend.
+          if (useCliRunner && this.taskBackendType === 'memory') {
+            // The CLI runner spawns a detached worker that HAS to read task state from a shared backend. The store
+            // as resolved decides: `tasks.storage: { type: 'auto' }` with no Redis found, or a Redis that fell back,
+            // is memory. Refuse at startup rather than break every task at runtime.
             throw new Error(
-              '[tasks] runner: "cli" requires a persistent backend (`tasks.sqlite`, ' +
-                '`tasks.redis`, or a top-level `sqlite` without `tasks.store: false`) — the detached worker ' +
+              '[tasks] runner: "cli" requires a persistent backend (`tasks.sqlite`, `tasks.redis`, a ' +
+                '`tasks.storage` Redis, Upstash or SQLite store, or a top-level `sqlite` without ' +
+                '`tasks.store: false`) — the detached worker ' +
                 'cannot share an in-memory store with this host.',
             );
           }
@@ -1319,7 +1314,10 @@ export class Scope extends ScopeEntry {
 
     for (const tool of toolsWithUI) {
       const resourceUri = tool.metadata.ui?.resourceUri;
-      this.toolUIRegistry.registerTool(tool.metadata.name, typeof resourceUri === 'string' ? resourceUri : undefined);
+      this.toolUIRegistry.registerTool(tool.metadata.name, typeof resourceUri === 'string' ? resourceUri : undefined, [
+        tool.name,
+        tool.fullName,
+      ]);
       this.toolUIRegistry.checkTemplate(tool.metadata.name, tool.metadata.ui?.template, tool.metadata.ui?.uiType);
       await this.toolUIRegistry.checkRenderOptions(
         tool.metadata.name,
@@ -1954,7 +1952,10 @@ export class Scope extends ScopeEntry {
     return this._elicitationStore;
   }
 
-  /** The store of `idempotent` tools' results, opened on the first call that needs it and closed with the scope. */
+  /**
+   * The store of `idempotent` tools' results, opened on the first call that needs it and closed with the scope. A
+   * failed open is tried again on the next call.
+   */
   idempotencyLedger(): Promise<IdempotencyLedger> {
     this.idempotencyLedgerPromise ??= (async () => {
       const { openIdempotencyLedger } = await import('../tool/idempotency/idempotency-store.js');
@@ -1965,7 +1966,10 @@ export class Scope extends ScopeEntry {
       });
       this.onDispose(close);
       return ledger;
-    })();
+    })().catch((error: unknown) => {
+      this.idempotencyLedgerPromise = undefined;
+      throw error;
+    });
     return this.idempotencyLedgerPromise;
   }
 
@@ -2450,5 +2454,14 @@ export class Scope extends ScopeEntry {
     if (this.notificationService) {
       await this.notificationService.destroy();
     }
+  }
+}
+
+/** The shared server providers' readiness checks, when that registry has them (a container's has not). */
+function serverReadinessProbesIn(providers: ProviderRegistry): ServerReadinessProbes | undefined {
+  try {
+    return providers.get(ServerReadinessProbes);
+  } catch {
+    return undefined;
   }
 }

@@ -1,7 +1,7 @@
 /**
  * Tool-scoped memory stored by 1.x, under the tool's `owner:name` name and encrypted for it, keeps being read by the
  * tool after the upgrade to 2.0, where its name is `owner.name`. New values are written under the 2.0 name, and the
- * 1.x entry is dropped once the key is written or forgotten. The fallback goes in 3.0.
+ * 1.x entry is dropped once the key is written, or before it is forgotten. The fallback goes in 3.0.
  */
 import type { FrontMcpContext, RunningTool } from '@frontmcp/sdk';
 
@@ -76,10 +76,79 @@ describe('RememberAccessor 1.x tool names', () => {
     runningTool = undefined;
   });
 
-  it('gives the 1.x name of an owner-prefixed name: the first "." becomes ":"', () => {
-    expect(legacyToolNameOf('notebook.notes')).toBe('notebook:notes');
-    expect(legacyToolNameOf('a.b.c')).toBe('a:b.c');
-    expect(legacyToolNameOf('notes')).toBeUndefined();
+  it("gives the 1.x name, split where the running tool's name starts", () => {
+    expect(legacyToolNameOf({ name: 'notes', fullName: 'notebook.notes' })).toBe('notebook:notes');
+    expect(legacyToolNameOf({ name: 'notes', fullName: 'acme.api.notes' })).toBe('acme.api:notes');
+    expect(legacyToolNameOf({ name: 'get.status', fullName: 'status.get.status' })).toBe('status:get.status');
+    expect(legacyToolNameOf({ name: 'esm.echo', fullName: 'billing.esm.echo', namespace: 'esm' })).toBe(
+      'billing:esm:echo',
+    );
+    expect(legacyToolNameOf({ name: 'notes', fullName: 'notes' })).toBeUndefined();
+    expect(legacyToolNameOf(undefined)).toBeUndefined();
+  });
+
+  it('reads, lists and forgets the 1.x value of a tool whose app id has a "."', async () => {
+    runningTool = { name: 'notes', fullName: 'acme.api.notes' };
+    const legacyPrefix = `remember:v2:tool:${encodeURIComponent('acme.api:notes')}:${SESSION}:`;
+    store.data.set(`${legacyPrefix}note`, await legacyValue('from 1.x', 'acme.api:notes'));
+
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.toBe('from 1.x');
+    await expect(accessor.list({ scope: 'tool' })).resolves.toEqual(['note']);
+    await accessor.forget('note', { scope: 'tool' });
+    expect(store.data.size).toBe(0);
+  });
+
+  it('reads, updates and forgets the 1.x value of a package tool, whose namespace 1.x joined with ":"', async () => {
+    runningTool = { name: 'esm.echo', fullName: 'billing.esm.echo', namespace: 'esm' };
+    const legacyPrefix = `remember:v2:tool:${encodeURIComponent('billing:esm:echo')}:${SESSION}:`;
+    store.data.set(`${legacyPrefix}note`, await legacyValue('from 1.x', 'billing:esm:echo'));
+
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.toBe('from 1.x');
+    await expect(accessor.list({ scope: 'tool' })).resolves.toEqual(['note']);
+    await expect(accessor.update('note', 'updated', { scope: 'tool' })).resolves.toBe(true);
+    expect(store.data.has(`${legacyPrefix}note`)).toBe(false);
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.toBe('updated');
+
+    store.data.set(`${legacyPrefix}other`, await legacyValue('older', 'billing:esm:echo'));
+    await accessor.forget('other', { scope: 'tool' });
+    expect(store.data.has(`${legacyPrefix}other`)).toBe(false);
+  });
+
+  it('leaves no readable 1.x value when forget fails on the 2.0 key', async () => {
+    await accessor.set('note', 'from 2.0', { scope: 'tool' });
+    store.data.set(`${LEGACY_PREFIX}note`, await legacyValue('from 1.x'));
+    const original = store.delete.bind(store);
+    jest.spyOn(store, 'delete').mockImplementation(async (key: string) => {
+      if (key.startsWith(NEW_PREFIX)) throw new Error('store unavailable');
+      return original(key);
+    });
+
+    await expect(accessor.forget('note', { scope: 'tool' })).rejects.toThrow('store unavailable');
+    jest.restoreAllMocks();
+
+    expect(store.data.has(`${LEGACY_PREFIX}note`)).toBe(false);
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.not.toBe('from 1.x');
+  });
+
+  it.each(['set', 'update'] as const)('keeps the 1.x value when %s fails on the 2.0 key', async (operation) => {
+    store.data.set(`${LEGACY_PREFIX}note`, await legacyValue('from 1.x'));
+    const original = store.setValue.bind(store);
+    jest.spyOn(store, 'setValue').mockImplementation(async (key: string, value: unknown) => {
+      if (key.startsWith(NEW_PREFIX)) throw new Error('store unavailable');
+      return original(key, value);
+    });
+
+    const mutation =
+      operation === 'set'
+        ? accessor.set('note', 'from 2.0', { scope: 'tool' })
+        : accessor.update('note', 'updated', { scope: 'tool' });
+    await expect(mutation).rejects.toThrow('store unavailable');
+    jest.restoreAllMocks();
+
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.toBe('from 1.x');
+    await expect(accessor.update('note', 'retried', { scope: 'tool' })).resolves.toBe(true);
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.toBe('retried');
+    expect(store.data.has(`${LEGACY_PREFIX}note`)).toBe(false);
   });
 
   it('reads a value 1.x stored under the owner:name key, decrypted with its 1.x context', async () => {

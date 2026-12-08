@@ -36,6 +36,14 @@ export function skillEmbeddingText(skill: SkillContent): string {
     .join('. ');
 }
 
+export interface SkillEmbeddingSearchOptions<T> {
+  topK: number;
+  threshold: number;
+  filter: (metadata: T) => boolean;
+  negativeQuery?: string | string[];
+  negativeWeight?: number;
+}
+
 /** Skill documents in a VectoriaDB, ranked by the cosine similarity of their embeddings to the query's. */
 export class SkillEmbeddingIndex<T extends DocumentMetadata> {
   private constructor(private readonly db: VectoriaDB<T>) {}
@@ -67,10 +75,14 @@ export class SkillEmbeddingIndex<T extends DocumentMetadata> {
     if (documents.length > 0) await this.db.addMany(documents);
   }
 
-  search(
-    query: string,
-    options: { topK: number; threshold: number; filter: (metadata: T) => boolean },
-  ): Promise<SearchResult<T>[]> {
+  /** A `negativeQuery` demotes the skills close to it by `negativeWeight` times that similarity. */
+  search(query: string, options: SkillEmbeddingSearchOptions<T>): Promise<SearchResult<T>[]> {
     return this.db.search(query, options);
+  }
+
+  /** Release the model and the index. */
+  async close(): Promise<void> {
+    this.db.clear();
+    await this.db.close();
   }
 }

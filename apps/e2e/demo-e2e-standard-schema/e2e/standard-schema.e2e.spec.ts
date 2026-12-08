@@ -85,4 +85,36 @@ test.describe('Standard Schema and JSON Schema tools', () => {
       { path: ['city'], message: 'This city is already reserved' },
     ]);
   });
+
+  test('awaits an output schema that transforms asynchronously', async ({ mcp }) => {
+    const result = await mcp.tools.call('round-temp', {});
+
+    expect(result).toBeSuccessful();
+    expect(result.raw.structuredContent).toEqual({ temp: 21 });
+  });
+
+  test("runs a call whose transform rewrote a declared field under undeclaredKeys 'fail'", async ({ mcp }) => {
+    const result = await mcp.tools.call('search-text', { query: { text: 'rain' } });
+    expect(result).toBeSuccessful();
+    expect(result.raw.structuredContent).toEqual({ searched: 'rain' });
+
+    const refused = await mcp.tools.call('search-text', { query: { text: 'rain' }, limit: 5 });
+    expect(refused).toBeError('INVALID_INPUT');
+    const text = (refused.raw.content[0] as { text: string }).text;
+    expect(text).toContain("'limit'");
+    expect(text).not.toContain('query.text');
+  });
+
+  test('checks a returned structuredContent against outputJsonSchema for a schema that gives none', async ({ mcp }) => {
+    expect(await mcp.tools.call('count-report', { count: 3 })).toBeSuccessful();
+    expect(await mcp.tools.call('count-report', { count: 'bad' })).toBeError('INVALID_OUTPUT');
+  });
+
+  test('checks a returned structuredContent against a JSON Schema union of objects', async ({ mcp }) => {
+    const listed = (await mcp.tools.list()).find((tool) => tool.name === 'either-shape');
+    expect(listed?.outputSchema).toMatchObject({ type: 'object' });
+
+    expect(await mcp.tools.call('either-shape', { shape: { y: 1 } })).toBeSuccessful();
+    expect(await mcp.tools.call('either-shape', { shape: { x: 42 } })).toBeError('INVALID_OUTPUT');
+  });
 });

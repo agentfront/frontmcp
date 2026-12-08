@@ -1,4 +1,4 @@
-import { isAnonymousSubject } from '@frontmcp/auth';
+import { isAnonymousSubject, isStaticMode, type AuthOptions } from '@frontmcp/auth';
 
 import { DirectPublicAuth } from '../auth/direct-public-auth';
 import {
@@ -24,8 +24,8 @@ export async function authInfoForToken(scope: Scope, token: string): Promise<Par
 }
 
 /**
- * Verify `token` as `session:verify` verifies the Bearer token of a request to `localhost`: the server's auth mode
- * decides, exactly as over HTTP.
+ * Verify `token` as `session:verify` verifies the token of a request to `localhost`, sent as a Bearer token, or in the
+ * header and scheme static mode reads: the server's auth mode decides, exactly as over HTTP.
  *
  * @throws UnauthorizedError when the auth refuses the token, PublicMcpError when it lacks the required scopes
  */
@@ -35,7 +35,7 @@ export async function verifyTokenAsLocalRequest(scope: Scope, token: string): Pr
     method: 'POST',
     path: mcpPath,
     url: mcpPath,
-    headers: { host: 'localhost', authorization: `Bearer ${token}` },
+    headers: { host: 'localhost', ...credentialHeader(scope.auth?.options as AuthOptions | undefined, token) },
     query: {},
   };
   const verified = await scope.runFlow('session:verify', { request, sessionless: true });
@@ -47,4 +47,10 @@ export async function verifyTokenAsLocalRequest(scope: Scope, token: string): Pr
     throw new PublicMcpError('The auth token lacks the scopes the server requires', 'INSUFFICIENT_SCOPE', 403);
   }
   return verified.authorization;
+}
+
+function credentialHeader(options: AuthOptions | undefined, token: string): Record<string, string> {
+  if (!options || !isStaticMode(options)) return { authorization: `Bearer ${token}` };
+  const scheme = options.scheme ?? 'Bearer';
+  return { [(options.header ?? 'authorization').toLowerCase()]: scheme ? `${scheme} ${token}` : token };
 }

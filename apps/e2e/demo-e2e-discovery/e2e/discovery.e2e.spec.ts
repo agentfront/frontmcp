@@ -30,6 +30,13 @@ test.describe('File-based registration E2E', () => {
     expect(await mcp.prompts.get('greet', { name: 'Ada' })).toBeSuccessful();
   });
 
+  test('serves a discovered resource template by its uriTemplate', async ({ mcp }) => {
+    const templates = await mcp.resources.listTemplates();
+
+    expect(templates.map((listed) => listed.uriTemplate)).toContain('tickets://{id}');
+    expect(await mcp.resources.read('tickets://42')).toHaveTextContent('Ticket 42');
+  });
+
   test('lets a tool listed in the app win over a discovered one with the same name', async ({ mcp }) => {
     expect((await mcp.tools.call('echo', { text: 'hi' })).json()).toEqual({ echoed: 'hi', by: 'listed' });
   });

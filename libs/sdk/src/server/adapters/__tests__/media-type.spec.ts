@@ -1,0 +1,68 @@
+// Content-Type parameters, read with quoted values kept whole, for the HTTP hosts and the SSE transport.
+import type * as http from 'node:http';
+
+import { charsetParameter, mediaTypeOf, mediaTypeParts } from '../media-type';
+import { isUtf8Json } from '../utf8-json.body';
+
+const requestWith = (contentType?: string) =>
+  ({ headers: contentType === undefined ? {} : { 'content-type': contentType } }) as http.IncomingMessage;
+
+describe('media-type', () => {
+  it('splits only on the semicolons outside quoted values', () => {
+    expect(mediaTypeParts('text/plain; profile="a; charset=legacy"; charset=x')).toEqual([
+      'text/plain',
+      'profile="a; charset=legacy"',
+      'charset=x',
+    ]);
+    expect(mediaTypeParts('text/plain; profile="a\\"; b"; q=1')).toEqual(['text/plain', 'profile="a\\"; b"', 'q=1']);
+  });
+
+  it('reads the media type lower-cased, without its parameters', () => {
+    expect(mediaTypeOf(' Application/JSON ; charset=utf-8')).toBe('application/json');
+  });
+
+  it.each([
+    ['application/json', undefined],
+    ['application/json; charset=UTF-8', 'utf-8'],
+    ['application/json;charset="utf-8"', 'utf-8'],
+    ['application/json; charset = latin1', 'latin1'],
+    ['application/json; profile="a; charset=iso-8859-1"; charset=utf-8', 'utf-8'],
+    ['application/json; profile="a; charset=iso-8859-1"', undefined],
+    ['application/json; charset="utf\\-8"', 'utf-8'],
+  ])('reads the charset of %s as %s', (header, charset) => {
+    expect(charsetParameter(header)).toBe(charset);
+  });
+
+  it('stays linear on a long unterminated quoted value', () => {
+    const header = `application/json; a="${'\\;'.repeat(200_000)}`;
+    const started = performance.now();
+
+    expect(charsetParameter(header)).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+
+describe('isUtf8Json', () => {
+  it.each([
+    'application/json',
+    'application/json; charset=utf-8',
+    'application/json; charset=UTF-8',
+    'application/json;charset="utf-8"',
+    'application/json; charset=utf-8; foo=bar',
+    'APPLICATION/JSON',
+    'application/json; profile="x; charset=latin1"',
+  ])('accepts %s', (contentType) => {
+    expect(isUtf8Json(requestWith(contentType))).toBe(true);
+  });
+
+  it.each([
+    undefined,
+    'text/plain',
+    'application/jsonx',
+    'application/json-seq',
+    'application/json; charset=latin1',
+    'application/json; charset="utf-16le"',
+  ])('refuses %s', (contentType) => {
+    expect(isUtf8Json(requestWith(contentType))).toBe(false);
+  });
+});

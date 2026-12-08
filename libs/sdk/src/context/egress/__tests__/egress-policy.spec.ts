@@ -1,7 +1,7 @@
 /**
  * `fetch.egress` (#1645, BC2-028): by default `this.fetch()` refuses loopback, private, link-local and cloud metadata
  * destinations. `allowPrivate` opens loopback and private ranges, never link-local or metadata; an `allow` entry opens
- * what it names, and a `deny` entry wins over both.
+ * what it names, and a `deny` entry wins over both: a deny address entry applies to the DNS answer of an allowed host too.
  */
 import { EgressPolicy } from '../egress-policy';
 
@@ -75,10 +75,9 @@ describe('EgressPolicy', () => {
       deny: ['blocked.example.com', '*.untrusted.example', '203.0.113.0/24', '10.20.9.0/24'],
     });
 
-    it('allows a listed host without resolving it, and a subdomain a wildcard names', () => {
-      expect(policy.hostVerdict('billing.internal')).toEqual({ kind: 'allowed' });
-      expect(policy.hostVerdict('orders.svc.cluster.local')).toEqual({ kind: 'allowed' });
-      expect(policy.hostVerdict('svc.cluster.local')).toEqual({ kind: 'resolve' });
+    it('allows a subdomain a wildcard names, and resolves a host no entry names', () => {
+      expect(policy.addressesRefusal('orders.svc.cluster.local', [{ address: '10.30.0.1' }])).toBeUndefined();
+      expect(policy.addressesRefusal('svc.cluster.local', [{ address: '10.30.0.1' }])).toContain('private address');
     });
 
     it('allows the addresses an allow CIDR or IP names, metadata included', () => {
@@ -96,6 +95,39 @@ describe('EgressPolicy', () => {
         'listed in fetch.egress.deny (203.0.113.0/24)',
       );
       expect(policy.addressesRefusal('db.internal', [{ address: '10.20.9.1' }])).toContain('fetch.egress.deny');
+    });
+
+    it('resolves a listed host, since a deny address entry still applies to it', () => {
+      expect(policy.hostVerdict('billing.internal')).toEqual({ kind: 'resolve' });
+      expect(policy.addressesRefusal('billing.internal', [{ address: '203.0.113.7' }])).toBe(
+        'billing.internal resolves to 203.0.113.7, listed in fetch.egress.deny (203.0.113.0/24)',
+      );
+    });
+
+    it('applies only the deny entries to the addresses of a listed host', () => {
+      expect(policy.addressesRefusal('billing.internal', [{ address: '10.1.2.3' }])).toBeUndefined();
+      expect(policy.addressesRefusal('orders.svc.cluster.local', [{ address: '127.0.0.1' }])).toBeUndefined();
+      expect(policy.addressesRefusal('orders.svc.cluster.local', [{ address: '10.20.9.4' }])).toContain(
+        'fetch.egress.deny (10.20.9.0/24)',
+      );
+    });
+  });
+
+  describe('allow entries without deny address entries', () => {
+    const policy = new EgressPolicy({ allow: ['billing.internal'], deny: ['blocked.example.com'] });
+
+    it('allows a listed host without resolving it', () => {
+      expect(policy.hostVerdict('billing.internal')).toEqual({ kind: 'allowed' });
+    });
+  });
+
+  describe('allowPrivate with a deny address entry', () => {
+    const policy = new EgressPolicy({ allowPrivate: true, deny: ['127.0.0.2'] });
+
+    it('resolves localhost, so the deny entry applies to it', () => {
+      expect(policy.hostVerdict('localhost')).toEqual({ kind: 'resolve' });
+      expect(policy.addressesRefusal('localhost', [{ address: '127.0.0.1' }])).toBeUndefined();
+      expect(policy.addressesRefusal('localhost', [{ address: '127.0.0.2' }])).toContain('fetch.egress.deny');
     });
   });
 });

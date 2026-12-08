@@ -19,6 +19,7 @@ const idempotencyFile = process.env['IDEMPOTENCY_SQLITE'];
         expectedAudience: process.env['IDP_EXPECTED_AUDIENCE'] ?? idpProviderUrl,
         requiredScopes: [],
         allowAnonymous: false,
+        tenant: 'org',
       }
     : { mode: 'public', sessionTtl: 3600, anonymousScopes: ['anonymous'] },
   idempotency: idempotencyFile ? { store: { sqlite: { path: idempotencyFile } } } : undefined,

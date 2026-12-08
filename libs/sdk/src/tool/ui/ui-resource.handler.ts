@@ -193,7 +193,9 @@ export function handleUIResourceRead(
   // A custom `ui.resourceUri` is advertised verbatim by tools/list, so resolve it back to its tool.
   // Otherwise the standard `ui://widget/{toolName}.html` form.
   const customTool = registry.resolveCustomUri(uri);
-  const widgetParsed = customTool ? { toolName: customTool } : parseWidgetUri(uri);
+  const parsed = customTool ? { toolName: customTool } : parseWidgetUri(uri);
+  // The full name `owner.name` tools/list advertises for a tool whose name another app shares
+  const widgetParsed = parsed && { toolName: registry.registeredToolName(parsed.toolName) };
   if (widgetParsed) {
     // Only tools that declared a UI have a widget. Anything else is not a resource, rather than
     // a placeholder for a tool that does not exist.

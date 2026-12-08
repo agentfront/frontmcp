@@ -31,6 +31,7 @@ import CodeCallPlugin from '../codecall.plugin';
 import type { CodeCallPluginOptionsInput, CodeCallVmRuntime } from '../codecall.types';
 import { KeptValueCalls } from '../kept-values/kept-value-calls';
 import { callIdempotencyKey } from '../runs/call-idempotency-key';
+import { CodeCallRunStore } from '../runs/run-record.store';
 import { CodeCallRunStoreToken, type CodeCallRunRecord } from '../runs/run-record.types';
 import { RunReplay } from '../runs/run-replay';
 import EnclaveService from '../services/enclave.service';
@@ -312,6 +313,29 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
       error: { message: expect.stringContaining('is not paused: it is ok') },
     });
     expect(called('orders.refund')).toBe(1);
+  });
+
+  it('refuses corrected arguments that would not let the pause be kept whole, and keeps the run paused as it was', async () => {
+    const small = { ...options(), runs: { storage: { type: 'memory' as const }, maxRecordBytes: 8 * 1024 } };
+    const client = await open(serverConfig(small), `too-large-${runtime}`);
+    const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
+
+    const refused = await call(client, 'codecall.resume', { runId, arguments: { id: 'o'.repeat(9000), cents: 5 } });
+
+    expect(refused).toMatchObject({
+      status: 'error',
+      error: { message: expect.stringContaining('runs.maxRecordBytes') },
+    });
+    expect(called('orders.refund')).toBe(0);
+    const record = (await call<{ record: CodeCallRunRecord }>(client, 'runs.read', { runId })).record;
+    expect(record).toMatchObject({ status: 'paused', journal: [{}, {}], pause: { call: { position: 3 } } });
+    expect(record.omittedEntries).toBeUndefined();
+    expect(record.pause?.arguments).toBeUndefined();
+    expect(await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 5 } })).toMatchObject({
+      status: 'ok',
+      result: { refund: { refunded: 5 } },
+    });
+    expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
   });
 
   it('pauses again when the resumed call is refused again, keeping the first start and the corrected arguments', async () => {
@@ -604,5 +628,70 @@ describe('resuming on another instance that shares the storage', () => {
     expect(resumed).toMatchObject({ status: 'ok', runId: paused.runId, result: { refund: { refunded: 7 } } });
     expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
     expect(await call(first, 'codecall.resume', { runId: paused.runId })).toMatchObject({ status: 'error' });
+  });
+});
+
+describe('resuming a run paused before the 2.0 rename', () => {
+  const options: CodeCallPluginOptionsInput = { vm: { preset: 'secure', runtime: 'interpreter' } };
+
+  /** Reads paused runs as 1.x kept them: each journaled name in `renamed` has its 1.x spelling. */
+  function readPausedAs1x(renamed: Record<string, string>) {
+    const readPaused = CodeCallRunStore.prototype.readPaused;
+    jest.spyOn(CodeCallRunStore.prototype, 'readPaused').mockImplementation(async function (
+      this: CodeCallRunStore,
+      ...args: Parameters<CodeCallRunStore['readPaused']>
+    ) {
+      const record = await readPaused.apply(this, args);
+      return (
+        record && {
+          ...record,
+          journal: record.journal.map((entry) => ({ ...entry, tool: renamed[entry.tool] ?? entry.tool })),
+        }
+      );
+    });
+  }
+
+  it('replays a journal that names keep and recall codecall:keep and codecall:recall', async () => {
+    const client = await open(serverConfig(options), 'legacy-keep');
+    const script =
+      "await keep('order', { id: 'o1' });\n" +
+      "const kept = await recall('order');\n" +
+      "return await callTool('orders.refund', { id: kept.id, cents: -1 });";
+    const paused = await call(client, 'codecall.execute', { script });
+    expect(paused).toMatchObject({ paused: { call: { position: 3, tool: 'orders.refund' } } });
+    readPausedAs1x({ 'codecall.keep': 'codecall:keep', 'codecall.recall': 'codecall:recall' });
+
+    const resumed = await call(client, 'codecall.resume', { runId: paused.runId, arguments: { id: 'o1', cents: 5 } });
+
+    expect(resumed).toMatchObject({ status: 'ok', result: { refunded: 5 } });
+  });
+
+  it('resumes a run whose script caught a failed call to an owner:name tool, replaying the recorded error', async () => {
+    const client = await open(serverConfig(options), 'failed-probe');
+    const script =
+      "let probe = 'none';\n" +
+      "try { await callTool('missing:probe', {}); } catch (error) { probe = 'failed'; }\n" +
+      "const refund = await callTool('orders.refund', { id: 'o1', cents: -1 });\n" +
+      'return { probe, refund };';
+    const paused = await call(client, 'codecall.execute', { script });
+    expect(paused).toMatchObject({ paused: { call: { position: 2, tool: 'orders.refund' } } });
+
+    const resumed = await call(client, 'codecall.resume', { runId: paused.runId, arguments: { id: 'o1', cents: 5 } });
+
+    expect(resumed).toMatchObject({ status: 'ok', result: { probe: 'failed', refund: { refunded: 5 } } });
+  });
+
+  it('refuses, without running anything, a run whose journal names a tool by its 1.x owner:name', async () => {
+    const client = await open(serverConfig(options), 'legacy-tool');
+    const paused = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
+    readPausedAs1x({ 'orders.get': 'shop:orders.get' });
+    calls.length = 0;
+
+    const resumed = await call(client, 'codecall.resume', { runId: paused.runId, arguments: { id: 'o1', cents: 7 } });
+
+    expect(resumed).toMatchObject({ status: 'denied', runId: paused.runId });
+    expect((resumed as { reason?: string }).reason).toContain('"shop:orders.get" is named as FrontMCP 1.x named it');
+    expect((resumed as { reason?: string }).reason).toContain('("shop.orders.get")');
+    expect(calls).toEqual([]);
   });
 });

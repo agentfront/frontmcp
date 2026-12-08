@@ -531,6 +531,10 @@ export interface DirectClient {
    *
    * On every platform but raw, a result with `isError` rejects with `ToolCallError`, which holds it.
    *
+   * A name `listTools()` gave the model calls the tool it was given to, for the client's life. When an MCP tool name
+   * is also a name `listTools()` gave another tool (a later list added a tool `a_b` after `a.b` was listed as `a_b`),
+   * the given name wins: that MCP tool is called by the name the later `listTools()` gave it.
+   *
    * @param name - Tool name, or the name `listTools()` gave the model
    * @param args - Tool arguments
    * @param options - Call options, such as `onProgress`

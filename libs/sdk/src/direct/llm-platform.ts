@@ -281,11 +281,18 @@ export function formatToolsForPlatform(
 
 /**
  * The two-way map between the MCP names of `tools` and the names `platform` gets: the names themselves for `raw`,
- * names the provider's function-name rule accepts for the others.
+ * names the provider's function-name rule accepts for the others. With `earlier`, the names it gave keep their tools.
  */
-export function providerToolNamesFor(tools: Pick<McpTool, 'name'>[], platform: LLMPlatform): ProviderToolNames {
-  if (platform === 'raw') return { toProvider: (name) => name, toMcp: (name) => name };
-  return mapProviderToolNames(tools.map((tool) => tool.name));
+export function providerToolNamesFor(
+  tools: Pick<McpTool, 'name'>[],
+  platform: LLMPlatform,
+  earlier?: ProviderToolNames,
+): ProviderToolNames {
+  if (platform === 'raw') return { toProvider: (name) => name, toMcp: (name) => name, assigned: new Map() };
+  return mapProviderToolNames(
+    tools.map((tool) => tool.name),
+    earlier,
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

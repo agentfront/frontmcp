@@ -65,6 +65,10 @@ The prototype this package grew from was measured on 1,515 generated schemas, bu
 
 The work isn't removed, it's moved: each schema costs more the first time it's parsed. Lazy schemas pay off when a process starts often and uses only some of its schemas. The benchmark, with its method and full results, is in [`apps/poc-lazy-zod`](https://github.com/agentfront/frontmcp/blob/main/apps/poc-lazy-zod/results/README.md).
 
+### Zod under `require()`
+
+Under `require()` on Node.js, this package runs zod from its own bundle, `dist/zod.js` (also exported as `@frontmcp/lazy-zod/zod`): one ASCII file, so V8 keeps its source at one byte per character, whose `locales` read each locale but English from the `zod` package the first time it is used, instead of loading all 63 at start-up. A FrontMCP server therefore loads no file of the `zod` package. The ESM build imports `zod` itself. Schemas built with either copy compose: zod keeps its registry (`.describe()`, `.meta()`) and its config (`z.config()`, locales) on `globalThis`, and checks `instanceof` by the traits a schema has. Messages are zod's own. Zod's license is in `dist/zod.LICENSE`.
+
 ## Docs
 
 - [`z`, `eagerZ` and `lazyZ`](https://frontmcp.dev/reference/sdk#z-eagerz-and-lazyz): how FrontMCP uses this package

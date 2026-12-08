@@ -84,6 +84,52 @@ describe('skill search by embeddings', () => {
     expect(warn.mock.calls[0][0]).toMatch(/could not use embedding model "acme\/minilm" \(.*fetch failed\)/);
   });
 
+  it('demotes the skills close to an anti-query', async () => {
+    EmbeddingService.setTransformersModule(conceptModel);
+    const warn = jest.fn();
+    const provider = await providerWith({ embeddings: {}, logger: { warn } });
+
+    const plain = ids(await provider.search('bill the customer and ship it'));
+    const without = ids(await provider.search('bill the customer and ship it', { negativeQuery: 'invoice billing' }));
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(plain[0]).toBe('send-invoice');
+    expect(without).toEqual(['roll-out']);
+  });
+
+  it('closes the embedding index on dispose, and builds a new one for the next search', async () => {
+    EmbeddingService.setTransformersModule(conceptModel);
+    const provider = await providerWith({ embeddings: {} });
+    await provider.search('bill the customer');
+    const internals = provider as unknown as { embeddingIndexLoading?: Promise<{ close(): Promise<void> }> };
+    const index = await internals.embeddingIndexLoading;
+    const close = jest.spyOn(index as { close(): Promise<void> }, 'close');
+
+    await provider.dispose();
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(internals.embeddingIndexLoading).toBeUndefined();
+    await provider.initialize();
+    for (const content of SKILLS) await provider.add(content);
+    expect(ids(await provider.search('bill the customer'))).toEqual(['send-invoice']);
+  });
+
+  it('does not search by embeddings with the tfidf strategy, whatever the memory options carry', async () => {
+    EmbeddingService.setTransformersModule(offlineModel);
+    const warn = jest.fn();
+    const { provider } = createSkillStorageProvider({
+      provider: 'vectordb',
+      vectordb: { strategy: 'tfidf' },
+      memory: { embeddings: { modelName: 'acme/minilm' } },
+      logger: { warn, debug: jest.fn(), error: jest.fn(), info: jest.fn() },
+    } as never);
+    await provider.initialize();
+    for (const content of SKILLS) await (provider as MemorySkillProvider).add(content);
+
+    expect(ids(await provider.search('invoice'))).toEqual(['send-invoice']);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("is what createSkillStorageProvider's vectordb storage searches with", async () => {
     EmbeddingService.setTransformersModule(conceptModel);
     const { provider, type } = createSkillStorageProvider({ provider: 'vectordb' });

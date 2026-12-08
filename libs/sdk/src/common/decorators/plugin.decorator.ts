@@ -4,13 +4,14 @@ import { InvalidDecoratorMetadataError } from '../../errors/decorator.errors';
 import { frontMcpPluginMetadataSchema, type PluginMetadata } from '../metadata';
 import { FrontMcpPluginTokens } from '../tokens';
 import { registerEnforcedMetadataKeys } from '../utils/enforced-metadata.utils';
+import { PARSE_ONCE } from '../utils/parse-once';
 
 /**
  * Decorator that marks a class as a McpPlugin and provides metadata
  */
 function FrontMcpPlugin(providedMetadata: PluginMetadata): ClassDecorator {
   return (target: Function) => {
-    const { error, data: metadata } = frontMcpPluginMetadataSchema.safeParse(providedMetadata);
+    const { error, data: metadata } = frontMcpPluginMetadataSchema.safeParse(providedMetadata, PARSE_ONCE);
     if (error) {
       const formatted = error.format();
       if (formatted.providers) {

@@ -127,7 +127,8 @@ export async function verifyDpopProof(check: DpopProofCheck): Promise<VerifiedDp
 
   const jkt = await jose.calculateJwkThumbprint(jwk, 'sha256');
   if (check.expectedJkt !== undefined && jkt !== check.expectedJkt) throw new DpopProofError('wrong_key');
-  if (check.claimOnce && !(await check.claimOnce(`dpop:${sha256Hex(`${jkt}\n${jti}`)}`, maxAge * 2 * 1000))) {
+  const claimTtlMs = (maxAge * 2 + 1) * 1000;
+  if (check.claimOnce && !(await check.claimOnce(`dpop:${sha256Hex(`${jkt}\n${jti}`)}`, claimTtlMs))) {
     throw new DpopProofError('replayed');
   }
   return { jkt, jti };
@@ -199,12 +200,11 @@ export class DpopKey {
 /**
  * A `fetch` that presents a DPoP-bound access token: `Authorization: DPoP <token>` and a fresh proof on every request.
  * When the server answers `use_dpop_nonce` with a `DPoP-Nonce`, it retries once with that nonce and keeps it
- * (SEP-1932). Pass it as an MCP client transport's `fetch`.
+ * (SEP-1932); a `Request` body over 1 MiB is streamed once and not retried. Pass it as an MCP client transport's `fetch`.
  */
 export function dpopFetch(key: DpopKey, accessToken: string, baseFetch: typeof fetch = fetch): typeof fetch {
   let nonce: string | undefined;
-  const send = async (input: RequestInfo | URL, init: RequestInit | undefined) => {
-    const request = new Request(input, init);
+  const send = async (request: Request) => {
     const headers = new Headers(request.headers);
     headers.set('authorization', `DPoP ${accessToken}`);
     headers.set('dpop', await key.proof(request.method, request.url, { accessToken, nonce }));
@@ -213,10 +213,49 @@ export function dpopFetch(key: DpopKey, accessToken: string, baseFetch: typeof f
     return response;
   };
   return async (input, init) => {
-    const retryable = init?.body === undefined || typeof init.body === 'string';
-    const response = await send(input, init);
+    const { request, replay } = await withReplay(new Request(input, init), init);
+    const response = await send(request);
     const challenge = response.headers.get('www-authenticate') ?? '';
-    if (response.status !== 401 || !retryable || !challenge.includes('use_dpop_nonce')) return response;
-    return send(input, init);
+    if (response.status !== 401 || !replay || !challenge.includes('use_dpop_nonce')) return response;
+    return send(replay);
   };
+}
+
+const MAX_REPLAY_BODY_BYTES = 1024 * 1024;
+
+async function withReplay(
+  request: Request,
+  init: RequestInit | undefined,
+): Promise<{ request: Request; replay?: Request }> {
+  if (request.body === null || typeof init?.body === 'string') return { request, replay: request.clone() };
+  if (init?.body !== undefined && init.body !== null) return { request };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      const body = new Uint8Array(size);
+      let offset = 0;
+      for (const chunk of chunks) {
+        body.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return { request: new Request(request, { body }), replay: new Request(request, { body }) };
+    }
+    chunks.push(value);
+    size += value.byteLength;
+    if (size > MAX_REPLAY_BODY_BYTES) {
+      const rest = new ReadableStream<Uint8Array>({
+        start: (controller) => chunks.splice(0).forEach((chunk) => controller.enqueue(chunk)),
+        pull: async (controller) => {
+          const next = await reader.read();
+          if (next.done) controller.close();
+          else controller.enqueue(next.value);
+        },
+        cancel: (reason) => reader.cancel(reason),
+      });
+      return { request: new Request(request, { body: rest, duplex: 'half' } as RequestInit) };
+    }
+  }
 }

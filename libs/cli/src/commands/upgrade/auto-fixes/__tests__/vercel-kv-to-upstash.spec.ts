@@ -109,4 +109,74 @@ describe('vercel-kv-to-upstash automatic fix (BC2-052)', () => {
     );
     expect(report.notes.map((note) => note.line)).toEqual([1, 2]);
   });
+
+  it('follows options held in a variable to the plugin or storage call that takes them', () => {
+    const source = [
+      "const remember = { type: 'vercel-kv' as const };",
+      'RememberPlugin.init(remember);',
+      "const store = { type: 'vercel-kv' } satisfies StorageConfig;",
+      'await createStorage(store);',
+      '',
+    ].join('\n');
+    const expected = [
+      "const remember = { type: 'upstash' as const, url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] };",
+      'RememberPlugin.init(remember);',
+      "const store = { type: 'upstash', upstash: { url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] } } satisfies StorageConfig;",
+      'await createStorage(store);',
+      '',
+    ].join('\n');
+
+    const { output, report } = transform(source);
+
+    expect(output).toBe(expected);
+    expect(report.notes).toEqual([]);
+  });
+
+  it('notes a config whose consumer is not in the file, and adds no connection to it', () => {
+    const source = [
+      "export const options = { type: 'vercel-kv' };",
+      "const either = { type: 'vercel-kv' };",
+      'RememberPlugin.init(either);',
+      'await createStorage(either);',
+      '',
+    ].join('\n');
+
+    const { output, report } = transform(source);
+
+    expect(output).toBe(source.replace(/vercel-kv/g, 'upstash'));
+    expect(report.notes.map((note) => [note.line, note.message])).toEqual([
+      [1, expect.stringContaining('consumer is not in this file')],
+      [2, expect.stringContaining('consumer is not in this file')],
+    ]);
+  });
+
+  it('expands a shorthand vercelKv block to upstash, and notes it', () => {
+    const source = "const store = await createStorage({ type: 'vercel-kv', vercelKv });\n";
+
+    const { output, report } = transform(source);
+
+    expect(output).toBe("const store = await createStorage({ type: 'upstash', upstash: vercelKv });\n");
+    expect(report.notes).toEqual([
+      expect.objectContaining({ line: 1, message: expect.stringContaining('KV_REST_API_URL') }),
+    ]);
+  });
+
+  it('adds @upstash/redis on a rerun, when an earlier run wrote the source but not the package.json', () => {
+    const { manifest, report } = transform(
+      "RememberPlugin.init({ type: 'upstash', url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] });\n",
+      { name: 'server', dependencies: { '@vercel/kv': '^3.0.0' } },
+    );
+
+    expect(JSON.parse(manifest).dependencies).toEqual({ '@vercel/kv': '^3.0.0', '@upstash/redis': '^1.34.0' });
+    expect(report.changedFiles).toEqual([MANIFEST]);
+  });
+
+  it('leaves a package that names no Upstash store and changed nothing alone', () => {
+    const { manifest } = transform("const store = { type: 'redis' };\n", {
+      name: 'server',
+      dependencies: { '@vercel/kv': '^3.0.0' },
+    });
+
+    expect(JSON.parse(manifest).dependencies).toEqual({ '@vercel/kv': '^3.0.0' });
+  });
 });

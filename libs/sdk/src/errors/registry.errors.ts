@@ -67,6 +67,20 @@ export class ToolNameConflictError extends InternalMcpError {
 }
 
 /**
+ * Thrown at startup, or when a tool is registered at runtime, when two tools could not be told apart by name: one's
+ * name is the other's full name `owner.name`, two share one full name, or a name two apps share gives a full name
+ * longer than MCP allows.
+ */
+export class ToolNameCollisionError extends InternalMcpError {
+  readonly collisions: string[];
+
+  constructor(collisions: string[]) {
+    super(`Tool name collision: ${collisions.join('; ')}. Rename one of the tools.`, 'TOOL_NAME_COLLISION');
+    this.collisions = collisions;
+  }
+}
+
+/**
  * Thrown at startup, or when a tool is registered at runtime, when a tool alias (`@Tool({ aliases })`) is also a
  * tool's name or another tool's alias in the server.
  */
@@ -128,6 +142,18 @@ export class FlowNameConflictError extends InternalMcpError {
       `Flow "${flowName}" is already registered by ${registered}, so ${replacing} cannot take its name. ` +
         'Give the flow a name of its own, or hook the stages of the registered one.',
       'FLOW_NAME_CONFLICT',
+    );
+  }
+}
+
+/** Thrown at startup when one flow class is registered for two owners (two apps, or an app and the server). */
+export class FlowOwnerConflictError extends InternalMcpError {
+  constructor(flowName: string, registeredOwner: string, replacingOwner: string) {
+    super(
+      `Flow "${flowName}" is already registered for ${registeredOwner}, so ${replacingOwner} cannot register it too. ` +
+        "A flow runs with one owner's providers and plugin hooks: declare it in one place, or give each owner a " +
+        'flow of its own.',
+      'FLOW_OWNER_CONFLICT',
     );
   }
 }

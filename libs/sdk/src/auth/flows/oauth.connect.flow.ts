@@ -30,6 +30,7 @@ import {
   buildConnectSuccessPage,
   builtInAuthPageHeaders,
   ConnectLinkGuard,
+  credentialUserOwner,
   escapeHtml,
   isAnonymousSubject,
   resumeOwnerOf,
@@ -43,6 +44,7 @@ import {
   type CredentialResumePayload,
   type LoginConfig,
   type LoginFieldConfig,
+  type UserStoreOwner,
 } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
@@ -66,7 +68,7 @@ import {
   type AuthProvidersConnectLink,
 } from '../vault/auth-providers.connect';
 import { CREDENTIAL_CHANGES } from '../vault/credential-changes.token';
-import { requestSignedInAs } from './signin-binding.utils';
+import { requestOpensConnectPage } from './signin-binding.utils';
 
 const inputSchema = httpInputSchema;
 
@@ -177,6 +179,8 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       await this.handleProviderConnect(connectPages, connectLink, method, token, fields ?? {});
       return;
     }
+    const expiredLink = connectPages?.expiredLink(token);
+    if (expiredLink) this.noteConnect(expiredLink, 'expired');
 
     const localAuth = this.scope.auth as LocalPrimaryAuth;
     const payload = localAuth.secret ? this.verifyToken(token, localAuth) : null;
@@ -203,7 +207,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       return;
     }
 
-    if (this.refusedForBrowser(payload.sub, payload.account)) return;
+    if (this.refusedForBrowser(resumeOwnerOf(payload), payload.account)) return;
 
     const localOptions = localAuth.options as {
       login?: LoginConfig;
@@ -334,8 +338,9 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
         }),
       );
 
-    const sub = link.user.principalIssuer === undefined ? link.user.sub : undefined;
-    if (this.refusedForBrowser(sub, link.account, () => this.noteConnect(link, 'signed_in_browser_required'))) {
+    // A user of another issuer never signs in in a browser here
+    const owner = link.user.principalIssuer === undefined ? credentialUserOwner(link.user) : undefined;
+    if (this.refusedForBrowser(owner, link.account, () => this.noteConnect(link, 'signed_in_browser_required'))) {
       return;
     }
     if (method === 'GET') {
@@ -385,13 +390,17 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * In local and remote mode, refuses a page opened in a browser that didn't sign in to this server as `sub` (or for
+   * In local and remote mode, refuses a page opened in a browser that didn't sign in to this server as `owner` (or for
    * a user no browser sign-in here can name), before any attempt is taken, so the link stays usable for its user.
    */
-  private refusedForBrowser(sub: string | undefined, account: string | undefined, onRefused?: () => void): boolean {
+  private refusedForBrowser(
+    owner: UserStoreOwner | undefined,
+    account: string | undefined,
+    onRefused?: () => void,
+  ): boolean {
     const localAuth = this.scope.auth as Partial<LocalPrimaryAuth>;
-    if (localAuth.requiresSignedInBrowser !== true || !localAuth.signingSecret) return false;
-    if (sub !== undefined && requestSignedInAs(this.rawInput.request, sub, localAuth.signingSecret)) return false;
+    const bound = localAuth.requiresSignedInBrowser === true;
+    if (requestOpensConnectPage(this.rawInput.request, bound, owner, localAuth.signingSecret ?? '')) return false;
     onRefused?.();
     const user = account ?? 'the user it was made for';
     this.respond(

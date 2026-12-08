@@ -1,6 +1,7 @@
 /**
  * #1627: a job declared with Valibot and a workflow declared with ArkType list their JSON Schema, run with valid
- * input, and answer invalid input with INVALID_INPUT and the issue paths.
+ * input, and answer invalid input with INVALID_INPUT and the issue paths. A job's output schema may validate
+ * asynchronously.
  */
 import { expect, test } from '@frontmcp/testing';
 
@@ -43,6 +44,23 @@ test.describe('Standard Schema jobs and workflows', () => {
 
     expect(result).toBeError('INVALID_INPUT');
     expect(issuePathsOf(result.text() ?? '')).toEqual([['city'], ['days']]);
+  });
+
+  test('a job whose output schema transforms asynchronously completes with the transformed result', async ({ mcp }) => {
+    const result = await mcp.tools.call('execute_job', { name: 'round-hours', input: { hours: 20.6 } });
+
+    expect(result).toBeSuccessful();
+    expect(result.json<{ state: string; result: unknown }>()).toMatchObject({
+      state: 'completed',
+      result: { hours: 21 },
+    });
+  });
+
+  test('a job whose asynchronous output schema refuses its result fails', async ({ mcp }) => {
+    const result = await mcp.tools.call('execute_job', { name: 'round-hours', input: {} });
+
+    expect(result).toBeError();
+    expect(result.text()).not.toContain('Encountered Promise');
   });
 
   test('an ArkType workflow passes its parsed input to its steps', async ({ mcp }) => {

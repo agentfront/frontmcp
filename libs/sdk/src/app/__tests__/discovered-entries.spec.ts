@@ -2,10 +2,22 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 
-import { App, LogLevel, Prompt, PromptContext, Resource, ResourceContext, Tool, ToolContext, tool } from '../../common';
+import {
+  App,
+  LogLevel,
+  Prompt,
+  PromptContext,
+  Resource,
+  ResourceContext,
+  ResourceTemplate,
+  Tool,
+  tool,
+  ToolContext,
+} from '../../common';
 import { DiscoveredEntryConflictError, InvalidDiscoveredEntryError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
-import { withDiscoveredEntries } from '../discovered-entries';
+import { assertStaticStartupConfig } from '../../front-mcp/static-startup.check';
+import { listsWithDiscovered, withDiscoveredEntries } from '../discovered-entries';
 
 @Tool({ name: 'add', inputSchema: { a: z.number(), b: z.number() } })
 class AddTool extends ToolContext {
@@ -29,6 +41,20 @@ const multiply = tool({ name: 'multiply', inputSchema: { a: z.number(), b: z.num
 class ReadmeResource extends ResourceContext {
   async execute() {
     return { contents: [{ uri: 'docs://readme', text: 'hello' }] };
+  }
+}
+
+@ResourceTemplate({ name: 'ticket', uriTemplate: 'tickets://{id}', mimeType: 'text/plain' })
+class TicketTemplate extends ResourceContext<{ id: string }> {
+  async execute(uri: string) {
+    return { contents: [{ uri, text: 'ticket' }] };
+  }
+}
+
+@Tool({ name: 'add', inputSchema: {}, authorities: 'admin' })
+class GuardedAddTool extends ToolContext {
+  async execute() {
+    return { guarded: true };
   }
 }
 
@@ -69,6 +95,68 @@ describe('discovered entries (#1639)', () => {
         },
       }),
     ).toThrow(new DiscoveredEntryConflictError('tool', 'add', 'src/tools/add.tool.ts', 'src/tools/math/add.tool.ts'));
+  });
+
+  it('takes the explicit entry when two discovered files share its name', () => {
+    const merged = withDiscoveredEntries({
+      tools: [ListedAddTool],
+      discover: {
+        tools: [
+          { file: 'src/tools/add.tool.ts', entry: AddTool },
+          { file: 'src/tools/math/add.tool.ts', entry: GuardedAddTool },
+        ],
+      },
+    });
+
+    expect(merged.tools).toEqual([ListedAddTool]);
+  });
+
+  it('adds a discovered resource template, by its uriTemplate, beside a listed one', () => {
+    const merged = withDiscoveredEntries({
+      resources: [TicketTemplate],
+      discover: {
+        resources: [
+          { file: 'src/resources/readme.resource.ts', entry: ReadmeResource },
+          { file: 'src/resources/ticket.resource.ts', entry: TicketTemplate },
+        ],
+      },
+    });
+
+    expect(merged.resources).toEqual([TicketTemplate, ReadmeResource]);
+  });
+
+  it('leaves out of the static scan a discovered entry an explicit one overrides', () => {
+    const metadata = {
+      tools: [ListedAddTool],
+      resources: [TicketTemplate],
+      discover: {
+        tools: [
+          { file: 'src/tools/add.tool.ts', entry: GuardedAddTool },
+          { file: 'src/tools/multiply.tool.ts', entry: multiply },
+        ],
+        resources: [{ file: 'src/resources/ticket.resource.ts', entry: TicketTemplate }],
+      },
+    };
+
+    expect(listsWithDiscovered(metadata)).toMatchObject({
+      tools: [ListedAddTool, multiply],
+      resources: [TicketTemplate],
+    });
+
+    @App({ name: 'calc', tools: metadata.tools, discover: metadata.discover })
+    class CalcApp {}
+    expect(() =>
+      assertStaticStartupConfig({ info: { name: 'discover', version: '1.0.0' }, apps: [CalcApp] }),
+    ).not.toThrow();
+  });
+
+  it('still scans the authorities of a discovered entry nothing overrides', () => {
+    @App({ name: 'calc', discover: { tools: [{ file: 'src/tools/add.tool.ts', entry: GuardedAddTool }] } })
+    class CalcApp {}
+
+    expect(() => assertStaticStartupConfig({ info: { name: 'discover', version: '1.0.0' }, apps: [CalcApp] })).toThrow(
+      /authorities/,
+    );
   });
 
   it('fails on a discovered file whose default export is not of its folder', () => {

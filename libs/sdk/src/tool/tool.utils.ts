@@ -25,6 +25,7 @@ import {
 import { InvalidEntityError, InvalidOutputError } from '../errors';
 import { isPackageSpecifier, parsePackageSpecifier } from '../esm-loader/package-specifier';
 import {
+  asObjectOutputSchema,
   bridgedSchemaSource,
   isZodRawShape as isEntryZodRawShape,
   isStandardSchema,
@@ -150,14 +151,77 @@ export function isCallToolResult(value: unknown): value is ParsedToolResult {
   return true;
 }
 
+/** A schema parse an output step needs: the sync driver runs `safeParse`, the async one `safeParseAsync`. */
+interface OutputParse {
+  schema: z.ZodType;
+  value: unknown;
+}
+
+type OutputParseResult = ReturnType<z.ZodType['safeParse']>;
+
+type OutputSteps<Result> = Generator<OutputParse, Result, OutputParseResult>;
+
+function* safeParseStep(schema: z.ZodType, value: unknown): OutputSteps<OutputParseResult> {
+  return yield { schema, value };
+}
+
+/** Run the parses `steps` asks for; a validator that throws throws inside `steps`, where a step may catch it. */
+function runOutputSteps<Result>(steps: OutputSteps<Result>): Result {
+  let step = steps.next();
+  while (!step.done) {
+    let parsed: OutputParseResult;
+    try {
+      parsed = step.value.schema.safeParse(step.value.value);
+    } catch (error) {
+      step = steps.throw(error);
+      continue;
+    }
+    step = steps.next(parsed);
+  }
+  return step.value;
+}
+
+async function runOutputStepsAsync<Result>(steps: OutputSteps<Result>): Promise<Result> {
+  let step = steps.next();
+  while (!step.done) {
+    let parsed: OutputParseResult;
+    try {
+      parsed = await step.value.schema.safeParseAsync(step.value.value);
+    } catch (error) {
+      step = steps.throw(error);
+      continue;
+    }
+    step = steps.next(parsed);
+  }
+  return step.value;
+}
+
+/** The CallToolResult for a tool's raw result; a schema whose validator is asynchronous needs {@link buildParsedToolResultAsync}. */
 export function buildParsedToolResult(
   declaredDescriptor: any,
   raw: unknown,
   options: OutputParseOptions = {},
 ): ParsedToolResult {
+  return runOutputSteps(parsedToolResultSteps(declaredDescriptor, raw, options));
+}
+
+/** {@link buildParsedToolResult}, awaiting a Standard Schema validator or a Zod refinement that is asynchronous. */
+export function buildParsedToolResultAsync(
+  declaredDescriptor: unknown,
+  raw: unknown,
+  options: OutputParseOptions = {},
+): Promise<ParsedToolResult> {
+  return runOutputStepsAsync(parsedToolResultSteps(declaredDescriptor, raw, options));
+}
+
+function* parsedToolResultSteps(
+  declaredDescriptor: any,
+  raw: unknown,
+  options: OutputParseOptions,
+): OutputSteps<ParsedToolResult> {
   const descriptor = withZodSchemas(declaredDescriptor);
-  if (isReturnedCallToolResult(descriptor, raw)) {
-    return withDeclaredStructuredContent(descriptor, raw, options);
+  if (yield* returnedCallToolResultSteps(descriptor, raw, options)) {
+    return yield* withDeclaredStructuredContent(descriptor, raw as ParsedToolResult, options);
   }
 
   const content: ContentBlock[] = [];
@@ -177,12 +241,17 @@ export function buildParsedToolResult(
     const parsedItems: Array<{ blocks: ContentBlock[]; parsedValue?: any; isPrimitive: boolean }> = [];
 
     // Parse all items first
-    descriptor.forEach((singleDescriptor: any, idx: number) => {
+    for (const [idx, singleDescriptor] of descriptor.entries()) {
       const value = values[idx];
-      const { blocks, parsedValue, isPrimitive } = parseSingleValue(singleDescriptor, value, options, String(idx));
+      const { blocks, parsedValue, isPrimitive } = yield* parseSingleValue(
+        singleDescriptor,
+        value,
+        options,
+        String(idx),
+      );
       parsedItems.push({ blocks, parsedValue, isPrimitive });
       content.push(...blocks);
-    });
+    }
 
     // Check if we have at least one non-primitive item
     const hasNonPrimitive = parsedItems.some((item) => !item.isPrimitive);
@@ -216,7 +285,7 @@ export function buildParsedToolResult(
       });
     }
   } else {
-    const { blocks, parsedValue, isPrimitive } = parseSingleValue(descriptor, raw, options);
+    const { blocks, parsedValue, isPrimitive } = yield* parseSingleValue(descriptor, raw, options);
     content.push(...blocks);
 
     // Single item: wrap primitives in {content: value}, use objects directly
@@ -247,10 +316,32 @@ export function buildParsedToolResult(
  * Whether `raw` is a `CallToolResult` the tool returned, not its own data: a value with an empty `content` list and no
  * `structuredContent` that the tool's object `outputSchema` accepts is the tool's data.
  */
-export function isReturnedCallToolResult(descriptor: unknown, raw: unknown): raw is ParsedToolResult {
+export function isReturnedCallToolResult(
+  descriptor: unknown,
+  raw: unknown,
+  options: Pick<OutputParseOptions, 'outputJsonSchema'> = {},
+): raw is ParsedToolResult {
+  return runOutputSteps(returnedCallToolResultSteps(withZodSchemas(descriptor), raw, options));
+}
+
+/** {@link isReturnedCallToolResult}, awaiting an asynchronous validator. */
+export function isReturnedCallToolResultAsync(
+  descriptor: unknown,
+  raw: unknown,
+  options: Pick<OutputParseOptions, 'outputJsonSchema'> = {},
+): Promise<boolean> {
+  return runOutputStepsAsync(returnedCallToolResultSteps(withZodSchemas(descriptor), raw, options));
+}
+
+function* returnedCallToolResultSteps(
+  descriptor: unknown,
+  raw: unknown,
+  options: Pick<OutputParseOptions, 'outputJsonSchema'>,
+): OutputSteps<boolean> {
   if (!isCallToolResult(raw)) return false;
   if (raw.content.length > 0 || raw.structuredContent !== undefined || raw.isError) return true;
-  return !structuredOutputSchemaOf(withZodSchemas(descriptor))?.safeParse(raw).success;
+  const schema = structuredOutputSchemaOf(descriptor, options.outputJsonSchema);
+  return !schema || !(yield* safeParseStep(schema, raw)).success;
 }
 
 /** An output descriptor with each Standard Schema or JSON Schema object in it as the Zod schema that validates through it. */
@@ -274,15 +365,15 @@ export function asElicitationFallback<Answer extends object>(answer: Answer): An
  * A CallToolResult the tool returned itself, its `structuredContent` parsed against the tool's object
  * `outputSchema` and undeclared-keys policy, and the text block that repeats it rebuilt to match.
  */
-function withDeclaredStructuredContent(
+function* withDeclaredStructuredContent(
   descriptor: unknown,
   result: ParsedToolResult,
   options: OutputParseOptions,
-): ParsedToolResult {
-  const schema = structuredOutputSchemaOf(descriptor);
+): OutputSteps<ParsedToolResult> {
+  const schema = structuredOutputSchemaOf(descriptor, options.outputJsonSchema);
   if (!schema || result.isError || elicitationFallbacks.has(result)) return result;
   const { structuredContent } = result;
-  const parsed = declaredStructuredContent(schema, structuredContent);
+  const parsed = yield* declaredStructuredContent(schema, structuredContent);
   if ('error' in parsed) {
     if (
       resolveStructuredContentValidation({ validateStructuredContent: options.validateStructuredContent }) === 'enforce'
@@ -329,14 +420,14 @@ function isSameJson(left: unknown, right: unknown): boolean {
 }
 
 /** The declared part of a returned `structuredContent`, or why it misses the `outputSchema` (a missing one does). */
-function declaredStructuredContent(
+function* declaredStructuredContent(
   schema: z.ZodType,
   structuredContent: unknown,
-): { declared: unknown } | { error: InvalidOutputError } {
+): OutputSteps<{ declared: unknown } | { error: InvalidOutputError }> {
   if (structuredContent === undefined)
     return { error: new InvalidOutputError({ reason: 'missing structuredContent' }) };
   try {
-    return { declared: parseDeclaredOutput(schema, structuredContent) };
+    return { declared: yield* parseDeclaredOutput(schema, structuredContent) };
   } catch (error) {
     return { error: error instanceof InvalidOutputError ? error : new InvalidOutputError() };
   }
@@ -357,34 +448,53 @@ const SHAPE_KEEPING_WRAPPERS: ReadonlySet<string> = new Set([
  * Whether a schema answers a JSON object, as a `CallToolResult`'s `structuredContent` is: an object or a record, a
  * union or an intersection of nothing else, a pipe from one, or one of them behind `z.lazy()` or a shape-keeping wrapper.
  */
-function answersObject(schema: unknown, lazies: ReadonlySet<object> = new Set()): boolean {
+function answersObject(
+  schema: unknown,
+  outputJsonSchema?: Record<string, unknown>,
+  lazies: ReadonlySet<object> = new Set(),
+): boolean {
   const bridgeSource = bridgedSchemaSource(schema);
-  if (bridgeSource) return describesObject(bridgeSource);
+  if (bridgeSource) return describesObject(bridgeSource, outputJsonSchema);
   const def = (schema as { _zod?: { def?: Record<string, unknown> } } | null | undefined)?._zod?.def;
   if (!def) return false;
   const type = String(def['type']);
   if (type === 'object' || type === 'record') return true;
   if (type === 'lazy') {
-    return !lazies.has(def) && answersObject((def['getter'] as () => unknown)(), new Set([...lazies, def]));
+    const inner = (def['getter'] as () => unknown)();
+    return !lazies.has(def) && answersObject(inner, undefined, new Set([...lazies, def]));
   }
-  if (type === 'pipe') return answersObject(def['in'], lazies);
-  if (type === 'union') return (def['options'] as unknown[]).every((option) => answersObject(option, lazies));
-  if (type === 'intersection') return answersObject(def['left'], lazies) && answersObject(def['right'], lazies);
-  return SHAPE_KEEPING_WRAPPERS.has(type) && answersObject(def['innerType'], lazies);
+  if (type === 'pipe') return answersObject(def['in'], undefined, lazies);
+  if (type === 'union') {
+    return (def['options'] as unknown[]).every((option) => answersObject(option, undefined, lazies));
+  }
+  if (type === 'intersection') {
+    return answersObject(def['left'], undefined, lazies) && answersObject(def['right'], undefined, lazies);
+  }
+  return SHAPE_KEEPING_WRAPPERS.has(type) && answersObject(def['innerType'], undefined, lazies);
 }
 
-/** Whether a Standard Schema or JSON Schema output describes a JSON object. */
-function describesObject(source: NonNullable<ReturnType<typeof bridgedSchemaSource>>): boolean {
+/**
+ * Whether a Standard Schema or JSON Schema output describes a JSON object, as tools/list decides it: by the tool's
+ * `outputJsonSchema` when set, else the schema's own, an object or a union or `$ref` of objects only.
+ */
+function describesObject(
+  source: NonNullable<ReturnType<typeof bridgedSchemaSource>>,
+  outputJsonSchema: Record<string, unknown> | undefined,
+): boolean {
   try {
-    return source.jsonSchema('output')?.['type'] === 'object';
+    const json = outputJsonSchema ?? source.jsonSchema('output');
+    return json !== undefined && asObjectOutputSchema(json) !== null;
   } catch {
     return false;
   }
 }
 
 /** The schema an output descriptor gives `structuredContent` as a whole; none for a scalar, a list or a literal. */
-function structuredOutputSchemaOf(descriptor: unknown): z.ZodType | undefined {
-  if (descriptor instanceof z.ZodType) return answersObject(descriptor) ? descriptor : undefined;
+function structuredOutputSchemaOf(
+  descriptor: unknown,
+  outputJsonSchema?: Record<string, unknown>,
+): z.ZodType | undefined {
+  if (descriptor instanceof z.ZodType) return answersObject(descriptor, outputJsonSchema) ? descriptor : undefined;
   return !Array.isArray(descriptor) && isZodRawShape(descriptor) ? z.object(descriptor) : undefined;
 }
 
@@ -396,12 +506,12 @@ function structuredOutputSchemaOf(descriptor: unknown): z.ZodType | undefined {
  *   - parsedValue: the parsed/validated value (for structuredContent)
  *   - isPrimitive: whether this is a primitive string type
  */
-function parseSingleValue(
+function* parseSingleValue(
   descriptor: any,
   value: unknown,
   options: OutputParseOptions,
   path?: string,
-): { blocks: ContentBlock[]; parsedValue?: any; isPrimitive: boolean } {
+): OutputSteps<{ blocks: ContentBlock[]; parsedValue?: any; isPrimitive: boolean }> {
   // Literal primitives + special content types
   if (typeof descriptor === 'string') {
     switch (descriptor) {
@@ -460,7 +570,7 @@ function parseSingleValue(
 
   // Zod primitives
   if (descriptor instanceof ZodString) {
-    const stringValue = parseAgainstOutputSchema(descriptor, value);
+    const stringValue = yield* parseAgainstOutputSchema(descriptor, value);
     return {
       blocks: [makePrimitiveTextContent(stringValue)],
       parsedValue: stringValue,
@@ -471,7 +581,7 @@ function parseSingleValue(
   if (descriptor instanceof ZodNumber || descriptor instanceof ZodBoolean) {
     return {
       blocks: [makePrimitiveTextContent(value)],
-      parsedValue: parseAgainstOutputSchema(descriptor, value),
+      parsedValue: yield* parseAgainstOutputSchema(descriptor, value),
       isPrimitive: false,
     };
   }
@@ -479,22 +589,22 @@ function parseSingleValue(
   if (descriptor instanceof ZodBigInt) {
     return {
       blocks: [makePrimitiveTextContent(value)],
-      parsedValue: String(parseAgainstOutputSchema(descriptor, value)),
+      parsedValue: String(yield* parseAgainstOutputSchema(descriptor, value)),
       isPrimitive: false,
     };
   }
 
   if (descriptor instanceof ZodDate) {
-    return makeDateResult(parseAgainstOutputSchema(descriptor, value) as Date);
+    return makeDateResult((yield* parseAgainstOutputSchema(descriptor, value)) as Date);
   }
 
   // Anything else (Zod object/array/union, ZodRawShape, plain object) → JSON/structured
   let parsedValue: any;
 
   if (descriptor instanceof z.ZodType) {
-    parsedValue = toStructuredContent(parseAgainstOutputSchema(descriptor, value, options));
+    parsedValue = toStructuredContent(yield* parseAgainstOutputSchema(descriptor, value, options));
   } else if (isZodRawShape(descriptor)) {
-    parsedValue = toStructuredContent(parseAgainstOutputSchema(z.object(descriptor), value, options));
+    parsedValue = toStructuredContent(yield* parseAgainstOutputSchema(z.object(descriptor), value, options));
   } else {
     parsedValue = toStructuredContent(value);
   }
@@ -512,8 +622,12 @@ function parseSingleValue(
  * put back because the schema replaced the object holding them (a coercion to a primitive).
  * A schema with a transform is always stripped: its output cannot be compared with the answer key by key.
  */
-function parseAgainstOutputSchema(schema: z.ZodType, value: unknown, options: OutputParseOptions = {}): unknown {
-  return applyUndeclaredKeysPolicy(schema, value, parseDeclaredOutput(schema, value), options);
+function* parseAgainstOutputSchema(
+  schema: z.ZodType,
+  value: unknown,
+  options: OutputParseOptions = {},
+): OutputSteps<unknown> {
+  return applyUndeclaredKeysPolicy(schema, value, yield* parseDeclaredOutput(schema, value), options);
 }
 
 /** `declared`, what the schema accepts of `value`, with the undeclared keys of `value` handled per the policy. */
@@ -566,8 +680,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** The value an output schema accepts, undeclared keys stripped, or an InvalidOutputError naming the first mismatch. */
-function parseDeclaredOutput(schema: z.ZodType, value: unknown): unknown {
-  const parseResult = schema.safeParse(value);
+function* parseDeclaredOutput(schema: z.ZodType, value: unknown): OutputSteps<unknown> {
+  const parseResult = yield* safeParseStep(schema, value);
   if (parseResult.success) {
     return parseResult.data;
   }
@@ -579,7 +693,7 @@ function parseDeclaredOutput(schema: z.ZodType, value: unknown): unknown {
       (current, issue) => withValueAt(current, issue.path, finiteStandIn(valueAt(value, issue.path) as number)),
       value,
     );
-    const retry = schema.safeParse(withStandIns);
+    const retry = yield* safeParseStep(schema, withStandIns);
     if (retry.success) {
       return issues.reduce((parsed, issue) => withValueAt(parsed, issue.path, valueAt(value, issue.path)), retry.data);
     }

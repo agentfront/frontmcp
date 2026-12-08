@@ -38,6 +38,7 @@ export class EgressPolicy {
   private readonly allowedHosts: string[];
   private readonly deniedHosts: string[];
   private readonly addressRules: IpFilter;
+  private readonly deniesAddresses: boolean;
 
   constructor(options: FetchEgressOptionsInterface = {}) {
     const allow = options.allow ?? [];
@@ -50,6 +51,7 @@ export class EgressPolicy {
       denyList: deny.filter(isAddressEntry).map((entry) => entry.replace(/^\[|\]$/g, '')),
       defaultAction: 'allow',
     });
+    this.deniesAddresses = deny.some(isAddressEntry);
   }
 
   /** The verdict on a URL's host from its name alone, or from its address when it is an IP literal. */
@@ -57,7 +59,7 @@ export class EgressPolicy {
     const host = normalizedHost(hostname);
     const deniedBy = this.deniedHosts.find((entry) => hostEntryMatches(entry, host));
     if (deniedBy) return { kind: 'refused', reason: `fetch.egress.deny lists ${deniedBy}` };
-    if (this.allowedHosts.some((entry) => hostEntryMatches(entry, host))) return { kind: 'allowed' };
+    if (this.isAllowListed(host)) return this.reachable();
     if (classifyIpAddress(host)) {
       const why = this.addressRefusal(host);
       return why ? { kind: 'refused', reason: `${host} is ${why}` } : { kind: 'allowed' };
@@ -70,7 +72,7 @@ export class EgressPolicy {
     }
     if (host === 'localhost' || host.endsWith('.localhost')) {
       return this.allowPrivate
-        ? { kind: 'allowed' }
+        ? this.reachable()
         : {
             kind: 'refused',
             reason: `${host} is loopback; set fetch.egress.allowPrivate or list it in fetch.egress.allow`,
@@ -79,13 +81,32 @@ export class EgressPolicy {
     return { kind: 'resolve' };
   }
 
-  /** Why a host whose DNS answer holds a refused address is refused, or undefined when every address is allowed. */
+  /**
+   * Why a host whose DNS answer holds a refused address is refused, or undefined when every address is allowed. For a
+   * host an `allow` entry names, only the `deny` entries apply.
+   */
   addressesRefusal(hostname: string, addresses: ReadonlyArray<{ address: string }>): string | undefined {
+    const host = normalizedHost(hostname);
+    const listed = this.isAllowListed(host);
     for (const { address } of addresses) {
-      const why = this.addressRefusal(address);
-      if (why) return `${normalizedHost(hostname)} resolves to ${address}, ${why}`;
+      const why = listed ? this.denyEntryRefusal(address) : this.addressRefusal(address);
+      if (why) return `${host} resolves to ${address}, ${why}`;
     }
     return undefined;
+  }
+
+  private isAllowListed(host: string): boolean {
+    return this.allowedHosts.some((entry) => hostEntryMatches(entry, host));
+  }
+
+  /** An allowed name is still resolved while a `deny` entry lists addresses, since that entry wins over it. */
+  private reachable(): HostVerdict {
+    return this.deniesAddresses ? { kind: 'resolve' } : { kind: 'allowed' };
+  }
+
+  private denyEntryRefusal(address: string): string | undefined {
+    const listed = this.addressRules.check(address);
+    return listed.reason === 'denylisted' ? `listed in fetch.egress.deny (${listed.matchedRule})` : undefined;
   }
 
   private addressRefusal(address: string): string | undefined {

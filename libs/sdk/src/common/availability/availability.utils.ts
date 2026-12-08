@@ -156,7 +156,7 @@ function reportUnknownAvailabilityValues<T extends { name: string; metadata: { a
 }
 
 /** Whether two entries can both be offered to one call: neither limits `surface`, or their surfaces share one. */
-function surfacesOverlap(first: EntryAvailability | undefined, second: EntryAvailability | undefined): boolean {
+export function surfacesOverlap(first: EntryAvailability | undefined, second: EntryAvailability | undefined): boolean {
   if (!first?.surface || !second?.surface) return true;
   return first.surface.some((surface) => second.surface?.includes(surface));
 }
@@ -180,15 +180,65 @@ export function reportDuplicateEntryNames<
   }
 
   const problems: string[] = [];
-  for (const [first, ...others] of byOwnerAndName.values()) {
-    const shadowed = others.filter((other) =>
-      surfacesOverlap(first.metadata.availableWhen, other.metadata.availableWhen),
+  for (const named of byOwnerAndName.values()) {
+    const shadowing = named.filter((entry) =>
+      named.some(
+        (other) => other !== entry && surfacesOverlap(entry.metadata.availableWhen, other.metadata.availableWhen),
+      ),
     );
-    if (shadowed.length === 0) continue;
+    const [first] = shadowing;
+    if (!first) continue;
     const where = first.owner ? ` in ${first.owner.kind} "${first.owner.id}"` : '';
-    problems.push(`${entryType} "${first.name}" is declared ${shadowed.length + 1} times${where}`);
+    problems.push(`${entryType} "${first.name}" is declared ${shadowing.length} times${where}`);
   }
   if (problems.length > 0) throw new EntryValidationError(entryType, problems.join('; '));
+}
+
+/** An entry as its own name and its full name `owner.name` are read from it. */
+export interface QualifiedNameEntry {
+  name: string;
+  fullName: string;
+  owner?: { id: string };
+  metadata: { availableWhen?: EntryAvailability };
+}
+
+/**
+ * One line per pair of entries available here that a client could not tell apart by name: an entry whose name is
+ * another entry's full name (`billing.refund` beside billing's `refund`), or two entries of different owners under
+ * one full name (`a.b` + `c` and `a` + `b.c`). A list that qualifies colliding names would show both under one
+ * name, and a call by that name would reach whichever is found first.
+ */
+export function describeQualifiedNameCollisions<T extends QualifiedNameEntry>(
+  entryType: string,
+  entries: readonly T[],
+): string[] {
+  const ctx = getRuntimeContext();
+  const available = [...new Set(entries)].filter((entry) => isEntryAvailable(entry.metadata.availableWhen, ctx));
+  const byName = new Map<string, T[]>();
+  const byFullName = new Map<string, T[]>();
+  for (const entry of available) {
+    byName.set(entry.name, [...(byName.get(entry.name) ?? []), entry]);
+    byFullName.set(entry.fullName, [...(byFullName.get(entry.fullName) ?? []), entry]);
+  }
+  const together = (a: T, b: T) => surfacesOverlap(a.metadata.availableWhen, b.metadata.availableWhen);
+  const label = (entry: T) =>
+    `${entryType.toLowerCase()} "${entry.name}"${entry.owner ? ` of "${entry.owner.id}"` : ''}`;
+
+  const problems: string[] = [];
+  for (const entry of available) {
+    for (const other of byName.get(entry.fullName) ?? []) {
+      if (other !== entry && together(entry, other)) {
+        problems.push(`the name of ${label(other)} is the full name of ${label(entry)}`);
+      }
+    }
+  }
+  for (const [fullName, named] of byFullName) {
+    const pair = named
+      .flatMap((entry, index) => named.slice(index + 1).map((other) => [entry, other] as const))
+      .find(([entry, other]) => other.owner?.id !== entry.owner?.id && together(entry, other));
+    if (pair) problems.push(`"${fullName}" is the full name of both ${label(pair[0])} and ${label(pair[1])}`);
+  }
+  return problems;
 }
 
 /**

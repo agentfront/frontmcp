@@ -40,6 +40,16 @@ export interface RememberStoreInterface {
   delete(key: string): Promise<void>;
 
   /**
+   * Delete a key only while it still holds `expected`, the value `getValue` returned for it.
+   *
+   * Optional, like `setIfAbsent`: a store whose backend cannot compare and delete in one step omits it, and callers
+   * fall back to `delete`, so a write landing between their read and the delete can be lost.
+   *
+   * @returns true when this call deleted the key
+   */
+  deleteIfEquals?(key: string, expected: unknown): Promise<boolean>;
+
+  /**
    * Check if a key exists.
    * @param key - Storage key to check
    * @returns true if key exists

@@ -157,12 +157,9 @@ describe('RememberPlugin', () => {
         expect(storeProvider.useFactory()).toBeInstanceOf(RememberRedisProvider);
       });
 
-      it('should not create provider when config is missing', () => {
-        const providers = RememberPlugin.dynamicProviders({
-          type: 'redis',
-        } as any);
-        const storeProvider = providers.find((p) => p.name === 'remember:store:redis');
-        expect(storeProvider).toBeUndefined();
+      it('refuses a missing config, which would keep memories in memory', () => {
+        expect(() => RememberPlugin.dynamicProviders({ type: 'redis' } as never)).toThrow(RememberConfigurationError);
+        expect(() => RememberPlugin.init({ type: 'redis' } as never)).toThrow(/type: 'redis' needs config/);
       });
     });
 
@@ -187,12 +184,13 @@ describe('RememberPlugin', () => {
         expect(storeProvider.useValue).toBeInstanceOf(RememberRedisProvider);
       });
 
-      it('should not create provider when client is missing', () => {
-        const providers = RememberPlugin.dynamicProviders({
-          type: 'redis-client',
-        } as any);
-        const storeProvider = providers.find((p) => p.name === 'remember:store:redis-client');
-        expect(storeProvider).toBeUndefined();
+      it('refuses a missing client, which would keep memories in memory', () => {
+        expect(() => RememberPlugin.dynamicProviders({ type: 'redis-client' } as never)).toThrow(
+          RememberConfigurationError,
+        );
+        expect(() => RememberPlugin.init({ type: 'redis-client' } as never)).toThrow(
+          /type: 'redis-client' needs client/,
+        );
       });
     });
 
