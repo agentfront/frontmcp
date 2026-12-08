@@ -5,7 +5,12 @@ import { FlowControl, type ScopeEntry } from '../common';
 import { type JobEntry } from '../common/entries/job.entry';
 import { type JobProgressTarget } from '../common/interfaces/job.interface';
 import { type FrontMcpLogger } from '../common/interfaces/logger.interface';
-import { type JobCleanup, type JobInterruptReason, type JobRetryConfig } from '../common/metadata/job.metadata';
+import {
+  MAX_JOB_TIMER_MS,
+  type JobCleanup,
+  type JobInterruptReason,
+  type JobRetryConfig,
+} from '../common/metadata/job.metadata';
 import { FrontMcpContextStorage, type FrontMcpContext } from '../context';
 import {
   InvalidInputError,
@@ -234,13 +239,26 @@ export async function settledWithin<T>(
   const follow = () => bound.abort(signal?.reason);
   if (signal?.aborted) follow();
   else signal?.addEventListener('abort', follow, { once: true });
-  const timer = timeoutMs ? setTimeout(() => bound.abort(timedOut(timeoutMs)), timeoutMs) : undefined;
+  const stopTimer = timeoutMs ? afterDelay(timeoutMs, () => bound.abort(timedOut(timeoutMs))) : undefined;
   try {
     return await untilAborted(work, bound.signal);
   } finally {
-    clearTimeout(timer);
+    stopTimer?.();
     signal?.removeEventListener('abort', follow);
   }
+}
+
+/** Call `fire` once `ms` passed, a delay longer than one timer holds included; answers a function that stops it. */
+export function afterDelay(ms: number, fire: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (left: number) => {
+    timer = setTimeout(
+      () => (left > MAX_JOB_TIMER_MS ? arm(left - MAX_JOB_TIMER_MS) : fire()),
+      Math.min(left, MAX_JOB_TIMER_MS),
+    );
+  };
+  arm(ms);
+  return () => clearTimeout(timer);
 }
 
 /** Wait `ms`, or reject with `signal`'s reason as soon as it aborts. */
