@@ -196,6 +196,8 @@ export class JobExecutionManager {
   private readonly watchers = new Map<string, ReturnType<typeof setInterval>>();
   /** The detached runs this server started or watches until they end, with the caller each counts for. */
   private readonly detachedRuns = new Map<string, string | undefined>();
+  /** The cleanups of orphaned runs that wait for their input's validation, by run: shutdown waits for them. */
+  private readonly orphanCleanups = new Map<string, Promise<void>>();
   /** The progress writes of the detached runs this process runs, at most one per {@link DETACHED_FLUSH_MS}. */
   private readonly progressFlushers = new Map<string, LatestValueFlusher<JobRunProgress>>();
   /** The log writes of the job runs this process runs, at most one per {@link DETACHED_FLUSH_MS}. */
@@ -485,8 +487,9 @@ export class JobExecutionManager {
 
   /**
    * Interrupt every run this manager is executing, as the scope shuts down: each is aborted with
-   * `JobInterruptedError`, runs its job's `cleanup`, and ends as `interrupted`. With `timeoutMs`, waits
-   * for them at most that long.
+   * `JobInterruptedError`, runs its job's `cleanup`, and ends as `interrupted`. The cleanups of orphaned runs
+   * still waiting for their input are waited for too. With `timeoutMs`, waits for them at most that long, and logs
+   * each orphaned run whose cleanup did not end.
    */
   async dispose(timeoutMs?: number): Promise<void> {
     // The detached runs keep running in their own processes
@@ -495,11 +498,15 @@ export class JobExecutionManager {
     this.detachedRuns.clear();
     const runs = [...this.activeRuns.entries()];
     for (const [runId, run] of runs) run.controller.abort(new JobInterruptedError(runId));
-    const ended = () => Promise.all(runs.map(([, run]) => run.settled));
+    const orphanCleanups = [...this.orphanCleanups.values()];
+    const ended = () => Promise.all([...runs.map(([, run]) => run.settled), ...orphanCleanups]);
     if (timeoutMs === undefined) {
       await ended();
     } else if (await outlasts(ended, timeoutMs)) {
-      this.logger.warn(`The interrupted job runs did not end within ${timeoutMs} ms`);
+      if (runs.length > 0) this.logger.warn(`The interrupted job runs did not end within ${timeoutMs} ms`);
+      for (const runId of this.orphanCleanups.keys()) {
+        this.logger.warn(`The cleanup of orphaned run ${runId} did not end before shutdown`);
+      }
     }
   }
 
@@ -810,7 +817,7 @@ export class JobExecutionManager {
   /**
    * Run the job's cleanup for a run whose runner is gone, on an instance built here for the run's input. Reconciliation
    * waits for the input's validation as long as the cleanup may take; a validation still going on then is not waited
-   * for, and the cleanup runs once it ends.
+   * for, and the cleanup runs once it ends, which the manager's shutdown waits for.
    */
   private async cleanupOrphan(record: JobRunRecord, reason: JobInterruptReason): Promise<void> {
     const job = this.options.findJob?.(record.jobName);
@@ -828,7 +835,10 @@ export class JobExecutionManager {
         `The ${reason} cleanup of run ${record.runId} waits for its input, not validated within ${error.ms} ms: ` +
           'it runs once the input is',
       );
-      building.then((built) => runJobCleanup(job, built, reason, this.logger), couldNotRun);
+      const cleanup = building
+        .then((built) => runJobCleanup(job, built, reason, this.logger), couldNotRun)
+        .finally(() => this.orphanCleanups.delete(record.runId));
+      this.orphanCleanups.set(record.runId, cleanup);
       return;
     }
     await runJobCleanup(job, instance, reason, this.logger);
