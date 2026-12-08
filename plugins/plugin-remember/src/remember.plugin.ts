@@ -23,7 +23,7 @@ import RememberMemoryProvider from './providers/remember-memory.provider';
 import RememberRedisProvider from './providers/remember-redis.provider';
 import { retentionSweepDuty } from './providers/remember-retention.duty';
 import { embedderOf } from './providers/remember-semantic';
-import { RememberStorageProvider } from './providers/remember-storage.provider';
+import { SharedRememberStorage } from './providers/remember-storage.provider';
 import RememberUpstashProvider from './providers/remember-upstash.provider';
 import { RememberConfigurationError } from './remember.errors';
 import {
@@ -288,30 +288,18 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
         break;
 
       case 'storage': {
-        const { storage } = config;
-        let store: Promise<RememberStorageProvider> | undefined;
-        let opened: RememberStorageProvider | undefined;
+        const shared = new SharedRememberStorage({
+          storage: config.storage,
+          namespace: '',
+          defaultTTLSeconds: config.defaultTTL,
+        });
         providers.push(
           storeProvider({
             name: 'remember:store:storage',
             provide: RememberStoreToken,
-            // The servers of one `init()` share the store, connected once when the first server starts and closed by
-            // its onShutdown() once the last of them stops; a server started after that connects a new one.
+            // Each server leases the store its `init()` shares; the last lease released disconnects it
             inject: () => [] as const,
-            useFactory: async () => {
-              if (opened && !opened.isOpen) store = opened = undefined;
-              const shared = await (store ??= (async () => {
-                const provider = new RememberStorageProvider({
-                  storage,
-                  namespace: '',
-                  defaultTTLSeconds: config.defaultTTL,
-                });
-                await provider.initialize();
-                opened = provider;
-                return provider;
-              })());
-              return shared.retain();
-            },
+            useFactory: () => shared.lease(),
           }),
         );
         break;

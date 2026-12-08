@@ -112,6 +112,10 @@ On a Cloudflare Worker, keep memories in D1 (`storage: { type: 'cloudflare-d1' }
 RememberPlugin.init({ type: 'storage', storage: { type: 'cloudflare-d1' } });
 ```
 
+The servers built from one `init()` with `type: 'storage'` share its store, each with a lease of its own: the store
+connects when the first of them starts and disconnects when the last of them stops, also on a shared
+`FrontMcpContainer`. A server that starts while it disconnects waits, then connects a new one.
+
 A browser build (`create()` in a web page, WebMCP) has no TCP socket for Redis: there `'redis'` and `'redis-client'`
 throw `BrowserStoreUnavailableError` from `init()`, and `'global-store'` on a Redis `redis` throws it when the server
 starts, before anything connects. The message names `type: 'memory'`. Upstash, over HTTPS, is allowed.

@@ -92,7 +92,6 @@ export class RememberStorageProvider implements RememberStoreInterface {
   private initialized = false;
   private ownedStorage = false;
   private minTtlSeconds = 1;
-  private holders = 0;
 
   constructor(options: RememberStorageProviderOptions = {}) {
     this.options = {
@@ -244,20 +243,99 @@ export class RememberStorageProvider implements RememberStoreInterface {
     this.initialized = false;
   }
 
-  /** One more server holds this provider: its `onShutdown()` closes the storage only once every holder stopped. */
-  retain(): this {
-    this.holders++;
-    return this;
+  /** The server stopped: a storage this provider opened is disconnected. */
+  async onShutdown(): Promise<void> {
+    await this.close();
+  }
+}
+
+/**
+ * The storage the servers of one `RememberPlugin.init({ type: 'storage' })` share. Each server's store is a lease of
+ * it: the first lease connects it, and it is disconnected once every lease was released. A lease taken while the last
+ * one is being released waits for that disconnection, then connects a new storage.
+ */
+export class SharedRememberStorage {
+  private opened?: Promise<RememberStorageProvider>;
+  private leases = 0;
+  private closing: Promise<void> = Promise.resolve();
+
+  constructor(private readonly options: RememberStorageProviderOptions) {}
+
+  async lease(): Promise<RememberStorageLease> {
+    await this.closing;
+    this.leases++;
+    const opened = (this.opened ??= this.open());
+    try {
+      return new RememberStorageLease(await opened, () => this.release());
+    } catch (error) {
+      this.leases--;
+      if (this.opened === opened) this.opened = undefined;
+      throw error;
+    }
   }
 
-  /** A server stopped: a storage this provider opened is disconnected once no other server holds it. */
-  async onShutdown(): Promise<void> {
-    if (this.holders > 1) {
-      this.holders--;
-      return;
-    }
-    this.holders = 0;
-    await this.close();
+  private async open(): Promise<RememberStorageProvider> {
+    const provider = new RememberStorageProvider(this.options);
+    await provider.initialize();
+    return provider;
+  }
+
+  private release(): Promise<void> {
+    if (--this.leases > 0) return Promise.resolve();
+    const opened = this.opened;
+    this.opened = undefined;
+    const closed = (async () => (await opened)?.close())();
+    this.closing = closed.catch(() => undefined);
+    return closed;
+  }
+}
+
+/**
+ * One server's store over a {@link SharedRememberStorage}: its own `onShutdown()`, which the server's lifecycle runs once
+ * it stops, releases it once.
+ */
+export class RememberStorageLease implements RememberStoreInterface {
+  private released = false;
+
+  constructor(
+    private readonly provider: RememberStorageProvider,
+    private readonly releaseStorage: () => Promise<void>,
+  ) {}
+
+  /** Whether this lease is still held and its storage open. */
+  get isOpen(): boolean {
+    return !this.released && this.provider.isOpen;
+  }
+
+  setValue(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
+    return this.provider.setValue(key, value, ttlSeconds);
+  }
+
+  getValue<T = unknown>(key: string, defaultValue?: T): Promise<T | undefined> {
+    return this.provider.getValue(key, defaultValue);
+  }
+
+  delete(key: string): Promise<void> {
+    return this.provider.delete(key);
+  }
+
+  exists(key: string): Promise<boolean> {
+    return this.provider.exists(key);
+  }
+
+  keys(pattern?: string): Promise<string[]> {
+    return this.provider.keys(pattern);
+  }
+
+  /** Releases the lease, once: the storage is disconnected when no other lease holds it. */
+  async close(): Promise<void> {
+    if (this.released) return;
+    this.released = true;
+    await this.releaseStorage();
+  }
+
+  onShutdown(): Promise<void> {
+    return this.close();
   }
 }
 
