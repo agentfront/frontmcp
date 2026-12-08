@@ -5,18 +5,22 @@
  * `formatToolsForPlatform()`, and provides a `callTool` handler that
  * executes through the connected client that listed them (`client.callTool()`,
  * with its identity and session) + `formatResultForPlatform()`. A failed call
- * (`isError`) rejects with `ToolCallError` on every platform but raw.
+ * (`isError`) rejects with `ToolCallError` on every platform but raw. A name the
+ * provider lists differently (`status.get_status` as `status_get_status`) is sent
+ * to the server as its MCP name, by the name map the tools were formatted with.
  *
  * Supports multi-server via `options.server`.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { formatToolsForPlatform, type CallToolResult, type LLMPlatform } from '@frontmcp/sdk';
+import { formatToolsForPlatform, providerToolNamesFor, type CallToolResult, type LLMPlatform } from '@frontmcp/sdk';
 
 import { useResolvedServer } from '../hooks/useResolvedServer';
 import { formatToolCallResult } from './createToolHandler';
 import type { FormattedToolResult, McpToolInfo, PlatformToolsMap, UseAIToolsResult } from './types';
+
+type ProviderToolNames = ReturnType<typeof providerToolNamesFor>;
 
 interface AIToolsOptions {
   server?: string;
@@ -32,6 +36,8 @@ export function useAITools<P extends LLMPlatform>(platform: P, options?: AITools
   const [formattedTools, setFormattedTools] = useState<PlatformToolsMap[P] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  // The provider names of the listed tools, kept for the hook's platform so a name keeps its tool across refreshes
+  const names = useRef<{ platform: LLMPlatform; map: ProviderToolNames } | undefined>(undefined);
 
   useEffect(() => {
     if (status !== 'connected' || toolInfos.length === 0) {
@@ -49,10 +55,11 @@ export function useAITools<P extends LLMPlatform>(platform: P, options?: AITools
         setLoading(false);
         return;
       }
-      const formatted = formatToolsForPlatform(
-        mcpTools as Parameters<typeof formatToolsForPlatform>[0],
-        platform,
-      ) as PlatformToolsMap[P];
+      const tools = mcpTools as Parameters<typeof formatToolsForPlatform>[0];
+      const earlier = names.current?.platform === platform ? names.current.map : undefined;
+      const map = providerToolNamesFor(tools, platform, earlier);
+      names.current = { platform, map };
+      const formatted = formatToolsForPlatform(tools, platform, map) as PlatformToolsMap[P];
       setFormattedTools(formatted);
       setLoading(false);
       setError(null);
@@ -68,8 +75,9 @@ export function useAITools<P extends LLMPlatform>(platform: P, options?: AITools
         throw new Error('FrontMCP not connected');
       }
       try {
-        const rawResult = await client.callTool(name, args);
-        return formatToolCallResult(name, rawResult as CallToolResult, platform);
+        const mcpName = names.current?.platform === platform ? names.current.map.toMcp(name) : name;
+        const rawResult = await client.callTool(mcpName, args);
+        return formatToolCallResult(mcpName, rawResult as CallToolResult, platform);
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
         setError(error);

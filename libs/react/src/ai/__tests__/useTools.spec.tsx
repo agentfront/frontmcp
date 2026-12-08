@@ -20,6 +20,7 @@ jest.mock('@frontmcp/sdk', () => ({
     },
   ]),
   formatResultForPlatform: jest.fn((r) => r),
+  providerToolNamesFor: () => ({ toProvider: (name: string) => name, toMcp: (name: string) => name }),
 }));
 
 const mockProcessPlatformToolCalls = jest.fn();
