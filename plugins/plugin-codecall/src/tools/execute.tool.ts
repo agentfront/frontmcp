@@ -72,7 +72,7 @@ import {
   type CodeCallRunPause,
   type CodeCallRunRecord,
 } from '../runs/run-record.types';
-import { RUN_DIVERGED, RunReplay, type RunReplaySource } from '../runs/run-replay';
+import { isReplayable, RUN_DIVERGED, RunReplay, type RunReplaySource } from '../runs/run-replay';
 import { RunSpans, RunTelemetryToken } from '../runs/run-spans';
 import { traceOf } from '../runs/run-trace';
 import {
@@ -532,10 +532,12 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
   /**
    * A tool the run's record names by a 1.x `owner:name` that no tool answers to in 2.0: its script would call it again,
-   * and find no tool. CodeCall's own `codecall:keep` and `codecall:recall` replay as their 2.0 names. TODO(3.0): remove.
+   * and find no tool. A failure the run replays from its record is left out: the script gets the recorded error, and no
+   * tool is looked up. CodeCall's own `codecall:keep` and `codecall:recall` replay as their 2.0 names. TODO(3.0): remove.
    */
   private legacyToolNameIn(run: CodeCallPausedRunRecord): string | undefined {
-    const named = [...run.journal.map((entry) => entry.tool), run.pause.call.tool];
+    const looked = run.journal.filter((entry) => entry.outcome === 'success' || !isReplayable(entry));
+    const named = [...looked.map((entry) => entry.tool), run.pause.call.tool];
     return named.find(
       (name) => name.includes(':') && !isBlockedSelfReference(name) && !resolveCodeCallTool(this.scope, name),
     );

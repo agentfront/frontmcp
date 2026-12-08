@@ -643,6 +643,21 @@ describe('resuming a run paused before the 2.0 rename', () => {
     expect(resumed).toMatchObject({ status: 'ok', result: { refunded: 5 } });
   });
 
+  it('resumes a run whose script caught a failed call to an owner:name tool, replaying the recorded error', async () => {
+    const client = await open(serverConfig(options), 'failed-probe');
+    const script =
+      "let probe = 'none';\n" +
+      "try { await callTool('missing:probe', {}); } catch (error) { probe = 'failed'; }\n" +
+      "const refund = await callTool('orders.refund', { id: 'o1', cents: -1 });\n" +
+      'return { probe, refund };';
+    const paused = await call(client, 'codecall.execute', { script });
+    expect(paused).toMatchObject({ paused: { call: { position: 2, tool: 'orders.refund' } } });
+
+    const resumed = await call(client, 'codecall.resume', { runId: paused.runId, arguments: { id: 'o1', cents: 5 } });
+
+    expect(resumed).toMatchObject({ status: 'ok', result: { probe: 'failed', refund: { refunded: 5 } } });
+  });
+
   it('refuses, without running anything, a run whose journal names a tool by its 1.x owner:name', async () => {
     const client = await open(serverConfig(options), 'legacy-tool');
     const paused = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
