@@ -295,6 +295,19 @@ describe('server providers: one instance per server', () => {
     expect(sweeps).toEqual({ built: 1, ready: 1 });
   });
 
+  it("shows a @Duty server provider on every endpoint's /readyz", async () => {
+    const instance = await start({ splitByApp: true, providers: [Pool, SweepDuty] });
+    started.push(instance);
+    await instance.emitProvidersReady();
+
+    const scopes = instance.getScopes() as Scope[];
+    for (const scope of scopes) {
+      expect(scope.healthProbes.map((probe) => probe.name)).toContain('duty:sweep');
+      const readiness = await scope.healthService?.getReadyz();
+      expect(readiness?.probes?.['duty:sweep']).toBeDefined();
+    }
+  });
+
   it('keeps a provider built per request in each endpoint, as before', async () => {
     @Provider({ name: 'per-request', scope: ProviderScope.CONTEXT })
     class PerRequest {

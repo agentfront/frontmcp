@@ -1,7 +1,10 @@
 /**
  * E2E: a check added with `scope.registerHealthProbe()` after the server started runs on the next /readyz, over
- * real HTTP, and the function it returns takes it off again.
+ * real HTTP, and the function it returns takes it off again. A server-level duty's check is on /readyz too.
  */
+import * as os from 'node:os';
+import * as path from 'node:path';
+
 import { expect, test } from '@frontmcp/testing';
 
 interface Readiness {
@@ -20,6 +23,7 @@ test.describe('A /readyz check registered after startup', () => {
     server: 'apps/e2e/demo-e2e-standalone/src/main-health-probes.ts',
     project: 'demo-e2e-standalone',
     publicMode: true,
+    env: { FRONTMCP_HOME: path.join(os.tmpdir(), `health-probes-e2e-${process.pid}`) },
   });
 
   test.afterEach(async ({ mcp }) => {
@@ -48,5 +52,11 @@ test.describe('A /readyz check registered after startup', () => {
     expect(running).toMatchObject({ httpStatus: 200, probes: { 'late-feature': { status: 'healthy' } } });
     expect(stopped).toMatchObject({ httpStatus: 200, status: 'ready' });
     expect(stopped.probes).not.toHaveProperty('late-feature');
+  });
+
+  test('runs the check of a server-level duty, built once for the server, on /readyz', async ({ server }) => {
+    const ready = await readiness(server.info.baseUrl);
+
+    expect(ready.probes?.['duty:server-sweep']).toBeDefined();
   });
 });

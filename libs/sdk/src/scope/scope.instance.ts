@@ -31,6 +31,7 @@ import {
   type FlowOutputOf,
   type FlowType,
   type FrontMcpAuth,
+  type HealthProbeDefinition,
   type LateAppRegistries,
   type LateEntryKind,
   type PublicAuthOptions,
@@ -65,6 +66,7 @@ import { isEntryServer, isJobWorker } from '../front-mcp/detached-job.flag';
 import { isDirectOnly } from '../front-mcp/direct-only.flag';
 import type { HaManager } from '../ha';
 import type { HealthService } from '../health';
+import { ServerReadinessProbes } from '../health/server-readiness-probes';
 import { checkHookOrder, hookRunsOf } from '../hooks/hook-order';
 import HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls, serverProviderHooks } from '../hooks/hooks.utils';
@@ -303,6 +305,16 @@ export class Scope extends ScopeEntry {
   /** The server's providers shared by every scope, built before them; undefined when this scope builds them all. */
   private readonly sharedServerProviders?: ProviderRegistry;
 
+  /** The readiness checks of the shared server providers (a shared `@Duty` or `@Worker`), run on this scope's `/readyz`. */
+  private readonly serverReadinessProbes?: ServerReadinessProbes;
+
+  /** The checks added to this scope, then the shared server providers' ones. */
+  override get healthProbes(): readonly HealthProbeDefinition[] {
+    const own = super.healthProbes;
+    const shared = this.serverReadinessProbes?.list ?? [];
+    return shared.length === 0 ? own : [...own, ...shared];
+  }
+
   /** CLI mode flag — skips non-essential initialization for faster startup */
   private readonly cliMode: boolean;
 
@@ -351,6 +363,7 @@ export class Scope extends ScopeEntry {
     const split = splitServerProviders(declared, Scope.frameworkTokens);
     const userProviders = serverProviders ? [...split.perEndpoint, ...split.framework] : declared;
     this.sharedServerProviders = serverProviders;
+    this.serverReadinessProbes = serverProviders && serverReadinessProbesIn(serverProviders);
     this.scopeProviders = new ProviderRegistry(
       [...userProviders, ...this.defaultScopeProviders],
       serverProviders ?? globalProviders,
@@ -2434,5 +2447,14 @@ export class Scope extends ScopeEntry {
     if (this.notificationService) {
       await this.notificationService.destroy();
     }
+  }
+}
+
+/** The shared server providers' readiness checks, when that registry has them (a container's has not). */
+function serverReadinessProbesIn(providers: ProviderRegistry): ServerReadinessProbes | undefined {
+  try {
+    return providers.get(ServerReadinessProbes);
+  } catch {
+    return undefined;
   }
 }

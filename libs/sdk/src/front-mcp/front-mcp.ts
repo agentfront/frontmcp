@@ -29,6 +29,7 @@ import {
   ServerNotFoundError,
 } from '../errors';
 import type { HealthService } from '../health';
+import { ServerReadinessProbes } from '../health/server-readiness-probes';
 import type { FileLogTransportInstance } from '../logger/instances/instance.file-logger';
 import LoggerRegistry from '../logger/logger.registry';
 import type { MetricsService } from '../metrics';
@@ -249,7 +250,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
     const { shared, perEndpoint } = splitServerProviders(declared, Scope.frameworkTokens);
     assertSharedServerProviders(shared, perEndpoint, Scope.ownTokens);
     // Kept before it is ready, so a start that fails here still shuts down the providers it bootstrapped
-    this.serverProviders = new ProviderRegistry(shared, this.providers);
+    const readinessProbes = { provide: ServerReadinessProbes, useValue: new ServerReadinessProbes() };
+    this.serverProviders = new ProviderRegistry([readinessProbes, ...shared], this.providers);
     await this.serverProviders.ready;
   }
 
