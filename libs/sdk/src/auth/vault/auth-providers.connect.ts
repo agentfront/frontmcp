@@ -23,7 +23,6 @@ import {
 import type { Token } from '@frontmcp/di';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import {
-  awaitOutsideRequest,
   base64urlDecode,
   base64urlEncode,
   randomUUID,
@@ -169,8 +168,8 @@ export class AuthProvidersConnect {
     const transport = ctx.transport;
     if (!transport) return false;
     try {
-      // Outside the request's turn, as elicit() waits, so the client's other requests run while the form is open
-      return (await awaitOutsideRequest(transport.elicit(message, z.object({}), { mode: 'form' }))).status === 'accept';
+      // Inside the request's turn: on a runtime without AsyncContext, the elicitation flow reads the request context
+      return (await transport.elicit(message, z.object({}), { mode: 'form' })).status === 'accept';
     } catch (error) {
       this.options.logger.warn(`The confirmation code of a connect link could not be shown: ${errorName(error)}`);
       return false;
