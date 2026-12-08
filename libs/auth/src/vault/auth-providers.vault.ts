@@ -314,7 +314,10 @@ export class AuthProvidersVault {
       this.logger?.debug(`Not storing the refreshed credential "${providerId}": it was revoked meanwhile`);
       return null;
     }
-    if (swapped) return undefined;
+    if (swapped) {
+      await this.indexAfterWrite(slot, ttlSeconds);
+      return undefined;
+    }
     this.logger?.debug(`Not storing the refreshed credential "${providerId}": it was changed meanwhile`);
     return this.getCredential(sessionId, providerId, scope, userId);
   }
@@ -986,6 +989,16 @@ export class AuthProvidersVault {
     }
   }
 
+  /**
+   * Add a written credential to its caller's index again: a revocation that ran between {@link indexBeforeWrite} and
+   * the write found no credential and took it out. A failure is logged: the credential was indexed before the write.
+   */
+  private async indexAfterWrite(slot: CredentialSlot, ttlSeconds: number | undefined): Promise<void> {
+    await this.withSets((sets) =>
+      sets.addToSet(this.indexKey(slot.vaultKey), [slot.name], ttlSeconds === undefined ? undefined : { ttlSeconds }),
+    ).catch((error: unknown) => logCredentialError(this.logger, 'Failed to update the credential index', error));
+  }
+
   /** Add a credential to its caller's index, which lives as long as it: `ttlSeconds`, or no expiry; `fail` throws. */
   private async index(slot: CredentialSlot, ttlSeconds: number | undefined): Promise<void> {
     await this.withSets((sets) =>
@@ -1159,6 +1172,7 @@ export class AuthProvidersVault {
     await this.indexBeforeWrite(slot, ttlSeconds);
     if (ttlSeconds === undefined) await this.storage.set(slot.key, sealed);
     else await this.storage.set(slot.key, sealed, { ttlSeconds });
+    await this.indexAfterWrite(slot, ttlSeconds);
   }
 
   private slotOf(

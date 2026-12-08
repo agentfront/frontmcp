@@ -122,6 +122,26 @@ describe.each(stores)('the credential index on $name', ({ open }) => {
     expect(await vault.getAllCredentials('s1', 'user', 'alice')).toEqual([]);
   });
 
+  it('keeps a named connection indexed when a revocation overlaps its write', async () => {
+    const vault = vaultOf({ knownProviders: () => ['crm'] });
+    const set = storage.set.bind(storage);
+    let overlapped = false;
+    jest.spyOn(storage, 'set').mockImplementation(async (key, value, options) => {
+      if (!overlapped && key.endsWith(':crm:home')) {
+        overlapped = true;
+        await vault.revokeCredential('s1', 'crm:home', 'user', 'alice', alice);
+      }
+      return set(key, value, options);
+    });
+
+    await vault.storeCredential('s1', 'crm:home', bearer('home'), 'user', 'alice');
+    jest.restoreAllMocks();
+
+    expect(overlapped).toBe(true);
+    expect(await vault.revokeAllCredentials('s1', 'alice', alice)).toEqual(['crm']);
+    expect(await vault.getCredential('s1', 'crm:home', 'user', 'alice')).toBeNull();
+  });
+
   it('finds every credential kept before the index with legacyKeyScan, and indexes none it does not need', async () => {
     await storeAlices(vaultOf());
     await storage.mdelete((await storage.keys('authproviders:*')).filter((key) => key.endsWith('#index')));
