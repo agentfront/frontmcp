@@ -3,7 +3,7 @@
 import type { Credential, CredentialRevokeContext, CredentialSource } from '@frontmcp/auth';
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
-import { NOTES_SOURCE_TOKEN, UpstreamRevokeApp } from './apps/upstream-revoke';
+import { MAIL_WORK_SOURCE_TOKEN, NOTES_SOURCE_TOKEN, UpstreamRevokeApp } from './apps/upstream-revoke';
 
 const port = parseInt(process.env['PORT'] ?? '3163', 10);
 const revocationUrl = process.env['REVOCATION_URL'] ?? 'http://127.0.0.1:9/revoke';
@@ -26,13 +26,26 @@ async function revokeAt(credential: Credential, { provider, reason, signal }: Cr
   if (!response.ok) throw Object.assign(new Error(`revocation refused ${token}`), { status: response.status });
 }
 
-const keptBySource = new Map([['notes', NOTES_SOURCE_TOKEN]]);
+// Keyed `<provider>[:<connection>]`; it lists the connections it keeps, so revokeAll() revokes them upstream too
+const keptBySource = new Map([
+  ['notes', NOTES_SOURCE_TOKEN],
+  ['mail:work', MAIL_WORK_SOURCE_TOKEN],
+]);
+const nameOf = (name: string, connection?: string) => (connection ? `${name}:${connection}` : name);
 const source: CredentialSource = {
-  get: async ({ provider: name }) => {
-    const token = keptBySource.get(name);
+  get: async ({ provider: name, connection }) => {
+    const token = keptBySource.get(nameOf(name, connection));
     return token ? { type: 'bearer', token } : null;
   },
-  delete: async ({ provider: name }) => void keptBySource.delete(name),
+  delete: async ({ provider: name, connection, allConnections }) => {
+    for (const kept of [...keptBySource.keys()]) {
+      if (kept === nameOf(name, connection) || (allConnections && kept.startsWith(`${name}:`))) {
+        keptBySource.delete(kept);
+      }
+    }
+  },
+  listConnections: async ({ provider: name }) =>
+    [...keptBySource.keys()].filter((kept) => kept.startsWith(`${name}:`)).map((kept) => kept.slice(name.length + 1)),
 };
 
 const provider = (name: string) => ({
@@ -71,6 +84,7 @@ const provider = (name: string) => ({
       { ...provider('ledger'), onRevoke: revokeAt, strictRevoke: true },
       { ...provider('wiki'), onRevoke: revokeAt },
       { ...provider('notes'), onRevoke: revokeAt },
+      { ...provider('mail'), connections: true, onRevoke: revokeAt },
     ],
   },
   transport: {

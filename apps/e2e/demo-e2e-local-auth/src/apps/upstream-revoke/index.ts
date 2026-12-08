@@ -7,6 +7,8 @@ export const LEDGER_TOKEN = 'ledger-e2e-strict-placeholder';
 export const WIKI_TOKEN = 'wiki-e2e-failing-placeholder';
 /** Kept only by the server's credential source, never by the vault. */
 export const NOTES_SOURCE_TOKEN = 'notes-e2e-source-placeholder';
+/** The `work` connection of `mail`, kept only by the credential source, which lists it. */
+export const MAIL_WORK_SOURCE_TOKEN = 'mail-work-e2e-source-placeholder';
 
 /** Keeps a credential for each provider, and one for `retired`, a provider no longer registered: only the index finds it. */
 @Tool({ name: 'connect-all', description: 'Keeps a credential for every provider', inputSchema: {} })
