@@ -215,7 +215,8 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
       relatedRequestId,
       elicitId,
       mode: pendingRecord.mode,
-      message: message.slice(0, 100),
+      // The message can carry a secret the user alone must see (a connect link's confirmation code): its size only
+      messageLength: message.length,
     });
     try {
       await this.transport.send(rpcRequest(requestId, 'elicitation/create', requestParams), {

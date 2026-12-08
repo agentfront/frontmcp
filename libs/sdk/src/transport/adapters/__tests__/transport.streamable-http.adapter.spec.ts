@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 
+import { z } from '@frontmcp/lazy-zod';
 import { CallToolRequestSchema } from '@frontmcp/protocol';
 
 import { createMcpServer } from '../../mcp-server.factory';
@@ -66,5 +67,37 @@ describe('TransportStreamableHttpAdapter.destroy', () => {
     expect(signal.aborted).toBe(false);
     warn.mockRestore();
     await transport.close();
+  });
+});
+
+describe('TransportStreamableHttpAdapter.sendElicitRequest', () => {
+  it('logs the size of an elicitation message, never its text', async () => {
+    const adapter = Object.create(TransportStreamableHttpAdapter.prototype) as TransportStreamableHttpAdapter;
+    const verbose = jest.fn();
+    const store = { getPending: jest.fn(), publishResult: jest.fn(), deletePending: jest.fn() };
+    Object.assign(adapter, {
+      logger: { verbose, info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+      key: { type: 'streamable-http', sessionId: 'session-1' },
+      scope: {
+        runFlowForOutput: jest.fn().mockResolvedValue({
+          elicitId: 'e1',
+          expiresAt: Date.now() + 60_000,
+          requestParams: {},
+          pendingRecord: { mode: 'form' },
+        }),
+      },
+      transport: { send: jest.fn().mockRejectedValue(new Error('gone')) },
+    });
+    Object.defineProperty(adapter, 'newRequestId', { value: 7 });
+    Object.defineProperty(adapter, 'elicitStore', { value: store });
+    const message = 'the connect page asks for this confirmation code: K7QM-2XRA. Keep it.';
+
+    await expect(adapter.sendElicitRequest(1, message, z.object({}))).rejects.toThrow('gone');
+
+    expect(JSON.stringify(verbose.mock.calls)).not.toContain('K7QM-2XRA');
+    expect(verbose).toHaveBeenCalledWith(
+      expect.stringContaining('sending elicitation/create'),
+      expect.objectContaining({ messageLength: message.length }),
+    );
   });
 });
