@@ -38,6 +38,24 @@ export function fileInputOf(file: TestFile, id: string): FileInput {
 }
 
 /** A target's URL: its `url`, or its `path` appended to the MCP address's path, before the query. */
+/**
+ * The URL a file target names, refused unless it is under the MCP address's origin or one of `allowedOrigins`. A
+ * target is chosen by the server under test: without `allowedOrigins` the client sends to and reads from any origin it
+ * names, so pass `fileTargetOrigins` when the server is not trusted.
+ */
+export function allowedTargetUrlOf(
+  target: Pick<UploadTarget, 'url' | 'path'>,
+  mcpAddress: string,
+  allowedOrigins?: readonly string[],
+): string {
+  const url = targetUrlOf(target, mcpAddress);
+  if (allowedOrigins === undefined) return url;
+  const origin = new URL(url).origin;
+  if (origin === new URL(mcpAddress).origin || allowedOrigins.some((allowed) => new URL(allowed).origin === origin))
+    return url;
+  throw new Error(`McpTestClient sends no file request to ${origin}: it is not in fileTargetOrigins`);
+}
+
 export function targetUrlOf(target: Pick<UploadTarget, 'url' | 'path'>, mcpAddress: string): string {
   if (target.url) return target.url;
   const address = new URL(mcpAddress);
@@ -91,10 +109,11 @@ export async function uploadToTarget(
   target: UploadTarget,
   file: { bytes: Uint8Array; name?: string; mimeType: string },
   mcpAddress: string,
+  allowedOrigins?: readonly string[],
 ): Promise<number> {
   if (target.credentials !== 'omit')
     throw new Error('McpTestClient sends files only to targets with credentials "omit"');
-  const url = targetUrlOf(target, mcpAddress);
+  const url = allowedTargetUrlOf(target, mcpAddress, allowedOrigins);
   const method = target.method ?? 'PUT';
   const headers: Record<string, string> = { ...(target.headers ?? {}) };
   let body: Uint8Array = file.bytes;
@@ -115,8 +134,15 @@ export async function uploadToTarget(
 }
 
 /** Fetch a download target, whole or one `Range`. */
-export function fetchDownload(target: DownloadTarget, mcpAddress: string, range?: string): Promise<Response> {
-  return fetch(targetUrlOf(target, mcpAddress), {
+export async function fetchDownload(
+  target: DownloadTarget,
+  mcpAddress: string,
+  range?: string,
+  allowedOrigins?: readonly string[],
+): Promise<Response> {
+  if (target.credentials !== 'omit')
+    throw new Error('McpTestClient fetches files only from targets with credentials "omit"');
+  return fetch(allowedTargetUrlOf(target, mcpAddress, allowedOrigins), {
     headers: { ...(target.headers ?? {}), ...(range !== undefined && { Range: range }) },
     redirect: 'manual',
     credentials: 'omit',

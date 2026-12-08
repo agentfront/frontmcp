@@ -190,9 +190,15 @@ function extractEntryPaths(data: unknown): string[] | undefined {
 export class McpTestClient {
   // Platform, capabilities, and queryParams are optional - only set when needed
   private readonly config: Required<
-    Omit<McpTestClientConfig, 'platform' | 'capabilities' | 'queryParams' | 'entryPath' | 'events'>
+    Omit<
+      McpTestClientConfig,
+      'platform' | 'capabilities' | 'queryParams' | 'entryPath' | 'events' | 'fileTargetOrigins'
+    >
   > &
-    Pick<McpTestClientConfig, 'platform' | 'capabilities' | 'queryParams' | 'entryPath' | 'events'>;
+    Pick<
+      McpTestClientConfig,
+      'platform' | 'capabilities' | 'queryParams' | 'entryPath' | 'events' | 'fileTargetOrigins'
+    >;
   /** Protocol 2026-07-28: the resources `resources.subscribe()` listens to. */
   private readonly resourceSubscriptions = new Set<string>();
   /** Protocol 2026-07-28: whether the tools were listed since connecting, which mirrors `x-mcp-header` arguments. */
@@ -253,6 +259,7 @@ export class McpTestClient {
       capabilities: config.capabilities,
       queryParams: config.queryParams,
       events: config.events,
+      fileTargetOrigins: config.fileTargetOrigins,
     };
 
     // If a token is provided, user is authenticated (even in public mode)
@@ -583,9 +590,22 @@ export class McpTestClient {
     ): Promise<ToolResultWrapper> => {
       const sent = new Map<string, TestFile>();
       const withFiles: Record<string, unknown> = { ...args };
+      const givenIds = new Set(
+        Object.values(files)
+          .flat()
+          .map((file) => file.id)
+          .filter((id): id is string => id !== undefined),
+      );
+      let next = 0;
+      const defaultId = (): string => {
+        let id: string;
+        do id = `file-${++next}`;
+        while (givenIds.has(id) || sent.has(id));
+        return id;
+      };
       for (const [argument, given] of Object.entries(files)) {
         const inputs = (Array.isArray(given) ? given : [given]).map((file) => {
-          const input = fileInputOf(file, `file-${sent.size + 1}`);
+          const input = fileInputOf(file, file.id ?? defaultId());
           sent.set(input.id, file);
           return input;
         });
@@ -601,6 +621,7 @@ export class McpTestClient {
           target,
           { bytes: bytesOfTestFile(file), name: file.name, mimeType: file.mimeType ?? 'application/octet-stream' },
           this.mcpAddress(),
+          this.config.fileTargetOrigins,
         );
         if (status < 200 || status > 299) throw new Error(`The upload of ${target.fileId} failed with HTTP ${status}`);
       }
@@ -622,6 +643,7 @@ export class McpTestClient {
         target,
         { bytes: bytesOfTestFile(file), name: file.name, mimeType: file.mimeType ?? 'application/octet-stream' },
         this.mcpAddress(),
+        this.config.fileTargetOrigins,
       ),
 
     /** The download targets a result lists in `_meta['io.modelcontextprotocol/files']`. */
@@ -632,7 +654,7 @@ export class McpTestClient {
 
     /** Fetch a download target, whole or one `Range` (`'bytes=0-99'`). */
     download: (target: DownloadTarget, range?: string): Promise<Response> =>
-      fetchDownload(target, this.mcpAddress(), range),
+      fetchDownload(target, this.mcpAddress(), range, this.config.fileTargetOrigins),
   };
 
   // ═══════════════════════════════════════════════════════════════════
@@ -1400,6 +1422,7 @@ export class McpTestClient {
   /** The URL this client sends MCP requests to, which a file target's `path` is resolved against. */
   private mcpAddress(): string {
     const url = new URL(this.config.baseUrl);
+    for (const [key, value] of Object.entries(this.config.queryParams ?? {})) url.searchParams.set(key, String(value));
     const entry = trimSlashes(this.config.entryPath);
     const basePath = url.pathname.endsWith('/') ? url.pathname.slice(0, -1) : url.pathname;
     url.pathname = entry ? `${basePath}/${entry}` : `${basePath}/`;
