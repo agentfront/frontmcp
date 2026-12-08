@@ -523,7 +523,11 @@ export class JobExecutionManager {
   async reconcile(): Promise<void> {
     for (const record of await this.stateStore.listRuns()) {
       if (this.scope && record.scopeId !== undefined && record.scopeId !== this.scope.id) continue;
-      if (record.cleanupPending) await this.resumeCleanup(record, record.cleanupPending);
+      if (record.cleanupPending) {
+        await this.resumeCleanup(record, record.cleanupPending).catch((error: unknown) =>
+          this.logger.warn(`Could not run the cleanup run ${record.runId} owes: ${toJobError(error).message}`),
+        );
+      }
       if (FINISHED_JOB_STATES.has(record.state) || !record.runner) continue;
       if (await this.runnerGone(record.runner, record.startedAt)) await this.endOrphan(record);
       else if (record.runner.kind === 'detached') {

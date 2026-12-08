@@ -198,6 +198,25 @@ describe.each(stores)('the cleanup an orphaned run owes, on the %s store', (_nam
     expect((await store.getRun('r5'))?.cleanupPending).toEqual({ runner: elsewhere, since: expect.any(Number) });
   });
 
+  it('keeps reconciling the other runs when one owed cleanup cannot be taken over', async () => {
+    const unreachable: JobRunnerInfo = { kind: 'inline', id: 'unreachable', pid: 1, hostname: 'another-host' };
+    const isRunnerAlive = store.isRunnerAlive!.bind(store);
+    store.isRunnerAlive = async (runnerId) => {
+      if (runnerId === 'unreachable') throw new Error('store unreachable');
+      return isRunnerAlive(runnerId);
+    };
+    await store.createRun(
+      orphan('r7', { state: 'interrupted', cleanupPending: { runner: unreachable, since: Date.now() } }),
+    );
+    await store.createRun(
+      orphan('r8', { state: 'interrupted', cleanupPending: { runner: goneRunner('crashed'), since: Date.now() } }),
+    );
+
+    await expect(managerOn().reconcile()).resolves.toBeUndefined();
+
+    expect(events).toEqual(['r8:start:interrupt', 'r8:end:interrupt']);
+  });
+
   it('skips an owed cleanup whose mark was removed after the runs were listed', async () => {
     const listed = orphan('r9', {
       state: 'interrupted',
