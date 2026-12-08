@@ -4,16 +4,18 @@
  * Reads raw MCP tools from the ServerRegistry, formats them via
  * `formatToolsForPlatform()`, and provides a `callTool` handler that
  * executes through the connected client that listed them (`client.callTool()`,
- * with its identity and session) + `formatResultForPlatform()`.
+ * with its identity and session) + `formatResultForPlatform()`. A failed call
+ * (`isError`) rejects with `ToolCallError` on every platform but raw.
  *
  * Supports multi-server via `options.server`.
  */
 
 import { useCallback, useEffect, useState } from 'react';
 
-import { formatResultForPlatform, formatToolsForPlatform, type LLMPlatform } from '@frontmcp/sdk';
+import { formatToolsForPlatform, type CallToolResult, type LLMPlatform } from '@frontmcp/sdk';
 
 import { useResolvedServer } from '../hooks/useResolvedServer';
+import { formatToolCallResult } from './createToolHandler';
 import type { FormattedToolResult, McpToolInfo, PlatformToolsMap, UseAIToolsResult } from './types';
 
 interface AIToolsOptions {
@@ -67,7 +69,7 @@ export function useAITools<P extends LLMPlatform>(platform: P, options?: AITools
       }
       try {
         const rawResult = await client.callTool(name, args);
-        return formatResultForPlatform(rawResult as Parameters<typeof formatResultForPlatform>[0], platform);
+        return formatToolCallResult(name, rawResult as CallToolResult, platform);
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
         setError(error);

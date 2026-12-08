@@ -6,8 +6,20 @@ import { createToolCallHandler } from '../createToolHandler';
 
 const mockFormatResultForPlatform = jest.fn();
 
+class MockToolCallError extends Error {
+  constructor(
+    readonly toolName: string,
+    readonly result: unknown,
+  ) {
+    super(`Tool "${toolName}" failed`);
+  }
+}
+
 jest.mock('@frontmcp/sdk', () => ({
   formatResultForPlatform: (...args: unknown[]) => mockFormatResultForPlatform(...args),
+  get ToolCallError() {
+    return MockToolCallError;
+  },
 }));
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -85,5 +97,27 @@ describe('createToolCallHandler', () => {
       expect(result).toBe(`result-${platform}`);
       expect(mockFormatResultForPlatform).toHaveBeenCalledWith(rawResult, platform);
     }
+  });
+
+  it('rejects with ToolCallError holding the result when a non-raw call answers isError', async () => {
+    const failed = { isError: true, content: [{ type: 'text', text: 'boom' }] };
+    const server = { callTool: jest.fn().mockResolvedValue(failed) } as unknown as DirectMcpServer;
+
+    for (const platform of ['openai', 'claude', 'langchain', 'vercel-ai'] as const) {
+      const error = await createToolCallHandler(server, platform)
+        .callTool('broken', {})
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(MockToolCallError);
+      expect(error).toMatchObject({ toolName: 'broken', result: failed });
+    }
+    expect(mockFormatResultForPlatform).not.toHaveBeenCalled();
+  });
+
+  it('returns the whole isError result for raw calls', async () => {
+    const failed = { isError: true, content: [{ type: 'text', text: 'boom' }] };
+    mockFormatResultForPlatform.mockImplementation((result: unknown) => result);
+    const server = { callTool: jest.fn().mockResolvedValue(failed) } as unknown as DirectMcpServer;
+
+    await expect(createToolCallHandler(server, 'raw').callTool('broken', {})).resolves.toBe(failed);
   });
 });

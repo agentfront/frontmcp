@@ -15,9 +15,21 @@ import { useAITools } from '../useAITools';
 const mockFormatToolsForPlatform = jest.fn();
 const mockFormatResultForPlatform = jest.fn();
 
+class MockToolCallError extends Error {
+  constructor(
+    readonly toolName: string,
+    readonly result: unknown,
+  ) {
+    super(`Tool "${toolName}" failed`);
+  }
+}
+
 jest.mock('@frontmcp/sdk', () => ({
   formatToolsForPlatform: (...args: unknown[]) => mockFormatToolsForPlatform(...args),
   formatResultForPlatform: (...args: unknown[]) => mockFormatResultForPlatform(...args),
+  get ToolCallError() {
+    return MockToolCallError;
+  },
 }));
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -280,6 +292,35 @@ describe('useAITools', () => {
         await result.current.callTool('tool1', {});
       }),
     ).rejects.toThrow('call failed');
+  });
+
+  it('callTool rejects with ToolCallError and sets error when the tool answers isError', async () => {
+    const failed = { isError: true, content: [{ type: 'text', text: 'boom' }] };
+    const mockCallTool = jest.fn().mockResolvedValue(failed);
+    mockFormatToolsForPlatform.mockReturnValue([]);
+
+    const tools: ToolInfo[] = [{ name: 'tool1', inputSchema: { type: 'object' } }];
+
+    const { result } = renderHook(() => useAITools('openai'), {
+      wrapper: makeWrapper({
+        tools,
+        status: 'connected',
+        client: { callTool: mockCallTool } as never as DirectClient,
+      }),
+    });
+
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false);
+    });
+
+    let thrown: unknown;
+    await act(async () => {
+      thrown = await result.current.callTool('tool1', {}).catch((e: unknown) => e);
+    });
+    expect(thrown).toBeInstanceOf(MockToolCallError);
+    expect(thrown).toMatchObject({ toolName: 'tool1', result: failed });
+    expect(result.current.error).toBe(thrown);
+    expect(mockFormatResultForPlatform).not.toHaveBeenCalled();
   });
 
   it('callTool wraps non-Error thrown values', async () => {
