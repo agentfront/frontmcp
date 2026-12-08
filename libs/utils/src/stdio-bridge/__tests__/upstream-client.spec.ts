@@ -379,6 +379,38 @@ describe('createPipeUpstream', () => {
     await expect(upstream.reinitialize(initialize, false)).rejects.toThrow(/no response to the replayed initialize/);
   });
 
+  it('handles a close while the replayed initialize is still being sent, with no unhandled rejection', async () => {
+    const child = new FakeIpcChild();
+    let finishSend: ((error: Error | null) => void) | undefined;
+    child.send = (frame, callback) => {
+      child.sent.push(frame);
+      finishSend = callback;
+      return true;
+    };
+    const upstream = createPipeUpstream({
+      child: child as unknown as ChildProcess,
+      log: silentLog(),
+      onFrame: jest.fn(),
+    });
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const replay = upstream.reinitialize(initialize, true);
+      replay.catch(() => undefined);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      await upstream.close();
+      await new Promise((resolve) => setImmediate(resolve));
+      finishSend?.(null);
+
+      await expect(replay).rejects.toThrow('the pipe upstream is closed');
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
   it('rejects a replayed initialize still waiting for its answer when closed, and every send after', async () => {
     const child = new FakeIpcChild();
     child.send = (frame, callback) => {

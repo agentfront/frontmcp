@@ -368,8 +368,9 @@ export function createPipeUpstream(options: PipeUpstreamOptions): UpstreamClient
         );
       });
       try {
-        await send({ ...initialize, id });
-        const result = resultOf(await response, 'initialize');
+        // Awaited together, so a close that rejects the response while the send is pending is handled
+        const [, answer] = await Promise.all([send({ ...initialize, id }), response]);
+        const result = resultOf(answer, 'initialize');
         if (initialized) await send(initializedNotification());
         return result;
       } finally {
