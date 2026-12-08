@@ -183,15 +183,24 @@ describe.each(stateBackends)('%s job state store', (_backend, open) => {
     expect(await store.claimRun?.('r2')).toBe(true);
   });
 
-  it("lets one caller take over the cleanup each gone runner left owed on a run, apart from the run's claim", async () => {
-    await store.createRun(run('r1'));
-    await store.claimRun?.('r1');
+  it('swaps the cleanup a run owes for one caller, only while it is still the expected one', async () => {
+    const mark = (id: string, since: number) => ({ runner: { kind: 'inline' as const, id, pid: 42 }, since });
+    await store.createRun(run('r1', { state: 'interrupted', cleanupPending: mark('runner-a', 1) }));
 
-    const taken = await Promise.all([store.claimCleanup?.('r1', 'runner-a'), store.claimCleanup?.('r1', 'runner-a')]);
+    const taken = await Promise.all([
+      store.swapCleanupPending?.('r1', mark('runner-a', 1), mark('runner-b', 2)),
+      store.swapCleanupPending?.('r1', mark('runner-a', 1), mark('runner-c', 3)),
+    ]);
 
     expect(taken.filter(Boolean)).toHaveLength(1);
-    expect(await store.claimCleanup?.('r1', 'runner-b')).toBe(true);
-    expect(await store.claimCleanup?.('r2', 'runner-a')).toBe(true);
+    const owner = (await store.getRun('r1'))?.cleanupPending;
+    expect(await store.swapCleanupPending?.('r1', mark('runner-a', 1), undefined)).toBe(false);
+    expect(await store.swapCleanupPending?.('r1', { ...owner!, since: 9 }, undefined)).toBe(false);
+    expect((await store.getRun('r1'))?.cleanupPending).toEqual(owner);
+    expect(await store.swapCleanupPending?.('r1', owner!, undefined)).toBe(true);
+    expect((await store.getRun('r1'))?.cleanupPending).toBeUndefined();
+    expect(await store.swapCleanupPending?.('r1', owner!, mark('runner-d', 4))).toBe(false);
+    expect(await store.swapCleanupPending?.('r2', mark('runner-a', 1), undefined)).toBe(false);
   });
 
   it('keeps the cleanup an ended run owes until an update removes it', async () => {

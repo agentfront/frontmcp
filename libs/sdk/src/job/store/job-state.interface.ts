@@ -134,10 +134,15 @@ export interface JobStateStore {
   /** True for the one caller that claims an orphaned run, so only one process ends it and runs its cleanup. */
   claimRun?(runId: string): Promise<boolean>;
   /**
-   * True for the one caller that takes over the cleanup a gone runner `runnerId` left owed on a run (its
-   * `cleanupPending`), so the cleanup runs once however many processes reconcile.
+   * Replace a run's `cleanupPending` with `next` (none when undefined) while it is still `expected` (the same runner
+   * id and `since`), in one atomic step; resolves to whether it wrote. One process takes a gone runner's cleanup over
+   * this way, however many reconcile. A store without it is read, then written.
    */
-  claimCleanup?(runId: string, runnerId: string): Promise<boolean>;
+  swapCleanupPending?(
+    runId: string,
+    expected: JobCleanupPending,
+    next: JobCleanupPending | undefined,
+  ): Promise<boolean>;
   /**
    * The value `key` holds, `''` when none. With {@link swapLeases}, the leases `jobs.admission` with `scope: 'machine'`
    * keeps: one value per machine, which lists its running attempts.

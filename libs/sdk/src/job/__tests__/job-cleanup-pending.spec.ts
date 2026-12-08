@@ -174,9 +174,13 @@ describe.each(stores)('the cleanup an orphaned run owes, on the %s store', (_nam
     await store.updateRun('r4', {
       cleanupPending: { runner: { ...taken!.runner, pid: deadPid() }, since: taken!.since },
     });
+    const third = managerOn().reconcile();
+    await waitFor(
+      () => events.filter((event) => event === 'r4:start:interrupt').length === 2,
+      'the third process to start the cleanup',
+    );
     openGate();
-    await managerOn().reconcile();
-    await reconciled;
+    await Promise.all([third, reconciled]);
 
     expect(events.filter((event) => event === 'r4:start:interrupt')).toHaveLength(2);
   });
@@ -192,6 +196,66 @@ describe.each(stores)('the cleanup an orphaned run owes, on the %s store', (_nam
 
     expect(events).toEqual([]);
     expect((await store.getRun('r5'))?.cleanupPending).toEqual({ runner: elsewhere, since: expect.any(Number) });
+  });
+
+  it('skips an owed cleanup whose mark was removed after the runs were listed', async () => {
+    const listed = orphan('r9', {
+      state: 'interrupted',
+      cleanupPending: { runner: goneRunner('finished'), since: Date.now() },
+    });
+    await store.createRun(orphan('r9', { state: 'interrupted' }));
+    store.listRuns = async () => [listed];
+
+    await managerOn().reconcile();
+
+    expect(events).toEqual([]);
+    expect((await store.getRun('r9'))?.cleanupPending).toBeUndefined();
+  });
+
+  it('skips an owed cleanup another process took over after the runs were listed', async () => {
+    const listed = orphan('r10', {
+      state: 'interrupted',
+      cleanupPending: { runner: goneRunner('crashed'), since: Date.now() },
+    });
+    const owner = { runner: { kind: 'inline' as const, id: 'owner', pid: 1, hostname: 'another-host' }, since: 7 };
+    await store.touchRunner?.('owner', 60);
+    await store.createRun(orphan('r10', { state: 'interrupted', cleanupPending: owner }));
+    store.listRuns = async () => [listed];
+
+    await managerOn().reconcile();
+
+    expect(events).toEqual([]);
+    expect((await store.getRun('r10'))?.cleanupPending).toEqual(owner);
+  });
+
+  it('lets the next server take an owed cleanup over when a takeover stopped before it was recorded', async () => {
+    await store.createRun(
+      orphan('r11', { state: 'interrupted', cleanupPending: { runner: goneRunner('crashed'), since: Date.now() } }),
+    );
+    let stops = 1;
+    const stop = () => {
+      if (stops-- > 0) throw new Error('process stopped');
+    };
+    const updateRun = store.updateRun.bind(store);
+    store.updateRun = async (runId, updates) => {
+      if (updates.cleanupPending) stop();
+      return updateRun(runId, updates);
+    };
+    const swapCleanupPending = store.swapCleanupPending?.bind(store);
+    if (swapCleanupPending) {
+      store.swapCleanupPending = async (...args) => {
+        stop();
+        return swapCleanupPending(...args);
+      };
+    }
+
+    await managerOn()
+      .reconcile()
+      .catch(() => undefined);
+    await managerOn().reconcile();
+
+    expect(events).toEqual(['r11:start:interrupt', 'r11:end:interrupt']);
+    expect((await store.getRun('r11'))?.cleanupPending).toBeUndefined();
   });
 
   it('removes the mark of a run whose job no longer has a cleanup', async () => {

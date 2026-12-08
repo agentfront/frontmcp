@@ -1,5 +1,7 @@
+import { isCleanupPending } from './cleanup-pending';
 import {
   FINISHED_JOB_STATES,
+  type JobCleanupPending,
   type JobExecutionState,
   type JobRunRecord,
   type JobStateStore,
@@ -31,8 +33,6 @@ export class MemoryJobStateStore implements JobStateStore {
   private readonly cancelRequests = new Set<string>();
   private readonly runnerExpiries = new Map<string, number>();
   private readonly claims = new Set<string>();
-  /** The runners whose owed cleanup another caller took over, by run. */
-  private readonly cleanupClaims = new Map<string, Set<string>>();
   private readonly leases = new Map<string, { value: string; expiresAt: number }>();
   private readonly ttlMs: number;
   private readonly maxFinishedRuns: number;
@@ -118,7 +118,6 @@ export class MemoryJobStateStore implements JobStateStore {
     this.finished.delete(runId);
     this.cancelRequests.delete(runId);
     this.claims.delete(runId);
-    this.cleanupClaims.delete(runId);
   }
 
   async listRuns(opts?: {
@@ -178,10 +177,14 @@ export class MemoryJobStateStore implements JobStateStore {
     return (this.runnerExpiries.get(runnerId) ?? 0) > Date.now();
   }
 
-  async claimCleanup(runId: string, runnerId: string): Promise<boolean> {
-    const taken = this.cleanupClaims.get(runId) ?? new Set<string>();
-    if (taken.has(runnerId)) return false;
-    this.cleanupClaims.set(runId, taken.add(runnerId));
+  async swapCleanupPending(
+    runId: string,
+    expected: JobCleanupPending,
+    next: JobCleanupPending | undefined,
+  ): Promise<boolean> {
+    const existing = this.liveRun(runId);
+    if (!existing || !isCleanupPending(existing.cleanupPending, expected)) return false;
+    this.merge(existing, { cleanupPending: next });
     return true;
   }
 
@@ -218,6 +221,5 @@ export class MemoryJobStateStore implements JobStateStore {
     this.cancelRequests.clear();
     this.runnerExpiries.clear();
     this.claims.clear();
-    this.cleanupClaims.clear();
   }
 }

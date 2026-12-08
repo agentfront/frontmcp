@@ -1,7 +1,7 @@
 /**
  * E2E: the cleanup an orphaned run owes outlives a crash during it (#1850). A server is killed while a run runs; the
- * next one ends the run and starts its cleanup, and is killed during the cleanup; the one after that runs the cleanup
- * to its end, once, and no later server runs it again.
+ * next one ends the run and starts its cleanup, and is killed during the cleanup; of the two that start after that,
+ * one takes the cleanup over and runs it to its end, once, and no later server runs it again.
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -102,16 +102,16 @@ describe('Owed job cleanup E2E', () => {
     await killServer(second.server);
     expect(count('cleanup-end:interrupt')).toBe(0);
 
-    const third = await startServer();
+    const [third, alsoThird] = await Promise.all([startServer(), startServer()]);
     await until(
       () => count('cleanup-end:interrupt'),
       (n) => n === 1,
-      'the third server to end the cleanup',
+      'one of the next two servers to end the cleanup',
     );
     const status = await third.mcp.tools.call('get_job_status', { runId });
     expect(status).toBeSuccessful();
     expect(status.json<RunStatus>().state).toBe('interrupted');
-    await third.server.stop();
+    await Promise.all([third.server.stop(), alsoThird.server.stop()]);
 
     const fourth = await startServer();
     await new Promise((resolve) => setTimeout(resolve, 1_000));

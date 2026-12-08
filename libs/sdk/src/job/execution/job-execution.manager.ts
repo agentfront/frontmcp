@@ -48,6 +48,7 @@ import { jobRunUri, runOwnerOf } from '../job-run-access';
 import { type JobRegistryInterface } from '../job.registry';
 import { runnerOf, spawnDetachedRunner, type DetachedRunnerProcess } from '../runner/job-runner';
 import { LatestValueFlusher, RunnerHeartbeat } from '../runner/run-flusher';
+import { isCleanupPending } from '../store/cleanup-pending';
 import {
   FINISHED_JOB_STATES,
   type JobCleanupPending,
@@ -819,17 +820,20 @@ export class JobExecutionManager {
 
   /**
    * Run the cleanup an ended run still owes when the process that took it on is gone (it crashed or was killed
-   * during the cleanup): once across the processes sharing the store, by this process, which marks it as its own.
+   * during the cleanup): once across the processes sharing the store, by the one process that swaps the stored mark
+   * for its own while it still names the gone process.
    */
   private async resumeCleanup(record: JobRunRecord, pending: JobCleanupPending): Promise<void> {
     const { runId } = record;
     if (!(await this.runnerGone(pending.runner, pending.since))) return;
-    if (this.stateStore.claimCleanup && !(await this.stateStore.claimCleanup(runId, pending.runner.id))) return;
     const job = this.cleanupJobOf(record);
-    if (!job) return this.clearCleanupPending(runId);
+    if (!job) {
+      await this.swapCleanupPending(runId, pending, undefined);
+      return;
+    }
     const release = await this.heartbeat.hold();
     try {
-      await this.stateStore.updateRun(runId, { cleanupPending: this.cleanupMark() });
+      if (!(await this.swapCleanupPending(runId, pending, this.cleanupMark()))) return release();
       this.logger.warn(`Run ${runId} still owes its job's cleanup, which a stopped process began: it runs now`);
       await this.cleanupOrphan(job, record, record.state === 'cancelled' ? 'cancel' : 'interrupt', release);
     } catch (error) {
@@ -847,6 +851,17 @@ export class JobExecutionManager {
   /** This process as the one running a run's owed cleanup, from now. */
   private cleanupMark(): JobCleanupPending {
     return { runner: this.ownRunner('inline'), since: Date.now() };
+  }
+
+  private async swapCleanupPending(
+    runId: string,
+    expected: JobCleanupPending,
+    next: JobCleanupPending | undefined,
+  ): Promise<boolean> {
+    if (this.stateStore.swapCleanupPending) return this.stateStore.swapCleanupPending(runId, expected, next);
+    if (!isCleanupPending((await this.stateStore.getRun(runId))?.cleanupPending, expected)) return false;
+    await this.stateStore.updateRun(runId, { cleanupPending: next });
+    return true;
   }
 
   private async clearCleanupPending(runId: string): Promise<void> {

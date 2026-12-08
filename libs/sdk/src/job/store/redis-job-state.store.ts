@@ -1,8 +1,10 @@
 import { scanRedisKeys, type RedisScanClient } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
+import { isCleanupPending } from './cleanup-pending';
 import {
   FINISHED_JOB_STATES,
+  type JobCleanupPending,
   type JobExecutionState,
   type JobRunRecord,
   type JobStateStore,
@@ -125,10 +127,26 @@ export class RedisJobStateStore implements JobStateStore {
   }
 
   async updateUnfinishedRun(runId: string, updates: Partial<JobRunRecord | WorkflowRunRecord>): Promise<boolean> {
+    return this.updateRunIf(runId, (run) => !FINISHED_JOB_STATES.has(run.state), updates);
+  }
+
+  async swapCleanupPending(
+    runId: string,
+    expected: JobCleanupPending,
+    next: JobCleanupPending | undefined,
+  ): Promise<boolean> {
+    return this.updateRunIf(runId, (run) => isCleanupPending(run.cleanupPending, expected), { cleanupPending: next });
+  }
+
+  private async updateRunIf(
+    runId: string,
+    applies: (run: JobRunRecord) => boolean,
+    updates: Partial<JobRunRecord | WorkflowRunRecord>,
+  ): Promise<boolean> {
     const key = this.key(runId);
     for (let swaps = 0; swaps < MAX_SWAPS; swaps++) {
       const raw = await this.client.get(key);
-      if (!raw || FINISHED_JOB_STATES.has((JSON.parse(raw) as JobRunRecord).state)) return false;
+      if (!raw || !applies(JSON.parse(raw) as JobRunRecord)) return false;
       if ((await this.client.eval(SWAP_SCRIPT, 1, key, raw, updatedRun(raw, updates), this.ttlSeconds)) === 1) {
         return true;
       }
@@ -244,11 +262,6 @@ export class RedisJobStateStore implements JobStateStore {
 
   async claimRun(runId: string): Promise<boolean> {
     return (await this.client.set(`${this.keyPrefix}claim:${runId}`, '1', 'NX', 'EX', this.ttlSeconds)) === 'OK';
-  }
-
-  async claimCleanup(runId: string, runnerId: string): Promise<boolean> {
-    const key = `${this.keyPrefix}cleanup-claim:${runId}:${runnerId}`;
-    return (await this.client.set(key, '1', 'NX', 'EX', this.ttlSeconds)) === 'OK';
   }
 
   async readLeases(key: string): Promise<string> {
