@@ -11,14 +11,12 @@ import {
 } from '@frontmcp/protocol';
 import { isDebug, isDevelopment } from '@frontmcp/utils';
 
-import { EntrySchemaError } from '../../errors/entry-schema.errors';
 import type ProviderRegistry from '../../provider/provider.registry';
 import {
+  assertObjectInputJsonSchema,
   isZodRawShape,
-  noJsonSchemaMessage,
-  resolveEntrySchema,
+  requiredJsonSchema,
   type JsonSchema,
-  type ResolvedEntrySchema,
   type SchemaIo,
 } from '../../schema/entry-schema';
 import { type ToolInputOf, type ToolOutputOf } from '../decorators';
@@ -234,14 +232,10 @@ export abstract class ToolEntry<
     }
 
     if (this.metadata.inputJsonSchema || (this.inputSchema && !isZodRawShape(this.inputSchema))) {
-      const inputJsonSchema = this.declaredJsonSchema('inputSchema', 'input');
-      if (inputJsonSchema['type'] !== 'object') {
-        throw new EntrySchemaError(
-          `Tool "${this.metadata.name}": its inputSchema must describe an object, as MCP lists a tool's arguments, ` +
-            `but its JSON Schema has type ${JSON.stringify(inputJsonSchema['type'] ?? 'unset')}.`,
-        );
-      }
-      return inputJsonSchema;
+      return assertObjectInputJsonSchema(
+        `Tool "${this.metadata.name}"`,
+        this.declaredJsonSchema('inputSchema', 'input'),
+      );
     }
 
     // Convert Zod schema shape to JSON Schema
@@ -260,27 +254,16 @@ export abstract class ToolEntry<
     return null;
   }
 
-  /**
-   * The JSON Schema of a declared schema that is not a Zod raw shape: `inputJsonSchema` / `outputJsonSchema` when
-   * set, otherwise the schema's own. A schema that gives none fails with an EntrySchemaError naming the tool.
-   */
+  /** `inputJsonSchema` / `outputJsonSchema` when set, otherwise the declared schema's own JSON Schema. */
   private declaredJsonSchema(field: 'inputSchema' | 'outputSchema', io: SchemaIo): JsonSchema {
-    const declared = field === 'inputSchema' ? this.metadata.inputJsonSchema : this.metadata.outputJsonSchema;
-    if (declared) return { ...declared };
-    const resolved: ResolvedEntrySchema = resolveEntrySchema(
-      field === 'inputSchema' ? this.inputSchema : this.outputSchema,
+    const isInput = field === 'inputSchema';
+    return requiredJsonSchema(
+      `Tool "${this.metadata.name}"`,
+      field,
+      isInput ? this.inputSchema : this.outputSchema,
+      io,
+      isInput ? this.metadata.inputJsonSchema : this.metadata.outputJsonSchema,
     );
-    let converted: JsonSchema | undefined;
-    try {
-      converted = resolved.jsonSchema(io);
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new EntrySchemaError(
-        `Tool "${this.metadata.name}": its ${field} cannot be converted to JSON Schema (${reason}).`,
-      );
-    }
-    if (!converted) throw new EntrySchemaError(noJsonSchemaMessage(`Tool "${this.metadata.name}"`, field, resolved));
-    return converted;
   }
 
   /** The output JSON Schema and, when a declared schema is left out of tools/list, why (undefined = not yet computed) */

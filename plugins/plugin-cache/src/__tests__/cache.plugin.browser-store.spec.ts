@@ -151,3 +151,20 @@ describe('CachePlugin on Node', () => {
     expect(redisClient).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('CachePlugin in the production memory list (#1624)', () => {
+  const server = { redis: undefined };
+
+  it.each([[{}], [{ type: 'memory' as const }]])('names a memory cache (%o)', (options) => {
+    expect(CachePlugin.browserStores(options as CachePluginOptions, server)[0].inMemory).toEqual({
+      store: 'CachePlugin entries',
+      option: "CachePlugin type: 'redis'",
+    });
+  });
+
+  it('leaves out a redis cache', () => {
+    const options = { type: 'redis', config: redisConfig } as CachePluginOptions;
+
+    expect(CachePlugin.browserStores(options, server)[0].inMemory).toBeUndefined();
+  });
+});

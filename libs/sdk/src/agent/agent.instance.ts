@@ -59,6 +59,7 @@ import { normalizePrompt } from '../prompt/prompt.utils';
 import type ProviderRegistry from '../provider/provider.registry';
 import { normalizeProvider } from '../provider/provider.utils';
 import { isResourceTemplate, normalizeResource, normalizeResourceTemplate } from '../resource/resource.utils';
+import { isZodRawShape, resolveEntrySchema } from '../schema/entry-schema';
 import { assertEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { resolveStructuredContentValidation } from '../tool/tool-output-policy';
 import { ToolInstance } from '../tool/tool.instance';
@@ -204,7 +205,7 @@ export class AgentInstance<
     this.scope = this.providerRegistry.getActiveScope();
     this.hooks = this.scope.hooks;
 
-    // inputSchema is always a ZodRawShape
+    // A Zod raw shape, a Standard Schema or a JSON Schema object
     this.inputSchema = (record.metadata.inputSchema ?? {}) as InSchema;
 
     // Keep raw output schema
@@ -1118,9 +1119,10 @@ export class AgentInstance<
     return content;
   }
 
-  override parseInput(input: CallToolRequest['params']): AgentCallArgs {
-    const inputSchema = z.object(this.inputSchema ?? {});
-    return inputSchema.parse(input.arguments);
+  override async parseInput(input: CallToolRequest['params']): Promise<AgentCallArgs> {
+    const resolved = resolveEntrySchema(this.inputSchema ?? {});
+    const args = resolved.vendor === 'zod' ? input.arguments : (input.arguments ?? {});
+    return (await resolved.zod.parseAsync(args)) as AgentCallArgs;
   }
 
   override parseOutput(raw: Out | Partial<Out> | unknown): ParsedAgentResult {
@@ -1162,7 +1164,7 @@ export class AgentInstance<
     const toolInputSchema = this.agentToolInstance?.getInputJsonSchema();
     if (toolInputSchema) {
       inputSchema = toolInputSchema as Tool['inputSchema'];
-    } else if (this.inputSchema && Object.keys(this.inputSchema).length > 0) {
+    } else if (this.inputSchema && isZodRawShape(this.inputSchema) && Object.keys(this.inputSchema).length > 0) {
       try {
         inputSchema = toJSONSchema(z.object(this.inputSchema), {
           io: 'input',

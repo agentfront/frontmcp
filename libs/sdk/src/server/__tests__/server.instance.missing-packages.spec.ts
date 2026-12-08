@@ -1,4 +1,4 @@
-// A server with FrontMCP's own routes serves when express and cors are missing, as 2.0 runs without them (#1539).
+// A server serves, CORS included, when express and cors are missing: the built-in host needs neither (#1582).
 import * as http from 'node:http';
 
 import { HttpHostFeatureError } from '../../errors/transport.errors';
@@ -11,11 +11,6 @@ jest.mock('express', () => {
 jest.mock('cors', () => {
   throw Object.assign(new Error("Cannot find module 'cors'"), { code: 'MODULE_NOT_FOUND' });
 });
-jest.mock('../adapters/express-host-package', () => ({ installedExpressHost: () => undefined }));
-jest.mock('../adapters/node-http/flavor', () => ({
-  ...jest.requireActual('../adapters/node-http/flavor'),
-  detectExpressFlavor: () => null,
-}));
 
 describe('a server without the HTTP packages installed', () => {
   it('serves its routes and JSON bodies on the built-in host', async () => {
@@ -54,16 +49,30 @@ describe('a server without the HTTP packages installed', () => {
     }
   });
 
-  it('names the package CORS needs', () => {
-    expect(() => new FrontMcpServerInstance({ port: 0, entryPath: '', cors: { origin: true } })).toThrow(
-      new HttpHostFeatureError('http.cors', 'install the cors package (npm i cors)'),
-    );
+  it('answers CORS without the cors package', async () => {
+    const instance = new FrontMcpServerInstance({ port: 0, entryPath: '', cors: { origin: ['https://app.example'] } });
+    instance.prepare();
+    const server = http.createServer(instance.getRequestListener() as http.RequestListener);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      const preflight = await fetch(`${base}/health`, {
+        method: 'OPTIONS',
+        headers: { origin: 'https://app.example', 'access-control-request-method': 'GET' },
+      });
+
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get('access-control-allow-origin')).toBe('https://app.example');
+      expect(preflight.headers.get('access-control-max-age')).toBe('300');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it('names the package http.userContent needs', async () => {
     const instance = new FrontMcpServerInstance({ port: 0, entryPath: '', userContent: { root: __dirname } } as never);
     jest.spyOn(instance.host, 'start').mockResolvedValue(undefined);
 
-    await expect(instance.start()).rejects.toThrow(/http\.userContent .*npm i express/);
+    await expect(instance.start()).rejects.toThrow(/http\.userContent .*npm i @frontmcp\/host-express express/);
   });
 });

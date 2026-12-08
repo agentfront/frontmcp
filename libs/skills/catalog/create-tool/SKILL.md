@@ -101,7 +101,7 @@ This skill ALWAYS applies these defaults — never opt out without an audited re
 
 | Default                                                                          | Source                                                                                                     | What it enforces                                                                                                 |
 | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| **`inputSchema` is a Zod raw shape**                                             | [`rules/input-schema-is-raw-shape.md`](./rules/input-schema-is-raw-shape.md)                               | Plain object mapping field → Zod type. Framework wraps internally. Never `z.object(...)` at the top level.       |
+| **`inputSchema` is a Zod raw shape** (with Zod)                                  | [`rules/input-schema-is-raw-shape.md`](./rules/input-schema-is-raw-shape.md)                               | Plain object mapping field → Zod type. Framework wraps internally. Never `z.object(...)` at the top level.       |
 | **`outputSchema` is always defined**                                             | [`rules/always-define-output-schema.md`](./rules/always-define-output-schema.md)                           | Prevents data leaks, enables CodeCall chaining, gives compile-time type safety.                                  |
 | **`execute()` types are derived from the schemas**                               | [`rules/derive-execute-types.md`](./rules/derive-execute-types.md)                                         | `ToolInputOf<>` / `ToolOutputOf<>` over the hoisted schemas. Schema is the single source of truth.               |
 | **`class MyTool extends ToolContext`** — no generics                             | [`rules/no-toolcontext-generics.md`](./rules/no-toolcontext-generics.md)                                   | Types are auto-inferred from `@Tool`. Explicit generics are redundant and forbidden.                             |
@@ -262,7 +262,7 @@ Before considering a tool "done":
 - [ ] Class extends `ToolContext` (no generics) OR uses `tool()` function builder
 - [ ] `@Tool({ name, description, inputSchema, outputSchema })` — all four present
 - [ ] `name` is `snake_case`
-- [ ] `inputSchema` is a Zod raw shape (NOT wrapped in `z.object`)
+- [ ] `inputSchema` is a Zod raw shape (NOT wrapped in `z.object`), or another library's Standard Schema that gives a JSON Schema
 - [ ] `outputSchema` is defined (Zod shape / primitive / media / array)
 - [ ] `execute()` parameter and return types derived via `ToolInputOf<>` / `ToolOutputOf<>`
 - [ ] No `try/catch` around `execute()` body

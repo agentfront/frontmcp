@@ -442,16 +442,15 @@ export abstract class ExecutionContextBase<Out = unknown> {
    * - Sends the request's x-frontmcp-* headers only to origins in `fetch.forwardCustomHeadersTo`
    * - Auto-injects W3C traceparent and x-request-id headers for distributed tracing
    * - Does not follow redirects while it forwards the caller's token or headers
+   * - Refuses a destination `fetch.egress` refuses (by default loopback, private, link-local and cloud metadata)
    *
-   * Falls back to standard fetch if context is not available.
+   * Without a request context it sends the request as it is, under `fetch.egress` still.
    */
-  fetch(input: RequestInfo | URL, init?: FrontMcpFetchInit | RequestInit): Promise<Response> {
+  async fetch(input: RequestInfo | URL, init?: FrontMcpFetchInit | RequestInit): Promise<Response> {
     const ctx = this.fetchContext(init);
-    if (ctx) {
-      return ctx.fetch(input, init);
-    }
-    // Fallback: no context available — use standard fetch (no credential injection)
-    return fetch(input, init as RequestInit);
+    if (ctx) return ctx.fetch(input, init);
+    const { egressSendFor } = await import('../../context/egress/egress-fetch.js');
+    return egressSendFor(this.scope.metadata.fetch?.egress)(input, (init ?? {}) as RequestInit);
   }
 
   /**

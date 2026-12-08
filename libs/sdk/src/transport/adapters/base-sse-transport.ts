@@ -1,8 +1,5 @@
 import { type IncomingMessage, type ServerResponse } from 'node:http';
 
-import contentType from 'content-type';
-import getRawBody from 'raw-body';
-
 import {
   JSONRPCMessageSchema,
   type AuthInfo,
@@ -18,10 +15,20 @@ import {
   TransportNotConnectedError,
   UnsupportedContentTypeError,
 } from '../../errors/transport.errors';
+import { readBody } from '../../server/adapters/node-http/read-body';
+import { isUtf8Json } from '../../server/adapters/utf8-json.body';
 import { compileHostValidation, validateHostHeaders } from '../../server/security/host-validation';
 import { KEEP_ALIVE_COMMENT } from '../stream-keep-alive';
 
-const MAXIMUM_MESSAGE_SIZE = '4mb';
+const MAXIMUM_MESSAGE_BYTES = 4 * 1024 * 1024;
+
+function readUtf8Body(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    readBody(req, MAXIMUM_MESSAGE_BYTES, req.headers['content-length'], (error, bytes) =>
+      error ? reject(error) : resolve(bytes.toString('utf8')),
+    );
+  });
+}
 
 /**
  * Configuration options for SSEServerTransport.
@@ -193,17 +200,11 @@ export class SSEServerTransport implements Transport {
 
     let body: string | unknown;
     try {
-      const ct = contentType.parse(req.headers['content-type'] ?? '');
-      if (ct.type !== 'application/json') {
-        throw new UnsupportedContentTypeError(ct.type);
+      if (!isUtf8Json(req)) {
+        throw new UnsupportedContentTypeError(req.headers['content-type'] ?? '');
       }
 
-      body =
-        parsedBody ??
-        (await getRawBody(req, {
-          limit: MAXIMUM_MESSAGE_SIZE,
-          encoding: ct.parameters.charset ?? 'utf-8',
-        }));
+      body = parsedBody ?? (await readUtf8Body(req));
     } catch (error) {
       res.writeHead(400).end(String(error));
       this.onerror?.(error as Error);

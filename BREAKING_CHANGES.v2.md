@@ -8,10 +8,10 @@ and what to change before 2.0. An entry with **Automatic fix: yes** is one `fron
 you.
 
 1.x gets no new options or notices for 2.0: 1.15.x takes no more fixes for now, so an entry without a 1.15 notice or
-option is changed in 2.0 alone. The 1.15 `future` flags `reservedClaims`, `finalizeHookAnswers`, `uniqueFlowNames`,
-`finalizeAfterStream`, `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage` become the 2.0
-behaviour, and the 2.0 config no longer accepts them: an unknown key under `future` logs one warning naming its
-entry. `builtInHost` stays a `future` flag until #1582 moves the Express host into `@frontmcp/host-express` (BC2-001).
+option is changed in 2.0 alone. The 1.15 `future` flags `builtInHost`, `reservedClaims`, `finalizeHookAnswers`,
+`uniqueFlowNames`, `finalizeAfterStream`, `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage`
+become the 2.0 behaviour, and the 2.0 config no longer accepts them: a key under `future` logs one warning naming its
+entry.
 
 Entries are numbered `BC2-001` onward, apart from the 1.x catalog's `BC-001` to `BC-091` in
 `BREAKING_CHANGES.v1.md`, so an id names one entry in both catalogs. Ids are never reused or renumbered: 1.x notices
@@ -25,19 +25,19 @@ entry and removes the status. The title of a planned entry can still change unti
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high
 
-In 2.0 the built-in `node:http` host serves every Node server, and the fallback to Express that 1.x keeps is removed (#1582). In 1.15 the built-in host serves a server whose routes and middleware are all FrontMCP's own (#1536), and Express serves the server when it has a route or middleware of its own (a `handler` route in `http.routes`, for example), or a path syntax only Express's router matches, or when the installed Express is one the built-in host cannot stand in for (Express 4 with body-parser 1, or `raw-body` or `content-type` not installed). Each case logs a one-time notice that names it and `future: { builtInHost: true }`. In 2.0, installing `@frontmcp/host-express` is the opt-in to Express: when it is installed the server uses it and logs that it did, and `hostFactory: expressHost(overrides?)` passes Express options explicitly. On the built-in host, an Express-only request or response member (`res.sendFile()`, `res.cookie()`, `res.type()`, `res.set()`, `req.ip`, `req.app`, ...) throws `HttpHostFeatureError`, naming the member and `npm i @frontmcp/host-express express cors`, and a route path whose syntax only Express's router matches is refused when the route is registered (use literal and `:name` segments). The Express host's code moves into `@frontmcp/host-express`; in 1.x the package re-exports the SDK's. `http.userContent` serves files through Express and needs `express` installed. To prepare in 1.15: set `future: { builtInHost: true }` in `@FrontMcp`, which turns on the 2.0 host now, and run your tests. Port a route that uses Express members to a web-standard `fetch` route (BC2-005), or set response headers with `res.setHeader()`; or install `@frontmcp/host-express` with `express` and `cors` and keep the Express host: `hostFactory: expressHost()` serves the server on it in 1.15 already, with no notice.
+In 1.x the built-in `node:http` host serves a server whose routes and middleware are all FrontMCP's own, and Express serves the server when it has a route or middleware of its own (a `handler` route in `http.routes`, for example), a path syntax only Express's router matches, or an installed Express the built-in host cannot stand in for (Express 4 with body-parser 1, or `raw-body` or `content-type` missing); 1.15 says so once and names `future: { builtInHost: true }`. In 2.0 the built-in host serves every Node server that sets no `http.hostFactory`, with no fallback to Express (#1582), and its startup line reads `MCP HTTP (node:http) on <host>:<port>`. Express is an explicit choice: `hostFactory: expressHost(overrides?)` from `@frontmcp/host-express` serves the server on the Express host, with the options the built-in host would get; installing the package alone changes nothing, so a package that arrives through another dependency never switches the host. On the built-in host an Express-only request or response member (`res.sendFile()`, `res.cookie()`, `res.type()`, `res.set()`, `req.ip`, `req.app`, ...) throws `HttpHostFeatureError`, naming the member and the Express host, and a route path whose syntax only Express's router matches is refused when it is registered (use literal and `:name` segments). The Express host's code lives in `@frontmcp/host-express` only: `hostKit().loadExpressHost()` is gone (import `ExpressHostAdapter` from `@frontmcp/host-express`), and `http.userContent`, which serves files through Express, needs `@frontmcp/host-express` and `express` installed, or `start()` throws `HttpHostFeatureError` naming them. `future.builtInHost` is no longer an option: a config that still sets it logs one warning naming this entry. Unchanged: FrontMCP's own routes and `fetch` routes answer as before, behind the same Host check, CORS, security headers, body limit and timeouts, and a `hostFactory` of your own works as in 1.x. To prepare: set `future: { builtInHost: true }` in 1.15 and run your tests. Port a route that uses Express members to a `fetch` route (BC2-005), or set headers with `res.setHeader()`; or keep Express with `hostFactory: expressHost()` (`npm i @frontmcp/host-express express cors`), which 1.15 serves with no notice.
 
 **Before:**
 
 ```typescript
-// 1.x: a handler route, Express middleware or Express 4 makes Express serve the server, with a one-time notice
+// 1.x: a handler route makes Express serve every request, with a one-time notice
 @FrontMcp({ http: { routes: [{ method: 'GET', path: '/report', handler: (req, res) => res.sendFile(reportPath) }] } })
 ```
 
 **After:**
 
 ```typescript
-// 2.0: the built-in host serves it, and res.sendFile() throws HttpHostFeatureError without @frontmcp/host-express
+// 2.0: the built-in host serves it, and res.sendFile() throws HttpHostFeatureError; Express is an explicit choice
 import { expressHost } from '@frontmcp/host-express'; // npm i @frontmcp/host-express express cors
 @FrontMcp({ http: { hostFactory: expressHost(), routes: [{ method: 'GET', path: '/report', handler: (req, res) => res.sendFile(reportPath) }] } })
 ```
@@ -48,7 +48,7 @@ import { expressHost } from '@frontmcp/host-express'; // npm i @frontmcp/host-ex
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-`express`, `cors`, `raw-body` and `content-type` are required peers of `@frontmcp/sdk` in 1.x, and leave its peer dependencies in 2.0 (#1582), so a package manager stops installing them or asking for them. ESM servers then stop importing Express when the SDK loads. A server on the Express host lists `@frontmcp/host-express`, `express` and `cors` in its own dependencies, as the error for a missing Express member says. In 1.15 a server already runs on the built-in host with `express`, `cors` and `body-parser` missing; there the built-in host uses the `cors` package for `http.cors`, and stops at startup with `HttpHostFeatureError` (`npm i cors`) when `http.cors` is set and `cors` is not installed, and `http.userContent` needs `express`. To prepare: add the packages your server uses (`cors` for `http.cors`, and `express` with `@frontmcp/host-express` for the Express host) to your own `dependencies`.
+`express`, `cors`, `raw-body` and `content-type` are required peers of `@frontmcp/sdk` in 1.x, and leave its peer dependencies in 2.0 (#1582), with `@types/cors` leaving its dependencies, so a package manager stops installing them or asking for them. The SDK imports none of them: the built-in host answers `http.cors` itself, with the headers and the 204 preflight the `cors` package sends (the same `origin` forms, `credentials`, and a `maxAge` of 300 seconds unless set), and the legacy SSE transport reads a message body itself and takes UTF-8 JSON only (`application/json`, with no charset or `charset=utf-8`), answering 400 for another content type or charset as the HTTP hosts do (BC2-004). A server on the Express host, or one that sets `http.userContent`, lists `@frontmcp/host-express`, `express` and `cors` in its own dependencies. In 1.15 a server already runs on the built-in host with `express`, `cors` and `body-parser` missing, but `http.cors` there needs the `cors` package (`HttpHostFeatureError` at startup without it). To prepare: if your code imports `express`, `cors`, `raw-body` or `content-type` itself, add it to your own `dependencies`; to keep the Express host, add `@frontmcp/host-express`, `express` and `cors`.
 
 **Before:**
 
@@ -60,7 +60,7 @@ npm i @frontmcp/sdk express cors
 **After:**
 
 ```typescript
-// 2.0: a server on the built-in host installs the SDK; a server on the Express host installs Express with @frontmcp/host-express
+// 2.0: a server on the built-in host installs the SDK alone, CORS included; the Express host comes with its own package
 npm i @frontmcp/sdk
 npm i @frontmcp/sdk @frontmcp/host-express express cors
 ```
@@ -71,19 +71,21 @@ npm i @frontmcp/sdk @frontmcp/host-express express cors
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x `getHandler()` and `FrontMcpInstance.createHandler(config)` return the Express app, and in 1.15 they log a one-time notice that says so. In 2.0 they return a Node request listener `(req, res)` (#1582). `getRequestListener()` (on the server and on every host) and `FrontMcpInstance.createRequestListener(config)` return that listener now, with no notice; the listener from `createRequestListener()` has `close()`, which shuts the server down as `shutdown()` does. Use them where the handler is called as `(req, res)`, as `http.createServer()` and a Vercel function call it. Code that needs the Express app itself (`app.use()`, a wrapper that takes an Express app) installs `@frontmcp/host-express`: the server then runs on the Express host and `getHandler()` returns its app, as it does in 1.15 under `future: { builtInHost: true }`. Under that flag, without `@frontmcp/host-express`, `getHandler()` already returns the listener; with `hostFactory: expressHost()`, it returns the Express app with no notice. The entries `frontmcp build` generates for Vercel and Lambda get their handler from `createHandler()`, so those builds give the notice too.
+In 1.x `getHandler()` and `FrontMcpInstance.createHandler(config)` return the Express app, and 1.15 logs a one-time notice that says so. In 2.0, on the built-in host, they return the Node request listener `(req, res)` that `getRequestListener()` and `FrontMcpInstance.createRequestListener(config)` return (#1582). On the Express host (`hostFactory: expressHost()`) they return the Express app, as before. The entries `frontmcp build` generates need no change: the Lambda entry passes the handler to `@codegenie/serverless-express`, which calls a function as `(req, res)` (checked with 5.0.0: the MCP endpoint, routes and form bodies answer), and Vercel calls the handler as `(req, res)`. `createRequestListener()` is unchanged: its listener has `close()`, which shuts the server down as `shutdown()` does. To prepare: where code calls `app.use()` on the handler, or hands it to a wrapper that takes an Express app, serve the server on `hostFactory: expressHost()`; where the handler is called as `(req, res)`, nothing changes.
 
 **Before:**
 
 ```typescript
 const app = await FrontMcpInstance.createHandler(config); // 1.x: the Express app, with a one-time notice in 1.15
+app.use(myMiddleware);
 ```
 
 **After:**
 
 ```typescript
-const listener = await FrontMcpInstance.createRequestListener(config); // (req, res), with close(); no notice
+const listener = await FrontMcpInstance.createHandler(config); // 2.0: (req, res) on the built-in host
 http.createServer(listener).listen(3000);
+// the Express app, for app.use(): @FrontMcp({ http: { hostFactory: expressHost() } })
 ```
 
 **Automatic fix:** no
@@ -92,7 +94,7 @@ http.createServer(listener).listen(3000);
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x, Express (`qs`) parses a form body (`application/x-www-form-urlencoded`), and under Express 4 a query string, into nested objects, and decodes JSON in a charset other than UTF-8. In 1.15 each of these requests is handed to Express and logs a one-time notice. In 2.0 the built-in host parses form fields and query strings as flat fields (`a[b]=1` stays the key `"a[b]"`), and answers JSON in another charset with `415 Unsupported Media Type` (#1582). A gzip, deflate or br body is decoded with `http.bodyLimit` applied to its decoded size (413 past it, 400 for data that does not decode, 415 for an unknown encoding), as Express decodes it in 1.x, so a compressed body gives no notice. To prepare: read nested form or query keys yourself (`"b[c]"`), and send JSON as UTF-8. `future: { builtInHost: true }` turns this on in 1.15.
+In 1.x Express (`qs`) parses a form body (`application/x-www-form-urlencoded`), and under Express 4 a query string, into nested objects, and decodes JSON in a charset other than UTF-8; 1.15 hands each such request to Express with a one-time notice. In 2.0 the built-in host parses form fields and query strings as flat fields (`a[b]=1` stays the key `"a[b]"`, and a repeated field is an array), and answers JSON in another charset with `415 Unsupported Media Type` (#1582). A gzip, deflate or br body is decoded with `http.bodyLimit` applied to its decoded size (413 past it, 400 for data that does not decode, 415 for an unknown encoding), as Express decodes it in 1.x. The Express host (`hostFactory: expressHost()`) parses bodies and query strings as before. To prepare: read nested form or query keys yourself (`"b[c]"`), and send JSON as UTF-8.
 
 **Before:**
 
@@ -114,7 +116,7 @@ In 1.x, Express (`qs`) parses a form body (`application/x-www-form-urlencoded`),
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-1.15 adds web-standard routes to `http.routes` (#1593): `fetch: (request, { params, authSession }) => Response`. A `fetch` route answers the same on the built-in host, the Express host, `@frontmcp/host-express`, `createFetchHandler()` and the serverless builds, behind the same Host check, CORS, security headers, body limit, IP filter and auth as a `handler` route, and no host falls back to Express for it. In 2.0 web-standard routes become the default style, and the `ServerRequest`/`ServerResponse` style (`handler: (req, res, next)`) moves into `@frontmcp/host-express` (#1582). In 1.15 a `handler` route makes Express serve the server, with the notice `<method> <path> is the server's own, so Express serves every request`; a server whose own routes are all `fetch` routes stays on the built-in host. To prepare: write new routes with `fetch`, and port `handler` routes to it; a `handler` route that uses an Express member needs `@frontmcp/host-express` (BC2-001).
+1.15 adds web-standard routes to `http.routes` (#1593): `fetch: (request, { params, authSession }) => Response`, which answer the same on the built-in host, the Express host, `createFetchHandler()` and the serverless builds, behind the same Host check, CORS, security headers, body limit, IP filter and auth as a `handler` route. In 1.x a `handler` route makes Express serve the server, with a one-time notice in 1.15. In 2.0 `fetch` is the default style (#1582): the JSDoc, the skills catalog and the examples write `fetch` routes. A `handler: (req, res, next)` route still runs on the built-in host with FrontMCP's `ServerRequest` and `ServerResponse` (`status()`, `json()`, `send()`, `redirect()`, and Node's `setHeader()`, `write()` and `end()`), and no longer makes Express serve the server; an Express member on it throws `HttpHostFeatureError` (BC2-001), and Express's own `req` and `res` come with the Express host. To prepare: write new routes with `fetch`, and port `handler` routes to it; keep a `handler` route that needs Express members on `hostFactory: expressHost()`.
 
 **Before:**
 
@@ -238,7 +240,7 @@ const accessor: AuthProvidersAccessor = { ...accessorOf115, set, rotate, revoke,
 
 **Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
 
-In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's credential to any URL the tool passes, unless the provider lists `origins` in `authProvidersVault`; with `origins`, a request to any other origin, or to a loopback, private or link-local address it does not list, is refused. At startup, 1.15 logs one notice per provider without `origins`. In 2.0 (#1693) a provider without `origins` sends its credential nowhere through `this.fetch()`. To prepare: give each provider the origins its credential is meant for (`https://api.example.com`, or `https://*.example.com` for every subdomain).
+In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's credential to any URL the tool passes, unless the provider lists `origins` in `authProvidersVault`; with `origins`, a request to any other origin, or to a loopback, private or link-local address it does not list, is refused. At startup 1.15 logs, per provider without `origins`: `authProvidersVault provider "<name>" lists no origins, so this.fetch() sends its credential to any origin a tool asks for`. In 2.0 (#1693) a provider without `origins` sends its credential nowhere through `this.fetch()`: the request is refused before the credential is resolved, with `CredentialOriginNotAllowedError` (now an `@frontmcp/auth` error with the code `CREDENTIAL_ORIGIN_NOT_ALLOWED`, masked in production), whose message names `origins`. The refusal comes on first use, since only the tool's code knows which providers it passes to `this.fetch()`; the startup notice is gone. Unchanged: a provider read only through `this.authProviders.get()` or `headers()` needs no `origins`, a provider with `origins` works as in 1.15, and loopback, private and link-local addresses are still refused unless an entry lists the exact origin (`fetch.egress`, BC2-028, also applies). `providerHeadersCredentials()` takes `originsOf` as a required argument. To prepare: for each provider the 1.15 notice names, find the `this.fetch()` calls that pass it and list their origins: `https://api.example.com`, or `https://*.example.com` for every subdomain; a provider no `this.fetch()` passes needs nothing.
 
 **Before:**
 
@@ -250,8 +252,10 @@ In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's cred
 **After:**
 
 ```typescript
-// 2.0, and 1.15 with origins: the credential goes only to the listed origins
+// 2.0: the credential goes only to the listed origins; without origins, this.fetch() refuses it
 { name: 'crm', scope: 'user', loading: 'lazy', factory, origins: ['https://api.crm.example'] }
+// this.fetch('https://api.crm.example/contacts', { credentials: { provider: 'crm' } }) sends it
+// this.fetch('https://other.example/', { credentials: { provider: 'crm' } }) -> CREDENTIAL_ORIGIN_NOT_ALLOWED
 ```
 
 **Automatic fix:** no
@@ -600,25 +604,90 @@ auth: { mode: 'remote', provider: 'https://login.example.com/tenant', clientId: 
 
 ## BC2-026: A production server sets auth explicitly
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high
 
-A production server with no `auth` set (implicit `public` mode) fails startup with a message naming the setting; `mode: 'public'` stays available when written (#1633). Development and tests are unchanged.
+In 1.x a server with no `auth` serves in public mode: anyone who reaches it can call every tool, in production too (#1633). In 2.0 a production server (`NODE_ENV=production`) that serves HTTP and sets no `auth` refuses to start with `AuthModeRequiredError` (`AUTH_MODE_REQUIRED`), whose message names `auth` and the modes; on Workers and other deferred builds, requests are answered 500 `server_misconfigured` with that code until it is set. A `splitByApp` server starts when every app sets its own `auth`, and the error names the apps that set none. `auth: { mode: 'public' }` written in the config keeps an open server, as before. Unchanged: development and tests (any other `NODE_ENV`), and the entries that serve in process (`runStdio()`, `createDirect()`, `connect()`, the CLI, `runUnixSocket()`), which are not checked. To prepare: add `auth` to `@FrontMcp`, either `{ mode: 'public' }` to keep the server open or the mode that fits (`transparent` to verify your identity provider's tokens, `local` or `remote` for FrontMCP's own OAuth server, `static` for fixed keys). `frontmcp create` and the Nx generators write `auth: { mode: 'public' }`.
+
+**Before:**
+
+```typescript
+// 1.x: no auth means public mode, in production too
+@FrontMcp({ info, apps: [CrmApp] })
+```
+
+**After:**
+
+```typescript
+// 2.0: production refuses to start without auth (AUTH_MODE_REQUIRED); write the mode you mean
+@FrontMcp({ info, apps: [CrmApp], auth: { mode: 'public' } })
+// or require a token
+@FrontMcp({ info, apps: [CrmApp], auth: { mode: 'transparent', provider: 'https://auth.example.com' } })
+```
 
 **Automatic fix:** no
 
 ## BC2-027: A production server has a server-wide rate limit by default
 
-**Package:** `@frontmcp/guard` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-Production servers get a default server-wide `throttle` (rate and concurrency per caller); `throttle: { enabled: false }` opts out (#1633).
+In 1.x a server without `throttle` has no server-wide limit: one caller can send any number of requests and run any number of tool calls at once (#1633). In 2.0 a production server (`NODE_ENV=production`) that serves HTTP gets `throttle: { enabled: true }` with two server-wide limits per caller unless it sets them: `global` allows 600 requests a minute and `globalConcurrency` 20 tool and agent calls at once, with no queue (`PRODUCTION_THROTTLE_DEFAULTS`). A request over the rate is answered HTTP 429 with `Retry-After` (`RATE_LIMIT_EXCEEDED`), a call over the concurrency is an `isError` result with `CONCURRENCY_LIMIT`. Both are keyed on the new partition `'caller'`: the signed-in user (with the tenant), else the client IP, so callers behind one proxy share a budget unless `FRONTMCP_TRUST_PROXY` lets the server read their own address. A `throttle` that sets `enabled: true` keeps its limits and gets the default `global` and `globalConcurrency` it leaves out; `throttle: { enabled: false }` turns every limit off, as before. The counts are kept in memory unless `throttle.storage` or `REDIS_URL` names a shared store, so each instance counts on its own. Unchanged: development and tests, the in-process entries (`runStdio()`, `createDirect()`, `connect()`, the CLI, `runUnixSocket()`), per-tool `rateLimit` and `concurrency`, and the 1.x behaviour of an explicit `throttle`. To prepare: if a single caller of yours sends more than 600 requests a minute or 20 calls at once, set `throttle.global` and `throttle.globalConcurrency` to the limits you want, or `throttle: { enabled: false }`; behind a load balancer, set `FRONTMCP_TRUST_PROXY=1` (and `FRONTMCP_TRUSTED_PROXY_DEPTH`) so anonymous callers are told apart; with more than one instance, give `throttle.storage` a Redis store.
+
+**Before:**
+
+```typescript
+// 1.x: no throttle means no server-wide limit
+@FrontMcp({ info, apps: [CrmApp], auth })
+```
+
+**After:**
+
+```typescript
+// 2.0 in production, unless set: 600 requests a minute and 20 calls at once per caller
+@FrontMcp({ info, apps: [CrmApp], auth })
+// Your own limits, on a store every instance shares
+@FrontMcp({
+  info, apps: [CrmApp], auth,
+  throttle: {
+    enabled: true,
+    storage: { type: 'redis', redis: { config: { host: 'redis', port: 6379 } } },
+    global: { maxRequests: 3_000, windowMs: 60_000, partitionBy: 'caller' },
+    globalConcurrency: { maxConcurrent: 50, partitionBy: 'caller' },
+  },
+})
+// Or no limits, as in 1.x
+@FrontMcp({ info, apps: [CrmApp], auth, throttle: { enabled: false } })
+```
 
 **Automatic fix:** no
 
 ## BC2-028: this.fetch refuses private, loopback and metadata addresses by default
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high
 
-Without an allow rule, `this.fetch` refuses loopback, private, link-local and cloud metadata destinations, checked after DNS and on each redirect (#1645).
+In 1.x `this.fetch` (and `fetch()` on a tool, resource, prompt, agent or job context) sends a request to any URL, including one built from model input: `http://127.0.0.1`, a private network, or the cloud metadata address `169.254.169.254` (#1645, #1634). 1.15.x shipped no opt-in egress policy, so there was no warning to look for. In 2.0 `this.fetch` refuses, with `EgressDeniedError` (`EGRESS_DENIED`, masked in production), a loopback, private (RFC 1918, IPv6 unique local), carrier-grade NAT, link-local or cloud metadata destination, and the names `localhost`, `*.localhost` and the metadata service names. A name is checked after DNS: every address of its answer must be allowed. On Node.js the connection goes to the addresses that were checked, so a second DNS answer cannot redirect it (no rebinding window), and each redirect hop is checked the same way. The new `fetch.egress` option sets the rules: `allowPrivate: true` opens loopback, private and carrier-grade NAT addresses (never link-local or metadata), `allow` lists hosts (`billing.internal`, `*.svc.cluster.local`, not resolved first), IP addresses and CIDRs to reach whatever their address, and `deny` lists hosts and CIDRs to refuse, over `allow` and `allowPrivate`. Where Node.js sends `fetch` through a dispatcher of its own (a proxy set with `setGlobalDispatcher` or `NODE_USE_ENV_PROXY`), or a request passes its own `dispatcher`, each hop is checked before it is sent and the connection resolves the name again. On Cloudflare Workers and other edge runtimes there is no DNS step: the host rules and IP literals are checked, a name that resolves to a private address is not caught. In a browser only the first URL is checked. Unchanged: public destinations, `forwardCallerTokenTo` and `forwardCustomHeadersTo`, the `origins` of `authProviders`, and requests made with the global `fetch` rather than `this.fetch`. To prepare: find each `this.fetch` that reaches a service on localhost, a private network or a cluster-internal name, and add the rule that names it: `fetch: { egress: { allow: ['orders.internal', '10.20.0.0/16'] } }`, or `allowPrivate: true` for a server that only calls internal services. Tests that call a local mock server through `this.fetch` need the same rule.
+
+**Before:**
+
+```typescript
+// 1.x: a tool fetches any URL
+await this.fetch('http://10.0.4.12/orders'); // sent
+await this.fetch('http://169.254.169.254/latest'); // sent
+```
+
+**After:**
+
+```typescript
+// 2.0: refused unless fetch.egress allows it
+await this.fetch('http://10.0.4.12/orders');       // EgressDeniedError: EGRESS_DENIED
+await this.fetch('http://169.254.169.254/latest'); // EgressDeniedError: EGRESS_DENIED
+// Allow the internal services the server needs
+@FrontMcp({
+  info, apps: [OrdersApp], auth,
+  fetch: { egress: { allow: ['orders.internal', '10.0.4.0/24'], deny: ['10.0.4.250'] } },
+})
+// Or every loopback and private address (link-local and metadata stay refused)
+@FrontMcp({ info, apps: [OrdersApp], auth, fetch: { egress: { allowPrivate: true } } })
+```
 
 **Automatic fix:** no
 
@@ -1326,11 +1395,11 @@ await mcp.tools.call('codecall.execute', { script });
 
 **Automatic fix:** yes (`frontmcp upgrade`)
 
-## BC2-057: A tool's schemas take any Standard Schema or JSON Schema, and parseInput() is async
+## BC2-057: Entry schemas take any Standard Schema or JSON Schema, and parseInput() is async
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x a tool's `inputSchema` is a Zod raw shape only (`ToolInputType` is `z.ZodRawShape`), its `outputSchema` a Zod schema, a raw shape or an output literal, and `ToolEntry.parseInput()` returns the parsed arguments synchronously (#1627). In 2.0 both take any Standard Schema v1 (Zod, Valibot, ArkType, Effect Schema, ...) or a plain JSON Schema object as well: `ToolInputType` is `EntrySchema` (`z.ZodRawShape | StandardSchemaV1 | JsonSchemaObject`), a Standard Schema validates through its own `~standard.validate`, which may be async, and a JSON Schema object through the MCP SDK's validator, so `parseInput()` returns a Promise. `tools/list` lists the schema's Standard JSON Schema (`~standard.jsonSchema`), the JSON Schema object as given, or the new `inputJsonSchema` / `outputJsonSchema`; a schema with none, or an input whose JSON Schema is not an object, stops startup with `EntrySchemaError` (`ENTRY_SCHEMA_INVALID`) naming the tool. Arguments a non-Zod schema refuses answer the same `INVALID_INPUT` `isError` result as Zod's, each issue with its `path` and `message`. What stays the same: Zod raw shapes and Zod schemas validate, list and infer as in 1.x, and `@frontmcp/testing` matchers are unchanged. `@frontmcp/plugin-cache`'s `ValidatedInputs` returns a Promise for the same reason. To change: `await tool.parseInput(...)`, and narrow `tool.inputSchema` or `metadata.inputSchema` before reading it as a Zod raw shape (code that passed it to `z.object()` no longer compiles). 1.x gives no notice.
+In 1.x a tool's `inputSchema` is a Zod raw shape only (`ToolInputType` is `z.ZodRawShape`), its `outputSchema` a Zod schema, a raw shape or an output literal, and `ToolEntry.parseInput()` returns the parsed arguments synchronously (#1627). In 2.0 both take any Standard Schema v1 (Zod, Valibot, ArkType, Effect Schema, ...) or a plain JSON Schema object as well: `ToolInputType` is `EntrySchema` (`z.ZodRawShape | StandardSchemaV1 | JsonSchemaObject`), a Standard Schema validates through its own `~standard.validate`, which may be async, and a JSON Schema object through the MCP SDK's validator, so `parseInput()` returns a Promise. `tools/list` lists the schema's Standard JSON Schema (`~standard.jsonSchema`), the JSON Schema object as given, or the new `inputJsonSchema` / `outputJsonSchema`; a schema with none, or an input whose JSON Schema is not an object, stops startup with `EntrySchemaError` (`ENTRY_SCHEMA_INVALID`) naming the tool. Arguments a non-Zod schema refuses answer the same `INVALID_INPUT` `isError` result as Zod's, each issue with its `path` and `message`. What stays the same: Zod raw shapes and Zod schemas validate, list and infer as in 1.x, and `@frontmcp/testing` matchers are unchanged. Jobs, agents and workflows take the same schemas: `JobEntry.parseInput()` and `AgentEntry.parseInput()` return a Promise too, jobs and agents take `inputJsonSchema` / `outputJsonSchema`, and a workflow's `inputSchema` validates the same way. `@frontmcp/plugin-cache`'s `ValidatedInputs` returns a Promise for the same reason. To change: `await tool.parseInput(...)`, and narrow `tool.inputSchema` or `metadata.inputSchema` before reading it as a Zod raw shape (code that passed it to `z.object()` no longer compiles). 1.x gives no notice.
 
 **Before:**
 

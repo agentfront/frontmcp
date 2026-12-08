@@ -1,20 +1,12 @@
-// A request body for the node:http host: read by raw-body when installed, with the same limits and errors without it.
+// A request body for the node:http host, read with raw-body's limits and errors, without raw-body (#1582).
 import type * as http from 'node:http';
 import type { Readable } from 'node:stream';
 import * as zlib from 'node:zlib';
-
-import { optionalPackage } from '../optional-package';
 
 export type BodyError = Error & { status?: number; statusCode?: number; expose?: boolean; type?: string };
 export type BodyCallback = (error: BodyError | null, body: Buffer) => void;
 
 type BodyStream = Readable & { complete?: boolean };
-
-type RawBody = (
-  stream: BodyStream,
-  options: { limit: number | null; length: string | undefined; encoding: null },
-  callback: BodyCallback,
-) => void;
 
 /** An http-errors style client error, as raw-body raises one. */
 export function clientError(status: number, message: string, fields: Record<string, unknown>): BodyError {
@@ -53,11 +45,6 @@ export function bodyStream(req: http.IncomingMessage): BodyStream {
 
 /** Read the whole body of `stream`, refusing more than `limit` bytes (413) and a length other than declared (400). */
 export function readBody(stream: BodyStream, limit: number | null, length: string | undefined, done: BodyCallback) {
-  const rawBody = optionalPackage(() => require('raw-body') as RawBody);
-  if (rawBody) {
-    rawBody(stream, { limit, length, encoding: null }, done);
-    return;
-  }
   const expected = length === undefined ? null : Number.parseInt(length, 10);
   if (limit !== null && expected !== null && expected > limit) {
     done(
@@ -78,9 +65,7 @@ export function readBody(stream: BodyStream, limit: number | null, length: strin
   const onData = (chunk: Buffer) => {
     received += chunk.length;
     if (limit !== null && received > limit) {
-      finish(
-        clientError(413, 'request entity too large', { limit, received, length: expected, type: 'entity.too.large' }),
-      );
+      finish(clientError(413, 'request entity too large', { limit, received, type: 'entity.too.large' }));
       return;
     }
     chunks.push(chunk);

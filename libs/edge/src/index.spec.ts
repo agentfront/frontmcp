@@ -729,3 +729,55 @@ describe('createEdgeMcp startup checks', () => {
     expect(() => edge([OrdersApp])).toThrow(/Authorities configuration required: Tool "lookup_order"/);
   });
 });
+
+/** A production edge server must set `auth` (#1633, BC2-026): the first request is answered 500 AUTH_MODE_REQUIRED. */
+describe('createEdgeMcp in production', () => {
+  const savedNodeEnv = process.env['NODE_ENV'];
+
+  beforeEach(() => {
+    process.env['NODE_ENV'] = 'production';
+  });
+
+  afterEach(() => {
+    if (savedNodeEnv === undefined) delete process.env['NODE_ENV'];
+    else process.env['NODE_ENV'] = savedNodeEnv;
+  });
+
+  @App({ id: 'desk', name: 'desk', tools: [EchoTool] })
+  class DeskApp {}
+
+  const edge = (extra: Record<string, unknown> = {}) =>
+    createEdgeMcp({
+      info: { name: 'edge-auth', version: '1.0.0' },
+      apps: [DeskApp],
+      tasks: { enabled: false },
+      ...extra,
+    } as never);
+
+  const listTools = (mcp: ReturnType<typeof edge>) =>
+    mcp.fetch(
+      new Request('https://worker.example.com/', {
+        method: 'POST',
+        headers: MCP_HEADERS,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+      }),
+    );
+
+  it('refuses a server with no auth, naming the setting', async () => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const response = await listTools(edge());
+
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({ code: 'AUTH_MODE_REQUIRED' });
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it('serves a server that writes auth: { mode: public }', async () => {
+    const response = await listTools(edge({ auth: { mode: 'public' } }));
+
+    expect(response.status).toBe(200);
+  });
+});

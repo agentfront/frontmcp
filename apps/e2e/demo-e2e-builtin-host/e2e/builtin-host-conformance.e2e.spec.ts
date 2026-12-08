@@ -1,4 +1,4 @@
-// The built-in host as future.builtInHost runs it, from the built @frontmcp/sdk, passes every host conformance case.
+// The built-in host, from the built @frontmcp/sdk, passes every host conformance case.
 import { hostKit } from '@frontmcp/sdk';
 import { describeHostConformance } from '@frontmcp/testing';
 

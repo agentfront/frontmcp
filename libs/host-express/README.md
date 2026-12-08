@@ -15,9 +15,12 @@ export default class Server {}
 ```
 
 `expressHost(options?)` builds the host with the options FrontMCP resolves for its built-in host (CORS, security,
-body limits, timeouts), and `options` on top. The package also exports `ExpressHostAdapter` and `UserContentListener`.
+body limits, timeouts), and `options` on top. The package also exports `ExpressHostAdapter`, and the
+`UserContentListener` that serves `http.userContent`: a server that sets `http.userContent` installs this package and
+`express` too.
 
-In 1.x a server still falls back to Express by itself where it needs it, and says so once. From 2.0 the built-in
-host serves every server, and installing this package is how a server opts in to Express.
+From 2.0 the built-in `node:http` host serves every server that sets no `hostFactory`. Installing this package alone
+changes nothing: `hostFactory: expressHost()` is how a server opts in to Express. On it, `getHandler()` returns the
+Express app, and `handler` routes get Express's `req` and `res` (`res.sendFile()`, `res.cookie()`, `req.ip`, ...).
 
 Apache-2.0

@@ -34,6 +34,8 @@ jest.mock('@frontmcp/sdk', () => {
   return {
     // The startup checks on the config (see index.spec.ts); none of these configs declares anything they refuse.
     assertStaticStartupConfig: () => undefined,
+    assertExplicitAuth: () => undefined,
+    applyProductionThrottle: () => undefined,
     FrontMcpInstance: { createForGraph: (...args: unknown[]) => createForGraph(...args) },
     createWebFetchHandler: (...args: unknown[]) => createWebFetchHandler(...args),
     createDeferredServerBuild,

@@ -5,5 +5,6 @@ import { FrontMcp } from '@frontmcp/sdk';
 @FrontMcp({
   info: { name: '<%= className %> Server', version: '0.1.0' },
   apps: [<%- appImports.map(a => a.className).join(', ') %>],
+  auth: { mode: 'public' },
 })
 export default class Server {}

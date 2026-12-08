@@ -5,10 +5,7 @@
  */
 import 'reflect-metadata';
 
-import {
-  createTestFetchServer,
-  type TestFetchServer,
-} from '../../__test-utils__/helpers/mcp-20260728.helpers';
+import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext } from '../../common';
 import { type Scope } from '../../scope/scope.instance';
@@ -69,7 +66,10 @@ async function readUntil(stream: ReadableStream<Uint8Array>, marker: string): Pr
 
 describe('buildPersistentWebStandardMcp notifications', () => {
   it("delivers a broadcast on the session's standalone GET stream and unregisters on close", async () => {
-    const server = await createTestFetchServer({ info: { name: 'persistent-notify', version: '1.0.0' }, apps: [DeskApp] });
+    const server = await createTestFetchServer({
+      info: { name: 'persistent-notify', version: '1.0.0' },
+      apps: [DeskApp],
+    });
     servers.push(server);
     const scope = server.instance.getScopes()[0] as Scope;
     const registeredBefore = scope.notifications.serverCount;

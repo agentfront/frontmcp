@@ -31,6 +31,7 @@ const config: Config.InitialOptions = {
   moduleNameMapper: {
     '^@frontmcp/testing$': '<rootDir>/../../../libs/testing/src/index.ts',
     '^@frontmcp/sdk$': '<rootDir>/../../../libs/sdk/src/index.ts',
+    '^@frontmcp/host-express$': '<rootDir>/../../../libs/host-express/src/index.ts',
     '^@frontmcp/auth$': '<rootDir>/../../../libs/auth/src/index.ts',
     '^@frontmcp/auth/schemas$': '<rootDir>/../../../libs/auth/src/schemas.ts',
   },

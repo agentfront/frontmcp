@@ -299,7 +299,10 @@ describe('FetchCredentialMiddleware', () => {
 
 describe('providerHeadersCredentials', () => {
   const headersByProvider: Record<string, Record<string, string>> = { maps: { 'X-API-Key': 'maps-key' } };
-  const applier = providerHeadersCredentials(async (provider) => headersByProvider[provider] ?? {});
+  const applier = providerHeadersCredentials(
+    async (provider) => headersByProvider[provider] ?? {},
+    () => ['https://maps.example.com', 'https://x.example.com'],
+  );
 
   it("adds the provider's headers and drops the credentials object", async () => {
     const { init } = await applier.applyCredentials('https://maps.example.com', {
@@ -347,6 +350,33 @@ describe('isCredentialOriginAllowed', () => {
     ['not a url', false],
   ])('%s is %s', (url, allowed) => {
     expect(isCredentialOriginAllowed(url, origins)).toBe(allowed);
+  });
+});
+
+describe('providerHeadersCredentials without origins', () => {
+  it('refuses the request with CREDENTIAL_ORIGIN_NOT_ALLOWED naming origins, before resolving its headers', async () => {
+    const resolveHeaders = jest.fn(async () => ({ Authorization: 'Bearer t' }));
+    const applier = providerHeadersCredentials(resolveHeaders, () => undefined);
+
+    const refusal = applier.applyCredentials('https://api.example.com/v1', { credentials: { provider: 'crm' } });
+
+    await expect(refusal).rejects.toBeInstanceOf(CredentialOriginNotAllowedError);
+    await expect(refusal).rejects.toMatchObject({
+      code: 'CREDENTIAL_ORIGIN_NOT_ALLOWED',
+      message: expect.stringContaining('the provider lists no origins; set origins'),
+    });
+    expect(resolveHeaders).not.toHaveBeenCalled();
+  });
+
+  it('still passes a request without provider credentials through', async () => {
+    const applier = providerHeadersCredentials(
+      async () => ({}),
+      () => undefined,
+    );
+
+    expect((await applier.applyCredentials('https://x.example.com', { credentials: 'omit' })).init.credentials).toBe(
+      'omit',
+    );
   });
 });
 

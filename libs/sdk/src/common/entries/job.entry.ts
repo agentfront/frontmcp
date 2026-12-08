@@ -1,6 +1,7 @@
 import { toJSONSchema, internalZ as z } from '@frontmcp/lazy-zod';
 
 import type ProviderRegistry from '../../provider/provider.registry';
+import { isZodRawShape, requiredJsonSchema } from '../../schema/entry-schema';
 import { type ToolInputOf, type ToolOutputOf } from '../decorators';
 import { type JobContext, type JobCtorArgs } from '../interfaces';
 import { type ToolInputType, type ToolOutputType } from '../metadata';
@@ -44,6 +45,10 @@ export abstract class JobEntry<
    * Get the job's input schema as JSON Schema.
    */
   getInputJsonSchema(): Record<string, unknown> | null {
+    if (this.metadata.inputJsonSchema || (this.inputSchema && !isZodRawShape(this.inputSchema))) {
+      const entry = `Job "${this.metadata.name}"`;
+      return requiredJsonSchema(entry, 'inputSchema', this.inputSchema, 'input', this.metadata.inputJsonSchema);
+    }
     if (this.inputSchema && Object.keys(this.inputSchema).length > 0) {
       try {
         return toJSONSchema(z.object(this.inputSchema)) as Record<string, unknown>;
@@ -60,7 +65,11 @@ export abstract class JobEntry<
    */
   getOutputJsonSchema(): Record<string, unknown> | null {
     const outSchema = this.outputSchema as unknown;
-    if (!outSchema) return null;
+    if (!outSchema || typeof outSchema === 'string' || Array.isArray(outSchema)) return null;
+    if (this.metadata.outputJsonSchema || (!(outSchema instanceof z.ZodType) && !isZodRawShape(outSchema))) {
+      const entry = `Job "${this.metadata.name}"`;
+      return requiredJsonSchema(entry, 'outputSchema', outSchema, 'output', this.metadata.outputJsonSchema);
+    }
     try {
       if (outSchema instanceof z.ZodType) {
         return toJSONSchema(outSchema) as Record<string, unknown>;
@@ -92,7 +101,7 @@ export abstract class JobEntry<
     },
   ): JobContext<InSchema, OutSchema, In, Out>;
 
-  abstract parseInput(input: unknown): In;
+  abstract parseInput(input: unknown): Promise<In>;
 
   abstract parseOutput(raw: Out | Partial<Out>): unknown;
 

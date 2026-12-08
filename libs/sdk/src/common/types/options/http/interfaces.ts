@@ -62,6 +62,8 @@ export type HttpFetchRouteHandler = (request: Request, context: HttpFetchRouteCo
  * - `fetch: (request, { params }) => Response`, the web-standard style, which runs the same on every runtime;
  * - `handler: (req, res, next) => void`, the older style, with the host's `ServerRequest` and `ServerResponse`.
  *
+ * `fetch` is the default style.
+ *
  * Either way the route shares the configured Host check, CORS policy, security headers, body limit, IP filter and,
  * with `auth: true`, the MCP endpoint's auth.
  *
@@ -85,14 +87,15 @@ export interface HttpFetchRouteConfig extends HttpRouteBaseConfig {
 export interface HttpHandlerRouteConfig extends HttpRouteBaseConfig {
   /**
    * Route handler. `(req, res, next) => void | Promise<void>`. The older style: prefer `fetch`, which runs the same
-   * on every runtime. A server with a `handler` route is served by Express when Express is installed.
+   * on every runtime.
    *
-   * Respond with `res.status(...).send(...)` / `res.json(...)` or call `next()` to fall through.
+   * Respond with `res.status(...).send(...)` / `res.json(...)` or call `next()` to fall through. On the built-in
+   * host an Express-only member (`res.type()`, `res.cookie()`, `req.ip`, ...) throws `HttpHostFeatureError`; serve
+   * the server on `expressHost()` of `@frontmcp/host-express` to use them.
    *
-   * **Content-Type gotcha:** the built-in Express adapter defaults every
-   * response to `application/json; charset=utf-8`. HTML, binary, or streaming
-   * handlers MUST set their own content type via `res.type(...)` /
-   * `res.setHeader('Content-Type', ...)` before sending the body.
+   * **Content-Type gotcha:** every host defaults a `handler` response to `application/json; charset=utf-8`. HTML,
+   * binary, or streaming handlers MUST set their own content type with `res.setHeader('Content-Type', ...)` before
+   * sending the body.
    *
    * Every host sets `req.params` before the handler runs: the path's `:name` parts, `{}` when it has none.
    */
@@ -161,7 +164,7 @@ export interface HttpOptionsInterface {
    * Custom host factory to provide HTTP server implementation.
    * Can be a FrontMcpServer instance or a factory function. A function gets the HTTP options and, second, the
    * options the built-in host is built with (CORS, security, limits, timeouts), as `expressHost()` of
-   * `@frontmcp/host-express` uses them.
+   * `@frontmcp/host-express` uses them. Without it, the server runs on the built-in `node:http` host.
    */
   hostFactory?:
     | FrontMcpServer
@@ -309,9 +312,9 @@ export interface HttpOptionsInterface {
    * The page runs no scripts: it is sent with `Content-Security-Policy: default-src 'none'` and a hash for its one
    * style sheet, and every value from the server's metadata is escaped. `render` replaces the page.
    *
-   * Off in 1.x, where a browser `GET` on the MCP path gets an error; on by default in 2.0, where `false` turns it off.
+   * On by default since 2.0; `false` turns it off, and a browser `GET` on the MCP path then gets an error, as in 1.x.
    *
-   * @default false
+   * @default true
    */
   landingPage?: boolean | LandingPageOptions;
 
@@ -321,7 +324,7 @@ export interface HttpOptionsInterface {
    * server opens it: serverless, fetch (Workers) and stdio servers ignore it with a startup warning.
    * Another port is another origin but the same cookie host: its files are sent with a sandbox
    * policy by default, and a production server serves them from a registrable domain of its own.
-   * See {@link UserContentOptions}.
+   * It serves files through Express: install `@frontmcp/host-express` and `express`. See {@link UserContentOptions}.
    */
   userContent?: UserContentOptions;
 }

@@ -10,6 +10,7 @@ import {
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { entryAvailabilitySchema, type EntryAvailability } from '@frontmcp/utils';
 
+import { type JsonSchemaObject } from '../../schema/entry-schema.types';
 import { type AdapterType } from '../interfaces/adapter.interface';
 import { type PluginType } from '../interfaces/plugin.interface';
 import { type PromptType } from '../interfaces/prompt.interface';
@@ -454,16 +455,26 @@ export interface AgentMetadata<
   systemInstructions?: string;
 
   /**
-   * Zod schema for the agent's input (what triggers the agent).
+   * The agent's input (what triggers the agent): a Zod raw shape, any Standard Schema or a JSON Schema object.
    * Becomes the tool's inputSchema when agent is exposed as a tool.
    */
   inputSchema?: InSchema;
 
   /**
-   * Zod schema for the agent's output.
+   * The JSON Schema the agent's tool lists for `inputSchema`, for a Standard Schema that gives none itself.
+   */
+  inputJsonSchema?: JsonSchemaObject;
+
+  /**
+   * The agent's output: an output literal, a Zod schema or raw shape, any other Standard Schema or a JSON Schema object.
    * Becomes the tool's outputSchema when agent is exposed as a tool.
    */
   outputSchema?: OutSchema;
+
+  /**
+   * The JSON Schema the agent's tool lists for `outputSchema`, for a Standard Schema that gives none itself.
+   */
+  outputJsonSchema?: JsonSchemaObject;
 
   /**
    * LLM configuration for the agent.
@@ -659,7 +670,9 @@ export const frontMcpAgentMetadataSchema = z
     description: z.string().optional(),
     systemInstructions: z.string().optional(),
     inputSchema: z.instanceof(Object).optional(),
+    inputJsonSchema: z.record(z.string(), z.unknown()).optional(),
     outputSchema: z.any().optional(),
+    outputJsonSchema: z.record(z.string(), z.unknown()).optional(),
     llm: llmConfigSchema,
     providers: z.array(annotatedFrontMcpProvidersSchema).optional(),
     plugins: z.array(annotatedFrontMcpPluginsSchema).optional(),

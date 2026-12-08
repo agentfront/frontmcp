@@ -24,6 +24,12 @@ export const MISCONFIGURATION_REMEDIES: Record<string, string> = {
   SIGNING_KEY_INVALID:
     'The configured `signKey` or `jwks` (`auth.local.*` in local and remote mode, `auth.*` in public mode) cannot ' +
     'sign tokens or be published, so the server refuses to start. The server log names the key and the problem.',
+  AUTH_MODE_REQUIRED:
+    "A production server sets no `auth`, so it refuses to start. Set `auth` in @FrontMcp: `{ mode: 'public' }` " +
+    "keeps it open to anyone, `'transparent'`, `'local'`, `'remote'` or `'static'` require a token.",
+  IN_MEMORY_STATE:
+    "A production server with `storage: { memory: 'error' }` keeps state in memory, so it refuses to start. Set a " +
+    'shared store for each one the server log lists, or `storage.memory` to `warn` or `acknowledged`.',
   // The startup checks: a server whose entries ask for protection nothing gives them does not start.
   UNENFORCED_METADATA:
     'An entry declares a field only a plugin enforces (approval, featureFlag, ...) and no installed plugin that ' +

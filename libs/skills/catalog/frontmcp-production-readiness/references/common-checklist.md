@@ -12,7 +12,7 @@ These checks apply to ALL deployment targets. Run them first, then proceed to yo
 ### Authentication & Authorization
 
 - [ ] JWT_SECRET is set to a strong random value (not the default)
-- [ ] Authentication is enabled (`auth` config in `@FrontMcp` or `@frontmcp/auth`)
+- [ ] `auth` is set in `@FrontMcp` (on every app of a `splitByApp` server): since 2.0 a production server without it refuses to start (`AUTH_MODE_REQUIRED`); `{ mode: 'public' }` keeps it open on purpose
 - [ ] API keys/tokens are loaded from environment variables, never hardcoded
 - [ ] Session storage uses Redis or platform-native store (not in-memory) for multi-instance
 - [ ] `MCP_SESSION_SECRET` is the same on every instance — a session id minted under another secret is answered 404 (the client re-initializes), in every auth mode including `public`
@@ -51,6 +51,7 @@ These checks apply to ALL deployment targets. Run them first, then proceed to yo
 - [ ] Path parameters and query params are validated
 - [ ] File paths are sanitized to prevent directory traversal
 - [ ] SQL queries use parameterized statements (never string interpolation)
+- [ ] `fetch.egress` lists exactly the internal services `this.fetch` must reach (`allow` hosts and CIDRs, or `allowPrivate`); everything else private, link-local or cloud metadata stays refused with `EGRESS_DENIED` (since 2.0). Behind a proxy dispatcher or on Workers the checks are weaker: see `create-tool` execution context
 
 ### Secrets Management
 
@@ -65,7 +66,7 @@ These checks apply to ALL deployment targets. Run them first, then proceed to yo
 
 - [ ] Rate limiting is configured for public-facing endpoints
 - [ ] Per-client/per-IP limits are set
-- [ ] Throttle configuration uses `@FrontMcp({ throttle: {...} })`
+- [ ] The default server-wide limit (since 2.0: 600 requests a minute and 20 calls at once per caller) fits your callers; set `throttle.global` / `throttle.globalConcurrency`, or `throttle: { enabled: false }`, if not, and `FRONTMCP_TRUST_PROXY=1` behind a load balancer
 - [ ] Multi-instance: `throttle.storage` uses the storage shape `{ type: 'redis', redis: { config: { host, port } } }` (not the top-level `redis` shape, which silently falls back to auto-detection)
 - [ ] Decided what happens when the throttle Redis is down, at startup or mid-run: the default fails closed (`GuardStorageUnavailableError`); `throttle.storage.fallback: 'memory'` uses per-instance counters instead
 - [ ] Large payload limits are set to prevent memory exhaustion
@@ -98,6 +99,11 @@ These checks apply to ALL deployment targets. Run them first, then proceed to yo
 - [ ] Session storage has TTL to prevent unbounded growth
 
 ## Reliability
+
+### State Kept in Memory
+
+- [ ] The startup warning `This production server keeps this state in memory` is gone: each store it lists (sessions, sign-ins and refresh tokens, rate-limit counts, background tasks, elicitation, SSE events, job runs, `authProviders` credentials, CachePlugin, RememberPlugin) is set to a shared store with the option it names, or memory is a deliberate choice for a single instance
+- [ ] `storage: { memory: 'acknowledged' }` only on a server meant to keep memory; `storage: { memory: 'error' }` makes startup fail with the same list (`IN_MEMORY_STATE`) where every store must be shared
 
 ### Error Handling
 

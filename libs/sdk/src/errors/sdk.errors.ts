@@ -61,6 +61,41 @@ export class ScopeConfigurationError extends InternalMcpError {
 }
 
 /**
+ * Thrown at startup when a production server that serves HTTP sets no `auth`: it would be open to anyone without
+ * anyone choosing that. `auth: { mode: 'public' }` written in the config keeps an open server.
+ */
+export class AuthModeRequiredError extends InternalMcpError {
+  constructor(scopes: readonly string[] = []) {
+    const where = scopes.length > 0 ? ` (the splitByApp apps ${scopes.join(', ')} set none)` : '';
+    super(
+      `A production server must set auth explicitly${where}. Set auth in @FrontMcp: ` +
+        "{ mode: 'transparent' }, 'local', 'remote' or 'static' to require a token, or { mode: 'public' } to keep " +
+        'the server open to anyone.',
+      'AUTH_MODE_REQUIRED',
+    );
+  }
+}
+
+/**
+ * Thrown at startup by a production server with `storage: { memory: 'error' }` that keeps state in memory.
+ */
+export class InMemoryStateError extends InternalMcpError {
+  constructor(description: string) {
+    super(description, 'IN_MEMORY_STATE');
+  }
+}
+
+/**
+ * Thrown by `this.fetch()` for a destination `fetch.egress` refuses: a loopback, private, link-local or cloud metadata
+ * address by default, or one a `deny` entry lists. Masked in production; the code stays.
+ */
+export class EgressDeniedError extends InternalMcpError {
+  constructor(destination: string, reason: string) {
+    super(`this.fetch() refused ${destination}: ${reason}`, 'EGRESS_DENIED');
+  }
+}
+
+/**
  * Thrown when HA (High Availability) configuration is invalid or missing.
  */
 export class HaConfigurationError extends InternalMcpError {

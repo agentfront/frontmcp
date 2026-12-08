@@ -1,5 +1,4 @@
 import { getMetadata, isClass } from '@frontmcp/di';
-import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { type WorkflowEntry } from '../common/entries/workflow.entry';
 import { type WorkflowType } from '../common/interfaces/workflow.interface';
@@ -7,6 +6,7 @@ import { type WorkflowMetadata } from '../common/metadata/workflow.metadata';
 import { WorkflowKind, type WorkflowRecord } from '../common/records/workflow.record';
 import { extendedWorkflowMetadata, FrontMcpWorkflowTokens } from '../common/tokens/workflow.tokens';
 import { InvalidEntityError, InvalidInputError } from '../errors';
+import { resolveEntrySchema } from '../schema/entry-schema';
 
 export function collectWorkflowMetadata(cls: WorkflowType): WorkflowMetadata {
   const extended = getMetadata(extendedWorkflowMetadata, cls);
@@ -56,15 +56,15 @@ export function normalizeWorkflow(item: unknown): WorkflowRecord {
  *
  * @throws InvalidInputError (`INVALID_INPUT`) when the input doesn't match the schema
  */
-export function parseWorkflowInput(
+export async function parseWorkflowInput(
   workflow: WorkflowEntry,
   input: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-  const shape = workflow.metadata.inputSchema;
-  if (!shape) return input ?? {};
-  const parsed = z.object(shape).safeParse(input ?? {});
+): Promise<Record<string, unknown>> {
+  const schema = workflow.metadata.inputSchema;
+  if (!schema) return input ?? {};
+  const parsed = await resolveEntrySchema(schema).zod.safeParseAsync(input ?? {});
   if (!parsed.success) {
     throw new InvalidInputError(`Invalid input for workflow "${workflow.name}"`, parsed.error.issues);
   }
-  return parsed.data;
+  return parsed.data as Record<string, unknown>;
 }

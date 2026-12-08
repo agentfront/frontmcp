@@ -82,7 +82,7 @@ Use `this.get` (throws) when the tool genuinely requires the dependency. Use `th
 
 `this.fetch` is a thin wrapper around the standard `fetch` that propagates the request's `traceContext` so downstream services can stitch the call into the same trace.
 
-It does **not** send the caller's MCP access token or the request's custom headers (`x-frontmcp-*` and those `http.forwardHeaders` keeps) anywhere unless the target origin is allow-listed in `@FrontMcp({ fetch: { forwardCallerTokenTo, forwardCustomHeadersTo } })` (both default to `[]`). The MCP spec forbids passing the client's token to upstream APIs; call third-party services with `credentials: { provider }` instead: it sends the headers that auth provider's credential resolves to (what `this.authProviders.headers(provider)` returns) and never the caller's token. An anonymous caller (empty token) sends no `Authorization` header even to an allow-listed origin. The old `autoInjectAuthHeaders` context option, which sent the token everywhere, is gone. The allow-list only controls what the SDK sends. Listing an origin does not make passing the caller's token through compliant. Only list endpoints that belong to this same MCP server and validate the token as issued for it. For every upstream API, use `credentials: { provider }` or a token issued for that API, for example through token exchange. A request that carries provider credentials or forwarded caller headers is sent with `redirect: 'manual'`, so a 3xx comes back to the tool instead of following to another origin; with an explicit `redirect: 'error'`, the redirect rejects the `fetch` instead.
+It does **not** send the caller's MCP access token or the request's custom headers (`x-frontmcp-*` and those `http.forwardHeaders` keeps) anywhere unless the target origin is allow-listed in `@FrontMcp({ fetch: { forwardCallerTokenTo, forwardCustomHeadersTo } })` (both default to `[]`). The MCP spec forbids passing the client's token to upstream APIs; call third-party services with `credentials: { provider }` instead: it sends the headers that auth provider's credential resolves to (what `this.authProviders.headers(provider)` returns) and never the caller's token, and only to the `origins` the provider lists (a provider without `origins` is refused with `CREDENTIAL_ORIGIN_NOT_ALLOWED` since 2.0). An anonymous caller (empty token) sends no `Authorization` header even to an allow-listed origin. The old `autoInjectAuthHeaders` context option, which sent the token everywhere, is gone. The allow-list only controls what the SDK sends. Listing an origin does not make passing the caller's token through compliant. Only list endpoints that belong to this same MCP server and validate the token as issued for it. For every upstream API, use `credentials: { provider }` or a token issued for that API, for example through token exchange. A request that carries provider credentials or forwarded caller headers is sent with `redirect: 'manual'`, so a 3xx comes back to the tool instead of following to another origin; with an explicit `redirect: 'error'`, the redirect rejects the `fetch` instead.
 
 ```typescript
 async execute(input: { url: string }) {
@@ -104,6 +104,23 @@ this.fetch(url, {
   signal: AbortSignal.timeout(5_000),
 });
 ```
+
+### Egress: where `this.fetch` may connect (since 2.0)
+
+`this.fetch` refuses, with `EgressDeniedError` (`EGRESS_DENIED`), a loopback, private (RFC 1918, IPv6 unique local), carrier-grade NAT, link-local or cloud metadata destination, and the names `localhost`, `*.localhost` and the metadata service names. A host name is checked after DNS, every address of the answer, and on Node.js the connection goes to the addresses that were checked; each redirect hop is checked the same way. Set the rules in `@FrontMcp({ fetch: { egress } })`:
+
+```typescript
+@FrontMcp({
+  fetch: {
+    egress: {
+      allow: ['orders.internal', '*.svc.cluster.local', '10.20.0.0/16'], // reached whatever their address; hosts are not resolved first
+      deny: ['10.20.9.0/24'], // refused over allow and allowPrivate
+    },
+  },
+})
+```
+
+`allowPrivate: true` opens loopback, private and carrier-grade NAT addresses; link-local and metadata addresses stay refused unless an `allow` entry names them. Behind a proxy dispatcher (`setGlobalDispatcher`, `NODE_USE_ENV_PROXY`) each hop is checked before it is sent and the connection resolves the name again. On Cloudflare Workers and other edge runtimes only the host rules and IP literals are checked (there is no DNS step), and in a browser only the first URL. A test that calls a local mock server through `this.fetch` needs `allowPrivate` or an `allow` entry.
 
 The configured `requestTimeout` (30s by default) applies when you pass no `signal` in the options, and so does the `Request`'s own signal; a `signal` passed in the options replaces both. `this.fetch()` is also aborted with `this.signal`, so a cancelled or timed-out call stops its requests.
 

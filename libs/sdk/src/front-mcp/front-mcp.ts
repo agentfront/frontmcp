@@ -35,6 +35,7 @@ import { serverProvidersOn } from '../provider/borrow-providers';
 import { containerHandleOf, type ContainerHandle } from '../provider/container-handle';
 import ProviderRegistry from '../provider/provider.registry';
 import { assertSharedServerProviders, splitServerProviders } from '../provider/server-providers';
+import { type ServerLifetime } from '../scope/memory-state';
 import { Scope } from '../scope/scope.instance';
 import { ScopeRegistry } from '../scope/scope.registry';
 import { type FrontMcpServerInstance } from '../server/server.instance';
@@ -302,6 +303,16 @@ export class FrontMcpInstance implements FrontMcpInterface {
     for (const scope of this.getScopes()) scope.registerHealthProbe(missingSessionSecretProbe);
   }
 
+  /** A production server reports the state it keeps in memory (#1624); a refusal shuts down what was built. */
+  private async reportInMemoryState(lifetime: ServerLifetime): Promise<void> {
+    try {
+      const { reportInMemoryState } = await import('../scope/memory-state.js');
+      await reportInMemoryState(this.getScopes() as Scope[], this.config, this.log, lifetime);
+    } catch (error) {
+      return this.releaseFailedStart(error);
+    }
+  }
+
   /** Where this server serves MCP, as reported to the `frontmcp dev --stdio` bridge. */
   private devListenerInfo(server: FrontMcpServer): { port?: number; socketPath?: string; path: string } {
     const http = (server as Partial<FrontMcpServerInstance>).config;
@@ -546,9 +557,14 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
     markEntryServer(parsedConfig);
     const sessionSecretMissing = parsedConfig.serve !== false && checkSessionSecret(parsedConfig, 'legacy');
+    if (parsedConfig.serve !== false) {
+      (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
+      (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
+    }
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
     if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();
+    if (parsedConfig.serve !== false) await frontMcp.reportInMemoryState('process');
 
     await frontMcp.startOrRelease();
     exitOnShutdownSignals(() => frontMcp.shutdown(), {
@@ -561,7 +577,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /**
    * Creates and initializes a FrontMCP instance without starting the HTTP server.
-   * Returns the underlying HTTP handler for serverless deployments (Vercel, Lambda), also with `serve: false`.
+   * Returns the host's handler for serverless deployments (Vercel, Lambda), also with `serve: false`: the built-in
+   * host's Node request listener `(req, res)`, or the Express app on `expressHost()`.
    *
    * @example
    * // In index.ts for Vercel
@@ -581,8 +598,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
   }
 
   /**
-   * Like {@link createHandler}, but returns a Node request listener `(req, res)` on any host, with no notice: what
-   * `getHandler()` returns in 2.0. Its `close()` shuts the server down, as `shutdown()` does. `serve: false` makes no
+   * Like {@link createHandler}, but returns a Node request listener `(req, res)` on any host. Its `close()` shuts
+   * the server down, as `shutdown()` does. `serve: false` makes no
    * difference here: the listener never listens on a port of its own.
    *
    * @example
@@ -623,6 +640,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
   ): Promise<{ instance: FrontMcpInstance; server: FrontMcpServer }> {
     const parsedConfig = frontMcpMetadataSchema.parse(options);
     const sessionSecretMissing = checkSessionSecret(parsedConfig, 'legacy');
+    (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
+    (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
     // `serve: false` only keeps a server from listening on a port, which a handler never does: build its HTTP host
     // anyway, or the handler would have nothing to serve requests with (#1619)
     const frontMcp = new FrontMcpInstance(
@@ -630,6 +649,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     );
     await frontMcp.ready;
     if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();
+    await frontMcp.reportInMemoryState('serverless');
 
     const server = frontMcp.providers.get(FrontMcpServer);
     if (!server) {
@@ -703,8 +723,11 @@ export class FrontMcpInstance implements FrontMcpInterface {
         // A fetch handler never listens, so it gets no HTTP host (a browser or worker build has no Express)
         const parsedConfig = frontMcpMetadataSchema.parse({ ...options, serve: false });
         sessionSecretMissing = checkSessionSecret(parsedConfig, '2026-07-28');
+        (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
+        (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
         frontMcp = new FrontMcpInstance(parsedConfig);
         await frontMcp.ready;
+        await frontMcp.reportInMemoryState('serverless');
       } catch (err) {
         // A deferred build fails on a request, which may only be answered with a code and a remedy:
         // the server's own log is where its operator reads why it didn't start. A config the schema

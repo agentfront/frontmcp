@@ -63,7 +63,7 @@ Entry point for configuring FrontMCP servers. This skill helps you find the righ
 | -------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------- |
 | Choose between SSE, Streamable HTTP, or stdio                  | `configure-transport`                  | Transport protocol selection with distributed session options       |
 | Set up CORS, port, base path, limits, or a user-content origin | `configure-http`                       | HTTP server options for Streamable HTTP and SSE transports          |
-| Upgrade to 1.15, answer a startup notice, or prepare for 2.0   | `configure-http`                       | The `future` flags, `@frontmcp/host-express`, and the 2.0 defaults  |
+| Move to the 2.0 HTTP host, or keep Express                     | `configure-http`                       | The built-in host, `@frontmcp/host-express`, and the 2.0 defaults   |
 | Add rate limiting, concurrency, or IP filtering                | `configure-throttle`                   | Server-level and per-tool throttle configuration                    |
 | Enable tools to ask users for input                            | `configure-elicitation`                | Elicitation schemas, stores, and multi-step flows                   |
 | Set up authentication (public, transparent, local, remote)     | `configure-auth`                       | OAuth flows, credential vault, multi-app auth                       |
@@ -152,6 +152,7 @@ Server (@FrontMcp)     ← Global defaults
 
 - [ ] Redis or SQLite configured and connectable
 - [ ] Storage persists across server restarts (not memory in production)
+- [ ] No `This production server keeps this state in memory` warning at startup, or `storage: { memory: 'acknowledged' }` set on purpose (`'error'` refuses to start instead)
 
 ## Troubleshooting
 

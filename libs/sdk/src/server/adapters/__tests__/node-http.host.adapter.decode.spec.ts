@@ -8,7 +8,7 @@ import { sdkHttpHandler } from '../../sdk-http-handler';
 import type { ExpressHostAdapterOptions } from '../host-adapter.shared';
 import { createBuiltInHost } from '../host-kit';
 import { NodeHttpHostAdapter } from '../node-http.host.adapter';
-import { send, type Exchange } from './node-http.host.parity';
+import { send, type Exchange } from './http-exchange';
 
 const portOf = (host: NodeHttpHostAdapter): number =>
   ((host as unknown as { listener: { server: http.Server } }).listener.server.address() as { port: number }).port;

@@ -160,6 +160,7 @@ for the model is a `this.fail('message')`, a `ToolError` or a public FrontMCP er
 The built-in host, Express through `@frontmcp/host-express`, and `fetch` routes.
 
 - [BC2-001](BREAKING_CHANGES.v2.md#bc2-001-the-built-in-host-serves-every-node-server): The built-in host serves every Node server
+- [BC2-002](BREAKING_CHANGES.v2.md#bc2-002-express-cors-raw-body-and-content-type-are-not-peers-of-frontmcpsdk): express, cors, raw-body and content-type are not peers of @frontmcp/sdk
 - [BC2-003](BREAKING_CHANGES.v2.md#bc2-003-gethandler-returns-a-node-request-listener): getHandler() returns a Node request listener
 - [BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8): Form bodies and Express 4 query strings are flat fields, and JSON must be UTF-8
 - [BC2-005](BREAKING_CHANGES.v2.md#bc2-005-web-standard-routes-are-the-default-style-of-httproutes): Web-standard routes are the default style of http.routes
@@ -172,7 +173,18 @@ The built-in host, Express through `@frontmcp/host-express`, and `fetch` routes.
 - **BC2-021:** with `health.enabled: false`, `GET /health` answers `{ status: 'ok' }`. Check a probe that expects 404
   there; set `health.keepLegacyRoute: false` to keep it.
 
-<!-- TODO: what to check, what to change, how to verify -->
+Steps for the host:
+
+1. **Find what uses Express** ([BC2-001](BREAKING_CHANGES.v2.md#bc2-001-the-built-in-host-serves-every-node-server)): on 1.15, set `future: { builtInHost: true }` and run your tests. A route that calls `res.sendFile()`, `res.cookie()`, `res.type()`, `res.set()`, `req.ip` or another Express member throws `HttpHostFeatureError`, naming it. A route path such as `/files/*rest` is refused at startup.
+2. **Port or keep Express** ([BC2-005](BREAKING_CHANGES.v2.md#bc2-005-web-standard-routes-are-the-default-style-of-httproutes)): rewrite such a route as a `fetch` route (`fetch: (request, { params }) => Response`), or set headers with `res.setHeader()`. To keep Express, install `@frontmcp/host-express`, `express` and `cors`, and set `http: { hostFactory: expressHost() }`. Installing the package alone does not switch the host.
+3. **Handlers you export** ([BC2-003](BREAKING_CHANGES.v2.md#bc2-003-gethandler-returns-a-node-request-listener)): `createHandler()` and `getHandler()` return a `(req, res)` listener. Code that calls `app.use()` on the result serves on `expressHost()` instead. The `frontmcp build` entries for Lambda and Vercel need no change.
+4. **Bodies and query strings** ([BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8)): read nested form and query keys as flat keys (`req.body['b[c]']`), and have clients send JSON as UTF-8.
+5. **Dependencies** ([BC2-002](BREAKING_CHANGES.v2.md#bc2-002-express-cors-raw-body-and-content-type-are-not-peers-of-frontmcpsdk)): the SDK no longer brings `express`, `cors`, `raw-body` or `content-type`. Add the ones your own code imports to your `dependencies`. `http.cors` needs no package. `http.userContent` and `expressHost()` need `@frontmcp/host-express`, `express` and `cors`. Import `ExpressHostAdapter` from `@frontmcp/host-express`.
+6. **Remove the flag:** delete `future.builtInHost` from your config. 2.0 logs one warning while it is there.
+7. **Landing page** ([BC2-006](BREAKING_CHANGES.v2.md#bc2-006-the-landing-page-is-on-by-default)): a browser that opens the MCP URL gets a page with the server's name and tools. Set `http.landingPage: false` to keep the 1.x error answer.
+8. **Verify:** the server's startup line reads `MCP HTTP (node:http) on ...` (or `(Express)` on `expressHost()`), and your route tests pass.
+
+<!-- TODO: what to check, what to change, how to verify (other entries) -->
 
 ### Configuration and ports
 
@@ -209,11 +221,17 @@ Steps:
 
 What a production server must set, and what it gets without asking.
 
-- [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly (planned)
-- [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default (planned)
-- [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default (planned)
+- [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly
+- [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default
+- [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default
 
-<!-- TODO: what to check, what to change, how to verify -->
+Steps:
+
+1. **Auth** ([BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly)): find each `@FrontMcp` (and each `@App` of a `splitByApp` server) without `auth`. Add the mode you mean: `auth: { mode: 'public' }` keeps the server open to anyone, as 1.x served it; `transparent`, `local`, `remote` or `static` require a token.
+2. **Rate limit** ([BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default)): a production server now allows each caller 600 requests a minute and 20 calls at once. If one of your callers needs more, set `throttle.global` and `throttle.globalConcurrency`, or `throttle: { enabled: false }`. Behind a load balancer, set `FRONTMCP_TRUST_PROXY=1` so anonymous callers are not counted as one. With several instances, give `throttle.storage` a Redis store.
+3. **Outbound requests** ([BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default)): `this.fetch` now refuses loopback, private, link-local and cloud metadata addresses, after DNS and on each redirect hop. Find each `this.fetch` that reaches localhost, a private network or a cluster-internal name, and list it: `fetch: { egress: { allow: ['orders.internal', '10.20.0.0/16'] } }`, or `fetch: { egress: { allowPrivate: true } }` for loopback and private addresses. Tests that call a local mock server through `this.fetch` need the same rule. 1.15.x had no egress check, so no warning in its logs points at these calls: search the code for `this.fetch(`.
+4. **State kept in memory** (not breaking): a production server now logs once, at startup, each store it keeps in memory (sessions, sign-ins, rate-limit counts, tasks and others) with the option that moves it to a shared store. Set those stores, or `storage: { memory: 'acknowledged' }` to keep memory on purpose; `storage: { memory: 'error' }` refuses to start instead (`IN_MEMORY_STATE`).
+5. **Verify:** start the server with `NODE_ENV=production`. It refuses to start with `AUTH_MODE_REQUIRED` while a server or app has no `auth`; its log line `GuardManager initialized` shows `hasGlobalRateLimit: true` and `hasGlobalConcurrency: true`. A `this.fetch` that the rules refuse fails with `EGRESS_DENIED`.
 
 ### Authentication
 
@@ -222,7 +240,7 @@ Public, remote and local modes.
 - [BC2-007](BREAKING_CHANGES.v2.md#bc2-007-frontmcp-alone-sets-the-claims-that-tell-a-person-from-a-machine): FrontMCP alone sets the claims that tell a person from a machine
 - [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted
 - [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata
-- [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly (planned)
+- [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly
 
 - **BC2-007:** a local `authenticate()` verifier's `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` claims are
   dropped. Check: your 1.15 server logs `auth.authenticate returned the claim ...` once when a verifier returns one.
@@ -244,8 +262,13 @@ Public, remote and local modes.
 - [BC2-009](BREAKING_CHANGES.v2.md#bc2-009-authprovidersaccessor-requires-the-credential-lifecycle-methods): AuthProvidersAccessor requires the credential lifecycle methods
 - [BC2-010](BREAKING_CHANGES.v2.md#bc2-010-authproviders-credentials-go-only-to-the-origins-their-provider-lists): authProviders credentials go only to the origins their provider lists
 - [BC2-025](BREAKING_CHANGES.v2.md#bc2-025-the-authproviders-vault-requires-vault_secret): The authProviders vault requires VAULT_SECRET (planned)
-- [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default (planned)
+- [BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default): this.fetch refuses private, loopback and metadata addresses by default
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
+
+Steps for BC2-010 and BC2-028:
+
+1. **Provider origins** ([BC2-010](BREAKING_CHANGES.v2.md#bc2-010-authproviders-credentials-go-only-to-the-origins-their-provider-lists)): in 1.15 logs, find `authProvidersVault provider "<name>" lists no origins`. For each provider it names that a tool passes to `this.fetch(url, { credentials: { provider } })`, set `origins` to the origins of those URLs (`https://api.example.com`, or `https://*.example.com` for every subdomain). A provider read only through `get()` or `headers()` needs nothing. Without `origins`, the request fails with `CREDENTIAL_ORIGIN_NOT_ALLOWED`.
+2. **Egress** ([BC2-028](BREAKING_CHANGES.v2.md#bc2-028-thisfetch-refuses-private-loopback-and-metadata-addresses-by-default)): a provider whose origin is on localhost or a private network also needs `fetch.egress` to allow it (see Production defaults, step 3).
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -254,7 +277,7 @@ Public, remote and local modes.
 `throttle`, its storage, and how a limit is answered.
 
 - [BC2-016](BREAKING_CHANGES.v2.md#bc2-016-a-throttlestorage-with-keys-it-does-not-read-stops-startup): A throttle.storage with keys it does not read stops startup
-- [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default (planned)
+- [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default
 - [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600
 
 - **BC2-016:** a `throttle.storage` with keys it does not read stops startup with `GUARD_STORAGE_UNKNOWN_KEYS`.
@@ -291,9 +314,9 @@ What a hook's answer means, flow names, entries that clash, and calls between to
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602
 - [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError
 - [BC2-042](BREAKING_CHANGES.v2.md#bc2-042-an-apps-plugin-hooks-see-only-that-apps-entries): An app's plugin hooks see only that app's entries
-- [BC2-057](BREAKING_CHANGES.v2.md#bc2-057-a-tools-schemas-take-any-standard-schema-or-json-schema-and-parseinput-is-async): A tool's schemas take any Standard Schema or JSON Schema, and parseInput() is async
+- [BC2-057](BREAKING_CHANGES.v2.md#bc2-057-entry-schemas-take-any-standard-schema-or-json-schema-and-parseinput-is-async): Entry schemas take any Standard Schema or JSON Schema, and parseInput() is async
 
-Tools declared with Zod need no change. Code that calls `tool.parseInput()` awaits it. Code that reads
+Tools, jobs and agents declared with Zod need no change. Code that calls `parseInput()` on a tool, job or agent awaits it. Code that reads
 `tool.inputSchema` as a Zod raw shape checks what it is first, or reads `tool.getInputJsonSchema()`.
 
 **App plugin hooks (BC2-042).**
@@ -494,8 +517,9 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
 
 ### Schemas from any library (#1627)
 
-A tool's `inputSchema` and `outputSchema` take a Zod raw shape or schema as before, any Standard Schema (Valibot,
-ArkType, Effect Schema, ...) or a plain JSON Schema object. Zod stays the default and needs no new package.
+The `inputSchema` and `outputSchema` of a tool, job or agent, and a workflow's `inputSchema`, take a Zod raw shape or
+schema as before, any Standard Schema (Valibot, ArkType, Effect Schema, ...) or a plain JSON Schema object. Zod stays the
+default and needs no new package.
 
 - Validation runs through the library's own `~standard.validate`, sync or async. Invalid arguments answer the same
   `INVALID_INPUT` result for every library, each issue with its `path` and `message`.

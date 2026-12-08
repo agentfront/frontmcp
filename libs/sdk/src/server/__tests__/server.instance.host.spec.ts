@@ -1,24 +1,21 @@
-// The host a server runs on in 1.x and under `future.builtInHost`, and the notices it gives once (#1539).
+// The host a server runs on: the built-in node:http host, or the Express host through hostFactory (#1582).
 import * as http from 'node:http';
 
 import 'reflect-metadata';
 
+import { ExpressHostAdapter } from '@frontmcp/host-express';
+
 import { App } from '../../common';
 import { HttpHostFeatureError } from '../../errors/transport.errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
-import { installedExpressHost } from '../adapters/express-host-package';
 import { FrontMcpServerInstance } from '../server.instance';
-
-jest.mock('../adapters/express-host-package', () => ({ installedExpressHost: jest.fn(() => undefined) }));
 
 @App({ id: 'empty', name: 'Empty' })
 class EmptyApp {}
 
-const installed = installedExpressHost as jest.MockedFunction<typeof installedExpressHost>;
-
-function serverWithLog(future?: boolean, prepare = true) {
+function serverWithLog(prepare = true) {
   const log = { warn: jest.fn(), info: jest.fn() };
-  const server = new FrontMcpServerInstance({ port: 0, entryPath: '' }, { future: { builtInHost: future } });
+  const server = new FrontMcpServerInstance({ port: 0, entryPath: '' });
   server.setLogger(log);
   if (prepare) server.prepare();
   return { server, log };
@@ -37,65 +34,34 @@ async function get(listener: http.RequestListener, path: string, init?: RequestI
 }
 
 describe('FrontMcpServerInstance hosts', () => {
-  afterEach(() => installed.mockReset());
-
-  it('says once that getHandler() returns the Express app, and offers a request listener', async () => {
+  it('returns the request listener from getHandler() and says nothing', async () => {
     const { server, log } = serverWithLog();
 
-    const handler = server.getHandler() as { use?: unknown };
-    server.getHandler();
-
-    expect(typeof handler.use).toBe('function');
-    expect(log.warn.mock.calls).toEqual([
-      [
-        expect.stringMatching(
-          /^getHandler\(\) and FrontMcpInstance\.createHandler\(\) return the Express app\. .*createRequestListener\(\).*builtInHost/,
-        ),
-      ],
-    ]);
-    expect(await get(server.getRequestListener() as http.RequestListener, '/health')).toBe(200);
-  });
-
-  it('keeps its notices until it has a logger', () => {
-    const server = new FrontMcpServerInstance({ port: 0, entryPath: '' });
-    server.getHandler();
-    const log = { warn: jest.fn(), info: jest.fn() };
-
-    server.setLogger(log);
-
-    expect(log.warn).toHaveBeenCalledTimes(1);
-  });
-
-  it('under future.builtInHost, returns the request listener from getHandler() and says nothing', async () => {
-    const { server, log } = serverWithLog(true);
-
-    const handler = server.getHandler() as http.RequestListener;
+    const handler = server.getHandler() as http.RequestListener & { use?: unknown };
 
     expect(handler).toBe(server.getRequestListener());
+    expect(handler.use).toBeUndefined();
     expect(await get(handler, '/health')).toBe(200);
     expect(log.warn).not.toHaveBeenCalled();
   });
 
-  it('under future.builtInHost, serves on @frontmcp/host-express when it is installed, and says so', () => {
-    class InstalledExpressHost {
-      constructor(readonly options: unknown) {}
-    }
-    installed.mockReturnValue({ ExpressHostAdapter: InstalledExpressHost as never });
-
-    const { server, log } = serverWithLog(true, false);
-
-    expect(server.host).toBeInstanceOf(InstalledExpressHost);
-    expect((server.host as unknown as InstalledExpressHost).options).toMatchObject({
-      publicCorsPaths: ['/server-card'],
+  it('stays on the built-in host with Express installed, and serves on the Express host through hostFactory', () => {
+    const builtIn = new FrontMcpServerInstance({ port: 0, entryPath: '' });
+    const onExpress = new FrontMcpServerInstance({
+      port: 0,
+      entryPath: '',
+      hostFactory: (_config, options) => new ExpressHostAdapter(options),
     });
-    expect(log.info).toHaveBeenCalledWith(expect.stringMatching(/@frontmcp\/host-express, which is installed/));
+
+    expect(builtIn.host.constructor.name).toBe('NodeHttpHostAdapter');
+    expect(onExpress.host.constructor.name).toBe('ExpressHostAdapter');
+    expect(typeof (onExpress.getHandler() as { use?: unknown }).use).toBe('function');
   });
 
-  it('takes future.builtInHost from the @FrontMcp config', async () => {
+  it('createHandler() returns a request listener that serves the MCP endpoint', async () => {
     const handler = (await FrontMcpInstance.createHandler({
-      info: { name: 'future', version: '1.0.0' },
+      info: { name: 'listener', version: '1.0.0' },
       apps: [EmptyApp],
-      future: { builtInHost: true },
     })) as http.RequestListener & { use?: unknown };
 
     expect(handler.use).toBeUndefined();
@@ -104,7 +70,7 @@ describe('FrontMcpServerInstance hosts', () => {
       jsonrpc: '2.0',
       id: 1,
       method: 'initialize',
-      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'future', version: '1' } },
+      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'listener', version: '1' } },
     };
     expect(
       await get(handler, '/', {
@@ -213,15 +179,5 @@ describe('FrontMcpServerInstance hosts', () => {
     ).rejects.toBe(failure);
     expect(shutdown).toHaveBeenCalledTimes(1);
     shutdown.mockRestore();
-  });
-
-  it('writes its notices through the SDK logger', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-
-    await FrontMcpInstance.createHandler({ info: { name: 'notices', version: '1.0.0' }, apps: [EmptyApp] });
-
-    const notices = warn.mock.calls.filter((args) => args.some((arg) => String(arg).includes('getHandler() and')));
-    expect(notices).toHaveLength(1);
-    warn.mockRestore();
   });
 });

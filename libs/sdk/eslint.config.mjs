@@ -16,6 +16,7 @@ export default [
           // LangChain packages are used in agent/adapters but nx checker doesn't trace through internal imports
           ignoredDependencies: [
             '@types/cors', // Type-only dep for CORS options typing
+            'undici', // Loaded by module path in context/egress/egress-fetch.ts, so the checker can't see it
             '@langchain/core', // Used in langchain.adapter.ts
             '@langchain/openai', // Used in providers/index.ts for built-in OpenAI support
             '@langchain/anthropic', // Used in providers/index.ts for built-in Anthropic support

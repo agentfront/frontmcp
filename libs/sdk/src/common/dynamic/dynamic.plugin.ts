@@ -34,6 +34,8 @@ export interface PluginStoreInBrowser {
   plugin: string;
   option: string | undefined;
   memory: string;
+  /** The store is kept in memory: a production server lists it at startup, with `option`'s alternative to set. */
+  inMemory?: { store: string; option: string };
 }
 
 /** The server's top-level stores, which a plugin's `global-store` takes: what a browser needs to know of them. */

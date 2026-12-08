@@ -120,8 +120,17 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +7 and +7: the 1.15.2 opt-ins are the 2.0 defaults
   // Then +139 and +136: one port precedence for the server and the CLI
   // Then +5,250 and +5,247: any Standard Schema or JSON Schema as a tool's input and output (#1627)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_398_919 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_406_099 },
+  // Then +451 and +449: the same schemas on jobs, agents and workflows (#1627)
+  // Then +1,011 and +1,023: the Standard Schema entries on the dotted names of #1706, measured together
+  // Then +800 and +800: a production server that serves HTTP sets auth explicitly (#1633)
+  // Then +350 and +349: a production server gets a server-wide rate and concurrency limit per caller (#1633)
+  // Then +2,437 and +2,437: a production server lists the state it keeps in memory at startup (#1624)
+  // Then +437 and +436: this.fetch applies fetch.egress, loaded on its first request (#1645)
+  // Then +52 and +52: a provider without origins sends its credential nowhere through this.fetch (#1693)
+  // Then +1 and +1: the secure defaults of #1633, #1624, #1645 and #1693 on the joined stack, measured together
+  // Then +892 and +892: the 2.0 host (#1582), with the warning for a removed or unknown future flag
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_405_350 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_412_538 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -171,7 +180,15 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then -450: the 1.15 future flags are the 2.0 behaviour, their 1.x paths and warnings removed
 // Then +7: the 1.15.2 opt-ins are the 2.0 defaults
 // Then +774: any Standard Schema or JSON Schema as a tool's input and output (#1627)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 809_908;
+// Then +178: the same schemas on jobs, agents and workflows (#1627)
+// Then +416: the Standard Schema entries on the dotted names of #1706, measured together
+// Then +889: a production server that serves HTTP sets auth explicitly (#1633)
+// Then +136: a production server gets a server-wide rate and concurrency limit per caller (#1633)
+// Then +288: a production server lists the state it keeps in memory at startup (#1624)
+// Then +496: this.fetch applies fetch.egress, loaded on its first request (#1645)
+// Then +174: a provider without origins sends its credential nowhere through this.fetch (#1693)
+// Then -18: the secure defaults of #1633, #1624, #1645 and #1693 on the joined stack, measured together
+const VITE_INITIAL_CHUNK_MAX_BYTES = 812_467;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

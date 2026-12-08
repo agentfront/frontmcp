@@ -13,6 +13,7 @@ const providerHeaders: Record<string, Record<string, string>> = {
 
 const fakeAccessor = {
   headers: async (provider: string) => providerHeaders[provider] ?? {},
+  originsOf: () => ['https://api.github.com', 'https://maps.example.com', 'https://unknown.example.com'],
 };
 
 @Tool({ name: 'call_upstream', inputSchema: {} })

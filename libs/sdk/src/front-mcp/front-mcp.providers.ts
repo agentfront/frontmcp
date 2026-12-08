@@ -32,7 +32,7 @@ const frontMcpServer = AsyncProvider({
   inject: () => [FrontMcpConfig],
   useFactory: async (config) => {
     const { FrontMcpServerInstance } = await import('../server/server.instance.js');
-    return new FrontMcpServerInstance(config.http ?? defaultHttpOptions(), { future: config.future });
+    return new FrontMcpServerInstance(config.http ?? defaultHttpOptions());
   },
 });
 

@@ -145,9 +145,9 @@ export async function runJobAttemptFlow(request: JobAttemptRequest): Promise<Job
  * The job's input as its `inputSchema` parses it. Input the schema refuses fails with `InvalidInputError`
  * (`INVALID_INPUT`, with the issues), which is not retried.
  */
-export function parseJobInput(job: JobEntry, input: unknown): ReturnType<JobEntry['parseInput']> {
+export async function parseJobInput(job: JobEntry, input: unknown): ReturnType<JobEntry['parseInput']> {
   try {
-    return job.parseInput(input);
+    return await job.parseInput(input);
   } catch (error) {
     if (error instanceof z.ZodError) throw new InvalidInputError(`Invalid input for job "${job.name}"`, error.issues);
     throw error;

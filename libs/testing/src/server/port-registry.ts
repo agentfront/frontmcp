@@ -100,6 +100,8 @@ export const E2E_PORT_RANGES = {
 
   // Schema library E2E tests (50620-50629)
   'demo-e2e-standard-schema': { start: 50620, size: 10 },
+  // Secure-by-default E2E tests (50700-50719)
+  'demo-e2e-secure-defaults': { start: 50700, size: 20 },
 
   // Mock servers and utilities (50900-50999)
   'mock-oauth': { start: 50900, size: 10 },

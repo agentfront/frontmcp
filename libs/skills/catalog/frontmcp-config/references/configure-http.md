@@ -64,13 +64,11 @@ Configure the HTTP server — port, CORS policy, unix sockets, entry path prefix
       {
         method: 'GET',
         path: '/download/:id',
-        handler: (req, res) => {
-          /* ... */
-        },
+        fetch: async (request, { params }) => new Response(await loadFile(params.id)),
       },
     ],
     forwardHeaders: ['x-acme-*'], // default: none — only x-frontmcp-* headers reach customHeaders
-    landingPage: true, // default: false in 1.x — a browser opening the MCP URL gets a page with install snippets
+    landingPage: true, // default: true (false in 1.x) — a browser opening the MCP URL gets a page with install snippets
     userContent: { port: 3001, root: './var/frames' }, // default: none — a second listener for static user content
   },
 })
@@ -325,8 +323,8 @@ http: {
 
 ## Request Body Limits
 
-FrontMCP's Express host applies a default body limit of `'4mb'` to both
-`express.json()` and `express.urlencoded()`. This lifts body-parser's silent
+FrontMCP's HTTP hosts apply a default body limit of `'4mb'` to JSON and form
+bodies. This lifts body-parser's silent
 100KB default, which previously rejected base64-encoded blobs (PDFs, DOCXes,
 large HTML inputs) with HTTP 413 before they reached MCP tool handlers
 (issue #410).
@@ -338,10 +336,10 @@ http: {
 }
 ```
 
-| Option            | Type               | Default                   | Notes                                                                                    |
-| ----------------- | ------------------ | ------------------------- | ---------------------------------------------------------------------------------------- |
-| `bodyLimit`       | `number \| string` | `'4mb'`                   | Bytes (number) or body-parser string (`'4mb'`, `'500kb'`, `'2gb'`, …).                   |
-| `urlencodedLimit` | `number \| string` | falls back to `bodyLimit` | Independent override for `application/x-www-form-urlencoded` bodies (Express host only). |
+| Option            | Type               | Default                   | Notes                                                                  |
+| ----------------- | ------------------ | ------------------------- | ---------------------------------------------------------------------- |
+| `bodyLimit`       | `number \| string` | `'4mb'`                   | Bytes (number) or body-parser string (`'4mb'`, `'500kb'`, `'2gb'`, …). |
+| `urlencodedLimit` | `number \| string` | falls back to `bodyLimit` | Independent override for `application/x-www-form-urlencoded` bodies.   |
 
 The fetch handler used on Cloudflare Workers, Vercel Edge and Deno enforces `bodyLimit` too: it answers 413 for an oversized `Content-Length` without reading the body and stops reading a chunked body at the limit.
 
@@ -398,7 +396,7 @@ http: {
 | `requestTimeout` | `number` | `300000` | Milliseconds to receive headers and body; `0` turns it off      |
 
 Up to 1.13 both were `0`: the listener waited for ever. Like the body limits,
-they apply to the built-in `ExpressHostAdapter` only.
+they apply to the built-in host and the Express host.
 
 A custom host extends `HostServerAdapter` (exported from `@frontmcp/sdk`) and
 implements `registerMiddleware`, `registerRoute`, `prepare`, `getHandler` and
@@ -451,8 +449,7 @@ same on the built-in `node:http` host, the Express host, `createFetchHandler()`
 the absolute URL, the headers and the body; the body streams in and is cut at
 `http.bodyLimit` (reading past it answers `413`), and the `Response` body
 streams out. Path parameters and, with `auth: true`, the verified authorization
-come in the second argument. A server whose routes are all `fetch` routes runs
-on the built-in host without loading Express.
+come in the second argument. `fetch` is the default style of a route in 2.0.
 
 A route can return the `Response` of `fetch()` as it is: on the Node hosts, a body that `fetch()` decoded (gzip, deflate, br, and zstd on the Node versions whose `fetch()` decodes it) goes out without its `Content-Encoding` and `Content-Length`, while a `Response` the route builds keeps the headers it sets.
 
@@ -464,12 +461,18 @@ through. `req` and `res` are exported as `ServerRequest` / `ServerResponse`
 from `@frontmcp/sdk`, and `ServerRequestHandler` types the handler directly.
 
 Routes share the configured **CORS policy, body limits, and security
-middleware** with the MCP endpoint — they ride the same Express app.
+middleware** with the MCP endpoint — they ride the same host.
+
+On the built-in host, `res` has `status()`, `json()`, `send()`, `redirect()` and
+Node's own `setHeader()`, `write()` and `end()`. An Express-only member
+(`res.type()`, `res.set()`, `res.cookie()`, `res.sendFile()`, `req.ip`, `req.app`,
+...) throws `HttpHostFeatureError`, naming it: port the route to `fetch`, or
+serve the server on the Express host (`hostFactory: expressHost()`).
 
 A handler that throws or returns a rejected promise is answered `500 Internal
 Server Error` (an SDK public error, such as `InvalidInputError`, with its own
 status and message), with nothing of the error in the body, and the error is
-logged; on Express 4 and 5 alike. A request whose `Mcp-Session-Id` header is
+logged. A request whose `Mcp-Session-Id` header is
 not a valid session id gets `400` before the handler runs, as the MCP endpoint
 answers it. The same holds for channel webhooks and widget pages.
 
@@ -538,16 +541,17 @@ http: { entryPath: '/mcp', routes: [{ method: 'POST', path: '/mcp', handler }] }
 
 ### Content-Type gotcha
 
-The built-in `ExpressHostAdapter` defaults **every** response to
+Both hosts default **every** `handler` response to
 `application/json; charset=utf-8`. HTML, binary, and streaming handlers MUST
-set their own content type **before** sending the body:
+set their own content type **before** sending the body (a `fetch` route's
+`Response` carries its own):
 
 ```typescript
 {
   method: 'GET',
   path: '/report',
   handler: (req, res) => {
-    res.setHeader('Content-Type', 'text/html; charset=utf-8'); // or res.type('html')
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.status(200).send('<!doctype html><h1>Report</h1>');
   },
 }
@@ -620,7 +624,7 @@ class WhoAmITool extends ToolContext {
 
 ## Landing Page
 
-`http.landingPage: true` answers a browser that opens the MCP URL (a `GET` on the MCP path whose `Accept` names
+`http.landingPage` (on by default since 2.0) answers a browser that opens the MCP URL (a `GET` on the MCP path whose `Accept` names
 `text/html` and not `text/event-stream`) with a small HTML page instead of an error. It shows the server's name, version
 and `registry.description`, the tools an anonymous caller may list (the same `tools/list` an anonymous MCP client gets,
 with `publicAccess` and `authorities` applied), and how to add the server to Claude Code, Cursor, VS Code and ChatGPT.
@@ -629,7 +633,7 @@ built-in host, the Express host and `createFetchHandler()`.
 
 ```typescript
 http: {
-  landingPage: true,
+  landingPage: false, // keep the 1.x error answer
   // or build your own page; a string gets a no-scripts policy, a Response is sent as it is
   // landingPage: { render: (info) => `<h1>${escapeHtml(info.name)}</h1>` }, // escapeHtml from @frontmcp/utils
 }
@@ -637,7 +641,7 @@ http: {
 
 The built-in page runs no scripts: it is sent with `Content-Security-Policy: default-src 'none'` and a hash for its
 style sheet, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. Escape what `render` takes from `info`.
-Off by default in 1.x; on by default in 2.0.
+Off by default in 1.x; on by default in 2.0 (BC2-006).
 
 ## Entry Path Prefix
 
@@ -778,77 +782,37 @@ The optional groups are `form-bodies`, `compressed-bodies`, `conditional-request
 other group is required. `deviations: { '<case id>': 'reason' }` skips a case the host answers differently on
 purpose. `hostConformanceSuite(options)` returns the same cases for another test runner.
 
-## Upgrading to 1.15
+## The HTTP host in 2.0
 
-1.15 changes no default: a 1.14 server is served as before. What is new is opt-in, and each 1.x behaviour that 2.0
-changes gives a one-time notice at startup or on first use. `frontmcp upgrade --to 1.15.0` moves the packages and lists
-the [1.15 entries](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v1.md#bc-086-115-during-a-rolling-deploy-ending-a-session-that-a-pod-before-115-owns-can-answer-503)
-(BC-086 to BC-091) to read; none has an automatic fix.
+Every Node server runs on the built-in `node:http` host (#1582). It loads no Express, and `@frontmcp/sdk` no longer
+lists `express`, `cors`, `raw-body` or `content-type` as peers. What it does differently from the 1.x Express host:
 
-**What 1.15 adds:**
+- A form body and a query string are parsed as flat fields: `a[b]=1` stays the key `"a[b]"`. A repeated field is an
+  array.
+- JSON in a charset other than UTF-8 gets `415`. A gzip, deflate or br body is decoded with `bodyLimit` on its decoded
+  size.
+- `getHandler()` and `FrontMcpInstance.createHandler()` return a Node request listener `(req, res)`, the same as
+  `getRequestListener()` and `createRequestListener()`. `@codegenie/serverless-express` (the Lambda build) and Vercel
+  call it as `(req, res)`.
+- A route path whose syntax only Express's router matches (`/files/*rest`) is refused when it is registered. Use
+  literal and `:name` segments.
+- An Express-only request or response member throws `HttpHostFeatureError`, naming it.
+- The startup line reads `MCP HTTP (node:http) on <host>:<port>`.
+- `http.cors` needs no package: the host sends the headers and the `204` preflight the `cors` package sends.
+- `http.userContent` serves files through Express, so it needs `@frontmcp/host-express` and `express` installed.
 
-- The built-in `node:http` host serves a server whose routes and middleware are all FrontMCP's own, without loading
-  Express; everything else is served by the same Express app as before
-  ([#1536](https://github.com/agentfront/frontmcp/pull/1536)).
-- `@frontmcp/host-express` with `expressHost()`, the second argument of `hostFactory` (the resolved host options),
-  `getRequestListener()`, `FrontMcpInstance.createRequestListener(config)`, `hostKit()` and
-  `future: { builtInHost: true }` ([#1585](https://github.com/agentfront/frontmcp/pull/1585),
-  [#1587](https://github.com/agentfront/frontmcp/pull/1587)).
-- Web-standard `fetch` routes in `http.routes` ([#1593](https://github.com/agentfront/frontmcp/pull/1593)), the host
-  conformance kit in `@frontmcp/testing` ([#1595](https://github.com/agentfront/frontmcp/pull/1595)),
-  `@frontmcp/nestjs` ([#1596](https://github.com/agentfront/frontmcp/pull/1596)) and the
-  `mount-in-web-frameworks` recipes ([#1597](https://github.com/agentfront/frontmcp/pull/1597)).
-- `http.landingPage` ([#1600](https://github.com/agentfront/frontmcp/pull/1600)), `auth.clientCredentials`
-  ([#1602](https://github.com/agentfront/frontmcp/pull/1602)) and `future: { reservedClaims: true }`
-  ([#1607](https://github.com/agentfront/frontmcp/pull/1607)).
-- `frontmcp upgrade` ([#1594](https://github.com/agentfront/frontmcp/pull/1594)), `frontmcp check` and
-  `frontmcp eval` ([#1601](https://github.com/agentfront/frontmcp/pull/1601)).
-
-**Notices a 1.14 server may now give.** Each one is logged once per process. Each warning names the `future` flag
-that turns the 2.0 behaviour on (`Set future: { builtInHost: true } in @FrontMcp to switch now.`) and ends with a link
-to its entry in [`BREAKING_CHANGES.v2.md`](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md).
-
-| Notice starts with                                                                                                                                            | What it asks                                                                                                   | What to do                                                                                                                                                                             |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /report is the server's own, so Express serves every request.` (or `Middleware on /x ...`, or `... has a path syntax only Express's router matches ...`) | A route or middleware of your own makes Express serve the server; in 2.0 the built-in host serves it (BC2-001) | Write the route as a `fetch` route, or keep Express with `@frontmcp/host-express` and `hostFactory: expressHost()`                                                                     |
-| `The installed Express is one the node:http host cannot stand in for ...`                                                                                     | Express 4 with body-parser 1, or a missing `raw-body` or `content-type`, keeps the server on Express (BC2-001) | Install Express 5, `raw-body` and `content-type`, or keep Express with `hostFactory: expressHost()`                                                                                    |
-| `A form body (application/x-www-form-urlencoded) is parsed by Express (qs).`                                                                                  | 2.0 parses form fields as flat fields (BC2-004)                                                                | Read nested keys yourself (`"b[c]"`)                                                                                                                                                   |
-| `A query string is parsed by Express 4 (qs).`                                                                                                                 | 2.0 parses query strings as flat fields (BC2-004)                                                              | Read nested keys yourself, or move to Express 5                                                                                                                                        |
-| `A JSON body in a charset other than UTF-8 is decoded by Express.`                                                                                            | 2.0 answers it `415` (BC2-004)                                                                                 | Have the client send UTF-8 JSON                                                                                                                                                        |
-| `getHandler() and FrontMcpInstance.createHandler() return the Express app.`                                                                                   | 2.0 returns a Node request listener (BC2-003)                                                                  | Use `FrontMcpInstance.createRequestListener(config)` or `getRequestListener()`. The `frontmcp build` entries for Vercel and Lambda call `createHandler()`, so those builds give it too |
-| `auth.authenticate returned the claim "client_id". ...`                                                                                                       | 2.0 drops the claims that tell a person from a machine from verifier claims (BC2-007)                          | Rename the claim (`upstream_client_id`); 2.0 drops it by default, see `configure-auth`                                                                                                 |
-
-Under `future: { builtInHost: true }` with `@frontmcp/host-express` installed, the server logs
-`Serving HTTP on the Express host of @frontmcp/host-express, which is installed.` instead; nothing to do.
-
-**Opt in early.**
+Express is an explicit choice. Installing `@frontmcp/host-express` alone changes nothing:
 
 ```typescript
-@FrontMcp({
-  future: { builtInHost: true }, // the 2.0 host, now (the 2.0 token claims are the default, BC2-007)
-  http: { landingPage: true }, // the 2.0 default
-})
-
-// or keep Express, explicitly and with no notice
 import { expressHost } from '@frontmcp/host-express'; // npm i @frontmcp/host-express express cors
+
 @FrontMcp({ http: { hostFactory: expressHost() } })
 ```
 
-Under `future.builtInHost` the built-in host serves every request with no fallback to Express: a form body is parsed
-as flat fields, JSON in a charset other than UTF-8 gets `415`, a gzip, deflate or br body is decoded with the body
-limit on its decoded size, `getHandler()` returns the request listener, a route path whose syntax only Express's
-router matches is refused when it is registered, and an Express-only request or response member throws
-`HttpHostFeatureError`, naming it. Those members include `res.type()`, `res.set()`, `res.cookie()`, `res.sendFile()`,
-`req.ip` and `req.app`: set headers with `res.setHeader()`. When `@frontmcp/host-express` is installed, the server
-uses it instead.
+On the Express host, `getHandler()` returns the Express app, and `handler` routes get Express's `req` and `res`.
 
-**Prepare for 2.0.** [`BREAKING_CHANGES.v2.md`](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md)
-lists what 2.0 makes the default (#1582): the built-in host for every Node server, with Express only through
-`@frontmcp/host-express`; `express`, `cors`, `raw-body` and `content-type` no longer peers of `@frontmcp/sdk`;
-`getHandler()` returning a request listener; flat form fields and UTF-8 JSON; `fetch` routes as the default style;
-the landing page on; and the 2.0 token claims (BC2-007). Clear the notices above, run your tests with
-`future.builtInHost` set, and add the packages your server uses (`cors` for `http.cors`, Express for the Express host) to your own
-dependencies.
+The 1.15 flag `future: { builtInHost: true }` is the default now; a config that still sets it gets one warning naming
+[BC2-001](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-001-the-built-in-host-serves-every-node-server).
 
 ## Verification
 
@@ -932,7 +896,7 @@ curl --unix-socket /tmp/my-mcp-server.sock http://localhost/
 | `413 Payload Too Large` with JSON-RPC envelope                             | Request body exceeded `bodyLimit` (default `'4mb'`)                                                                                                                              | Raise `http.bodyLimit` to fit the payload, or move large blobs to a separate upload endpoint             |
 | `408 Request Timeout` on a slow upload                                     | The request took longer than `requestTimeout` (default 300 s) to arrive                                                                                                          | Raise `http.requestTimeout` for that deployment, or `0` to wait for ever                                 |
 | Server throws at startup mentioning a "reserved" path                      | A custom `http.routes` path collides with the MCP entry path, `/oauth/*`, `/.well-known/*`, `/health`, or `/metrics`                                                             | Rename the custom route to a non-reserved path                                                           |
-| Custom route returns JSON when HTML/bytes expected                         | The Express adapter defaults responses to `application/json`                                                                                                                     | Set `res.setHeader('Content-Type', ...)` (or `res.type(...)`) in the handler before sending the body     |
+| Custom route returns JSON when HTML/bytes expected                         | The HTTP host defaults `handler` responses to `application/json`                                                                                                                 | Set `res.setHeader('Content-Type', ...)` in the handler before sending the body, or use a `fetch` route  |
 | `@FrontMcp invalid metadata for "http"` at startup naming `forwardHeaders` | A `forwardHeaders` name or glob matches `authorization`, `cookie`, `proxy-*`, a hop-by-hop header, `content-length` or a client-address header (`x-*` matches `x-forwarded-for`) | Name the application headers to keep (`x-acme-*`); read the caller's identity from `this.auth`           |
 | `http.userContent: it needs a port or socketPath of its own` at startup    | `userContent.port` or `socketPath` is the MCP listener's                                                                                                                         | Give the content listener a port or socket of its own                                                    |
 | `http.userContent is ignored` at startup                                   | The server runs serverless, on Workers or over stdio, where FrontMCP opens no listener                                                                                           | Serve the files from the platform's static hosting, or run a Node HTTP server                            |

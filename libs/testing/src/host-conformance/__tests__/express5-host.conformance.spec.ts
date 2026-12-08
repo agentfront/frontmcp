@@ -1,8 +1,7 @@
-// The Express host and @frontmcp/host-express on Express 5 pass the host conformance cases.
+// The Express host of @frontmcp/host-express on Express 5 passes the host conformance cases.
 import * as path from 'node:path';
 
-import { ExpressHostAdapter as PackagedExpressHostAdapter } from '@frontmcp/host-express';
-import { hostKit } from '@frontmcp/sdk';
+import { ExpressHostAdapter } from '@frontmcp/host-express';
 
 import { describeHostConformance } from '../host-conformance';
 import { quietServerLogs } from './quiet-server-logs';
@@ -22,10 +21,4 @@ it('runs the Express host on Express 5', () => {
   expect((jest.requireMock('express') as { query?: unknown }).query).toBeUndefined();
 });
 
-const { ExpressHostAdapter } = hostKit().loadExpressHost();
-
 describeHostConformance('the Express host on Express 5', { host: (options) => new ExpressHostAdapter(options) });
-
-describeHostConformance('@frontmcp/host-express on Express 5', {
-  host: (options) => new PackagedExpressHostAdapter(options),
-});

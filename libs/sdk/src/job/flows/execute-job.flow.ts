@@ -39,7 +39,7 @@ import { runnerOf } from '../runner/job-runner';
 import { type JobRunProgress } from '../store/job-state.interface';
 
 /** A job's input once its `inputSchema` parsed it. */
-type JobInput = ReturnType<JobEntry['parseInput']>;
+type JobInput = Awaited<ReturnType<JobEntry['parseInput']>>;
 /** What a job's `execute()` returns, before its `outputSchema` parses it. */
 type JobOutput = Parameters<JobEntry['parseOutput']>[0];
 
@@ -203,7 +203,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
   @Stage('validateInput')
   async validateInput() {
     const { job } = this.state.required;
-    this.state.set('parsedInput', parseJobInput(job, this.state.input));
+    this.state.set('parsedInput', await parseJobInput(job, this.state.input));
   }
 
   /**

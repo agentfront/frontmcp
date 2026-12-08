@@ -40,6 +40,8 @@
  * ```
  */
 import {
+  applyProductionThrottle,
+  assertExplicitAuth,
   assertStaticStartupConfig,
   createDeferredServerBuild,
   createWebFetchHandler,
@@ -357,6 +359,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
   // runs once. `buildScope` is ALSO called by the Durable Object (in its own
   // isolate) to build a session-local scope.
   const buildScope = async (env: unknown): Promise<Scope> => {
+    assertExplicitAuth(config);
     const { managed, sessions: _sessions, skillIndex: _skillIndex, ...rest } = config;
     // The edge serves via the web-fetch handler, NOT an HTTP listen server, so
     // tell the scope `serve: false`. That selects the no-op `FrontMcpServer`
@@ -364,6 +367,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     // eagerly constructed during scope build and pull in the Node Express host
     // (not worker-safe). The web-fetch handler doesn't need it.
     const base = { ...rest, serve: false } as BaseConfig;
+    applyProductionThrottle(base);
     let frontmcpConfig = base;
 
     if (managed) {

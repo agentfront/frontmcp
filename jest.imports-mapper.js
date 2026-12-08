@@ -24,7 +24,6 @@ module.exports = {
 
   // @frontmcp/sdk conditionals
   '^#sse-transport$': path.resolve(root, 'libs/sdk/src/transport/adapters/polyfills/node-sse-transport.ts'),
-  '^#express-host$': path.resolve(root, 'libs/sdk/src/server/adapters/polyfills/node-express-host.ts'),
   '^#shared-server$': path.resolve(root, 'libs/sdk/src/shared/index.ts'),
   '^#enclave-core$': path.resolve(root, 'libs/sdk/src/job/enclave/enclave-core.ts'),
   '^#import-computed$': path.resolve(root, 'libs/sdk/src/esm-loader/import-computed.ts'),

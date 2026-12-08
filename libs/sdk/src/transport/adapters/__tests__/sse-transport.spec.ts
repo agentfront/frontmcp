@@ -7,7 +7,8 @@
  * - Last-Event-ID header handling
  * - Multi-instance SSE failover scenarios
  */
-import type { ServerResponse } from 'http';
+import type { IncomingMessage, ServerResponse } from 'http';
+import { Readable } from 'node:stream';
 
 import { RecreateableSSEServerTransport } from '../sse-transport';
 
@@ -473,5 +474,40 @@ describe('legacy SSE stream keep-alive', () => {
     jest.advanceTimersByTime(60_000);
     expect(comments()).toBe(0);
     expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
+describe('legacy SSE message bodies (#1582)', () => {
+  function postedMessage(body: string, contentType: string): IncomingMessage {
+    const req = Readable.from([Buffer.from(body)]) as unknown as IncomingMessage;
+    req.headers = { 'content-type': contentType, 'content-length': String(Buffer.byteLength(body)), host: 'localhost' };
+    return req;
+  }
+
+  async function post(body: string, contentType: string) {
+    const stream = createMockResponse();
+    const transport = new RecreateableSSEServerTransport('/message', stream, { heartbeatMs: 0 });
+    await transport.start();
+    const received: unknown[] = [];
+    transport.onmessage = (message) => received.push(message);
+    transport.onerror = () => undefined;
+    const answer = { writeHead: jest.fn(), end: jest.fn() };
+    answer.writeHead.mockReturnValue(answer);
+    await transport.handlePostMessage(postedMessage(body, contentType), answer as unknown as ServerResponse);
+    await transport.close();
+    return { status: answer.writeHead.mock.calls[0][0] as number, received };
+  }
+
+  it('reads a UTF-8 JSON body without raw-body', async () => {
+    const message = { jsonrpc: '2.0', id: 1, method: 'ping', params: { name: 'café' } };
+
+    expect(await post(JSON.stringify(message), 'application/json; charset=utf-8')).toEqual({
+      status: 202,
+      received: [message],
+    });
+  });
+
+  it.each(['application/json; charset=latin1', 'text/plain', ''])('refuses a %j body', async (contentType) => {
+    expect(await post('{"jsonrpc":"2.0","id":1,"method":"ping"}', contentType)).toEqual({ status: 400, received: [] });
   });
 });

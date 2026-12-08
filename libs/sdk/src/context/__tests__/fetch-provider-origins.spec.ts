@@ -1,6 +1,6 @@
 /**
  * `this.fetch()` with `credentials: { provider }` sends a provider's credential only to the origins the provider lists in
- * `origins`, when it lists any; without `origins` it is sent as before, and startup says so once per provider.
+ * `origins`, and nowhere for a provider without them (#1693, BC2-010).
  */
 import 'reflect-metadata';
 
@@ -88,6 +88,7 @@ function startServer(providers: CredentialProviderConfig[]): Promise<DirectMcpSe
     apps: [DeskApp],
     logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
     authProvidersVault: { providers },
+    fetch: { egress: { allow: ['127.0.0.1'] } },
   } as Parameters<typeof FrontMcpInstance.createDirect>[0]);
 }
 
@@ -174,15 +175,16 @@ describe('a provider with origins', () => {
 });
 
 describe('a provider without origins', () => {
-  it('sends its credential to any origin, as before', async () => {
-    expect(await call('https://anywhere.example/', 'legacy')).toBeNull();
-    expect(sent).toEqual([{ url: 'https://anywhere.example/', authorization: 'Bearer legacy-token' }]);
+  it('sends its credential nowhere through this.fetch(), naming origins', async () => {
+    expect(await call('https://anywhere.example/', 'legacy')).toBe(
+      'fetch(): the credential of auth provider "legacy" is not sent to https://anywhere.example: the provider lists ' +
+        'no origins; set origins in its authProvidersVault entry to the origins its credential is for',
+    );
+    expect(sent).toEqual([]);
   });
 
-  it('is named once at startup, and a provider with origins is not', () => {
-    const notices = warnings.filter((line) => line.includes('lists no origins'));
-
-    expect(notices).toEqual([expect.stringContaining('provider "legacy" lists no origins')]);
+  it('is not named at startup: a provider read only through get() or headers() needs no origins', () => {
+    expect(warnings.filter((line) => line.includes('origins'))).toEqual([]);
   });
 });
 

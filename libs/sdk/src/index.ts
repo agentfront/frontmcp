@@ -28,6 +28,8 @@ export type {
   SharedServerTransport,
 } from './shared/shared-server.options';
 export { assertStaticStartupConfig } from './front-mcp/static-startup.check';
+export { assertExplicitAuth } from './front-mcp/explicit-auth.check';
+export { applyProductionThrottle, PRODUCTION_THROTTLE_DEFAULTS } from './front-mcp/production-throttle';
 export { registerOptionalModule } from './scope/optional-dependency.util';
 export { refusePluginStoreInBrowser, type PluginStoreInBrowser } from './scope/browser-stores';
 export {
@@ -937,7 +939,7 @@ export type {
   HostValidation,
   RequestTimeouts,
 } from './server/adapters/host-adapter.shared';
-export type { ExpressHostModule, UserContentServer } from './server/adapters/host-kit';
+export type { UserContentServer } from './server/adapters/host-kit';
 export type { BodyReader } from './server/adapters/utf8-json.body';
 export type { Scope } from './scope/scope.instance';
 

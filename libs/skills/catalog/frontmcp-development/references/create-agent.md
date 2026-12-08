@@ -654,7 +654,7 @@ class StorytellerAgent extends AgentContext {}
 ### Configuration
 
 - [ ] Agent class extends `AgentContext` and has `@Agent` decorator with `name`, `description`, and `llm`
-- [ ] `inputSchema` is defined with Zod raw shape for input validation
+- [ ] `inputSchema` is defined with a Zod raw shape (or another Standard Schema) for input validation
 - [ ] Inner tools in `tools` array are valid `@Tool` classes
 - [ ] Agent is registered in `agents` array of `@App` or `@FrontMcp`
 - [ ] API key uses `{ env: 'VAR_NAME' }` pattern, not hardcoded strings

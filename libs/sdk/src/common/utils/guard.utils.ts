@@ -89,6 +89,7 @@ export function partitionsByIdentity(partitionBy: PartitionKey | undefined): boo
     partitionBy === 'session' ||
     partitionBy === 'userId' ||
     partitionBy === 'tenant' ||
+    partitionBy === 'caller' ||
     typeof partitionBy === 'function'
   );
 }

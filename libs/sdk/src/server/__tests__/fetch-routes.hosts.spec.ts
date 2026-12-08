@@ -5,18 +5,13 @@ import { gzipSync } from 'node:zlib';
 
 import 'reflect-metadata';
 
+import { expressHost } from '@frontmcp/host-express';
+
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput, type HttpRouteConfig } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type FetchHandlerCtx } from '../../transport/web-fetch-handler';
 import { NodeHttpHostAdapter } from '../adapters/node-http.host.adapter';
 import { registerCustomHttpRoutes } from '../custom-routes.helper';
-
-const mockHostExpress = { hidden: false };
-
-jest.mock('../adapters/express-host-package', () => {
-  const actual = jest.requireActual('../adapters/express-host-package');
-  return { installedExpressHost: () => (mockHostExpress.hidden ? undefined : actual.installedExpressHost()) };
-});
 
 @Tool({ name: 'noop', inputSchema: {} })
 class NoopTool extends ToolContext {
@@ -126,13 +121,7 @@ interface Answer {
 
 type Target = (exchange: Exchange) => Promise<Answer>;
 
-const HOST_NAMES = [
-  'the node:http host',
-  'the Express app',
-  'the fetch handler',
-  'the built-in host under future.builtInHost',
-  'the Express host of @frontmcp/host-express',
-];
+const HOST_NAMES = ['the built-in host', 'the fetch handler', 'the Express host of @frontmcp/host-express'];
 
 function nodeTarget(listener: http.RequestListener): { send: Target; close(): Promise<void> } {
   const server = http.createServer(listener);
@@ -197,22 +186,17 @@ function fetchTarget(
 }
 
 async function targetsFor(config: FrontMcpConfigInput, ctx?: FetchHandlerCtx) {
-  const native = nodeTarget(await FrontMcpInstance.createRequestListener(config));
-  const express = nodeTarget((await FrontMcpInstance.createHandler(config)) as http.RequestListener);
+  const builtIn = nodeTarget(await FrontMcpInstance.createRequestListener(config));
+  const hostExpress = nodeTarget(
+    await FrontMcpInstance.createRequestListener({ ...config, http: { ...config.http, hostFactory: expressHost() } }),
+  );
   const fetchHandler = await FrontMcpInstance.createFetchHandler(config);
-  const future = { ...config, future: { builtInHost: true } } as FrontMcpConfigInput;
-  const hostExpress = nodeTarget(await FrontMcpInstance.createRequestListener(future));
-  mockHostExpress.hidden = true;
-  const builtIn = nodeTarget(await FrontMcpInstance.createRequestListener(future));
-  mockHostExpress.hidden = false;
   const targets: Array<[string, Target]> = [
-    [HOST_NAMES[0], native.send],
-    [HOST_NAMES[1], express.send],
-    [HOST_NAMES[2], fetchTarget(fetchHandler, ctx)],
-    [HOST_NAMES[3], builtIn.send],
-    [HOST_NAMES[4], hostExpress.send],
+    [HOST_NAMES[0], builtIn.send],
+    [HOST_NAMES[1], fetchTarget(fetchHandler, ctx)],
+    [HOST_NAMES[2], hostExpress.send],
   ];
-  const listeners = [native, express, builtIn, hostExpress];
+  const listeners = [builtIn, hostExpress];
   return { targets, close: () => Promise.all(listeners.map((listener) => listener.close())) };
 }
 
@@ -360,7 +344,7 @@ describe('http.routes with fetch on every host (#1583)', () => {
     try {
       const statuses = await Promise.all(denied.targets.map(([, send]) => send({ path: '/web/status' })));
 
-      expect(statuses.map((answer) => answer.status)).toEqual([403, 403, 403, 403, 403]);
+      expect(statuses.map((answer) => answer.status)).toEqual([403, 403, 403]);
     } finally {
       await denied.close();
     }
@@ -427,9 +411,9 @@ describe('a fetch route that answers with a compressed body', () => {
 });
 
 describe('a fetch route on the node:http host', () => {
-  it('is served without building the Express app', async () => {
+  it('is served by the node:http host itself', async () => {
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
-    const host = new NodeHttpHostAdapter(undefined, { major: 5 });
+    const host = new NodeHttpHostAdapter();
     registerCustomHttpRoutes({
       routes: [{ method: 'GET', path: '/web/status', fetch: () => Response.json({ ok: true }) }],
       server: host,
@@ -443,10 +427,7 @@ describe('a fetch route on the node:http host', () => {
     try {
       const answer = await node.send({ path: '/web/status', host: 'localhost' });
 
-      expect({ status: answer.status, express: (host as unknown as { express?: unknown }).express }).toEqual({
-        status: 200,
-        express: undefined,
-      });
+      expect(answer.status).toBe(200);
     } finally {
       await node.close();
       jest.restoreAllMocks();

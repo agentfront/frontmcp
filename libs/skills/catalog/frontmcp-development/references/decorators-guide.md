@@ -176,8 +176,8 @@ class AnalyticsApp {}
 | `name`               | Tool name (used in MCP protocol, snake_case)                                                                                                                                                                                        |
 | `aliases?`           | Other names `tools/call` and `this.callTool()` accept (an old name after a rename); never listed, and matched before a dotted name is read as `owner.name`                                                                          |
 | `description`        | Human-readable description for the LLM                                                                                                                                                                                              |
-| `inputSchema`        | Zod raw shape defining input parameters                                                                                                                                                                                             |
-| `outputSchema?`      | Output type: Zod schema, `'string'`, `'image'`, `'audio'`, etc.                                                                                                                                                                     |
+| `inputSchema`        | Zod raw shape, any Standard Schema or a JSON Schema object defining input parameters                                                                                                                                                |
+| `outputSchema?`      | Output type: Zod schema, any Standard Schema, `'string'`, `'image'`, `'audio'`, etc.                                                                                                                                                |
 | `annotations?`       | MCP tool annotations (`readOnlyHint`, `destructiveHint`, etc.)                                                                                                                                                                      |
 | `icons?`             | Icons `tools/list` shows for the tool (MCP 2025-11-25)                                                                                                                                                                              |
 | `_meta?`             | Listed as the tool's `_meta` in `tools/list`; a `ui` tool adds its `ui` keys on top                                                                                                                                                 |
@@ -342,18 +342,18 @@ class UserProfileResource extends ResourceContext {
 
 **Key fields:**
 
-| Field           | Description                                            |
-| --------------- | ------------------------------------------------------ |
-| `name`          | Agent name                                             |
-| `description`   | What this agent does                                   |
-| `llm`           | LLM configuration (model, provider, temperature, etc.) |
-| `inputSchema?`  | Zod raw shape for agent input                          |
-| `outputSchema?` | Zod schema for structured output                       |
-| `tools?`        | Tools offered to this agent's model                    |
-| `agents?`       | Nested agents, offered to its model as `invoke_<id>`   |
-| `exports?`      | `{ resources?, prompts?, providers? }` shared with app |
-| `swarm?`        | Which other agents it can call, and how deep           |
-| `execution?`    | Loop limits, `inheritParentTools`, `inheritPlugins`    |
+| Field           | Description                                                   |
+| --------------- | ------------------------------------------------------------- |
+| `name`          | Agent name                                                    |
+| `description`   | What this agent does                                          |
+| `llm`           | LLM configuration (model, provider, temperature, etc.)        |
+| `inputSchema?`  | Zod raw shape, Standard Schema or JSON Schema for agent input |
+| `outputSchema?` | Zod or Standard Schema for structured output                  |
+| `tools?`        | Tools offered to this agent's model                           |
+| `agents?`       | Nested agents, offered to its model as `invoke_<id>`          |
+| `exports?`      | `{ resources?, prompts?, providers? }` shared with app        |
+| `swarm?`        | Which other agents it can call, and how deep                  |
+| `execution?`    | Loop limits, `inheritParentTools`, `inheritPlugins`           |
 
 ```typescript
 import { Agent, AgentContext, z } from '@frontmcp/sdk';
@@ -626,8 +626,8 @@ schedule: for recurring work, use `@Duty`.
 | -------------------- | ------------------------------------------------------------- |
 | `name`               | Job name                                                      |
 | `description`        | What the job does                                             |
-| `inputSchema`        | Zod schema for job input parameters                           |
-| `outputSchema`       | Zod schema for job output                                     |
+| `inputSchema`        | Zod raw shape, Standard Schema or JSON Schema for job input   |
+| `outputSchema`       | Zod or Standard Schema for job output                         |
 | `retry?`             | `{ maxAttempts, backoffMs, backoffMultiplier, maxBackoffMs }` |
 | `timeout?`           | Execution timeout in ms                                       |
 | `tags?`              | Categorization tags                                           |
@@ -664,23 +664,23 @@ class SyncDataJob extends JobContext {
 
 **Key fields:**
 
-| Field                | Description                                                                                 |
-| -------------------- | ------------------------------------------------------------------------------------------- |
-| `name`               | Workflow name                                                                               |
-| `description`        | What this workflow accomplishes                                                             |
-| `steps`              | Array of step definitions (see step fields below)                                           |
-| `trigger?`           | `'manual'` \| `'webhook'` \| `'event'` \| `'schedule'`                                      |
-| `webhook?`           | `{ path, secret, methods, maxBodyBytes }` — `secret` required when trigger is `'webhook'`   |
-| `event?`             | The event that starts a `trigger: 'event'` workflow (default: its name)                     |
-| `schedule?`          | `{ cron, timezone?, input? }` — when a `trigger: 'schedule'` workflow runs; `cron` required |
-| `timeout?`           | Overall workflow timeout in ms                                                              |
-| `maxConcurrency?`    | Maximum parallel step concurrency (default: 5)                                              |
-| `tags?`              | Categorization tags                                                                         |
-| `labels?`            | Key-value labels (e.g., `{ env: 'prod' }`)                                                  |
-| `hideFromDiscovery?` | Hide from workflow listing                                                                  |
-| `permissions?`       | Access control: `[{ action: 'execute', roles: ['admin'] }]`                                 |
-| `inputSchema?`       | Zod raw shape for the workflow's input, checked when a run starts                           |
-| `outputSchema?`      | Zod schema for workflow output                                                              |
+| Field                | Description                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------- |
+| `name`               | Workflow name                                                                                     |
+| `description`        | What this workflow accomplishes                                                                   |
+| `steps`              | Array of step definitions (see step fields below)                                                 |
+| `trigger?`           | `'manual'` \| `'webhook'` \| `'event'` \| `'schedule'`                                            |
+| `webhook?`           | `{ path, secret, methods, maxBodyBytes }` — `secret` required when trigger is `'webhook'`         |
+| `event?`             | The event that starts a `trigger: 'event'` workflow (default: its name)                           |
+| `schedule?`          | `{ cron, timezone?, input? }` — when a `trigger: 'schedule'` workflow runs; `cron` required       |
+| `timeout?`           | Overall workflow timeout in ms                                                                    |
+| `maxConcurrency?`    | Maximum parallel step concurrency (default: 5)                                                    |
+| `tags?`              | Categorization tags                                                                               |
+| `labels?`            | Key-value labels (e.g., `{ env: 'prod' }`)                                                        |
+| `hideFromDiscovery?` | Hide from workflow listing                                                                        |
+| `permissions?`       | Access control: `[{ action: 'execute', roles: ['admin'] }]`                                       |
+| `inputSchema?`       | Zod raw shape, Standard Schema or JSON Schema for the workflow's input, checked when a run starts |
+| `outputSchema?`      | Zod schema for workflow output                                                                    |
 
 **Step fields:**
 
