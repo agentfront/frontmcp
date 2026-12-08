@@ -136,6 +136,32 @@ describe('useAITools', () => {
     expect(mockCallTool).toHaveBeenNthCalledWith(2, 'plain', {});
   });
 
+  it('never sends a name as the MCP name of a tool another server listed', async () => {
+    const callA = jest.fn().mockResolvedValue({ content: [] });
+    const callB = jest.fn().mockResolvedValue({ content: [] });
+    mockFormatResultForPlatform.mockReturnValue('ok');
+    mockFormatToolsForPlatform.mockReturnValue([]);
+    const wrapper = makeWrapper({
+      name: 'a',
+      tools: [{ name: 'status.get_status', inputSchema: { type: 'object' } }],
+      client: { callTool: callA } as never as DirectClient,
+    });
+    makeWrapper({ name: 'b', tools: [], client: { callTool: callB } as never as DirectClient });
+
+    const { result, rerender } = renderHook(({ server }) => useAITools('openai', { server }), {
+      wrapper,
+      initialProps: { server: 'a' },
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    rerender({ server: 'b' });
+    await act(async () => {
+      await result.current.callTool('status_get_status', {});
+    });
+
+    expect(callA).not.toHaveBeenCalled();
+    expect(callB).toHaveBeenCalledWith('status_get_status', {});
+  });
+
   it('returns null tools when not connected', async () => {
     const { result } = renderHook(() => useAITools('openai'), {
       wrapper: makeWrapper({ status: 'idle', tools: [] }),
