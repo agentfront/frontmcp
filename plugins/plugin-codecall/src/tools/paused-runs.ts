@@ -60,6 +60,20 @@ export function runContinuationMismatchError(runId: string): PublicMcpError {
   );
 }
 
+/**
+ * A request whose link to a paused run could not be read or written: storage failed, so whether the request continues a
+ * run is unknown. Nothing ran; the same request can be sent again.
+ */
+export function runLookupFailedError(): PublicMcpError {
+  return new PublicMcpError(
+    'The run this request may continue could not be read: nothing was run, so no call runs twice',
+    'RUN_LOOKUP_FAILED',
+    503,
+    undefined,
+    { say: 'Send the same request again' },
+  );
+}
+
 /** A paused run whose replay needs an Enclave this server does not have: it stays paused for one that has it. */
 export function runNeedsReplayedCallsError(runId: string): PublicMcpError {
   return new PublicMcpError(
@@ -84,27 +98,38 @@ export async function readPausedRun(
   throw runNotPausedError(runId, record.status);
 }
 
+/** A claim on a paused run's pause: how long it holds, and how to give it back with the run kept paused. */
+export interface PauseClaim {
+  /** Seconds the claim holds: what is left of the pause, and the time the resumed run may take. */
+  ttlSeconds: number;
+  /** Keeps the run paused at the pause, with the corrected arguments the resume sent, and releases the claim. */
+  keepPaused: () => Promise<boolean>;
+}
+
 /**
  * Claims the run's pause for this caller, once, and keeps the run `resuming`, so no later read takes it for paused. The
  * claim outlives the pause by `runMs`, the time the resumed run may take; a pause that expired meanwhile is not found.
  * A failure before the resumed run starts releases the claim and keeps the run paused, so it can be resumed again; so
- * does the function it returns, for a resumed run that ended before any call (its script review refused it, or failed).
+ * does the claim's `keepPaused`, for a resumed run that ended before any call (its script review refused it, or
+ * failed). The pause it keeps holds `correctedArguments`, so a retry of the resume runs the call as it was corrected.
  */
 export async function claimPausedRun(
   runs: CodeCallRunStore,
   run: CodeCallPausedRunRecord,
   caller: CodeCallRunCaller,
   runMs: number,
-): Promise<() => Promise<boolean>> {
+  correctedArguments?: Record<string, unknown>,
+): Promise<PauseClaim> {
   const remainingSeconds = () => Math.ceil((Date.parse(run.pause.expiresAt) - Date.now()) / 1000);
   const ttlSeconds = Math.max(1, remainingSeconds() + Math.ceil(runMs / 1000));
   const token = await runs.claim(run.runId, caller, run.pause.id, ttlSeconds);
   if (!token) throw runNotPausedError(run.runId, 'being resumed or was cancelled');
   const release = () => runs.release(run.runId, caller, run.pause.id, token).catch(() => undefined);
+  const kept = correctedArguments ? { ...run, pause: { ...run.pause, arguments: correctedArguments } } : run;
   const keepPaused = async (): Promise<boolean> => {
     try {
       if (remainingSeconds() < 1) return false;
-      await runs.keep(caller, run, remainingSeconds());
+      await runs.keep(caller, kept, remainingSeconds());
       return true;
     } finally {
       await release();
@@ -121,5 +146,5 @@ export async function claimPausedRun(
     await keepPaused().catch(() => undefined);
     throw error;
   }
-  return keepPaused;
+  return { ttlSeconds, keepPaused };
 }

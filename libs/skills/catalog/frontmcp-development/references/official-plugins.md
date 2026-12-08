@@ -222,9 +222,13 @@ runs again with the same idempotency key, then the rest of the script. Each call
 (`codecall/<runId>/<position>/elicitation-1`), so two calls of a `parallel()` never swap answers, and CodeCall's own
 question about a person's approval is kept and continued the same way. Of two retries, on any instance sharing the
 store, one continues the run and the other gets `RUN_NOT_PAUSED`; a retry of a run that expired or already went on is
-refused, and nothing runs again. A call that stopped for the client counts once against a budget. A run that cannot
-pause lets the signal out only from `codecall.execute` when no call with effects (a tool without `readOnlyHint`)
-besides the stopped ones reached its tool, so the retry runs the script again and repeats only reads; otherwise it
+refused, and nothing runs again. On 2025-11-25 the same request stays linked to the run while a continuation of it
+may run, and a store that cannot read the link refuses it as retryable (`RUN_LOOKUP_FAILED`) rather than running it
+anew; a request that cannot be linked answers with the paused `runId` to continue with `codecall.resume` instead of
+the signal. A call that
+stopped for the client counts once against a budget. A run that cannot pause lets the signal out only from
+`codecall.execute` when no call with effects (a tool without `readOnlyHint`) besides the stopped ones
+reached its tool, so the retry runs the script again and repeats only reads; otherwise it
 ends `tool_error`, whose message says to call the tool on its own with `codecall.invoke`, and the signal does not go
 out. Instances that share a store set the same `VAULT_SECRET` (or `JWT_SECRET`), which signs `requestState`. Once a signal
 stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input

@@ -27,12 +27,18 @@ import {
 
 import CodeCallPlugin from '../codecall.plugin';
 import type { CodeCallPluginOptionsInput } from '../codecall.types';
+import CodeCallReviewService from '../review/review.service';
+import type { CodeCallPreReviewer } from '../review/run-review';
 import { CodeCallRunStore } from '../runs/run-record.store';
+
+type ReviewDecision = Awaited<ReturnType<CodeCallPreReviewer>>;
 
 jest.setTimeout(30000);
 
 const ran: string[] = [];
 let githubConnected = false;
+let deployDelayMs = 0;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 @Tool({
   name: 'orders.get',
@@ -89,6 +95,7 @@ class PickSizeTool extends ToolContext {
 @Tool({ name: 'github.deploy', description: 'Deploys with the GitHub credential', inputSchema: {} })
 class DeployTool extends ToolContext {
   async execute() {
+    if (deployDelayMs > 0) await sleep(deployDelayMs);
     if (!githubConnected) {
       throw new ToolCredentialsRequiredError({
         toolId: 'github.deploy',
@@ -259,6 +266,13 @@ function retryOf(
 
 const ACCEPT = { action: 'accept', content: { ok: true } };
 const codeOf = (answer: WireAnswer) => answer.result?._meta?.code ?? answer.error?.data?.code;
+/** Puts `review` in place of the server's reviewers, which would keep their first decision for a script. */
+const reviewScriptsWith = (review: (code: string) => ReviewDecision): void => {
+  const reviewer: CodeCallPreReviewer = async (input) =>
+    input.phase === 'script' ? review(input.code) : { decision: 'allow' };
+  jest.spyOn(CodeCallReviewService.prototype, 'reviewersFor').mockResolvedValue([reviewer]);
+};
+const ALLOW_ALL = { rules: false as const, reviewer: () => ({ decision: 'allow' as const }), policy: 'p' };
 /** A write, then a call that asks for input; each test's own `order`, so no test continues another's stopped run. */
 const refundThenConfirm = (order: string) =>
   `await callTool('orders.refund', { id: '${order}', cents: 5 });\nreturn await callTool('deploy.confirm', {});`;
@@ -464,6 +478,41 @@ describe('CodeCall: a run a client signal stops, continued by the retry (2026-07
   });
 });
 
+describe('CodeCall: a resume with corrected arguments that stops for a question (2026-07-28)', () => {
+  beforeEach(() => {
+    ran.length = 0;
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('runs the paused call with the corrected arguments when the retry answers a question asked before any call', async () => {
+    const issuer = await createIssuer();
+    const handler = await startServer(issuer, { review: ALLOW_ALL });
+    const token = await issuer.tokenFor('ada');
+    const script = "return await callTool('orders.refund', { id: 'o-corrected', cents: -5 });";
+    const paused = (await call(handler, token, 'codecall.execute', { script })).result?.structuredContent;
+    expect(paused).toMatchObject({ paused: { call: { position: 1, tool: 'orders.refund' } } });
+    reviewScriptsWith((code) =>
+      code === script ? { decision: 'needs_approval', reason: 'A person checks refunds' } : { decision: 'allow' },
+    );
+    const resume = { runId: paused?.runId, arguments: { id: 'o-corrected', cents: 5 } };
+
+    const asked = await call(handler, token, 'codecall.resume', resume);
+    expect(asked.result?.resultType).toBe('input_required');
+    expect(ran).toEqual([]);
+    const answered = await call(
+      handler,
+      token,
+      'codecall.resume',
+      resume,
+      retryOf(asked, () => ({ action: 'accept', content: { approve: true } })),
+    );
+
+    expect(answered.result?.structuredContent).toMatchObject({ status: 'ok', result: { refunded: 5 } });
+    expect(ran).toEqual(['orders.refund']);
+  });
+});
+
 describe("CodeCall: its own question about a person's approval, answered by the retry (2026-07-28)", () => {
   beforeEach(() => {
     ran.length = 0;
@@ -603,6 +652,8 @@ describe('CodeCall: a run a client signal stopped, continued by the same request
     githubConnected = false;
   });
 
+  afterEach(() => jest.restoreAllMocks());
+
   const DEPLOY_AFTER_REFUND = (marker: string) =>
     `await callTool('orders.refund', { id: '${marker}', cents: 5 });\nreturn await callTool('github.deploy', {});`;
 
@@ -639,6 +690,62 @@ describe('CodeCall: a run a client signal stopped, continued by the same request
     expect(ran).toEqual(['orders.refund', 'github.deploy']);
   });
 
+  it.each(['linked', 'read'] as const)(
+    'refuses the same request as retryable when the %s lookup fails, and runs nothing again',
+    async (lookup) => {
+      const script = DEPLOY_AFTER_REFUND(`o-2025-lookup-${lookup}`);
+      await execute(script);
+      githubConnected = true;
+      jest.spyOn(CodeCallRunStore.prototype, lookup).mockRejectedValueOnce(new Error('storage is down'));
+
+      const failed = await execute(script);
+
+      expect(failed.code).toBe('RUN_LOOKUP_FAILED');
+      expect(ran).toEqual(['orders.refund']);
+      expect((await execute(script)).answer).toMatchObject({ status: 'ok', result: { deployed: true } });
+      expect(ran).toEqual(['orders.refund', 'github.deploy']);
+    },
+  );
+
+  it('answers with the paused run to resume, not the signal, when the request cannot be linked to it', async () => {
+    const script = DEPLOY_AFTER_REFUND('o-2025-unlinked');
+    jest.spyOn(CodeCallRunStore.prototype, 'link').mockRejectedValueOnce(new Error('storage is down'));
+
+    const stopped = await execute(script);
+
+    expect(stopped.answer).toMatchObject({
+      status: 'tool_error',
+      runId: expect.any(String),
+      paused: { call: { position: 2, tool: 'github.deploy' } },
+    });
+    expect(stopped.answer?.error?.message).toContain('codecall.resume');
+    githubConnected = true;
+    const resumed = (await client.callTool('codecall.resume', { runId: stopped.answer?.runId })) as CallToolResult;
+    expect(resumed.structuredContent).toMatchObject({ status: 'ok', result: { deployed: true } });
+    expect(ran).toEqual(['orders.refund', 'github.deploy']);
+  });
+
+  it('refuses the same request when another one continued its linked pause meanwhile', async () => {
+    const script = DEPLOY_AFTER_REFUND('o-2025-raced');
+    await execute(script);
+    githubConnected = true;
+    const read = CodeCallRunStore.prototype.read;
+    let raced = false;
+    jest.spyOn(CodeCallRunStore.prototype, 'read').mockImplementation(async function (this: CodeCallRunStore, ...args) {
+      const record = await read.apply(this, args);
+      if (!raced && record?.status === 'paused') {
+        raced = true;
+        await client.callTool('codecall.resume', { runId: record.runId });
+      }
+      return record;
+    });
+
+    const late = await execute(script);
+
+    expect(late.code).toBe('RUN_NOT_PAUSED');
+    expect(ran).toEqual(['orders.refund', 'github.deploy']);
+  });
+
   it('runs a script that is not linked to a stopped run as a new run', async () => {
     const script = DEPLOY_AFTER_REFUND('o-2025-c');
     await execute(script);
@@ -648,5 +755,83 @@ describe('CodeCall: a run a client signal stopped, continued by the same request
 
     expect(other.answer).toMatchObject({ status: 'ok' });
     expect(ran).toEqual(['orders.refund', 'orders.refund', 'github.deploy']);
+  });
+});
+
+describe('CodeCall: a linked run continued by the same request, over its lifetime (2025-11-25)', () => {
+  const clients: DirectClient[] = [];
+
+  const open = async (options: CodeCallPluginOptionsInput, session: string): Promise<DirectClient> => {
+    const opened = await connect(
+      {
+        info: { name: 'codecall-continuation-2025-life', version: '1.0.0' },
+        apps: [appWith(options)],
+        logging: { level: LogLevel.Off },
+      },
+      { session: { id: session, user: { sub: 'ada' } } },
+    );
+    clients.push(opened);
+    return opened;
+  };
+
+  const executeOn = async (client: DirectClient, script: string): Promise<{ code?: string; answer?: RunAnswer }> => {
+    try {
+      const result = (await client.callTool('codecall.execute', { script })) as CallToolResult;
+      if (result.isError) return { code: (result._meta as { code?: string } | undefined)?.code };
+      return { answer: result.structuredContent as unknown as RunAnswer };
+    } catch (error: unknown) {
+      return { code: (error as { data?: { code?: string } }).data?.code };
+    }
+  };
+
+  const script = (marker: string) =>
+    `await callTool('orders.refund', { id: '${marker}', cents: 5 });\nreturn await callTool('github.deploy', {});`;
+
+  beforeEach(() => {
+    ran.length = 0;
+    githubConnected = false;
+    deployDelayMs = 0;
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  afterAll(async () => {
+    await Promise.all(clients.map((opened) => opened.close()));
+  });
+
+  it('keeps the link when the review refuses the continuation before any call, so the next one continues the run', async () => {
+    const client = await open({ review: ALLOW_ALL }, 'continuation-2025-refused');
+    const refunded = script('o-2025-refused');
+    expect((await executeOn(client, refunded)).code).toBe('TOOL_CREDENTIALS_REQUIRED');
+    githubConnected = true;
+    reviewScriptsWith(() => ({ decision: 'denied', reason: 'Not now' }));
+
+    const refused = await executeOn(client, refunded);
+    expect(refused.answer).toMatchObject({ status: 'denied', paused: { call: { position: 2 } } });
+    reviewScriptsWith(() => ({ decision: 'allow' }));
+    const continued = await executeOn(client, refunded);
+
+    expect(continued.answer).toMatchObject({ status: 'ok', result: { deployed: true } });
+    expect(ran).toEqual(['orders.refund', 'github.deploy']);
+  });
+
+  it('refuses the same request while a continuation runs past the pause', async () => {
+    const client = await open(
+      { runs: { storage: { type: 'memory' }, pause: { waitSeconds: 1 } } },
+      'continuation-2025-long',
+    );
+    const refunded = script('o-2025-long');
+    expect((await executeOn(client, refunded)).code).toBe('TOOL_CREDENTIALS_REQUIRED');
+    githubConnected = true;
+    deployDelayMs = 2000;
+
+    const first = executeOn(client, refunded);
+    await sleep(1300);
+    deployDelayMs = 0;
+    const second = await executeOn(client, refunded);
+
+    expect(second.code).toBe('RUN_NOT_PAUSED');
+    expect((await first).answer).toMatchObject({ status: 'ok', result: { deployed: true } });
+    expect(ran).toEqual(['orders.refund', 'github.deploy']);
   });
 });

@@ -33,7 +33,8 @@ export default class ResumeTool extends CodeCallScriptTool {
     const carried = this.carriedContinuation();
     const run = await readPausedRun(runs, runId, this);
     if (carried && (carried.runId !== runId || carried.pauseId !== run.pause.id)) throw runAlreadyContinuedError(runId);
-    // A client's retry repeats the request that stopped the run: its arguments were applied then, to the call they named
+    // A client's retry repeats the request that stopped the run: its arguments were applied then, to the call they named,
+    // and a pause kept before any call holds them
     return this.continuePausedRun(run, this.isInputRetry() ? undefined : sentArguments);
   }
 }

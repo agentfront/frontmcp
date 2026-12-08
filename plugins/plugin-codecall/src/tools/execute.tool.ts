@@ -103,8 +103,10 @@ import {
   readPausedRun,
   runAlreadyContinuedError,
   runContinuationMismatchError,
+  runLookupFailedError,
   runNeedsReplayedCallsError,
   runNotFoundError,
+  runNotPausedError,
 } from './paused-runs';
 
 /** A paused run that `codecall.resume`, or a client's retry, runs again: its first start, and what it replays. */
@@ -115,7 +117,7 @@ export interface ResumedRun {
   pause: CodeCallRunPause;
   /** Keeps the run paused and releases its claim, for a resumed run that ended before any call; false once expired. */
   keepPaused: () => Promise<boolean>;
-  /** The request linked to the pause, unlinked once the run ends unless it paused there again. */
+  /** The request linked to the pause, unlinked once the run ends, unless it was kept paused there or paused again. */
   link?: string;
 }
 
@@ -196,6 +198,23 @@ function unretriedStopOf(attempt: ReviewedAttempt, resumeRequest: boolean): Code
     `Tool "${toolName}" needs ${needs}, which this run cannot wait for: ${why}. ` +
     `Call "${toolName}" on its own with codecall.invoke, then run what is left of the script.`;
   return { status: 'tool_error', error: { ...result.error, message } };
+}
+
+/**
+ * A stop for the client whose run is kept paused, when the client's retry could not find that pause: the request could
+ * not be linked to it, and the signal carries no continuation. The run answers paused instead, saying to resume it,
+ * and the signal does not go out, so the retry does not run the script again.
+ */
+function resumeInsteadOf(attempt: ReviewedAttempt, runId: string, pause: CodeCallRunPause): CodeCallExecuteResult {
+  const { result, stoppedFor } = attempt;
+  const paused = { runId, paused: pausedAnswerOf(pause) };
+  if (result.status !== 'tool_error') return { ...result, ...paused };
+  const { toolName } = result.error;
+  const needs = NEEDS_BY_CODE[signalCodeOf(stoppedFor)] ?? 'the client';
+  const message =
+    `Tool "${toolName}" needs ${needs}. The run is paused before that call: once that is done, continue it with ` +
+    `codecall.resume and runId "${runId}". Running the script again would repeat the calls that already ran.`;
+  return { status: 'tool_error', error: { ...result.error, message }, ...paused };
 }
 
 /**
@@ -297,16 +316,22 @@ export abstract class CodeCallScriptTool extends ToolContext {
     let attempt: ReviewedAttempt | undefined;
     let run: CodeCallRunInput | undefined;
     let runId: string | undefined;
+    let keptAtPause = false;
     try {
       attempt = await this.runApproved(input, scriptHash, newJournal, resumed?.source);
       const { journal, review, budgets } = attempt;
       const madeNoCall = !attempt.callsBefore && journal.close().length === 0;
       if (resumed && madeNoCall && (await this.keptPaused(resumed))) {
+        keptAtPause = true;
         if (attempt.stoppedFor !== undefined) {
           const continuation = { runId: this.scriptRunId, pauseId: resumed.pause.id };
           const ttlSeconds = Math.ceil((Date.parse(resumed.pause.expiresAt) - Date.now()) / 1000);
-          if (runs && ttlSeconds > 0) await this.linkRequest(runs, continuation, ttlSeconds);
-          throw this.signalOut(attempt.stoppedFor, continuation);
+          const linked =
+            runs !== undefined && ttlSeconds > 0 && (await this.linkRequest(runs, continuation, ttlSeconds));
+          if (linked || this.continuationGoesOut(attempt.stoppedFor)) {
+            throw this.signalOut(attempt.stoppedFor, continuation);
+          }
+          return resumeInsteadOf(attempt, this.scriptRunId, resumed.pause);
         }
         return { ...attempt.result, runId: this.scriptRunId, paused: pausedAnswerOf(resumed.pause) };
       }
@@ -326,10 +351,16 @@ export abstract class CodeCallScriptTool extends ToolContext {
         if (runs && paused) {
           run = paused.run;
           runId = await this.keepRun(runs, paused.run, paused.ttlSeconds, !resumed);
-          const pauseId = paused.run.pause?.id;
-          if (runId && pauseId) {
-            await this.linkRequest(runs, { runId, pauseId }, paused.ttlSeconds);
-            throw this.signalOut(attempt.stoppedFor, { runId, pauseId });
+          const pause = paused.run.pause;
+          if (runId && pause) {
+            const continuation = { runId, pauseId: pause.id };
+            if (
+              (await this.linkRequest(runs, continuation, paused.ttlSeconds)) ||
+              this.continuationGoesOut(attempt.stoppedFor)
+            ) {
+              throw this.signalOut(attempt.stoppedFor, continuation);
+            }
+            return resumeInsteadOf(attempt, runId, pause);
           }
         }
         const instead = attempt.askedClient
@@ -365,7 +396,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
     } finally {
       attempt?.journal.close();
       spans?.end(run, runId);
-      if (runs && resumed?.link !== undefined) {
+      if (runs && resumed?.link !== undefined && !keptAtPause) {
         const continuation = { runId: this.scriptRunId, pauseId: resumed.pause.id };
         await runs.unlink(this, resumed.link, continuation).catch(() => undefined);
       }
@@ -403,20 +434,31 @@ export abstract class CodeCallScriptTool extends ToolContext {
     return this.unaskedApproval(attempt, result.reason).result;
   }
 
-  /** Links the request this tool serves to the pause its run stopped at for the client; a store that fails is logged. */
+  /**
+   * Links the request this tool serves to the pause its run stopped at for the client. False when the store failed
+   * (logged): the same request then cannot find the pause. A request that names its run itself needs no link.
+   */
   private async linkRequest(
     runs: CodeCallRunStore,
     continuation: Required<CodeCallRunContinuation>,
     ttlSeconds: number,
-  ): Promise<void> {
-    if (this.runRequest === undefined) return;
+  ): Promise<boolean> {
+    if (this.runRequest === undefined) return true;
     try {
       await runs.link(this, this.runRequest, continuation, ttlSeconds);
+      return true;
     } catch (error: unknown) {
       this.logger?.warn('codecall: could not link the request to its paused run', {
         error: error instanceof Error ? error.message : String(error),
       });
+      return false;
     }
+  }
+
+  /** Whether `signal` goes out with the run's continuation in a verified `requestState` the client's retry echoes. */
+  private continuationGoesOut(signal: unknown): boolean {
+    const exchange = this.inputExchange();
+    return exchange?.carry !== undefined && exchange.requestState !== undefined && isInputRequired(failureOf(signal));
   }
 
   /**
@@ -488,7 +530,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
     }
     const correctionRefused = correctedArguments && (await this.reviewCorrection(run, correctedArguments));
     if (correctionRefused) return { ...correctionRefused, runId };
-    const keepPaused = await claimPausedRun(runs, run, this, this.get(CodeCallConfig).getAll().resolvedVm.timeoutMs);
+    const runMs = this.get(CodeCallConfig).getAll().resolvedVm.timeoutMs;
+    const { keepPaused, ttlSeconds } = await claimPausedRun(runs, run, this, runMs, sentArguments);
+    if (link !== undefined) await this.keepLinkedWhileResumed(runs, link, run, keepPaused, ttlSeconds);
     this.scriptRunId = runId;
     const { pause, journal, clock, random, outputs, startedAt } = run;
     const pending = { call: pause.call, arguments: correctedArguments };
@@ -496,6 +540,28 @@ export abstract class CodeCallScriptTool extends ToolContext {
       { script: pause.script, allowedTools: pause.allowedTools },
       { startedAt, source: { journal, clock, random, outputs, pending }, keepPaused, pause, link },
     );
+  }
+
+  /**
+   * Keeps `link` to the pause for as long as the claim on it holds, past the pause, so the same request is refused while
+   * the run is continued rather than run anew. A store that fails gives the claim back, with the run kept paused.
+   */
+  private async keepLinkedWhileResumed(
+    runs: CodeCallRunStore,
+    link: string,
+    run: CodeCallPausedRunRecord,
+    keepPaused: () => Promise<boolean>,
+    ttlSeconds: number,
+  ): Promise<void> {
+    try {
+      await runs.link(this, link, { runId: run.runId, pauseId: run.pause.id }, ttlSeconds);
+    } catch (error: unknown) {
+      this.logger?.warn('codecall: could not keep the request linked to the run it continues', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      await keepPaused().catch(() => false);
+      throw runLookupFailedError();
+    }
   }
 
   /**
@@ -1243,9 +1309,10 @@ export default class ExecuteTool extends CodeCallScriptTool {
 
   /**
    * The paused run the same request of the caller is linked to, when its pause still waits: the retry of a client that
-   * carries no continuation (protocol 2025-11-25, or a `requestState` this instance could not verify). A linked run
-   * another request is continuing now refuses this one; without a link, or with one to a run that ended, the request
-   * is a new run.
+   * carries no continuation (protocol 2025-11-25, or a `requestState` this instance could not verify). Without a link,
+   * or with one whose pause expired, the request is a new run. Its run is judged from one read of its record: a pause
+   * another request continued, or a run that went on or ended, refuses this one, and a store that fails refuses it as
+   * retryable, so a request never runs anew while its run may have gone on.
    */
   private async linkedRunOf(input: ExecuteToolInput): Promise<CodeCallPausedRunRecord | undefined> {
     const runs = this.tryGet(CodeCallRunStoreToken);
@@ -1259,12 +1326,18 @@ export default class ExecuteTool extends CodeCallScriptTool {
       this.logger?.warn('codecall: could not read the run a request is linked to', {
         error: error instanceof Error ? error.message : String(error),
       });
-      return undefined;
+      throw runLookupFailedError();
     }
     if (!linked || !record) return undefined;
-    if (record.status === 'resuming') throw runAlreadyContinuedError(linked.runId);
-    const run = await runs.readPaused(linked.runId, this);
-    return run && sameRequest(run, input) ? run : undefined;
+    const { pause } = record;
+    if (record.status === 'resuming' || (record.status === 'paused' && pause?.id !== linked.pauseId)) {
+      throw runAlreadyContinuedError(linked.runId);
+    }
+    if (record.status !== 'paused' || !pause) throw runNotPausedError(linked.runId, record.status);
+    if (!(Date.parse(pause.expiresAt) > Date.now())) return undefined;
+    const run = { ...record, pause };
+    if (!sameRequest(run, input)) throw runContinuationMismatchError(linked.runId);
+    return run;
   }
 }
 
